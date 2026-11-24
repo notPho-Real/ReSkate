@@ -27,7 +27,25 @@ TriggerDecision qualify(void*,const TriggerPress& press,const InputNativeContext
     // uses bounded memory reads only. Observe the completed controller proof
     // before allowing the shared dispatcher to fall through to ground controls.
     std::lock_guard lock(mutex);
-    return qualify_vert_trigger(controller,press,current,now);
+    const auto decision=qualify_vert_trigger(controller,press,current,now);
+#if defined(DINGOSDK_DEV_TOOLS)
+    // Record only decision changes for a claimed landing edge. Input delivery
+    // alone cannot distinguish pending physical support from cancellation.
+    static std::uint64_t last_sequence{},last_owner{};
+    static unsigned last_decision{};
+    const unsigned state=static_cast<unsigned>(decision.owner)*2+(decision.ready?1u:0u);
+    if(press.owner==TriggerOwner::landing_revert &&
+       (last_sequence!=press.press.sequence || last_owner!=press.native.generations.owner || last_decision!=state)) {
+        last_sequence=press.press.sequence;last_owner=press.native.generations.owner;last_decision=state;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE VERT TRIGGER: ms={} sequence={} owner={} ready={} deadline={} origin_step={} current_step={} physical_step={} origin_ms={} current_ms={} physical_ms={} contacts={} physical_contact={}.",
+            now,press.press.sequence,static_cast<unsigned>(decision.owner),decision.ready,decision.deadline,
+            press.native.physics_step,current.physics_step,controller.observation().native.physics_step,
+            press.native.sampled_at,current.sampled_at,controller.observation().native.sampled_at,
+            current.contacts,controller.landing().contact().valid);
+    }
+#endif
+    return decision;
 }
 InputSurfaceState surface(std::uint64_t now,const NativeInputFrame& frame,InputSurfaceState other) noexcept {
     std::lock_guard lock(mutex);

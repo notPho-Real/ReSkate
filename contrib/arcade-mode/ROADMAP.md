@@ -3,27 +3,30 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November24): `70e31bb6` passes full CI45398102756
+Current completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native
 Switch capture observes ChangeStance graph entry through SwitchFromFakie, then
 exit with inactive push selectors and no foot change. Repeating trigger timing
 is not the next action; resolve the native actor/selector boundary.
-The exact candidate's mandatory vert trial fails earlier: fresh original/live
-ground wheel-mask changes age the last admitted ramp observation past100ms.
-Rising support is cancelled before native AIR, so landing RT cannot execute Revert.
-The trace retains3,071/3,071 input events without drops; its complete-source flag
-is false. No physical Manual, Revert or full combo bank is accepted.
-Source now continues only an already recognized ramp using fresh native wheel
-geometry, unchanged owner/action lineage and the existing100ms time bounds.
-This history does not admit input, a landing, takeoff or a motion command; a
-subsequent fully correlated AIR observation remains required.7,962 controller
-checks and95,477 dev runtime/geometry checks pass, including the old-path failure
-and missing/stale/unrelated support controls. Native verification remains pending.
-The paired ON/OFF diagnostic observes no analog values in either original game
-capture, while OFF A/X pass through. It therefore does not establish an OFF-specific
-regression or analog restoration. Both captures retain all events with no drops,
-but their complete-source flags are false. All169 rollback snapshots are preserved;
-game closed and hardware authority revoked.
+The corrected ramp publication path now reaches genuine native vert flight in
+both retained trials. P10 executes native Revert101 then physical Manual support:
+board207.85degrees and independent hips188.43degrees from the first Revert actor
+frame, within unchanged physical tolerances. This does not establish three seconds
+of successor Manual or the full combo bank. P11 exposes a distinct input handoff:
+RT is correctly claimed on the first ground publication, but the third original
+ground step precedes physical contact publication and cancels the pending edge.
+The new source retains only that already-owned ground edge for100ms from its
+immutable original sample. Fresh physical curved support still gates execution;
+changed owner, actor, stance, action, episode, rail contact or expiry cancels.
+8,130 vert checks,6,710 production-session checks,96 trigger dispatch checks,
+95,477 dev runtime/geometry checks and LT/RT handoff parity pass. The reservation
+correction still requires a compiled candidate and native full-chain acceptance.
+P10's corrected paired ON/OFF capture verifies focused OFF controller packets
+pass through unchanged, including both analog triggers, sticks and A/X. Camera
+OFF records180 ticks with zero writes, versus174 ON ticks with218 writers.
+Both input captures retain all records without drops; complete-source is false.
+ON LT was not observed in that trial; previous native Nollie evidence is inherited.
+All170 rollback snapshots are preserved; game closed and hardware authority revoked.
 
 Prior `627f8b15` mandatory vert evidence fails before Revert/Manual. Its original
 frames show touchdown followed by rear/both/front wheel-contact publication changes.
