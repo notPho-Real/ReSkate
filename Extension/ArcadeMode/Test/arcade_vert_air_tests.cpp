@@ -3,6 +3,7 @@
 #include "Extension/ArcadeMode/arcade_air_motion.h"
 #include "Extension/ArcadeMode/arcade_input_session.h"
 #include "Extension/ArcadeMode/arcade_native_input_state.h"
+#include "Extension/ArcadeMode/arcade_native_wall_contact.h"
 #include "Engine/Game/Abi/orientation_target.h"
 #include <cstdlib>
 #include <iostream>
@@ -13,6 +14,68 @@ using namespace vert_math;
 namespace {
 unsigned checks{};
 void check(bool value,const char* why) {++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+void recorded_landing_worker_handoff() {
+    using namespace native_wall_contact;
+    Snapshot published;
+    published.valid=published.after_valid=true;published.source=Source::board;
+    published.owner={1,2,3,4,5};published.physics_thread=960;
+    published.state=published.state_after=100;published.count=2;
+    for(std::size_t i=0;i<published.count;++i) {
+        auto& hit=published.contacts[i];hit.bone=static_cast<std::uint32_t>(i);
+        hit.point={146.1597f+static_cast<float>(i)*.175f,2.9333f,-99.99996f};
+        hit.normal={0,.049068645f,.99879545f};hit.shape={7,217,32};hit.body={7,175,33554432};
+        hit.world_store=8;hit.categories=536528;hit.packed_material=3808;
+        hit.identity_valid=hit.static_body=hit.categories_known=true;
+    }
+    for(std::uint32_t worker:{960u,972u,1096u}) {
+        auto current=published;current.physics_thread=worker;
+        check(same_riding_contact_records(published,current),
+            "unchanged completed native board contacts can be observed across worker migration");
+        for(unsigned fault=0;fault<27;++fault) {
+            auto changed=current;
+            switch(fault) {
+            case 0:changed.valid=false;break;
+            case 1:changed.after_valid=false;break;
+            case 2:changed.source=Source::rig;break;
+            case 3:++changed.owner.context;break;
+            case 4:changed.state=201;break;
+            case 5:changed.state_after=201;break;
+            case 6:changed.count=0;break;
+            case 7:changed.count=3;break;
+            case 8:++changed.contacts[0].shape.world;break;
+            case 9:++changed.contacts[0].shape.index;break;
+            case 10:++changed.contacts[0].shape.generation;break;
+            case 11:++changed.contacts[0].body.generation;break;
+            case 12:++changed.contacts[0].world_store;break;
+            case 13:++changed.contacts[0].other_entity;break;
+            case 14:++changed.contacts[0].bone;break;
+            case 15:++changed.contacts[0].kind;break;
+            case 16:++changed.contacts[0].categories;break;
+            case 17:++changed.contacts[0].packed_material;break;
+            case 18:changed.contacts[0].identity_valid=false;break;
+            case 19:changed.contacts[0].static_body=false;break;
+            case 20:changed.contacts[0].categories_known=false;break;
+            case 21:changed.contacts[0].normal[1]+=.0001f;break;
+            case 22:changed.contacts[0].point[0]+=.001f;break;
+            case 23:changed.contacts[0].point[0]=std::numeric_limits<float>::quiet_NaN();break;
+            case 24:std::swap(changed.contacts[0],changed.contacts[1]);break;
+            case 25:changed.contacts[1].normal[1]+=.0001f;break;
+            case 26:changed.contacts[1].point[0]+=.001f;break;
+            }
+            check(!same_riding_contact_records(published,changed),
+                "worker handoff refuses changed native owner, state, contact identities, geometry and ordering");
+        }
+    }
+    for(unsigned fault=0;fault<5;++fault) {
+        auto bad=published;
+        if(fault==0)bad.valid=false;
+        if(fault==1)bad.after_valid=false;
+        if(fault==2)bad.source=Source::rig;
+        if(fault==3)bad.state=bad.state_after=201;
+        if(fault==4)bad.count=65;
+        check(!same_riding_contact_records(bad,bad),"invalid or airborne contact publication cannot grant riding support");
+    }
+}
 VertPatch patch(Vec point,Vec normal) {
     VertPatch p;p.valid=true;
     for(auto& s:p.samples){s.valid=true;s.point=point;s.query_normal=normal;s.body={7,8,9};s.world_owner.value=10;}
@@ -1941,4 +2004,4 @@ void input_edges() {
     }
 }
 }
-int main(){recorded_ground_revert_reservation();recorded_ramp_contact_churn();recorded_landing_contact_churn();recorded_lip_contact_handoff();recorded_takeoff_skipped_air_publication();recorded_takeoff_idle_push_clear();vertical_lip_return();recorded_stale_plan_recovery();recorded_short_takeoff_confirmation();confirmed_takeoff_publication();recorded_curved_landing_speed();native_level_out_handoff();recorded_contact_publications();publication_rejection_evidence();direct_landing_contact_boundary();recorded_push_onset_takeoff();landing_contact_boundary();push_clear_boundary();idle_air_mode_boundary();publication_contact_boundary();retained_rear_wheel();original_contact_support();trigger_qualification();landing_windows();low_speed_level_out();lifecycle();contact_departure_delay();unavailable_snapshots();released_snapshot_gaps();occupied_actor_expiry();destinations();staged_races_and_orientation();destination_contact_landing();unchanged_motion();session_trigger_ownership();transfer_preserves_grab_producer();vert_trigger_manual_entry();held_transfer_intent();input_edges();std::cout<<checks<<" vert checks passed\n";}
+int main(){recorded_landing_worker_handoff();recorded_ground_revert_reservation();recorded_ramp_contact_churn();recorded_landing_contact_churn();recorded_lip_contact_handoff();recorded_takeoff_skipped_air_publication();recorded_takeoff_idle_push_clear();vertical_lip_return();recorded_stale_plan_recovery();recorded_short_takeoff_confirmation();confirmed_takeoff_publication();recorded_curved_landing_speed();native_level_out_handoff();recorded_contact_publications();publication_rejection_evidence();direct_landing_contact_boundary();recorded_push_onset_takeoff();landing_contact_boundary();push_clear_boundary();idle_air_mode_boundary();publication_contact_boundary();retained_rear_wheel();original_contact_support();trigger_qualification();landing_windows();low_speed_level_out();lifecycle();contact_departure_delay();unavailable_snapshots();released_snapshot_gaps();occupied_actor_expiry();destinations();staged_races_and_orientation();destination_contact_landing();unchanged_motion();session_trigger_ownership();transfer_preserves_grab_producer();vert_trigger_manual_entry();held_transfer_intent();input_edges();std::cout<<checks<<" vert checks passed\n";}

@@ -14,6 +14,7 @@ struct Contact {
     std::uintptr_t other_entity{},world_store{};
     std::uint32_t bone{},kind{},categories{},packed_material{};
     bool identity_valid{},categories_known{},static_body{};
+    bool operator==(const Contact&) const = default;
     // Static body is a native mobility fact. It does not exclude rails, prove
     // a wall-sized surface, or authorize a rebound by itself.
 };
@@ -48,6 +49,20 @@ struct SupportMaterial {
     float seconds{};
     bool valid{};
 };
+// Passive support can be read by another native worker only when its current
+// board records still exactly match the completed collision publication.
+// This does not grant a collision-response writer or wallplant ownership.
+inline bool same_riding_contact_records(const Snapshot& published,const Snapshot& current) noexcept {
+    if(!published.valid || !published.after_valid || !current.valid || !current.after_valid ||
+       published.source!=Source::board || current.source!=Source::board ||
+       published.owner!=current.owner || published.state!=published.state_after ||
+       current.state!=current.state_after || current.state!=published.state ||
+       (published.state!=100 && published.state!=103) ||
+       !published.count || published.count>published.contacts.size() || current.count!=published.count)return false;
+    for(std::size_t i=0;i<published.count;++i)
+        if(published.contacts[i]!=current.contacts[i])return false;
+    return true;
+}
 // Same physics thread only, after the original board processor. Names the
 // actual static flat support; no ray, cached fallback, or native material write.
 SupportMaterial board_material(const NoBailSkater& owner,std::uint64_t now) noexcept;
@@ -87,6 +102,8 @@ bool start_materials(std::uintptr_t base) noexcept;
 void enable_materials(bool enabled) noexcept;
 void enable(bool enabled) noexcept;
 Snapshot observe(const NoBailSkater& owner,std::uint64_t now) noexcept;
+// Passive vert support only. A different worker must revalidate the exact live
+// contact records and unchanged publication; collision writers keep thread affinity.
 Snapshot riding_support(const NoBailSkater& owner,std::uint64_t now) noexcept;
 // True only inside the exact local collision predicate invocation, after the
 // native predicate ran. Neither a timer nor a cached query can create this scope.

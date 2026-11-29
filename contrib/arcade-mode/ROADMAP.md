@@ -3,7 +3,18 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November24): `3bcce5b6` passes full CI45410663204
+Current completion work (November28): `e2c3cf5e` passes full CI46204602373
+(148 preflight,137 integration) and its experimental installer is verified.
+P14 still finds no native Switch foot change after native consumer/priority4
+admission; animation mirroring and riding-switch values stay false. P15 loses
+landing Revert while valid wheel contacts and the physical bridge run on different
+native workers. New source permits passive support across that boundary only
+after exact live contact revalidation and unchanged publication/owner/state;
+collision writers retain thread affinity.8,219 focused vert/contact checks pass.
+P15 also exposes a test-observer log-rotation race. The full native combo and
+Switch remain unaccepted; this is **not owner-ready**. All171 rollbacks survive.
+
+Prior completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native
 Switch capture observes ChangeStance graph entry through SwitchFromFakie, then
 exit with inactive push selectors and no foot change. Repeating trigger timing

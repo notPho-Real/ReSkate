@@ -652,12 +652,45 @@ Snapshot observe(const NoBailSkater& owner,std::uint64_t now) noexcept {
     return usable(latest_board)?latest_board:Snapshot{};
 }
 Snapshot riding_support(const NoBailSkater& owner,std::uint64_t now) noexcept {
-    std::lock_guard lock(mutex);
-    const auto& value=latest_board;
-    if(!material_permitted.load(std::memory_order_acquire) && !permitted.load(std::memory_order_acquire))return {};
-    if(!value.valid || !value.after_valid || value.owner!=owner || value.physics_thread!=GetCurrentThreadId() ||
+    Snapshot value{};
+    {
+        std::lock_guard lock(mutex);
+        if(!material_permitted.load(std::memory_order_acquire) && !permitted.load(std::memory_order_acquire))return {};
+        value=latest_board;
+    }
+    if(!value.valid || !value.after_valid || !value.serial || !value.physics_thread || value.owner!=owner ||
        now<value.sampled_at || now-value.sampled_at>100 || value.state!=value.state_after ||
        (value.state!=100 && value.state!=103))return {};
+    if(value.physics_thread!=GetCurrentThreadId()) {
+        // P15 publishes valid lip contacts on worker960, then observes the
+        // same skater on worker972. Thread affinity alone loses that landing.
+        // Re-read the actual board vector; a cached snapshot, matching state
+        // or nearby surface alone cannot authorize this passive handoff.
+        NoBailSkater before{},after{};
+        if(!no_bail_skater(before) || before!=owner)return {};
+        const auto board=owned_board(owner);
+        const auto vector=board?board_vector(board):0;
+        Snapshot rechecked;rechecked.owner=owner;rechecked.source=Source::board;
+        if(!vector || !read(owner.context+game::build::v20260929::arcade_native_probe::selected_state,rechecked.state) ||
+           !capture_raw(rechecked,vector,s::board_body_count))return {};
+        rechecked.after_valid=read(owner.context+game::build::v20260929::arcade_native_probe::selected_state,rechecked.state_after);
+        if(!same_riding_contact_records(value,rechecked) || board_vector(board)!=vector ||
+           !no_bail_skater(after) || after!=owner || owned_board(after)!=board)return {};
+        const auto checked_at=GetTickCount64();
+        std::lock_guard lock(mutex);
+        if((!material_permitted.load(std::memory_order_acquire) && !permitted.load(std::memory_order_acquire)) ||
+           !latest_board.valid || latest_board.serial!=value.serial ||
+           checked_at<value.sampled_at || checked_at-value.sampled_at>100)return {};
+#if defined(DINGOSDK_DEV_TOOLS)
+        static std::atomic<std::uint64_t> reported_at{};
+        auto prior=reported_at.load(std::memory_order_relaxed);
+        if(checked_at>=prior && checked_at-prior>=500 &&
+           reported_at.compare_exchange_strong(prior,checked_at,std::memory_order_relaxed))
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE RIDING SUPPORT HANDOFF: ms={} serial={} source_thread={} observer_thread={} state={} records={} age={} current_records_match=true passive_only=true.",
+                checked_at,value.serial,value.physics_thread,GetCurrentThreadId(),value.state,value.count,checked_at-value.sampled_at);
+#endif
+    }
     return value;
 }
 SupportMaterial board_material(const NoBailSkater& owner,std::uint64_t now) noexcept {
