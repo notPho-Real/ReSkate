@@ -321,7 +321,7 @@ inline bool vert_align_target(std::array<float,16>& target,SurfaceGeometryVector
 class VertAirController {
 public:
     static constexpr std::uint64_t plan_max_age_ms=50;
-    void cancel() noexcept {takeoff_gap_frame_={};publication_frame_={};landing_gap_frame_={};push_gap_selection_=0;mode_gap_selection_=0;suspended_=false;landing_.reset();phase_=VertPhase::cancelled;request_=0;transition_at_=0;plan_={};released_plan_={};}
+    void cancel() noexcept {takeoff_gap_frame_={};takeoff_confirmation_step_=0;publication_frame_={};landing_gap_frame_={};push_gap_selection_=0;mode_gap_selection_=0;suspended_=false;landing_.reset();phase_=VertPhase::cancelled;request_=0;transition_at_=0;plan_={};released_plan_={};}
     void reset() noexcept {*this={};}
     // A busy input publisher is absence of evidence, not a new contact. Keep
     // recent curvature for this physical owner, but withdraw transfer queries
@@ -330,7 +330,7 @@ public:
     void unavailable(std::uint64_t now,const NativeInputOwner& owner,bool enabled,bool contested) noexcept {
         plan_={};
         unavailable_at_=std::max(unavailable_at_,now);
-        const auto witness=landing_gap_frame_.valid?landing_gap_at_:previous_.native.sampled_at;
+        const auto witness=publication_witness();
         if(!enabled || contested || !owner.valid() || !previous_.native.valid ||
            owner!=previous_.native.owner || now<witness || now-witness>100) {
             cancel();previous_={};
@@ -413,10 +413,10 @@ public:
             // neither publication replaces the last physical ramp observation.
             if(phase_!=VertPhase::rising_support || f.owner!=pending.owner ||
                f.owner_generation!=pending.owner_generation)return reject("takeoff_owner");
-            if(now<f.sampled_at || now<previous_.native.sampled_at || now-previous_.native.sampled_at>100 ||
+            if(now<f.sampled_at || now<pending.airborne_started_at || now-pending.airborne_started_at>100 ||
                f.sampled_at<pending.sampled_at || f.physics_step<pending.physics_step ||
                f.physics_step-pending.physics_step>2 ||
-               static_cast<double>(f.physics_step-previous_.native.physics_step)*f.physics_seconds>.100001)
+               static_cast<double>(f.physics_step-takeoff_confirmation_step_)*f.physics_seconds>.100001)
                 return reject("takeoff_deadline");
             if(!std::isfinite(f.physics_seconds) || std::abs(f.physics_seconds-pending.physics_seconds)>=.00001f ||
                !f.airborne || f.rail_family || f.contacts || !f.flip_known || f.flip_id!=-1 ||
@@ -598,6 +598,7 @@ public:
             (f.state==200 && live.state==201 && !contacts) || vert_riding_contact_mask(live.state,contacts));
         if(legal && confirmed_takeoff) {
             takeoff_gap_frame_=f;takeoff_live_=live;
+            takeoff_confirmation_step_=f.physics_step;
             if(push_changed) {push_gap_selection_=f.selection_object;push_gap_stance_=stance;}
         }
         return legal;
@@ -630,27 +631,42 @@ public:
         if(f.sampled_at<=unavailable_at_)return;
         if(previous_.native.valid && (f.owner!=previous_.native.owner || f.owner_generation!=previous_.native.owner_generation ||
            f.sampled_at<previous_.native.sampled_at ||
-           (!landing_gap_frame_.valid && f.sampled_at-previous_.native.sampled_at>150))) {
+           (!landing_gap_frame_.valid && !takeoff_gap_frame_.valid && f.sampled_at-previous_.native.sampled_at>150))) {
             reset();
         }
         if(f.physics_step<=previous_.native.physics_step)return;
         publication_frame_={};
-        const auto witness=landing_gap_frame_.valid?landing_gap_at_:previous_.native.sampled_at;
+        const auto witness=publication_witness();
         if(previous_.native.valid && unavailable_at_>previous_.native.sampled_at &&
            (f.sampled_at<witness || f.sampled_at-witness>100)) {reject("publication_timeout");cancel();previous_={};}
+        bool confirmed_takeoff=false;
         if(takeoff_gap_frame_.valid) {
             const auto gap=takeoff_gap_frame_;takeoff_gap_frame_={};
+            // P28 publishes200, then201/idle before the body observer can
+            // acquire the input lock. Both original generations must prove
+            // those two transitions; a matching label or live sample cannot.
+            const bool entered_idle=gap.state==200 && takeoff_live_.state==201 &&
+                takeoff_live_.crouch_mode==1 && f.state==201 && f.mode==2 &&
+                f.physics_step>gap.physics_step && f.physics_step-gap.physics_step==2 &&
+                f.action_generation>gap.action_generation && f.action_generation-gap.action_generation==1 &&
+                f.mode_generation>gap.mode_generation && f.mode_generation-gap.mode_generation==1 &&
+                f.contact_generation>gap.contact_generation && f.contact_generation-gap.contact_generation==2 &&
+                f.flip_wait_generation==gap.flip_wait_generation;
             if(f.owner!=gap.owner || f.owner_generation!=gap.owner_generation ||
+               f.sampled_at<gap.airborne_started_at || f.sampled_at-gap.airborne_started_at>100 ||
+               f.physics_step<takeoff_confirmation_step_ ||
+               static_cast<double>(f.physics_step-takeoff_confirmation_step_)*f.physics_seconds>.100001 ||
                f.physics_step<=gap.physics_step || f.physics_step-gap.physics_step>2 ||
                !f.airborne || (f.state!=200 && f.state!=201) || f.contacts || f.rail_family ||
                f.airborne_episode!=gap.airborne_episode || f.air_departure!=gap.air_departure ||
                !f.airborne_started_known || f.airborne_started_at!=gap.airborne_started_at ||
                !f.flip_known || f.flip_id!=-1 || f.selection_object!=gap.selection_object ||
-               f.state!=takeoff_live_.state || f.mode!=takeoff_live_.crouch_mode ||
+               f.state!=takeoff_live_.state || (f.mode!=takeoff_live_.crouch_mode && !entered_idle) ||
                f.stance_and_push!=(takeoff_live_.words[0]&0x60u) ||
                std::abs(f.physics_seconds-gap.physics_seconds)>=.00001f) {
                 reject("takeoff_successor");cancel();previous_={};return;
             }
+            confirmed_takeoff=true;
         }
         if(landing_gap_frame_.valid) {
             const auto& gap=landing_gap_frame_;
@@ -755,7 +771,9 @@ public:
         } else if(!previous_.native.airborne) {
             if(phase_==VertPhase::rising_support && previous_.native.valid &&
                f.airborne_started_known && lip_.native.valid && f.airborne_started_at>=lip_.native.sampled_at &&
-               f.sampled_at>=lip_.native.sampled_at && f.sampled_at-lip_.native.sampled_at<=100 && value.velocity[1]>2 && !f.rail_family && f.mode<=2) {
+               f.sampled_at>=lip_.native.sampled_at &&
+               (confirmed_takeoff || f.sampled_at-lip_.native.sampled_at<=100) &&
+               f.airborne_started_at-lip_.native.sampled_at<=100 && value.velocity[1]>2 && !f.rail_family && f.mode<=2) {
                 takeoff_=value;phase_=VertPhase::native_air;landing_.begin(value);
                 direction_=scale(horizontal(origin_.normal),-1);
             } else {reject("unqualified_takeoff");cancel();}
@@ -879,6 +897,14 @@ public:
     float gravity() const noexcept {return gravity_samples_>=2?gravity_:0;}
     VertPhase phase() const noexcept {return phase_;}
 private:
+    std::uint64_t publication_witness() const noexcept {
+        // A confirmed original AIR proves departure inside the unchanged
+        // support deadline. Its immutable native start bounds publication
+        // confirmation; do not expire it against the earlier ground sample,
+        // or let later AIR observations renew this100ms clock.
+        return landing_gap_frame_.valid?landing_gap_at_:takeoff_gap_frame_.valid?
+            takeoff_gap_frame_.airborne_started_at:previous_.native.sampled_at;
+    }
     VertPhase phase_{};
     bool suspended_{};
     VertLandingWindow landing_{};
@@ -889,6 +915,7 @@ private:
     SurfaceGeometryVector direction_{};
     VertPlan plan_{},released_plan_{};
     std::uint64_t released_at_{},unavailable_at_{},landing_gap_at_{};
+    std::uint64_t takeoff_confirmation_step_{};
     NativeInputFrame planned_{},landing_gap_frame_{},publication_frame_{},takeoff_gap_frame_{};
     NativeRequestSample publication_live_{},takeoff_live_{};
     static bool finite_motion(const VertObservation& o) noexcept {

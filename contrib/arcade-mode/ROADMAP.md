@@ -4,13 +4,27 @@ Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
 Current completion work (November29): the compiled experimental candidate
-`908a1702` passes full CI46236877273 (149 preflight, 137 integration).
+`c1eafddb` passes full CI46244280645 (149 preflight, 137 integration).
 Its installer is verified; the accepted updater remains unchanged.
 The current input correction prepares a queued Manual's partial RS pressure
 during its own observed landing Revert101, then hands it to the normal Manual
 adapter when that actor returns to100. Generic101 grants no input authority.
 The prior source fails the new preparation regression; both directions and
 LT/RT pass at30/60/120Hz. Native uninterrupted support remains unverified.
+
+P28 on that exact DLL reaches genuine native vert flight, but no Revert101.
+Twenty original RT polls are retained; Manual/Ollie/Flip were withheld by the
+native gate. Original AIR begins66ms after retained support and is confirmed
+by an original200 publication. A busy body observer at140ms still expires
+against the older ground sample. The focused replay reproduces this failure.
+The pending correction keeps the support-to-departure deadline at100ms and
+bounds confirmation by the immutable native AIR start. The observed two-step
+200→201/idle progression also requires original action/mode/contact generations.
+It grants no input or motion until fresh correlated AIR confirms the episode.
+8,749 vert and95,472 runtime/query checks pass; prior source fails the new case.
+This correction is not yet compiled into a DLL or native-verified. P28 is closed;
+all176 rollback snapshots survive. Its early-exit capture lacks a retained end
+footer, so full capture completeness remains unclaimed. Switch remains blocked.
 
 The compiled source correction covers P22's correlated-ground publication path.
 A fresh native ground frame can precede the contact bridge without generating

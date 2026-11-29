@@ -694,7 +694,7 @@ void confirmed_takeoff_publication() {
             if(resumed_fault==5)changed.native.contacts=0x4000;
             if(resumed_fault==6)changed.native.physics_step+=2;
             if(resumed_fault==7)changed.native.rail_family=true;
-            if(resumed_fault==8)changed.native.sampled_at=1825241326;
+            if(resumed_fault==8)changed.native.sampled_at=f.airborne_started_at+101;
             rejected.observe(changed);
             check(!rejected.eligible(changed.native,changed.native.sampled_at),
                 "fresh physical continuation cannot substitute another flight, actor, contact or stale history");
@@ -718,7 +718,7 @@ void confirmed_takeoff_publication() {
             if(successor_fault==9)changed.observed.mode=2;
             if(successor_fault==10)changed.observed.physics_seconds=1.f/30;
             if(successor_fault==11)expected.state=300;
-            if(successor_fault==12)at=1825241326;
+            if(successor_fault==12)at=f.airborne_started_at+101;
             if(successor_fault==13)changed.observed.physics_step+=2;
             if(successor_fault==14)changed.observed.sampled_at=f.sampled_at;
             if(successor_fault==15)changed.observed.flip_id=3;
@@ -738,7 +738,7 @@ void confirmed_takeoff_publication() {
         auto changed_repeat=mode_gap;++changed_repeat.observed.action_generation;
         check(!waiting.publication_gap(changed_repeat,mode_live,owner,1825241301),
             "same-step publication cannot replace action lineage");
-        auto expired=waiting;expired.unavailable(1825241326,owner,true,false);
+        auto expired=waiting;expired.unavailable(f.airborne_started_at+101,owner,true,false);
         check(!expired.preserves_native(),"mode successor never renews the original physical deadline");
         auto continued=o;continued.native.physics_step=30087;continued.native.sampled_at=1825241306;continued.native.mode=2;
         auto unconfirmed=waiting;unconfirmed.observe(o);
@@ -784,7 +784,7 @@ void recorded_takeoff_idle_push_clear() {
             if(fault==3)++changed.airborne_episode;
             if(fault==4)++changed.air_departure;
             if(fault==5)successor.words[1]=0x4000;
-            if(fault==6)now=1906746603;
+            if(fault==6)now=f.airborne_started_at+101;
             if(fault==7)changed.stance_and_push=stance;
             if(fault==8)changed.flip_id=3;
             if(fault==9)++changed.owner_generation;
@@ -903,7 +903,7 @@ void recorded_takeoff_skipped_air_publication() {
         if(fault==9)f.mode=2;
         if(fault==10)f.state=300;
         if(fault==11)++f.physics_step;
-        if(fault==12)now=1915275654;
+        if(fault==12)now=f.airborne_started_at+101;
         if(fault==13)live.words[1]=0x4000;
         if(fault==14)live.state=200;
         if(fault==15)f.flip_id=3;
@@ -917,12 +917,77 @@ void recorded_takeoff_skipped_air_publication() {
             "skipped publication grants no input or trajectory authority");
         auto continued=o;continued.native=f;continued.native.physics_step=49184;
         continued.native.sampled_at=1915275650;continued.native.mode=2;continued.supported=false;continued.support={};
-        auto expired=c;auto late=continued;late.native.sampled_at=1915275654;expired.observe(late);
-        check(!expired.eligible(late.native,late.native.sampled_at),"skipped publication cannot extend original100ms deadline");
+        auto expired=c;auto late=continued;late.native.sampled_at=f.airborne_started_at+101;expired.observe(late);
+        check(!expired.eligible(late.native,late.native.sampled_at),"skipped publication cannot renew the original AIR start confirmation deadline");
         c.observe(continued);
         check(c.eligible(continued.native,continued.native.sampled_at) &&
             !c.consume(continued.native,continued.native.sampled_at,continued.velocity),
             "fresh correlated AIR confirms recorded successor without modifying native motion");
+    }
+}
+void recorded_confirmed_takeoff_lock_gap() {
+    // P28: native AIR began at2543, within66ms of retained support2477.
+    // Original200/step13790 was retained, but a busy body observer at2617
+    // cancelled against the ground clock. Original201/idle at2624 is only
+    //81ms after actual departure. Owner/geometry are fixture tokens; the two
+    // intermediate live contact orderings reconstruct the accepted history.
+    using D=NativeInputCorrelation;
+    for(unsigned stance:{0u,0x20u})for(unsigned fault=0;fault<24;++fault) {
+        VertAirController c;auto o=ground();o.native.physics_seconds=1.f/60;
+        o.native.owner_generation=5213;o.native.physics_step=13785;o.native.sampled_at=2357142477;
+        o.native.selection_object=4283359168ull;o.native.contacts=0x4000;o.native.stance_and_push=stance;
+        warm(c,o);c.observe(o);
+        NativeRequestSample live{};live.valid=true;live.state=100;live.crouch_mode=1;live.words[0]=stance;
+        auto f=o.native;f.physics_step=13786;f.sampled_at=2357142489;
+        check(c.publication_gap({f,D::contacts_changed},live,f.owner,2357142504),"P28 rear-wheel departure retained");
+        c.unavailable(2357142504,f.owner,true,false);
+        f.physics_step=13787;f.sampled_at=2357142510;f.contacts=0;live.words[1]=0x4000;
+        check(c.publication_gap({f,D::contacts_changed},live,f.owner,2357142515),"P28 intermediate original contact confirms history");
+        c.unavailable(2357142515,f.owner,true,false);
+        f.physics_step=13788;f.sampled_at=2357142521;f.contacts=0x4000;live.state=200;live.words[1]=0;
+        check(c.publication_gap({f,D::state_changed|D::contacts_changed},live,f.owner,2357142530),"P28 pending takeoff stays inside support deadline");
+        c.unavailable(2357142530,f.owner,true,false);
+        auto unconfirmed=c;unconfirmed.unavailable(2357142617,f.owner,true,false);
+        check(!unconfirmed.preserves_native(),"without original AIR proof the ground100ms deadline is unchanged");
+        f.physics_step=13790;f.sampled_at=2357142560;f.state=200;f.contacts=0;
+        f.airborne=true;f.airborne_episode=1;f.airborne_started_known=true;f.airborne_started_at=2357142543;live.state=201;
+        check(c.publication_gap({f,D::state_changed},live,f.owner,2357142570),"P28 original200 confirms timely departure");
+        c.unavailable(2357142570,f.owner,true,false);
+        c.unavailable(2357142617,f.owner,true,false);
+        check(c.phase()==VertPhase::rising_support && !c.eligible(f,2357142617) && !c.consume(f,2357142617,o.velocity),
+            "confirmed AIR retains history across lock contention without input or motion authority");
+        auto expired=c;expired.unavailable(f.airborne_started_at+101,f.owner,true,false);
+        check(!expired.preserves_native(),"confirmed AIR start deadline cannot be renewed by a busy observer");
+        auto next=o;next.native=f;next.native.physics_step=13792;next.native.sampled_at=2357142624;
+        next.native.state=201;next.native.mode=2;++next.native.action_generation;++next.native.mode_generation;
+        next.native.contact_generation+=2;next.supported=false;next.support={};
+        if(fault==1)++next.native.owner.core;
+        if(fault==2)++next.native.owner_generation;
+        if(fault==3)++next.native.selection_object;
+        if(fault==4)++next.native.airborne_episode;
+        if(fault==5)++next.native.air_departure;
+        if(fault==6)++next.native.airborne_started_at;
+        if(fault==7)next.native.airborne_started_known=false;
+        if(fault==8)next.native.contacts=0x4000;
+        if(fault==9)next.native.flip_id=3;
+        if(fault==10)next.native.flip_known=false;
+        if(fault==11)next.native.rail_family=true;
+        if(fault==12)next.native.stance_and_push^=0x20;
+        if(fault==13)next.native.physics_seconds=1.f/30;
+        if(fault==14)++next.native.physics_step;
+        if(fault==15)next.native.sampled_at=f.airborne_started_at+101;
+        if(fault==16)next.native.sampled_at=2357142617;
+        if(fault==17)--next.native.action_generation;
+        if(fault==18)--next.native.mode_generation;
+        if(fault==19)--next.native.contact_generation;
+        if(fault==20)++next.native.flip_wait_generation;
+        if(fault==21)next.native.mode=3;
+        if(fault==22)next.enabled=false;
+        if(fault==23)next.contested=true;
+        c.observe(next);
+        check(c.eligible(next.native,next.native.sampled_at)==(fault==0),
+            "only exact bounded original AIR progression can confirm P28 takeoff");
+        check(!c.consume(next.native,next.native.sampled_at,next.velocity),"publication confirmation never invents a transfer input or trajectory");
     }
 }
 void publication_rejection_evidence() {
@@ -2082,4 +2147,4 @@ void input_edges() {
     }
 }
 }
-int main(){recorded_correlated_ground_before_support();correlated_ground_publication_negative_controls();recorded_landing_worker_handoff();recorded_ground_revert_reservation();recorded_ramp_contact_churn();recorded_landing_contact_churn();recorded_lip_contact_handoff();recorded_takeoff_skipped_air_publication();recorded_takeoff_idle_push_clear();vertical_lip_return();recorded_stale_plan_recovery();recorded_short_takeoff_confirmation();confirmed_takeoff_publication();recorded_curved_landing_speed();native_level_out_handoff();recorded_contact_publications();publication_rejection_evidence();direct_landing_contact_boundary();recorded_push_onset_takeoff();landing_contact_boundary();push_clear_boundary();idle_air_mode_boundary();publication_contact_boundary();retained_rear_wheel();original_contact_support();trigger_qualification();landing_windows();low_speed_level_out();lifecycle();contact_departure_delay();unavailable_snapshots();released_snapshot_gaps();occupied_actor_expiry();destinations();staged_races_and_orientation();destination_contact_landing();unchanged_motion();session_trigger_ownership();transfer_preserves_grab_producer();vert_trigger_manual_entry();held_transfer_intent();input_edges();std::cout<<checks<<" vert checks passed\n";}
+int main(){recorded_confirmed_takeoff_lock_gap();recorded_correlated_ground_before_support();correlated_ground_publication_negative_controls();recorded_landing_worker_handoff();recorded_ground_revert_reservation();recorded_ramp_contact_churn();recorded_landing_contact_churn();recorded_lip_contact_handoff();recorded_takeoff_skipped_air_publication();recorded_takeoff_idle_push_clear();vertical_lip_return();recorded_stale_plan_recovery();recorded_short_takeoff_confirmation();confirmed_takeoff_publication();recorded_curved_landing_speed();native_level_out_handoff();recorded_contact_publications();publication_rejection_evidence();direct_landing_contact_boundary();recorded_push_onset_takeoff();landing_contact_boundary();push_clear_boundary();idle_air_mode_boundary();publication_contact_boundary();retained_rear_wheel();original_contact_support();trigger_qualification();landing_windows();low_speed_level_out();lifecycle();contact_departure_delay();unavailable_snapshots();released_snapshot_gaps();occupied_actor_expiry();destinations();staged_races_and_orientation();destination_contact_landing();unchanged_motion();session_trigger_ownership();transfer_preserves_grab_producer();vert_trigger_manual_entry();held_transfer_intent();input_edges();std::cout<<checks<<" vert checks passed\n";}

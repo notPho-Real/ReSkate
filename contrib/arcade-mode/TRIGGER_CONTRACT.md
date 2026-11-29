@@ -69,3 +69,13 @@ The ground engineer owns `arcade_input_events.h`, `arcade_trigger_input.h`,
 `arcade_input_dispatch.h` and `arcade_input_session.h`. The vert engineer owns
 the flight/landing qualifier and physical transfer controller. Shared runtime
 wiring is integrated deliberately; do not merge competing input handlers.
+
+P28 integration correction: an original native AIR publication can prove
+departure within the existing100ms curved-support deadline before the body
+observer obtains a correlated frame. Pending confirmation expires100ms after
+that immutable native AIR start, not after the earlier ground sample; subsequent
+publications cannot renew it. A skipped200→201/idle pair requires the same owner,
+actor, episode and stance, exactly two original steps and the corresponding
+action/mode/contact generations. History retention itself grants no transfer,
+Revert or ground command. Existing fresh-frame qualification and exclusive
+trigger consumption remain authoritative. No trajectory or actuator changes.
