@@ -4,10 +4,10 @@ Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
 Current completion work (November28): the compiled experimental candidate
-`2da0b35e` passes full CI46213301738 (148 preflight, 137 integration).
+`06e5ccb5` passes full CI46223102368 (148 preflight, 137 integration).
 Its installer is verified; the accepted updater remains unchanged.
 
-The next source correction covers P22's correlated-ground publication path.
+The compiled source correction covers P22's correlated-ground publication path.
 A fresh native ground frame can precede the contact bridge without generating
 a frame-mismatch callback. It now anchors the existing 100ms landing handoff,
 just as the mismatch path does. Owner, flight, actor and stance must match;
@@ -15,7 +15,8 @@ ground publication grants no physical Revert authority. Independent curved
 support is still required. Repeated ground samples cannot renew the deadline.
 The retained timing replay fails against prior source;8,317 focused vert checks
 cover LT/RT parity, expiry and invalid publication/ownership/geometry. This
-correction still requires a compiled candidate and native full-chain acceptance.
+correction reaches the physical chain and native bank in P24 below; strict
+handoff/input acceptance and native Switch remain open.
 
 Mandatory gates remain **unaccepted; not owner-ready**:
 
@@ -32,6 +33,19 @@ Mandatory gates remain **unaccepted; not owner-ready**:
   P22 stops earlier: the landing reservation is lost before native Revert101,
   despite subsequent Manual entry. It motivates the source correction above.
   Neither trace establishes the full combo or its native bank.
+- P24 on `06e5ccb5` completes genuine vert flight, physical Revert (board206.74°,
+  hips201.44°),3.398seconds supported Manual, Ollie, native Kickflip2 while
+  rising at2.209m/s, and full-wheel landing without sampled bail. The original
+  native line retains air, BS Revert, Tail Manual and Kickflip actions, then
+  moves all418points to the previous-line bank before OFF (40 stable-root
+  observations). Retained video shows a stable Manual HUD. This is native
+  scoring evidence, not the Arcade model total.
+  Limits:13 four-wheel riding samples occur after Revert before physical
+  Manual, though the native line never terminates. Strict uninterrupted
+  one-truck handoff is not established. The five-second input capture retains
+  20 focused raw-RT polls but drops68 of3,070 records and ends before Ollie-out;
+  later uinput delivery and native actor observations are not a complete
+  original game-poll capture. These limits do not become acceptance by omission.
 - Exact-candidate P20 verifies normal OFF/controller restoration:549 focused,
   unmasked packets pass through unchanged, including LT/RT, steering and A/X;
   180 OFF camera ticks have zero writes. All3,101 OFF capture records survive
@@ -40,8 +54,18 @@ Mandatory gates remain **unaccepted; not owner-ready**:
 - Preserve earlier native Ollie/Nollie, Manual→Pivot→Manual, ascending Flip and
   bank evidence, generalized wallplants, Casper and the integrated vert route.
 
-P22 is closed and all173 rollback snapshots are preserved. Exact physical traces
-and private test-worker corrections remain outside Git. No feature expansion.
+P24 is closed and all174 rollback snapshots are preserved. P23 stopped before
+takeoff on a log-reader rotation race;15 offline filesystem checks reproduce
+and correct mixed-inventory reads without changing physical thresholds. P24's
+observer completes without errors. Exact physical traces and private test-worker
+corrections remain outside Git. No feature expansion or additional CI for those
+test-only changes. Native Switch is still blocked at actor/foot execution;
+the reviewed assets do not establish another supported stance route.
+The next Switch work is a stock positive-control investigation with Arcade OFF:
+fakie double-tap/push, both preferred stances, Hold Fakie preferences and native
+stance initialization. Establish one successful physical transition, resolve
+the three stance bits against foot placement, then compare producer and actor
+lifecycles with P14. No further predicate-injection experiment before that proof.
 
 Prior completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native

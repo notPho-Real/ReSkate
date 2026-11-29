@@ -55,7 +55,7 @@ zero drops). A separate A-only control executed Ollie1 with no LT/RT input
 (693/693 rows, zero drops). Neither substitutes a displayed name for actor proof;
 Pressure, other stances and full combo chains remain unverified.
 
-Ground RT submits one fresh request to the original Regular → ChangeStance
+The experimental ground RT route submits one fresh request to the original Regular → ChangeStance
 transition consumer. The adapter authenticates the loaded expression instance,
 resource layout, callback arguments and registered local entity. It supplies
 only that invocation's predicate; native EAT retains branch selection, timing,
@@ -66,6 +66,9 @@ The adapter never writes heading, momentum, animation state or a stance flag.
 Native callback delivery is separate from actual foot/animation completion;
 Regular → Switch → Regular, momentum and camera still need exact-build native
 acceptance. Ground RT has no Revert fallback.
+This is not an established production stance actuator. The next investigation
+requires an Arcade-OFF stock physical transition, including genuine fakie,
+both preferred stances and Hold Fakie preferences, before changing this route.
 
 Historical B-gesture evidence remains below; it does not validate the new route.
 The adapter authenticates exported instance GUIDs at the live object prefix.
