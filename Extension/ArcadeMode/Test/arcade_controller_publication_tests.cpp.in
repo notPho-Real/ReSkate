@@ -237,6 +237,7 @@ void writers(unsigned user,std::uint64_t now,NativeGesture::Output result,SkateP
     [[maybe_unused]] const StanceControl stance_pad{};
 @controller_route_push@
 @controller_route_air_ownership@
+@controller_route_manual_entry@
 @controller_route_air@
 }
 void establish(unsigned user,std::uint64_t now,unsigned source=0){
