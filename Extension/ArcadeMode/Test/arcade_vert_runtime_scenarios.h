@@ -202,6 +202,7 @@ void vert_runtime_landing_support_checks() {
         o.native.physics_step=air.physics_step+2;o.native.sampled_at=start+71;
         o.native.state=100;o.native.mode=1;o.native.airborne=false;++o.native.air_departure;
         ++o.native.action_generation;++o.native.mode_generation;++o.native.contact_generation;
+        ++o.native.flip_wait_generation; // NativeInputState retires AIR's wait on this boundary.
         o.native.contacts=0x8000;
         if(first_contact) {
             // P30 publishes a correlated vertical lip before curved ramp support.
