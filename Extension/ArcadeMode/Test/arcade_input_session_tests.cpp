@@ -1353,7 +1353,7 @@ void native_manual_revert_links() {
 }
 
 void landing_revert_manual_preparation() {
- for(bool nose:{false,true})for(unsigned channel:{0u,1u})for(unsigned cadence:{8u,17u,33u}) {
+ for(bool nose:{false,true})for(unsigned channel:{0u,1u})for(unsigned cadence:{8u,17u,33u})for(unsigned physical_successor:{0u,1u,2u}) {
   Harness h;
   h.admission.manual_balance_admitted=false;
   h.admission.triggers={nullptr,[](void*,const TriggerPress& press,const InputNativeContext&,std::uint64_t) noexcept {
@@ -1366,6 +1366,11 @@ void landing_revert_manual_preparation() {
    n={true,true,{1,1,state==101?2u:step>3?3u:1u},++step,now};
    n.flip={true,-1,100,state,1,0,step,1,1};
    n.contacts_known=true;n.contacts=0xc000u;
+   h.admission.manual_balance_admitted=physical_successor && tick>=30;
+   const bool observed_nose=nose!=(physical_successor==2);
+   h.admission.pose=h.admission.manual_balance_admitted?(observed_nose?SkatePose::nose_manual:SkatePose::manual):SkatePose::riding;
+   if(h.admission.manual_balance_admitted){n.contacts=observed_nose?0x8000u:0x4000u;n.generations.contact=2;}
+   h.admission.balance_generations=n.generations;
    h.admission.manual_safe=state==100 && admitted;h.admission.manual_prepare=state==101;
    return h.poll(now,{0,0,y,static_cast<std::uint8_t>(trigger&&channel==0?255:0),
                            static_cast<std::uint8_t>(trigger&&channel==1?255:0)});
@@ -1388,11 +1393,18 @@ void landing_revert_manual_preparation() {
          "the same native101 episode retains partial preparation without an invented balance result");
   }
   const auto waiting=poll(30,100,0,false,false);
+  if(physical_successor==2) {
+   check(h.session.pending_manual().action==InputAction::none && !waiting.manual.owns &&
+         !waiting.action.pad.right_y,"opposite native balance cannot borrow the queued landing successor");
+   h.admission.gameplay=false;
+   check(!poll(31,100).action.owned,"OFF releases a rejected landing successor");
+   continue;
+  }
   check(waiting.action.pad.right_y==(nose?20000:-20000) && !waiting.manual.owns,
         "native100 preceding client admission retains only the existing input preparation");
   const auto ground=poll(31,100);
-  check(ground.manual.owns && ground.right_y==(nose?20000:-20000) && !ground.manual.confirmed,
-        "native100 admits the unchanged pending Manual without a neutral RS gap");
+  check(ground.manual.owns && ground.right_y==(nose?20000:-20000) && ground.manual.confirmed==(physical_successor==1),
+        "native100 admits the unchanged pending Manual without a neutral RS gap; only actual balance confirms it");
   h.admission.gameplay=false;
   const auto off=poll(32,100);
   check(!off.manual.owns && !off.action.owned,"Arcade OFF releases landing preparation and normal Manual ownership");

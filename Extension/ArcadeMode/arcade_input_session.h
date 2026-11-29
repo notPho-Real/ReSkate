@@ -495,7 +495,12 @@ public:
             manual_buttons, admission.manual_balance_admitted,manual_trigger_only,admission.manual_contact_only,held_air_manual(),manual_flight_continues(),manual_revert_owner());
         const bool reset_manual = manual_was_active && !manual_.busy() && manual_.hard_reset();
         const bool manual_contact = admission.pose == SkatePose::manual || admission.pose == SkatePose::nose_manual;
-        const bool awaiting_admission = manual_contact && !admission.manual_balance_admitted && !manual_.busy() &&
+        // Landing preparation can establish native balance before the queued
+        // Manual adapter acquires its stick. Publishing that matching balance
+        // must not cancel its own successor as an unrelated balance-context
+        // gesture. Only this verified101->100 reservation may bridge admission.
+        const bool awaiting_admission = manual_contact &&
+            (!admission.manual_balance_admitted || prepared_landing_balance(landing_manual_request,admission)) && !manual_.busy() &&
             input_.pending_manual().action != InputAction::none;
         const InputContext context = admission.offboard ? InputContext::foot : admission.observed_lip ? InputContext::lip : admission.pose == SkatePose::air ? InputContext::air :
             manual_contact && !awaiting_admission ? InputContext::balance :
@@ -834,6 +839,12 @@ public:
         return output;
     }
 private:
+    bool prepared_landing_balance(const InputRequest& request,const InputAdmission& admission) const noexcept {
+        return landing_manual_ready_ && landing_manual_.returned() &&
+            request.context==InputContext::ground && request.recognized_at>landing_manual_.started_at() &&
+            ((request.action==InputAction::manual && admission.pose==SkatePose::manual) ||
+             (request.action==InputAction::nose_manual && admission.pose==SkatePose::nose_manual));
+    }
     static void apply_ground_grab(NativeGesture::Output& out,GroundGrabControl control) noexcept {
         out.buttons=static_cast<std::uint16_t>(out.buttons&~0xf08fu);
         out.right_x=out.right_y=0;
@@ -1092,6 +1103,7 @@ private:
             if (request.context == InputContext::air && now_ - request.recognized_at > InputTiming::air_request_ms)
                 return InputDisposition::expired; // Queue and native adapter share the inclusive preparation deadline.
             if (!admission.manual_safe) return admission.manual_prepare ||
+                prepared_landing_balance(request,admission) ||
                 (admission.pose == SkatePose::riding && admission.native_context.manual_ground_wait(now_)) ?
                 InputDisposition::waiting : InputDisposition::cancelled;
             if (authored_.busy() || auxiliary_.busy()) return InputDisposition::waiting;

@@ -3,27 +3,33 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): experimental candidate `c7d88e97`
-passes full CI46255575987 (149 preflight,137 integration), with a verified installer.
-P30 recognizes genuine native vert takeoff, but its landing Revert never starts;
-the runner correctly withholds Manual/Ollie/Flip. All178 rollback snapshots survive.
+Current completion work (November29): experimental candidate `27b484dd`
+passes full CI46260544717 (149 preflight,137 integration), with a verified installer.
+P31 reaches native landing Revert101 and its first supported Manual successor.
+The unchanged physical verifier measures173.1° board and160.4° hips rotation over
+22 samples, with no missing contact samples. The first returning100 observation
+already has one-truck Manual contact; no intermediate four-wheel100 was sampled.
+That Manual does not persist, and the runner withholds Ollie/Flip.
 
-P30 first publishes correlated vertical lip support, before curved ramp support.
-The controller cleared its pending landing lineage at that first ground frame.
-Subsequent wheel-mask mismatches could no longer retain the curved support witness,
-and the original lip witness expired before the next correlated body observation.
-The correction keeps the original lineage until supported curved contact or
-cancellation. The first independently validated curved witness bounds confirmation;
-repeated contacts cannot renew it. Mixed frames cannot execute Revert, and the
-original trigger deadline and100ms confirmation duration remain unchanged.
-The prior controller fails this regression;9,453 controller and95,844 runtime/query
-checks pass, including LT/RT parity and invalid ownership/geometry cases.
-Native confirmation remains pending. Queued Manual preparation is unchanged.
+P31 exposes an input ownership handoff defect: independently admitted balance can
+publish before the queued Manual adapter owns its stick. Recognition changes to
+balance context and dispatch cancels that same pending successor. The correction
+retains ground recognition and waiting only for the qualified landing101→100
+reservation's matching Manual/Nose Manual. Normal physical admission still owns
+execution; opposite balance, unrelated episodes and OFF retain rejection.
+The prior session fails the new regression.7,881 session,648 takeoff-follow-up and
+326 jump-idle checks pass. Exact-candidate native continuation remains pending.
 
-P30's cleanup retains log rotation continuity, but its capture footer is absent:
-the observational capture survives Arcade OFF and requires its explicit stop.
-Capture completeness is unclaimed. Switch remains blocked and the candidate remains
-**not owner-ready**.
+The explicit diagnostic stop now preserves the capture footer. It reports35 lost
+records during early Revert/Manual preparation, so full capture completeness is
+unclaimed. All179 rollback snapshots and the score pack survive normal close.
+Switch remains blocked and the candidate remains **not owner-ready**.
+
+The27b correction preserves landing lineage through vertical lip contact until
+curved support or cancellation; repeated contacts do not renew confirmation.
+P31 reaches physical Revert, while P30 stopped before it. This representative
+result does not establish universal landing reliability. Original trigger
+deadlines,100ms physical confirmation and geometry checks remain unchanged.
 
 P28's takeoff correction is now compiled into91e52f67. Original AIR confirmation
 uses its immutable native start within the unchanged100ms support-to-departure

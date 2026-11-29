@@ -98,3 +98,10 @@ confirmation duration are unchanged. LT/RT stay exclusively reserved for landing
 mixed frames never execute Revert or publish motion authority. Correlated supported
 landing is still mandatory. Invalid geometry, owner/action lineage and stale
 observations retain their rejection behavior. Native acceptance is pending.
+
+P31 Manual ownership handoff: prepared RS may establish matching physical balance
+before the normal Manual adapter owns its stick. A qualified landing101→100
+reservation keeps its already queued matching successor in ground recognition
+and waiting dispatch through that publication order. It does not admit a new
+gesture, adopt the opposite balance, change input expiry or grant stick execution
+without the normal Manual admission. Native sustained continuation is pending.
