@@ -81,13 +81,13 @@ void run(){
         check(!current(live_owner,native,native.sampled_at),"admission still refuses unpublished live stance");
         auto pad=controls(live_owner,native,native.sampled_at,7);
         check(pad.owned&&pad.phase==5&&!pad.buttons,
-            "actual adapter retains exact neutral while live foot change awaits publication");
+            "actual adapter retains exact neutral while live request-bit change awaits publication");
         delivered(live_owner,native,pad,0,native.sampled_at,7);
-        check(input.active()&&!input.observed_change(),"live bit alone neither completes nor replays native gesture");
+        check(input.active()&&!input.observed_request_bit_change(),"live bit alone neither completes nor replays native gesture");
         // A transient live change returns without ever becoming a published acknowledgment.
         live_stance=stance;native=frame(native.sampled_at+dt,8,stance);
         pad=controls(live_owner,native,native.sampled_at,8);
-        check(pad.owned&&!pad.buttons&&!input.observed_change(),"unpublished transient foot change cannot fabricate completion");
+        check(pad.owned&&!pad.buttons&&!input.observed_request_bit_change(),"unpublished transient request bit cannot fabricate delivery completion");
         delivered(live_owner,native,pad,0,native.sampled_at,8);
         live_stance=stance^0x20u;native=frame(native.sampled_at+dt,9,live_stance);++native.generations.action;
         check(current(live_owner,native,native.sampled_at),"new matching native frame satisfies original strict identity check");
@@ -97,7 +97,7 @@ void run(){
         native=begin(dt,stance);native=frame(native.sampled_at+dt,7,stance);
         pad=controls(live_owner,native,native.sampled_at,7);live_stance=stance^0x20u;
         delivered(live_owner,native,pad,0,native.sampled_at,7);
-        check(input.active()&&!input.observed_change(),"neutral delivery tolerates only the bounded publication race");
+        check(input.active()&&!input.observed_request_bit_change(),"neutral delivery tolerates only the bounded publication race");
     }
     {
         auto native=begin(17,0,false);live_stance=0x20;
@@ -309,13 +309,13 @@ void run(){
         require(!output.drive,"actual scalar publication withholds movement assistance through native stance acknowledgment");++checks;
         require(input.delivered(native,control,output.buttons,native.sampled_at,index+1u),
             "actual final neutral packet preserves the finite stance observation lease");++checks;
-        require(!input.observed_change(),"withholding automatic push cannot fabricate a native stance result");++checks;
+        require(!input.observed_request_bit_change(),"withholding automatic push cannot fabricate a native stance result");++checks;
     }
     auto changed=frame(24,0x20);++changed.generations.action;
     const auto completed=input.controls(changed,changed.sampled_at,25);
     const auto resumed=sample(true,false,false,0,completed,true);
-    require(input.observed_change()&&!input.active()&&!completed.owned,
-        "fresh native leading-foot observation releases neutral ownership");++checks;
+    require(input.observed_request_bit_change()&&!input.active()&&!completed.owned,
+        "fresh native request-bit observation releases the experimental neutral lease");++checks;
     require(resumed.buttons==0x4000u,"actual final writer resumes automatic push immediately after native acknowledgment");++checks;
     require(resumed.drive,"actual scalar publication resumes eligible assistance immediately after native acknowledgment");++checks;
     for(bool drive:{false,true})for(bool crouched:{false,true})for(bool conflict:{false,true}) {
