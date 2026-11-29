@@ -105,3 +105,11 @@ reservation keeps its already queued matching successor in ground recognition
 and waiting dispatch through that publication order. It does not admit a new
 gesture, adopt the opposite balance, change input expiry or grant stick execution
 without the normal Manual admission. Native sustained continuation is pending.
+
+P33 landing support after a busy reader: a correlated original ground frame that
+predates the last unavailable-reader timestamp can retain independently measured
+static support on the exact pending landing lineage. It cannot replace the current
+observation or admit Revert, transfer or motion. Owner, actor, stance, generations,
+cadence, geometry and the existing100ms confirmation bound still apply. The first
+physical witness is immutable; a newer correlated original must confirm landing.
+The LT/RT edge keeps its original deadline and exclusive owner.

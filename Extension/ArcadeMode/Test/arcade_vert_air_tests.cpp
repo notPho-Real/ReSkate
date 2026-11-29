@@ -440,7 +440,7 @@ void recorded_landing_support_publication() {
     // then rear0284/both0312/front0337/both0360; first correlated body0383.
     // The 109ms publication gap must not discard real support seen inside it.
     // These are captured relative times and masks, with fixture owner/geometry.
-    for(unsigned channel:{0u,1u})for(unsigned first_contact:{0u,1u,2u})for(unsigned fault=0;fault<17;++fault) {
+    for(unsigned channel:{0u,1u})for(unsigned first_contact:{0u,1u,2u})for(bool busy:{false,true})for(unsigned fault=0;fault<17;++fault) {
         LandingFixture x(60,false);const auto air=x.o.native;const auto start=air.sampled_at;
         auto original=air;++original.physics_step;original.sampled_at=start+24;
         NativeInputCorrelation gap{original,NativeInputCorrelation::state_changed|
@@ -493,7 +493,15 @@ void recorded_landing_support_publication() {
         NativeInputCorrelation churn{candidate.native,NativeInputCorrelation::contacts_changed};
         live.words[1]=0xc000;
         const auto now=fault==16?start+163:first_contact?start+123:start+83;
-        const auto retained=x.c.observe_landing_publication(candidate,churn,live,air.owner,now);
+        bool retained{};
+        if(busy) {
+            // P33's busy reader can be newer than the original ground frame.
+            // The already authenticated physical contacts must retain history
+            // just as on the mixed wheel-mask path, without admitting motion.
+            x.c.unavailable(now,air.owner,true,false);
+            x.c.observe(candidate);
+            retained=x.c.landing().support_publication_at()==candidate.native.sampled_at;
+        } else retained=x.c.observe_landing_publication(candidate,churn,live,air.owner,now);
         check(retained==(fault==0),
             "only fresh native static support on the exact landing lineage retains physical history");
         x.c.unavailable(now,air.owner,true,false);

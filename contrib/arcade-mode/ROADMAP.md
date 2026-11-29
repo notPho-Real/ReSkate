@@ -3,13 +3,22 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): experimental candidate `27b484dd`
-passes full CI46260544717 (149 preflight,137 integration), with a verified installer.
-P31 reaches native landing Revert101 and its first supported Manual successor.
-The unchanged physical verifier measures173.1° board and160.4° hips rotation over
-22 samples, with no missing contact samples. The first returning100 observation
-already has one-truck Manual contact; no intermediate four-wheel100 was sampled.
-That Manual does not persist, and the runner withholds Ollie/Flip.
+Current completion work (November29): experimental candidate `86bf6182`
+passes full CI46266634704 (149 preflight,137 integration), with a verified installer.
+P32 measures176.3° board/163.3° hips Revert and1.425seconds of uninterrupted
+physical Manual. A test-only endpoint bookkeeping defect withheld the remaining
+hold and combo;44 offline checks correct that defect without changing thresholds.
+P33 retains10,152/10,152 original/returned controller records with zero drops,
+but loses the reserved landing RT before physical Revert. Later inputs are withheld.
+All180 rollback snapshots survive normal close. The full native chain is unaccepted.
+
+The next correction retains independently validated curved landing support when
+a busy input reader is newer than the original ground frame. This shares the
+existing contact-publication history contract; it does not admit a stale frame,
+extend a deadline or execute Revert. A newer correlated frame must still confirm
+landing. The prior source fails the added regression;10,157 focused vert checks
+pass, including LT/RT parity and invalid support/ownership rejection. Exact-candidate
+native verification remains required.
 
 P31 exposes an input ownership handoff defect: independently admitted balance can
 publish before the queued Manual adapter owns its stick. Recognition changes to
@@ -20,10 +29,9 @@ execution; opposite balance, unrelated episodes and OFF retain rejection.
 The prior session fails the new regression.7,881 session,648 takeoff-follow-up and
 326 jump-idle checks pass. Exact-candidate native continuation remains pending.
 
-The explicit diagnostic stop now preserves the capture footer. It reports35 lost
-records during early Revert/Manual preparation, so full capture completeness is
-unclaimed. All179 rollback snapshots and the score pack survive normal close.
-Switch remains blocked and the candidate remains **not owner-ready**.
+P31/P32 capture loss remains historical evidence; P33's complete capture does not
+retroactively complete those trials. Switch remains blocked and the candidate
+remains **not owner-ready**.
 
 The27b correction preserves landing lineage through vertical lip contact until
 curved support or cancellation; repeated contacts do not renew confirmation.
@@ -49,6 +57,15 @@ handoff/input acceptance and native Switch remain open.
 
 Mandatory gates remain **unaccepted; not owner-ready**:
 
+- External Switch references are research only; no implementation was copied.
+  The modern catalog contains16 fakie-to-switch clip names plus speed/direction
+  blendspaces, a superlayer and the retained native sequence with animation tags.
+  The cached supported executable independently publishes provider output188
+  from core5e8; producer1016920 accumulates/resets that timer from native motion
+  state. Live property-name authentication and graph consumers remain unresolved.
+  Existing clip playback is render-only. The proposed actuator must own the native
+  shuffle sequence and verified completion commitments, preserving physical board
+  support and momentum; neither standalone mirroring nor timer writes satisfy it.
 - P27 on `908a1702`, Arcade OFF:2,801/2,801 original controller records,
   zero drops,40 unblocked B polls and297 physical/animation samples. The native
   Boolean producer capture observes a mirroring commit from callsite10cb6cc

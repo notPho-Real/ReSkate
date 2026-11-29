@@ -675,7 +675,30 @@ public:
             reject(!value.enabled?"disabled":value.contested?"contested":"invalid_observation");
             cancel();previous_={};return;
         }
-        if(f.sampled_at<=unavailable_at_)return;
+        if(f.sampled_at<=unavailable_at_) {
+            // A busy input reader withdraws execution, not independently read
+            // wheel support. Keep the same bounded physical witness accepted
+            // during contact-mask publication; a newer original frame must
+            // still confirm landing before any Revert can execute.
+            const auto& gap=landing_gap_frame_;
+            if(gap.valid && previous_.native.valid &&
+               f.owner==gap.owner && f.owner_generation==gap.owner_generation &&
+               f.sampled_at>gap.sampled_at && f.sampled_at>previous_.native.sampled_at &&
+               unavailable_at_>=landing_witness() && unavailable_at_-landing_witness()<=100 &&
+               f.physics_step>gap.physics_step &&
+               std::abs(f.physics_seconds-gap.physics_seconds)<.00001f &&
+               static_cast<double>(f.physics_step-gap.physics_step)*f.physics_seconds<=.100001 &&
+               !f.airborne && !f.rail_family && f.airborne_episode==gap.airborne_episode &&
+               f.air_departure==gap.air_departure+1 && (f.state==100 || f.state==103) && f.mode==1 &&
+               vert_riding_contact_mask(f.state,f.contacts) && f.stance_and_push==gap.stance_and_push &&
+               f.flip_known && f.flip_id==-1 && f.selection_object && f.selection_object==gap.selection_object &&
+               f.action_generation==gap.action_generation+1 && f.mode_generation==gap.mode_generation+1 &&
+               f.flip_wait_generation==gap.flip_wait_generation && f.contact_generation>gap.contact_generation &&
+               f.contact_generation-gap.contact_generation<=f.physics_step-gap.physics_step &&
+               vert_ramp_contacts(value.native_ramp.contacts,value.position,value.up).valid)
+                (void)landing_.support_publication(value);
+            return;
+        }
         if(previous_.native.valid && (f.owner!=previous_.native.owner || f.owner_generation!=previous_.native.owner_generation ||
            f.sampled_at<previous_.native.sampled_at ||
            (!landing_gap_frame_.valid && !takeoff_gap_frame_.valid && f.sampled_at-previous_.native.sampled_at>150))) {
