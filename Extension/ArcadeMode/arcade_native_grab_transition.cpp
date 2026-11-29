@@ -4,6 +4,9 @@
 #include "arcade_native_held_flip.h"
 #include "arcade_native_manual_pose.h"
 #include "arcade_native_ground_grab.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "arcade_native_stance.h"
+#endif
 #include "arcade_fingerflip.h"
 #include "arcade_finger_setting_scope.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -470,6 +473,9 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
         if (valid() && context==session.block+0x48) {occurrence=session.serial;index=actor_index(actor);}
     }
     original_initialize(actor,start_tick,context,parameters);
+#if defined(DINGOSDK_DEV_TOOLS)
+    native_stance::observed_actor_initialized(actor,start_tick,context,parameters);
+#endif
     native_held_flip::initialized(actor,context);
     native_manual_pose::initialized(actor,context);
     native_ground_grab::initialized(actor,context);
@@ -544,7 +550,13 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
             occurrence=session.serial;index=actor_index(actor);
         }
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    const auto stance_probe=native_stance::before_actor_evaluate(actor,context,delta);
+#endif
     const auto result=original_evaluate(actor,output,delta,context);
+#if defined(DINGOSDK_DEV_TOOLS)
+    native_stance::after_actor_evaluate(stance_probe,context);
+#endif
     native_held_flip::after_evaluate(held,context,delta);
     native_manual_pose::after_evaluate(manual,context,delta);
     native_ground_grab::after_evaluate(ground,context,delta);

@@ -67,6 +67,46 @@ int main() {
     fixture::owner_available=true;producer.until=GetTickCount64()+5000;
     producer.count=producer.rows.size();const auto dropped=producer.dropped.load();
     invoke(0);check(producer.dropped.load()==dropped+1,"full buffer reports loss and still forwards the setter");
+    // Exercise the real finite actor capture using the same local model view.
+    namespace actor_layout=dingosdk::game::build::v20260929::arcade_held_flip;
+    alignas(8) std::array<std::uint8_t,0x80> actor{},actor_asset{};
+    alignas(8) std::array<std::uint8_t,0x20> evaluation{};
+    const auto asset=address(actor_asset)+16;
+    put(actor,actor_layout::actor_asset,asset);
+    put(actor,actor_layout::actor_time,0.0f);put(actor,actor_layout::actor_duration,108.0f);
+    put(actor_asset,16,fixture::owner.base+actor_layout::actor_type);
+    put(actor_asset,0,std::array<std::uint32_t,4>{1,2,3,4});
+    put(evaluation,actor_layout::evaluation_view,fixture::expected_model);
+    producer.epoch=1;producer.until=GetTickCount64()+5000;
+    SetLastError(123);
+    observed_actor_initialized(address(actor),0.0f,fixture::expected_model,0x50000);
+    check(producer.actor_count==1 && producer.actors[0].initialized &&
+          producer.actors[0].parameters==0x50000 && GetLastError()==123,
+          "native actor initialization is observed with original parameters and last-error");
+    const auto ticket=before_actor_evaluate(address(actor),address(evaluation),1.0f);
+    check(ticket.epoch==1 && ticket.before.tick==0,"evaluation ticket retains the actual before tick");
+    put(actor,actor_layout::actor_time,1.0f);
+    after_actor_evaluate(ticket,address(evaluation));
+    check(producer.actor_count==2 && !producer.actors[1].initialized &&
+          producer.actors[1].before_tick==0 && producer.actors[1].sample.tick==1 && GetLastError()==123,
+          "same original actor evaluation retains positive advancement without declaring completion");
+    put(evaluation,actor_layout::evaluation_view,fixture::expected_model+8);
+    check(!before_actor_evaluate(address(actor),address(evaluation),1.0f).epoch,
+          "foreign animation model cannot issue a capture ticket");
+    put(evaluation,actor_layout::evaluation_view,fixture::expected_model);
+    const auto changed=before_actor_evaluate(address(actor),address(evaluation),1.0f);
+    put(actor_asset,0,std::array<std::uint32_t,4>{9,2,3,4});
+    const auto rejected=producer.actor_rejected;
+    after_actor_evaluate(changed,address(evaluation));
+    check(producer.actor_count==2 && producer.actor_rejected==rejected+1,
+          "replaced asset identity rejects an outstanding actor evaluation");
+    ++producer.epoch;after_actor_evaluate(ticket,address(evaluation));
+    check(producer.actor_count==2,"old capture ticket cannot attach to a new capture");
+    producer.actor_count=producer.actors.size();
+    const auto actor_dropped=producer.dropped.load();
+    observed_actor_initialized(address(actor),0.0f,fixture::expected_model,0);
+    check(producer.dropped.load()==actor_dropped+1,"actor capacity loss is explicit");
+    producer.actors_drained=producer.actor_count;
     check(!capture_producers(5001),"oversized capture rejected");
     check(capture_producers(0) && !producer.until.load(),"explicit stop closes observation gate");
     producer.drained=producer.count;drain_producers();

@@ -1,6 +1,9 @@
 #pragma once
 #include "arcade_stance_input.h"
 #include "Extension/Skater/no_bail.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Engine/Game/Skater/native_actor_observation.h"
+#endif
 
 namespace dingosdk::arcade_mode {
 struct InputRequest;
@@ -15,6 +18,17 @@ void cancel() noexcept;
 #if defined(DINGOSDK_DEV_TOOLS)
 // Bounded observation of native property producers, including Arcade OFF.
 bool capture_producers(unsigned milliseconds) noexcept;
+// Passive extensions of the existing shared ActorController hooks. A ticket
+// cannot attach to a later capture or a replacement native actor/model.
+struct ActorProbeTicket {
+    NativeActorObservation before{};
+    std::uint64_t epoch{},ms{};
+    float delta{};
+};
+void observed_actor_initialized(std::uintptr_t actor,float start_tick,
+                                std::uintptr_t view,std::uintptr_t parameters) noexcept;
+ActorProbeTicket before_actor_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept;
+void after_actor_evaluate(const ActorProbeTicket&,std::uintptr_t context) noexcept;
 #endif
 }
 }

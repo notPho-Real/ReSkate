@@ -49,6 +49,13 @@ struct ProducerRow {
     std::uint8_t requested{};
     bool owner_current{};
 };
+struct ActorRow {
+    NativeActorObservation sample{};
+    std::uint64_t ms{},before_ms{};
+    std::uintptr_t parameters{};
+    float before_tick{},delta{},start_tick{};
+    bool initialized{};
+};
 struct ProducerCapture {
     std::mutex mutex;
     std::atomic<std::uint64_t> until{},dropped{};
@@ -57,6 +64,9 @@ struct ProducerCapture {
     std::array<std::uintptr_t,producer_names.size()> descriptors{};
     std::array<ProducerRow,4096> rows{};
     std::size_t count{},drained{};
+    std::array<ActorRow,4096> actors{};
+    std::size_t actor_count{},actors_drained{};
+    std::uint64_t actor_rejected{},actor_started{},actor_paired{};
     std::uint64_t epoch{};
     bool pending{},attached{};
 } producer;
@@ -125,8 +135,37 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
     else producer.dropped.fetch_add(1,std::memory_order_relaxed);
     SetLastError(native_error);return result;
 }
+// The observer preserves last-error around reads and locks as well as around
+// original setter forwarding. It never invokes or cancels an animation actor.
+struct PreserveLastError {
+    DWORD value=GetLastError();
+    ~PreserveLastError(){SetLastError(value);}
+};
+std::optional<NativeActorObservation> actor_sample(std::uintptr_t actor,std::uintptr_t view) noexcept {
+    NoBailSkater before{},after{};std::uintptr_t model{};
+    if(!no_bail_skater(before) || before!=producer.owner ||
+       !memory::peek(before.core+animation::model,model) || model!=producer.model) {
+        producer.until.store(0,std::memory_order_release);++producer.actor_rejected;return std::nullopt;
+    }
+    // A different view is outside this capture. Do not infer ownership through
+    // nearby pointers or another animation instance of the same asset.
+    if(view!=model+animation::model_state)return std::nullopt;
+    auto sample=read_native_actor_observation([](auto at,auto& v){return memory::peek(at,v);},
+        before.base,actor,view,model+animation::model_state);
+    if(!sample || !no_bail_skater(after) || after!=before ||
+       !memory::peek(before.core+animation::model,model) || model!=producer.model) {
+        ++producer.actor_rejected;return std::nullopt;
+    }
+    return sample;
+}
+void append_actor(const ActorRow& row) noexcept {
+    if(producer.actor_count<producer.actors.size())producer.actors[producer.actor_count++]=row;
+    else producer.dropped.fetch_add(1,std::memory_order_relaxed);
+}
 void drain_producers() noexcept {
-    std::array<ProducerRow,64> rows{};std::size_t count{};std::uint64_t epoch{},dropped{},total{};bool ended{};
+    std::array<ProducerRow,64> rows{};std::array<ActorRow,64> actors{};
+    std::size_t count{},actor_count{};
+    std::uint64_t epoch{},dropped{},total{},actor_total{},actor_rejected{},actor_unpaired{};bool ended{};
     {
         std::lock_guard lock(producer.mutex);
         if(!producer.pending)return;
@@ -135,7 +174,12 @@ void drain_producers() noexcept {
         if(GetTickCount64()>=producer.until.load(std::memory_order_acquire) ||
            !no_bail_skater(current) || current!=producer.owner)producer.until.store(0,std::memory_order_release);
         while(count<rows.size() && producer.drained<producer.count)rows[count++]=producer.rows[producer.drained++];
-        ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count;
+        while(actor_count<actors.size() && producer.actors_drained<producer.actor_count)
+            actors[actor_count++]=producer.actors[producer.actors_drained++];
+        ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count &&
+            producer.actors_drained==producer.actor_count;
+        if(ended){actor_total=producer.actor_count;actor_rejected=producer.actor_rejected;
+            actor_unpaired=producer.actor_started-producer.actor_paired;}
         if(ended){producer.pending=false;total=producer.count;dropped=producer.dropped.load(std::memory_order_relaxed);}
     }
     for(std::size_t i=0;i<count;++i) {
@@ -145,8 +189,16 @@ void drain_producers() noexcept {
             epoch,row.ms,row.property,row.requested,row.before,row.after,row.key_before,row.key_after,
             row.caller,row.expression,row.instance,row.state,row.owner_current);
     }
+    for(std::size_t i=0;i<actor_count;++i) {
+        const auto& row=actors[i];const auto& a=row.sample;const auto& g=a.guid_words;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE ACTOR: epoch={} ms={} before_ms={} initialized={} actor={} asset={} guid_words_le={:08x},{:08x},{:08x},{:08x} parameters={} start_tick={} before_tick={} tick={} duration={} delta={} physical_completion=unverified.",
+            epoch,row.ms,row.before_ms,row.initialized,a.actor,a.asset,g[0],g[1],g[2],g[3],
+            row.parameters,row.start_tick,row.before_tick,a.tick,a.duration,row.delta);
+    }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} all_native_producers_covered=false physical_completion=unverified.",epoch,total,dropped);
+        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
+        epoch,total,dropped,actor_total,actor_rejected,actor_unpaired);
 }
 struct Evidence {std::uint64_t sequence{};bool submitted{},changed{};};
 Evidence pending;
@@ -351,6 +403,52 @@ void delivered(const NoBailSkater& skater,const InputNativeContext& native,Stanc
 }
 void cancel() noexcept {std::lock_guard lock(mutex);retire();}
 #if defined(DINGOSDK_DEV_TOOLS)
+void observed_actor_initialized(std::uintptr_t actor,float start_tick,
+                                std::uintptr_t view,std::uintptr_t parameters) noexcept {
+    if(!producer.until.load(std::memory_order_acquire))return;
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return;}
+    const auto now=GetTickCount64();
+    if(!producer.pending || now>=producer.until.load(std::memory_order_acquire))return;
+    const auto sample=actor_sample(actor,view);if(!sample)return;
+    if(!std::isfinite(start_tick)){++producer.actor_rejected;return;}
+    append_actor({*sample,now,now,parameters,sample->tick,0,start_tick,true});
+}
+ActorProbeTicket before_actor_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept {
+    if(!producer.until.load(std::memory_order_acquire))return {};
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return {};}
+    const auto now=GetTickCount64();
+    if(!producer.pending || now>=producer.until.load(std::memory_order_acquire))return {};
+    std::uintptr_t view{};
+    if(!memory::peek(context+game::build::v20260929::arcade_held_flip::evaluation_view,view))return {};
+    const auto sample=actor_sample(actor,view);if(!sample)return {};
+    if(!std::isfinite(delta)){++producer.actor_rejected;return {};}
+    ++producer.actor_started;
+    return {*sample,producer.epoch,now,delta};
+}
+void after_actor_evaluate(const ActorProbeTicket& ticket,std::uintptr_t context) noexcept {
+    if(!ticket.epoch || !producer.until.load(std::memory_order_acquire))return;
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return;}
+    const auto now=GetTickCount64();
+    if(!producer.pending || ticket.epoch!=producer.epoch)return;
+    if(now<ticket.ms || now>=producer.until.load(std::memory_order_acquire)) {
+        ++producer.actor_rejected;return;
+    }
+    std::uintptr_t view{};
+    if(!memory::peek(context+game::build::v20260929::arcade_held_flip::evaluation_view,view)) {
+        ++producer.actor_rejected;return;
+    }
+    const auto sample=actor_sample(ticket.before.actor,view);if(!sample)return;
+    if(sample->asset!=ticket.before.asset || sample->guid_words!=ticket.before.guid_words ||
+       sample->duration!=ticket.before.duration){++producer.actor_rejected;return;}
+    ++producer.actor_paired;
+    append_actor({*sample,now,ticket.ms,0,ticket.before.tick,ticket.delta,0,false});
+}
 bool capture_producers(unsigned milliseconds) noexcept {
     std::lock_guard lock(producer.mutex);
     if(!milliseconds) {
@@ -394,7 +492,10 @@ bool capture_producers(unsigned milliseconds) noexcept {
         producer.attached=true;
     }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
-    producer.count=producer.drained=0;producer.dropped.store(0,std::memory_order_relaxed);
+    producer.count=producer.drained=0;
+    producer.actor_count=producer.actors_drained=0;producer.actor_rejected=0;
+    producer.actor_started=producer.actor_paired=0;
+    producer.dropped.store(0,std::memory_order_relaxed);
     producer.pending=true;++producer.epoch;
     unsigned mask{};for(unsigned i=0;i<descriptors.size();++i)if(descriptors[i])mask|=1u<<i;
     const auto now=GetTickCount64();

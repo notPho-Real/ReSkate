@@ -1,6 +1,8 @@
 #include "Extension/ArcadeMode/arcade_stance_input.h"
 #include "Extension/ArcadeMode/arcade_native_asset_cache.h"
 #include "Extension/ArcadeMode/arcade_stance_transition_scope.h"
+#include "Engine/Game/Skater/native_actor_observation.h"
+#include <limits>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +38,30 @@ struct ScopeMemory {
         return true;
     }
 };
+void native_actor_reads() {
+    namespace a=dingosdk::game::build::v20260929::arcade_held_flip;
+    constexpr std::uintptr_t image=0x140000000,actor=0x20000,asset=0x30000,view=0x40000;
+    const std::array<std::uint32_t,4> guid{1,2,3,4};
+    for(unsigned fault=0;fault<10;++fault) {
+        ScopeMemory m;m.put(actor+a::actor_asset,asset);m.put(asset,image+a::actor_type);
+        m.put(asset-a::asset_guid_prefix,guid);m.put(actor+a::actor_time,20.0f);
+        m.put(actor+a::actor_duration,108.0f);
+        if(fault==1)m.put(asset,image+a::actor_type+8);
+        if(fault==2)m.put(actor+a::actor_time,std::numeric_limits<float>::quiet_NaN());
+        if(fault==3)m.put(actor+a::actor_duration,0.0f);
+        if(fault==4)m.put(actor+a::actor_duration,std::numeric_limits<float>::infinity());
+        if(fault==5)m.bytes.erase(asset-a::asset_guid_prefix);
+        if(fault==6)m.put(actor+a::actor_asset,std::uintptr_t{7});
+        unsigned asset_reads{};
+        const auto result=dingosdk::read_native_actor_observation([&](auto at,auto& v){
+            if(at==actor+a::actor_asset && ++asset_reads==2 && fault==9)return false;
+            return m.read(at,v);
+        },image,fault==7?actor+1:actor,view,fault==8?view+8:view);
+        check(result.has_value()==(fault==0),"actor observer rejects foreign view/type, missing data and unstable identity");
+        if(result)check(result->actor==actor && result->asset==asset && result->guid_words==guid &&
+            result->tick==20.0f && result->duration==108.0f,"actor observation retains native identity and times");
+    }
+}
 void native_transition_scope() {
     namespace c=dingosdk::game::build::v20260929::arcade_stance;
     namespace e=dingosdk::game::build::v20260929::arcade_fingerflip;
@@ -462,4 +488,4 @@ void awaiting_acknowledgement_reserves_neutral() {
 }
 
 }
-int main(){native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}
+int main(){native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}

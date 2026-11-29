@@ -57,7 +57,12 @@ indices 0=Anim.Mirrored, 1=GP.Push.Mongo, 2=GP.TwoFeetOnBoard and
 before/requested/after values (`-1` means unknown), owner continuity and loss
 count. Require the END record. This covers that setter, not every possible
 native producer, and neither its receipt nor a bit change proves physical Switch.
-No native arguments, property values or input routing are changed by the probe.
+No native arguments, property values or input routing are changed by the probe. The same finite
+capture also observes same-model ActorController initialization and evaluation
+through the existing shared hooks. `ARCADE STANCE ACTOR` rows retain asset GUID,
+start tick, parameter identity and before/after ticks; footer actor/rejection and
+loss counts bound the evidence. These observations do not establish physical
+stance completion. See [the transaction record](../../contrib/arcade-mode/research/native-switch-transaction.md).
 
 `arcadeinputcapture <1..5000> [source-mask]` defaults to mask96, the
 joined native-admission (32) and outer-poll (64) sources. It uses the existing
