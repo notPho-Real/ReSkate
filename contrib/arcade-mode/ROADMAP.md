@@ -3,22 +3,27 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): experimental candidate `91e52f67`
-passes full CI46250511209 (149 preflight,137 integration), with a verified installer.
-P29 recognizes genuine native vert takeoff, but its landing Revert never starts;
-the runner correctly withholds Manual/Ollie/Flip. All177 rollback snapshots survive.
+Current completion work (November29): experimental candidate `c7d88e97`
+passes full CI46255575987 (149 preflight,137 integration), with a verified installer.
+P30 recognizes genuine native vert takeoff, but its landing Revert never starts;
+the runner correctly withholds Manual/Ollie/Flip. All178 rollback snapshots survive.
 
-P29 retains original AIR→ground publication followed by rear/both/front/both
-wheel masks. The first correlated body arrives109ms after the landing publication,
-after its100ms confirmation window. The pending correction retains independently
-validated native static support during contact-only publication mismatch. Its
-first physical witness bounds confirmation; repeated contacts cannot renew it.
-A correlated frame is still required to execute Revert, and the original landing
-input deadline is unchanged. Prior runtime fails the new timing regression;
-8,961 vert and95,596 runtime/query checks pass. Native confirmation is pending.
-The queued Manual preparation during the Revert actor remains unchanged.
-P29's post-OFF log drain lost rotation continuity; capture completeness is unclaimed.
-Switch remains blocked and the candidate remains **not owner-ready**.
+P30 first publishes correlated vertical lip support, before curved ramp support.
+The controller cleared its pending landing lineage at that first ground frame.
+Subsequent wheel-mask mismatches could no longer retain the curved support witness,
+and the original lip witness expired before the next correlated body observation.
+The correction keeps the original lineage until supported curved contact or
+cancellation. The first independently validated curved witness bounds confirmation;
+repeated contacts cannot renew it. Mixed frames cannot execute Revert, and the
+original trigger deadline and100ms confirmation duration remain unchanged.
+The prior controller fails this regression;9,453 controller and95,844 runtime/query
+checks pass, including LT/RT parity and invalid ownership/geometry cases.
+Native confirmation remains pending. Queued Manual preparation is unchanged.
+
+P30's cleanup retains log rotation continuity, but its capture footer is absent:
+the observational capture survives Arcade OFF and requires its explicit stop.
+Capture completeness is unclaimed. Switch remains blocked and the candidate remains
+**not owner-ready**.
 
 P28's takeoff correction is now compiled into91e52f67. Original AIR confirmation
 uses its immutable native start within the unchanged100ms support-to-departure

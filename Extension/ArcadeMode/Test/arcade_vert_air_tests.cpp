@@ -440,7 +440,7 @@ void recorded_landing_support_publication() {
     // then rear0284/both0312/front0337/both0360; first correlated body0383.
     // The 109ms publication gap must not discard real support seen inside it.
     // These are captured relative times and masks, with fixture owner/geometry.
-    for(unsigned channel:{0u,1u})for(unsigned fault=0;fault<17;++fault) {
+    for(unsigned channel:{0u,1u})for(unsigned first_contact:{0u,1u,2u})for(unsigned fault=0;fault<17;++fault) {
         LandingFixture x(60,false);const auto air=x.o.native;const auto start=air.sampled_at;
         auto original=air;++original.physics_step;original.sampled_at=start+24;
         NativeInputCorrelation gap{original,NativeInputCorrelation::state_changed|
@@ -463,6 +463,16 @@ void recorded_landing_support_publication() {
         const auto reserved=qualify_vert_trigger(x.c,press,InputNativeContext::from_frame(ground.native),start+74);
         check(reserved.owner==TriggerOwner::landing_revert && !reserved.ready,"P29 LT/RT edge reserves landing only");
         press.owner=reserved.owner;press.deadline=reserved.deadline;
+        if(first_contact) {
+            auto first=ground;first.supported=first_contact==2;
+            first.contact_normal=first.up={0,0,1};
+            first.native_ramp=patch(first.position,first.up);
+            x.c.observe(first);
+            check(x.c.landing_contact_pending() && !x.c.landing().contact().valid,
+                "P30 correlated ground or vertical lip alone cannot retire pending curved support");
+            ++ground.native.physics_step;ground.native.sampled_at=start+110;
+            ++ground.native.contact_generation;
+        }
         auto candidate=ground;
         if(fault==1)candidate.supported=false;
         if(fault==2)candidate.native_ramp={};
@@ -482,7 +492,7 @@ void recorded_landing_support_publication() {
         if(fault==16)candidate.native.sampled_at=start+162;
         NativeInputCorrelation churn{candidate.native,NativeInputCorrelation::contacts_changed};
         live.words[1]=0xc000;
-        const auto now=fault==16?start+163:start+83;
+        const auto now=fault==16?start+163:first_contact?start+123:start+83;
         const auto retained=x.c.observe_landing_publication(candidate,churn,live,air.owner,now);
         check(retained==(fault==0),
             "only fresh native static support on the exact landing lineage retains physical history");
@@ -492,20 +502,20 @@ void recorded_landing_support_publication() {
             "mixed contact publication never admits Revert, transfer or a motion packet");
         if(!fault) {
             const auto first=x.c.landing().support_publication_at();
-            auto repeated=ground;repeated.native.physics_step+=2;repeated.native.sampled_at=start+124;
+            auto repeated=ground;repeated.native.physics_step+=2;repeated.native.sampled_at=start+(first_contact?150:124);
             repeated.native.contact_generation+=2;repeated.native.contacts=0x4000;
             churn.observed=repeated.native;
-            check(x.c.observe_landing_publication(repeated,churn,live,air.owner,start+139),
+            check(x.c.observe_landing_publication(repeated,churn,live,air.owner,start+(first_contact?160:139)),
                 "subsequent native wheel contacts preserve the same physical witness");
             check(x.c.landing().support_publication_at()==first,"repeated contact never renews confirmation time");
             auto expired=x.c;
             expired.unavailable(first+101,air.owner,true,false);
             check(!expired.landing().takeoff().valid,"physical support confirmation still expires after100ms");
         }
-        ground.native.physics_step=air.physics_step+6;ground.native.sampled_at=start+170;
+        ground.native.physics_step=air.physics_step+6;ground.native.sampled_at=start+(first_contact?180:170);
         ground.native.contacts=0xc000;ground.native.contact_generation=air.contact_generation+4;
         x.c.observe(ground);
-        const auto result=qualify_vert_trigger(x.c,press,InputNativeContext::from_frame(ground.native),start+175);
+        const auto result=qualify_vert_trigger(x.c,press,InputNativeContext::from_frame(ground.native),start+(first_contact?185:175));
         check((result.owner==TriggerOwner::landing_revert && result.ready)==(fault==0),
             "P29 only real supported contact preserves LT/RT through later correlated landing");
         if(!fault)check(result.deadline==start+61+VertLandingWindow::after_ms,

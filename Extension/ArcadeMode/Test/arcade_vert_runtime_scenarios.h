@@ -162,7 +162,7 @@ void vert_runtime_ramp_publication_checks() {
     }
 }
 void vert_runtime_landing_support_checks() {
-    for(bool supported:{false,true}) {
+    for(bool supported:{false,true}) for(unsigned first_contact:{0u,1u,2u}) {
         vert_runtime::cancel();Fixture f;f.allow_world_owner=f.unknown=true;f.curve_radius=4;
         VertObservation o;o.enabled=o.supported=true;o.native.valid=true;o.native.owner={1,2,3,4,5};
         o.native.owner_generation=o.native.contact_generation=o.native.action_generation=o.native.mode_generation=1;
@@ -202,27 +202,37 @@ void vert_runtime_landing_support_checks() {
         o.native.physics_step=air.physics_step+2;o.native.sampled_at=start+71;
         o.native.state=100;o.native.mode=1;o.native.airborne=false;++o.native.air_departure;
         ++o.native.action_generation;++o.native.mode_generation;++o.native.contact_generation;
-        o.native.contacts=0x8000;o.supported=supported;o.up=o.contact_normal={0,.24298023f,.9700312f};
+        o.native.contacts=0x8000;
+        if(first_contact) {
+            // P30 publishes a correlated vertical lip before curved ramp support.
+            o.supported=first_contact==2;o.up=o.contact_normal={0,0,1};
+            std::array<VertRampContact,2> lip;
+            for(unsigned i=0;i<2;++i)lip[i]={vert_math::add(o.position,{i?.2f:-.2f,0,0}),o.up,{7,1,9},f.world_owner};
+            o.native_ramp=vert_ramp_contacts(lip,o.position,o.up);context();
+            (void)vert_runtime::step(o,f.time,air.owner,"frame_valid");
+            ++o.native.physics_step;o.native.sampled_at=start+110;++o.native.contact_generation;
+        }
+        o.supported=supported;o.up=o.contact_normal={0,.24298023f,.9700312f};
         std::array<VertRampContact,2> hits;
         for(unsigned i=0;i<2;++i)hits[i]={vert_math::add(o.position,{i?.2f:-.2f,0,0}),o.up,{7,1,9},f.world_owner};
         o.native_ramp=vert_ramp_contacts(hits,o.position,o.up);context();
         for(auto& p:presses) {
-            const auto reserved=vert_runtime::qualify(nullptr,p,f.live.native,start+74);
+            const auto reserved=vert_runtime::qualify(nullptr,p,f.live.native,start+(first_contact?113:74));
             check(reserved.owner==TriggerOwner::landing_revert && !reserved.ready,"runtime RT/LT awaits physical support");
             p.owner=reserved.owner;p.deadline=reserved.deadline;
         }
         diagnostic={o.native,NativeInputCorrelation::contacts_changed};live.words[1]=0xc000;
         missing=o;missing.native={};
-        const auto contact=vert_runtime::step(missing,start+83,air.owner,"frame_correlation",&diagnostic,&live);
+        const auto contact=vert_runtime::step(missing,start+(first_contact?123:83),air.owner,"frame_correlation",&diagnostic,&live);
         check(contact.preserve_native && !contact.plan && !contact.aligning && !contact.native_flight,
             "runtime retains physical support without publishing mixed-frame input or motion authority");
-        for(auto& p:presses)check(!vert_runtime::qualify(nullptr,p,f.live.native,start+84).ready,
+        for(auto& p:presses)check(!vert_runtime::qualify(nullptr,p,f.live.native,start+(first_contact?124:84)).ready,
             "mixed frame cannot execute Revert");
-        o.native.physics_step=air.physics_step+6;o.native.sampled_at=start+170;
+        o.native.physics_step=air.physics_step+6;o.native.sampled_at=start+(first_contact?180:170);
         o.native.contacts=0xc000;o.supported=true;o.native.contact_generation=air.contact_generation+4;context();
         (void)vert_runtime::step(o,f.time,air.owner,"frame_valid");
         for(auto& p:presses) {
-            const auto result=vert_runtime::qualify(nullptr,p,f.live.native,start+175);
+            const auto result=vert_runtime::qualify(nullptr,p,f.live.native,start+(first_contact?185:175));
             check((result.owner==TriggerOwner::landing_revert && result.ready)==supported,
                 "runtime releases the original edge only after independently supported and correlated landing");
         }

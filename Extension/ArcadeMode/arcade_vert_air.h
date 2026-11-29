@@ -125,9 +125,16 @@ public:
         if(!unit(normal) || normal[1]<-.01f || dot(value.up,normal)<.5f ||
            length(sub(value.velocity,scale(normal,dot(value.velocity,normal))))<1) return false;
         if(!support_contact_.valid)support_contact_=f;
+        // Vertical lip contact is not Revert support. The first independently
+        // observed curved contact proves the missing physical condition and
+        // owns confirmation from here; repeated curved contacts cannot renew it.
+        // The input deadline remains anchored to the original publication/lip.
+        if(normal[1]>=.1f && !curved_publication_.valid)curved_publication_=f;
         return true;
     }
-    std::uint64_t support_publication_at() const noexcept {return support_contact_.sampled_at;}
+    std::uint64_t support_publication_at() const noexcept {
+        return curved_publication_.valid?curved_publication_.sampled_at:support_contact_.sampled_at;
+    }
     void observe(const VertObservation& value) noexcept {
         using namespace vert_math;
         if(!takeoff_.native.valid)return;
@@ -149,7 +156,8 @@ public:
             if(f.sampled_at-contact_started_at()>after_ms)reset();
             return;
         }
-        const auto witness=support_contact_.valid?support_contact_.sampled_at:publication_at_?publication_at_:previous.sampled_at;
+        const auto physical=support_publication_at();
+        const auto witness=physical?physical:publication_at_?publication_at_:previous.sampled_at;
         if(f.sampled_at<witness || f.sampled_at-witness>100 || f.sampled_at-takeoff_.native.sampled_at<150 ||
            last_air_.velocity[1]>=-.1f) {reset();return;}
         // State publication may lead contact by an original step. It cannot
@@ -235,7 +243,7 @@ public:
     }
     bool contact_publication_pending(const InputNativeContext& current,std::uint64_t now) const noexcept {
         const auto& air=last_air_.native;
-        const auto& witness=support_contact_.valid?support_contact_:air;
+        const auto& witness=curved_publication_.valid?curved_publication_:support_contact_.valid?support_contact_:air;
         const bool pending=support_contact_.valid ?
             current.physics_step>=witness.physics_step && now>=witness.sampled_at && now-witness.sampled_at<=100 :
             publication_at_ ? now>=publication_at_ && now-publication_at_<=100 :
@@ -260,7 +268,7 @@ private:
         return publication_at_?publication_at_:support_contact_.valid?support_contact_.sampled_at:contact_.sampled_at;
     }
     VertObservation takeoff_{},last_air_{};
-    NativeInputFrame approach_{},contact_{},support_contact_{};
+    NativeInputFrame approach_{},contact_{},support_contact_{},curved_publication_{};
     std::uint64_t publication_at_{};
 };
 struct VertPlan {
@@ -723,7 +731,9 @@ public:
             // Keep the last pre-contact descent witness. Native contact may
             // already have arrested vertical velocity before riding publishes.
             if(f.airborne) {previous_=value;return;}
-            landing_gap_frame_={};
+            // P30 publishes correlated ground with only vertical lip support.
+            // Keep its original landing lineage until curved support is proven;
+            // otherwise subsequent contact-only mismatches lose that proof.
         }
         if(push_gap_selection_) {
             const bool resumed=f.flip_known && f.flip_id==-1 && f.selection_object==push_gap_selection_ &&
@@ -754,6 +764,7 @@ public:
             suspended_=false;
         }
         landing_.observe(value);
+        if(landing_.contact().valid || !landing_.takeoff().valid)landing_gap_frame_={};
         if(!f.airborne) {
             // Only a real supported riding observation records landing. A query
             // destination or a state departure on its own cannot do so.

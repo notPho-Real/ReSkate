@@ -89,3 +89,12 @@ confirmation for100ms and cannot be renewed by later contacts. It neither
 publishes a correlated input frame nor executes Revert. A subsequent admitted
 frame must still establish supported landing; the original trigger and landing
 input deadlines remain unchanged. No second transfer or Revert controller is added.
+
+P30 vertical-lip correction: a correlated ground frame with only vertical lip
+support does not retire the pending landing lineage. The first independently
+validated curved support publication starts physical confirmation; subsequent
+curved contacts cannot renew it. The original landing input deadline and100ms
+confirmation duration are unchanged. LT/RT stay exclusively reserved for landing;
+mixed frames never execute Revert or publish motion authority. Correlated supported
+landing is still mandatory. Invalid geometry, owner/action lineage and stale
+observations retain their rejection behavior. Native acceptance is pending.

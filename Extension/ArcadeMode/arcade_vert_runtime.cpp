@@ -92,6 +92,7 @@ Motion step(VertObservation observation,std::uint64_t now,const NativeInputOwner
         const auto retained=controller.publication_frame();
         const auto retained_live=controller.publication_sample();
 #endif
+        [[maybe_unused]] const bool had_landing=controller.landing().takeoff().valid;
         const char* gap_rejection="not_correlation";
         if(frame_reason && std::strcmp(frame_reason,"frame_correlation")==0 && correlation && live &&
            controller.observe_ramp_publication(observation,*correlation,*live,physical_owner,now)) {
@@ -119,7 +120,8 @@ Motion step(VertObservation observation,std::uint64_t now,const NativeInputOwner
         else controller.observe(observation);
 #if defined(DINGOSDK_DEV_TOOLS)
         static std::uint64_t last_unavailable{};
-        const bool lost_history=before!=controller.phase() && before!=VertPhase::idle && before!=VertPhase::cancelled;
+        const bool lost_history=(before!=controller.phase() && before!=VertPhase::idle && before!=VertPhase::cancelled) ||
+            (had_landing && !controller.landing().takeoff().valid);
         if(lost_history || now<last_unavailable || now-last_unavailable>=250) {
             last_unavailable=now;
             logging::log(logging::Level::info,logging::Channel::skater,
