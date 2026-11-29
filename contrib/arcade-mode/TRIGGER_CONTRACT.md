@@ -127,6 +127,17 @@ static support on the exact pending landing lineage. It cannot replace the curre
 observation or admit Revert, transfer or motion. Owner, actor, stance, generations,
 cadence, geometry and the existing100ms confirmation bound still apply. The first
 physical witness is immutable; a newer correlated original must confirm landing.
+
+P43 original-ground publication: a busy body observer can miss the original
+AIR/live-ground pair while the native publisher records that transition. A later
+original ground/live wheel-mask mismatch retains landing only with the exact AIR
+successor generations, actor, owner, stance, cadence and independently validated
+native support. The original ground timestamp must remain within the existing
+100ms AIR handoff; it anchors the same immutable confirmation window. This path
+grants no input or motion authority. A newer correlated supported frame must
+confirm landing, and both trucks are still required to execute Revert. LT/RT
+remain reserved during that confirmation instead of becoming ground commands.
+The generic two-step publication-gap limit is unchanged.
 The LT/RT edge keeps its original deadline and exclusive owner.
 
 P36 authenticates the native AIR→ground producer boundary: action, mode and

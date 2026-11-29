@@ -94,6 +94,18 @@ Motion step(VertObservation observation,std::uint64_t now,const NativeInputOwner
 #endif
         [[maybe_unused]] const bool had_landing=controller.landing().takeoff().valid;
         const char* gap_rejection="not_correlation";
+        if(!controller.landing_contact_pending() && frame_reason &&
+           std::strcmp(frame_reason,"frame_correlation")==0 && correlation && live &&
+           controller.observe_landing_publication(observation,*correlation,*live,physical_owner,now)) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE VERT GROUND PUBLICATION: ms={} original_ms={} step={} previous_ms={} first_support_ms={} input_authority=false.",
+                now,correlation->observed.sampled_at,correlation->observed.physics_step,previous.sampled_at,
+                controller.landing().support_publication_at());
+#endif
+            controller.unavailable(now,physical_owner,observation.enabled,observation.contested);
+            return {{},false,false,controller.preserves_native()};
+        }
         if(frame_reason && std::strcmp(frame_reason,"frame_correlation")==0 && correlation && live &&
            controller.observe_ramp_publication(observation,*correlation,*live,physical_owner,now)) {
 #if defined(DINGOSDK_DEV_TOOLS)

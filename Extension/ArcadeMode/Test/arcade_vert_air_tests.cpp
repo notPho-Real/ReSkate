@@ -435,6 +435,86 @@ struct LandingFixture {
     NativeInputCorrelation gap() const {return {o.native,NativeInputCorrelation::mode_changed|NativeInputCorrelation::contacts_changed};}
     NativeRequestSample live() const {NativeRequestSample s{};s.valid=true;s.state=201;s.crouch_mode=1;s.words[1]=0x8000;return s;}
 };
+void recorded_original_ground_landing_publication() {
+    // P43: last physical AIR step5135/ms2779, busy body reader at2838,
+    // original ground step5138/ms2871 and live rear contact at2888. The
+    // producer captured the intervening AIR5136 and ground5137, but the body
+    // observer missed their original/live boundary. Original ground is92ms
+    // after AIR; do not treat its109ms callback as a new flight observation.
+    using D=NativeInputCorrelation;
+    for(unsigned hz:{30u,60u,120u})for(unsigned channel:{0u,1u})for(unsigned fault=0;fault<28;++fault) {
+        LandingFixture x(hz,false);const auto air=x.o.native;const auto start=air.sampled_at;
+        x.c.unavailable(start+59,air.owner,true,false);
+        auto ground=x.o;ground.native.physics_step+=hz==30?2:3;ground.native.sampled_at=start+92;
+        ground.native.airborne=false;ground.native.state=100;ground.native.mode=1;ground.native.contacts=0xc000;
+        ++ground.native.air_departure;++ground.native.action_generation;++ground.native.mode_generation;
+        ++ground.native.flip_wait_generation;ground.native.contact_generation+=2;
+        ground.supported=true;ground.up=ground.contact_normal={0,.14639893f,.9892256f};
+        ground.velocity={0,-8.59f,.602f};ground.contacted_shape={7,8,9};
+        ground.native_ramp=patch(ground.position,ground.up);
+        ground.native_ramp.contacts[0].point[0]-=.2f;ground.native_ramp.contacts[1].point[0]+=.2f;
+        auto original=ground.native;auto live=x.live();live.state=100;live.words[1]=0x4000;
+        auto owner=air.owner;auto now=start+109;unsigned mismatch=D::contacts_changed;
+        if(fault==1)ground.supported=false;
+        if(fault==2)ground.native_ramp={};
+        if(fault==3)++original.owner_generation;
+        if(fault==4)++original.airborne_episode;
+        if(fault==5)++original.selection_object;
+        if(fault==6)original.stance_and_push=0x20;
+        if(fault==7)original.flip_id=2;
+        if(fault==8)ground.contested=true;
+        if(fault==9)ground.enabled=false;
+        if(fault==10)ground.contact_normal={0,-1,0};
+        if(fault==11)ground.velocity={0,0,0};
+        if(fault==12)++original.action_generation;
+        if(fault==13)++original.mode_generation;
+        if(fault==14)--original.flip_wait_generation;
+        if(fault==15)original.sampled_at=start+101;
+        if(fault==16)original.physics_step=air.physics_step+hz/10+1;
+        if(fault==17)original.physics_seconds*=2;
+        if(fault==18)++owner.core;
+        if(fault==19)original.airborne=true;
+        if(fault==20)live.state=101;
+        if(fault==21)live.words[1]=0;
+        if(fault==22)mismatch|=D::stance_changed;
+        if(fault==23)now=original.sampled_at+101;
+        if(fault==24)original.contact_generation=air.contact_generation;
+        if(fault==25)original.contact_generation=air.contact_generation+4;
+        if(fault==26)original.air_departure=air.air_departure;
+        if(fault==27)original.sampled_at=start+58;
+        ground.native.valid=false; // No correlated body/input frame is fabricated.
+        const bool retained=x.c.observe_landing_publication(ground,{original,mismatch},live,owner,now);
+        check(retained==(fault==0),"only authenticated original-ground lineage and real support retain P43 landing");
+        if(fault)continue;
+        x.c.unavailable(now,owner,true,false);
+        check(x.c.landing_contact_pending() && !x.c.landing().contact().valid &&
+            !x.c.eligible(original,now) && !x.c.consume(original,now,ground.velocity),
+            "mixed ground publication reserves history without admitting Revert or transfer motion");
+        check(x.c.landing().support_publication_at()==start+92,"first original ground owns the immutable physical witness");
+        TriggerPress press;press.press.sequence=1;press.press.at=now;
+        press.press.token={InputSource::triggers,static_cast<std::int16_t>(channel),InputEdge::press};
+        press.context=InputContext::ground;press.native=InputNativeContext::from_frame(original);
+        const auto reserved=qualify_vert_trigger(x.c,press,press.native,now);
+        check(reserved.owner==TriggerOwner::landing_revert && !reserved.ready,
+            "LT/RT during pending original-ground support reserves Revert without a ground command");
+        ground.native=original;++ground.native.physics_step;ground.native.sampled_at=start+114;
+        ground.native.contacts=0x4000;++ground.native.contact_generation;
+        auto expired=x.c;auto late=ground;late.native.sampled_at=start+193;
+        expired.observe(late);
+        check(!expired.landing_contact_pending() && !expired.landing().ready(late.native,late.native.sampled_at),
+            "original-ground support cannot extend the existing hundred-millisecond confirmation window");
+        x.c.observe(ground);
+        check(x.c.landing().contact().valid && !x.c.landing().ready(ground.native,ground.native.sampled_at),
+            "fresh supported rear contact confirms landing but cannot execute Revert before both trucks");
+        ++ground.native.physics_step;ground.native.sampled_at+=x.dt;
+        ground.native.contacts=0xc000;++ground.native.contact_generation;x.c.observe(ground);
+        check(x.c.landing().ready(ground.native,ground.native.sampled_at),"correlated both-truck successor permits physical Revert");
+        press.press.at=ground.native.sampled_at;press.native=InputNativeContext::from_frame(ground.native);
+        const auto claim=qualify_vert_trigger(x.c,press,press.native,press.press.at);
+        check(claim.owner==TriggerOwner::landing_revert && claim.ready,
+            "fresh LT/RT belongs to physical landing Revert instead of ordinary ground setup or Switch");
+    }
+}
 void recorded_landing_support_publication() {
     // The actual publisher retires AIR's flip wait on the ground transition.
     // P36 retained the landing edge but discarded support because the bridge
@@ -2261,4 +2341,4 @@ void input_edges() {
     }
 }
 }
-int main(){recorded_landing_support_publication();recorded_confirmed_takeoff_lock_gap();recorded_correlated_ground_before_support();correlated_ground_publication_negative_controls();recorded_landing_worker_handoff();recorded_ground_revert_reservation();recorded_ramp_contact_churn();recorded_landing_contact_churn();recorded_lip_contact_handoff();recorded_takeoff_skipped_air_publication();recorded_takeoff_idle_push_clear();vertical_lip_return();recorded_stale_plan_recovery();recorded_short_takeoff_confirmation();confirmed_takeoff_publication();recorded_curved_landing_speed();native_level_out_handoff();recorded_contact_publications();publication_rejection_evidence();direct_landing_contact_boundary();recorded_push_onset_takeoff();landing_contact_boundary();push_clear_boundary();idle_air_mode_boundary();publication_contact_boundary();retained_rear_wheel();original_contact_support();trigger_qualification();landing_windows();low_speed_level_out();lifecycle();contact_departure_delay();unavailable_snapshots();released_snapshot_gaps();occupied_actor_expiry();destinations();staged_races_and_orientation();destination_contact_landing();unchanged_motion();session_trigger_ownership();transfer_preserves_grab_producer();vert_trigger_manual_entry();held_transfer_intent();input_edges();std::cout<<checks<<" vert checks passed\n";}
+int main(){recorded_original_ground_landing_publication();recorded_landing_support_publication();recorded_confirmed_takeoff_lock_gap();recorded_correlated_ground_before_support();correlated_ground_publication_negative_controls();recorded_landing_worker_handoff();recorded_ground_revert_reservation();recorded_ramp_contact_churn();recorded_landing_contact_churn();recorded_lip_contact_handoff();recorded_takeoff_skipped_air_publication();recorded_takeoff_idle_push_clear();vertical_lip_return();recorded_stale_plan_recovery();recorded_short_takeoff_confirmation();confirmed_takeoff_publication();recorded_curved_landing_speed();native_level_out_handoff();recorded_contact_publications();publication_rejection_evidence();direct_landing_contact_boundary();recorded_push_onset_takeoff();landing_contact_boundary();push_clear_boundary();idle_air_mode_boundary();publication_contact_boundary();retained_rear_wheel();original_contact_support();trigger_qualification();landing_windows();low_speed_level_out();lifecycle();contact_departure_delay();unavailable_snapshots();released_snapshot_gaps();occupied_actor_expiry();destinations();staged_races_and_orientation();destination_contact_landing();unchanged_motion();session_trigger_ownership();transfer_preserves_grab_producer();vert_trigger_manual_entry();held_transfer_intent();input_edges();std::cout<<checks<<" vert checks passed\n";}

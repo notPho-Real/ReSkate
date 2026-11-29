@@ -424,6 +424,47 @@ public:
     }
     bool observe_landing_publication(const VertObservation& value,const NativeInputCorrelation& correlation,
             const NativeRequestSample& live,const NativeInputOwner& owner,std::uint64_t now) noexcept {
+        if(!landing_gap_frame_.valid) {
+            const auto& f=correlation.observed;
+            const auto& air=previous_.native;
+            // P43's busy body reader missed the original AIR/live-ground pair.
+            // The next original already proves ground while live wheel masks
+            // change again. Reuse the original-ground boundary from observe(),
+            // with exact producer generations and independently read support.
+            // This cannot bridge an arbitrary gap or publish input authority.
+            if((phase_!=VertPhase::native_air && phase_!=VertPhase::requested &&
+                phase_!=VertPhase::released && phase_!=VertPhase::native_owned) ||
+               takeoff_gap_frame_.valid || !same_flight(air) || !landing_.flight(air) ||
+               !f.valid || !live.valid || !owner.valid() || owner!=air.owner || f.owner!=owner ||
+               f.owner_generation!=air.owner_generation ||
+               correlation.mismatches!=NativeInputCorrelation::contacts_changed ||
+               f.airborne || f.rail_family || air.state!=201 || air.mode!=2 || air.contacts ||
+               f.airborne_episode!=air.airborne_episode || f.air_departure!=air.air_departure+1 ||
+               (f.state!=100 && f.state!=103) || live.state!=f.state || f.mode!=1 || live.crouch_mode!=1 ||
+               !vert_riding_contact_mask(f.state,f.contacts) ||
+               !vert_riding_contact_mask(live.state,live.words[1]&0xc000u) ||
+               f.contacts==(live.words[1]&0xc000u) || f.stance_and_push!=air.stance_and_push ||
+               (live.words[0]&0x60u)!=f.stance_and_push ||
+               !f.flip_known || f.flip_id!=-1 || !air.flip_known || air.flip_id!=-1 ||
+               !f.selection_object || f.selection_object!=air.selection_object ||
+               f.action_generation!=air.action_generation+1 || f.mode_generation!=air.mode_generation+1 ||
+               f.flip_wait_generation!=air.flip_wait_generation+1 ||
+               f.physics_step<=air.physics_step || !std::isfinite(f.physics_seconds) ||
+               std::abs(f.physics_seconds-air.physics_seconds)>=.00001f ||
+               static_cast<double>(f.physics_step-air.physics_step)*f.physics_seconds>.100001 ||
+               f.contact_generation<=air.contact_generation ||
+               f.contact_generation-air.contact_generation>f.physics_step-air.physics_step ||
+               f.sampled_at<=air.sampled_at || f.sampled_at-air.sampled_at>100 ||
+               f.sampled_at<=unavailable_at_ || now<f.sampled_at || now-f.sampled_at>100 ||
+               !vert_ramp_contacts(value.native_ramp.contacts,value.position,value.up).valid)return false;
+            auto landing=landing_;
+            auto support=value;support.native=f;
+            if(!landing.publication(air,f.sampled_at) || !landing.support_publication(support))return false;
+            landing_=landing;landing_gap_frame_=air;landing_gap_at_=f.sampled_at;
+            mode_gap_selection_=0;phase_=VertPhase::cancelled;
+            plan_={};released_plan_={};request_=0;suspended_=false;
+            return true;
+        }
         if(!landing_gap_frame_.valid || !publication_gap(correlation,live,owner,now))return false;
         const auto& f=correlation.observed;
         const auto& gap=landing_gap_frame_;

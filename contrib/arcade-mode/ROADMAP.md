@@ -3,6 +3,22 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
+Latest checkpoint: `12409147`, full green CI46319431810 and verified experimental
+installer/DLL. P43 retains3,278/3,278 compact controller records with zero drops.
+It stops before Revert: a busy body reader misses the AIR→ground pair, then the
+contact-gap rejection discards landing history before RT. Native source packets
+prove AIR5135/5136, ground5137, and ground/live contact mismatch5138; RT5139 is
+misclassified as ground Switch. Later gameplay inputs are withheld.
+
+The correction authenticates that original-ground publication with exact native
+successor generations and real static support, reusing the existing landing
+window. It grants no motion until a newer correlated frame confirms support and
+both trucks permit Revert. The old source fails the recorded replay;10,696 focused
+vert checks pass with LT/RT parity at30/60/120Hz, expiry and invalid-lineage/geometry
+rejection. Generic gap limits and physical thresholds are unchanged. Exact-candidate
+native verification and repeatable whole-line banking remain pending. All185
+rollback snapshots survive normal close; the Deck lease is revoked.
+
 Current completion work (November29): `fa088ae3` passes full CI46313114672,
 including149 Windows preflight and137 integration tests. P42 completes genuine
 vert, physical Revert (171.7° board/162.5° hips), seamless native101→100 Manual,
