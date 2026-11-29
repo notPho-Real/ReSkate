@@ -79,3 +79,13 @@ actor, episode and stance, exactly two original steps and the corresponding
 action/mode/contact generations. History retention itself grants no transfer,
 Revert or ground command. Existing fresh-frame qualification and exclusive
 trigger consumption remain authoritative. No trajectory or actuator changes.
+
+
+P29 landing support correction: contact-only original/live wheel-mask changes
+may retain the first independently validated native static-support witness.
+Owner, episode, actor, stance, action/mode/contact generations and elapsed
+original steps must match the pending landing. That witness bounds physical
+confirmation for100ms and cannot be renewed by later contacts. It neither
+publishes a correlated input frame nor executes Revert. A subsequent admitted
+frame must still establish supported landing; the original trigger and landing
+input deadlines remain unchanged. No second transfer or Revert controller is added.

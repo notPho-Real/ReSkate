@@ -3,28 +3,27 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): the compiled experimental candidate
-`c1eafddb` passes full CI46244280645 (149 preflight, 137 integration).
-Its installer is verified; the accepted updater remains unchanged.
-The current input correction prepares a queued Manual's partial RS pressure
-during its own observed landing Revert101, then hands it to the normal Manual
-adapter when that actor returns to100. Generic101 grants no input authority.
-The prior source fails the new preparation regression; both directions and
-LT/RT pass at30/60/120Hz. Native uninterrupted support remains unverified.
+Current completion work (November29): experimental candidate `91e52f67`
+passes full CI46250511209 (149 preflight,137 integration), with a verified installer.
+P29 recognizes genuine native vert takeoff, but its landing Revert never starts;
+the runner correctly withholds Manual/Ollie/Flip. All177 rollback snapshots survive.
 
-P28 on that exact DLL reaches genuine native vert flight, but no Revert101.
-Twenty original RT polls are retained; Manual/Ollie/Flip were withheld by the
-native gate. Original AIR begins66ms after retained support and is confirmed
-by an original200 publication. A busy body observer at140ms still expires
-against the older ground sample. The focused replay reproduces this failure.
-The pending correction keeps the support-to-departure deadline at100ms and
-bounds confirmation by the immutable native AIR start. The observed two-step
-200→201/idle progression also requires original action/mode/contact generations.
-It grants no input or motion until fresh correlated AIR confirms the episode.
-8,749 vert and95,472 runtime/query checks pass; prior source fails the new case.
-This correction is not yet compiled into a DLL or native-verified. P28 is closed;
-all176 rollback snapshots survive. Its early-exit capture lacks a retained end
-footer, so full capture completeness remains unclaimed. Switch remains blocked.
+P29 retains original AIR→ground publication followed by rear/both/front/both
+wheel masks. The first correlated body arrives109ms after the landing publication,
+after its100ms confirmation window. The pending correction retains independently
+validated native static support during contact-only publication mismatch. Its
+first physical witness bounds confirmation; repeated contacts cannot renew it.
+A correlated frame is still required to execute Revert, and the original landing
+input deadline is unchanged. Prior runtime fails the new timing regression;
+8,961 vert and95,596 runtime/query checks pass. Native confirmation is pending.
+The queued Manual preparation during the Revert actor remains unchanged.
+P29's post-OFF log drain lost rotation continuity; capture completeness is unclaimed.
+Switch remains blocked and the candidate remains **not owner-ready**.
+
+P28's takeoff correction is now compiled into91e52f67. Original AIR confirmation
+uses its immutable native start within the unchanged100ms support-to-departure
+deadline. P29 establishes recognized takeoff on that exact candidate; it does not
+establish the mandatory uninterrupted Vert→Revert→Manual combo.
 
 The compiled source correction covers P22's correlated-ground publication path.
 A fresh native ground frame can precede the contact bridge without generating

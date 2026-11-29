@@ -105,6 +105,29 @@ public:
         if(!publication_at_)publication_at_=now;
         return now>=publication_at_ && now-publication_at_<=100;
     }
+    // A confirmed ground publication can straddle changing wheel masks while
+    // the body callback already has native static support. Retain its first
+    // physical witness only; a fully correlated frame must still admit Revert.
+    bool support_publication(const VertObservation& value) noexcept {
+        using namespace vert_math;
+        const auto& f=value.native;
+        const auto& air=last_air_.native;
+        if(!publication_at_ || contact_.valid || !air.valid || !f.valid ||
+           !value.enabled || value.contested || !value.supported ||
+           f.owner!=air.owner || f.owner_generation!=air.owner_generation ||
+           f.airborne || f.rail_family || f.airborne_episode!=air.airborne_episode ||
+           f.air_departure!=air.air_departure+1 || (f.state!=100 && f.state!=103) || f.mode!=1 ||
+           !vert_riding_contact_mask(f.state,f.contacts) ||
+           f.sampled_at<publication_at_ || f.sampled_at-publication_at_>100 ||
+           !finite(value.position) || !finite(value.velocity) || !finite(value.up) ||
+           !value.native_ramp.valid || !value.contacted_shape.world) return false;
+        auto normal=value.contact_normal;
+        if(!unit(normal) || normal[1]<-.01f || dot(value.up,normal)<.5f ||
+           length(sub(value.velocity,scale(normal,dot(value.velocity,normal))))<1) return false;
+        if(!support_contact_.valid)support_contact_=f;
+        return true;
+    }
+    std::uint64_t support_publication_at() const noexcept {return support_contact_.sampled_at;}
     void observe(const VertObservation& value) noexcept {
         using namespace vert_math;
         if(!takeoff_.native.valid)return;
@@ -126,7 +149,7 @@ public:
             if(f.sampled_at-contact_started_at()>after_ms)reset();
             return;
         }
-        const auto witness=lip_contact_.valid?lip_contact_.sampled_at:publication_at_?publication_at_:previous.sampled_at;
+        const auto witness=support_contact_.valid?support_contact_.sampled_at:publication_at_?publication_at_:previous.sampled_at;
         if(f.sampled_at<witness || f.sampled_at-witness>100 || f.sampled_at-takeoff_.native.sampled_at<150 ||
            last_air_.velocity[1]>=-.1f) {reset();return;}
         // State publication may lead contact by an original step. It cannot
@@ -136,7 +159,7 @@ public:
             // passive contact bridge has geometry. No mismatch callback runs
             // on this path. Anchor the same bounded publication handoff here;
             // later ground samples cannot renew it or prove physical support.
-            if(!publication_at_ && !lip_contact_.valid &&
+            if(!publication_at_ && !support_contact_.valid &&
                (f.state==100 || f.state==103) && f.mode<=1 &&
                vert_riding_contact_mask(f.state,f.contacts) &&
                f.flip_known && f.flip_id==-1 && f.selection_object &&
@@ -160,7 +183,7 @@ public:
         // repeated wall contacts cannot renew either deadline. Vertical support
         // still cannot execute Revert or rearm airborne transfer authority.
         if(normal[1]<.1f) {
-            if(!lip_contact_.valid)lip_contact_=f;
+            if(!support_contact_.valid)support_contact_=f;
             return;
         }
         contact_=f;
@@ -212,9 +235,10 @@ public:
     }
     bool contact_publication_pending(const InputNativeContext& current,std::uint64_t now) const noexcept {
         const auto& air=last_air_.native;
-        const auto& witness=lip_contact_.valid?lip_contact_:air;
-        const bool pending=publication_at_ ? now>=publication_at_ && now-publication_at_<=100 : lip_contact_.valid ?
+        const auto& witness=support_contact_.valid?support_contact_:air;
+        const bool pending=support_contact_.valid ?
             current.physics_step>=witness.physics_step && now>=witness.sampled_at && now-witness.sampled_at<=100 :
+            publication_at_ ? now>=publication_at_ && now-publication_at_<=100 :
             current.physics_step>air.physics_step && current.physics_step-air.physics_step<=2 &&
             current.sampled_at>=air.sampled_at && current.sampled_at-air.sampled_at<=100;
         return !contact_.valid && air.valid && pending && current.fresh(now) && !current.airborne && !current.rail_family &&
@@ -233,10 +257,10 @@ public:
     const NativeInputFrame& approach_frame() const noexcept {return approach_;}
 private:
     std::uint64_t contact_started_at() const noexcept {
-        return publication_at_?publication_at_:lip_contact_.valid?lip_contact_.sampled_at:contact_.sampled_at;
+        return publication_at_?publication_at_:support_contact_.valid?support_contact_.sampled_at:contact_.sampled_at;
     }
     VertObservation takeoff_{},last_air_{};
-    NativeInputFrame approach_{},contact_{},lip_contact_{};
+    NativeInputFrame approach_{},contact_{},support_contact_{};
     std::uint64_t publication_at_{};
 };
 struct VertPlan {
@@ -390,6 +414,21 @@ public:
         publication_frame_={};
         return true;
     }
+    bool observe_landing_publication(const VertObservation& value,const NativeInputCorrelation& correlation,
+            const NativeRequestSample& live,const NativeInputOwner& owner,std::uint64_t now) noexcept {
+        if(!landing_gap_frame_.valid || !publication_gap(correlation,live,owner,now))return false;
+        const auto& f=correlation.observed;
+        const auto& gap=landing_gap_frame_;
+        if(f.action_generation!=gap.action_generation+1 || f.mode_generation!=gap.mode_generation+1 ||
+           f.flip_wait_generation!=gap.flip_wait_generation || f.contact_generation<=gap.contact_generation ||
+           f.contact_generation-gap.contact_generation>f.physics_step-gap.physics_step ||
+           !vert_ramp_contacts(value.native_ramp.contacts,value.position,value.up).valid)return false;
+        // publication_gap checks original owner, actor, episode, stance, cadence,
+        // elapsed steps and the exact contact-only mismatch before this geometry
+        // can continue history. Do not publish this mixed frame to input readers.
+        auto support=value;support.native=correlation.observed;
+        return landing_.support_publication(support);
+    }
     // The native publisher and body writer can straddle a contact/state edge.
     // This retains history only. It cannot manufacture an admitted input frame,
     // refresh a launch deadline, execute a plan, or establish a landing.
@@ -467,7 +506,7 @@ public:
             // lineage without restarting the first live-contact clock or
             // treating that publication as physical support.
             return correlation.mismatches==D::contacts_changed &&
-                now>=landing_gap_at_ && now-landing_gap_at_<=100 && now>=f.sampled_at && now-f.sampled_at<=100 &&
+                now>=landing_witness() && now-landing_witness()<=100 && now>=f.sampled_at && now-f.sampled_at<=100 &&
                 f.physics_step>gap.physics_step && std::isfinite(f.physics_seconds) &&
                 std::abs(f.physics_seconds-gap.physics_seconds)<.00001f &&
                 static_cast<double>(f.physics_step-gap.physics_step)*f.physics_seconds<=.100001 &&
@@ -672,7 +711,7 @@ public:
             const auto& gap=landing_gap_frame_;
             const bool contact=f.contacts==0x4000u || f.contacts==0x8000u || f.contacts==0xc000u;
             const bool resumed=f.owner==gap.owner && f.owner_generation==gap.owner_generation &&
-                f.sampled_at>=landing_gap_at_ && f.sampled_at-landing_gap_at_<=100 &&
+                f.sampled_at>=landing_witness() && f.sampled_at-landing_witness()<=100 &&
                 f.physics_step>gap.physics_step && std::abs(f.physics_seconds-gap.physics_seconds)<.00001f &&
                 static_cast<double>(f.physics_step-gap.physics_step)*f.physics_seconds<=.100001 &&
                 f.airborne_episode==gap.airborne_episode && !f.rail_family && f.mode==1 &&
@@ -897,12 +936,16 @@ public:
     float gravity() const noexcept {return gravity_samples_>=2?gravity_:0;}
     VertPhase phase() const noexcept {return phase_;}
 private:
+    std::uint64_t landing_witness() const noexcept {
+        const auto physical=landing_.support_publication_at();
+        return physical?physical:landing_gap_at_;
+    }
     std::uint64_t publication_witness() const noexcept {
         // A confirmed original AIR proves departure inside the unchanged
         // support deadline. Its immutable native start bounds publication
         // confirmation; do not expire it against the earlier ground sample,
         // or let later AIR observations renew this100ms clock.
-        return landing_gap_frame_.valid?landing_gap_at_:takeoff_gap_frame_.valid?
+        return landing_gap_frame_.valid?landing_witness():takeoff_gap_frame_.valid?
             takeoff_gap_frame_.airborne_started_at:previous_.native.sampled_at;
     }
     VertPhase phase_{};

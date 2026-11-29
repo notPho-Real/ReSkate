@@ -106,6 +106,14 @@ Motion step(VertObservation observation,std::uint64_t now,const NativeInputOwner
         }
         const bool transition=frame_reason && std::strcmp(frame_reason,"frame_correlation")==0 &&
             correlation && live && controller.publication_gap(*correlation,*live,physical_owner,now,&gap_rejection);
+        if(transition && controller.observe_landing_publication(observation,*correlation,*live,physical_owner,now)) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE VERT LANDING SUPPORT: ms={} original_ms={} step={} first_support_ms={} original_contacts={} live_contacts={} input_authority=false.",
+                now,correlation->observed.sampled_at,correlation->observed.physics_step,
+                controller.landing().support_publication_at(),correlation->observed.contacts,live->words[1]&0xc000u);
+#endif
+        }
         if(transition || (frame_reason && std::strcmp(frame_reason,"frame_lock_busy")==0))
             controller.unavailable(now,physical_owner,observation.enabled,observation.contested);
         else controller.observe(observation);
