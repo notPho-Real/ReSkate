@@ -131,7 +131,20 @@ public:
            last_air_.velocity[1]>=-.1f) {reset();return;}
         // State publication may lead contact by an original step. It cannot
         // extend the last AIR timestamp or establish landing by itself.
-        if(!value.supported)return;
+        if(!value.supported) {
+            // P22 publishes a fully correlated riding frame before the
+            // passive contact bridge has geometry. No mismatch callback runs
+            // on this path. Anchor the same bounded publication handoff here;
+            // later ground samples cannot renew it or prove physical support.
+            if(!publication_at_ && !lip_contact_.valid &&
+               (f.state==100 || f.state==103) && f.mode<=1 &&
+               vert_riding_contact_mask(f.state,f.contacts) &&
+               f.flip_known && f.flip_id==-1 && f.selection_object &&
+               f.selection_object==previous.selection_object &&
+               f.stance_and_push==previous.stance_and_push)
+                (void)publication(previous,f.sampled_at);
+            return;
+        }
         auto normal=value.contact_normal;
         // A curved transition can carry speed mostly vertically at touchdown.
         // Require motion along its actual support plane, not world-horizontal

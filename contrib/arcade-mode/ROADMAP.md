@@ -3,22 +3,45 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November28): `3f037882` passes full CI46208704576
-(148 preflight,137 integration) and its experimental installer is verified.
-P14 still finds no native Switch foot change after native consumer/priority4
-admission; animation mirroring and riding-switch values stay false. P15s finds
-TwoFeetOnBoard unavailable before RT, so its eligibility gate withholds the edge;
-this does not justify another timing change. P16 verifies the contact-worker fix:
-live records revalidate across workers and qualified landing reaches native101.
-The full chain still fails before Manual exit: the consumed Manual diagonal leaks
-into native steering for780ms after Revert playback, with rotation overshoot.
-Early steep board/body projection and a150.323ms observation gap also invalidate
-physical acceptance; thresholds remain unchanged. New session source reserves
-only that held queued gesture until release/interruption or actual admission.
-The new replay fails179 assertions against prior source and passes after the fix;
-1,541 native-readiness and6,700 Manual entry checks also pass. Native verification
-of this input correction remains pending. The full combo and Switch remain
-unaccepted; this is **not owner-ready**. All172 rollbacks survive.
+Current completion work (November28): the compiled experimental candidate
+`2da0b35e` passes full CI46213301738 (148 preflight, 137 integration).
+Its installer is verified; the accepted updater remains unchanged.
+
+The next source correction covers P22's correlated-ground publication path.
+A fresh native ground frame can precede the contact bridge without generating
+a frame-mismatch callback. It now anchors the existing 100ms landing handoff,
+just as the mismatch path does. Owner, flight, actor and stance must match;
+ground publication grants no physical Revert authority. Independent curved
+support is still required. Repeated ground samples cannot renew the deadline.
+The retained timing replay fails against prior source;8,317 focused vert checks
+cover LT/RT parity, expiry and invalid publication/ownership/geometry. This
+correction still requires a compiled candidate and native full-chain acceptance.
+
+Mandatory gates remain **unaccepted; not owner-ready**:
+
+- Switch: P14 schedules the native ChangeStance branch at priority4 without
+  changing leading foot. P18s also finds no change from stock B double-tap with
+  actual TwoFeetOnBoard eligibility. The unresolved boundary is native actor
+  selection/execution; additional input-timing changes are not justified.
+- Vert→Revert→Manual→Ollie→ascending Flip→whole-combo bank: P21 measures
+  209.30-degree board and207.76-degree hips turns on actual support, then
+  3.448seconds of supported Manual (127 qualified samples), with visible stable
+  balance HUD. Ollie was withheld by the test worker's redundant post-hold
+  observer reset. The worker now retains the same qualified Manual stream;
+  23 replay checks preserve the physical, freshness and balance limits.
+  P22 stops earlier: the landing reservation is lost before native Revert101,
+  despite subsequent Manual entry. It motivates the source correction above.
+  Neither trace establishes the full combo or its native bank.
+- Exact-candidate P20 verifies normal OFF/controller restoration:549 focused,
+  unmasked packets pass through unchanged, including LT/RT, steering and A/X;
+  180 OFF camera ticks have zero writes. All3,101 OFF capture records survive
+  without drops (complete-source remains false). ON records172 ticks and198
+  camera writes. No direct active-actuator OFF claim.
+- Preserve earlier native Ollie/Nollie, Manual→Pivot→Manual, ascending Flip and
+  bank evidence, generalized wallplants, Casper and the integrated vert route.
+
+P22 is closed and all173 rollback snapshots are preserved. Exact physical traces
+and private test-worker corrections remain outside Git. No feature expansion.
 
 Prior completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native
