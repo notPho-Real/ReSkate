@@ -3,11 +3,24 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): runtime `1b6f5026` compiles and passes137
-integration tests in CI46305698087. Its test-composition correction `8908f575`
-passes149 Windows preflight tests in CI46307083512; runtime sources are identical.
-These separate results qualify engineering trials, not a full green release.
-All183 rollback snapshots remain; the Deck is closed and released.
+Current completion work (November29): `fa088ae3` passes full CI46313114672,
+including149 Windows preflight and137 integration tests. P42 completes genuine
+vert, physical Revert (171.7° board/162.5° hips), seamless native101→100 Manual,
+3.480seconds of balance, ascending native Kickflip and supported landing.
+Existing physical thresholds pass. All184 rollback snapshots remain; the Deck
+is closed and released. Switch implementation is assigned to a separate engineer.
+
+P42 is **not accepted**:35 of11,158 controller records drop during Revert, and
+the log reader interrupts the bank tail. The410-point native whole-line bank is
+observed only after cleanup OFF, so natural banking is still unverified. P24's
+418-point pre-OFF bank remains the successful reference, not a substitute receipt.
+The existing compact selected-controller capture now supports20seconds with a
+finite duration-scaled row budget; queue sizes and strict loss accounting remain
+unchanged.38,232 production capture and4,431 telemetry checks pass, including
+30/60/120Hz payload edges and overflow rejection. A private reader correction
+passes20 checks for intermediate native log rotation and invalid/unread archives.
+Next: build this diagnostic correction, then require complete controller evidence
+and pre-OFF banking on repeat exact-candidate runs. No physical gate is relaxed.
 
 P37 passes the corrected AIR→ground publication boundary, measures a physical
 Revert and3.689seconds of Manual, but loses65 controller records. P39 rejects
@@ -25,13 +38,13 @@ the first Manual sample. The full combo remains unaccepted. A cleanup defect
 loses the final controller packets;16 offline checks now cover diagnostic draining
 after physical rejection. No physical threshold is relaxed.
 
-The next source correction retires landing Revert steering at its observed native
+The `fa088ae3` correction retires landing Revert steering at its observed native
 101→100 return, rather than waiting for delayed client Manual admission. The queued
 successor retains neutral LS and its existing RS preparation. The previous source
 fails this regression;14,225 input-session checks,648 takeoff,326 jump-idle checks,
-landing LT/RT handoff parity,96 trigger-dispatch and409 setup checks pass. Exact
-native validation is pending. This is a demonstrated input-boundary defect, not
-proof of the cause of P41b's physical contact.
+landing LT/RT handoff parity,96 trigger-dispatch and409 setup checks pass. P42
+reaches the full physical chain on that exact candidate. This is an input
+boundary correction, not proof of the cause of P41b's physical contact.
 Native Switch and the complete combo remain **not owner-ready**.
 
 Earlier retained evidence:

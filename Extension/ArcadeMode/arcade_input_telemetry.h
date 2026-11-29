@@ -561,7 +561,7 @@ class CaptureCorrelationProducer {
     std::array<CompactPoll,4> compact_polls_{};
     std::uint64_t compact_completed_{},compact_emitted_{},compact_returned_{};
     unsigned compact_selected_{4},compact_withdrawal_{};
-    static constexpr unsigned compact_poll_limit=384;
+    unsigned compact_poll_limit_{384};
     unsigned scope_{};bool active_{},known_{true},overflow_{};
     static bool fresh(const NativeInputFrame& f,std::uint64_t now) noexcept {
         return f.valid&&f.owner.valid()&&f.owner_generation&&f.contact_generation&&f.action_generation&&f.physics_step&&
@@ -622,7 +622,7 @@ class CaptureCorrelationProducer {
         if(same&&!withdrawal)return false;
         before={d,f.owner,readiness.owner,binding.owner,f.owner_generation,f.contact_generation,
             f.action_generation,f.physics_step,f.sampled_at,valid,true};
-        if(compact_emitted_>=compact_poll_limit){omitted(1);lost();return false;}
+        if(compact_emitted_>=compact_poll_limit_){omitted(1);lost();return false;}
         row.source_sequence=++compact_emitted_;return true;
     }
 public:
@@ -678,6 +678,10 @@ public:
         if(active_||!duration||duration>input_capture_duration_limit(scope)||!scope||(scope>127&&scope!=255)||(!(scope&96)&&!fresh(f,now))||next_==UINT64_MAX||duration>UINT64_MAX-now)return false;
         schema4_=scope==255;observational_=(scope&96)!=0;owners_={};polls_={};next_poll_=0;id_=++next_;started_=now;until_=now+duration;scope_=schema4_?127u:scope;proof_=f;expected_=0;drops_=drops;semantic_attempted_=semantic_queue_lost_=0;sequences_={};known_=true;overflow_=drops==UINT64_MAX;active_=true;
         compact_polls_={};compact_completed_=compact_emitted_=compact_returned_=0;compact_selected_=4;compact_withdrawal_=0;
+        // Preserve short-capture bounds. Whole-combo captures allow two selected
+        // publications per 120 Hz step plus payload changes, at most 5120 rows.
+        // Exceeding the budget still records loss; it never samples away edges.
+        compact_poll_limit_=duration>5000?static_cast<unsigned>((duration*256+999)/1000):384u;
         auto r=snapshot(now,f);r.kind=CaptureCorrelationKind::begin;r.events_known=true;r.drop_begin=r.drop_end=drops;r.overflow=overflow_;
         // Lost begin remains an incomplete capture, never silently restarted.
         sink(r);return true;

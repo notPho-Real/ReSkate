@@ -404,20 +404,36 @@ void compact_accounting(){
         check(capture_correlation_complete(footer)&&footer.expected==351&&footer.drained==351&&!footer.dropped&&
             footer.events_known&&!footer.overflow,"measured selected-row demand closes without missing evidence or hidden loss");
     }
-    for(unsigned count:{384u,385u}){
-        reset();begin(103);auto begin_row=drain();std::vector<CaptureCorrelationEvidence> rows=begin_row;
+    for(const auto& [duration,limit]:{std::pair{1000u,384u},{5000u,384u},{5001u,1281u},{20000u,5120u}})
+    for(unsigned count:{limit,limit+1}){
+        reset();begin(103,duration);auto begin_row=drain();std::vector<CaptureCorrelationEvidence> rows=begin_row;
         for(unsigned i=0;i<count;++i){
-            clock_ms=1000+i;ControllerPollCapture c{};check(begin_controller_poll(1,c),"bounded capture reserves all completed polls");
+            clock_ms=1000+(i*(duration-1))/count;ControllerPollCapture c{};check(begin_controller_poll(1,c),"bounded capture reserves all completed polls");
             c.proof=frame(clock_ms,i+1);c.details=controller_capture_context(clock_ms,1).details;
             c.details.poll_started=c.details.raw_ms=c.details.remap_ms=c.details.returned_ms=clock_ms;
             c.details.raw.buttons=static_cast<std::uint16_t>(i&1u);complete_controller_poll(c);
             auto part=drain();rows.insert(rows.end(),part.begin(),part.end());
         }
         input_capture_correlation.end(clock_ms,{},telemetry.client.dropped(),capture_row);auto end=drain();
-        check(rows.size()==385&&end.size()==1,"exact384 compact rows is the hard output bound");
+        check(rows.size()==limit+1&&end.size()==1,"compact rows retain an explicit interval-specific hard output bound");
         for(unsigned i=1;i<rows.size();++i)check(rows[i].ordinal==i&&rows[i].source_sequence==i,"compact row and global ordinal sequences are contiguous without ticket gaps");
-        check(end[0].expected==count&&end[0].complete==(count==384)&&end[0].events_known==(count==384)&&end[0].overflow==(count==385),
-            "385th selected observation is counted once as loss, never silent truncation");
+        check(end[0].expected==count&&end[0].complete==(count==limit)&&end[0].events_known==(count==limit)&&end[0].overflow==(count>limit),
+            "first observation beyond the finite budget is counted as loss, never silent truncation");
+    }
+    for(unsigned hz:{30u,60u,120u}){
+        reset();begin(103,20000);auto rows=drain();
+        for(unsigned i=0;i<20*hz*2;++i){
+            clock_ms=1000+(i*1000)/(hz*2);ControllerPollCapture c{};
+            check(begin_controller_poll(1,c),"whole-combo trace reserves each selected publication");
+            c.proof=frame(1000+(i/2*1000)/hz,1+i/2);
+            c.details=controller_capture_context(clock_ms,1).details;
+            c.details.poll_started=c.details.raw_ms=c.details.remap_ms=c.details.returned_ms=clock_ms;
+            c.details.returned.rt=static_cast<std::uint8_t>(i%2?255:0);
+            complete_controller_poll(c);auto part=drain();rows.insert(rows.end(),part.begin(),part.end());
+        }
+        input_capture_correlation.end(clock_ms,frame(clock_ms,20*hz),telemetry.client.dropped(),capture_row);auto end=drain();
+        check(rows.size()==1+40*hz&&end.size()==1&&end[0].expected==40*hz&&end[0].complete&&
+            end[0].events_known&&!end[0].overflow,"twenty seconds at 30/60/120 Hz retain both same-step trigger edges without loss");
     }
     for(unsigned fault=0;fault<8;++fault){
         reset();begin(103);(void)drain();ControllerPollCapture first{},second{};

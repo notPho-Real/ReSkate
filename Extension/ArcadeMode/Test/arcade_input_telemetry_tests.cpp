@@ -544,9 +544,9 @@ void capture_producer_drain(){
     for(unsigned scope:{31u,32u,39u,64u,96u,103u,127u,255u}) {
         CaptureCorrelationProducer producer;std::vector<CaptureCorrelationEvidence> rows;
         auto sink=[&](const auto& row){rows.push_back(row);return true;};const auto f=capture_frame();
-        const auto limit=scope==96?20000u:scope==255?1000u:5000u;
+        const auto limit=scope==96||scope==103?20000u:scope==255?1000u:5000u;
         check(!producer.begin(1000,limit+1,scope,f,0,sink),"every capture retains an explicit finite duration ceiling");
-        check(producer.begin(1000,limit,scope,f,0,sink),"only the exact controller-only pair permits a whole-combo capture");
+        check(producer.begin(1000,limit,scope,f,0,sink),"only controller-only and compact scopes permit a whole-combo capture");
         check(!producer.begin(1001,limit,scope,f,0,sink),"an active capture cannot be restarted or extended");
         producer.maintain(1001+limit,capture_frame(1001+limit,11),0,sink);
         check(!producer.active() && rows.back().kind==CaptureCorrelationKind::end,
