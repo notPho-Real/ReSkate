@@ -115,6 +115,12 @@ RS pressure, manufacture a trigger edge or renew a queued command. Runtime suppo
 and balance correction accept this explicit neutral LS reservation without treating
 it as another action. Other auxiliary writers retain their conflict checks.
 
+When that original landing Revert returns from native101 to100, its LS trajectory
+retires immediately for the queued successor, even if client Manual admission
+trails by a poll. The existing preparation owns neutral LS and partial RS until
+normal admission; it does not extend the Revert or fabricate balance. This boundary
+does not change the established Manual/Pivot trajectory or trigger ownership.
+
 P33 landing support after a busy reader: a correlated original ground frame that
 predates the last unavailable-reader timestamp can retain independently measured
 static support on the exact pending landing lineage. It cannot replace the current

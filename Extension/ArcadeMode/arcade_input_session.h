@@ -311,11 +311,15 @@ public:
            admission.offboard || (physical.buttons&0xf330u))landing_manual_.cancel();
         landing_manual_ready_=landing_manual_.observe(native,now);
         const auto landing_manual_request=input_.pending_manual();
-        if(landing_manual_.returned() && admission.manual_safe &&
+        if(landing_manual_.returned() &&
            landing_manual_request.action!=InputAction::none &&
            landing_manual_request.context==InputContext::ground &&
            landing_manual_request.recognized_at>landing_manual_.started_at())
-            auxiliary_.cancel(); // Original101 ended; hand its queued successor to the normal Manual adapter.
+            // Native101 already ended. Client Manual admission may trail this
+            // return; it must not keep the completed Revert's lateral input
+            // alive. The same queued successor retains partial RS and neutral
+            // LS below until the normal Manual adapter can admit it.
+            auxiliary_.cancel();
         if(ground_grab_) {
             output.right_x=output.right_y=0;
             input_.poll(now,physical,{InputContext::unknown,true,true},{});

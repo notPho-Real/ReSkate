@@ -1402,6 +1402,8 @@ void landing_revert_manual_preparation() {
   }
   check(waiting.action.pad.right_y==(nose?20000:-20000) && !waiting.manual.owns,
         "native100 preceding client admission retains only the existing input preparation");
+  check(waiting.action.pad.owns_left_stick && !waiting.action.pad.left_x && !waiting.action.pad.left_y,
+        "native Revert return retires its steering before delayed client Manual admission");
   const auto ground=poll(31,100,static_cast<short>(held_throw?(nose?25000:-25000):0));
   check(ground.manual.owns && ground.right_y==(nose?20000:-20000) && ground.manual.confirmed==(physical_successor==1),
         "native100 admits the unchanged pending Manual without a neutral RS gap; only actual balance confirms it");

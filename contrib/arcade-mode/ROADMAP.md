@@ -3,10 +3,11 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): runtime `cd9c7873` compiles and passes137
-integration tests. Its stale preflight fixture was corrected in `1c381b96`;
-CI46288895290 passes149 preflight tests, but is a tests-only run. No full green
-release candidate supersedes `ac36c592` yet. All182 rollback snapshots remain.
+Current completion work (November29): runtime `1b6f5026` compiles and passes137
+integration tests in CI46305698087. Its test-composition correction `8908f575`
+passes149 Windows preflight tests in CI46307083512; runtime sources are identical.
+These separate results qualify engineering trials, not a full green release.
+All183 rollback snapshots remain; the Deck is closed and released.
 
 P37 passes the corrected AIR→ground publication boundary, measures a physical
 Revert and3.689seconds of Manual, but loses65 controller records. P39 rejects
@@ -18,8 +19,19 @@ the still-consumed entry diagonal to native steering for178 packets. The session
 now retains only that original throw until release or a fresh direction change;
 Manual support, correction and RS ownership remain independent. Focused replays
 cover both balance identities, LT/RT,30/60/120Hz, six-second holds and cancellation;
-the previous implementation fails the new handoff regression. Build and exact
-native verification of this correction are next. No physical threshold is relaxed.
+the previous implementation fails the new handoff regression. P41b on `1b6f5026`
+reaches native Revert and Manual, then rejects a front-wheel contact19ms after
+the first Manual sample. The full combo remains unaccepted. A cleanup defect
+loses the final controller packets;16 offline checks now cover diagnostic draining
+after physical rejection. No physical threshold is relaxed.
+
+The next source correction retires landing Revert steering at its observed native
+101→100 return, rather than waiting for delayed client Manual admission. The queued
+successor retains neutral LS and its existing RS preparation. The previous source
+fails this regression;14,225 input-session checks,648 takeoff,326 jump-idle checks,
+landing LT/RT handoff parity,96 trigger-dispatch and409 setup checks pass. Exact
+native validation is pending. This is a demonstrated input-boundary defect, not
+proof of the cause of P41b's physical contact.
 Native Switch and the complete combo remain **not owner-ready**.
 
 Earlier retained evidence:
