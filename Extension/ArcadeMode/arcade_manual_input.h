@@ -14,11 +14,65 @@ inline SkatePose manual_input_pose(SkatePose candidate, bool native_pushing, boo
     return native_pushing && !established_balance &&
         (candidate == SkatePose::manual || candidate == SkatePose::nose_manual) ? SkatePose::riding : candidate;
 }
-// Preparation is input recognition only; state101 never authorizes actuation.
+// Generic preparation is recognition only; state101 alone grants no RS owner.
 inline bool manual_revert_preparation(bool valid, bool bail, unsigned state,
         unsigned mode, bool revert_pending) noexcept {
     return valid && !bail && state == 101 && mode == 1 && revert_pending;
 }
+// Input reservation for the existing, qualified landing Revert only. A queued
+// Manual can prepare partial RS pressure in its original native101 episode.
+// This is not balance admission, a Pivot successor, or physical Revert proof.
+class LandingManualPreparation {
+public:
+    void cancel() noexcept { active_=entered_=returned_=false; origin_=last_={};return_at_=0; }
+    void start(const InputNativeContext& native,std::uint64_t now) noexcept {
+        cancel();
+        if(!native.required || !native.fresh(now) || !native.flip.valid || !native.flip.object ||
+           native.flip.id!=-1 || native.flip.state!=100 || native.flip.mode>1 ||
+           native.airborne || native.rail_family || (native.flip.stance&0x40u))return;
+        origin_=last_=native;started_=last_poll_=now;active_=true;
+    }
+    bool observe(const InputNativeContext& native,std::uint64_t now) noexcept {
+        if(!active_)return false;
+        if(!native.required || !native.fresh(now) || !native.follows(last_) ||
+           now<last_poll_ || now-last_poll_>InputTiming::native_sample_lease_ms ||
+           native.generations.owner!=origin_.generations.owner || !native.flip.valid ||
+           native.flip.object!=origin_.flip.object || native.flip.id!=origin_.flip.id ||
+           native.airborne || native.rail_family || native.air_episode()!=origin_.air_episode() ||
+           native.flip.mode>1 || (native.flip.stance&0x40u) ||
+           (native.flip.stance&~0x20u)!=(origin_.flip.stance&~0x20u)) {
+            cancel();return false;
+        }
+        if(native.flip.state==100) {
+            if(entered_) {
+                // A client admission snapshot may trail this native return.
+                // Retain only existing partial input through its publication
+                // lease. The original return time cannot be renewed.
+                const bool same_return=(returned_ || (native.physics_step>last_.physics_step &&
+                    native.sampled_at>last_.sampled_at)) && native.generations.action>origin_.generations.action &&
+                    native.generations.action-origin_.generations.action==2 && native.flip.mode==1;
+                if(!same_return) {cancel();return false;}
+                if(!returned_)return_at_=native.sampled_at;
+                if(now<return_at_ || now-return_at_>InputTiming::native_sample_lease_ms) {cancel();return false;}
+                returned_=true;
+            } else if(native.generations.action!=origin_.generations.action ||
+               now<started_ || now-started_>1500) { cancel();return false; }
+        } else if(!returned_ && native.flip.state==101 && native.physics_step>origin_.physics_step &&
+                  native.sampled_at>origin_.sampled_at &&
+                  native.generations.action>origin_.generations.action &&
+                  native.generations.action-origin_.generations.action==1) {
+            entered_=true;
+        } else { cancel();return false; }
+        last_=native;last_poll_=now;
+        return entered_ && native.flip.mode==1 && native.contacts_known && (native.contacts&0xc000u);
+    }
+    std::uint64_t started_at() const noexcept { return active_?started_:0; }
+    bool returned() const noexcept { return returned_; }
+private:
+    InputNativeContext origin_{},last_{};
+    std::uint64_t started_{},last_poll_{},return_at_{};
+    bool active_{},entered_{},returned_{};
+};
 // Internal physical handoff proof: verified original balance, native101 followed
 // by100/1 under the same owner. ack_at timestamps that native
 // transition, not a score-label event or an award. Matching contact must still

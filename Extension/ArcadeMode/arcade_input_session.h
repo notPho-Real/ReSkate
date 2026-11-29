@@ -90,7 +90,7 @@ public:
         air_actor_episode_ = grab_actor_episode_ = manual_air_episode_ = {}; grab_actor_ = false; rail_request_ = {};
         ground_turn_ = {}; // Keep the serial watermark across resets.
         rail_release_.reset(); takeoff_release_at_=0; takeoff_native_={}; takeoff_jump_observed_=false; takeoff_from_rail_=false;
-        revert_link_={}; revert_trigger_owned_=false;
+        revert_link_={}; revert_trigger_owned_=false; landing_manual_.cancel();landing_manual_ready_=false;
         jump_manual_=false;held_setup_request_={};suspended_setup_={};suspended_native_={};suspended_launch_={};
         flatland_y_held_=flatland_y_accepted_=false;retired_rail_y_={};
     }
@@ -164,7 +164,7 @@ public:
         native_=native;native_required_=native.required;
         manual_.resume(command);
     }
-    void cancel_manual() noexcept { manual_.cancel(); input_.reset_manual_continuity(); }
+    void cancel_manual() noexcept { manual_.cancel(); input_.reset_manual_continuity();landing_manual_.cancel();landing_manual_ready_=false; }
     void observe_rail_followup(const InputNativeContext& frame) noexcept {
         rail_release_.observe(frame);
         if (!takeoff_from_rail_ || !takeoff_release_at_) return;
@@ -285,6 +285,7 @@ public:
         policy_ = admission.input_policy;
         if (clocked_ && admission.action_mode != mode_) {
             auxiliary_.cancel(); grab_hold_button_ = 0; input_.cancel_auxiliary(); revert_link_={};
+            landing_manual_.cancel();
         }
         mode_ = admission.action_mode;
         if (!admission.gameplay || (physical.buttons & 0x0030u) || admission.pose == SkatePose::bail ||
@@ -298,6 +299,15 @@ public:
         if(native.required && admission.pose!=SkatePose::manual && admission.pose!=SkatePose::nose_manual)
             admission.nollie=input_.selected_setup((physical.buttons&classic_a)!=0)==SetupStance::nollie;
         now_ = now; physical_ = physical; admission_ = admission; current_ = &output; extension_started_ = false; wallplant_started_input_=0;
+        if(admission.action_mode!=ActionExperiment::classic || admission.external_owner ||
+           admission.offboard || (physical.buttons&0xf330u))landing_manual_.cancel();
+        landing_manual_ready_=landing_manual_.observe(native,now);
+        const auto landing_manual_request=input_.pending_manual();
+        if(landing_manual_.returned() && admission.manual_safe &&
+           landing_manual_request.action!=InputAction::none &&
+           landing_manual_request.context==InputContext::ground &&
+           landing_manual_request.recognized_at>landing_manual_.started_at())
+            auxiliary_.cancel(); // Original101 ended; hand its queued successor to the normal Manual adapter.
         if(ground_grab_) {
             output.right_x=output.right_y=0;
             input_.poll(now,physical,{InputContext::unknown,true,true},{});
@@ -727,6 +737,29 @@ public:
         const auto pending_manual=input_.pending_manual();
         const int pending_manual_direction=pending_manual.action==InputAction::manual?-1:
             pending_manual.action==InputAction::nose_manual?1:0;
+        // P24's recognized Manual waited for state100, then needed264ms to
+        // acquire support. Deliver its partial RS preparation during its own
+        // original landing Revert instead. Keep the queued recognition and
+        // native100/balance admission unchanged; this is not a Manual result.
+        // The auxiliary retains LS until its normal end. Afterward only neutral
+        // LS is reserved so the consumed direction cannot extend the slide.
+        if(landing_manual_ready_ && pending_manual_direction &&
+           pending_manual.context==InputContext::ground &&
+           pending_manual.recognized_at>landing_manual_.started_at() && pending_manual.recognized_at<=now &&
+           (pending_manual.unbounded || (pending_manual.inclusive_deadline ? now<=pending_manual.deadline : now<pending_manual.deadline)) &&
+           !manual_.busy() && !authored_.busy() && !input_.pending_stick() &&
+           !board_active_ && !holding_ && !rail_ && !grab_actor_ && !extension_started_ &&
+           !admission.external_owner && !unowned_action_triggers() &&
+           !(physical.buttons&0xf330u)) {
+            output.action.pad.owns_right_stick=true;
+            output.action.pad.right_x=0;
+            output.action.pad.right_y=static_cast<std::int16_t>(pending_manual_direction*20000);
+            if(!output.action.pad.owns_left_stick) {
+                output.action.pad.owns_left_stick=true;
+                output.action.pad.left_x=output.action.pad.left_y=0;
+            }
+            busy=true;
+        }
         // P16 recognized a diagonal Manual during landing Revert. Once the
         // recipe ended, that consumed throw reached native LS for another
         // 780ms, extending the slide before RS balance could be admitted.
@@ -1271,6 +1304,8 @@ private:
                      admission.mirror_x, false, static_cast<std::int16_t>(context.verified_manual ? (admission.pose==SkatePose::manual?-20000:20000) : 0),
                      request.trigger.owner==TriggerOwner::landing_revert}, now_, context);
             if(out.result==DispatchResult::started) revert_trigger_owned_=physical_.rt>30;
+            if(out.result==DispatchResult::started && request.trigger.owner==TriggerOwner::landing_revert)
+                landing_manual_.start(admission.native_context,now_);
             if(out.result==DispatchResult::started && context.verified_manual) {
                 revert_link_={admission.pose==SkatePose::manual?-1:1,now_,0,
                     admission.native_context.generations.owner,admission.native_context.flip.stance&0x20u,
@@ -1342,6 +1377,8 @@ private:
         std::uint64_t transition_step{},observed_step{},observed_at{};
         bool native_started{};NativeOrientation orientation{};std::uint64_t returned_at{};} revert_link_;
     bool revert_trigger_owned_{};
+    LandingManualPreparation landing_manual_{};
+    bool landing_manual_ready_{};
     UnifiedInput input_{};
     AuthoredPlayback authored_{};
     HeldFlipInput held_flip_{};

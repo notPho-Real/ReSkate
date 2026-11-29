@@ -42,6 +42,14 @@ launch freezes its identity through that flight, including after LT release.
 Both trigger edges use the existing strict30/31 physical dead zone. Holding a
 trigger through landing, owner replacement or OFF/ON never creates a new press.
 
+A Manual gesture during an already qualified landing Revert prepares partial
+native RS pressure in that same observed Revert episode. On its return to normal
+riding, the existing Manual adapter takes the queued request without a neutral
+input gap. This does not declare balance, rotation or combo success: physical
+support and native history must still corroborate the result. Generic powerslides
+cannot borrow that preparation, and the established Manual/Pivot path is unchanged.
+The input handoff is offline-tested; uninterrupted native support remains pending.
+
 Pressure selection is recognized, but no supported native Pressure actor has
 been established. Its unavailable launch/flip requests emit no unrelated trick.
 If A remains held while the previous native crouch retires, releasing LT keeps

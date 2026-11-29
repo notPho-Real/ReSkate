@@ -3,9 +3,14 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November28): the compiled experimental candidate
-`06e5ccb5` passes full CI46223102368 (148 preflight, 137 integration).
+Current completion work (November29): the compiled experimental candidate
+`908a1702` passes full CI46236877273 (149 preflight, 137 integration).
 Its installer is verified; the accepted updater remains unchanged.
+The current input correction prepares a queued Manual's partial RS pressure
+during its own observed landing Revert101, then hands it to the normal Manual
+adapter when that actor returns to100. Generic101 grants no input authority.
+The prior source fails the new preparation regression; both directions and
+LT/RT pass at30/60/120Hz. Native uninterrupted support remains unverified.
 
 The compiled source correction covers P22's correlated-ground publication path.
 A fresh native ground frame can precede the contact bridge without generating
@@ -20,6 +25,22 @@ handoff/input acceptance and native Switch remain open.
 
 Mandatory gates remain **unaccepted; not owner-ready**:
 
+- P27 on `908a1702`, Arcade OFF:2,801/2,801 original controller records,
+  zero drops,40 unblocked B polls and297 physical/animation samples. The native
+  Boolean producer capture observes a mirroring commit from callsite10cb6cc
+  inside callback10cb650, with zero dropped producer rows. This callback applies
+  a Boolean animation tag, including inversion of the source value; it is not
+  a general stance-toggle API. The authored FakieToSwitch weight curve advances
+  before that commit. P14's failed injection shows no such curve activation:
+  the earliest observed divergence is animation execution after EAT admission,
+  not controller delivery. Live tag-instance attribution is still unproved.
+  The cached transitions distinguish Push.Node active versus coasting paths;
+  inactive push selectors alone do not explain failed coasting recovery.
+  Ankle order relative to the board does not exchange across B in P27; the
+  preceding physical Revert changes foot order along travel. Neither this nor
+  the raw-bit change proves the required forward-riding bidirectional toggle.
+  No production Switch actuator is selected. Do not repeat predicate injection
+  or use the Boolean setter alone. P27 is closed;175 rollback snapshots intact.
 - P25/P26 stock controls (Arcade OFF) now provide successful fakie→Switch
   recovery references under Goofy and Regular preferences. Hold Fakie Push ON
   preserves fakie through native push; B then recovers. Ordinary forward B and
@@ -80,10 +101,11 @@ P25/P26 are closed, native preferences restored, all 174 rollback snapshots inta
 The next Switch work compares stock recovery's actor initialization and persistent
 mirroring producer against P14. The producer identities and raw-bit counterexample
 are established; scheduler dequeue and source/destination parameters are not.
-A bounded dev-only native Boolean setter probe now records the mirroring, Mongo,
-TwoFeetOnBoard and SwitchFromFakie producers with caller and expression identity.
-It forwards original calls unchanged; native capture on the changed source remains
-pending. No further predicate-injection experiment before that contract is established.
+A bounded dev-only native Boolean setter probe forwards original calls unchanged.
+P27 binds Mirrored/Mongo only: TwoFeetOnBoard and SwitchFromFakie are outside its
+observed provider tables. Its zero expression scope identifies a native animation
+tag path; it does not establish universal producer coverage. No further predicate
+injection before the actor/foot-placement contract is established.
 
 Prior completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native

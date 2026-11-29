@@ -1352,6 +1352,112 @@ void native_manual_revert_links() {
  }
 }
 
+void landing_revert_manual_preparation() {
+ for(bool nose:{false,true})for(unsigned channel:{0u,1u})for(unsigned cadence:{8u,17u,33u}) {
+  Harness h;
+  h.admission.manual_balance_admitted=false;
+  h.admission.triggers={nullptr,[](void*,const TriggerPress& press,const InputNativeContext&,std::uint64_t) noexcept {
+   return press.context==InputContext::ground?TriggerDecision{TriggerOwner::landing_revert,press.press.at+1,true}:TriggerDecision{};
+  }};
+  std::uint64_t step=0;
+  auto poll=[&](unsigned tick,unsigned state,short y=0,bool trigger=false,bool admitted=true) {
+   const auto now=1000+cadence*tick;
+   auto& n=h.admission.native_context;
+   n={true,true,{1,1,state==101?2u:step>3?3u:1u},++step,now};
+   n.flip={true,-1,100,state,1,0,step,1,1};
+   n.contacts_known=true;n.contacts=0xc000u;
+   h.admission.manual_safe=state==100 && admitted;h.admission.manual_prepare=state==101;
+   return h.poll(now,{0,0,y,static_cast<std::uint8_t>(trigger&&channel==0?255:0),
+                           static_cast<std::uint8_t>(trigger&&channel==1?255:0)});
+  };
+  poll(0,100);
+  check(poll(1,100,0,true).action.owned,"qualified LT/RT landing edge starts the existing Revert");
+  poll(2,101);
+  poll(3,101,static_cast<short>(nose?-25000:25000));
+  poll(4,101);
+  const auto prepared=poll(5,101,static_cast<short>(nose?25000:-25000));
+  check(prepared.action.pad.owns_right_stick && prepared.action.pad.right_y==(nose?20000:-20000),
+        "a recognized successor prepares partial native RS before landing Revert returns to100");
+  check(!prepared.manual.owns && !prepared.manual.confirmed && prepared.manual.preparation,
+        "Revert preparation neither confirms balance nor fabricates a Manual actuator");
+  check(h.session.pending_manual().action==(nose?InputAction::nose_manual:InputAction::manual),
+        "preparation retains the original queued Manual recognition for normal admission");
+  for(unsigned t=6;t<30;++t) {
+   const auto hold=poll(t,101);
+   check(hold.action.pad.right_y==(nose?20000:-20000) && !hold.manual.confirmed,
+         "the same native101 episode retains partial preparation without an invented balance result");
+  }
+  const auto waiting=poll(30,100,0,false,false);
+  check(waiting.action.pad.right_y==(nose?20000:-20000) && !waiting.manual.owns,
+        "native100 preceding client admission retains only the existing input preparation");
+  const auto ground=poll(31,100);
+  check(ground.manual.owns && ground.right_y==(nose?20000:-20000) && !ground.manual.confirmed,
+        "native100 admits the unchanged pending Manual without a neutral RS gap");
+  h.admission.gameplay=false;
+  const auto off=poll(32,100);
+  check(!off.manual.owns && !off.action.owned,"Arcade OFF releases landing preparation and normal Manual ownership");
+ }
+}
+void landing_manual_reservation_guards() {
+ auto frame=[](std::uint64_t time,std::uint64_t step,unsigned state,std::uint64_t action) {
+  InputNativeContext n{true,true,{1,1,action},step,time};
+  n.flip={true,-1,100,state,1,0,step,1,1};n.contacts_known=true;n.contacts=0xc000u;
+  return n;
+ };
+ const auto origin=frame(1000,1,100,1);
+ for(unsigned fault=0;fault<18;++fault) {
+  LandingManualPreparation p;p.start(origin,1000);
+  auto next=frame(1017,2,101,2);
+  switch(fault) {
+   case 0:next.required=false;break;
+   case 1:next.valid=false;break;
+   case 2:next.generations.owner=2;break;
+   case 3:next.flip.object=101;break;
+   case 4:next.flip.valid=false;break;
+   case 5:next.flip.id=1;break;
+   case 6:next.airborne=true;break;
+   case 7:next.rail_family=true;break;
+   case 8:next.airborne_episode=1;break;
+   case 9:next.flip.mode=2;break;
+   case 10:next.flip.stance=0x40;break;
+   case 11:next.flip.state=200;break;
+   case 12:next.generations.action=3;break;
+   case 13:next.physics_step=1;break;
+   case 14:next.sampled_at=1000;break;
+   case 15:next.sampled_at=1018;break;
+   case 16:next.flip.stance=0x80;break;
+   case 17:p.cancel();break;
+  }
+  check(!p.observe(next,1017),"a foreign, invalid or unobserved Revert cannot prepare Manual input");
+  check(!p.observe(frame(1034,3,101,2),1034),"a cancelled preparation cannot rearm in the later101 sample");
+ }
+ for(unsigned fault=0;fault<6;++fault) {
+  LandingManualPreparation p;p.start(origin,1000);
+  check(p.observe(frame(1017,2,101,2),1017),"original native101 with wheel support admits input preparation");
+  auto next=frame(1034,3,100,3);
+  if(fault==1)next.generations.action=2;
+  if(fault==2)next.generations.action=4;
+  if(fault==3)next.flip.object=101;
+  if(fault==4)next.physics_step=2;
+  if(fault==5)next.flip.mode=0;
+  check(p.observe(next,1034)==(fault==0),"only the same native100 return retains input through publication");
+  check(p.returned()==(fault==0),"only the same actor's next native100 publication permits input handoff");
+  check(!p.observe(frame(1051,4,101,4),1051) && !p.returned(),"a later Revert cannot inherit the spent landing reservation");
+ }
+ LandingManualPreparation p;p.start(origin,1000);
+ auto unsupported=frame(1017,2,101,2);unsupported.contacts_known=false;
+ check(!p.observe(unsupported,1017),"missing wheel support grants no preparation output");
+ unsupported=frame(1034,3,101,2);unsupported.contacts=0;
+ check(!p.observe(unsupported,1034),"zero wheel support grants no preparation output");
+ check(!p.observe(frame(1200,4,101,2),1200),"an input polling gap retires preparation");
+ check(!p.observe(frame(1217,5,101,2),1217),"fresh samples cannot revive the expired input lease");
+ p.start(origin,1000);p.observe(frame(1017,2,101,2),1017);
+ check(p.observe(frame(1034,3,100,3),1034) && p.returned(),"matching return begins one publication lease");
+ check(p.observe(frame(1100,4,100,3),1100) && p.observe(frame(1184,5,100,3),1184),
+       "partial input may bridge the existing150ms publication boundary");
+ check(!p.observe(frame(1185,6,100,3),1185) && !p.returned(),
+       "repeated native100 observations cannot renew the original publication deadline");
+}
 void revert_crouch_ownership() {
  for(bool nose:{false,true})for(bool manual:{false,true})for(unsigned cadence:{8u,17u,33u}) {
   Harness h;NativeInputState producer;NativeInputOwner owner{1,2,3,4,5};NativeRequestSample raw{};
@@ -1408,7 +1514,7 @@ int main() {
     takeoff_followup_tests::run();
     accepted_wallplant_handoff_ownership();
     entry_wallplant_air_followup();held_wallplant_entry_followup();delayed_wallplant_entry_receipt();
-    established_manual_revert_retains_pressure();manual_revert_publication_deadline();
+    established_manual_revert_retains_pressure();manual_revert_publication_deadline();landing_revert_manual_preparation();landing_manual_reservation_guards();
     revert_crouch_ownership(); native_manual_revert_links(); native_revert_stances(); jump_idle_tests::run();
     grounded_manual_readiness_wait(); manual_context_window_contracts(); manual_transition_continuity_negatives();
     native_pending_and_active_flights(); auxiliary_mode_contract(); auxiliary_release_handoff_contract();
