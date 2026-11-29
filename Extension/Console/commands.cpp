@@ -2,6 +2,7 @@
 #include "Extension/ArcadeMode/arcade_mode.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Extension/ArcadeMode/arcade_custom_flatland_runtime.h"
+#include "Extension/ArcadeMode/arcade_native_stance.h"
 #endif
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/path_text.h"
@@ -44,6 +45,15 @@ void register_console_commands(Commands &registry) {
     };
     registry.add(std::move(arcade));
 #if defined(DINGOSDK_DEV_TOOLS)
+    auto stance_capture=action("arcadestancecapture", "Observe native stance Boolean producers, including Arcade OFF; milliseconds1..5000, zero stops",Group::gameplay,
+        {argument("milliseconds",Type::unsigned_integer,false)});
+    stance_capture.run=[](const Model&,const Values& values,const Output& out) {
+        const auto duration=std::get<std::uint64_t>(values[0]);
+        if(duration>5000 || !arcade_mode::native_stance::capture_producers(static_cast<unsigned>(duration)))
+            out("Producer capture unavailable: require a verified local rider, duration1..5000 and no pending capture; zero stops.");
+        else out("Producer observation requested; require its end record. This does not execute or verify Switch.");
+    };
+    registry.add(std::move(stance_capture));
     auto flatland = action("arcadeflatland", "Unsaved flatland diagnostic override; ON by default with Arcade Mode",
         Group::gameplay, {argument("on|off", Type::boolean, true)});
     flatland.run = [](const Model&, const Values& values, const Output& out) {

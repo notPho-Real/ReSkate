@@ -10,8 +10,14 @@
 #include "Engine/Game/Abi/native_data.h"
 #include "Engine/Game/Build/20260929/arcade_stance.h"
 #include <atomic>
+#include <algorithm>
 #include <mutex>
 #include <Windows.h>
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Engine/Game/Skater/native_bool_default.h"
+#include <intrin.h>
+#include <string_view>
+#endif
 
 namespace dingosdk::arcade_mode::native_stance {
 namespace {
@@ -30,6 +36,118 @@ InputNativeContext latest_native;
 std::uint64_t serial{};
 NoBailSkater owner;
 #if defined(DINGOSDK_DEV_TOOLS)
+namespace animation=game::build::v20260929::animation_values;
+constexpr std::array<std::string_view,4> producer_names{
+    "Animation/Dingo/Bool.Anim.Mirrored", "Animation/Dingo/Bool.GP.Push.Mongo",
+    "Animation/Dingo/Bool.GP.TwoFeetOnBoard", "Animation/Dingo/Bool.Intent.SwitchFromFakie"};
+struct ProducerRow {
+    std::uint64_t ms{};
+    std::uintptr_t caller{},instance{};
+    std::uint32_t expression{},key_before{},key_after{},state{};
+    unsigned property{};
+    int before{-1},after{-1};
+    std::uint8_t requested{};
+    bool owner_current{};
+};
+struct ProducerCapture {
+    std::mutex mutex;
+    std::atomic<std::uint64_t> until{},dropped{};
+    NoBailSkater owner{};
+    std::uintptr_t model{};
+    std::array<std::uintptr_t,producer_names.size()> descriptors{};
+    std::array<ProducerRow,4096> rows{};
+    std::size_t count{},drained{};
+    std::uint64_t epoch{};
+    bool pending{},attached{};
+} producer;
+// Preserve the native return register as well as its arguments. Nothing here
+// invokes the setter except the original game invocation being observed.
+using BoolSetter=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,std::uint8_t);
+BoolSetter original_bool_setter{};
+int producer_value(std::uintptr_t base,std::uintptr_t descriptor,std::uintptr_t model,
+                   std::uint32_t& key) noexcept {
+    if(!memory::peek(descriptor+animation::key,key))return -1;
+    if(!(key>>24)) {
+        const auto value=read_native_bool_default([](auto at,auto& v){return memory::peek(at,v);},base,descriptor);
+        return value?static_cast<int>(*value):-1;
+    }
+    const auto index=(key>>12)&0x7ff;
+    std::uintptr_t page{};std::uint32_t occupied{};std::uint8_t value{};
+    if(index>animation::last_value ||
+       !memory::peek(model+animation::pages+(key&0xfff)*sizeof(std::uintptr_t),page) ||
+       page<0x10000 || (page&7) ||
+       !memory::peek(page+animation::occupied+(index>>5)*sizeof(std::uint32_t),occupied) ||
+       !(occupied&(1u<<(index&31))) || !memory::peek(page+index,value) || value>1)return -1;
+    return value;
+}
+std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model,std::uint8_t value) {
+    const auto until=producer.until.load(std::memory_order_acquire);
+    if(!until)return original_bool_setter(secondary,model,value);
+    const auto saved_error=GetLastError();
+    const auto now=GetTickCount64();
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()) {
+        producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        SetLastError(saved_error);return original_bool_setter(secondary,model,value);
+    }
+    const auto descriptor=secondary>=animation::secondary_type?secondary-animation::secondary_type:0;
+    const auto found=std::find(producer.descriptors.begin(),producer.descriptors.end(),descriptor);
+    if(now>=until || !producer.until.load(std::memory_order_acquire) || !descriptor ||
+       model!=producer.model+animation::model_state || found==producer.descriptors.end()) {
+        lock.unlock();SetLastError(saved_error);return original_bool_setter(secondary,model,value);
+    }
+    NoBailSkater current{};std::uintptr_t current_model{};
+    if(!no_bail_skater(current) || current!=producer.owner ||
+       !memory::peek(current.core+animation::model,current_model) || current_model!=producer.model) {
+        producer.until.store(0,std::memory_order_release);
+        producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        lock.unlock();SetLastError(saved_error);return original_bool_setter(secondary,model,value);
+    }
+    ProducerRow row{};row.ms=now;row.property=static_cast<unsigned>(found-producer.descriptors.begin());
+    row.requested=value;
+    const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+    row.caller=caller>=current.base?caller-current.base:0;
+    std::uintptr_t resource{};
+    const auto vm=profile_runtime::executing_expression;
+    if(vm) {
+        namespace expression=game::build::v20260929::arcade_fingerflip;
+        memory::peek(vm+expression::vm_instance,row.instance);
+        if(memory::peek(vm+expression::vm_resource,resource))memory::peek(resource+expression::resource_key,row.expression);
+    }
+    row.before=producer_value(current.base,descriptor,producer.model,row.key_before);
+    memory::peek(current.context+contract::physics_state,row.state);
+    SetLastError(saved_error);
+    const auto result=original_bool_setter(secondary,model,value);
+    const auto native_error=GetLastError();
+    row.after=producer_value(current.base,descriptor,producer.model,row.key_after);
+    row.owner_current=no_bail_skater(current) && current==producer.owner;
+    if(producer.count<producer.rows.size())producer.rows[producer.count++]=row;
+    else producer.dropped.fetch_add(1,std::memory_order_relaxed);
+    SetLastError(native_error);return result;
+}
+void drain_producers() noexcept {
+    std::array<ProducerRow,64> rows{};std::size_t count{};std::uint64_t epoch{},dropped{},total{};bool ended{};
+    {
+        std::lock_guard lock(producer.mutex);
+        if(!producer.pending)return;
+        epoch=producer.epoch;
+        NoBailSkater current{};
+        if(GetTickCount64()>=producer.until.load(std::memory_order_acquire) ||
+           !no_bail_skater(current) || current!=producer.owner)producer.until.store(0,std::memory_order_release);
+        while(count<rows.size() && producer.drained<producer.count)rows[count++]=producer.rows[producer.drained++];
+        ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count;
+        if(ended){producer.pending=false;total=producer.count;dropped=producer.dropped.load(std::memory_order_relaxed);}
+    }
+    for(std::size_t i=0;i<count;++i) {
+        const auto& row=rows[i];
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} physical_completion=unverified.",
+            epoch,row.ms,row.property,row.requested,row.before,row.after,row.key_before,row.key_after,
+            row.caller,row.expression,row.instance,row.state,row.owner_current);
+    }
+    if(ended)logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} all_native_producers_covered=false physical_completion=unverified.",epoch,total,dropped);
+}
 struct Evidence {std::uint64_t sequence{};bool submitted{},changed{};};
 Evidence pending;
 struct ArbitrationObservation {
@@ -77,7 +195,7 @@ bool current(const NoBailSkater& skater,const InputNativeContext& native,std::ui
 void retire() noexcept {
     awaiting_consumer.store(false,std::memory_order_release);
 #if defined(DINGOSDK_DEV_TOOLS)
-    if(owner.context && input.sequence())pending={input.sequence(),input.was_issued(),input.observed_change()};
+    if(owner.context && input.sequence())pending={input.sequence(),input.was_issued(),input.observed_request_bit_change()};
 #endif
     input.cancel();owner={};latest_native={};last_poll=0;
 }
@@ -156,6 +274,7 @@ bool install_transition(std::uintptr_t base) noexcept {
 }
 void tick(std::uintptr_t base,bool gameplay) noexcept {
 #if defined(DINGOSDK_DEV_TOOLS)
+    drain_producers();
     Evidence evidence{};
 #endif
     {
@@ -192,7 +311,7 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
     }
 #if defined(DINGOSDK_DEV_TOOLS)
     if(evidence.sequence)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE NATIVE STANCE END: sequence={} transition_submitted={} leading_foot_changed={} physical_heading_momentum_acceptance=unverified.",
+        "ARCADE NATIVE STANCE END: sequence={} transition_submitted={} request_bit20_changed={} physical_stance_verified=false physical_heading_momentum_acceptance=unverified.",
         evidence.sequence,evidence.submitted,evidence.changed);
 #endif
 }
@@ -219,7 +338,7 @@ StanceControl controls(const NoBailSkater& skater,const InputNativeContext& nati
     last_poll=now;latest_native=native;
     if(!input.observe(native,now,true)){retire();return {};}
     // Reserve neutral face output while native EAT consumes the request and
-    // changes feet. No synthetic B gesture competes with that animation.
+    // attempts its transition. Delivery is not proof of a physical foot change.
     return {true,0,serial,5};
 }
 void delivered(const NoBailSkater& skater,const InputNativeContext& native,StanceControl control,
@@ -231,4 +350,59 @@ void delivered(const NoBailSkater& skater,const InputNativeContext& native,Stanc
        !input.active() || control.serial!=serial || !neutral_observation)retire();
 }
 void cancel() noexcept {std::lock_guard lock(mutex);retire();}
+#if defined(DINGOSDK_DEV_TOOLS)
+bool capture_producers(unsigned milliseconds) noexcept {
+    std::lock_guard lock(producer.mutex);
+    if(!milliseconds) {
+        if(!producer.pending)return false;
+        producer.until.store(0,std::memory_order_release);return true;
+    }
+    if(milliseconds>5000 || producer.pending)return false;
+    NoBailSkater skater{};std::uintptr_t model{},provider{};
+    if(!no_bail_skater(skater) || !supported_build::running_image_matches(skater.base) ||
+       !memory::peek(skater.core+animation::model,model) || model<0x10000 || (model&7) ||
+       !memory::peek(skater.core+animation::provider,provider) || provider<0x10000 || (provider&7))return false;
+    std::array<std::uintptr_t,producer_names.size()> descriptors{};
+    for(const auto offset:{animation::input,animation::output}) {
+        std::uintptr_t graph{};
+        if(!memory::peek(provider+offset,graph))continue;
+        graph&=~std::uintptr_t{4};
+        if(graph<0x10000 || (graph&7))continue;
+        for(std::uintptr_t slot=0;slot<animation::graph_bytes;slot+=sizeof(std::uintptr_t)) {
+            std::uintptr_t descriptor{},type{},secondary{};char name[96]{};
+            if(!memory::peek(graph+slot,descriptor))break;
+            descriptor&=~std::uintptr_t{4};
+            if(descriptor<0x10000 || (descriptor&7) ||
+               !memory::peek(descriptor+animation::type,type) || type!=skater.base+animation::bool_type ||
+               !memory::peek(descriptor+animation::secondary_type,secondary) || secondary!=skater.base+animation::bool_secondary ||
+               memory::peek_cstring(descriptor+animation::bool_name,name,sizeof(name))<0)continue;
+            for(std::size_t i=0;i<producer_names.size();++i)
+                if(!descriptors[i] && producer_names[i]==name)descriptors[i]=descriptor;
+        }
+    }
+    // Mirroring is the positive-control producer. Missing other properties
+    // are recorded by the mask, never inferred false or force-initialized.
+    if(!descriptors[0])return false;
+    if(!producer.attached) {
+        auto bytes=animation::bool_setter_prefix;
+        if(!memory::peek(skater.base+animation::bool_setter,bytes) || bytes!=animation::bool_setter_prefix)return false;
+        auto* target=reinterpret_cast<void*>(skater.base+animation::bool_setter);void* original{};
+        if(hook_prepare(target,reinterpret_cast<void*>(&observe_bool_setter),&original)!=HookOk)return false;
+        original_bool_setter=reinterpret_cast<BoolSetter>(original);
+        HookBatch batch;
+        if(hook_enable(target)!=HookOk)return false;
+        producer.attached=true;
+    }
+    producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
+    producer.count=producer.drained=0;producer.dropped.store(0,std::memory_order_relaxed);
+    producer.pending=true;++producer.epoch;
+    unsigned mask{};for(unsigned i=0;i<descriptors.size();++i)if(descriptors[i])mask|=1u<<i;
+    const auto now=GetTickCount64();
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE PRODUCER BEGIN: epoch={} ms={} duration={} property_mask={} observational=true physical_completion=unverified.",
+        producer.epoch,now,milliseconds,mask);
+    producer.until.store(now+milliseconds,std::memory_order_release);
+    return true;
+}
+#endif
 }

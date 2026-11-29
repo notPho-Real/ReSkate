@@ -12,5 +12,9 @@ StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64
 void delivered(const NoBailSkater&,const InputNativeContext&,StanceControl,std::uint16_t final_buttons,
                std::uint64_t now,std::uint64_t tick) noexcept;
 void cancel() noexcept;
+#if defined(DINGOSDK_DEV_TOOLS)
+// Bounded observation of native property producers, including Arcade OFF.
+bool capture_producers(unsigned milliseconds) noexcept;
+#endif
 }
 }

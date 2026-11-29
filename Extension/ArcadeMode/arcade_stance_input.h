@@ -4,9 +4,12 @@
 #include "Engine/Game/Build/20260929/arcade_stance.h"
 
 namespace dingosdk::arcade_mode {
-// Ownership and read-only completion proof for a native stance request. This
+// Ownership and raw request-bit observation for an experimental stance request. This
 // does not choose an actuator: the runtime must reach its authenticated native
 // consumer before marking the request issued.
+// P26 identifies bit20 as Mirrored XOR Push.Mongo. Retiring this experimental
+// lease on that bit is not physical stance completion; the production actuator
+// and its completion contract remain unaccepted. Do not infer feet from it.
 class StanceInputLease {
 public:
     // Observation ceiling only: expiring this lease never stops or rewrites a
@@ -70,7 +73,7 @@ public:
     void cancel() noexcept {active_=issued_=changed_=false;request_={};before_=last_={};}
     bool active() const noexcept {return active_;}
     bool was_issued() const noexcept {return issued_;}
-    bool observed_change() const noexcept {return changed_;}
+    bool observed_request_bit_change() const noexcept {return changed_;}
     std::uint64_t sequence() const noexcept {return request_.press.sequence;}
 private:
     static constexpr std::uint32_t stance_mask=game::build::v20260929::launches::stance_switch_mask;
@@ -93,7 +96,8 @@ struct StanceControl {
 };
 // One original RT owns one finite native B double tap. A phase advances only
 // after its exact final packet was published and a newer native step arrived.
-// Neither input polls nor callback acceptance count as native stance change.
+// Neither input polls, callback acceptance nor its raw-bit result prove native
+// stance change. This is the retained historical double-tap experiment.
 class StanceInput {
 public:
     bool start(const TriggerPress& trigger,const InputNativeContext& native,std::uint64_t now) noexcept {
@@ -108,7 +112,7 @@ public:
         if(!valid_frame(native,now) || tick<last_tick_ || now<started_ ||
            (first_down_ && now-first_down_>StanceInputLease::completion_limit_ms)) {cancel();return {};}
         if(!lease_.observe(native,now,true)) {
-            if(lease_.observed_change() && second_down_) {
+            if(lease_.observed_request_bit_change() && second_down_) {
                 // Even a very fast native acknowledgment must publish B up.
                 if(phase_==5 && changed_now(native)){changed_=true;active_=false;return {};}
             } else {cancel();return {};}
@@ -121,8 +125,8 @@ public:
             ++phase_;published_=false;
         }
         if(phase_>=5) {
-            if(lease_.observed_change() && changed_now(native)){changed_=true;active_=false;return {};}
-            // Keep B neutral while awaiting the native foot change. Releasing
+            if(lease_.observed_request_bit_change() && changed_now(native)){changed_=true;active_=false;return {};}
+            // Keep B neutral during the experimental observation lease. Releasing
             // ownership here resumes automatic X during a still-pending
             // observation. Native push can also arise independently of X.
             return {true,0,serial_,phase_};
@@ -165,7 +169,7 @@ public:
         return native.generations.owner==baseline_.generations.owner &&
             native.generations.contact==baseline_.generations.contact && native.flip.object==baseline_.flip.object;
     }
-    bool observed_change() const noexcept {return changed_;}
+    bool observed_request_bit_change() const noexcept {return changed_;}
     bool double_tap_delivered() const noexcept {return second_down_;}
     std::uint64_t sequence() const noexcept {return sequence_;}
 private:

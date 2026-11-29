@@ -2,6 +2,7 @@
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/animation_values.h"
+#include "Engine/Game/Skater/native_bool_default.h"
 #include <cmath>
 #include <map>
 #include <string>
@@ -15,6 +16,7 @@ struct Value {
     bool boolean{}, output{}, real{};
     std::uintptr_t address{}, descriptor{}, page{};
     std::uint32_t key{};
+    bool defaulted{}; // Native asset default, not an occupied per-player page.
 };
 using Values = std::map<std::string, Value, std::less<>>;
 inline bool pointer(std::uintptr_t value) { return value >= 0x10000 && value <= memory::highest_user_address && !(value & 7); }
@@ -39,7 +41,21 @@ inline Values read(std::uintptr_t base, std::uintptr_t core) {
             if (!boolean && !integer && !real) continue;
             if ((boolean || integer) && (!memory::peek(node + layout::secondary_type, secondary) ||
                 secondary != base + (boolean ? layout::bool_secondary : layout::enum_secondary))) continue;
-            if (!memory::peek(node + layout::key, key) || !(key >> 24) || (real && (key >> 24) != 4)) continue;
+            if (!memory::peek(node + layout::key, key)) continue;
+            if (!(key >> 24)) {
+                if (!boolean) continue;
+                const auto fallback=read_native_bool_default(
+                    [](auto at,auto& value) { return memory::peek(at,value); },base,node);
+                char name[96]{};
+                if (!fallback || memory::peek_cstring(node+layout::bool_name,name,sizeof(name))<0 ||
+                    !std::string_view(name).starts_with("Animation/Dingo/")) continue;
+                Value value{};value.boolean=true;value.output=graph_offset==layout::output;
+                value.number=*fallback;value.descriptor=node;value.key=key;value.defaulted=true;
+                // No address/page is exposed for a shared asset default.
+                result.emplace(name,value);
+                continue;
+            }
+            if (real && (key >> 24) != 4) continue;
             const auto index = (key >> 12) & 0x7ff;
             if (index > layout::last_value || (!boolean && (index & 3)) ||
                 !memory::peek(model + layout::pages + (key & 0xfff) * sizeof(std::uintptr_t), page) || !pointer(page) ||
@@ -60,6 +76,6 @@ inline Values read(std::uintptr_t base, std::uintptr_t core) {
 // Numeric output physics properties only. This never writes animation inputs, booleans,
 // exported stance/transform flags, descriptor defaults or another rider's property page.
 inline bool writable(std::string_view name, const Value& value) {
-    return value.output && value.real && name.starts_with("Animation/Dingo/Float.Physics.");
+    return !value.defaulted && value.output && value.real && name.starts_with("Animation/Dingo/Float.Physics.");
 }
 }

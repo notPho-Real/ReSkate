@@ -30,6 +30,13 @@ foreach(test vert_air native_score_snapshot native_score_progress native_score_p
     endif()
     add_test(NAME arcade_${test} COMMAND arcade_${test})
 endforeach()
+if(WIN32)
+    add_executable(arcade_stance_producer "${reskate_root}/Extension/ArcadeMode/Test/arcade_stance_producer_tests.cpp")
+    target_include_directories(arcade_stance_producer PRIVATE "${reskate_root}")
+    target_compile_definitions(arcade_stance_producer PRIVATE DINGOSDK_DEV_TOOLS NOMINMAX)
+    target_compile_options(arcade_stance_producer PRIVATE /W4 /WX /permissive- /EHsc)
+    add_test(NAME arcade_stance_producer COMMAND arcade_stance_producer)
+endif()
 add_executable(arcade_wallplant_disabled
     "${reskate_root}/Extension/ArcadeMode/Test/arcade_wallplant_disabled_tests.cpp"
     "${reskate_root}/Extension/ArcadeMode/arcade_wallplant_runtime.cpp")

@@ -68,11 +68,20 @@ inline constexpr std::uintptr_t foot_speed_cap = 0x65e8238;
 // rail toward it, and the launch then carries about 1.4 m/s that way. Pushed only at the pop (or
 // after), the stick still turns the body (FS/BS 180s of 130-155 degrees) without any lean exit.
 //
-// Which foot leads: context + 0x13c4, bit 5 (mask 0x20). A goofy skater: 0 riding normal or
+// Historical October observation: context + 0x13c4, bit 5 (mask 0x20). A goofy skater: 0 riding normal or
 // fakie, 1 riding switch; it changed exactly at each change of stance in a scan of the skater's
 // state memory, never in a grind, a pop or a 180 (which lands fakie), and +0x13cf bit 2 and
 // +0x1807 bit 7 follow it. Whether it means "switch" or "left foot leads" is the same thing for a
 // goofy skater; a regular skater's scan would tell them apart. Plugins get it as "switch".
+// November28 stock recovery counterexample (P25): this bit changes during a fakie push
+// while animation mirroring and the native relative-Switch publication remain unchanged,
+// including 34 state100 samples with the pushing bit clear. It is not completion proof.
+// Its producer at RVA10064fb (function1005200) computes Anim.Mirrored XOR Push.Mongo.
+// P26 authenticates those input descriptors at slots80/158 and confirms the formula
+// in 362 stock-recovery samples. This is not an absolute or relative stance flag.
+// +13cf bit2 is published from frame_flags[3] by 47d7e8e. +1807 bit7 is the sign byte
+// of float +1804, derived from +13c4 bit13 by 47d1fbd, not an independent stance flag.
+// Preserve the legacy name for existing routing; do not use it to claim a physical toggle.
 inline constexpr std::uintptr_t stance_flags_offset = 0x13c4; // context
 inline constexpr std::uint8_t stance_switch_mask = 0x20;
 }

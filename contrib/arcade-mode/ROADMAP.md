@@ -20,6 +20,21 @@ handoff/input acceptance and native Switch remain open.
 
 Mandatory gates remain **unaccepted; not owner-ready**:
 
+- P25/P26 stock controls (Arcade OFF) now provide successful fakie→Switch
+  recovery references under Goofy and Regular preferences. Hold Fakie Push ON
+  preserves fakie through native push; B then recovers. Ordinary forward B and
+  recovered Switch B do not provide the inverse toggle. P26 retains all 2,801
+  controller records without drops, including 40 unblocked original/returned B
+  polls, and 362 physical/animation observations. LS Revert preparation changes
+  the leading-foot order before B; do not credit that earlier turn to B recovery.
+  Changing the preferred stance and remounting did not establish normal Regular
+  riding: the native HUD scored the initial turn as Switch. Preserve that limit.
+  The native writer proves request bit20 is Anim.Mirrored XOR Push.Mongo; P25
+  has 34 state100, push-clear counterexamples to bit-only completion. Bit13CF is
+  a frame publication; bit1807 is the sign of a derived float. They are not three
+  independent stance confirmations. The observation reader now distinguishes
+  verified Boolean defaults from missing per-player values. Input actuation is
+  unchanged; exact actor initialization and a bidirectional actuator remain open.
 - Switch: P14 schedules the native ChangeStance branch at priority4 without
   changing leading foot. P18s also finds no change from stock B double-tap with
   actual TwoFeetOnBoard eligibility. The unresolved boundary is native actor
@@ -54,18 +69,21 @@ Mandatory gates remain **unaccepted; not owner-ready**:
 - Preserve earlier native Ollie/Nollie, Manual→Pivot→Manual, ascending Flip and
   bank evidence, generalized wallplants, Casper and the integrated vert route.
 
-P24 is closed and all174 rollback snapshots are preserved. P23 stopped before
+P24 is closed and all 174 rollback snapshots are preserved. P23 stopped before
 takeoff on a log-reader rotation race;15 offline filesystem checks reproduce
 and correct mixed-inventory reads without changing physical thresholds. P24's
 observer completes without errors. Exact physical traces and private test-worker
 corrections remain outside Git. No feature expansion or additional CI for those
 test-only changes. Native Switch is still blocked at actor/foot execution;
 the reviewed assets do not establish another supported stance route.
-The next Switch work is a stock positive-control investigation with Arcade OFF:
-fakie double-tap/push, both preferred stances, Hold Fakie preferences and native
-stance initialization. Establish one successful physical transition, resolve
-the three stance bits against foot placement, then compare producer and actor
-lifecycles with P14. No further predicate-injection experiment before that proof.
+P25/P26 are closed, native preferences restored, all 174 rollback snapshots intact.
+The next Switch work compares stock recovery's actor initialization and persistent
+mirroring producer against P14. The producer identities and raw-bit counterexample
+are established; scheduler dequeue and source/destination parameters are not.
+A bounded dev-only native Boolean setter probe now records the mirroring, Mongo,
+TwoFeetOnBoard and SwitchFromFakie producers with caller and expression identity.
+It forwards original calls unchanged; native capture on the changed source remains
+pending. No further predicate-injection experiment before that contract is established.
 
 Prior completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native

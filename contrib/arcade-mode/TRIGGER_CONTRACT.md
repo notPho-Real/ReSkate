@@ -43,8 +43,13 @@ supplies one invocation's predicate. Native branch selection, arbitration and
 actor execution retain their existing owners. This route emits no synthetic B
 double-tap and writes no stance flag, heading, velocity or animation state.
 Original RT release does not cancel an initiated request; actor conflict, owner
-loss, stale state or OFF cancels it. Only an observed native leading-foot change
-can acknowledge completion; consumer delivery and queue admission cannot.
+loss, stale state or OFF cancels it. The experimental lease currently retires on
+request bit20 changing. P25/P26 invalidate that as completion proof: this bit is
+native Anim.Mirrored XOR Push.Mongo and can change during a fakie push without
+committed stance. The accessor and diagnostic now name the raw bit explicitly.
+Physical completion remains unverified; the lease needs a proven replacement
+contract before production acceptance. Consumer delivery and queue admission
+cannot supply that proof.
 While awaiting acknowledgment, the finite adapter reserves neutral face output
 so automatic X cannot initiate a conflicting native push. Repeated polls do not
 renew the original one-second observation limit. Completion, conflict or timeout

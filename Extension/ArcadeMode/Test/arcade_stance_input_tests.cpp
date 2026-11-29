@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+// These are experimental delivery/lease checks, not physical stance acceptance.
+// P25/P26 prove a bit20 change can be Mongo rather than a stance transition.
 using namespace dingosdk::arcade_mode;
 namespace {
 unsigned checks{};
@@ -83,10 +85,10 @@ void native_transition_scope() {
         const auto issued=frame(10+cadence,2);
         check(lease.issued(issued,issued.sampled_at),"actual consumer invocation marks delivery");
         check(!lease.issued(issued,issued.sampled_at),"one physical RT cannot invoke a second transition");
-        check(lease.observe(frame(10+2*cadence,3),10+2*cadence,true)&&!lease.observed_change(),
-            "native callback delivery does not prove foot change");
-        check(!lease.observe(frame(10+3*cadence,4,0x20),10+3*cadence,true)&&lease.observed_change(),
-            "later native foot observation completes delivery without synthetic B input");
+        check(lease.observe(frame(10+2*cadence,3),10+2*cadence,true)&&!lease.observed_request_bit_change(),
+            "native callback delivery does not prove request-bit change");
+        check(!lease.observe(frame(10+3*cadence,4,0x20),10+3*cadence,true)&&lease.observed_request_bit_change(),
+            "later native request-bit observation completes delivery without synthetic B input");
     }
 }
 void exported_asset_identity() {
@@ -138,26 +140,26 @@ void exported_asset_identity() {
         "admitted Switch first publishes its owned neutral packet");
     output=input.controls(frame(20,2),20,2);
     check(output.owned&&output.buttons==0x2000,"a subsequent delivered native frame can begin the B gesture");
-    check(!input.observed_change(),"asset readiness and B output never prove a physical stance change");
+    check(!input.observed_request_bit_change(),"asset readiness and B output never prove a physical stance change");
 }
 void original_edge_and_delivery() {
     for(unsigned stance:{0u,0x20u}) {
         StanceInputLease lease;auto native=frame(10,1,stance);auto input=press(native);
         input.released=true;input.release={{InputSource::triggers,1,InputEdge::release},10,2};
         check(lease.start(input,native,10),"original RT can initiate a native gesture even after its tap release");
-        check(!lease.observed_change()&&!lease.was_issued(),"queued input proves neither delivery nor native stance");
+        check(!lease.observed_request_bit_change()&&!lease.was_issued(),"queued input proves neither delivery nor native stance");
         check(lease.issued(native,10),"adapter acknowledges the original gesture once");
         check(!lease.issued(native,10),"duplicate controller polls cannot repeat native issuance");
         check(lease.observe(frame(20,2,stance),20,true),"RT release does not cancel the already initiated native actor");
         auto changed=frame(30,3,stance^0x20u);++changed.generations.action;
-        check(!lease.observe(changed,30,true)&&lease.observed_change(),"fresh native leading-foot change completes either stance direction");
+        check(!lease.observe(changed,30,true)&&lease.observed_request_bit_change(),"fresh native request-bit change completes either stance direction");
         check(!lease.start(input,changed,30),"completed RT sequence cannot replay");
     }
     for(unsigned fault=0;fault<3;++fault) {
         StanceInputLease lease;auto input=press();check(lease.start(input,frame(),10),"negative starts owned input");
         if(fault)check(lease.issued(frame(),10),"negative supplies gesture before impossible observation");
         auto changed=frame(fault==2?10u:20u,fault==1?1u:2u,0x20);
-        check(!lease.observe(changed,20,true)&&!lease.observed_change(),
+        check(!lease.observe(changed,20,true)&&!lease.observed_request_bit_change(),
             "pre-existing, duplicate-step or pre-delivery-time bit changes are not action proof");
     }
 }
@@ -176,7 +178,7 @@ void interruptions() {
         if(fault==7)next.flip.state=602;
         if(fault==8)now=9;
         if(fault==9)now=171;
-        check(!lease.observe(next,now,fault!=10)&&!lease.observed_change(),"owner, contact, stale clock, OFF and incompatible native contexts cancel");
+        check(!lease.observe(next,now,fault!=10)&&!lease.observed_request_bit_change(),"owner, contact, stale clock, OFF and incompatible native contexts cancel");
         check(!lease.start(input,frame(),10),"cancelled physical sequence cannot revive");
     }
     StanceInputLease lease;auto input=press();check(lease.start(input,frame(),10),"waiting request starts");
@@ -186,13 +188,13 @@ void interruptions() {
     check(lease.issued(input.native,170),"completion ceiling has an issued native gesture");
     for(unsigned at=180;at<=1170;at+=10)
         check(lease.observe(frame(at,at),at,true),"fresh samples may observe completion without another controller press");
-    check(!lease.observe(frame(1171,1171),1171,true)&&!lease.observed_change(),
+    check(!lease.observe(frame(1171,1171),1171,true)&&!lease.observed_request_bit_change(),
         "unacknowledged native request expires without a false stance success or another press");
 }
 void native_stance_preparation() {
     // The retained native queue-admission trace remains in riding state100
     // while its push preparation bit and wheel support change. Reserving
-    // neutral input through those observations must not declare a foot swap.
+    // neutral input through those observations must not declare a physical foot swap.
     for(unsigned stance:{0u,0x20u})for(unsigned cadence:{8u,17u,33u}) {
         auto first=frame(10,1,stance);first.contacts_known=true;first.contacts=0xc000;
         StanceInputLease lease;auto edge=press(first);
@@ -201,13 +203,13 @@ void native_stance_preparation() {
             auto next=frame(10+(step-1)*cadence,step,stance|(step<12?0x40u:0u));
             next.contacts_known=true;next.contacts=step<8?0x8000:0xc000;
             next.generations.contact=step<8?2:3;++next.generations.action;
-            check(lease.observe(next,next.sampled_at,true)&&!lease.observed_change(),
+            check(lease.observe(next,next.sampled_at,true)&&!lease.observed_request_bit_change(),
                 "supported native preparation retains neutral reservation without false Switch completion");
         }
         auto changed=frame(10+19*cadence,20,stance^0x20u);
         changed.contacts_known=true;changed.contacts=0xc000;changed.generations.contact=3;
-        check(!lease.observe(changed,changed.sampled_at,true)&&lease.observed_change(),
-            "only a later leading-foot change completes native preparation");
+        check(!lease.observe(changed,changed.sampled_at,true)&&lease.observed_request_bit_change(),
+            "only a later request-bit change completes native preparation");
     }
     for(unsigned fault=0;fault<8;++fault) {
         auto first=frame();first.contacts_known=true;first.contacts=0xc000;
@@ -225,7 +227,7 @@ void native_stance_preparation() {
             if(fault==6)next.contacts=0;
             else next.contacts_known=false;
         }
-        check(!lease.observe(next,20,true)&&!lease.observed_change(),
+        check(!lease.observe(next,20,true)&&!lease.observed_request_bit_change(),
             "unissued, unsupported, unknown, replaced, airborne and bailed preparation cancels");
     }
 }
@@ -258,11 +260,11 @@ void finite_double_tap() {
                 "only owned B is compared; unrelated final packet bits remain untouched");
             check(input.delivered(native,output,output.buttons,at,phase+1),"duplicate delivery cannot generate another press");
             check(input.controls(native,at,phase+1)==output,"duplicate delivered tick remains the same phase");
-            check(!input.observed_change(),"completed output phases do not prove native foot change");
+            check(!input.observed_request_bit_change(),"completed output phases do not prove native request-bit change");
         }
         auto changed=frame(10+5*cadence,6,stance^0x20u);++changed.generations.action;
-        check(!input.controls(changed,changed.sampled_at,6).owned&&input.observed_change()&&!input.active(),
-            "new native leading-foot observation after final release completes the owned transaction");
+        check(!input.controls(changed,changed.sampled_at,6).owned&&input.observed_request_bit_change()&&!input.active(),
+            "new native request-bit observation after final release completes the owned transaction");
         check(!input.start(press(frame(10,1,stance)),changed,changed.sampled_at),"completed edge never repeats doubletap");
     }
 }
@@ -309,19 +311,19 @@ void completion_requires_release() {
         check(repeated.owned&&repeated.phase==3&&repeated.buttons==0x2000,
             "early native acknowledgment cannot release on the same controller tick as second press");
         auto release=input.controls(changed,50,5);
-        check(release.owned&&release.buttons==0&&!input.observed_change(),"early native acknowledgment still requires final released packet");
-        if(interruption==1) {input.cancel();check(!input.active()&&!input.observed_change(),"OFF cancels pending release without false completion");continue;}
+        check(release.owned&&release.buttons==0&&!input.observed_request_bit_change(),"early native acknowledgment still requires final released packet");
+        if(interruption==1) {input.cancel();check(!input.active()&&!input.observed_request_bit_change(),"OFF cancels pending release without false completion");continue;}
         if(interruption==2)++changed.generations.owner;
         const bool delivered=input.delivered(changed,release,0,50,5);
-        if(interruption==2) {check(!delivered&&!input.observed_change(),"owner loss between sample and final packet cancels");continue;}
+        if(interruption==2) {check(!delivered&&!input.observed_request_bit_change(),"owner loss between sample and final packet cancels");continue;}
         check(delivered,"final release has exact delivery receipt");
         changed.physics_step=6;changed.sampled_at=60;
-        check(!input.controls(changed,60,6).owned&&input.observed_change(),"completion publishes only after final B release");
+        check(!input.controls(changed,60,6).owned&&input.observed_request_bit_change(),"completion publishes only after final B release");
     }
     StanceInput input;input.start(press(),frame(),10);auto c=input.controls(frame(),10,1);
     input.delivered(frame(),c,0,10,1);c=input.controls(frame(20,2),20,2);input.delivered(frame(20,2),c,0x2000,20,2);
-    check(!input.controls(frame(30,3,0x20),30,3).owned&&!input.observed_change(),
-        "foot change before second press is unrelated and cannot acknowledge Switch");
+    check(!input.controls(frame(30,3,0x20),30,3).owned&&!input.observed_request_bit_change(),
+        "request-bit change before second press is unrelated and cannot acknowledge Switch");
 }
 void lifecycle_and_journal() {
     for(unsigned phase=0;phase<5;++phase)for(unsigned fault=0;fault<8;++fault) {
@@ -339,7 +341,7 @@ void lifecycle_and_journal() {
         if(fault==5)native.flip.state=602;
         if(fault==6)native.required=false;
         if(fault==7)input.cancel();
-        check(!input.controls(native,at,phase+2).owned&&!input.observed_change()&&!input.active(),
+        check(!input.controls(native,at,phase+2).owned&&!input.observed_request_bit_change()&&!input.active(),
             "OFF, owner loss, airborne, bail and stale evidence cancel every finite output phase");
     }
     InputEvents events;TriggerJournal journal;StanceInput input;PhysicalInputSample pad{};
@@ -374,7 +376,7 @@ void transient_acknowledgement() {
         }
         auto changed=frame(50,5,stance^0x20u);
         auto release=input.controls(changed,50,revert_at==2?4u:5u);
-        check(!input.observed_change(),"transient early foot change is not completion");
+        check(!input.observed_request_bit_change(),"transient early request-bit change is not completion");
         if(revert_at==2) {
             check(release.owned&&release.buttons==0x2000,"duplicate tick preserves delivered second press");
             release=input.controls(frame(60,6,stance),60,6);
@@ -382,13 +384,13 @@ void transient_acknowledgement() {
         check(release.owned&&release.buttons==0,"finite producer still releases B");
         const auto delivery=revert_at==0?frame(55,6,stance):revert_at==2?frame(60,6,stance):changed;
         check(input.delivered(delivery,release,0,delivery.sampled_at,revert_at==2?6u:5u),
-            "final released packet is published even when the leading foot returns");
-        check(input.controls(frame(70,7,stance),70,7).owned&&!input.observed_change(),
-            "latched transient leading-foot change cannot acknowledge original stance after final release");
-        check(input.controls(frame(80,8,stance),80,8).owned&&!input.observed_change(),
+            "final released packet is published even when the request bit returns");
+        check(input.controls(frame(70,7,stance),70,7).owned&&!input.observed_request_bit_change(),
+            "latched transient request-bit change cannot acknowledge original stance after final release");
+        check(input.controls(frame(80,8,stance),80,8).owned&&!input.observed_request_bit_change(),
             "phase5 repeated observations cannot revive a transient acknowledgment");
-        check(!input.controls(frame(90,9,stance^0x20u),90,9).owned&&input.observed_change(),
-            "current actual changed leading foot can complete after the finalized release");
+        check(!input.controls(frame(90,9,stance^0x20u),90,9).owned&&input.observed_request_bit_change(),
+            "current actual changed request bit can complete after the finalized release");
     }
 }
 
@@ -416,12 +418,12 @@ void awaiting_acknowledgement_reserves_neutral() {
             check(input.delivered(native,output,static_cast<std::uint16_t>(native_faces),at,step),
                 "phase5 accepts only its final neutral receipt");
             check(input.controls(native,at,step)==output&&
-                input.delivered(native,output,0,at,step)&&!input.observed_change(),
+                input.delivered(native,output,0,at,step)&&!input.observed_request_bit_change(),
                 "duplicate neutral polls neither advance phase nor invent native success");
             if(acknowledge) {
                 const auto changed=frame(at+cadence,step+1,stance^0x20u);
                 check(!input.controls(changed,changed.sampled_at,step+1).owned&&
-                    input.observed_change()&&!input.active(),"actual delayed foot change releases the reservation immediately");
+                    input.observed_request_bit_change()&&!input.active(),"actual delayed request-bit change releases the reservation immediately");
                 break;
             }
         }
@@ -431,7 +433,7 @@ void awaiting_acknowledgement_reserves_neutral() {
             check(boundary.owned&&input.delivered(native,boundary,0,native.sampled_at,step),
                 "existing inclusive observation ceiling remains valid");
             native=frame(first_down+1001,++step,stance);
-            check(!input.controls(native,native.sampled_at,step).owned&&!input.active()&&!input.observed_change(),
+            check(!input.controls(native,native.sampled_at,step).owned&&!input.active()&&!input.observed_request_bit_change(),
                 "repeated phase5 delivery cannot renew original one-second observation ceiling");
         }
     }
@@ -454,7 +456,7 @@ void awaiting_acknowledgement_reserves_neutral() {
         if(fault==6)input.cancel(); // Existing callsite cancels on OFF or conflicting physical input.
         if(fault==7)check(!input.delivered(native,neutral,0x2000,native.sampled_at,6),
             "foreign final B cannot be mistaken for the observation neutral");
-        check(!input.controls(native,native.sampled_at,6).owned&&!input.active()&&!input.observed_change(),
+        check(!input.controls(native,native.sampled_at,6).owned&&!input.active()&&!input.observed_request_bit_change(),
             "owner loss, push, AIR, bail, explicit cancellation and foreign final output release observation");
     }
 }

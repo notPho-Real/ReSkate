@@ -50,6 +50,15 @@ and player acceptance require independent qualification. Existing fixture plans
 cannot issue arbitrary console commands; this adds no runner permission or
 fixture selection/teardown operation.
 
+Dev builds also provide `arcadestancecapture <1..5000>` (`0` stops), including
+with Arcade OFF. It observes the original native Boolean setter for property
+indices 0=Anim.Mirrored, 1=GP.Push.Mongo, 2=GP.TwoFeetOnBoard and
+3=Intent.SwitchFromFakie. It records the caller RVA, expression key, instance,
+before/requested/after values (`-1` means unknown), owner continuity and loss
+count. Require the END record. This covers that setter, not every possible
+native producer, and neither its receipt nor a bit change proves physical Switch.
+No native arguments, property values or input routing are changed by the probe.
+
 `arcadeinputcapture <1..5000> [source-mask]` defaults to mask96, the
 joined native-admission (32) and outer-poll (64) sources. It uses the existing
 64-slot client channel and sink drain. Schema3 remains observational across OFF,

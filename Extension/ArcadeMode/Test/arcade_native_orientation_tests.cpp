@@ -1,4 +1,5 @@
 #include "Engine/Game/Skater/native_orientation.h"
+#include "Engine/Game/Skater/native_bool_default.h"
 #include "Extension/ArcadeMode/arcade_input_policy.h"
 #include <cstring>
 #include <cstdlib>
@@ -20,7 +21,46 @@ struct Memory {
         std::memcpy(&value,it->second.data(),sizeof(T));return true;
     }
 };
+void native_bool_defaults() {
+    constexpr std::uintptr_t base=0x140000000,descriptor=0x20000,table=0x30000;
+    for(bool value:{false,true})for(std::uint32_t key:{0u,0x1234u}) {
+        Memory memory;
+        memory.put(descriptor+layout::type,base+layout::bool_type);
+        memory.put(descriptor+layout::secondary_type,base+layout::bool_secondary);
+        memory.put(descriptor+layout::key,key);memory.put(descriptor,table);
+        memory.put(table+layout::bool_default_slot,base+layout::bool_default_getter);
+        memory.put(base+layout::bool_default_getter,layout::bool_default_getter_prefix);
+        memory.put(descriptor+layout::bool_default,static_cast<std::uint8_t>(value));
+        const auto read=[&](auto address,auto& result){return memory.read(address,result);};
+        check(read_native_bool_default(read,base,descriptor)==value);
+        const auto original=memory;
+        for(const auto& [address,bytes]:original.cells) {
+            (void)bytes;memory=original;memory.cells.erase(address);
+            check(!read_native_bool_default(read,base,descriptor).has_value());
+        }
+        memory=original;memory.put(descriptor+layout::key,std::uint32_t{0x01000000});
+        check(!read_native_bool_default(read,base,descriptor).has_value()); // No occupied page is not a default.
+        memory=original;memory.put(descriptor+layout::type,base+layout::enum_type);
+        check(!read_native_bool_default(read,base,descriptor).has_value());
+        memory=original;memory.put(descriptor+layout::secondary_type,base+layout::enum_type);
+        check(!read_native_bool_default(read,base,descriptor).has_value());
+        memory=original;memory.put(table+layout::bool_default_slot,base+layout::bool_default_getter+1);
+        check(!read_native_bool_default(read,base,descriptor).has_value());
+        memory=original;auto prefix=layout::bool_default_getter_prefix;prefix[0]^=1;
+        memory.put(base+layout::bool_default_getter,prefix);
+        check(!read_native_bool_default(read,base,descriptor).has_value());
+        memory=original;memory.put(descriptor+layout::bool_default,std::uint8_t{2});
+        check(!read_native_bool_default(read,base,descriptor).has_value());
+        memory=original;unsigned key_reads{};
+        check(!read_native_bool_default([&](auto address,auto& result) {
+            if(address==descriptor+layout::key && ++key_reads==2)
+                memory.put(address,std::uint32_t{0x01000000});
+            return memory.read(address,result);
+        },base,descriptor).has_value());
+    }
+}
 int main(){
+    native_bool_defaults();
     constexpr std::uintptr_t core=0x10000,context=0x20000,source=0x30000,root=0x40000,exported=0x50000;
     for(bool fakie:{false,true})for(bool basis:{false,true})for(bool foot:{false,true})for(bool adjacent:{false,true}){
         Memory memory;
