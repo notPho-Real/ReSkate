@@ -436,11 +436,27 @@ struct LandingFixture {
     NativeRequestSample live() const {NativeRequestSample s{};s.valid=true;s.state=201;s.crouch_mode=1;s.words[1]=0x8000;return s;}
 };
 void recorded_landing_support_publication() {
+    // The actual publisher retires AIR's flip wait on the ground transition.
+    // P36 retained the landing edge but discarded support because the bridge
+    // required the old wait generation. Derive that boundary from its producer,
+    // rather than preserving the synthetic fixture's unchanged generation.
+    NativeInputState publisher;
+    const NativeInputOwner owner{1,2,3,4,5};
+    NativeRequestSample sample{};sample.valid=true;sample.state=201;sample.crouch_mode=2;
+    const NativeFlipSelection flip{true,-1,99};
+    const auto published_air=publisher.observe(1000,owner,sample,flip,false,1.f/60.f);
+    sample.state=100;sample.crouch_mode=1;sample.words[1]=0x8000;
+    const auto published_ground=publisher.observe(1017,owner,sample,flip,false,1.f/60.f);
+    const auto wait_delta=published_ground.flip_wait_generation-published_air.flip_wait_generation;
+    check(published_ground.valid && wait_delta==1 &&
+          published_ground.action_generation==published_air.action_generation+1 &&
+          published_ground.mode_generation==published_air.mode_generation+1,
+          "native AIR-to-ground publication retires exactly one flip wait");
     // P29: last physical AIR0213, original AIR0237/live ground0274,
     // then rear0284/both0312/front0337/both0360; first correlated body0383.
     // The 109ms publication gap must not discard real support seen inside it.
     // These are captured relative times and masks, with fixture owner/geometry.
-    for(unsigned channel:{0u,1u})for(unsigned first_contact:{0u,1u,2u})for(bool busy:{false,true})for(unsigned fault=0;fault<17;++fault) {
+    for(unsigned channel:{0u,1u})for(unsigned first_contact:{0u,1u,2u})for(bool busy:{false,true})for(unsigned fault=0;fault<19;++fault) {
         LandingFixture x(60,false);const auto air=x.o.native;const auto start=air.sampled_at;
         auto original=air;++original.physics_step;original.sampled_at=start+24;
         NativeInputCorrelation gap{original,NativeInputCorrelation::state_changed|
@@ -455,6 +471,7 @@ void recorded_landing_support_publication() {
         ground.native.airborne=false;ground.native.state=100;ground.native.mode=1;ground.native.contacts=0x8000;
         ++ground.native.air_departure;++ground.native.action_generation;
         ++ground.native.mode_generation;++ground.native.contact_generation;
+        ground.native.flip_wait_generation+=wait_delta;
         ground.supported=true;ground.up=ground.contact_normal={0,.24298023f,.9700312f};
         ground.velocity={0,-8.59f,.602f};ground.contacted_shape={7,8,9};
         ground.native_ramp=patch(ground.position,ground.up);
@@ -490,6 +507,8 @@ void recorded_landing_support_publication() {
         if(fault==14)candidate.native.contact_generation+=8;
         if(fault==15)candidate.native_ramp.contacts[0].owner={};
         if(fault==16)candidate.native.sampled_at=start+162;
+        if(fault==17)--candidate.native.flip_wait_generation;
+        if(fault==18)++candidate.native.flip_wait_generation;
         NativeInputCorrelation churn{candidate.native,NativeInputCorrelation::contacts_changed};
         live.words[1]=0xc000;
         const auto now=fault==16?start+163:first_contact?start+123:start+83;

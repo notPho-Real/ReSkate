@@ -3,8 +3,21 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): experimental candidate `86bf6182`
-passes full CI46266634704 (149 preflight,137 integration), with a verified installer.
+Current completion work (November29): experimental candidate `ac36c592`
+passes full CI46273832019 attempt2 (149 preflight,137 integration), with a verified
+installer. P36 retains all10,176 original/returned controller records with zero
+drops. Genuine vert takeoff succeeds; landing publication expires before Revert,
+so subsequent combo inputs are withheld. All181 rollback snapshots are preserved.
+
+The support bridge incorrectly required an unchanged flip-wait generation across
+AIR→ground. The native publisher increments it at that state/mode boundary.
+Both contact-churn and busy-reader support now require exactly that increment;
+unchanged or extra generations still fail. The regression uses the real publisher
+and fails against ac36.10,318 vert,6,748 Revert and98 native-input checks pass,
+as does LT/RT Revert-to-Manual handoff. Compilation and native acceptance of this
+correction remain pending; Switch and the complete combo are **not owner-ready**.
+
+Earlier retained evidence:
 P32 measures176.3° board/163.3° hips Revert and1.425seconds of uninterrupted
 physical Manual. A test-only endpoint bookkeeping defect withheld the remaining
 hold and combo;44 offline checks correct that defect without changing thresholds.
@@ -12,7 +25,7 @@ P33 retains10,152/10,152 original/returned controller records with zero drops,
 but loses the reserved landing RT before physical Revert. Later inputs are withheld.
 All180 rollback snapshots survive normal close. The full native chain is unaccepted.
 
-The next correction retains independently validated curved landing support when
+The ac36 correction retains independently validated curved landing support when
 a busy input reader is newer than the original ground frame. This shares the
 existing contact-publication history contract; it does not admit a stale frame,
 extend a deadline or execute Revert. A newer correlated frame must still confirm

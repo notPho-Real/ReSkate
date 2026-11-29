@@ -113,3 +113,9 @@ observation or admit Revert, transfer or motion. Owner, actor, stance, generatio
 cadence, geometry and the existing100ms confirmation bound still apply. The first
 physical witness is immutable; a newer correlated original must confirm landing.
 The LT/RT edge keeps its original deadline and exclusive owner.
+
+P36 authenticates the native AIR→ground producer boundary: action, mode and
+flip-wait generations each advance once. Both passive support paths require that
+exact successor; preserving the AIR flip-wait generation is invalid. Further
+wheel-mask changes must preserve the resulting wait generation. This changes no
+trigger deadline, geometry predicate or motion authority.

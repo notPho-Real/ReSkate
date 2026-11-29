@@ -427,8 +427,10 @@ public:
         if(!landing_gap_frame_.valid || !publication_gap(correlation,live,owner,now))return false;
         const auto& f=correlation.observed;
         const auto& gap=landing_gap_frame_;
+        // NativeInputState retires the AIR wait with the same ground state/mode
+        // boundary. An unchanged wait is not a valid ground successor.
         if(f.action_generation!=gap.action_generation+1 || f.mode_generation!=gap.mode_generation+1 ||
-           f.flip_wait_generation!=gap.flip_wait_generation || f.contact_generation<=gap.contact_generation ||
+           f.flip_wait_generation!=gap.flip_wait_generation+1 || f.contact_generation<=gap.contact_generation ||
            f.contact_generation-gap.contact_generation>f.physics_step-gap.physics_step ||
            !vert_ramp_contacts(value.native_ramp.contacts,value.position,value.up).valid)return false;
         // publication_gap checks original owner, actor, episode, stance, cadence,
@@ -693,7 +695,7 @@ public:
                vert_riding_contact_mask(f.state,f.contacts) && f.stance_and_push==gap.stance_and_push &&
                f.flip_known && f.flip_id==-1 && f.selection_object && f.selection_object==gap.selection_object &&
                f.action_generation==gap.action_generation+1 && f.mode_generation==gap.mode_generation+1 &&
-               f.flip_wait_generation==gap.flip_wait_generation && f.contact_generation>gap.contact_generation &&
+               f.flip_wait_generation==gap.flip_wait_generation+1 && f.contact_generation>gap.contact_generation &&
                f.contact_generation-gap.contact_generation<=f.physics_step-gap.physics_step &&
                vert_ramp_contacts(value.native_ramp.contacts,value.position,value.up).valid)
                 (void)landing_.support_publication(value);
