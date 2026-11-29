@@ -2832,7 +2832,10 @@ unsigned remap_xinput(unsigned user, unsigned short& buttons, short& right_x,
         const auto& action = result.action;
         const auto manual_delivery_frame = arcade_input.native_context(now);
         const bool linked_manual_delivery = result.manual.revert.ack_at && action.pad.owns_left_stick && !action.pad.owns_right_stick;
-        const bool manual_delivery = game_input && !offboard && !result.authored_playback && (!action.owned || linked_manual_delivery) &&
+        const bool entry_manual_delivery = result.manual_entry_stick_reserved && result.manual.owns &&
+            action.pad.owns_left_stick && !action.pad.left_x && !action.pad.left_y &&
+            !action.pad.owns_right_stick && !action.pad.owns_triggers && !action.pad.owns_face_buttons;
+        const bool manual_delivery = game_input && !offboard && !result.authored_playback && (!action.owned || linked_manual_delivery || entry_manual_delivery) &&
             !(physical_buttons & (classic_a | 0x0030u));
         manual_acquisition.observe(now,manual_delivery_frame,result.manual,manual_delivery);
         const bool manual_pad_delivery = manual_delivery && !releasing_manual && !result.rail.held &&
@@ -2894,7 +2897,7 @@ unsigned remap_xinput(unsigned user, unsigned short& buttons, short& right_x,
         // Final native RS ownership withdraws ordinary scalar control without
         // claiming native entry, contact validity or a balance force.
         ground_controls.manual_vertical_reserved = rotation_enabled && manual_delivery &&
-            !result.authored_playback && !action.owned && !reference && !manual_hop.active() &&
+            !result.authored_playback && (!action.owned || entry_manual_delivery) && !reference && !manual_hop.active() &&
             !result.rail.held && !rail_pad.owns_right_stick && !grind_pad.owns && !rail_pad.button_mask &&
             ((result.manual.owns && (result.manual.request == -1 || result.manual.request == 1) &&
               result.right_x == 0 && result.right_y == result.manual.request * 20000) ||
@@ -2957,7 +2960,7 @@ unsigned remap_xinput(unsigned user, unsigned short& buttons, short& right_x,
             const auto contact = arcade_input.balance_admission(now,pose == SkatePose::nose_manual ? InputBalanceKind::nose : InputBalanceKind::manual);
             const bool manual_admitted = contact.valid && manual_balance_admitted.load(std::memory_order_relaxed) &&
                 (pose == SkatePose::manual || pose == SkatePose::nose_manual) &&
-                !result.authored_playback && !action.owned && !reference;
+                !result.authored_playback && (!action.owned || entry_manual_delivery) && !reference;
             const NativeManualContact manual{{contact.owner.base,contact.owner.entity,contact.owner.core,
                 contact.owner.context,contact.owner.rig},contact.sampled_at,contact.contacts,manual_admitted,
                 contact.owner_generation,contact.contact_generation,contact.action_generation};
@@ -2977,7 +2980,7 @@ unsigned remap_xinput(unsigned user, unsigned short& buttons, short& right_x,
         const auto configured_balance=arcade_input.configured_balance(now);
         const auto manual_correction=arcade_input.manual_correction(now,
             {configured_balance.first,configured_balance.second},
-            configured_balance.available && rotation_enabled && !manual_hop.active() && !reference && !action.owned && !result.authored_playback &&
+            configured_balance.available && rotation_enabled && !manual_hop.active() && !reference && (!action.owned || entry_manual_delivery) && !result.authored_playback &&
             (!result.command_busy || result.manual.owns) &&
             result.phase!=3 && !rail_pad.owns_right_stick && !grind_pad.owns && !rail_pad.button_mask && !rotation.owns_left &&
             !(physical_buttons & (classic_a | 0x0030u)) &&

@@ -23,6 +23,11 @@ def generate(root, variant="current"):
     start = once(mode, '        const bool linked_manual_delivery = ')
     end = once(mode, '        const bool manual_delivery = ')
     parts['DELIVERY'] = mode[start:mode.index(';', end)+1]
+    start = once(mode, '            const bool manual_admitted = ')
+    parts['ADMISSION'] = mode[start:mode.index(';', start)+1]
+    start = once(mode, '            configured_balance.available && rotation_enabled')
+    end = once(mode, ' || result.flatland_triggers_owned));')
+    parts['CORRECTION'] = mode[start:end+len(' || result.flatland_triggers_owned)')]
     start = once(mode, '        // Manual vertical reservation publication begin.')
     end = once(mode, '        // Manual vertical reservation publication end.')
     parts['RESERVE'] = mode[start:end]
@@ -46,8 +51,8 @@ def generate(root, variant="current"):
     }
     if variant != "current":
         old, new = controls[variant]
-        once(source, old)
-        source = source.replace(old, new)
+        once(parts['RESERVE'], old)
+        source = source.replace(parts['RESERVE'], parts['RESERVE'].replace(old, new))
     return source, {"variant": variant, "production_chunks_sha256": {
         key: hashlib.sha256(value.encode()).hexdigest() for key, value in parts.items()},
         "fixture_sha256": hashlib.sha256(source.encode()).hexdigest()}

@@ -118,6 +118,7 @@ struct NativeGesture {
         bool flatland_triggers_owned{};
         std::uint8_t trigger_owned{}; // Exclusive physical LT/RT cycle mask, not native execution.
         std::uint8_t vert_trigger_owned{};
+        bool manual_entry_stick_reserved{}; // Consumed LS throw only; the existing Manual still owns RS.
     };
 };
 }

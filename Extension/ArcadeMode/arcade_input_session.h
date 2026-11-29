@@ -91,6 +91,7 @@ public:
         ground_turn_ = {}; // Keep the serial watermark across resets.
         rail_release_.reset(); takeoff_release_at_=0; takeoff_native_={}; takeoff_jump_observed_=false; takeoff_from_rail_=false;
         revert_link_={}; revert_trigger_owned_=false; landing_manual_.cancel();landing_manual_ready_=false;
+        landing_manual_throw_={};
         jump_manual_=false;held_setup_request_={};suspended_setup_={};suspended_native_={};suspended_launch_={};
         flatland_y_held_=flatland_y_accepted_=false;retired_rail_y_={};
     }
@@ -164,7 +165,7 @@ public:
         native_=native;native_required_=native.required;
         manual_.resume(command);
     }
-    void cancel_manual() noexcept { manual_.cancel(); input_.reset_manual_continuity();landing_manual_.cancel();landing_manual_ready_=false; }
+    void cancel_manual() noexcept { manual_.cancel(); input_.reset_manual_continuity();landing_manual_.cancel();landing_manual_ready_=false;landing_manual_throw_={}; }
     void observe_rail_followup(const InputNativeContext& frame) noexcept {
         rail_release_.observe(frame);
         if (!takeoff_from_rail_ || !takeoff_release_at_) return;
@@ -299,6 +300,13 @@ public:
         if(native.required && admission.pose!=SkatePose::manual && admission.pose!=SkatePose::nose_manual)
             admission.nollie=input_.selected_setup((physical.buttons&classic_a)!=0)==SetupStance::nollie;
         now_ = now; physical_ = physical; admission_ = admission; current_ = &output; extension_started_ = false; wallplant_started_input_=0;
+        // Retire the consumed throw on its first physical change. A later
+        // return to the same direction is fresh steering, not this reservation.
+        const auto physical_stick=InputEvents::normalize(physical,now,true,policy_).stick_buttons;
+        if(physical_stick!=landing_manual_throw_.stick || (physical.buttons&0xf33fu) ||
+           physical.lt>30 || physical.rt>30 || admission.external_owner || admission.offboard ||
+           admission.action_mode!=ActionExperiment::classic || native.airborne)
+            landing_manual_throw_.stick=0;
         if(admission.action_mode!=ActionExperiment::classic || admission.external_owner ||
            admission.offboard || (physical.buttons&0xf330u))landing_manual_.cancel();
         landing_manual_ready_=landing_manual_.observe(native,now);
@@ -778,6 +786,29 @@ public:
             output.action.pad.owns_left_stick=true;
             output.action.pad.left_x=output.action.pad.left_y=0;
         }
+        if(pending_manual_direction && pending_manual.context==InputContext::ground &&
+           context==InputContext::ground && native.manual_ground_wait(now) &&
+           output.action.pad.owns_left_stick && !admission.external_owner &&
+           !(physical.buttons&0xf33fu) && !unowned_action_triggers() &&
+           manual_direction_held(pending_manual_direction) &&
+           pending_manual.recognized_at==now &&
+           landing_manual_throw_.recognized_at!=pending_manual.recognized_at)
+            landing_manual_throw_={pending_manual.recognized_at,pending_manual_direction,physical_stick};
+        // P37 returned the still-held entry diagonal to native steering on the
+        // second state100 poll (178 packets), while RS acquired Manual support.
+        // Admission consumes the same gesture; it must not resurrect its LS
+        // steering component. Keep only that original footprint until release
+        // or a new direction. Do not acquire balance or replace its RS writer.
+        if(landing_manual_throw_.stick && manual.owns_stick &&
+           manual_.recognized_at()==landing_manual_throw_.recognized_at &&
+           manual_.requested()==landing_manual_throw_.direction && !manual_.from_air() &&
+           !output.action.pad.owns_left_stick) {
+            output.manual_entry_stick_reserved=true;
+            output.action.pad.owns_left_stick=true;
+            output.action.pad.left_x=output.action.pad.left_y=0;
+        }
+        if(!manual.owns_stick && pending_manual.action==InputAction::none)
+            landing_manual_throw_.stick=0;
         // Use the original grab input producer, not a fixed-duration recipe.
         // The native lease retains taps until exact actor acknowledgment and
         // withdraws on release/exit; this never requests another pop or stick flick.
@@ -1391,6 +1422,7 @@ private:
     bool revert_trigger_owned_{};
     LandingManualPreparation landing_manual_{};
     bool landing_manual_ready_{};
+    struct LandingManualThrow {std::uint64_t recognized_at{};int direction{};std::uint16_t stick{};} landing_manual_throw_;
     UnifiedInput input_{};
     AuthoredPlayback authored_{};
     HeldFlipInput held_flip_{};

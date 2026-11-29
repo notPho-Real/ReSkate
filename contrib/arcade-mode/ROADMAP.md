@@ -3,19 +3,24 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November29): experimental candidate `ac36c592`
-passes full CI46273832019 attempt2 (149 preflight,137 integration), with a verified
-installer. P36 retains all10,176 original/returned controller records with zero
-drops. Genuine vert takeoff succeeds; landing publication expires before Revert,
-so subsequent combo inputs are withheld. All181 rollback snapshots are preserved.
+Current completion work (November29): runtime `cd9c7873` compiles and passes137
+integration tests. Its stale preflight fixture was corrected in `1c381b96`;
+CI46288895290 passes149 preflight tests, but is a tests-only run. No full green
+release candidate supersedes `ac36c592` yet. All182 rollback snapshots remain.
 
-The support bridge incorrectly required an unchanged flip-wait generation across
-AIR→ground. The native publisher increments it at that state/mode boundary.
-Both contact-churn and busy-reader support now require exactly that increment;
-unchanged or extra generations still fail. The regression uses the real publisher
-and fails against ac36.10,318 vert,6,748 Revert and98 native-input checks pass,
-as does LT/RT Revert-to-Manual handoff. Compilation and native acceptance of this
-correction remain pending; Switch and the complete combo are **not owner-ready**.
+P37 passes the corrected AIR→ground publication boundary, measures a physical
+Revert and3.689seconds of Manual, but loses65 controller records. P39 rejects
+an additional front-wheel contact during rear Manual. Neither proves the full
+mandatory vert combo or native banking. Contact freshness remains unresolved.
+
+The retained P37 packets expose a separate input leak: Manual admission returns
+the still-consumed entry diagonal to native steering for178 packets. The session
+now retains only that original throw until release or a fresh direction change;
+Manual support, correction and RS ownership remain independent. Focused replays
+cover both balance identities, LT/RT,30/60/120Hz, six-second holds and cancellation;
+the previous implementation fails the new handoff regression. Build and exact
+native verification of this correction are next. No physical threshold is relaxed.
+Native Switch and the complete combo remain **not owner-ready**.
 
 Earlier retained evidence:
 P32 measures176.3° board/163.3° hips Revert and1.425seconds of uninterrupted

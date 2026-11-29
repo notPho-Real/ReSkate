@@ -1353,7 +1353,7 @@ void native_manual_revert_links() {
 }
 
 void landing_revert_manual_preparation() {
- for(bool nose:{false,true})for(unsigned channel:{0u,1u})for(unsigned cadence:{8u,17u,33u})for(unsigned physical_successor:{0u,1u,2u}) {
+ for(bool nose:{false,true})for(unsigned channel:{0u,1u})for(unsigned cadence:{8u,17u,33u})for(unsigned physical_successor:{0u,1u,2u})for(bool held_throw:{false,true}) {
   Harness h;
   h.admission.manual_balance_admitted=false;
   h.admission.triggers={nullptr,[](void*,const TriggerPress& press,const InputNativeContext&,std::uint64_t) noexcept {
@@ -1372,7 +1372,7 @@ void landing_revert_manual_preparation() {
    if(h.admission.manual_balance_admitted){n.contacts=observed_nose?0x8000u:0x4000u;n.generations.contact=2;}
    h.admission.balance_generations=n.generations;
    h.admission.manual_safe=state==100 && admitted;h.admission.manual_prepare=state==101;
-   return h.poll(now,{0,0,y,static_cast<std::uint8_t>(trigger&&channel==0?255:0),
+   return h.poll(now,{0,static_cast<short>(held_throw&&y?-21000:0),y,static_cast<std::uint8_t>(trigger&&channel==0?255:0),
                            static_cast<std::uint8_t>(trigger&&channel==1?255:0)});
   };
   poll(0,100);
@@ -1388,11 +1388,11 @@ void landing_revert_manual_preparation() {
   check(h.session.pending_manual().action==(nose?InputAction::nose_manual:InputAction::manual),
         "preparation retains the original queued Manual recognition for normal admission");
   for(unsigned t=6;t<30;++t) {
-   const auto hold=poll(t,101);
+   const auto hold=poll(t,101,static_cast<short>(held_throw?(nose?25000:-25000):0));
    check(hold.action.pad.right_y==(nose?20000:-20000) && !hold.manual.confirmed,
          "the same native101 episode retains partial preparation without an invented balance result");
   }
-  const auto waiting=poll(30,100,0,false,false);
+  const auto waiting=poll(30,100,static_cast<short>(held_throw?(nose?25000:-25000):0),false,false);
   if(physical_successor==2) {
    check(h.session.pending_manual().action==InputAction::none && !waiting.manual.owns &&
          !waiting.action.pad.right_y,"opposite native balance cannot borrow the queued landing successor");
@@ -1402,9 +1402,27 @@ void landing_revert_manual_preparation() {
   }
   check(waiting.action.pad.right_y==(nose?20000:-20000) && !waiting.manual.owns,
         "native100 preceding client admission retains only the existing input preparation");
-  const auto ground=poll(31,100);
+  const auto ground=poll(31,100,static_cast<short>(held_throw?(nose?25000:-25000):0));
   check(ground.manual.owns && ground.right_y==(nose?20000:-20000) && ground.manual.confirmed==(physical_successor==1),
         "native100 admits the unchanged pending Manual without a neutral RS gap; only actual balance confirms it");
+  check(ground.action.pad.owns_left_stick==held_throw && ground.manual_entry_stick_reserved==held_throw,
+        "landing admission reserves only the original still-held Manual throw");
+  if(held_throw && physical_successor==1) {
+   unsigned t=32;
+   for(;t<32+6000/cadence;++t) {
+    const auto held=poll(t,100,static_cast<short>(nose?25000:-25000));
+    check(held.manual.owns && held.manual.confirmed && held.right_y==(nose?20000:-20000) &&
+          held.manual_entry_stick_reserved && held.action.pad.owns_left_stick && !held.action.pad.left_x && !held.action.pad.left_y,
+          "six-second balanced replay never replays the consumed diagonal as native steering");
+   }
+   const auto neutral=poll(t++,100);
+   const auto fresh=poll(t,100,static_cast<short>(nose?25000:-25000));
+   check(neutral.manual.owns && fresh.manual.owns && !neutral.action.pad.owns_left_stick &&
+         !fresh.action.pad.owns_left_stick,"release preserves balance and restores fresh Manual steering");
+   h.admission.gameplay=false;
+   check(!poll(t+1,100).action.owned,"OFF releases the sustained handoff reservation");
+   continue;
+  }
   h.admission.gameplay=false;
   const auto off=poll(32,100);
   check(!off.manual.owns && !off.action.owned,"Arcade OFF releases landing preparation and normal Manual ownership");

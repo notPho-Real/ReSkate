@@ -106,6 +106,15 @@ and waiting dispatch through that publication order. It does not admit a new
 gesture, adopt the opposite balance, change input expiry or grant stick execution
 without the normal Manual admission. Native sustained continuation is pending.
 
+The consumed landing Manual throw retains neutral LS ownership across admission
+while that same physical direction remains held. A release, changed direction,
+new command, owner loss, stale frame, bail or OFF retires the reservation; a later
+return to the direction is fresh steering. The original recognition time links
+this reservation to its existing Manual actuator. It cannot admit support, alter
+RS pressure, manufacture a trigger edge or renew a queued command. Runtime support
+and balance correction accept this explicit neutral LS reservation without treating
+it as another action. Other auxiliary writers retain their conflict checks.
+
 P33 landing support after a busy reader: a correlated original ground frame that
 predates the last unavailable-reader timestamp can retain independently measured
 static support on the exact pending landing lineage. It cannot replace the current

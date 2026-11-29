@@ -68,7 +68,46 @@ int main(){
   a.manual_safe=true;
   const auto ready=poll(s,a,900,{0,static_cast<std::int16_t>(lateral),static_cast<std::int16_t>(sign*24000)});
   failures+=!ready.manual.owns || ready.manual.request!=sign || ready.right_y!=sign*20000 ||
-   ready.action.pad.owns_left_stick;
+   !ready.action.pad.owns_left_stick || ready.action.pad.left_x || ready.action.pad.left_y;
+  // The same held diagonal remains consumed after native admission, including
+  // both Manual identities. Neutral returns LS without releasing RS balance.
+  for(std::uint64_t t=900+cadence;t<1050;t+=cadence) {
+   const auto held=poll(s,a,t,{0,static_cast<std::int16_t>(lateral),static_cast<std::int16_t>(sign*24000)});
+   failures+=!held.manual.owns || !held.action.pad.owns_left_stick ||
+    held.action.pad.left_x || held.action.pad.left_y || held.right_y!=sign*20000;
+  }
+  const auto neutral=poll(s,a,1060);
+  const auto steering=poll(s,a,1080,{0,static_cast<std::int16_t>(lateral),static_cast<std::int16_t>(sign*24000)});
+  failures+=!neutral.manual.owns || neutral.action.pad.owns_left_stick ||
+   !steering.manual.owns || steering.action.pad.owns_left_stick;
+ }
+ // Release the reservation on changed direction, new commands, bail, OFF,
+ // stale data and ownership changes. It cannot rearm from the same held input.
+ for(unsigned interruption=0;interruption<12;++interruption) {
+  InputSession s;auto a=base();poll(s,a,0);a.manual_safe=false;
+  poll(s,a,10,{0,-21000,24000},101);poll(s,a,30,{0,-21000,24000},101);
+  poll(s,a,70,{},101);poll(s,a,110,{0,-21000,-24000},101);
+  poll(s,a,130,{0,-21000,-24000},101);a.manual_safe=true;
+  const auto ready=poll(s,a,150,{0,-21000,-24000});
+  failures+=!ready.manual.owns || !ready.action.pad.owns_left_stick;
+  PhysicalInputSample p{0,-21000,-24000};unsigned state=100;std::uint64_t owner=1;
+  if(interruption==0)p={};
+  if(interruption==1)p.x=21000; // Fresh lateral steering with the same vertical intent.
+  if(interruption==2)owner=2;
+  if(interruption==3)a.gameplay=false;
+  if(interruption==4)a.external_owner=true;
+  if(interruption==5){a.pose=SkatePose::bail;state=102;}
+  if(interruption==6)p.buttons=1;
+  if(interruption==7)p.buttons=0x1000;
+  if(interruption==8)s.cancel_manual();
+  if(interruption==9){a.pose=SkatePose::air;state=201;}
+  if(interruption==10)a.action_mode=ActionExperiment::off;
+  const auto stopped=interruption==11?s.poll(400,p,0,0,a):poll(s,a,170,p,state,owner);
+  failures+=stopped.action.pad.owns_left_stick;
+  if(interruption<2) {
+   const auto fresh=poll(s,a,190,{0,-21000,-24000});
+   failures+=fresh.action.pad.owns_left_stick || !fresh.manual.owns;
+  }
  }
  for(unsigned interruption=0;interruption<7;++interruption) {
   InputSession s;auto a=base();poll(s,a,0);a.manual_safe=false;
