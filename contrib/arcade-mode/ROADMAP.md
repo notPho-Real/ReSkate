@@ -3,16 +3,22 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Current completion work (November28): `e2c3cf5e` passes full CI46204602373
+Current completion work (November28): `3f037882` passes full CI46208704576
 (148 preflight,137 integration) and its experimental installer is verified.
 P14 still finds no native Switch foot change after native consumer/priority4
-admission; animation mirroring and riding-switch values stay false. P15 loses
-landing Revert while valid wheel contacts and the physical bridge run on different
-native workers. New source permits passive support across that boundary only
-after exact live contact revalidation and unchanged publication/owner/state;
-collision writers retain thread affinity.8,219 focused vert/contact checks pass.
-P15 also exposes a test-observer log-rotation race. The full native combo and
-Switch remain unaccepted; this is **not owner-ready**. All171 rollbacks survive.
+admission; animation mirroring and riding-switch values stay false. P15s finds
+TwoFeetOnBoard unavailable before RT, so its eligibility gate withholds the edge;
+this does not justify another timing change. P16 verifies the contact-worker fix:
+live records revalidate across workers and qualified landing reaches native101.
+The full chain still fails before Manual exit: the consumed Manual diagonal leaks
+into native steering for780ms after Revert playback, with rotation overshoot.
+Early steep board/body projection and a150.323ms observation gap also invalidate
+physical acceptance; thresholds remain unchanged. New session source reserves
+only that held queued gesture until release/interruption or actual admission.
+The new replay fails179 assertions against prior source and passes after the fix;
+1,541 native-readiness and6,700 Manual entry checks also pass. Native verification
+of this input correction remains pending. The full combo and Switch remain
+unaccepted; this is **not owner-ready**. All172 rollbacks survive.
 
 Prior completion work (November24): `3bcce5b6` passes full CI45410663204
 (148 preflight and137 integration tests), but is **not owner-ready**. The retained native

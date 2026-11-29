@@ -11,7 +11,7 @@ InputAdmission base(){InputAdmission a{};a.gameplay=a.may_start=a.authored=a.act
    TriggerDecision{TriggerOwner::landing_revert,press.press.at+1,true}:TriggerDecision{};
  }};
  return a;}
-NativeGesture::Output poll(InputSession& s,InputAdmission& a,std::uint64_t now,PhysicalInputSample p={}){a.tick=now;a.native_context={true,true,{1,1,1},now+1,now,false,a.pose==SkatePose::air,1,1};a.native_context.flip={true,-1,1,a.pose==SkatePose::air?201u:100u,a.pose==SkatePose::air?2u:1u};return s.poll(now,p,0,0,a);}
+NativeGesture::Output poll(InputSession& s,InputAdmission& a,std::uint64_t now,PhysicalInputSample p={},unsigned state=0,std::uint64_t owner=1){a.tick=now;a.native_context={true,true,{owner,1,1},now+1,now,false,a.pose==SkatePose::air,1,1};a.native_context.flip={true,-1,1,state?state:a.pose==SkatePose::air?201u:100u,a.pose==SkatePose::air?2u:1u};return s.poll(now,p,0,0,a);}
 int main(){
  const std::array catalog{PreparedGesture{1,false,GestureContext::ground,{{0,0,-32767},{18,0,32767},{21,0,0},{24,0,0}}},PreparedGesture{2,false,GestureContext::ground,{{0,0,-32767},{18,28000,28000},{21,0,0},{24,0,0}}}};
  unsigned failures{};
@@ -45,6 +45,47 @@ int main(){
     lt.action.pad.left_y!=rt.action.pad.left_y || lt.action.pad.right_y!=rt.action.pad.right_y ||
     lt.action.requested!=rt.action.requested || lt.authored_playback || rt.authored_playback;
   }
+ }
+ // P16: the physical Manual pair arrives before the Revert recipe ends,
+ // while native state101 still cannot accept RS balance. The consumed held
+ // diagonal must not become another native steering/powerslide command.
+ for(unsigned cadence:{8u,17u,34u})for(int sign:{-1,1})for(int lateral:{-21000,21000}) {
+  InputSession s;auto a=base();poll(s,a,0);poll(s,a,10,{0,0,0,0,255});
+  a.manual_safe=false;
+  bool reserved=false;
+  for(std::uint64_t t=20;t<900;t+=cadence) {
+   const auto vertical=t<500?0:t<580?-sign*24000:t<660?0:sign*24000;
+   const PhysicalInputSample p{0,static_cast<std::int16_t>(vertical?lateral:0),static_cast<std::int16_t>(vertical)};
+   const auto out=poll(s,a,t,p,101);
+   failures+=out.manual.owns || out.right_y || out.authored_playback;
+   if(t>=700) {
+    reserved=true;
+    failures+=!out.action.pad.owns_left_stick || out.action.pad.left_x || out.action.pad.left_y ||
+     out.action.pad.owns_right_stick || !out.command_busy || out.automatic_push;
+   }
+  }
+  failures+=!reserved;
+  a.manual_safe=true;
+  const auto ready=poll(s,a,900,{0,static_cast<std::int16_t>(lateral),static_cast<std::int16_t>(sign*24000)});
+  failures+=!ready.manual.owns || ready.manual.request!=sign || ready.right_y!=sign*20000 ||
+   ready.action.pad.owns_left_stick;
+ }
+ for(unsigned interruption=0;interruption<7;++interruption) {
+  InputSession s;auto a=base();poll(s,a,0);a.manual_safe=false;
+  poll(s,a,10,{0,-21000,24000},101);poll(s,a,30,{0,-21000,24000},101);
+  poll(s,a,70,{},101);poll(s,a,110,{0,-21000,-24000},101);
+  const auto held=poll(s,a,130,{0,-21000,-24000},101);
+  failures+=!held.action.pad.owns_left_stick || held.action.pad.left_x || held.action.pad.left_y;
+  PhysicalInputSample p{0,-21000,-24000};unsigned state=101;std::uint64_t owner=1;
+  if(interruption==0)p={}; // Neutral releases the modifier, not the queued selection.
+  if(interruption==1)p.y=24000; // A different direction is not this held throw.
+  if(interruption==2)owner=2;
+  if(interruption==3)a.gameplay=false;
+  if(interruption==4)a.external_owner=true;
+  if(interruption==5){a.pose=SkatePose::bail;state=102;}
+  if(interruption==6)p.buttons=1; // D-pad ownership cannot swallow an independent stick.
+  const auto stopped=poll(s,a,150,p,state,owner);
+  failures+=stopped.action.pad.owns_left_stick;
  }
  std::cout<<"qualified LT/RT landing parity, failures="<<failures<<"\n";
  return failures?1:0;

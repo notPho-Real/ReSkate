@@ -724,6 +724,22 @@ public:
         if (grab_actor_ ? !admission.inspected_stance : !revert_context(admission,now)) auxiliary_.cancel();
         output.action.pad = auxiliary_.sample(now, action_context);
         if(manual_revert_owner() && manual.owns_stick)output.action.pad.owns_right_stick=false;
+        const auto pending_manual=input_.pending_manual();
+        const int pending_manual_direction=pending_manual.action==InputAction::manual?-1:
+            pending_manual.action==InputAction::nose_manual?1:0;
+        // P16 recognized a diagonal Manual during landing Revert. Once the
+        // recipe ended, that consumed throw reached native LS for another
+        // 780ms, extending the slide before RS balance could be admitted.
+        // Reserve only its still-held modifier while the existing request
+        // waits. Do not replace an actuator, admit balance or renew the queue.
+        if(pending_manual_direction && pending_manual.context==InputContext::ground &&
+           context==InputContext::ground && native.manual_ground_wait(now) &&
+           !busy && !auxiliary_.busy() && !board_active_ && !holding_ && !admission.external_owner &&
+           !(physical.buttons&15u) && manual_direction_held(pending_manual_direction) &&
+           !output.action.pad.owns_left_stick && !output.action.pad.owns_right_stick) {
+            output.action.pad.owns_left_stick=true;
+            output.action.pad.left_x=output.action.pad.left_y=0;
+        }
         // Use the original grab input producer, not a fixed-duration recipe.
         // The native lease retains taps until exact actor acknowledgment and
         // withdraws on release/exit; this never requests another pop or stick flick.
