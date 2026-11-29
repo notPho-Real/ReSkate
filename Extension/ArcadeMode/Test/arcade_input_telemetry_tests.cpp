@@ -541,6 +541,17 @@ void capture_producer_drain(){
         const auto prior=rows.front().capture;check(producer.begin(1110,100,4,capture_frame(1110,12),0,sink)&&rows.back().capture>prior,"capture IDs are unique and monotonically increasing");
         producer.maintain(1300,{},0,sink);check(!producer.active()&&!rows.back().native_valid,"missing/stale native proof cannot renew capture or create synthetic completeness");
     }
+    for(unsigned scope:{31u,32u,39u,64u,96u,103u,127u,255u}) {
+        CaptureCorrelationProducer producer;std::vector<CaptureCorrelationEvidence> rows;
+        auto sink=[&](const auto& row){rows.push_back(row);return true;};const auto f=capture_frame();
+        const auto limit=scope==96?20000u:scope==255?1000u:5000u;
+        check(!producer.begin(1000,limit+1,scope,f,0,sink),"every capture retains an explicit finite duration ceiling");
+        check(producer.begin(1000,limit,scope,f,0,sink),"only the exact controller-only pair permits a whole-combo capture");
+        check(!producer.begin(1001,limit,scope,f,0,sink),"an active capture cannot be restarted or extended");
+        producer.maintain(1001+limit,capture_frame(1001+limit,11),0,sink);
+        check(!producer.active() && rows.back().kind==CaptureCorrelationKind::end,
+              "the original duration still ends capture with the normal accounting footer");
+    }
 }
 void schema3_footer_recovery() {
     CaptureFooterRecovery recovery;

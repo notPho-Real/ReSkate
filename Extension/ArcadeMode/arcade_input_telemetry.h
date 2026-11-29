@@ -675,7 +675,7 @@ public:
     }
     void lost()noexcept{overflow_=true;}
     template<class Sink> bool begin(std::uint64_t now,std::uint64_t duration,unsigned scope,const NativeInputFrame& f,std::uint64_t drops,Sink&& sink) noexcept {
-        if(active_||!duration||duration>(scope==255?1000u:5000u)||!scope||(scope>127&&scope!=255)||(!(scope&96)&&!fresh(f,now))||next_==UINT64_MAX||duration>UINT64_MAX-now)return false;
+        if(active_||!duration||duration>input_capture_duration_limit(scope)||!scope||(scope>127&&scope!=255)||(!(scope&96)&&!fresh(f,now))||next_==UINT64_MAX||duration>UINT64_MAX-now)return false;
         schema4_=scope==255;observational_=(scope&96)!=0;owners_={};polls_={};next_poll_=0;id_=++next_;started_=now;until_=now+duration;scope_=schema4_?127u:scope;proof_=f;expected_=0;drops_=drops;semantic_attempted_=semantic_queue_lost_=0;sequences_={};known_=true;overflow_=drops==UINT64_MAX;active_=true;
         compact_polls_={};compact_completed_=compact_emitted_=compact_returned_=0;compact_selected_=4;compact_withdrawal_=0;
         auto r=snapshot(now,f);r.kind=CaptureCorrelationKind::begin;r.events_known=true;r.drop_begin=r.drop_end=drops;r.overflow=overflow_;

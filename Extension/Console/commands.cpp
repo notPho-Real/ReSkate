@@ -121,8 +121,8 @@ void register_console_commands(Commands &registry) {
         const auto duration=std::get<std::uint64_t>(values[0]);const auto scope=values.size()>1?std::get<std::uint64_t>(values[1]):96;
         const bool angular=values.size()>2&&std::get<bool>(values[2]);
         if(angular&&(!duration||duration>5000||scope!=39)){out("Angular observation requires duration1..5000 and base source mask39.");return;}
-        if(duration>5000||!scope||(scope>127&&scope!=255)||(scope==255&&duration>1000)||!arcade_mode::set_input_capture(static_cast<unsigned>(duration),static_cast<unsigned>(scope),angular))
-            out("Capture unavailable: require active telemetry, duration1..5000 and source mask1..127, or semantic255 for at most1000ms; legacy sources1..31 also require Arcade ON and a fresh native owner; duration0 stops an active capture.");
+        if(duration>arcade_mode::input_capture_duration_limit(scope)||!scope||(scope>127&&scope!=255)||!arcade_mode::set_input_capture(static_cast<unsigned>(duration),static_cast<unsigned>(scope),angular))
+            out("Capture unavailable: require active telemetry; controller-only96 permits1..20000ms, other source masks1..127 permit1..5000ms, semantic255 permits1..1000ms; legacy sources1..31 also require Arcade ON and a fresh native owner; duration0 stops an active capture.");
         else if(duration&&scope==255)out("Input capture capability=manual_capture_schema4_v2 required_semantics=255 active_only=true; completeness and native acceptance remain unverified.");
         else out(duration?"Input correlation capture started; completeness and native acceptance remain unverified.":"Input correlation capture stopped.");
     };

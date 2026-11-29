@@ -4,6 +4,12 @@
 #include <cstdint>
 
 namespace dingosdk::arcade_mode {
+// The controller-only source pair can cover a complete Revert/Manual/Flip
+// line without opening the console mid-combo. Heavier native/semantic captures
+// retain their existing ceilings; queues, drains and loss accounting are unchanged.
+inline constexpr unsigned input_capture_duration_limit(std::uint64_t scope) noexcept {
+    return scope==96?20000u:scope==255?1000u:5000u;
+}
 // Plain observations only. No native pointers, device identity or success claim.
 struct ControllerCapturePad {
     std::uint16_t buttons{};
