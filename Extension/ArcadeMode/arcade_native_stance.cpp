@@ -17,6 +17,7 @@
 #include "Engine/Game/Build/supported_build.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
 #include "Engine/Game/Skater/native_animation_transaction_observation.h"
+#include "Engine/Game/Skater/native_animation_tag_binding.h"
 #include <intrin.h>
 #include <string_view>
 #endif
@@ -74,6 +75,7 @@ struct BoolTagScope {
     std::uintptr_t tag{},descriptor{},model{},snapshot{};
     std::uint32_t mode{};
     int source{-1};
+    std::optional<NativeAnimationTagDispatch> dispatch;
 };
 thread_local BoolTagScope executing_bool_tag;
 struct BlendspaceScope {
@@ -351,7 +353,9 @@ std::uintptr_t observe_bool_tag_evaluate(std::uintptr_t tag,std::uintptr_t unuse
                 descriptor&=~std::uintptr_t{4};
                 if(std::find(producer.descriptors.begin(),producer.descriptors.end(),descriptor)!=producer.descriptors.end() && descriptor) {
                     const auto value=read_native_bool_view([](auto at,auto& v){return memory::peek(at,v);},owner.base,descriptor,snapshot);
-                    current={producer.epoch,tag,descriptor,model,snapshot,mode,value?static_cast<int>(*value):-1};
+                    current={producer.epoch,tag,descriptor,model,snapshot,mode,value?static_cast<int>(*value):-1,{}};
+                    current.dispatch=read_native_animation_tag_dispatch(
+                        [](auto at,auto& v){return memory::peek(at,v);},owner.base,tag,snapshot);
                 }
             }
         }
@@ -491,6 +495,13 @@ void drain_producers() noexcept {
             row.parent.epoch?static_cast<int>(row.parent.sample.mirrored):-1,
             row.parent.sample.guid[0],row.parent.sample.guid[1],row.parent.sample.guid[2],row.parent.sample.guid[3],
             row.commit_route_attempted,row.commit_route_depth);
+        if(row.tag.epoch) {
+            const auto dispatch=row.tag.dispatch.value_or(NativeAnimationTagDispatch{});
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE TAG DISPATCH: epoch={} ms={} tag={} snapshot={} bound={} collection={} asset={} queue={} count={} index={} phase={} actor_ownership=unattributed.",
+                epoch,row.ms,row.tag.tag,row.tag.snapshot,row.tag.dispatch.has_value(),dispatch.collection,
+                dispatch.asset,dispatch.queue,dispatch.count,dispatch.index,dispatch.phase);
+        }
         for(unsigned frame=0;frame<row.commit_route_depth;++frame)
             logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE STANCE COMMIT ROUTE: epoch={} ms={} tag={} frame={} game_rva={} ownership=unattributed.",

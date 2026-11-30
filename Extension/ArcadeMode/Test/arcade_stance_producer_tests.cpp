@@ -410,6 +410,28 @@ int main() {
     check(producer.rows[tag_row].tag.tag==fixture::tag_asset && producer.rows[tag_row].tag.snapshot==fixture::tag_snapshot &&
           producer.rows[tag_row].tag.mode==2 && producer.rows[tag_row].tag.source==-1,
           "local write is correlated with actual tag source, preserving unknown saved value");
+    check(!producer.rows[tag_row].tag.dispatch,"an unrelated saved view is retained without attributing a native collection");
+    alignas(8) std::array<std::uint8_t,0x910> tag_collection{};
+    alignas(8) std::array<std::uint8_t,0x80> collection_asset{},tag_entries{},tag_flags{},tag_queue{};
+    put(tag_collection,0,fixture::owner.base+initialization::tag_collection_type);
+    put(tag_collection,initialization::tag_collection_asset,address(collection_asset));
+    put(collection_asset,0,fixture::owner.base+initialization::tag_collection_asset_type);
+    put(tag_collection,initialization::tag_collection_queue,address(tag_queue));
+    put(tag_collection,initialization::tag_collection_entries,address(tag_entries));
+    put(tag_collection,initialization::tag_collection_flags,address(tag_flags)+1);
+    put(tag_collection,initialization::tag_collection_count,std::uint32_t{1});
+    put(tag_entries,initialization::tag_entry_object,fixture::tag_asset);
+    put(tag_flags,1,std::uint8_t{2});
+    put(tag_asset,0,fixture::owner.base+initialization::bool_tag_type);
+    fixture::tag_snapshot=address(tag_collection)+initialization::tag_collection_saved_view;
+    SetLastError(123);const auto dispatch_row=producer.count;
+    check(observe_bool_tag_evaluate(fixture::tag_asset,23,37,producer.model,fixture::tag_snapshot)==0x12345678 &&
+          GetLastError()==345 && !executing_bool_tag.epoch,"native dispatch binding preserves original callback and scope");
+    check(producer.rows[dispatch_row].tag.dispatch &&
+          producer.rows[dispatch_row].tag.dispatch->collection==address(tag_collection) &&
+          producer.rows[dispatch_row].tag.dispatch->asset==address(collection_asset) &&
+          producer.rows[dispatch_row].tag.dispatch->queue==address(tag_queue),
+          "actual producer adapter retains the deferred event's collection, asset and queue");
     producer.blendspaces_drained=producer.blendspace_count;
     producer.actors_drained=producer.actor_count;
     check(!capture_producers(5001),"oversized capture rejected");

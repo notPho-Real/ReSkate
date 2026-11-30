@@ -4,6 +4,7 @@
 #include "Engine/Game/Skater/native_actor_observation.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
 #include "Engine/Game/Skater/native_animation_transaction_observation.h"
+#include "Engine/Game/Skater/native_animation_tag_binding.h"
 #include "arcade_stance_transaction_tests.h"
 #include "arcade_stance_physics_tests.h"
 #include <limits>
@@ -42,6 +43,105 @@ struct ScopeMemory {
         return true;
     }
 };
+void native_tag_binding_reads() {
+    namespace a=dingosdk::game::build::v20260929::native_actor;
+    constexpr std::uintptr_t base=0x140000000,collection=0x20000,asset=0x30000,queue=0x40000,
+        entries=0x50000,flags=0x60003,tag=0x70000,other=0x80000,controller=0x90000,bundle=0xa0000,list=0xb0000;
+    const auto seed=[&] {
+        ScopeMemory m;m.put(collection,base+a::tag_collection_type);m.put(tag,base+a::bool_tag_type);
+        m.put(collection+a::tag_collection_asset,asset);m.put(asset,base+a::tag_collection_asset_type);
+        m.put(collection+a::tag_collection_queue,queue);m.put(collection+a::tag_collection_entries,entries);
+        m.put(collection+a::tag_collection_flags,flags);m.put(collection+a::tag_collection_count,std::uint32_t{3});
+        for(unsigned i=0;i<3;++i)m.put(entries+i*a::tag_entry_size+a::tag_entry_object,i==1?tag:other);
+        m.put(flags+1,std::uint8_t{3});m.put(controller,base+a::actor_runtime_types[0]);
+        m.put(controller+a::controller_tag_bundle,bundle);m.put(bundle+a::tag_bundle_begin,list);
+        m.put(bundle+a::tag_bundle_end,list+2*sizeof(std::uintptr_t));m.put(bundle+a::tag_bundle_queue,queue);
+        m.put(list,other);m.put(list+sizeof(std::uintptr_t),collection);return m;
+    };
+    const auto inspect=[&](ScopeMemory& m) {
+        return dingosdk::read_native_animation_tag_dispatch([&](auto at,auto& v){return m.read(at,v);},
+            base,tag,collection+a::tag_collection_saved_view);
+    };
+    auto original=seed();const auto bound=inspect(original);
+    check(bound && bound->collection==collection && bound->asset==asset && bound->queue==queue &&
+          bound->index==1 && bound->phase==3,"native dispatch binds embedded snapshot to exact collection membership");
+    const auto owned=[&](ScopeMemory& m,const dingosdk::NativeAnimationTagDispatch& dispatch) {
+        return dingosdk::native_controller_owns_tag_dispatch([&](auto at,auto& v){return m.read(at,v);},base,controller,dispatch);
+    };
+    for(auto type:a::actor_runtime_types) {
+        auto m=seed();m.put(controller,base+type);
+        check(owned(m,*bound),"ordinary, alternate, optimized and sequence controllers bind through their native tag bundle");
+    }
+    for(unsigned fault=0;fault<16;++fault) {
+        auto m=seed();
+        if(fault==0)m.put(collection,base+a::tag_collection_type+8);
+        if(fault==1)m.put(tag,base+a::bool_tag_type+8);
+        if(fault==2)m.put(asset,base+a::tag_collection_asset_type+8);
+        if(fault==3)m.put(collection+a::tag_collection_queue,std::uintptr_t{});
+        if(fault==4)m.put(collection+a::tag_collection_count,std::uint32_t{65});
+        if(fault==5)m.put(collection+a::tag_collection_count,std::uint32_t{});
+        if(fault==6)m.put(entries+a::tag_entry_size+a::tag_entry_object,other);
+        if(fault==7)m.put(entries+a::tag_entry_object,tag);
+        if(fault==8)m.put(flags+1,std::uint8_t{1});
+        if(fault==9)m.put(flags+1,std::uint8_t{4});
+        if(fault==10)m.put(flags+1,std::uint8_t{0x82});
+        if(fault==11)m.put(collection+a::tag_collection_entries,entries+1);
+        if(fault==12)m.put(collection+a::tag_collection_flags,std::uintptr_t{});
+        if(fault==13)m.bytes.erase(entries+a::tag_entry_object);
+        if(fault==14)m.put(entries+a::tag_entry_object,std::uintptr_t{});
+        if(fault==15)m.bytes.erase(asset);
+        check(!inspect(m),"unreadable, foreign, duplicate, oversized or non-evaluating tag collections stay unavailable");
+    }
+    // Exercise interrupted reads at every location touched by the production
+    // reader, then change each repeated identity on its final read.
+    std::map<std::uintptr_t,unsigned> reads;
+    check(dingosdk::read_native_animation_tag_dispatch([&](auto at,auto& v){++reads[at];return original.read(at,v);},
+          base,tag,collection+a::tag_collection_saved_view).has_value(),"record exact native reader access set");
+    for(const auto& item:reads) {
+        const auto location=item.first;const auto count=item.second;
+        auto m=seed();
+        check(!dingosdk::read_native_animation_tag_dispatch([&](auto at,auto& v){return at!=location && m.read(at,v);},
+              base,tag,collection+a::tag_collection_saved_view),"every missing dispatch field prevents a binding");
+        if(count<2)continue;
+        unsigned seen{};
+        check(!dingosdk::read_native_animation_tag_dispatch([&](auto at,auto& v){
+            if(!m.read(at,v))return false;
+            if(at==location && ++seen==count)++v;
+            return true;
+        },base,tag,collection+a::tag_collection_saved_view),"changed native identity cannot survive a repeated read");
+    }
+    for(unsigned fault=0;fault<10;++fault) {
+        auto m=seed();
+        if(fault==0)m.put(controller,base+a::actor_runtime_types[0]+8);
+        if(fault==1)m.put(bundle+a::tag_bundle_queue,queue+8);
+        if(fault==2)m.put(list+sizeof(std::uintptr_t),other);
+        if(fault==3)m.put(list,collection);
+        if(fault==4)m.put(bundle+a::tag_bundle_end,list+65*sizeof(std::uintptr_t));
+        if(fault==5)m.put(bundle+a::tag_bundle_end,list-8);
+        if(fault==6)m.put(bundle+a::tag_bundle_end,list+1);
+        if(fault==7)m.put(controller+a::controller_tag_bundle,std::uintptr_t{});
+        if(fault==8)m.put(collection+a::tag_collection_asset,asset+8);
+        if(fault==9)m.bytes.erase(list);
+        check(!owned(m,*bound),"a queued event cannot attach to an unrelated or changed controller");
+    }
+    reads.clear();
+    check(dingosdk::native_controller_owns_tag_dispatch([&](auto at,auto& v){++reads[at];return original.read(at,v);},
+          base,controller,*bound),"record controller ownership access set");
+    for(const auto& item:reads) {
+        const auto location=item.first;const auto count=item.second;
+        check(!dingosdk::native_controller_owns_tag_dispatch([&](auto at,auto& v){return at!=location && original.read(at,v);},
+              base,controller,*bound),"every missing owner field prevents controller attribution");
+        if(count<2)continue;
+        unsigned seen{};
+        check(!dingosdk::native_controller_owns_tag_dispatch([&](auto at,auto& v){
+            if(!original.read(at,v))return false;
+            if(at==location && ++seen==count)++v;
+            return true;
+        },base,controller,*bound),"changed owner membership cannot survive repeated reads");
+    }
+    auto forged=*bound;forged.collection+=8;check(!owned(original,forged),"caller cannot fabricate a dispatch collection");
+    forged=*bound;forged.queue+=8;check(!owned(original,forged),"caller cannot fabricate a dispatch queue");
+}
 void native_transaction_observation_reads() {
     namespace a=dingosdk::game::build::v20260929::native_actor;
     namespace v=dingosdk::game::build::v20260929::animation_values;
@@ -643,4 +743,4 @@ void awaiting_acknowledgement_reserves_neutral() {
 }
 
 }
-int main(){checks+=dingosdk::arcade_mode::stance_physics_test::run();native_transaction_observation_reads();checks+=dingosdk::arcade_mode::stance_transaction_test::run();native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}
+int main(){native_tag_binding_reads();checks+=dingosdk::arcade_mode::stance_physics_test::run();native_transaction_observation_reads();checks+=dingosdk::arcade_mode::stance_transaction_test::run();native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}

@@ -54,5 +54,21 @@ inline constexpr std::uintptr_t bool_tag_evaluate=0x10cb650;
 inline constexpr std::uintptr_t bool_tag_descriptor=0x40,bool_tag_mode=0x50;
 inline constexpr std::array<unsigned char,16> bool_tag_evaluate_prefix{
     0x48,0x89,0x5c,0x24,0x10,0x56,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x49,0x8b,0xf1};
+// S07's setter route reaches 11f5d70 through 11f6930/11f7150, after
+// controller evaluation. Constructor 11f41d0 embeds the saved view at +e8;
+// 11f5d70 passes that view to tags selected from +80 (16-byte entries).
+// 11f7520 queues this collection, retaining it through the model's dispatcher.
+// These are observation contracts, not authorization to enqueue or edit tags.
+inline constexpr std::uintptr_t tag_collection_type=0x61ac8e0;
+inline constexpr std::uintptr_t tag_collection_asset_type=0x61affa0;
+inline constexpr std::uintptr_t tag_collection_asset=0x10,tag_collection_queue=0x60;
+inline constexpr std::uintptr_t tag_collection_entries=0x80,tag_collection_count=0xa8;
+inline constexpr std::uintptr_t tag_collection_flags=0xb8,tag_collection_saved_view=0xe8;
+inline constexpr std::uintptr_t tag_entry_size=0x10,tag_entry_object=0x8;
+inline constexpr std::uintptr_t bool_tag_type=0x6189e38;
+// 11f4640 retains controller+48's tag bundle. 11f7b10 resolves its model queue
+// at +88 and 11f7a00 advances its referenced collections; neither is a pose API.
+inline constexpr std::uintptr_t controller_tag_bundle=0x48;
+inline constexpr std::uintptr_t tag_bundle_begin=0,tag_bundle_end=8,tag_bundle_queue=0x88;
 inline constexpr std::uintptr_t view_parent=0x8,view_pages=0x18;
 }

@@ -341,3 +341,66 @@ and address/undefined sanitizer builds. Twelve checks execute the actual
 physical callback and port-frame implementation; the existing exact publication
 fixture also passes. Windows validation of this later change and native
 acceptance remain pending.
+
+
+### S07 result and deferred commitment binding
+
+Core completed the exact `4440fabf` reference and restored the exact Core DLL,
+settings and receipt, preserving all 189 rollback snapshots and the score pack.
+The slot is closed. Reference SHA256:
+`3542d48a1133fd3138495295ff0b6a3ed70dd96c927e6a09df0b0bb0794b6baf`.
+
+1. **Learned:** one authenticated local mode2 inversion retained its complete
+   24-frame route. It runs through deferred tag dispatch `11f5d70`, reached by
+   `11f6930`/`11f7150`, outside the actor/StateFlow evaluator's stack scope.
+   The absent parent scope therefore does not establish absent graph ownership.
+   The 182 ordinary actor rows and 11 factory rows still do not identify the
+   expected master; no selected blendspace row appeared. Factory results were
+   ordinary controllers, so an optimized construction explanation remains
+   unproven. The producer footer reports **three dropped observations**; this is
+   not a complete transaction trace. One foreign setter is correlated with the
+   saved Boolean source view, not with local physical ownership.
+2. **Actuator:** retain route C's existing-clip composition through the route B
+   coordinator. Route A alone remains unjustified for forward riding. All 337
+   samples have physical body reads; 336 have stable repeated body bytes. The
+   14 partial shuffle-weight samples keep right-minus-left separation positive
+   along the physical board reference (about 0.211–0.359 m). At the end it is
+   +0.344 m along the board and -0.344 m along world travel. These coordinate
+   frames, preferred Goofy, body orientation, named nose/tail, mirroring,
+   relative-stance publication and native input interpretation remain distinct.
+   Saved mirroring inverts and the resulting publication persists. Authenticated
+   native exit, sole support and downstream interpretation remain unproven;
+   game-log milliseconds and observer nanoseconds are not aligned by assumption.
+3. **Missing interfaces:** complete riding-to-riding pose entry/exit and physical
+   support, native ownership of that trajectory, persistent source/target
+   commitment, cancellation and consumer interpretation. A native event callback
+   is not a complete actuator. Existing push-transition geometry remains a
+   candidate component, not a validated supported riding trajectory.
+4. **Implemented now:** production physical reads are bound to the original
+   physics step (`32c87520`). The new supported-build tag binding follows the
+   saved view back to its typed native collection, verifies exact tag membership,
+   evaluation phase, asset and queue, and repeats identity reads. A second narrow
+   operation binds that collection to an already lifetime-owned native actor's
+   tag bundle. It accepts ordinary, alternate, optimized and sequence controller
+   types; unknown owners stay unavailable. This supplies the coordinator's
+   deferred commitment ownership check without relying on an evaluator stack.
+   The existing dev callback retains the collection binding; it adds no hook,
+   native invocation or state write, and does not label the actor as owned.
+
+The shared evaluator path `11f4640` retains controller+48's tag bundle;
+`11f7b10` resolves its per-model queue and `11f7a00` advances its collections.
+Collection constructor `11f41d0` embeds the saved view at +e8. Native dispatch
+selects tag callbacks from +80 using count+a8 and phase bytes+b8. The phase
+array is byte-aligned: constructor `11f4510` places it after another count-sized
+byte array. Treating that pointer as eight-byte aligned incorrectly rejects
+valid odd-sized collections. These interfaces are read-only here. Refcounted
+queue retention and leave processing mean an empty evaluator stack or completed
+pose clock cannot stand in for native cancellation/exit.
+
+The focused production-reader and stance suite passes 3,707 assertions with
+warnings as errors, also under address/undefined sanitizers. The actual callback
+fixture adds a typed deferred collection and an unrelated-view negative control.
+Targeted Windows validation is required for that fixture. Use the existing
+`[windows-test-diagnostic]` CI policy to compile and run it without a DLL build;
+no new hardware session or deployment is part of this validation. Native ground
+RT acceptance remains absent for both preferred-stance round trips.
