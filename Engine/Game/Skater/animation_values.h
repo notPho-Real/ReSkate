@@ -2,6 +2,7 @@
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/animation_values.h"
+#include "Engine/Game/Skater/native_bool_default.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,7 @@ struct Value {
     bool boolean{}, output{}, real{};
     std::uintptr_t address{}, descriptor{}, page{};
     std::uint32_t key{};
+    bool defaulted{}; // Native asset default, not an occupied per-player page.
 };
 using Values = std::map<std::string, Value, std::less<>>;
 inline bool pointer(std::uintptr_t value) { return value >= 0x10000 && value <= memory::highest_user_address && !(value & 7); }
@@ -75,6 +77,21 @@ inline Values read(std::uintptr_t base, std::uintptr_t core) {
             node &= ~std::uintptr_t{4};
             const auto name = descriptor_name(base, node);
             auto value = descriptor_value(base, model, node, name);
+            // A listed descriptor belongs to this active graph. Preserve its
+            // authenticated zero-key Boolean default, never an unoccupied page.
+            // Memory-search results lack that ownership and remain bound-only.
+            if (!value && !name.empty()) {
+                const auto fallback = read_native_bool_default(
+                    [](auto at, auto& out) { return memory::peek(at, out); }, base, node);
+                if (fallback) {
+                    value = Value{};
+                    value->number = *fallback;
+                    value->boolean = true;
+                    value->descriptor = node;
+                    value->defaulted = true;
+                    if (!memory::peek(node + layout::key, value->key)) continue;
+                }
+            }
             if (!value) continue;
             value->output = graph_offset == layout::output;
             result.emplace(name, *value);
@@ -85,7 +102,7 @@ inline Values read(std::uintptr_t base, std::uintptr_t core) {
 // Numeric output physics properties only. This never writes animation inputs, booleans,
 // exported stance/transform flags, descriptor defaults or another rider's property page.
 inline bool writable(std::string_view name, const Value& value) {
-    return value.output && value.real && name.starts_with("Animation/Dingo/Float.Physics.");
+    return !value.defaulted && value.output && value.real && name.starts_with("Animation/Dingo/Float.Physics.");
 }
 
 // ---- every named value, not only the graph's own ----------------------------------------------------------

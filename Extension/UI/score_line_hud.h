@@ -28,11 +28,20 @@
 // tried again every tick until a read of the stack finds none of ours. Client thread, under the model
 // lock the game's writers take, inside ui::OwnUiWrites.
 namespace dingosdk::score_line {
+// Display-only authored rows in the original native trick stack. Existing native
+// entries retain their models and bytes; release removes only rows we own.
+struct ExtraTrick { std::uint64_t occurrence{}; std::string name; std::uint64_t scope{}; };
+void extra_tricks(std::string_view owner, std::uint64_t original_hud, std::vector<ExtraTrick> rows);
 // Plugins (plugin_game_runtime.cpp). `owner` shows `line`, or (nullopt) clears its own: "" when it is
 // kept, or why it does not show (another plugin's line is up, or what the last tick found: skate.'s
 // own line is up, the corner is hidden, the HUD is not loaded).
 std::string ask(std::string_view owner, std::optional<Line> line);
 void release(std::string_view owner);
+// Trusted SDK clients can prepare an idle copy before a line starts, then show
+// their own line in place of the native presentation. Native scoring continues;
+// only the original widget's visibility is leased. Plugin asks still yield.
+void prepare(std::string_view owner);
+std::string ask_replacement(std::string_view owner, std::optional<Line> line);
 // Whether tick has anything to do: a line asked for, or something of ours still in the game's UI.
 bool wanted() noexcept;
 // This tick's reading of skate.'s own score HUD (score_hud.h), before tick: the signals of its line.

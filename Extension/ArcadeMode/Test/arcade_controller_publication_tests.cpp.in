@@ -1,0 +1,1058 @@
+#include "Extension/ArcadeMode/arcade_controller_route.h"
+#include "Extension/ArcadeMode/arcade_manual_episode.h"
+#include "Extension/ArcadeMode/arcade_grind_change.h"
+#include "Extension/ArcadeMode/arcade_playback_packet.h"
+#include "Extension/ArcadeMode/arcade_native_stance.h"
+#include "Extension/ArcadeMode/arcade_air_motion.h"
+#include "Extension/ArcadeMode/arcade_wallplant.h"
+#include "Extension/ArcadeMode/arcade_wallplant_geometry_admission.h"
+#include "Extension/ArcadeMode/arcade_rotation.h"
+#include "Extension/Skater/no_bail.h"
+#include "Extension/ArcadeMode/arcade_native_flip_transition.h"
+#include "Engine/Game/Build/20260929/arcade_native_probe.h"
+#include <atomic>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <string_view>
+#include <thread>
+using namespace dingosdk::arcade_mode;
+// The production adapter is composed with read-only native memory boundaries.
+// A live bit and its published frame deliberately advance independently.
+namespace stance_adapter_probe {
+using dingosdk::NoBailSkater;
+namespace game=dingosdk::game;
+namespace contract=game::build::v20260929::arcade_stance;
+std::mutex mutex;
+StanceInputLease input;
+InputNativeContext latest_native;
+std::atomic<bool> awaiting_consumer{};
+NoBailSkater owner{},live_owner{};
+std::uintptr_t image=1;
+std::uint64_t last_poll{},serial{};
+bool permitted=true,ready=true,assets_valid=true,readable=true,owner_valid=true,replace_after_read=false;
+unsigned owner_reads{},checks{};
+std::uint32_t live_state=100,live_stance{};
+struct Evidence {std::uint64_t sequence{};bool submitted{},changed{};};
+[[maybe_unused]] Evidence pending;
+bool assets_current()noexcept{return assets_valid;}
+bool resolve_owner(NoBailSkater& value)noexcept{
+    value=live_owner;if(replace_after_read&&owner_reads++)++value.entity;return owner_valid;
+}
+namespace memory {
+bool peek(std::uintptr_t address,std::uint32_t& value)noexcept{
+    if(!readable)return false;
+    if(address==live_owner.context+contract::physics_state){value=live_state;return true;}
+    if(address==live_owner.context+contract::stance_flags){value=live_stance;return true;}
+    return false;
+}
+}
+#define no_bail_skater resolve_owner
+@stance_adapter_current@
+#undef no_bail_skater
+@stance_adapter_retire@
+@stance_adapter_controls@
+@stance_adapter_delivered@
+void check(bool value,const char* message){++checks;if(!value){std::cerr<<message<<'\n';std::exit(1);}}
+InputNativeContext frame(std::uint64_t at,std::uint64_t step,unsigned stance=0){
+    InputNativeContext native{true,true,{1,1,1},step,at};
+    native.flip={true,-1,0x10000,100,1,stance,step,1,1};return native;
+}
+InputNativeContext begin(unsigned dt,unsigned stance=0,bool issued=true){
+    input={};owner=live_owner={1,2,3,0x20000,5};image=1;last_poll=0;
+    permitted=ready=assets_valid=readable=owner_valid=true;replace_after_read=false;owner_reads=0;
+    live_state=100;live_stance=stance;
+    auto native=frame(100,1,stance);
+    const TriggerPress trigger{{{InputSource::triggers,1,InputEdge::press},100,1},{},InputContext::ground,
+        native,TriggerOwner::switch_stance,250};
+    check(input.start(trigger,native,100),"adapter fixture admits original RT");
+    ++serial;awaiting_consumer.store(true);
+    native=frame(100u+dt,2,stance);
+    const auto pad=controls(live_owner,native,native.sampled_at,2);
+    check(pad.owned&&pad.phase==5&&!pad.buttons,"actual adapter reserves neutral face output");
+    delivered(live_owner,native,pad,0,native.sampled_at,2);
+    check(input.active()&&!input.was_issued(),"packet delivery alone cannot issue native stance");
+    if(issued)check(input.issued(native,native.sampled_at),"authenticated consumer fixture issues once");
+    return native;
+}
+void run(){
+    for(unsigned dt:{8u,17u,33u})for(unsigned stance:{0u,0x20u}){
+        auto native=begin(dt,stance);native=frame(native.sampled_at+dt,7,stance);live_stance=stance^0x20u;
+        check(!current(live_owner,native,native.sampled_at),"admission still refuses unpublished live stance");
+        auto pad=controls(live_owner,native,native.sampled_at,7);
+        check(pad.owned&&pad.phase==5&&!pad.buttons,
+            "actual adapter retains exact neutral while live request-bit change awaits publication");
+        delivered(live_owner,native,pad,0,native.sampled_at,7);
+        check(input.active()&&!input.observed_request_bit_change(),"live bit alone neither completes nor replays native gesture");
+        // A transient live change returns without ever becoming a published acknowledgment.
+        live_stance=stance;native=frame(native.sampled_at+dt,8,stance);
+        pad=controls(live_owner,native,native.sampled_at,8);
+        check(pad.owned&&!pad.buttons&&!input.observed_request_bit_change(),"unpublished transient request bit cannot fabricate delivery completion");
+        delivered(live_owner,native,pad,0,native.sampled_at,8);
+        live_stance=stance^0x20u;native=frame(native.sampled_at+dt,9,live_stance);++native.generations.action;
+        check(current(live_owner,native,native.sampled_at),"new matching native frame satisfies original strict identity check");
+        check(!controls(live_owner,native,native.sampled_at,9).owned&&!input.active(),
+            "published native acknowledgment ends the unchanged finite lease");
+        // A bit change between final-controls and delivery is also neutral-only.
+        native=begin(dt,stance);native=frame(native.sampled_at+dt,7,stance);
+        pad=controls(live_owner,native,native.sampled_at,7);live_stance=stance^0x20u;
+        delivered(live_owner,native,pad,0,native.sampled_at,7);
+        check(input.active()&&!input.observed_request_bit_change(),"neutral delivery tolerates only the bounded publication race");
+    }
+    {
+        auto native=begin(17,0,false);live_stance=0x20;
+        const StanceControl pad{true,0,serial,5};
+        delivered(live_owner,native,pad,0,native.sampled_at,2);
+        check(!input.active(),"unissued request cannot tolerate a live stance race");
+        native=begin(17,0,false);live_stance=0x20;
+        check(!controls(live_owner,native,native.sampled_at,2).owned&&!input.active(),
+            "unissued request cannot claim a pre-existing stance change");
+    }
+    for(unsigned fault=0;fault<15;++fault){
+        auto native=begin(17);auto at=native.sampled_at+17;native=frame(at,7);live_stance=0x20;
+        if(fault==0)live_stance=0x60;
+        if(fault==1)live_state=103;
+        if(fault==2)++live_owner.entity;
+        if(fault==3)++native.flip.object;
+        if(fault==4)assets_valid=false;
+        if(fault==5)ready=false;
+        if(fault==6)permitted=false;
+        if(fault==7)readable=false;
+        if(fault==8)owner_valid=false;
+        if(fault==9)replace_after_read=true;
+        if(fault==10)++native.generations.contact;
+        if(fault==11)++native.generations.owner;
+        if(fault==12)at+=151;
+        if(fault==13)native.airborne=true;
+        if(fault==14)native.flip.valid=false;
+        check(!controls(owner,native,at,7).owned&&!input.active(),
+            "neutral publication exception retains native push, owner, asset, frame and state cancellations");
+    }
+    for(unsigned buttons:{0x2000u,0x4000u}){
+        auto native=begin(17);const auto pad=controls(owner,native,native.sampled_at,6);live_stance=0x20;
+        delivered(owner,native,pad,static_cast<std::uint16_t>(buttons),native.sampled_at,6);
+        check(!input.active(),"publication-race delivery requires exact neutral, never B or automatic X");
+    }
+    for(unsigned dt:{8u,17u,33u}){
+        auto native=begin(dt);const auto deadline=100u+dt+StanceInputLease::completion_limit_ms;
+        for(auto at=native.sampled_at+dt;at<=deadline;at+=dt){
+            native=frame(at,at);live_stance=0x20;
+            const auto pad=controls(owner,native,at,at);
+            check(pad.owned&&pad.phase==5&&!pad.buttons,"live mismatch cannot create another native request");
+            delivered(owner,native,pad,0,at,at);
+        }
+        native=frame(deadline+1,deadline+1);live_stance=0x20;
+        check(!controls(owner,native,deadline+1,deadline+1).owned&&!input.active(),
+            "repeated live mismatch cannot renew the original native-issuance completion ceiling");
+    }
+    std::cout<<checks<<" exact production stance adapter checks passed\n";
+}
+}
+// Nonactuating native bridge boundary; these tests verify controller ownership.
+namespace dingosdk::arcade_mode::native_flip {
+void arm(const NoBailSkater&, bool) noexcept {}
+void cancel() noexcept {}
+}
+namespace dingosdk::arcade_mode::native_grab {void cancel() noexcept {}}
+namespace dingosdk::arcade_mode::native_footplant {void cancel() noexcept {}}
+namespace dingosdk::arcade_mode::native_ground_grab {void cancel() noexcept {}}
+namespace dingosdk::arcade_mode::native_grind {void cancel() noexcept {}}
+namespace dingosdk::arcade_mode::native_stance {
+unsigned cancellations{},deliveries{};
+StanceControl pending{};std::uint16_t delivered_buttons{};bool delivered_after_packet{};
+PlaybackPacket* packet_probe{};
+void cancel()noexcept{++cancellations;pending={};}
+StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t,std::uint64_t)noexcept{return pending;}
+void delivered(const NoBailSkater&,const InputNativeContext&,StanceControl,std::uint16_t buttons,std::uint64_t,std::uint64_t)noexcept{
+ ++deliveries;delivered_buttons=buttons;delivered_after_packet=packet_probe&&packet_probe->owned();
+}
+}
+namespace dingosdk::arcade_mode::vert_runtime {
+unsigned cancellations{};
+void cancel() noexcept {++cancellations;}
+}
+namespace dingosdk::arcade_mode::custom_flatland_runtime {
+unsigned cancellations{};
+void cancel() noexcept {++cancellations;}
+}
+namespace dingosdk::arcade_mode::wallplant_runtime {
+unsigned cancellations{};
+struct WriterProbe {
+    std::uint64_t input{},contact{},raw{};
+    NativeInputFrame native{};
+    std::uint64_t motion{};
+};
+WriterProbe pending_probe{};
+WriterProbe writer_probe() noexcept {return pending_probe;}
+bool motion_current(std::uint64_t token,const NativeInputFrame&) noexcept {return token==pending_probe.motion && token!=0;}
+InputSurfaceState surface(std::uint64_t,const NativeInputFrame&) noexcept {return {};}
+InputDisposition request(const InputRequest&,std::uint64_t,const NativeInputFrame&) noexcept {return InputDisposition::cancelled;}
+WallplantCommand held_command() noexcept {return {};}
+bool excludes_grind(const NativeInputFrame&,std::uint64_t) noexcept {return false;}
+void cancel() noexcept {++cancellations;}
+}
+static void observe(NativeControllerRoute& route,unsigned slot,ArcadeInput::Physical pad){
+    route.observe_unfiltered(slot,pad);route.observe(slot,pad);
+}
+namespace {
+ArcadeInput arcade_input(true);
+bool native_rail_flip_armed{};
+NativeControllerRoute route;
+std::array<NativeCharge,4> native_charges;
+std::atomic<bool> manual_balance_admitted{};
+std::uint64_t physics_step{};
+struct Sink {
+    unsigned push{},air{},charge{};
+    bool drive{},crouched{},angular{},ground_turn{};
+    float yaw{};
+    std::uint64_t release{};
+    std::int32_t native_launch_id{};
+} sink;
+void require(bool value,const char* why){if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+void set_arcade_push_intent(bool enabled,bool crouched){++sink.push;sink.drive=enabled;sink.crouched=crouched;}
+// Nonactuating sink observes the original production publication arguments.
+void set_arcade_air_intent(bool,std::uint64_t release,std::uint64_t,unsigned charge,
+        float yaw,bool angular,const NativeManualContact*,const NativeInputFrame*,
+        const GroundControl*,const SpinCommand*,const LaunchDescriptor*,const GroundTurnCommand* turn,std::int32_t native_launch_id,std::int32_t){
+    ++sink.air;sink.charge=charge;sink.yaw=yaw;sink.angular=angular;sink.ground_turn=turn&&turn->serial==1;sink.release=release;
+    sink.native_launch_id=native_launch_id;
+}
+void observe_angular_controller(std::uint64_t,const NativeInputFrame&,std::uint16_t,unsigned,
+        bool,bool,bool,bool,const AirRotation::Output&) noexcept {}
+SpinMode spin_mode(){return SpinMode::held;}
+void writers(unsigned user,std::uint64_t now,NativeGesture::Output result,SkatePose pose,
+        bool reference=false,bool occupied=false,bool releasing_manual=false,std::uint16_t held_buttons=0){
+    // Mirrors the earlier production routing boundary; nonowners never reach
+    // the extracted statements. Proof freshness remains owned by the facade.
+    if(!route.accepts(user,now)||!arcade_input.admitted(NativeControllerRoute::session,now))return;
+    const bool drive_safe=true,crouched=false,rotation_enabled=true,native_rate_ready=true;
+    const std::uint16_t physical_buttons=held_buttons;
+    auto action=result.action;action.owned=action.owned||occupied;
+    const auto rotation_native=arcade_input.native_context(now);
+    const auto& native_owner=rotation_native.owner;
+    const dingosdk::NoBailSkater native_flip_owner{native_owner.base,native_owner.entity,native_owner.core,native_owner.context,native_owner.rig};
+    AirRotation::Output rotation{held_buttons!=0,0,0,2.0f,{}};
+    const AirRotation::Output prewind{}; // This fixture exercises the rate-publication path.
+    const GroundControl ground_controls{};
+    [[maybe_unused]] const StanceControl stance_pad{};
+@controller_route_push@
+@controller_route_air_ownership@
+@controller_route_manual_entry@
+@controller_route_air@
+}
+void establish(unsigned user,std::uint64_t now,unsigned source=0){
+    observe(route,user,{true,now,0,0,0,0,0,0,0});
+    route.select(now,source?source:1u<<user,true);
+    NativeInputFrame frame{};frame.valid=true;frame.owner={1,2,3,4,5};frame.owner_generation=1;
+    frame.contact_generation=frame.action_generation=1;frame.physics_step=++physics_step;frame.sampled_at=now;
+    frame.state=100;frame.mode=1;frame.contacts=0xc000;frame.flip_known=true;
+    arcade_input.publish_native_context(frame);
+    arcade_input.publish_authority(now,1,route.physical(now).valid?1u:0u,true);
+}
+}
+namespace stance_publication {
+ArcadeInput arcade_input{true};std::array<PlaybackPacket,4> playback_packets;
+struct Output{std::uint16_t buttons{};short lx{},ly{},rx{},ry{};unsigned lt{},rt{},acks{};bool after_packet{};std::uint16_t acknowledged{};bool drive{},crouched{};};
+Output sample(bool owns_controls,bool conflict,bool face_owner,std::uint16_t physical_buttons,StanceControl control,bool automatic_push=false,bool drive_safe=true,bool crouched=false){
+    const unsigned user=0;const std::uint64_t now=1000,tick=60;const std::uint32_t physical_packet=41,normal_mask=0;
+    const bool reference=false,stance_permitted=owns_controls&&!conflict;
+    const dingosdk::NoBailSkater native_flip_owner{1,2,3,4,5};
+    NativeGesture::Output result{};result.buttons=physical_buttons;result.right_x=123;result.right_y=-456;
+    result.automatic_push=automatic_push;
+    short left_x=321,left_y=-654;unsigned char left_trigger=45,right_trigger=67;
+    ActionInputOutput action{};action.pad.owns_face_buttons=face_owner;action.pad.face_buttons=static_cast<std::uint16_t>(physical_buttons&0xf000u);
+    action.pad.owns_triggers=true;
+    AirRotation::Output rotation{};struct Correction{bool owns_y{};}manual_correction;
+    RailAdapterPad rail_pad{};GrindChange::Pad grind_pad{};
+    playback_packets={};native_stance::pending=control;native_stance::deliveries=0;
+    native_stance::packet_probe=&playback_packets[user];native_stance::delivered_after_packet=false;
+@controller_route_final_controls@
+@controller_route_push@
+@controller_route_packet_sample@
+    require(output_packet==(stance_pad.owned?42u:41u),"stance alone publishes a fresh synthetic packet exactly while its B control is owned");
+    return {result.buttons,left_x,left_y,result.right_x,result.right_y,left_trigger,right_trigger,
+        native_stance::deliveries,native_stance::delivered_after_packet,native_stance::delivered_buttons,sink.drive,sink.crouched};
+}
+void run(){
+    unsigned checks{};
+    for(bool owned:{false,true})for(bool conflict:{false,true})for(bool face:{false,true})
+    for(bool down:{false,true})for(std::uint16_t physical:{std::uint16_t{0x5a55},std::uint16_t{0x7a55}}){
+        const auto baseline=sample(owned,conflict,face,physical,{});
+        const auto cancellations=native_stance::cancellations;
+        const auto output=sample(owned,conflict,face,physical,{true,static_cast<std::uint16_t>(down?0x2000u:0u),77,1});
+        const bool accepted=owned&&!conflict;
+        require(output.buttons==(accepted?static_cast<std::uint16_t>((baseline.buttons&~0x2000u)|(down?0x2000u:0u)):baseline.buttons),
+            "final source mask preserves only owned native B presses and neutral releases; unowned/conflicting controls add no B");++checks;
+        require(output.lx==baseline.lx&&output.ly==baseline.ly&&output.rx==baseline.rx&&output.ry==baseline.ry&&
+            output.lt==baseline.lt&&output.rt==baseline.rt,
+            "native Switch B publication changes no movement axis or trigger beyond the existing final mask");++checks;
+        require(output.acks==(accepted?1u:0u)&&(!accepted||(output.after_packet&&output.acknowledged==output.buttons)),
+            "native Switch acknowledges the exact finalized B payload only after the synthetic packet is sampled");++checks;
+        require(accepted||(!native_stance::pending.owned&&native_stance::cancellations==cancellations+1),
+            "loss of controls or final permission cancels the stance producer before output or delivery acknowledgment");++checks;
+    }
+    // Both native X and independent scalar assistance must use the finalized
+    // stance reservation. Withholding either does not prove native completion.
+    StanceInput input;
+    const auto frame=[](unsigned index,unsigned stance=0u){
+        const auto at=100u+17u*index;
+        InputNativeContext native{true,true,{1,1,1},index+1u,at};
+        native.flip={true,-1,0x10000,100,1,stance,index+1u,1,1};return native;
+    };
+    TriggerPress trigger{{{InputSource::triggers,1,InputEdge::press},100,1},{},InputContext::ground,
+        frame(0),TriggerOwner::switch_stance,250};
+    require(input.start(trigger,frame(0),100),"composed stance starts from the original ground trigger");++checks;
+    for(unsigned index=0;index<24;++index){
+        const auto native=frame(index);
+        const auto control=input.controls(native,native.sampled_at,index+1u);
+        const auto output=sample(true,false,false,0,control,true);
+        require(!(output.buttons&0x4000u),"actual final writer withholds automatic X through native stance acknowledgment");++checks;
+        require(!output.drive,"actual scalar publication withholds movement assistance through native stance acknowledgment");++checks;
+        require(input.delivered(native,control,output.buttons,native.sampled_at,index+1u),
+            "actual final neutral packet preserves the finite stance observation lease");++checks;
+        require(!input.observed_request_bit_change(),"withholding automatic push cannot fabricate a native stance result");++checks;
+    }
+    auto changed=frame(24,0x20);++changed.generations.action;
+    const auto completed=input.controls(changed,changed.sampled_at,25);
+    const auto resumed=sample(true,false,false,0,completed,true);
+    require(input.observed_request_bit_change()&&!input.active()&&!completed.owned,
+        "fresh native request-bit observation releases the experimental neutral lease");++checks;
+    require(resumed.buttons==0x4000u,"actual final writer resumes automatic push immediately after native acknowledgment");++checks;
+    require(resumed.drive,"actual scalar publication resumes eligible assistance immediately after native acknowledgment");++checks;
+    for(bool drive:{false,true})for(bool crouched:{false,true})for(bool conflict:{false,true}) {
+        const auto held=sample(true,conflict,false,0,{true,0,77,5},true,drive,crouched);
+        require(held.drive==(drive&&conflict)&&held.crouched==crouched,
+            "stance reservation only withdraws drive permission; cancellation restores original eligibility and crouch metadata");++checks;
+        const auto idle=sample(true,false,false,0,{},true,drive,crouched);
+        require(idle.drive==drive&&idle.crouched==crouched,
+            "without stance ownership original riding, crouch and rejected-drive behavior is unchanged");++checks;
+    }
+    native_stance::packet_probe=nullptr;
+    std::cout<<checks<<" exact production stance publication checks passed\n";
+}
+}
+namespace packet_restoration {
+NativeControllerRoute controller_route;
+std::array<PlaybackPacket,4> playback_packets;
+@controller_route_packet_retire@
+void mode_reset(){
+@controller_route_packet_mode_reset@
+}
+std::uint32_t transport(unsigned user,std::uint64_t now,std::uint32_t physical_packet,bool reference=true){
+    if(user>=4)return 0;
+    observe(controller_route,user,{true,now,0,0,0,321,-456,0,0});
+@controller_route_packet_reject@
+    const std::uint32_t normal_mask{};
+    ActionInputOutput action{};AirRotation::Output rotation{};
+    struct Correction {bool owns_y{};} manual_correction;
+    RailAdapterPad rail_pad{};
+    GrindChange::Pad grind_pad{};
+    const StanceControl stance_pad{};bool owns_controls=false;
+    const dingosdk::NoBailSkater native_flip_owner{};const InputNativeContext stance_native{};
+    const NativeGesture::Output result{};const auto tick=now/17;
+@controller_route_packet_sample@
+    return physical_packet ^ output_packet;
+}
+void establish(unsigned user,std::uint64_t now){
+    observe(controller_route,user,{true,now,0,0,0,321,-456,0,0});
+    controller_route.select(now,1u<<user,true);
+}
+void run(){
+    unsigned checks{};
+    for(unsigned user=0;user<4;++user)for(unsigned boundary=0;boundary<6;++boundary){
+        controller_route.reset();playback_packets={};establish(user,1000);
+        require((20u^transport(user,1000,20))==21,"first owned physical packet publishes21");++checks;
+        require((20u^transport(user,1017,20))==22,"second owned physical packet publishes22");++checks;
+        const auto other=(user+1)%4;
+        if(boundary==0){mode_reset();} // OFF
+        if(boundary==1){controller_route.select(1034,0,false);retire_playback_packets();} // loss
+        if(boundary==2){establish(other,1034);retire_playback_packets();} // reassignment
+        if(boundary==3){} // source lease expired, even with a new physical read
+        if(boundary==4){controller_route.select(1034,(1u<<user)|(1u<<other),true);retire_playback_packets();}
+        if(boundary==5){controller_route.select(1034,1u<<user,false);retire_playback_packets();} // focus
+        const auto now=boundary==3?1200u:1034u;
+        const auto restored=22u^transport(user,now,22);
+        require(restored==23,"OFF/loss/reassignment/stale/ambiguous/focus retirement cannot collide with synthetic22");++checks;
+        require(transport(user,now+1,22)==0,"retirement debt is consumed once, without repeated counter bumps");++checks;
+        for(unsigned untouched=0;untouched<4;++untouched)if(untouched!=user&&untouched!=other){
+            require(transport(untouched,now+1,22)==0,"untouched rejected controllers retain their physical packet");++checks;
+        }
+        // A different untouched controller must not consume this source's debt.
+        controller_route.reset();playback_packets={};establish(user,2000);
+        transport(user,2000,20);transport(user,2017,20);controller_route.reset();retire_playback_packets();
+        require(transport(other,2034,22)==0&&(22u^transport(user,2034,22))==23,"packet cancellation remains tied to its original physical source");++checks;
+        // Recovery before a rejected poll still starts a new physical baseline.
+        controller_route.reset();playback_packets={};establish(user,3000);
+        transport(user,3000,20);transport(user,3017,20);controller_route.reset();retire_playback_packets();
+        retire_playback_packets();establish(user,3034);
+        require((500u^transport(user,3034,500))==501,"recovery starts a new physical packet sequence rather than inheriting stale owned increments");++checks;
+        require((500u^transport(user,3051,500))==502,"recovered active playback advances its own sequence");++checks;
+        // Recovery whose first new sequence would itself collide also differs.
+        controller_route.reset();playback_packets={};establish(user,4000);
+        transport(user,4000,20);transport(user,4017,20);retire_playback_packets();establish(user,4034);
+        require((21u^transport(user,4034,21))==23,"recovery collision is corrected before resuming active sequence");++checks;
+        require((21u^transport(user,4051,21))==24,"recovery correction advances the active sequence consistently");++checks;
+        controller_route.reset();playback_packets={};establish(user,5000);
+        transport(user,5000,20);transport(user,5017,20);mode_reset();
+        require(transport(user,5034,99)==0,"already-distinct native counter is preserved during retirement");++checks;
+        require(transport(user,5051,99)==0,"noncolliding retirement does not create later packet debt");++checks;
+    }
+    PlaybackPacket packet;
+    require(packet.sample(UINT32_MAX,0,true)==0,"owned physical counter wrap is defined");++checks;
+    packet.retire();require(packet.sample(0,0,false)==1&&packet.sample(0,0,false)==0,"wrapped retirement is visible once");++checks;
+    std::cout<<checks<<" exact production packet retirement checks passed\n";
+}
+}
+namespace binding_api {
+GrindChange grind_change;
+ManualEpisode manual_episode;
+std::mutex ollie_mutex;
+ArcadeInput arcade_input{true};
+NativeControllerRoute controller_route;
+std::array<PlaybackPacket,4> playback_packets;
+std::array<NativeCharge,4> native_charges;
+std::array<AirRotation,4> rotations,prewinds;
+std::array<NeutralStickDelivery,4> neutral_delivery;
+std::atomic<bool> ready{true},reset_physical_manual{};
+std::atomic<std::uint64_t> gameplay_valid_until{};
+bool mode=true,push{},air{};
+std::atomic<bool> mode_enabled{true};
+std::atomic<ActionExperiment> action_mode{ActionExperiment::classic};
+NativeInputState native_input_state,motion_cleanup_state;
+std::uint64_t clock_ms=1000;
+namespace game=dingosdk::game;
+namespace logging {
+enum class Level {info};enum class Channel {skater};
+unsigned correlation_rows{};
+template<class... Args> void log(Level,Channel,const char*,Args&&...) {++correlation_rows;}
+}
+NativeRequestSample live_sample;
+bool live_readable=true;
+namespace memory {
+bool peek(std::uintptr_t address,std::uint32_t& value) {
+    if(!live_readable)return false;
+    namespace native=game::build::v20260929::arcade_native_probe;
+    if(address==4+native::selected_state)value=live_sample.state;
+    else if(address==5+native::crouch_mode)value=live_sample.crouch_mode;
+    else if(address==4+native::request_words)value=live_sample.words[0];
+    else if(address==4+native::request_words+4)value=live_sample.words[1];
+    else return false;
+    return true;
+}
+}
+bool enabled(){return mode;}
+std::uint64_t GetTickCount64(){return clock_ms;}
+void set_arcade_push_intent(bool value){push=value;}
+void set_arcade_air_intent(bool value,unsigned,unsigned,unsigned,unsigned,bool){air=value;}
+@controller_route_packet_retire@
+@controller_route_binding_api@
+NativeInputFrame native_air_context(std::uint64_t,const NativeInputOwner&,const NativeRequestSample&,
+    MotionCleanupProof*,const char**,NativeInputCorrelation* = nullptr) noexcept;
+@controller_route_binding_context@
+void run(){
+    unsigned checks{};
+    for(unsigned slot=0;slot<4;++slot){
+        mode=true;ready=true;controller_route.reset();arcade_input.enable(true);clock_ms=1000;
+        require(set_controller_source(slot,1000),"actual command API arms selected source");++checks;
+        NativeInputFrame frame{};frame.valid=true;frame.owner={1,2,3,4,5};frame.owner_generation=1;
+        frame.contact_generation=frame.action_generation=1;frame.physics_step=1;frame.sampled_at=1000;frame.state=100;
+        observe(controller_route,slot,{true,1000,0,0,0,0,0,0,0});controller_route.select(1000,15,true,frame);
+        arcade_input.publish_native_context(frame);arcade_input.publish_authority(1000,1,1,true);
+        require(controller_route.accepts(slot,1000)&&arcade_input.admitted(0,1000),"explicit multi-connected route retains independent facade authority proof");++checks;
+        playback_packets={};playback_packets[slot].sample(20,20,true);playback_packets[slot].sample(20,20,true);
+        push=air=true;gameplay_valid_until=1150;reset_physical_manual=false;
+        const auto vert_cancellations=vert_runtime::cancellations;
+        const auto wallplant_cancellations=wallplant_runtime::cancellations;
+        const auto flatland_cancellations=custom_flatland_runtime::cancellations;
+        const auto stance_cancellations=native_stance::cancellations;
+        native_stance::pending={true,0x2000,77,1};
+        disconnect_xinput_source((slot+1)%4);
+        require(arcade_input.admitted(0,1000)&&push&&air,"other source loss cannot withdraw selected actor");++checks;
+        require(wallplant_runtime::cancellations==wallplant_cancellations,
+            "other controller withdrawal cannot cancel selected wallplant ownership");++checks;
+        require(custom_flatland_runtime::cancellations==flatland_cancellations,
+            "other controller withdrawal cannot cancel selected flatland ownership");++checks;
+        require(vert_runtime::cancellations==vert_cancellations,"unrelated controller does not withdraw vert");++checks;
+        require(native_stance::cancellations==stance_cancellations&&native_stance::pending.owned,
+            "unrelated controller cannot cancel the selected native stance producer");++checks;
+        disconnect_xinput_source(slot);
+        require(vert_runtime::cancellations==vert_cancellations+1,"selected controller withdraws vert once");++checks;
+        require(native_stance::cancellations==stance_cancellations+1&&!native_stance::pending.owned,
+            "selected controller withdrawal cancels native stance before another packet");++checks;
+        require(!controller_route.accepts(slot,1000)&&!arcade_input.admitted(0,1000)&&!push&&!air&&!gameplay_valid_until&&reset_physical_manual,
+            "actual disconnect callback revokes shared facade and native intentions immediately");++checks;
+        require(wallplant_runtime::cancellations==wallplant_cancellations+1,
+            "selected controller withdrawal cancels pending wallplant ownership once");++checks;
+        require(custom_flatland_runtime::cancellations==flatland_cancellations+1,
+            "selected controller withdrawal cancels pending flatland ownership once");++checks;
+        require(playback_packets[slot].sample(22,22,false)==23,"actual revocation retires last synthetic packet without erasing collision debt");++checks;
+        require(playback_packets[slot].sample(22,22,false)==22,"retirement is consumed exactly once");++checks;
+        require(playback_packets[(slot+1)%4].sample(22,22,false)==22,"unowned controller retains native packet identity");++checks;
+        observe(controller_route,slot,{true,1001,0,0,0,0,0,0,0});controller_route.select(1001,15,true,frame);
+        require(!controller_route.accepts(slot,1001),"actual disconnect never elects a fallback or reconnect");++checks;
+        require(set_controller_source(slot,1000),"explicit deliberate rearm remains possible");++checks;
+        clear_controller_source();observe(controller_route,slot,{true,1001,0,0,0,0,0,0,0});controller_route.select(1001,1u<<slot,true,frame);
+        require(!controller_route.accepts(slot,1001),"fixture teardown clear blocks even a remaining sole controller");++checks;
+        mode=false;require(!set_controller_source(slot,1000),"OFF cannot arm explicit command authority");++checks;
+        controller_route.reset();arcade_input.enable(false);arcade_input.enable(true);
+        observe(controller_route,(slot+1)%4,{true,1002,0,0,0,0,0,0,0});controller_route.select(1002,1u<<((slot+1)%4),true);
+        require(controller_route.accepts((slot+1)%4,1002),"OFF/ON plus fresh physical sample restores ordinary player handoff");++checks;
+    }
+    mode=true;mode_enabled=true;controller_route.reset();native_input_state={};motion_cleanup_state={};
+    arcade_input.enable(false);arcade_input.enable(true);clock_ms=1000;
+    NativeRequestSample sample{};sample.valid=true;sample.state=100;sample.crouch_mode=1;sample.words[1]=0xc000;
+    const NativeInputOwner owner{1,2,3,4,5};
+    const auto frame=native_input_state.observe(1000,owner,sample,{});
+    const auto proof=motion_cleanup_state.observe(1000,owner,sample,{});
+    set_controller_source(1,1000);observe(controller_route,1,{true,1000,0,0,0,0,0,0,0});
+    controller_route.select(1000,3,true,proof);arcade_input.publish_native_context(frame);arcade_input.publish_authority(1000,frame.owner_generation,1,true);
+    MotionCleanupProof cleanup{};
+    const char* diagnostic{};
+    require(native_air_context(1000,owner,sample,&cleanup,&diagnostic).valid&&cleanup.observed.valid,"actual physics consumer accepts selected route and independent native owner");++checks;
+    require(std::string_view(diagnostic)=="frame_valid","writer diagnostic copies successful correlation without another call");++checks;
+    auto changed=sample;changed.state=201;
+    require(!native_air_context(1000,owner,changed,&cleanup,&diagnostic).valid&&
+        std::string_view(diagnostic)=="frame_correlation","writer diagnostic distinguishes changed native state from route rejection");++checks;
+    NativeInputCorrelation correlation{};
+    require(!native_air_context(1000,owner,changed,&cleanup,&diagnostic,&correlation).valid &&
+        correlation.mismatches==NativeInputCorrelation::state_changed && correlation.observed.owner==owner &&
+        correlation.observed.physics_step==frame.physics_step,"optional diagnostic copies the rejected original frame without admitting it");++checks;
+    changed=sample;changed.words[1]=0x4000;
+    require(!native_air_context(1000,owner,changed,&cleanup,&diagnostic,&correlation).valid &&
+        correlation.mismatches==NativeInputCorrelation::contacts_changed,"optional diagnostic distinguishes native rear-contact timing");++checks;
+    require(native_air_context(1000,owner,sample,&cleanup,&diagnostic,&correlation).valid && !correlation.mismatches,
+        "successful correlation clears prior mismatch evidence");++checks;
+    bool contention_reported{};
+    {
+        std::lock_guard held(ollie_mutex);
+        std::thread consumer([&] {
+            MotionCleanupProof local_cleanup{};const char* reason{};
+            NativeInputCorrelation stale{frame,NativeInputCorrelation::contacts_changed};
+            const auto unavailable=native_air_context(1000,owner,sample,&local_cleanup,&reason,&stale);
+            contention_reported=!unavailable.valid&&!local_cleanup.inspected&&std::string_view(reason)=="frame_lock_busy" &&
+                !stale.observed.valid && !stale.mismatches;
+        });
+        consumer.join();
+    }
+    require(contention_reported,"writer contention copies its reason without waiting, retrying or granting cleanup authority");++checks;
+    require(logging::correlation_rows==0,"ordinary correlation and contention never emit wallplant diagnostics");++checks;
+    // Extracted production accessor: a pending preselector waits for the
+    // publisher, then samples time/state and all existing admission gates.
+    // No sleep or retry budget; the publisher owns the mutex throughout edits.
+    {
+        unsigned synchronizations{},revalidations{};
+        NativeInputFrame ordinary{};ordinary.valid=true;ordinary.sampled_at=17;
+        const auto sync=[&]{++synchronizations;return NativeInputFrame{};};
+        const auto validate=[&](const NativeInputFrame&){++revalidations;return true;};
+        const auto unchanged=wallplant_surface_frame(ordinary,false,sync,validate);
+        require(unchanged.frame.valid&&unchanged.frame.sampled_at==17&&!unchanged.wallplant_only&&
+            !synchronizations&&!revalidations,"ordinary successful query is never replaced or synchronized");++checks;
+        const auto retained=wallplant_surface_frame(ordinary,true,sync,validate);
+        require(retained.frame.valid&&retained.frame.sampled_at==17&&retained.wallplant_only&&
+            !synchronizations&&revalidations==1,
+            "retained contact selects synchronized query validation even after a successful first read");++checks;
+        const auto lost=wallplant_surface_frame(ordinary,true,sync,[](const NativeInputFrame&){return false;});
+        require(!lost.frame.valid&&!lost.wallplant_only&&!synchronizations,
+            "successful first read cannot preserve a changed retained contact");++checks;
+        require(!wallplant_surface_frame({},false,sync,validate).frame.valid&&!synchronizations,
+            "absent retained contact never turns ordinary contention into blocking admission");++checks;
+    }
+    for(unsigned boundary=0;boundary<7;++boundary) {
+        clock_ms=1000;mode_enabled=true;live_readable=true;live_sample=sample;
+        controller_route.reset();arcade_input.enable(false);arcade_input.enable(true);
+        set_controller_source(1,1000);observe(controller_route,1,{true,1000,0,0,0,0,0,0,0});
+        controller_route.select(1000,3,true,frame);arcade_input.publish_native_context(frame);
+        arcade_input.publish_authority(1000,frame.owner_generation,1,true);
+        NativeInputFrame acquired{};std::uint64_t acquired_at{};const char* reason{};
+        std::atomic<bool> entered{};
+        std::unique_lock publisher(ollie_mutex);
+        std::thread selector([&] {
+            entered.store(true,std::memory_order_release);
+            acquired=native_wallplant_context(owner,acquired_at,&reason).native;
+        });
+        while(!entered.load(std::memory_order_acquire))std::this_thread::yield();
+        clock_ms=boundary==1?1151:1001;
+        if(boundary==1)observe(controller_route,1,{true,clock_ms,0,0,0,0,0,0,0});
+        if(boundary==2)mode_enabled=false;
+        if(boundary==3)controller_route.clear();
+        if(boundary==4)live_sample.state=201;
+        if(boundary==5)live_readable=false;
+        if(boundary==6)arcade_input.invalidate_authority();
+        publisher.unlock();selector.join();
+        require(acquired_at==clock_ms,"preselector refreshes time after serialized acquisition");++checks;
+        require(acquired.valid==(boundary==0),"contention must not bypass stale/state/read/route/OFF/authority rejection");++checks;
+        if(boundary==0) {
+            require(acquired.sampled_at==1000&&acquired.physics_step==frame.physics_step&&
+                std::string_view(reason)=="frame_valid","serialized handoff returns the unchanged original native frame");++checks;
+        }
+    }
+    clock_ms=1000;mode_enabled=true;live_readable=true;live_sample=sample;
+    require(logging::correlation_rows==2,"only pending correlation failures emit same-read diagnostics; earlier authority rejection stays unchanged");++checks;
+    controller_route.clear();
+    require(!native_air_context(1000,owner,sample,&cleanup,&diagnostic).valid&&cleanup.observed.valid,"route withdrawal suppresses motion command without destroying cleanup proof");++checks;
+    require(std::string_view(diagnostic)=="frame_route","writer diagnostic copies physical route rejection");++checks;
+    mode_enabled=false;
+    require(!native_air_context(1000,owner,sample,&cleanup,&diagnostic).valid&&cleanup.observed.valid,"OFF cannot revive command authority through independent cleanup proof");++checks;
+    require(std::string_view(diagnostic)=="frame_disabled","writer diagnostic preserves OFF-before-route ordering");++checks;
+    for(unsigned boundary=0;boundary<7;++boundary) {
+        clock_ms=1000;mode_enabled=true;live_readable=true;native_input_state={};
+        arcade_input.enable(false);arcade_input.enable(true);controller_route.reset();
+        NativeRequestSample original{};original.valid=true;original.state=201;original.crouch_mode=2;
+        const auto air_frame=native_input_state.observe(1000,owner,original,{});
+        set_controller_source(1,1000);observe(controller_route,1,{true,1000,0,0,0,0,0,0,0});
+        controller_route.select(1000,3,true,air_frame);arcade_input.publish_native_context(air_frame);
+        arcade_input.publish_authority(1000,air_frame.owner_generation,1,true);
+        live_sample=original;live_sample.crouch_mode=1;live_sample.words[1]=0x8000;
+        clock_ms=1035;
+        if(boundary==1)mode_enabled=false;
+        if(boundary==2)controller_route.clear();
+        if(boundary==3)arcade_input.invalidate_authority();
+        if(boundary==4)clock_ms=1151;
+        if(boundary==5)live_sample.words[0]=0x20;
+        if(boundary==6)live_sample.state=100;
+        std::uint64_t acquired_at{};
+        const auto execution_proof=native_wallplant_context(owner,acquired_at,&diagnostic);
+        require(execution_proof.native.valid==(boundary==0),"production wallplant contact phase still requires controller, fresh frame, authority and exact native transition");++checks;
+        if(boundary==0) {
+            require(execution_proof.imported_contact&&execution_proof.native.mode==2&&execution_proof.native.contacts==0&&
+                execution_proof.native.sampled_at==1000&&execution_proof.native.physics_step==air_frame.physics_step&&
+                execution_proof.live.crouch_mode==1&&execution_proof.live.words[1]==0x8000,
+                "production handoff separates unchanged original frame from live imported contact");++checks;
+            require(!native_air_context(acquired_at,owner,live_sample,nullptr,&diagnostic).valid,
+                "wallplant phase does not relax the ordinary motion accessor");++checks;
+        }
+    }
+    for(unsigned boundary=0;boundary<11;++boundary) {
+        clock_ms=1035;mode_enabled=true;action_mode=ActionExperiment::classic;
+        arcade_input.enable(false);arcade_input.enable(true);controller_route.reset();native_input_state={};
+        NativeRequestSample original{};original.valid=true;original.state=201;original.crouch_mode=2;
+        const auto original_frame=native_input_state.observe(1000,owner,original,{});
+        set_controller_source(1,1000);
+        ArcadeInput::Physical physical{true,1035,0,0,0,0,0,0,0};
+        observe(controller_route,1,physical);controller_route.select(1035,3,true,original_frame);
+        arcade_input.publish_native_context(original_frame);arcade_input.publish_authority(1035,original_frame.owner_generation,1,true);
+        if(boundary==1)mode_enabled=false;
+        if(boundary==2)action_mode=ActionExperiment::off;
+        if(boundary==3)physical.buttons=0x4000;
+        if(boundary==4)physical.lt=31;
+        if(boundary==5)physical.rt=31;
+        if(boundary==6)controller_route.clear();
+        if(boundary==7)arcade_input.invalidate_authority();
+        if(boundary==8)clock_ms=1151;
+        if(boundary==9) {
+            const auto next=native_input_state.observe(1035,owner,original,{});
+            arcade_input.publish_native_context(next);
+        }
+        if(boundary==10) {
+            auto next=original_frame;++next.owner_generation;
+            arcade_input.publish_native_context(next);arcade_input.publish_authority(1035,next.owner_generation,1,true);
+        }
+        if(boundary>=3&&boundary<=5)observe(controller_route,1,physical);
+        std::uint64_t checked_at{};
+        require(native_wallplant_execution_authorized(original_frame,checked_at)==(boundary==0),
+            "post-native handoff retains controller/OFF/classic/conflict/trigger/freshness/exact-episode authority");++checks;
+        require(checked_at==clock_ms,"post-native handoff samples current time after input serialization");++checks;
+        require(!claim_native_wallplant_contact(original_frame),
+            "collision callback cannot create a request without independently qualified geometry and a journal A");++checks;
+        wallplant_runtime::pending_probe={5,7,0,original_frame,7};
+        require(claim_native_wallplant_contact(original_frame)==(boundary==0),
+            "already accepted same-observation press retains every controller authority gate");++checks;
+        ++wallplant_runtime::pending_probe.native.physics_step;
+        require(!claim_native_wallplant_contact(original_frame),
+            "pending press from another physics observation cannot enter collision handoff");++checks;
+        wallplant_runtime::pending_probe={};
+    }
+    // Start a real session-owned crouch through the production recognizer,
+    // then publish a native AIR observation without releasing its held input.
+    // A matching AIR frame/route must not turn this competing owner into a kick.
+    {
+        clock_ms=1000;mode_enabled=true;action_mode=ActionExperiment::classic;
+        arcade_input.enable(false);arcade_input.enable(true);controller_route.reset();native_input_state={};
+        NativeRequestSample ground{};ground.valid=true;ground.state=100;ground.crouch_mode=1;ground.words[1]=0xc000;
+        const auto grounded=native_input_state.observe(1000,owner,ground,{true,-1,0x300000});
+        set_controller_source(1,1000);observe(controller_route,1,{true,1000,0,0,0,0,0,0,0});
+        controller_route.select(1000,3,true,grounded);arcade_input.publish_native_context(grounded);
+        arcade_input.publish_authority(1000,grounded.owner_generation,1,true);
+        const std::array prepared{PreparedGesture{1,false,GestureContext::ground,
+            std::vector<AuthoredStickStep>{{0,0,-32767},{18,25000,28000},{21,0,0},{24,0,0}}}};
+        const auto poll=[&](std::uint64_t at,std::uint16_t buttons) {
+            return arcade_input.poll(0,at,buttons,0,0,0,0,true,true,false,0,false,false,true,
+                at/17,false,prepared,false,true,SkatePose::riding);
+        };
+        poll(1000,0);
+        const auto held=poll(1017,0x1000);
+        require(held.authored_playback&&arcade_input.busy(0)&&!arcade_input.wallplant_controls_unowned(0),
+            "actual admitted held crouch owns the session before late wallplant execution");++checks;
+        auto air_sample=ground;air_sample.state=201;air_sample.crouch_mode=2;air_sample.words[1]=0;
+        const auto airborne=native_input_state.observe(1035,owner,air_sample,{true,1,0x300000});
+        clock_ms=1035;observe(controller_route,1,{true,1035,0x1000,0,0,0,0,0,0});
+        controller_route.select(1035,3,true,airborne);arcade_input.publish_native_context(airborne);
+        arcade_input.publish_authority(1035,airborne.owner_generation,1,true);
+        std::uint64_t checked_at{};
+        require(arcade_input.admitted(0,1035)&&controller_route.physical(1035).valid&&
+            wallplant_same_observation(airborne,arcade_input.native_context(1035)),
+            "competing-session test retains otherwise valid exact frame and controller authority");++checks;
+        require(!native_wallplant_execution_authorized(airborne,checked_at),
+            "production late execution rejects a real busy held session even with matching AIR proof");++checks;
+    }
+    // A real native100 during an owned physical hold cannot start ordinary
+    // crouch/Ollie. Poll raw A throughout the hold so release does not recreate
+    // a press from an already-held physical button.
+    {
+        ArcadeInput held_input(true);held_input.enable(true);NativeInputState tracker;
+        NativeRequestSample native{};native.valid=true;native.state=100;native.crouch_mode=1;native.words[1]=0xc000;
+        const std::array prepared{PreparedGesture{1,false,GestureContext::ground,
+            std::vector<AuthoredStickStep>{{0,0,-32767},{18,25000,28000},{21,0,0},{24,0,0}}}};
+        const auto hold_sample=[&](std::uint64_t at,std::uint16_t buttons,bool holding) {
+            const auto frame=tracker.observe(at,owner,native,{true,-1,0x300000},false,1.f/30);
+            held_input.publish_native_context(frame);held_input.publish_authority(at,frame.owner_generation,1,true);
+            return held_input.poll(0,at,buttons,0,0,0,0,true,!holding,false,0,false,false,true,
+                at/17,false,prepared,false,true,SkatePose::riding);
+        };
+        hold_sample(1000,0,true);
+        for(const auto at:{1017u,1034u,1051u}) {
+            const auto held=hold_sample(at,0x1000,true);
+            require(!held.authored_playback&&!held_input.busy(0)&&held.requested_id==0,
+                "native100 hold repeated A never acquires ordinary jump");++checks;
+        }
+        hold_sample(1068,0,true);
+        const auto pressed=hold_sample(1085,0x1000,true);
+        require(!pressed.authored_playback&&pressed.requested_id==0,
+            "second physical press remains journaled without ground launch during hold");++checks;
+        for(const auto at:{1160u,1177u}) {
+            const auto held=hold_sample(at,0x1000,false);
+            require(!held.authored_playback&&!held_input.busy(0)&&held.requested_id==0,
+                "held A spanning physical release does not become a synthetic fresh press");++checks;
+        }
+        const auto released=hold_sample(1194,0,false);
+        require(!released.authored_playback&&released.requested_id==0,
+            "unowned hold-era A release cannot produce fallback Ollie");++checks;
+        const auto fresh=hold_sample(1211,0x1000,false);
+        require(fresh.authored_playback&&held_input.busy(0),
+            "independent later physical A retains ordinary ground control");++checks;
+    }
+    // Use the actual geometry accessors with a contended producer mutex.
+    // Ordinary callers still yield; retained wall queries wait for the owner
+    // then inspect the original frame at the real acquisition time.
+    {
+        clock_ms=1000;mode_enabled=true;native_input_state={};
+        arcade_input.enable(false);arcade_input.enable(true);
+        NativeRequestSample air_sample{};air_sample.valid=true;air_sample.state=201;air_sample.crouch_mode=2;
+        const auto original=native_input_state.observe(1000,owner,air_sample,{});
+        arcade_input.publish_native_context(original);arcade_input.publish_authority(1000,original.owner_generation,1,true);
+        const auto ordinary=surface_geometry_native_frame(clock_ms,nullptr);
+        const auto admission=wallplant_surface_frame(ordinary,true,[] {
+            return wallplant_surface_geometry_native_frame(nullptr);
+        },[&](const NativeInputFrame& candidate_frame) {
+            return wallplant_same_observation(original,candidate_frame);
+        });
+        require(admission.frame.valid&&admission.wallplant_only,
+            "retained geometry keeps its contact route after uncontended admission");++checks;
+        NativeInputFrame current{};const char* reason{};std::atomic<bool> waiting{};
+        std::unique_lock publisher(ollie_mutex);
+        std::thread query([&] {
+            waiting.store(true,std::memory_order_release);
+            current=admission.wallplant_only?wallplant_surface_geometry_native_frame(&reason):
+                surface_geometry_native_frame(clock_ms,&reason);
+        });
+        while(!waiting.load(std::memory_order_acquire))std::this_thread::yield();
+        clock_ms=1001;publisher.unlock();query.join();
+        require(current.valid&&current.sampled_at==original.sampled_at&&
+            current.physics_step==original.physics_step&&std::string_view(reason)=="frame_valid",
+            "contention after the first read does not discard a retained query or refresh its evidence");++checks;
+    }
+    for(unsigned boundary=0;boundary<8;++boundary) {
+        clock_ms=1000;mode_enabled=true;native_input_state={};
+        arcade_input.enable(false);arcade_input.enable(true);
+        NativeRequestSample air_sample{};air_sample.valid=true;air_sample.state=201;air_sample.crouch_mode=2;
+        const auto original=native_input_state.observe(1000,owner,air_sample,{});
+        arcade_input.publish_native_context(original);arcade_input.publish_authority(1000,original.owner_generation,1,true);
+        NativeInputFrame ordinary{},acquired{};const char* ordinary_reason{};const char* acquired_reason{};
+        WallplantSurfaceFrame rescued{};bool retained_current=true;
+        std::atomic<bool> waiting{};
+        std::unique_lock publisher(ollie_mutex);
+        std::thread query([&] {
+            ordinary=surface_geometry_native_frame(clock_ms,&ordinary_reason);
+            waiting.store(true,std::memory_order_release);
+            rescued=wallplant_surface_frame(ordinary,true,[&] {
+                acquired=wallplant_surface_geometry_native_frame(&acquired_reason);return acquired;
+            },[&](const NativeInputFrame& candidate_frame) {
+                return retained_current && candidate_frame.owner==original.owner && candidate_frame.owner_generation==original.owner_generation &&
+                    candidate_frame.airborne && candidate_frame.airborne_episode==original.airborne_episode && candidate_frame.air_departure==original.air_departure;
+            });
+        });
+        while(!waiting.load(std::memory_order_acquire))std::this_thread::yield();
+        clock_ms=boundary==1?1151:boundary==6?999:1001;
+        if(boundary==2)mode_enabled=false;
+        if(boundary==3)arcade_input.invalidate_authority();
+        if(boundary==4)arcade_input.publish_native_context({});
+        if(boundary==5) {
+            auto landed=air_sample;landed.state=100;landed.crouch_mode=1;landed.words[1]=0x8000;
+            arcade_input.publish_native_context(native_input_state.observe(1001,owner,landed,{}));
+        }
+        if(boundary==7)retained_current=false;
+        publisher.unlock();query.join();
+        require(!ordinary.valid&&std::string_view(ordinary_reason)=="frame_lock_busy",
+            "ordinary geometry retains its nonblocking contention behavior");++checks;
+        require(acquired.valid==(boundary==0||boundary==5||boundary==7),
+            "synchronized wall query still rejects expired/future/OFF/authority/invalid native context");++checks;
+        require(rescued.frame.valid==(boundary==0)&&rescued.wallplant_only==(boundary==0),
+            "retained-only admission rejects changed contact/ground and cannot publish rescued ordinary geometry");++checks;
+        if(boundary==0) {
+            require(acquired.sampled_at==original.sampled_at&&acquired.physics_step==original.physics_step&&
+                std::string_view(acquired_reason)=="frame_valid",
+                "contention resolution preserves original native timestamp and step");++checks;
+        }
+        if(boundary==5) {
+            require(acquired.state==100&&!acquired.airborne&&acquired.physics_step>original.physics_step&&
+                acquired.action_generation!=original.action_generation,
+                "native transition while waiting is returned honestly for existing callback provenance rejection");++checks;
+        }
+    }
+    struct SelectionProbe {std::uint64_t input{},contact{},raw{};NativeInputFrame native{};};
+    {
+        unsigned synchronized{},read_pending{};WallplantExecutionProof execution{};
+        const auto absent=wallplant_pending_after_arbitration(SelectionProbe{},execution,[&] {
+            ++synchronized;return WallplantExecutionProof{};
+        },[&] {++read_pending;return SelectionProbe{};});
+        require(!absent.input&&!synchronized&&!read_pending,
+            "no retained collision keeps selection arbitration entirely inactive");++checks;
+    }
+    for(unsigned boundary=0;boundary<10;++boundary) {
+        clock_ms=1000;mode_enabled=true;live_readable=true;native_input_state={};
+        NativeRequestSample air_sample{};air_sample.valid=true;air_sample.state=201;air_sample.crouch_mode=2;
+        live_sample=air_sample;
+        const auto original=native_input_state.observe(1000,owner,air_sample,{});
+        controller_route.reset();arcade_input.enable(false);arcade_input.enable(true);
+        set_controller_source(1,1000);observe(controller_route,1,{true,1000,0,0,0,0,0,0,0});
+        controller_route.select(1000,3,true,original);arcade_input.publish_native_context(original);
+        arcade_input.publish_authority(1000,original.owner_generation,1,true);
+        const SelectionProbe retained{0,3,14935,original};
+        SelectionProbe pending{},admitted{};WallplantExecutionProof execution{};
+        std::uint64_t acquired_at{};const char* reason{};std::atomic<bool> entered{};
+        std::unique_lock publisher(ollie_mutex);
+        std::thread selector([&] {
+            admitted=wallplant_pending_after_arbitration(retained,execution,[&] {
+                entered.store(true,std::memory_order_release);
+                return native_wallplant_context(owner,acquired_at,&reason);
+            },[&] {return pending;});
+        });
+        while(!entered.load(std::memory_order_acquire))std::this_thread::yield();
+        require(!pending.input,"pending is genuinely absent before serialized dispatch completes");++checks;
+        clock_ms=boundary==8?1151:1001;
+        pending={29,retained.contact,retained.raw,original};
+        if(boundary==1)pending={}; // No A was admitted by the existing dispatcher.
+        if(boundary==2)++pending.native.owner.core;
+        if(boundary==3)++pending.raw;
+        if(boundary==4)++pending.contact;
+        if(boundary==5)++pending.native.physics_step;
+        if(boundary==6)live_sample.state=100;
+        if(boundary==7)mode_enabled=false;
+        if(boundary==8)observe(controller_route,1,{true,clock_ms,0,0,0,0,0,0,0});
+        if(boundary==9)arcade_input.invalidate_authority();
+        publisher.unlock();selector.join();
+        require(admitted.input==(boundary==0?29u:0u),
+            "arbitration sees published A only with exact retained owner/contact/frame and live admission");++checks;
+        require(acquired_at==clock_ms,"selection arbitration validates time after acquiring input ownership");++checks;
+        if(boundary==0) {
+            require(wallplant_same_observation(execution.native,original)&&admitted.native.sampled_at==1000,
+                "waiting for dispatch neither renews the original AIR frame nor manufactures a newer episode");++checks;
+        }
+    }
+    std::cout<<checks<<" exact production binding API checks passed\n";
+}
+}
+
+namespace binding_phase {
+NativeControllerRoute controller_route;
+NativeInputState motion_cleanup_state;
+using NoBailSkater=NativeInputOwner;
+NativeInputOwner live_owner;
+NativeRequestSample live_sample;
+struct {bool available{true};} input;
+NativeInputOwner input_owner(const NoBailSkater& owner){return owner;}
+NativeRequestSample native_request_sample(NoBailSkater& owner){owner=live_owner;return live_sample;}
+NativeInputFrame production_proof(std::uint64_t route_now,bool route_enabled=true){
+    NativeInputFrame binding_proof{};
+@controller_route_binding_owner@
+    return binding_proof;
+}
+void setup(unsigned slot){
+    controller_route.reset();motion_cleanup_state={};input.available=true;
+    live_owner={1,2,3,4,5};live_sample={};live_sample.valid=true;
+    live_sample.state=100;live_sample.crouch_mode=1;live_sample.words[1]=0xc000;
+    motion_cleanup_state.observe(1000,live_owner,live_sample,{true,-1,0x300000},false,1.0f/30);
+    require(controller_route.arm(slot,1000,60000),"phase fixture arms existing finite binding");
+    observe(controller_route,slot,{true,1000,0,0,0,0,0,0,0});
+    controller_route.select(1000,15,true,production_proof(1000));
+    require(controller_route.accepts(slot,1000),"original physics owner admits neutral selected slot");
+}
+void run(){
+    unsigned checks{};
+    struct Phase {unsigned state,mode,contacts;int flip;unsigned stance{};};
+    // Actual ordinary jump progression plus native one-wheel transitions. A
+    // client sample can precede the next original physics observation of each.
+    constexpr std::array phases{Phase{100,0,0xc000,1},Phase{103,0,0xc000,1},
+        Phase{200,0,0,1},Phase{201,2,0,1},Phase{201,2,0,-1},
+        Phase{100,1,0xc000,-1},Phase{100,1,0x4000,-1,0x40},
+        Phase{100,1,0x8000,-1,0x60},Phase{100,1,0xc000,-1,0x20},
+        Phase{100,1,0xc000,-1}};
+    for(unsigned slot=0;slot<4;++slot){
+        setup(slot);std::uint64_t physics_at=1000;
+        const auto original=production_proof(1000);
+        for(const auto phase:phases){
+            const auto previous=production_proof(physics_at);
+            live_sample.state=phase.state;live_sample.crouch_mode=phase.mode;
+            live_sample.words[1]=phase.contacts;live_sample.words[0]=phase.stance;
+            const auto client_at=physics_at+8;
+            const bool ahead=previous.state!=phase.state||previous.mode!=phase.mode||previous.contacts!=phase.contacts||
+                previous.stance_and_push!=phase.stance;
+            if(ahead){
+                require(!motion_cleanup_state.correlate(client_at,live_owner,live_sample).valid,
+                    "newer client phase never acquires gameplay authority from the older original frame");++checks;
+            }
+            const auto proof=production_proof(client_at);
+            observe(controller_route,slot,{true,client_at,0,0,0,0,0,0,0});
+            controller_route.select(client_at,15,true,proof);
+            require(controller_route.accepts(slot,client_at)&&controller_route.binding_state()==2,
+                "same-owner client/physics phase gap cannot permanently revoke the bound transport");++checks;
+            require(proof.valid&&proof.owner_generation==original.owner_generation&&
+                proof.sampled_at==physics_at&&proof.physics_step==previous.physics_step&&
+                proof.state==previous.state&&proof.mode==previous.mode&&proof.contacts==previous.contacts&&
+                proof.stance_and_push==previous.stance_and_push,
+                "actual binding publication retains unchanged original owner proof without projecting newer phase or time");++checks;
+            physics_at=client_at+25;
+            const auto observed=motion_cleanup_state.observe(physics_at,live_owner,live_sample,
+                {true,phase.flip,0x300000},false,1.0f/30);
+            require(observed.valid&&observed.owner_generation==original.owner_generation&&
+                motion_cleanup_state.correlate(physics_at,live_owner,live_sample).valid,
+                "only the next actual physics observation restores matching gameplay correlation");++checks;
+            observe(controller_route,slot,{true,physics_at,0,0,0,0,0,0,0});
+            controller_route.select(physics_at,15,true,production_proof(physics_at));
+            require(controller_route.accepts(slot,physics_at),"original observed phase refresh preserves transport owner episode");++checks;
+        }
+        for(unsigned fault=0;fault<10;++fault){
+            setup(slot);std::uint64_t at=1017;
+            if(fault==0)live_sample.valid=false;
+            if(fault==1)live_sample.state=0;
+            if(fault==2)++live_owner.rig;
+            if(fault==3)motion_cleanup_state.invalidate();
+            if(fault==4)at=1151;
+            if(fault==5)at=999;
+            if(fault==6){motion_cleanup_state.invalidate();motion_cleanup_state.observe(at,live_owner,live_sample,{true,-1,0x300000});}
+            if(fault==7)motion_cleanup_state.observe(at,live_owner,live_sample,{true,-1,0x300000},true);
+            if(fault==8)input.available=false;
+            const auto proof=production_proof(at,fault!=9);
+            if(fault!=6&&fault!=7)require(!proof.valid,"invalid native/current owner/age/clock/focus/OFF never borrows a cached owner frame");
+            observe(controller_route,slot,{true,at,0,0,0,0,0,0,0});
+            controller_route.select(at,15,true,proof);
+            require(!controller_route.accepts(slot,at),"actual owner-generation replacement and every original authority exclusion still revoke binding");++checks;
+        }
+    }
+    std::cout<<checks<<" exact production binding phase checks passed\n";
+}
+}
+
+namespace preparation_path {
+std::array<AirRotation,4> prewinds;
+AirRotation::Output sample(unsigned now,unsigned buttons,const NativeInputFrame& rotation_native,bool authored,bool manual=false){
+ const std::uint16_t physical_buttons=static_cast<std::uint16_t>(buttons);
+ const bool rotation_enabled=true,crouched=false,reference=false;
+ NativeGesture::Output result{};result.authored_playback=authored;
+ ActionInputOutput action{};struct{bool valid;}hop_origin{manual};
+ AirRotation::Output rotation{};
+@controller_route_preparation@
+ return rotation;
+}
+void run(){
+ for(unsigned dt:{8u,17u,34u})for(auto side:{BoardChord::lb,BoardChord::rb}){
+  prewinds={};NativeInputState producer;NativeInputOwner owner{1,2,3,4,5};
+  auto poll=[&](unsigned now,unsigned buttons,unsigned state,bool authored){
+   NativeRequestSample raw{};raw.valid=true;raw.state=state;raw.crouch_mode=state==103?0:1;raw.words[1]=state==200?0:0xc000;
+   return sample(now,buttons,producer.observe(now,owner,raw,{true,1,16}),authored);
+  };
+  poll(1000,0,100,false);poll(1000+dt,side,100,false);
+  const auto ground=poll(1000+2*dt,side|0x1000u,103,true);
+  require(!ground.x&&!ground.y,"actual preparation publication cannot steer native grounded crouch");
+  auto air=poll(1000+3*dt,side,200,true);
+  for(unsigned now=1000+4*dt;now<1300;now+=dt)air=poll(now,side,200,true);
+  require(air.owns_left&&air.x==(side==BoardChord::lb?-31783:31783),"actual remap call retains short authored native crouch even with neutral RS and delayed client pose");
+  require(!poll(1300,0,200,false).owns_left,"actual preparation publication releases shoulder command");
+ }
+}
+}
+
+void run_controller_publication_tests(){
+    stance_adapter_probe::run();
+    stance_publication::run();
+    preparation_path::run();
+    unsigned checks{};
+    for(unsigned user=0;user<4;++user)for(bool nollie:{false,true}){
+        const std::uint64_t base=user*10000u+(nollie?5000u:0u);
+        route.reset();arcade_input.enable(false);arcade_input.enable(true);
+        native_charges={};
+        establish(user,(base+1000));
+        NativeGesture::Output setup{};setup.jump.setup_started=true;setup.jump.pressed_at=(base+1000);
+        setup.jump.launch=LaunchDescriptor::ordinary();
+        setup.jump.nollie=nollie;
+        sink={};writers(user,(base+1000),setup,SkatePose::riding);
+        require(sink.push==1&&sink.drive&&sink.air==1,"each sole physical slot publishes admitted native push and air intentions");++checks;
+        // Refresh both original physical/source and native admission proofs.
+        establish(user,(base+1120));
+        NativeGesture::Output release{};release.jump.released=release.jump.setup_admitted=true;
+        release.jump.pressed_at=(base+1000);release.jump.released_at=(base+1120);release.jump.launch=LaunchDescriptor::ordinary();
+        release.jump.nollie=nollie;
+        release.ground_turn.serial=1;
+        sink={};writers(user,(base+1120),release,SkatePose::riding);
+        require(sink.air==1&&sink.release&&sink.charge==120&&sink.angular&&sink.yaw==2&&sink.ground_turn,
+            "every physical slot publishes real charged-release identity, angular rate and ground-turn command");++checks;
+        require(sink.native_launch_id==(nollie?16:1),"production publication carries only the admitted setup's native launch identity");++checks;
+        // No per-physical charge actor is introduced: source1-3 use actor0 too.
+        for(unsigned other=1;other<4;++other){
+            const auto unbound=native_charges[other].semantic_release((base+1121),false,false,false,0,0,true);
+            require(!unbound.sequence,"nonlocal charge actors never acquire setup ownership");++checks;
+        }
+        sink={};writers(user,(base+1121),{},SkatePose::air);
+        require(sink.air==1&&sink.angular&&sink.yaw==2&&!sink.ground_turn,"air rotation publication is available to every selected physical source");++checks;
+        for(auto side:{BoardChord::lb,BoardChord::rb})for(unsigned fault=0;fault<4;++fault){
+            NativeGesture::Output grab{};grab.action.owned=true;
+            grab.action.native_grab_triggers=fault!=1;
+            grab.action.pad.owns_triggers=true;grab.action.pad.right_trigger=255;
+            grab.action.pad.owns_left_stick=fault==2;
+            sink={};writers(user,(base+1121),grab,SkatePose::air,fault==3,false,false,side);
+            require(sink.air==1&&sink.angular==(fault==0)&&sink.yaw==0&&!sink.release&&!sink.ground_turn,
+                "exact production statements share native trigger-only grab with held shoulder, but never add body rate/pop or bypass another owner");++checks;
+        }
+        for(unsigned blocked=0;blocked<3;++blocked){
+            sink={};writers(user,(base+1121),release,SkatePose::riding,blocked==0,blocked==1,blocked==2);
+            require(!sink.ground_turn,"reference playback, competing actor and Manual release retain ground-turn exclusions");++checks;
+        }
+        for(unsigned other=0;other<4;++other)if(other!=user){
+            sink={};writers(other,(base+1121),release,SkatePose::riding);
+            require(!sink.air&&!sink.push,"nonowner cannot publish native intentions");++checks;
+        }
+        sink={};writers(user,(base+1271),release,SkatePose::riding);
+        require(!sink.air&&!sink.push,"expired source/client proof cannot publish native intentions");++checks;
+        establish(user,(base+1300),3);sink={};writers(user,(base+1300),release,SkatePose::riding);
+        require(!sink.air&&!sink.push,"ambiguous connected sources cannot publish native intentions");++checks;
+        route.reset();arcade_input.enable(false);sink={};writers(user,(base+1301),release,SkatePose::riding);
+        require(!sink.air&&!sink.push,"OFF cannot publish native intentions");++checks;
+        arcade_input.enable(true);establish(user,(base+2000));
+        const std::array prepared{PreparedGesture{1,false,GestureContext::ground,
+            std::vector<AuthoredStickStep>{{0,0,-32767},{18,25000,28000},{21,0,0},{24,0,0}}}};
+        auto input_poll=[&](std::uint64_t at,std::uint16_t buttons){
+            return arcade_input.poll(NativeControllerRoute::session,at,buttons,0,0,0,0,true,true,false,0,
+                false,false,true,at/17,false,prepared,false,true,SkatePose::riding);
+        };
+        input_poll((base+2000),0);establish(user,(base+2017));const auto crouch=input_poll((base+2017),0x1000);
+        require(crouch.authored_playback,"actual logical session admits ordinary crouch setup");++checks;
+        establish(user,(base+2200));input_poll((base+2200),0x1000);establish(user,(base+2267));const auto jump=input_poll((base+2267),0);
+        require(jump.authored_playback&&arcade_input.allows_air_rotation(0,true),"actual logical session owns the ordinary jump metadata");++checks;
+        sink={};writers(user,(base+2267),jump,SkatePose::air);
+        require(sink.air==1&&sink.angular&&sink.yaw==2,"physical source uses logical actor's ordinary jump rotation permission");++checks;
+    }
+    packet_restoration::run();
+    binding_api::run();
+    binding_phase::run();
+    std::cout<<checks<<" exact production native publication checks passed\n";
+}

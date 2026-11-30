@@ -1,4 +1,5 @@
 #include "follow_camera.h"
+#include "follow_camera_heading.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
@@ -32,8 +33,7 @@ struct State {
     // The spectated skater.
     std::uint64_t id{};
     Clock::time_point at;
-    float hx{}, hz{1}; // direction of travel, eased
-    std::array<float, 3> last{};
+    FollowCameraHeading heading;
 };
 State &state() {
     static auto *value = new State;
@@ -84,40 +84,29 @@ void observe_gameplay_camera(std::uintptr_t base, const GameView &view) noexcept
     }
 }
 
-std::array<float, 16> follow_camera(std::uint64_t id, const Transform &root, float &fov) noexcept {
+std::array<float, 16> follow_camera(std::uint64_t id, const Transform &root, float &fov, bool restart) noexcept {
     auto &s = state();
     std::lock_guard lock(s.mutex);
     const auto now = Clock::now();
     const auto &pos = root.position;
-    if (s.id != id || now - s.at > std::chrono::milliseconds(500)) {
+    if (restart || s.id != id || now - s.at > std::chrono::milliseconds(500)) {
         // Start behind the way the skater faces; their travel takes over once they move.
         const auto body = to_matrix(root);
         float hx = body[8], hz = body[10];
         const float length = std::sqrt(hx * hx + hz * hz);
         if (length > .01f) { hx /= length; hz /= length; } else { hx = 0; hz = 1; }
         s.id = id;
-        s.hx = hx;
-        s.hz = hz;
-        s.last = pos;
+        s.heading.reset(pos, hx, hz);
         s.at = now;
     }
-    const float dt = std::clamp(seconds(now - s.at), 0.0005f, 0.1f);
-    const float vx = (pos[0] - s.last[0]) / dt, vz = (pos[2] - s.last[2]) / dt;
-    const float speed = std::sqrt(vx * vx + vz * vz);
-    if (speed > 1.0f && speed < 60.0f) {
-        // The heading follows the travel a little behind, so the camera swings round smoothly.
-        const float turn = 1.0f - std::exp(-dt / 0.2f);
-        float hx = s.hx + (vx / speed - s.hx) * turn, hz = s.hz + (vz / speed - s.hz) * turn;
-        const float length = std::sqrt(hx * hx + hz * hz);
-        if (length > .01f) { s.hx = hx / length; s.hz = hz / length; }
-    }
-    s.last = pos;
+    const float dt = std::clamp(seconds(now - s.at), 0.0f, 0.1f);
+    const auto heading = s.heading.update(pos, dt);
     s.at = now;
     // Rigidly at the game's own offset from the skater, so it never trails their position.
     const auto &p = s.profile;
-    const std::array<float, 3> eye{pos[0] - s.hx * p.distance, pos[1] + p.height, pos[2] - s.hz * p.distance};
+    const std::array<float, 3> eye{pos[0] - heading[0] * p.distance, pos[1] + p.height, pos[2] - heading[1] * p.distance};
     const float cp = std::cos(p.pitch), sp = std::sin(p.pitch);
-    const std::array<float, 3> back{-s.hx * cp, -sp, -s.hz * cp};
+    const std::array<float, 3> back{-heading[0] * cp, -sp, -heading[1] * cp};
     std::array<float, 3> right{back[2], 0, -back[0]};
     const float flat = std::sqrt(right[0] * right[0] + right[2] * right[2]);
     if (flat > .001f) { right[0] /= flat; right[2] /= flat; } else right = {1, 0, 0};

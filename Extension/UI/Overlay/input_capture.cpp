@@ -2,6 +2,7 @@
 #include "overlay_internal.h"
 #include "input_capture.h"
 #include "held_input.h"
+#include "Extension/ArcadeMode/arcade_mode.h"
 #include "scripted_pad.h"
 #include "Engine/Game/Input/pad_output.h"
 #include "Extension/UI/NativeMenu/throwdown_menu.h"
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <string>
 #include <mutex>
+#include <memory>
 #include <set>
 #include <span>
 #include <tuple>
@@ -117,11 +119,20 @@ void note_input_record(const RAWINPUT& record) noexcept;
 HeldInput& held_input() { static auto* value = new HeldInput; return *value; }
 
 struct InputCaptureHooks {
-    Hook hid_attributes, read_file, overlapped, overlapped_ex, completion, completion_ex, close_handle;
+    Hook hid_attributes, read_file, overlapped, overlapped_ex, completion, completion_ex, close_handle, completion_port, completion_modes;
     struct HidRead { HANDLE file; void* buffer; DWORD capacity; PlayStationPad kind; };
+    struct HidMode { HANDLE port{}; ULONG_PTR key{}; bool skip_success{}, skip_known{}; };
+    struct HidOperation {
+        HidRead read; HidMode mode;
+        bool event_only{}, returned{}, immediate{}, finished{}, claimed{}, packet_seen{}, packet_expected{}, unavailable{}, passthrough{};
+    };
+    struct HidSlot { std::shared_ptr<HidOperation> operation; bool unavailable{}; };
+    static constexpr std::size_t hid_limit = 128;
     std::mutex hid_mutex;
     std::map<HANDLE, PlayStationPad> hid_devices;
-    std::map<OVERLAPPED*, HidRead> hid_reads;
+    std::map<HANDLE, HidMode> hid_modes;
+    std::map<OVERLAPPED*, HidSlot> hid_reads;
+    std::atomic<unsigned> hid_unavailable{};
     Hook register_raw;
     Hook async_key, key, keyboard, raw_data, raw_buffer, capture, release_capture, cursor, show_cursor, physical_cursor, cursor_position;
     std::array<Hook, 5> xinput_state, xinput_extended, xinput_keystroke, xinput_capabilities;
@@ -214,6 +225,14 @@ void hide_hid_dpad(const InputCaptureHooks::HidRead& read, DWORD size) {
     if (hat == before) return;
     refresh_playstation_bluetooth_crc(bytes, size);
 }
+std::atomic<dingosdk::overlay::GamepadFilter>& gamepad_filter();
+void invalidate_hid_filter() noexcept {
+    const auto error=GetLastError();
+    if(const auto filter=gamepad_filter().load(std::memory_order_acquire)){
+        dingosdk::overlay::GamepadValues unavailable;unavailable.available=false;filter(3,unavailable);
+    }
+    SetLastError(error);
+}
 // The buttons a plugin keeps from the game (reskate.input.game_buttons, hide_game_buttons): let go in a
 // native PlayStation report the game read too, as they are in its XInput reads. Without this a
 // DualShock 4 or DualSense read natively still reached the game with them (D-pad right opened Quick
@@ -229,7 +248,6 @@ void hide_hid_buttons(const InputCaptureHooks::HidRead& read, DWORD size) {
 // reads, as filter_pad applies it to XInput: a DualShock 4 or DualSense read without Steam Input
 // never goes through XInput. The report is parsed into XInput's layout, filtered, and what the
 // filter changed (triggers, left stick X) is written back in the report's own layout.
-inline constexpr unsigned hid_filter_slot = 3; // the filter's pad slot for native PlayStation pads
 // Input replacements have lower priority than every menu/camera capture. A menu observation
 // discards the lease, so returning to play always needs a fresh publication from the plugin.
 bool output_allowed() noexcept {
@@ -238,79 +256,171 @@ bool output_allowed() noexcept {
     return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() &&
         !block_polled_input() && !owns_menu_cursor(state()) && multiplayer::native_throwdown_gameplay_input_allowed();
 }
-void replace_pad(unsigned controller, dingosdk::overlay::GamepadValues& pad) noexcept {
-    if (overlay_input_access) return;
+bool replace_pad(unsigned controller, dingosdk::overlay::GamepadValues& pad) noexcept {
+    if (overlay_input_access) return false;
     const auto saved_error = GetLastError();
     const auto output = input::pad_outputs().read(controller, GetTickCount64(), output_allowed());
     SetLastError(saved_error);
     if (output) pad = {output->buttons, output->left_trigger, output->right_trigger,
         output->left_x, output->left_y, output->right_x, output->right_y};
+    return output.has_value();
 }
-void filter_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
-    const auto filter = gamepad_filter().load(std::memory_order_acquire);
-    if (overlay_input_access || !read.buffer || !size || size > read.capacity) return;
+// Apply upstream controller replacements only at the correlated native-read delivery.
+void handle_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
+    if (overlay_input_access) return;
+    if (block_polled_input()) {
+        (void)input::pad_outputs().read(input::PadOutputs::playstation, GetTickCount64(), false);
+        invalidate_hid_filter(); neutral_hid(read, size); return;
+    }
+    if (!read.buffer || !size || size > read.capacity) { invalidate_hid_filter(); return; }
     auto* bytes = static_cast<std::uint8_t*>(read.buffer);
     const bool bluetooth = playstation_bluetooth(size);
     const auto parsed = parse_playstation_report(read.kind, bluetooth, bytes, size);
-    if (!parsed) return;
-    const dingosdk::overlay::GamepadValues before{parsed->buttons, parsed->left_trigger, parsed->right_trigger,
+    if (!parsed) { invalidate_hid_filter(); return; }
+    dingosdk::overlay::GamepadValues pad{parsed->buttons, parsed->left_trigger, parsed->right_trigger,
         parsed->left_x, parsed->left_y, parsed->right_x, parsed->right_y};
-    auto pad = before;
-    replace_pad(input::PadOutputs::playstation, pad);
-    if (filter) filter(hid_filter_slot, pad);
-    const PlayStationGamepad replacement{pad.buttons, pad.left_trigger, pad.right_trigger, pad.left_x, pad.left_y, pad.right_x, pad.right_y};
-    if (replace_playstation_report(read.kind, bluetooth, bytes, size, replacement)) refresh_playstation_bluetooth_crc(bytes, size);
-}
-// A finished native PlayStation read of the game's: neutral while a menu holds the input, else
-// through the gamepad filter.
-void handle_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
-    if (block_polled_input()) { (void)input::pad_outputs().read(4, GetTickCount64(), false); neutral_hid(read, size); }
-    else {
-        filter_hid(read, size);
-        int stick{};
-        SHORT value{};
-        if (!overlay_input_access && read.buffer && size <= read.capacity && held_stick(stick, value)) {
-            auto* bytes = static_cast<std::uint8_t*>(read.buffer);
-            if (set_playstation_stick(read.kind, playstation_bluetooth(size), bytes, size, stick, value)) {
-                static std::atomic<bool> reported{};
-                if (!reported.exchange(true)) logging::write(logging::Level::info, logging::Channel::input,
-                    "Menu preview stick hold reached a native PlayStation HID read.");
-            }
+    (void)replace_pad(input::PadOutputs::playstation, pad);
+    if (const auto filter = gamepad_filter().load(std::memory_order_acquire)) filter(3, pad);
+    const PlayStationGamepad replacement{pad.buttons, pad.left_trigger, pad.right_trigger,
+        pad.left_x, pad.left_y, pad.right_x, pad.right_y};
+    if (replace_playstation_report(read.kind, bluetooth, bytes, size, replacement))
+        refresh_playstation_bluetooth_crc(bytes, size);
+    int stick{};
+    SHORT value{};
+    if (held_stick(stick, value)) {
+        if (set_playstation_stick(read.kind, bluetooth, bytes, size, stick, value)) {
+            static std::atomic<bool> reported{};
+            if (!reported.exchange(true)) logging::write(logging::Level::info, logging::Channel::input,
+                "Menu preview stick hold reached a native PlayStation HID read.");
         }
     }
+    hide_hid_dpad(read, size);
+    hide_hid_buttons(read, size);
     // A scripted press (the character room's walk: RB from page to page) reaches a PlayStation pad the game reads itself too,
     // as it reaches XInput, ahead of any hold: such a player's game never polls XInput, so the walk's presses went nowhere and
     // the room did not open.
     WORD scripted{};
     if (!overlay_input_access && read.buffer && size <= read.capacity && scripted_buttons(scripted)) {
-        auto* bytes = static_cast<std::uint8_t*>(read.buffer);
-        const bool bluetooth = playstation_bluetooth(size);
-        if (auto pad = parse_playstation_report(read.kind, bluetooth, bytes, size)) {
-            pad->buttons = scripted;
-            if (replace_playstation_report(read.kind, bluetooth, bytes, size, *pad)) refresh_playstation_bluetooth_crc(bytes, size);
+        if (auto scripted_pad = parse_playstation_report(read.kind, bluetooth, bytes, size)) {
+            scripted_pad->buttons = scripted;
+            if (replace_playstation_report(read.kind, bluetooth, bytes, size, *scripted_pad)) refresh_playstation_bluetooth_crc(bytes, size);
             static std::atomic<bool> reported{};
             if (!reported.exchange(true)) logging::write(logging::Level::info, logging::Channel::input,
                 "A scripted pad press reached a native PlayStation HID read.");
         }
     }
 }
-void complete_hid(OVERLAPPED* request, DWORD bytes, bool success, bool finished) {
-    auto& h = input_hooks();
-    InputCaptureHooks::HidRead read{};
+// Local operation objects correlate the initiating wrapper and result polls.
+// IOCP packets have no such token: they are admitted only by observed port/key
+// and a slot with no unresolved address reuse. Never guess a packet generation.
+using HidOperation = std::shared_ptr<InputCaptureHooks::HidOperation>;
+HidOperation begin_hid(const InputCaptureHooks::HidRead& read, OVERLAPPED* request) {
+    auto& h=input_hooks();std::lock_guard lock(h.hid_mutex);
+    // A completed-but-unclaimed report must not later write into a buffer the
+    // caller has already lent to another operation, even at another address.
+    for(auto& [address,slot]:h.hid_reads)if(address!=request&&slot.operation->read.buffer==read.buffer&&!slot.operation->claimed){
+        slot.unavailable=true;slot.operation->unavailable=true;++h.hid_unavailable;
+    }
+    const auto old=h.hid_reads.find(request);
+    if(old!=h.hid_reads.end()) {
+        const auto& prior=*old->second.operation;
+        if(old->second.unavailable || !prior.finished ||
+           (!prior.packet_seen && !prior.event_only && (!prior.returned || prior.packet_expected))) {
+            old->second.unavailable=true;old->second.operation->unavailable=true;++h.hid_unavailable;return {};
+        }
+    } else if(h.hid_reads.size()>=InputCaptureHooks::hid_limit) {++h.hid_unavailable;return {};}
+    auto operation=std::make_shared<InputCaptureHooks::HidOperation>();operation->read=read;
+    if(const auto mode=h.hid_modes.find(read.file);mode!=h.hid_modes.end())operation->mode=mode->second;
+    operation->event_only=(reinterpret_cast<ULONG_PTR>(request->hEvent)&1)!=0;
+    operation->packet_expected=!operation->event_only;
+    h.hid_reads[request]={operation,false};return operation;
+}
+HidOperation hid_operation(HANDLE file,OVERLAPPED* request) {
+    auto& h=input_hooks();std::lock_guard lock(h.hid_mutex);const auto found=h.hid_reads.find(request);
+    return found!=h.hid_reads.end()&&!found->second.unavailable&&found->second.operation->read.file==file ? found->second.operation:HidOperation{};
+}
+void finish_hid_locked(OVERLAPPED* request,const HidOperation& operation,DWORD bytes,bool success,bool unavailable=false) {
+    auto& h=input_hooks();const auto found=h.hid_reads.find(request);
+    if(found==h.hid_reads.end()||found->second.operation!=operation||found->second.unavailable||operation->unavailable)return;
+    if(unavailable)invalidate_hid_filter();
+    // Claim AND writeback are serialized: another completion wrapper cannot
+    // expose the buffer while the winning callback is still masking it.
+    if(success&&!operation->claimed&&!operation->passthrough){operation->claimed=true;handle_hid(operation->read,bytes);}
+    if(operation->returned&&operation->finished&&(!operation->packet_expected||operation->packet_seen))h.hid_reads.erase(found);
+}
+void returned_hid(OVERLAPPED* request,const HidOperation& operation,DWORD bytes,bool success,DWORD error) {
+    if(!operation)return;
+    auto& h=input_hooks();std::lock_guard lock(h.hid_mutex);
+    operation->returned=true;operation->immediate=success;
+    if(success){operation->finished=true;operation->packet_expected=!operation->event_only&&!operation->mode.skip_success;}
+    else if(error!=ERROR_IO_PENDING){operation->finished=true;operation->packet_expected=false;}
+    // An unknown immediate mode keeps this exposed report in passthrough.
+    // A real packet may prove the mode for later reads, never justify a late
+    // mask of this report after the caller has already received it.
+    const bool admitted=operation->event_only||operation->mode.skip_known||operation->packet_seen||block_polled_input();
+    const bool passthrough=success&&!admitted&&!operation->claimed;
+    if(passthrough){operation->passthrough=true;++h.hid_unavailable;}
+    finish_hid_locked(request,operation,bytes,success&&admitted,passthrough||(!success&&error!=ERROR_IO_PENDING));
+}
+void complete_hid(OVERLAPPED* request,const HidOperation& operation,DWORD bytes,bool success,bool finished) {
+    if(!operation)return;
+    auto& h=input_hooks();std::lock_guard lock(h.hid_mutex);
+    if(finished)operation->finished=true;
+    finish_hid_locked(request,operation,bytes,success,finished&&!success);
+}
+void complete_hid_packet(HANDLE port,ULONG_PTR key,OVERLAPPED* request,DWORD bytes,bool success) {
+    auto& h=input_hooks();std::lock_guard lock(h.hid_mutex);const auto found=h.hid_reads.find(request);
+    if(found==h.hid_reads.end()||found->second.unavailable)return;
+    const auto operation=found->second.operation;
+    if(operation->event_only)return;
+    if(!operation->mode.port){
+        // A pre-existing association is unobservable here. This wrapper may
+        // already have exposed the buffer, so a later successful result poll
+        // is not first-delivery proof. Retain passthrough without claiming this
+        // packet, finishing its obligation or inventing an OS generation.
+        if(!operation->passthrough){operation->passthrough=true;++h.hid_unavailable;invalidate_hid_filter();}
+        return;
+    }
+    if(operation->mode.port!=port||operation->mode.key!=key||!port)return;
+    operation->packet_seen=true;operation->finished=true;
+    if(operation->returned&&operation->immediate&&!operation->mode.skip_known){
+        // An observed immediate-success packet proves the default mode for
+        // this handle. A later successful setter can only add the skip bit.
+        const auto mode=h.hid_modes.find(operation->read.file);
+        if(mode!=h.hid_modes.end()&&!mode->second.skip_success)mode->second.skip_known=true;
+    }
+    finish_hid_locked(request,operation,bytes,success,!success);
+}
+HANDLE WINAPI captured_completion_port(HANDLE file,HANDLE port,ULONG_PTR key,DWORD threads) {
+    auto& h=input_hooks();HANDLE result{};DWORD error{};
+    {
+        // Serialize these non-alertable configuration calls with close and
+        // read registration; a recycled handle cannot inherit a late update.
+        std::lock_guard lock(h.hid_mutex);
+        result=original<decltype(&CreateIoCompletionPort)>(h.completion_port)(file,port,key,threads);error=GetLastError();
+        if(result&&file!=INVALID_HANDLE_VALUE){
+            if(h.hid_modes.contains(file)||h.hid_modes.size()<InputCaptureHooks::hid_limit){auto& mode=h.hid_modes[file];mode.port=result;mode.key=key;}
+            else ++h.hid_unavailable;
+        }
+    }
+    SetLastError(error);return result;
+}
+BOOL WINAPI captured_completion_modes(HANDLE file,UCHAR flags) {
+    auto& h=input_hooks();BOOL result{};DWORD error{};
     {
         std::lock_guard lock(h.hid_mutex);
-        const auto found = h.hid_reads.find(request);
-        if (found == h.hid_reads.end()) return;
-        read = found->second;
-        if (finished) h.hid_reads.erase(found);
+        result=original<decltype(&SetFileCompletionNotificationModes)>(h.completion_modes)(file,flags);error=GetLastError();
+        if(result&&(flags&FILE_SKIP_COMPLETION_PORT_ON_SUCCESS)){
+            if(h.hid_modes.contains(file)||h.hid_modes.size()<InputCaptureHooks::hid_limit){auto& mode=h.hid_modes[file];mode.skip_success=true;mode.skip_known=true;}
+            else ++h.hid_unavailable;
+        }
     }
-    if (success) handle_hid(read, bytes);
-    if (success) hide_hid_dpad(read, bytes);
-    if (success) hide_hid_buttons(read, bytes);
+    SetLastError(error);return result;
 }
 BOOL WINAPI captured_read_file(HANDLE file, LPVOID buffer, DWORD size, LPDWORD bytes, LPOVERLAPPED request) {
     auto& h = input_hooks();
     InputCaptureHooks::HidRead read{file, buffer, size, PlayStationPad::none};
+    HidOperation operation;
     if (!overlay_input_access) {
         // Some readers inspect a temporary enumeration handle, then open a
         // second handle for reports. Identify that handle as well, by a read
@@ -336,53 +446,73 @@ BOOL WINAPI captured_read_file(HANDLE file, LPVOID buffer, DWORD size, LPDWORD b
         const auto found = h.hid_devices.find(file);
         if (found != h.hid_devices.end() && found->second != PlayStationPad::none) {
             read.kind = found->second;
-            if (request) h.hid_reads[request] = read;
         }
+    }
+    if(request&&read.kind!=PlayStationPad::none){
+        operation=begin_hid(read,request);if(!operation)invalidate_hid_filter();
     }
     const auto result = original<decltype(&ReadFile)>(h.read_file)(file, buffer, size, bytes, request);
     const auto error = GetLastError();
     if (read.kind != PlayStationPad::none) {
-        if (result) handle_hid(read, bytes ? *bytes : request ? static_cast<DWORD>(request->InternalHigh) : 0);
-        if (!result && error != ERROR_IO_PENDING && request) complete_hid(request, 0, false, true);
+        const auto transferred=result ? (bytes ? *bytes : request ? static_cast<DWORD>(request->InternalHigh) : 0) : 0;
+        if(request){
+            returned_hid(request,operation,transferred,result!=FALSE,error);
+            if(result&&!operation&&block_polled_input())neutral_hid(read,transferred);
+        }
+        else if(result)handle_hid(read,transferred);
+        if(h.hid_unavailable.load(std::memory_order_relaxed)){
+            static std::atomic<bool> reported{};
+            if(!reported.exchange(true))logging::write(logging::Level::warning,logging::Channel::input,
+                "Sony HID completion ownership unavailable for an unobserved mode, unresolved reuse or bounded tracking limit; native input retained.");
+        }
     }
     SetLastError(error);
     return result;
 }
 BOOL WINAPI captured_overlapped(HANDLE file, LPOVERLAPPED request, LPDWORD bytes, BOOL wait) {
+    const auto operation=hid_operation(file,request);
     const auto result = original<decltype(&GetOverlappedResult)>(input_hooks().overlapped)(file, request, bytes, wait);
     const auto error = GetLastError();
-    complete_hid(request, result && bytes ? *bytes : 0, result != FALSE, result || error != ERROR_IO_INCOMPLETE);
+    complete_hid(request, operation, result && bytes ? *bytes : 0, result != FALSE, result || error != ERROR_IO_INCOMPLETE);
     SetLastError(error); return result;
 }
 BOOL WINAPI captured_overlapped_ex(HANDLE file, LPOVERLAPPED request, LPDWORD bytes, DWORD timeout, BOOL alertable) {
+    const auto operation=hid_operation(file,request);
     const auto result = original<decltype(&GetOverlappedResultEx)>(input_hooks().overlapped_ex)(file, request, bytes, timeout, alertable);
     const auto error = GetLastError();
-    complete_hid(request, result && bytes ? *bytes : 0, result != FALSE,
+    complete_hid(request, operation, result && bytes ? *bytes : 0, result != FALSE,
         result || (error != ERROR_IO_INCOMPLETE && error != WAIT_TIMEOUT && error != WAIT_IO_COMPLETION));
     SetLastError(error); return result;
 }
 BOOL WINAPI captured_completion(HANDLE port, LPDWORD bytes, PULONG_PTR key, LPOVERLAPPED* request, DWORD timeout) {
     const auto result = original<decltype(&GetQueuedCompletionStatus)>(input_hooks().completion)(port, bytes, key, request, timeout);
     const auto error = GetLastError();
-    if (request && *request) complete_hid(*request, result && bytes ? *bytes : 0, result != FALSE, true);
+    if (request && *request && key) complete_hid_packet(port,*key,*request, result && bytes ? *bytes : 0, result != FALSE);
     SetLastError(error); return result;
 }
 BOOL WINAPI captured_completion_ex(HANDLE port, LPOVERLAPPED_ENTRY entries, ULONG count, PULONG removed, DWORD timeout, BOOL alertable) {
     const auto result = original<decltype(&GetQueuedCompletionStatusEx)>(input_hooks().completion_ex)(port, entries, count, removed, timeout, alertable);
     const auto error = GetLastError();
     if (result && entries && removed) for (ULONG i = 0; i < *removed; ++i)
-        complete_hid(entries[i].lpOverlapped, entries[i].dwNumberOfBytesTransferred,
-            static_cast<LONG>(entries[i].Internal) >= 0, true);
+        complete_hid_packet(port,entries[i].lpCompletionKey,entries[i].lpOverlapped,entries[i].dwNumberOfBytesTransferred,
+            static_cast<LONG>(entries[i].Internal) >= 0);
     SetLastError(error); return result;
 }
 BOOL WINAPI captured_close_handle(HANDLE file) {
-    auto& h = input_hooks();
+    auto& h=input_hooks();BOOL result{};DWORD error{};
     {
         std::lock_guard lock(h.hid_mutex);
-        if (h.hid_devices.erase(file))
-            std::erase_if(h.hid_reads, [&](const auto& entry) { return entry.second.file == file; });
+        result=original<decltype(&CloseHandle)>(h.close_handle)(file);error=GetLastError();
+        // Cancellation/close does not drain queued packets. Retain a bounded
+        // unavailable address marker rather than misattribute a reused handle.
+        if(result){
+            for(auto& [request,slot]:h.hid_reads)if(slot.operation->read.file==file||(slot.operation->mode.port&&slot.operation->mode.port==file)){
+                (void)request;slot.unavailable=true;slot.operation->unavailable=true;invalidate_hid_filter();
+            }
+            h.hid_devices.erase(file);h.hid_modes.erase(file);
+        }
     }
-    return original<decltype(&CloseHandle)>(h.close_handle)(file);
+    SetLastError(error);return result;
 }
 
 // Where the jump at an entry point goes, through any stubs on the way: the first address inside
@@ -447,12 +577,12 @@ std::string xinput_entry_owners() {
 
 // The game's own read only: not ReSkate's (overlay_input_access) and not an inner layer of a
 // read already being answered (Steam's hook going on to XInput runs inside OverlayInputAccess).
-void filter_pad(bool outer, DWORD user, XINPUT_STATE* output) noexcept {
-    if (!outer || !output) return;
+bool filter_pad(bool outer, DWORD user, XINPUT_STATE* output) noexcept {
+    if (!outer || !output) return false;
     const auto filter = gamepad_filter().load(std::memory_order_acquire);
     auto& g = output->Gamepad;
     dingosdk::overlay::GamepadValues pad{g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
-    replace_pad(static_cast<unsigned>(user), pad);
+    const bool replaced = replace_pad(static_cast<unsigned>(user), pad);
     if (filter) filter(static_cast<unsigned>(user), pad);
     g.wButtons = pad.buttons;
     g.bLeftTrigger = pad.left_trigger;
@@ -463,15 +593,16 @@ void filter_pad(bool outer, DWORD user, XINPUT_STATE* output) noexcept {
     g.sThumbRY = pad.right_y;
     // Synthetic changes must be noticed even when the physical packet stays unchanged.
     // Keep physical packet numbers when no replacement is active.
-    if (input::pad_outputs().read(static_cast<unsigned>(user), GetTickCount64(), true))
-        output->dwPacketNumber = static_cast<DWORD>(GetTickCount64());
+    if (replaced) output->dwPacketNumber = static_cast<DWORD>(GetTickCount64());
+    return replaced;
 }
 // Another program's hook on XInput that was put in front of the capture's own after it was
 // installed (Steam's overlay does, for Steam Input, and answers the game with its own pad
 // without going on to XInput): the capture then never sees the game's reads, and a menu that
 // holds the game's input does not hold its controller. That hook's own function is hooked
 // then, so the capture is in front of it again.
-void game_pad_read(DWORD user, XINPUT_STATE* output) noexcept;
+// Controller capture front publication begin.
+bool game_pad_read(DWORD user, XINPUT_STATE* output) noexcept;
 void note_xinput(DWORD user, const XINPUT_STATE& state) noexcept;
 template<std::size_t I>
 DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
@@ -479,23 +610,44 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     const bool menu=suppress_challenge_menu();
     const bool outer = overlay_input_access == 0;
     note_prompt_read(prompt_xinput);
+    arcade_mode::ControllerPollCapture poll_capture{};
+    const bool capture_poll=outer&&arcade_mode::begin_controller_poll(user,poll_capture);
     DWORD result;
     { // It may go on to XInput's own entry point, which is hooked as well.
         OverlayInputAccess access;
         result = original<DWORD(WINAPI*)(DWORD, XINPUT_STATE*)>(input_hooks().xinput_front[I])(user, output);
     }
+    if(capture_poll){
+        poll_capture.details.raw_ms=GetTickCount64();poll_capture.details.capture_blocked=capture;
+        poll_capture.details.poll_result=result;poll_capture.details.raw_valid=result==ERROR_SUCCESS&&output;
+        if(poll_capture.details.raw_valid){const auto& g=output->Gamepad;
+            poll_capture.details.raw={g.wButtons,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,g.bLeftTrigger,g.bRightTrigger,output->dwPacketNumber};}
+    }
     if (result == ERROR_SUCCESS && output) note_xinput(user, *output);
-    // Only the game gets a scripted pad (the character room's walk): ReSkate's own reads get the real one.
-    if (outer && output && scripted_pad(user, *output)) return ERROR_SUCCESS;
-    if (result == ERROR_SUCCESS && output && capture) {
+    const bool scripted = outer && output && scripted_pad(user, *output);
+    if (scripted) {
+        result = ERROR_SUCCESS;
+        arcade_mode::disconnect_xinput_source(user);
+    } else if (result == ERROR_SUCCESS && output && capture) {
         (void)input::pad_outputs().read(0, GetTickCount64(), false);
         output->Gamepad = {};
         output->dwPacketNumber ^= 0x80000000u;
-    } else if (result == ERROR_SUCCESS && output) {
-        if (outer) game_pad_read(user, output);
-        if (menu) {
-            output->Gamepad.wButtons=game::owned_menu_buttons(output->Gamepad.wButtons,true);
-            output->dwPacketNumber ^= 0x40000000u;
+        if (!overlay_input_access) output->dwPacketNumber ^= arcade_mode::remap_xinput(user,
+            output->Gamepad.wButtons, output->Gamepad.sThumbRX, output->Gamepad.sThumbRY, false,
+            output->Gamepad.sThumbLX, output->Gamepad.sThumbLY,
+            output->Gamepad.bLeftTrigger, output->Gamepad.bRightTrigger, output->dwPacketNumber,capture_poll?&poll_capture:nullptr);
+    } else if (result == ERROR_SUCCESS && output && outer) {
+        arcade_mode::observe_xinput_source(user, output->Gamepad.wButtons,
+            output->Gamepad.bLeftTrigger, output->Gamepad.bRightTrigger,
+            output->Gamepad.sThumbLX, output->Gamepad.sThumbLY,output->Gamepad.sThumbRX,output->Gamepad.sThumbRY);
+        if (game_pad_read(user, output)) {
+            arcade_mode::disconnect_xinput_source(user);
+        } else {
+        const auto phase = arcade_mode::remap_xinput(user, output->Gamepad.wButtons,
+            output->Gamepad.sThumbRX, output->Gamepad.sThumbRY, true,
+            output->Gamepad.sThumbLX, output->Gamepad.sThumbLY,
+            output->Gamepad.bLeftTrigger, output->Gamepad.bRightTrigger, output->dwPacketNumber,capture_poll?&poll_capture:nullptr);
+        output->dwPacketNumber ^= phase;
         }
         // The buttons a plugin keeps from the game, here too: with Steam's overlay answering the game first
         // (Steam Input, for an Xbox pad or a PlayStation pad through it), its read goes on to XInput's own
@@ -505,9 +657,22 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
             output->Gamepad.wButtons = static_cast<WORD>(output->Gamepad.wButtons & ~hidden);
             output->dwPacketNumber ^= 0x40000000u;
         }
+    } else if(outer && result==ERROR_DEVICE_NOT_CONNECTED) {
+        arcade_mode::disconnect_xinput_source(user);
+    }
+    if (result == ERROR_SUCCESS && output && menu && !scripted) {
+        output->Gamepad.wButtons=game::owned_menu_buttons(output->Gamepad.wButtons,true);
+        output->dwPacketNumber ^= 0x40000000u;
+    }
+    if(capture_poll){
+        poll_capture.details.returned_valid=result==ERROR_SUCCESS&&output;
+        if(poll_capture.details.returned_valid){const auto& g=output->Gamepad;
+            poll_capture.details.returned={g.wButtons,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,g.bLeftTrigger,g.bRightTrigger,output->dwPacketNumber};}
+        poll_capture.details.returned_ms=GetTickCount64();arcade_mode::complete_controller_poll(poll_capture);
     }
     return result;
 }
+// Controller capture front publication end.
 void keep_xinput_capture_first() {
     auto& h = input_hooks();
     static const HMODULE self = module_of(&keep_xinput_capture_first);
@@ -960,21 +1125,26 @@ void lean_grind_stick(XINPUT_GAMEPAD& pad) noexcept {
 // The game's own read of a controller (not ReSkate's and not an inner layer of one): ReSkate's gamepad filter, then
 // Dark Pop's D-pad hiding in the air and the grind sticks. From captured_xinput, and from captured_front when
 // another program's XInput hook (Steam's overlay) answers the game first.
-void game_pad_read(DWORD user, XINPUT_STATE* output) noexcept {
-    filter_pad(true, user, output);
+bool game_pad_read(DWORD user, XINPUT_STATE* output) noexcept {
+    const bool replaced = filter_pad(true, user, output);
     if (dark_pop_hiding((output->Gamepad.wButtons & dark_pop_xinput_dpad) != 0)) {
         output->Gamepad.wButtons = static_cast<WORD>(output->Gamepad.wButtons & ~dark_pop_xinput_dpad);
         dark_pop_hide().hidden.fetch_add(1, std::memory_order_relaxed);
     }
     (void)turn_grind_stick(output->Gamepad);
     lean_grind_stick(output->Gamepad);
+    return replaced;
 }
+// Controller capture xinput publication begin.
 template<std::size_t I, bool Extended = false>
 DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     const auto& hook = Extended ? input_hooks().xinput_extended[I] : input_hooks().xinput_state[I];
     const bool game_poll = !overlay_input_access;
+    const bool outer = game_poll;
     const bool capture = block_polled_input();
     note_prompt_read(prompt_xinput);
+    arcade_mode::ControllerPollCapture poll_capture{};
+    const bool capture_poll=outer&&arcade_mode::begin_controller_poll(user,poll_capture);
     const auto hidden = overlay_input_access ? std::uint16_t{} : static_cast<std::uint16_t>(
         mode_hidden_buttons.load(std::memory_order_relaxed) |
         (suppress_challenge_menu()?XINPUT_GAMEPAD_START:0));
@@ -983,24 +1153,57 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
         OverlayInputAccess access;
         result = original<DWORD(WINAPI*)(DWORD, XINPUT_STATE*)>(hook)(user, output);
     }
+    if(capture_poll){
+        poll_capture.details.raw_ms=GetTickCount64();poll_capture.details.capture_blocked=capture;
+        poll_capture.details.poll_result=result;poll_capture.details.raw_valid=result==ERROR_SUCCESS&&output;
+        if(poll_capture.details.raw_valid){const auto& g=output->Gamepad;
+            poll_capture.details.raw={g.wButtons,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,g.bLeftTrigger,g.bRightTrigger,output->dwPacketNumber};}
+    }
     if (result == ERROR_SUCCESS && output) note_xinput(user, *output);
-    // Only the game gets a scripted pad (the character room's walk): ReSkate's own reads get the real one.
-    if (game_poll && output && scripted_pad(user, *output)) return ERROR_SUCCESS;
-    if (result == ERROR_SUCCESS && output && capture) {
+    const bool scripted = game_poll && output && scripted_pad(user, *output);
+    if (scripted) {
+        result = ERROR_SUCCESS;
+        arcade_mode::disconnect_xinput_source(user);
+    }
+    if (result == ERROR_SUCCESS && output && capture && !scripted) {
         (void)input::pad_outputs().read(0, GetTickCount64(), false);
         output->Gamepad = {};
         // The game must notice a neutral state even if the physical packet did
         // not change between opening the menu and its next controller poll.
         output->dwPacketNumber ^= 0x80000000u;
-    } else if (result == ERROR_SUCCESS && output) {
-        if (game_poll) game_pad_read(user, output);
-        if (hidden) {
-            output->Gamepad.wButtons &= static_cast<WORD>(~hidden);
-            output->dwPacketNumber ^= 0x40000000u;
+        if (!overlay_input_access) output->dwPacketNumber ^= arcade_mode::remap_xinput(user,
+            output->Gamepad.wButtons, output->Gamepad.sThumbRX, output->Gamepad.sThumbRY, false,
+            output->Gamepad.sThumbLX, output->Gamepad.sThumbLY,
+            output->Gamepad.bLeftTrigger, output->Gamepad.bRightTrigger, output->dwPacketNumber,capture_poll?&poll_capture:nullptr);
+    } else if (result == ERROR_SUCCESS && output && outer && !scripted) {
+        arcade_mode::observe_xinput_source(user, output->Gamepad.wButtons,
+            output->Gamepad.bLeftTrigger, output->Gamepad.bRightTrigger,
+            output->Gamepad.sThumbLX, output->Gamepad.sThumbLY,output->Gamepad.sThumbRX,output->Gamepad.sThumbRY);
+        if (game_pad_read(user, output)) {
+            arcade_mode::disconnect_xinput_source(user);
+        } else {
+        const auto phase = arcade_mode::remap_xinput(user, output->Gamepad.wButtons,
+            output->Gamepad.sThumbRX, output->Gamepad.sThumbRY, true,
+            output->Gamepad.sThumbLX, output->Gamepad.sThumbLY,
+            output->Gamepad.bLeftTrigger, output->Gamepad.bRightTrigger, output->dwPacketNumber,capture_poll?&poll_capture:nullptr);
+        output->dwPacketNumber ^= phase;
         }
+    } else if(outer && result==ERROR_DEVICE_NOT_CONNECTED) {
+        arcade_mode::disconnect_xinput_source(user);
+    }
+    if (result == ERROR_SUCCESS && output && hidden && !scripted) {
+        output->Gamepad.wButtons &= static_cast<WORD>(~hidden);
+        output->dwPacketNumber ^= 0x40000000u;
+    }
+    if(capture_poll){
+        poll_capture.details.returned_valid=result==ERROR_SUCCESS&&output;
+        if(poll_capture.details.returned_valid){const auto& g=output->Gamepad;
+            poll_capture.details.returned={g.wButtons,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,g.bLeftTrigger,g.bRightTrigger,output->dwPacketNumber};}
+        poll_capture.details.returned_ms=GetTickCount64();arcade_mode::complete_controller_poll(poll_capture);
     }
     return result;
 }
+// Controller capture xinput publication end.
 template<std::size_t I>
 DWORD WINAPI captured_capabilities(DWORD user, DWORD flags, XINPUT_CAPABILITIES* output) {
     const auto result = original<DWORD(WINAPI*)(DWORD, DWORD, XINPUT_CAPABILITIES*)>(input_hooks().xinput_capabilities[I])(user, flags, output);
@@ -1293,7 +1496,9 @@ bool install_input_capture() {
     const auto kernel_hook = [&](Hook& hook, const char* name, void* detour) {
         return install(hook, reinterpret_cast<void*>(GetProcAddress(kernel, name)), detour);
     };
-    if (!kernel_hook(h.read_file, "ReadFile", reinterpret_cast<void*>(captured_read_file)) ||
+    if (!kernel_hook(h.completion_port, "CreateIoCompletionPort", reinterpret_cast<void*>(captured_completion_port)) ||
+        !kernel_hook(h.completion_modes, "SetFileCompletionNotificationModes", reinterpret_cast<void*>(captured_completion_modes)) ||
+        !kernel_hook(h.read_file, "ReadFile", reinterpret_cast<void*>(captured_read_file)) ||
         !kernel_hook(h.overlapped, "GetOverlappedResult", reinterpret_cast<void*>(captured_overlapped)) ||
         !kernel_hook(h.overlapped_ex, "GetOverlappedResultEx", reinterpret_cast<void*>(captured_overlapped_ex)) ||
         !kernel_hook(h.completion, "GetQueuedCompletionStatus", reinterpret_cast<void*>(captured_completion)) ||

@@ -1,0 +1,319 @@
+{
+  "schema": 1,
+  "base": "b12327c3ee302e6be5e9d0e5478157581434d23a",
+  "base_validation_run": 42341810077,
+  "reference": "SwagSoftware original implementation supplied in assignment @98b4e24921446ccd4b157453e25697f9574f0053",
+  "compiler": "Apple clang 15.0.0 clang-1500.3.9.4; arm64-apple-darwin24.6.0; macOS14.4 SDK",
+  "spike": {
+    "build": 0,
+    "run": 0,
+    "checks": 4006,
+    "native_gameplay_verified": false,
+    "player": "simulated; native playback wrapper compiled only"
+  },
+  "integration": [
+    {
+      "name": "arcade_input_pattern_dispatch_tests",
+      "build": 0,
+      "run": 1,
+      "output": "FAIL: context-selected press age is strictly younger than300ms, including released buffered faces\n"
+    },
+    {
+      "name": "arcade_ground_motion_step_tests",
+      "build": 0,
+      "run": 0,
+      "output": "3751 ground motion ownership and physical trace checks passed\n"
+    },
+    {
+      "name": "arcade_ground_control_tests",
+      "build": 0,
+      "run": 0,
+      "output": "5000 ground control checks passed\n"
+    },
+    {
+      "name": "arcade_input_session_tests",
+      "build": 0,
+      "run": 0,
+      "output": "326 jump-idle input checks passed\n6485 production input session checks passed\n"
+    },
+    {
+      "name": "arcade_manual_balance_lifecycle_tests",
+      "build": 0,
+      "run": 0,
+      "output": "285 composed physical balance lifecycle checks passed\n"
+    },
+    {
+      "name": "arcade_combo_trace_tests",
+      "build": 0,
+      "run": 0,
+      "output": "1736 interleaved combo trace checks passed\n"
+    }
+  ],
+  "baseline_reproduction": {
+    "name": "arcade_input_pattern_dispatch_tests",
+    "run": 1,
+    "same_failure": true,
+    "replacement_header_sha256": "13dbe7c445dd5f233979b51fc53f593957ba5c4978355253f31b80b13c0da76e",
+    "otherwise": "all baseline dependencies unchanged; test executes UnifiedInput directly"
+  },
+  "source_sha256": {
+    "Extension/ArcadeMode/arcade_input_dispatch.h": "8dd1e7b6a85ab87e903db3dbe7ce94c77625742f1f97c4baca3b52d78ebbb1c7",
+    "Extension/ArcadeMode/arcade_input_session.h": "a9237a26c54122491a32addf24657c8606e54adaf9b2ad120da1825671773cd0",
+    "Extension/ArcadeMode/arcade_custom_flatland.h": "03fe91da3a2625ff0348a06590d83f48ad0d9109336b88f50d48d3d141c970e6",
+    "Extension/ArcadeMode/arcade_custom_flatland_clips.h": "33140901b0b7acaedf868cfad3c9d0fa9703b56d4f3140546cc44af3c525c63a",
+    "Extension/ArcadeMode/arcade_custom_flatland_playback.h": "c92db8edf3c1d5dd959a8d93f5a9a3845fd7bb57d5a570a72005ced89147d2a8",
+    "Extension/ArcadeMode/Test/custom_flatland/flatland_tests.cpp": "2e19db928ebd08dd6306d5359ba21fe2971a6c62faea61cff1783b25ca880bb8",
+    "Extension/ArcadeMode/Test/custom_flatland/run.py": "7269445ea3b8ff00c1db7f23db9dba7cbd0fb364c8d3c11bec099f0b8f703880",
+    "Extension/ArcadeMode/Test/custom_flatland/CMakeLists.txt": "8c11227fe976e7d2ef08c37be54941068e6d4ae43edd0d75a341b71bdf912880"
+  },
+  "regenerable_test_outputs": [
+    {
+      "name": "arcade_input_session_tests",
+      "bytes": 1007944,
+      "sha256": "8772912b7d24a35e5a064d828b50a3fe19049ec7cf718aeafad94b9005234fbe"
+    },
+    {
+      "name": "arcade_ground_motion_step_tests",
+      "bytes": 65032,
+      "sha256": "9f4abf80b368e9b82ddf41956cf74f44fd10197db23ac7fb5ba3349468ca6914"
+    },
+    {
+      "name": "anim_core.o",
+      "bytes": 298736,
+      "sha256": "76b9145515ac6f0d897e7fa3784cc4b13ff132e9b0b07322bb5565a8fa186747"
+    },
+    {
+      "name": "arcade_ground_control_tests",
+      "bytes": 61680,
+      "sha256": "250c7d009baaf8f92d3150f8422766c146bb749cb4025f5f35461ddc4ba25693"
+    },
+    {
+      "name": "arcade_input_pattern_dispatch_tests",
+      "bytes": 770584,
+      "sha256": "6c73ce34afa2f6666649a03a5a39cc366d1aad3dc81048ade394731da8e5a859"
+    },
+    {
+      "name": "casper_spike_tests",
+      "bytes": 1029448,
+      "sha256": "41fb1f5752ffd494c41d7eda2188314d112cdff17a2c4db32ced613471ca22d3"
+    },
+    {
+      "name": "arcade_input_pattern_dispatch_tests_baseline",
+      "bytes": 770584,
+      "sha256": "cd162a15e18b5176641e39899aea294f8b8f611e1ad596f6e49713374d2a221a"
+    },
+    {
+      "name": "arcade_manual_balance_lifecycle_tests",
+      "bytes": 775848,
+      "sha256": "5cf36744e8d603d894e649b487a997d638c50286185059348080329c63035d9b"
+    },
+    {
+      "name": "arcade_combo_trace_tests",
+      "bytes": 62992,
+      "sha256": "d79b01035be12448bf3152ce1e7837bed799cd419a87bcc9daffceec3500876a"
+    }
+  ],
+  "hardware_trials": 0,
+  "windows_builds": 0,
+  "continuation": {
+    "checkpoint": "c610705daec398f6b29d3b989bd2d74eb555cd38",
+    "branch": "arcade-stage-casper-spike",
+    "baseline": {
+      "flatland_checks": 4006,
+      "runtime_checks": 1248,
+      "integration": [
+        {
+          "name": "arcade_input_pattern_dispatch_tests",
+          "build": 0,
+          "run": 1,
+          "output": "FAIL: a failed category/adjacency query leaves the fresh face footprint unconsumed\n"
+        },
+        {
+          "name": "arcade_ground_motion_step_tests",
+          "build": 0,
+          "run": 0,
+          "output": "3751 ground motion ownership and physical trace checks passed\n"
+        },
+        {
+          "name": "arcade_ground_control_tests",
+          "build": 0,
+          "run": 0,
+          "output": "5000 ground control checks passed\n"
+        },
+        {
+          "name": "arcade_input_session_tests",
+          "build": 0,
+          "run": 0,
+          "output": "326 jump-idle input checks passed\n6485 production input session checks passed\n"
+        },
+        {
+          "name": "arcade_manual_balance_lifecycle_tests",
+          "build": 0,
+          "run": 0,
+          "output": "285 composed physical balance lifecycle checks passed\n"
+        },
+        {
+          "name": "arcade_combo_trace_tests",
+          "build": 0,
+          "run": 0,
+          "output": "1736 interleaved combo trace checks passed\n"
+        }
+      ]
+    },
+    "regression_before_fix": "FAIL: flip replaces the owned clip without reborrowing or restarting its blend",
+    "updated": {
+      "flatland_checks": 4798,
+      "runtime_checks": 1318,
+      "release_disabled_link_and_run": true,
+      "integration": [
+        {
+          "name": "arcade_input_pattern_dispatch_tests",
+          "build": 0,
+          "run": 1,
+          "output": "FAIL: a failed category/adjacency query leaves the fresh face footprint unconsumed\n"
+        },
+        {
+          "name": "arcade_ground_motion_step_tests",
+          "build": 0,
+          "run": 0,
+          "output": "3751 ground motion ownership and physical trace checks passed\n"
+        },
+        {
+          "name": "arcade_ground_control_tests",
+          "build": 0,
+          "run": 0,
+          "output": "5000 ground control checks passed\n"
+        },
+        {
+          "name": "arcade_input_session_tests",
+          "build": 0,
+          "run": 0,
+          "output": "326 jump-idle input checks passed\n6485 production input session checks passed\n"
+        },
+        {
+          "name": "arcade_manual_balance_lifecycle_tests",
+          "build": 0,
+          "run": 0,
+          "output": "285 composed physical balance lifecycle checks passed\n"
+        },
+        {
+          "name": "arcade_combo_trace_tests",
+          "build": 0,
+          "run": 0,
+          "output": "1736 interleaved combo trace checks passed\n"
+        }
+      ]
+    },
+    "source_sha256": {
+      "Extension/ArcadeMode/arcade_custom_flatland_runtime.cpp": "682036e1d9c41c148deff9302d3edd7398a1e8266f14aa1cd9147270e2fe6875",
+      "Extension/Skater/skater_animation.cpp": "1fb9e44a68f063f8d42ecd63871a89fdf322907b2e370e78f7bbe207a8c4f446",
+      "Extension/Skater/skater_animation.h": "597b895afc97fb98c4106c4b1fe544a5b73c0d622562a35556e16c42631c23b4",
+      "Extension/ArcadeMode/Test/custom_flatland/flatland_tests.cpp": "7cf3d7deea05205d0906b546c581fd26c991c35a44844f7544ca2ddc4e5c895f",
+      "Extension/ArcadeMode/Test/custom_flatland/runtime_tests.cpp": "59672eb43c99c89b08733300510a7971726f80828440bd5bd5480fc382b943a9",
+      "Extension/ArcadeMode/Test/custom_flatland/release_tests.cpp": "9ab48b6116acfb2d00f1885cb2b4f69fb9293728cf69b58f99b4ae609d068c6a",
+      "Extension/ArcadeMode/Test/custom_flatland/run.py": "ac268e834ef7ab2b0900312f46b86cce72a7b22116cc6d0d0343c7929c1e8b3a",
+      "Extension/ArcadeMode/Test/custom_flatland/CMakeLists.txt": "caaffdb0146a040351ed1d3df58037fa4e6a3d6aefa962215d2e0c89d6250ae1"
+    },
+    "compiler": "Apple clang 15.0.0 clang-1500.3.9.4; arm64-apple-darwin24.6.0; macOS14.4 SDK",
+    "portable_runtime_endpoint": "simulated; production mailbox and clip authoring executed",
+    "not_compiled_by_portable_runner": [
+      "Extension/Skater/skater_animation.cpp",
+      "Extension/ArcadeMode/arcade_mode.cpp",
+      "Extension/Skater/client_noclip.cpp"
+    ],
+    "windows_builds": 0,
+    "hardware_trials": 0,
+    "native_gameplay_verified": false,
+    "integration_passed": false
+  },
+  "test_candidate": {
+    "flatland_checks": 4798,
+    "runtime_checks": 1352,
+    "release_disabled_link_and_run": true,
+    "integration_passed": true,
+    "integration": [
+      {
+        "name": "arcade_input_pattern_dispatch_tests",
+        "build": 0,
+        "run": 0,
+        "output": "9174 pattern dispatcher checks passed\n"
+      },
+      {
+        "name": "arcade_ground_motion_step_tests",
+        "build": 0,
+        "run": 0,
+        "output": "3751 ground motion ownership and physical trace checks passed\n"
+      },
+      {
+        "name": "arcade_ground_control_tests",
+        "build": 0,
+        "run": 0,
+        "output": "5000 ground control checks passed\n"
+      },
+      {
+        "name": "arcade_input_session_tests",
+        "build": 0,
+        "run": 0,
+        "output": "326 jump-idle input checks passed\n6485 production input session checks passed\n"
+      },
+      {
+        "name": "arcade_manual_balance_lifecycle_tests",
+        "build": 0,
+        "run": 0,
+        "output": "285 composed physical balance lifecycle checks passed\n"
+      },
+      {
+        "name": "arcade_combo_trace_tests",
+        "build": 0,
+        "run": 0,
+        "output": "1736 interleaved combo trace checks passed\n"
+      }
+    ],
+    "adjacent_input": [
+      {
+        "name": "native_grab",
+        "returncode": 0,
+        "output": "20465 native grab source/contract checks passed (gameplay unverified)\n"
+      },
+      {
+        "name": "neutral_flip_release",
+        "returncode": 0,
+        "output": "Native motion-entry boundary and preservation checks passed\nflip_timing hz=120 delay=0 recognition=0 load=75 flick=117 ms\nflip_timing hz=120 delay=17 recognition=0 load=58 flick=100 ms\nflip_timing hz=120 delay=33 recognition=0 load=41 flick=83 ms\nflip_timing hz=120 delay=66 recognition=0 load=33 flick=75 ms\nflip_timing hz=120 delay=100 recognition=0 load=34 flick=75 ms\nflip_timing hz=120 delay=250 recognition=0 load=34 flick=75 ms\nflip_timing hz=120 delay=500 recognition=0 load=34 flick=75 ms\nflip_timing hz=120 delay=650 recognition=0 load=34 flick=75 ms\nflip_timing hz=60 delay=0 recognition=0 load=84 flick=134 ms\nflip_timing hz=60 delay=17 recognition=0 load=67 flick=117 ms\nflip_timing hz=60 delay=33 recognition=0 load=50 flick=100 ms\nflip_timing hz=60 delay=66 recognition=0 load=33 flick=83 ms\nflip_timing hz=60 delay=100 recognition=0 load=34 flick=84 ms\nflip_timing hz=60 delay=250 recognition=0 load=34 flick=84 ms\nflip_timing hz=60 delay=500 recognition=0 load=34 flick=84 ms\nflip_timing hz=60 delay=650 recognition=0 load=34 flick=84 ms\nflip_timing hz=30 delay=0 recognition=0 load=100 flick=167 ms\nflip_timing hz=30 delay=17 recognition=0 load=66 flick=133 ms\nflip_timing hz=30 delay=33 recognition=0 load=66 flick=133 ms\nflip_timing hz=30 delay=66 recognition=0 load=33 flick=100 ms\nflip_timing hz=30 delay=100 recognition=0 load=34 flick=100 ms\nflip_timing hz=30 delay=250 recognition=0 load=33 flick=100 ms\nflip_timing hz=30 delay=500 recognition=0 load=34 flick=100 ms\nflip_timing hz=30 delay=650 recognition=0 load=33 flick=100 ms\n9014 neutral flip release production checks passed\n"
+      },
+      {
+        "name": "control_state",
+        "returncode": 0,
+        "output": "67111 control state checks passed\n"
+      },
+      {
+        "name": "input_consolidation",
+        "returncode": 0,
+        "output": "1015 input consolidation checks passed\n"
+      },
+      {
+        "name": "action_dispatch",
+        "returncode": 0,
+        "output": "124 action dispatch checks passed\n"
+      }
+    ],
+    "source_sha256": {
+      "Extension/ArcadeMode/arcade_custom_flatland_runtime.cpp": "12ea786179e07a52966b4eea061edae04fe58ca9d0acc9745568a6b96a542573",
+      "Extension/Skater/skater_animation.cpp": "49965ff22339f8bd2f7591951137cd722626a25eb1f3f186e4c0539e03d5cc27",
+      "Extension/Skater/skater_animation.h": "597b895afc97fb98c4106c4b1fe544a5b73c0d622562a35556e16c42631c23b4",
+      "Extension/ArcadeMode/Test/custom_flatland/flatland_tests.cpp": "7cf3d7deea05205d0906b546c581fd26c991c35a44844f7544ca2ddc4e5c895f",
+      "Extension/ArcadeMode/Test/custom_flatland/runtime_tests.cpp": "a81b96681ef376fbcf33b3b0b0bc14eea5c35f297bcbe749c5274ae01f6d49a4",
+      "Extension/ArcadeMode/Test/custom_flatland/release_tests.cpp": "d5bae893f024347698c140c0ff23ed416245ec6a5753efde2a3ec86b49e4e865",
+      "Extension/ArcadeMode/Test/custom_flatland/run.py": "ac268e834ef7ab2b0900312f46b86cce72a7b22116cc6d0d0343c7929c1e8b3a",
+      "Extension/ArcadeMode/Test/custom_flatland/CMakeLists.txt": "caf959f7f36d17f7d980114379a82ddc4b446dabfad711716c0dd125a487a571",
+      "Extension/ArcadeMode/arcade_custom_flatland_runtime.h": "af11178eb0af6eb7ebde4bb5d036b58024f50415ffd5528cb9950efbc7db5299",
+      "Extension/ArcadeMode/arcade_input_dispatch.h": "262f88113f286d35ec9651778453d9ad850cdc9ea11228ad55cb6bd71aabc6c9",
+      "Extension/ArcadeMode/Test/arcade_input_pattern_dispatch_tests.cpp": "90c8962c143ca9537cfa9f22b8b1362e87154562017e177944d9f8dce79de8d9",
+      "Extension/Console/commands.cpp": "d8b88f81298b9f81687ebb51899535fc81db40d58f2b3a656efb7468e2a992ae",
+      "CMakeLists.txt": "5e4826107042bbf3b2f9dab3474fb69d01fe1f270317fb58a665fd0501a49b94",
+      "contrib/arcade-mode/ci/targeted/CMakeLists.txt": "82ff753e787b19f7b2afa8c39ea6db336ae286028f1f19ea7679e68ab28330ad"
+    },
+    "windows_ci": "required; exact-run result retained separately after candidate commit",
+    "native_gameplay_verified": false,
+    "hardware_trials": 0
+  }
+}

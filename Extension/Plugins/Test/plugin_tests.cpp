@@ -6815,7 +6815,7 @@ void animation_values_require_occupied_typed_local_pages() {
     const std::string name = "Animation/Dingo/Float.Physics.Example";
     std::memcpy(node.data() + layout::float_name, name.c_str(), name.size() + 1);
     put(model, layout::pages, address(page)); put(page, 4, 0.5f);
-    check(av::read(base, address(core)).empty(), "descriptor defaults are never read");
+    check(av::read(base, address(core)).empty(), "unoccupied numeric properties do not fall back to defaults");
     put(page, layout::occupied, std::uint32_t{1 << 4});
     auto values = av::read(base, address(core));
     check(values.size() == 1 && values.at(name).number == 0.5 && av::writable(name, values.at(name)), "occupied typed physics output is available");
@@ -6826,6 +6826,36 @@ void animation_values_require_occupied_typed_local_pages() {
     check(av::read(base, address(core)).empty(), "non-finite native values are refused");
     put(page, 4, 0.5f); put(node, layout::type, std::uintptr_t{});
     check(av::read(base, address(core)).empty(), "wrong descriptor types are refused");
+
+    // Match the native zero-key-type Boolean path without executing its getter.
+    // Even an output default is shared asset data and must never be writable.
+    alignas(8) std::array<std::uint8_t, 8> getter{};
+    alignas(8) std::array<std::uint8_t, 0xa8> table{};
+    std::copy(layout::bool_default_getter_prefix.begin(), layout::bool_default_getter_prefix.end(), getter.begin());
+    const auto default_base = address(getter) - layout::bool_default_getter;
+    put(node, 0, address(table)); put(table, layout::bool_default_slot, address(getter));
+    put(node, layout::type, default_base + layout::bool_type);
+    put(node, layout::secondary_type, default_base + layout::bool_secondary);
+    put(node, layout::key, std::uint32_t{});
+    const std::string bool_name = "Animation/Dingo/Bool.GP.Push.Mongo";
+    std::memcpy(node.data() + layout::bool_name, bool_name.c_str(), bool_name.size() + 1);
+    put(provider, layout::input, std::uintptr_t{}); put(provider, layout::output, address(graph));
+    for (std::uint8_t boolean : {std::uint8_t{0}, std::uint8_t{1}}) {
+        put(node, layout::bool_default, boolean);
+        values = av::read(default_base, address(core));
+        check(values.size() == 1, "authenticated native Boolean defaults are present");
+        const auto& value = values.at(bool_name);
+        check(value.boolean && value.defaulted && value.number == boolean && !value.address && !value.page &&
+              !av::writable(bool_name, value), "false and true defaults stay read-only without a player address");
+    }
+    av::Found discovered;
+    discovered.add(bool_name, address(node));
+    check(!discovered.read(default_base, address(core), bool_name),
+          "a memory-search descriptor cannot claim an active graph's asset default");
+    put(node, layout::key, std::uint32_t{0x01000000});
+    check(av::read(default_base, address(core)).empty(), "unoccupied allocated Boolean may inherit and is not a default");
+    put(node, layout::key, std::uint32_t{}); getter[0] ^= 1;
+    check(av::read(default_base, address(core)).empty(), "unknown default getter is unavailable");
 }
 // The values the rider's graph does not list: their descriptors are found in a block of memory by their type, kept by
 // name, and read like a listed one once the game has bound them.

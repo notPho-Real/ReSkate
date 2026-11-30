@@ -1,4 +1,5 @@
 #include "overlay_internal.h"
+#include "Extension/ArcadeMode/arcade_mode.h"
 #include "skate_style.h"
 #include "skate_menu_internal.h"
 #include "cursor.h"
@@ -1971,7 +1972,13 @@ void tools_page(Ui &ui, ImVec2 a, ImVec2 z) {
         switch (h.tools_tab) {
         case world_tab: world_rows(rows, context); break;
         case parks_tab: parks_rows(rows, context); break;
-        case skater_tab: skater_rows(rows, context); break;
+        case skater_tab:
+            opt_heading(rows, "ARCADE");
+            opt_toggle(rows, "Arcade Mode", arcade_mode::enabled(), console,
+                       "Use Arcade controls and trick combinations.",
+                       [&context](bool on) { context.run(on ? "arcademode on" : "arcademode off"); });
+            skater_rows(rows, context);
+            break;
         case camera_tab: camera_rows(rows, context); break;
         case style_tab: style_rows(rows, context); break;
         case online_tab: online_rows(rows, context); break;
@@ -2109,6 +2116,7 @@ bool hub_page_pending() {
     auto &h = hub();
     auto &s = state();
     const auto now = Clock::now();
+    const auto previous_section = h.page.section;
     if (now >= h.next_page) {
         h.next_page = now + 40ms;
         h.page = {};
@@ -2132,11 +2140,13 @@ bool hub_page_pending() {
         mods.visited = false;
         offer_apply(mods);
     }
-    if (shown != h.shown) {
+    if (shown != h.shown || (shown && previous_section != h.page.section)) {
         h.shown = shown;
         h.next_model = {};
         h.searched = false;
         h.last.clear();
+        h.focus = 0;
+        set_typing(h, 0);
         if (!shown) {
             dingosdk::multiplayer::hold_native_menu_back(false);
             s.hub_nav.store(false);
@@ -2251,7 +2261,7 @@ void hub_frame(Hub &h, ImDrawList *draw, float u, ImVec2 a, ImVec2 z, float tabs
     const bool back_down = keys[7] || (ui.pad.buttons & 0x2000);
     if (ui.input && !typing_before) {
         // Back closes the game's menu, which takes a moment to say so: this goes at once.
-        if (key_new(7) || (pressed & 0x2000)) {
+        if ((key_new(7) || (pressed & 0x2000))) {
             if (on_mods && mods_hold_back(mods_page)) mods_back(h, mods_page), mods_page.hold_back_until = GetTickCount64() + 300, h.sound = sound_select;
             else if (on_mods && guard_leave(mods_page)) offer_leave(mods_page), h.sound = sound_select;
             else if (!on_mods || GetTickCount64() >= mods_page.hold_back_until) h.dismissed = true;
@@ -2305,7 +2315,8 @@ void hub_frame(Hub &h, ImDrawList *draw, float u, ImVec2 a, ImVec2 z, float tabs
             overlay::play_pad({{0, back}, {6, neutral}, {12, neutral}});
         }
     }
-    dingosdk::multiplayer::hold_native_menu_back(on_mods && (mods_hold_back(mods_page) || guard_leave(mods_page) || GetTickCount64() < mods_page.hold_back_until));
+        dingosdk::multiplayer::hold_native_menu_back(
+            (on_mods && (mods_hold_back(mods_page) || guard_leave(mods_page) || GetTickCount64() < mods_page.hold_back_until)));
     h.keys_before = keys;
     // A key that ended the typing (Enter, Escape) is still down: it is not a fresh press of anything.
     // And so is one held while the game was not the window in front.
@@ -2323,6 +2334,7 @@ void hub_frame(Hub &h, ImDrawList *draw, float u, ImVec2 a, ImVec2 z, float tabs
         int &open = tools ? h.tools_tab : mods ? mod_page().tab : multiplayer_tab;
         if (mods) {
             tabs = mod_tabs();
+
         } else if (tools) {
             if (h.tools_tab == custom_tab) h.tools_tab = official_tab;
             tabs = {{official_tab, "MAPS"}, {world_tab, "WORLD"}, {parks_tab, "PARKS"}, {skater_tab, "SKATER"},

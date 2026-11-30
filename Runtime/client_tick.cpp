@@ -18,6 +18,7 @@
 #include "Extension/Settings/job_spin.h"
 #include "Extension/Settings/replay_drafts.h"
 #include "Engine/Game/World/client_state.h"
+#include "Extension/ArcadeMode/arcade_mode.h"
 #include "Extension/Plugins/plugin_runtime.h"
 #include "Extension/UI/Overlay/game_map.h"
 #include "Extension/Skater/skater_movement.h"
@@ -727,7 +728,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
     if (console_command) {
         ScheduledWorkScope work{r, true};
         const auto started = std::chrono::steady_clock::now();
-        execute_console_command(console_command->text);
+        execute_console_command(console_command->text, console_command->queued_at);
         const auto executed = std::chrono::steady_clock::now();
         refresh_interactive_model(client, state, game_type);
         const auto published = std::chrono::steady_clock::now();
@@ -1210,6 +1211,8 @@ void update_model(std::uintptr_t client, TickState& frame) {
             r.debug_model.noclip && !dingosdk::plugins::plugin_freeze_active(), r.debug_model.park_editor);
     }
     if (r.observer_failed) return; // Keep the bounded restore/telemetry path available after catalog failure.
+    dingosdk::arcade_mode::on_client_tick();
+    dingosdk::tick_arcade_surface_geometry(client);
     {
         // Every tick, not at the 500 ms customization pace: the item grids follow the highlight.
         DINGO_PROFILE_ZONE("tick/item browser");
@@ -1625,10 +1628,12 @@ void tick(std::uintptr_t client, std::uintptr_t update) {
     const auto tick_start = dingosdk::profiler::now_ns();
     auto& r = runtime();
     dingosdk::poll_level_loading(client);
+    dingosdk::arcade_mode::camera_capture_tick_begin(); // Optional observation; no native authority.
     dingosdk::camera_tick_enter(client);
     struct CameraTickScope {
         ~CameraTickScope() {
             const auto error = GetLastError();
+            dingosdk::arcade_mode::camera_capture_tick_end(); // Post known tick writers, not final presentation.
             dingosdk::camera_tick_leave();
             SetLastError(error);
         }
@@ -1810,6 +1815,8 @@ void tick(std::uintptr_t client, std::uintptr_t update) {
         std::uintptr_t camera_context{};
         const bool camera_phase = tick_state.camera_issue ? *tick_state.camera_issue == nullptr :
             memory::peek(client + 8, camera_context) && !dingosdk::camera_probe_unavailable_reason(camera_context);
+        dingosdk::arcade_mode::on_camera_tick(r.base, client,
+            r.spectate_ready && r.spectate_client == client && (state == 13 || state == 21), camera_phase);
         {
             DINGO_PROFILE_ZONE("tick/native party");
             dingosdk::multiplayer::tick_native_party_actions(r.base, client,

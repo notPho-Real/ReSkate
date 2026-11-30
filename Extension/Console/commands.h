@@ -20,6 +20,7 @@ void register_graphics_commands(Commands &);
 void register_progression_commands(Commands &);
 void register_object_commands(Commands &);
 void register_park_editor_commands(Commands &);
+void register_arcade_fixture_commands(Commands &);
 void register_multiplayer_commands(Commands &);
 void register_perf_commands(Commands &);
 // perf_commands.cpp: starts `perf memory`'s trace with the game when RESKATE_MEMORY_TRACE asks for it
@@ -44,6 +45,7 @@ void request_feature(overlay::OfflineFeatureGroup, bool enabled);
 void request_engine_variable(std::string_view name, bool restore, bool value);
 std::string request_named_setting(std::string_view name, std::string_view value, bool restore);
 std::string request_reset_named_settings();
+std::string request_arcade_runtime_reset();
 void request_level(const std::string &level, const std::string &start, const std::string &sublevel,
                    const std::string &substart);
 } // namespace dingosdk::console

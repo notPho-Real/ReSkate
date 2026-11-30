@@ -1,4 +1,5 @@
 #include "skate_menu_internal.h"
+#include "Extension/ArcadeMode/arcade_mode.h"
 #include "multiplayer_menu_internal.h"
 #include "role_badge.h"
 
@@ -155,6 +156,31 @@ void first_person_controls(SkateMenu& menu, const Model& model, const CallbacksV
 // Skater > CHEATS: flying through things, never bailing, and the boosts.
 void cheats_tab(SkateMenu& menu, const Model& model, const CallbacksV3& callbacks) {
     const auto& debug = model.debug;
+    begin_card(menu, "arcade-mode", "ARCADE MODE");
+    bool arcade = arcade_mode::enabled();
+    if (toggle_row(menu, "Arcade Mode", "Use Arcade Controls. Changes apply immediately.", arcade,
+            callbacks.queue_console_command != nullptr, arcade ? "ON" : "OFF"))
+        send_console(menu, callbacks, arcade ? "arcademode on" : "arcademode off");
+    const auto grab=arcade_mode::selected_grab();
+    if (ImGui::BeginCombo("R3+B grab",arcade_mode::trick_name(grab).data())) {
+        for (const auto& profile:arcade_mode::native_grab::pilots) {
+            const auto selected=profile.trick==grab;
+            if (ImGui::Selectable(arcade_mode::trick_name(profile.trick).data(),selected))
+                arcade_mode::set_selected_grab(profile.trick);
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    note("In the air, center the left stick, hold R3 and press B for the selected grab. "
+         "Hold B to hold; release B to exit. This choice lasts until restart. "
+         "One-footers establish their required grab before releasing a foot. "
+         "During an established airborne grab, hold B and press X: neutral/Left for a fingerflip, Right for a finger heelflip, Down for a BS varial, Up for an FS varial. "
+         "The current native grab determines the transition and its catch. One-footers and Rocket Air do not accept this input. "
+         "On the ground: Up then A requests No Comply; Up, Up then A requests Boneless. "
+         "The original push or grab must be available. "
+         "Ground grabs: R3+B holds Double Grab; add Left for BS, Right for FS, Down for Coffin. Release B to exit. "
+         "B, direction+B and R3+direction+B keep their usual bindings.");
+    end_card();
     begin_card(menu, "cheats", "NOCLIP AND NO BAIL");
     bool noclip = debug.noclip;
     if (toggle_row(menu, "Noclip", "Fly with the normal player camera. Includes No Bail; uses the Freecam flight speed.", noclip,

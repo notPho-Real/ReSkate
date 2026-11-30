@@ -1,4 +1,7 @@
 #include "native_menu.h"
+#include "Extension/ArcadeMode/arcade_mode.h"
+#include "Extension/ArcadeMode/arcade_trickpedia.h"
+#include "Engine/Game/Build/20260929/skatepedia.h"
 #include "native_menu_internal.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "native_menu_dump.h"
@@ -202,6 +205,7 @@ std::atomic<std::uint64_t> page_seen{};
 std::atomic<int> page_shown{}; // 0: Multiplayer, 1: Mod Options, 2: Mod Manager, overlay::hub_home_section: the game's HUB
 std::atomic<bool> game_in_menu{};
 std::atomic<bool> back_wanted{}; // hold_native_menu_back
+#include "native_trickpedia.inl"
 std::atomic<int> page_wanted{-1}; // show_native_menu_page
 // Selects the tab of ReSkate's page `slot`, as restore_last_tab does when the menu reopens.
 void select_page(const Context& context, Value menu, unsigned slot, bool say = true) {
@@ -621,6 +625,7 @@ void tick_page(std::uintptr_t base, bool loading) noexcept {
         s.base = base; s.manager = manager;
         const Context context(base, manager);
         game::ModelWriteLock lock(manager);
+        if(!s.slot)update_trickpedia(context,now);
         Root active;
         const auto populated = [&](Value candidate) {
             if (!candidate.handle || context.type_of(candidate.handle) != candidate.type) return false;
@@ -702,7 +707,7 @@ void tick_page(std::uintptr_t base, bool loading) noexcept {
             update_mod_backdrop(context, ours && shown_slot == menu_view::mods_page, game_in_menu.load(std::memory_order_relaxed));
             page_seen.store(on_screen || hub ? now : 0, std::memory_order_relaxed);
         }
-        if (s.slot == menu_view::mods_page && active.model.handle == s.core.handle && s.page.handle &&
+        if ((s.slot == menu_view::mods_page || s.slot == menu_view::tools_page) && active.model.handle == s.core.handle && s.page.handle &&
             context.type_of(s.page.handle) == s.page.type && back_wanted.load(std::memory_order_relaxed) != s.back_held)
             hold_back(context, s, !s.back_held);
         bool pending{};
@@ -749,6 +754,15 @@ bool prepare_native_menu_level_load(std::uintptr_t base) noexcept {
     // A plugin's score line goes before the HUD it lies in does (score_line_hud.h).
     score_line::before_level_load(base);
     if (!release_native_throwdown_menu(base, true)) return false;
+    if(trickpedia_page.manager) {
+        try {
+            const auto ui=read<Address>(base+addr::engine::ui_manager);
+            const auto manager=ui?read<Address>(ui+0x140):0;
+            if(!manager)return false;
+            const Context context(base,manager);game::ModelWriteLock lock(manager);
+            if(!restore_trickpedia(context))return false;
+        } catch(...) {return false;}
+    }
     // The HUB's own title, blanked under the front page (native_hub.cpp), is the game's again. Only
     // a courtesy: it never holds the level load up.
     if (hub_title_blanked()) {

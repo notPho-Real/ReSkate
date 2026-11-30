@@ -12,14 +12,14 @@
 namespace dingosdk::logging {
 struct Options {
     std::filesystem::path directory;
-    Level level{Level::info};
+    Level level{default_level};
     bool external_console{};
-    // The launcher resets the file before starting the child; the runtime appends.
+    // The launcher rotates the file before starting the child; the runtime appends.
     bool truncate_file{};
 };
 struct Status {
     std::filesystem::path directory;
-    Level level{Level::info};
+    Level level{default_level};
     bool initialized{}, file_output{}, external_console{};
 };
 // Initialize outside DllMain and before native hooks. File failures are nonfatal;
@@ -41,6 +41,20 @@ void vprintf(Level level, Context context, Channel channel, const char* format, 
 void printf(Level level, Context context, Channel channel, const char* format, ...) noexcept;
 void write(Level level, Channel channel, std::string_view message) noexcept;
 void write(Level level, Channel channel, std::wstring_view message) noexcept;
+// Existing synchronous command/file sinks; false means file delivery was not
+// confirmed. Bounded evidence accounting must count this result, not enqueue.
+bool write_command_evidence(std::string_view message) noexcept;
+// Synchronized ACTIVE-file observation. A matching file id and prefix hash at
+// the footer account for ordinary writers too; archives are never admitted.
+struct ActiveLogReceipt {
+    std::uint64_t file_id{},bytes{},records{},prefix_hash{};
+    std::uint32_t volume{};
+    bool valid{};
+};
+ActiveLogReceipt active_log_receipt(std::uint64_t prefix_bytes=UINT64_MAX) noexcept;
+// Small explicit process/session records, retained separately from verbose logs.
+// Observed module-file hashes are not hashes of loaded memory or admission proof.
+bool write_session_record(std::string_view message) noexcept;
 void vprintf(Level level, Channel channel, const char* format, va_list args) noexcept;
 void printf(Level level, Channel channel, const char* format, ...) noexcept;
 template<class... Args>

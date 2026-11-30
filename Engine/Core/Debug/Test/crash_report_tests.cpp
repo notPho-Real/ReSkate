@@ -9,6 +9,9 @@
 #include "Engine/Core/Debug/trace.h"
 #include "crash_report_config.h"
 #include "Engine/Core/Log/logging.h"
+#include "Launcher/crash_capture_name.h"
+#include "Launcher/crash_dump_retry.h"
+#include "Launcher/crash_dump_snapshot.h"
 #include <array>
 #include <fstream>
 #include <format>
@@ -73,6 +76,51 @@ void endpoint_checks() {
         "Crash envelope endpoint not derived from the minidump endpoint");
     check(!accepted_response(429, receipt, id), "Rate limited submission accepted");
     check(!accepted_response(500, receipt, id), "Failed submission accepted");
+}
+void dump_snapshot_checks() {
+    DumpSnapshot disabled(GetCurrentProcess(), false);
+    check(!disabled.captured() && disabled.handle(GetCurrentProcess()) == GetCurrentProcess(),
+        "Normal crash capture unexpectedly clones the process");
+    MINIDUMP_CALLBACK_INPUT input{};
+    MINIDUMP_CALLBACK_OUTPUT output{};
+    input.CallbackType = IsProcessSnapshotCallback;
+    check(DumpSnapshot::callback(nullptr, &input, &output) && output.Status == S_FALSE,
+        "DbgHelp was not told the target is a snapshot");
+    for (const auto type : {IoStartCallback, VmStartCallback}) {
+        input.CallbackType = type; output.Status = S_FALSE;
+        check(DumpSnapshot::callback(nullptr, &input, &output) && output.Status == S_OK,
+            "Snapshot capture replaced standard file or memory I/O");
+    }
+    input.CallbackType = ReadMemoryFailureCallback;
+    input.ReadMemoryFailure.FailureStatus = HRESULT_FROM_WIN32(ERROR_PARTIAL_COPY);
+    check(!DumpSnapshot::callback(nullptr, &input, &output) && FAILED(output.Status),
+        "Snapshot capture accepted missing memory");
+}
+void dump_retry_checks() {
+    constexpr auto partial = static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_PARTIAL_COPY));
+    for (unsigned failures : {0u, 1u, 2u, 3u}) {
+        unsigned writes{}, resets{};
+        std::string file;
+        const auto result = write_dump_retry([&]() -> std::uint32_t {
+            check(file.empty(), "A retry retained partial dump bytes");
+            file = ++writes <= failures ? "partial bytes" : "complete dump";
+            return writes <= failures ? partial : ERROR_SUCCESS;
+        }, [&]() -> std::uint32_t { ++resets; file.clear(); return ERROR_SUCCESS; }, partial);
+        check(writes == (failures < 3 ? failures + 1 : 3) && result.attempts == writes &&
+            resets == writes - 1, "Dump retry exceeded its bound or skipped cleanup");
+        check(!result.reset_failed && result.error == (failures < 3 ? ERROR_SUCCESS : partial),
+            "Persistent partial copy was treated as success");
+        check(file == (failures < 3 ? "complete dump" : "partial bytes"), "Dump result does not match its bytes");
+    }
+    unsigned writes{}, resets{};
+    auto result = write_dump_retry([&]() -> std::uint32_t { ++writes; return ERROR_ACCESS_DENIED; },
+        [&]() -> std::uint32_t { ++resets; return ERROR_SUCCESS; }, partial);
+    check(result.error == ERROR_ACCESS_DENIED && writes == 1 && resets == 0, "Unrelated dump failure was retried");
+    writes = resets = 0;
+    result = write_dump_retry([&]() -> std::uint32_t { ++writes; return partial; },
+        [&]() -> std::uint32_t { ++resets; return ERROR_DISK_FULL; }, partial);
+    check(result.error == ERROR_DISK_FULL && result.reset_failed && writes == 1 && resets == 1,
+        "Failed partial-file cleanup allowed another write");
 }
 void trace_checks() {
     check(trace::envelope_url(L"https://sentry.example.com/api/2/minidump/?sentry_key=0123abcd") ==
@@ -288,12 +336,29 @@ void crash_check(const std::filesystem::path& root, Mode mode) {
     check(code == 42, "Previous exception handler was not preserved");
     const auto log = read(root / L"ReSkate.log");
     check(log.find("Crash reporting enabled") != std::string::npos, "Helper did not start");
-    check((log.find("ReSkate unhandled exception") != std::string::npos) != native, "Fixture did not exercise the expected exception handler");
+    // The bounded logger keeps last-chance evidence separate from the rotating
+    // session log. Still require the real handler, and reject it in native modes.
+    const auto fatal_path = root / L"ReSkate.fatal.log";
+    const auto fatal_log = std::filesystem::exists(fatal_path) ? read(fatal_path) : std::string{};
+    check((fatal_log.find("ReSkate unhandled exception") != std::string::npos) != native, "Fixture did not exercise the expected exception handler");
+    check(fatal_log.size() <= 16 * 1024 && log.find("ReSkate unhandled exception") == std::string::npos,
+        "Last-chance evidence escaped its separate bounded log");
     const auto queue = queue_directory(root / L"crashes", L"https://127.0.0.1:1/test/minidump");
     std::filesystem::path dump;
     for (int attempt = 0; attempt < 100 && dump.empty(); ++attempt) {
         for (const auto& entry : std::filesystem::directory_iterator(queue)) if (entry.path().extension() == L".dmp") dump = entry.path();
         if (dump.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (dump.empty()) {
+        std::cerr << "Capture fixture mode=" << static_cast<unsigned>(mode) << '\n';
+        // These helper receipts distinguish a failed write from a missing request.
+        // Bound diagnostics and keep dump contents out of CI logs.
+        for (const auto* name : {L"capture-diagnostic.txt", L"capture-status.txt"}) {
+            std::ifstream file(queue / name, std::ios::binary);
+            std::array<char, 4096> diagnostic{};
+            file.read(diagnostic.data(), static_cast<std::streamsize>(diagnostic.size()));
+            std::cerr.write(diagnostic.data(), file.gcount());
+        }
     }
     check(!dump.empty(), "No out-of-process minidump captured");
     auto bytes = read(dump);
@@ -350,6 +415,9 @@ void crash_check(const std::filesystem::path& root, Mode mode) {
 // A stuck load: a dump of the running fixture, after which it goes on and crashes for real. Both
 // are captured, the first as a stuck-load report.
 void stuck_check(const std::filesystem::path& root) {
+    const auto first = capture_file_stem(42, 1000, 7);
+    const auto second = capture_file_stem(42, 1000, 7);
+    check(first != second, "Consecutive captures on one Windows tick share dump and sidecar names");
     std::filesystem::create_directories(root);
     std::array<wchar_t, 32768> executable{};
     GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
@@ -372,6 +440,14 @@ void stuck_check(const std::filesystem::path& root) {
         }
         if (stuck.empty() || crash.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+    if (stuck.empty() || crash.empty()) {
+        std::cerr << read(queue / L"stuck-capture-diagnostic.txt") << read(queue / L"capture-diagnostic.txt")
+                  << read(queue / L"capture-status.txt") << read(queue / L"status.txt");
+        for (const auto& entry : std::filesystem::directory_iterator(queue)) {
+            if (entry.is_regular_file())
+                std::cerr << entry.path().filename().string() << " bytes=" << entry.file_size() << '\n';
+        }
+    }
     check(!stuck.empty(), "No stuck-load dump captured");
     check(!crash.empty(), "The crash after a stuck-load capture was not captured");
     check(Json::parse(read(crash.wstring() + L".json")).at("capture.source").string() == "unhandled-exception", "Wrong capture source after a stuck load");
@@ -380,9 +456,24 @@ void stuck_check(const std::filesystem::path& root) {
     check(MiniDumpReadDumpStream(bytes.data(), ExceptionStream, &stream, &data, &size) != FALSE &&
         static_cast<const MINIDUMP_EXCEPTION_STREAM*>(data)->ExceptionRecord.ExceptionCode == stuck_load_exception,
         "Stuck-load dump lacks its exception");
+    const auto* exception = static_cast<const MINIDUMP_EXCEPTION_STREAM*>(data);
+    const auto context = exception->ThreadContext;
+    check(context.DataSize >= sizeof(CONTEXT) && context.Rva <= bytes.size() &&
+        sizeof(CONTEXT) <= bytes.size() - context.Rva, "Stuck-load dump lacks its captured context");
+    check(reinterpret_cast<const CONTEXT*>(bytes.data() + context.Rva)->Rip != 0,
+        "Stuck-load dump has no instruction pointer");
+    std::array<char, 64> marker{};
+    fill_marker(marker);
+    check(bytes.find(std::string_view(marker.data(), marker.size())) != std::string::npos,
+        "Stuck-load snapshot lacks the heap memory referenced by its stack");
     check(MiniDumpReadDumpStream(bytes.data(), ThreadListStream, &stream, &data, &size) != FALSE &&
         static_cast<const MINIDUMP_THREAD_LIST*>(data)->NumberOfThreads >= 2, "Stuck-load dump lacks the other threads");
     const auto tags = Json::parse(read(stuck.wstring() + L".json"));
+    // The Windows integration fixture must exercise the stable snapshot path,
+    // not pass by silently falling back to a live read. The runtime retains
+    // live capture on hosts where PSS is unavailable.
+    check(tags.value("capture.snapshot", "") == "true" && tags.value("capture.snapshot_error", "") == "0",
+        "Stuck-load fixture did not capture a process snapshot");
     check(tags.at("error.type").string() == "stall" && tags.at("load.stage").string() == "Starting level load" &&
         tags.at("load.seconds").string() == "130" && !tags.contains("crash.site") &&
         tags.at("game.map").string() == "dingolevel_reskate_lsc_b2", "Stuck-load report not tagged as one");
@@ -470,6 +561,8 @@ int wmain(int argc, wchar_t** argv) {
             set_destination(L"Levels/Game/DingoLevel_Root/DingoLevel_Root + levels/game/dingolevel_reskate_lsc_b2/dingolevel_reskate_lsc_b2 @ DefaultStartPoint");
             // (Another thread, as a load's job workers would be: the dump holds it too.)
             std::jthread worker([](std::stop_token stop) { while (!stop.stop_requested()) Sleep(10); });
+            auto* const volatile marker = new std::array<char, 64>;
+            fill_marker(*marker);
             if (!capture_stuck_load(L"Starting level load", 130)) ExitProcess(44);
             // The game goes on: a second capture is refused only while one is in hand.
             worker.request_stop();
@@ -487,6 +580,8 @@ int wmain(int argc, wchar_t** argv) {
         SetEnvironmentVariableW(L"RESKATE_CRASH_REPORT_URL", L"http://invalid/post");
         check(start(root) == StartResult::failed, "Invalid endpoint enabled reporter");
         endpoint_checks();
+        dump_snapshot_checks();
+        dump_retry_checks();
         attachment_checks(root);
         details_checks(root);
         queue_checks(root);

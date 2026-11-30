@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "native_bail_request.h"
 
 namespace dingosdk {
 bool start_no_bail(std::uintptr_t image_base) noexcept;
@@ -36,8 +37,14 @@ void clear_no_bail_flight() noexcept;
 // (the plugins' physics steps, grind exits): any thread, its ownership chain resolved again now.
 struct NoBailSkater {
     std::uintptr_t base{}, entity{}, core{}, context{}, rig{};
+    bool operator==(const NoBailSkater&) const = default;
 };
 bool no_bail_skater(NoBailSkater& skater) noexcept;
+// One native impact request for a measured Arcade balance failure. The complete
+// local owner is revalidated at queue and selector delivery; No Bail wins.
+std::uint64_t request_balance_bail(const NoBailSkater& observed) noexcept;
+void cancel_balance_bail() noexcept;
+NativeBailStatus balance_bail_status() noexcept;
 // At an admitted local teleport dispatch, set only the captured owner's arrival
 // preference. Unknown/replaced owners or protected board state refuse. The game
 // can retain this preference; this neither restores it nor acknowledges arrival.

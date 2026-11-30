@@ -1,4 +1,5 @@
 #include "logging_internal.h"
+#include "rotating_file.h"
 #include "Engine/Core/Debug/crash_report.h"
 #include "Engine/Core/Debug/trace.h"
 #include "Engine/Core/Console/console_core.h"
@@ -26,36 +27,44 @@ spdlog::level::level_enum native_level(Level level) noexcept {
     default: return spdlog::level::info;
     }
 }
-// FILE_APPEND_DATA chooses EOF for each WriteFile, including writes from the
-// launcher while the runtime is initializing. No independent buffered offsets.
+// Both launcher and runtime take this lock and close the file after each write.
+// Keep lock contention bounded; never wait indefinitely inside a game hook.
+class FileLock {
+public:
+    FileLock() {
+        mutex_ = CreateMutexW(nullptr, FALSE, L"Local\\ReSkateBoundedLogV1");
+        if (!mutex_) throw std::runtime_error("Cannot create log lock");
+        const auto result = WaitForSingleObject(mutex_, 10);
+        if (result != WAIT_OBJECT_0) {
+            if (result == WAIT_ABANDONED) ReleaseMutex(mutex_);
+            CloseHandle(mutex_); mutex_ = nullptr;
+            throw std::runtime_error("Log lock unavailable; evidence delivery unconfirmed");
+        }
+    }
+    ~FileLock() { if (mutex_) { ReleaseMutex(mutex_); CloseHandle(mutex_); } }
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+private:
+    HANDLE mutex_{};
+};
 class SharedFile final : public spdlog::sinks::base_sink<std::mutex> {
 public:
-    SharedFile(const std::filesystem::path& path, bool truncate) {
-        constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-        if (truncate) {
-            const auto reset = CreateFileW(path.c_str(), GENERIC_WRITE, sharing, nullptr,
-                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (reset == INVALID_HANDLE_VALUE) spdlog::throw_spdlog_ex("Cannot reset ReSkate.log", GetLastError());
-            CloseHandle(reset);
-        }
-        file_ = CreateFileW(path.c_str(), FILE_APPEND_DATA, sharing, nullptr,
-            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file_ == INVALID_HANDLE_VALUE) spdlog::throw_spdlog_ex("Cannot open ReSkate.log", GetLastError());
+    SharedFile(const std::filesystem::path& path, bool truncate)
+        : file_(path, detail::log_segment_bytes, 2) {
+        FileLock lock;
+        file_.start_session(truncate); // Preserve the last session instead of truncating it.
     }
-    ~SharedFile() override { if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_); }
 private:
     void sink_it_(const spdlog::details::log_msg& message) override {
         spdlog::memory_buf_t formatted;
         formatter_->format(message, formatted);
-        DWORD written{};
-        if (!WriteFile(file_, formatted.data(), static_cast<DWORD>(formatted.size()), &written, nullptr))
-            spdlog::throw_spdlog_ex("Cannot write ReSkate.log", GetLastError());
-        if (written != formatted.size()) spdlog::throw_spdlog_ex("Incomplete write to ReSkate.log");
+        FileLock lock;
+        file_.append(std::string_view(formatted.data(), formatted.size()));
     }
     // WriteFile already handed each message to Windows. Avoid durable disk
     // flushes in game hooks; crashes perform a final best-effort flush directly.
     void flush_() override {}
-    HANDLE file_{INVALID_HANDLE_VALUE};
+    detail::RotatingFile file_;
 };
 class WindowConsole final : public spdlog::sinks::base_sink<std::mutex> {
 public:
@@ -117,7 +126,7 @@ struct RepeatedMessage {
 };
 struct State {
     std::mutex mutex;
-    std::atomic<Level> level{Level::info};
+    std::atomic<Level> level{default_level};
     std::atomic<bool> file_output{};
     bool initialized{}, console{};
     Options options;
@@ -202,6 +211,31 @@ bool initialize(const Options& options) noexcept {
         return false;
     }
 }
+bool write_session_record(std::string_view message) noexcept {
+    detail::PreserveError preserve;
+    try {
+        if (message.empty() || message.size() > 4096 || message.find_first_of("\r\n") != std::string_view::npos)
+            return false;
+        auto& s = state();
+        std::lock_guard lock(s.mutex);
+        if (!s.initialized) return false;
+        FILETIME creation{}, exit_time{}, kernel_time{}, user_time{}, observed{};
+        if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit_time, &kernel_time, &user_time)) return false;
+        GetSystemTimeAsFileTime(&observed);
+        const auto ticks = [](FILETIME value) {
+            return (static_cast<std::uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+        };
+        const auto record = std::format("SESSION schema=1 pid={} process_created_100ns={} observed_100ns={} {}\n",
+            GetCurrentProcessId(), ticks(creation), ticks(observed), message);
+        FileLock file_lock;
+        detail::RotatingFile file(s.options.directory / L"ReSkate.session.log", detail::session_segment_bytes, 1);
+        file.append(record);
+        return true;
+    } catch (...) {
+        OutputDebugStringA("ReSkate session record delivery failed; identity remains unverified.\n");
+        return false;
+    }
+}
 bool enabled(Level level) noexcept {
     detail::PreserveError preserve;
     try { const auto minimum = state().level.load(); return level != Level::off && minimum != Level::off && level >= minimum; }
@@ -210,6 +244,57 @@ bool enabled(Level level) noexcept {
 void set_level(Level level) noexcept { detail::PreserveError preserve; try { state().level.store(level); } catch (...) {} }
 void write(Level level, Channel channel, std::string_view message) noexcept {
     write(level, default_context(channel), channel, message);
+}
+bool write_command_evidence(std::string_view message) noexcept {
+    detail::PreserveError preserve;
+    try {
+        if(message.empty())return false;
+        auto text=detail::clean(message);if(text.empty()||text!=message)return false;
+        auto& s=state();std::lock_guard lock(s.mutex);
+        const auto context=default_context(Channel::command);
+        if(!s.initialized||!s.file_output.load()||!s.loggers[static_cast<std::size_t>(context)])return false;
+        // SharedFile writes synchronously; its existing error handler clears
+        // file_output on failure/short write before the logger returns.
+        emit_locked(s,Level::info,context,Channel::command,text);
+        return s.file_output.load();
+    }catch(...){return false;}
+}
+ActiveLogReceipt active_log_receipt(std::uint64_t prefix_bytes) noexcept {
+    detail::PreserveError preserve;
+    ActiveLogReceipt receipt;
+    try {
+        auto& s=state();std::lock_guard lock(s.mutex);
+        if(!s.initialized||!s.file_output.load())return receipt;
+        FileLock file_lock;
+        const auto path=s.options.directory/L"ReSkate.log";
+        const HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+            nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return receipt;
+        struct Close {HANDLE handle;~Close(){CloseHandle(handle);}} close{file};
+        BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
+        if(!GetFileInformationByHandle(file,&info)||!GetFileSizeEx(file,&size)||size.QuadPart<0||
+           static_cast<std::uint64_t>(size.QuadPart)>detail::log_segment_bytes||
+           (prefix_bytes!=UINT64_MAX&&prefix_bytes>static_cast<std::uint64_t>(size.QuadPart)))return receipt;
+        receipt.file_id=(static_cast<std::uint64_t>(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
+        receipt.volume=info.dwVolumeSerialNumber;
+        receipt.bytes=static_cast<std::uint64_t>(size.QuadPart);
+        const auto limit=prefix_bytes==UINT64_MAX?receipt.bytes:prefix_bytes;
+        receipt.prefix_hash=14695981039346656037ull;
+        std::array<char,4096> data{};std::uint64_t read_total{};char final{};
+        while(read_total<receipt.bytes){
+            DWORD n{};const auto need=static_cast<DWORD>(std::min<std::uint64_t>(data.size(),receipt.bytes-read_total));
+            if(!ReadFile(file,data.data(),need,&n,nullptr)||n!=need)return {};
+            for(DWORD i=0;i<n;++i){
+                const auto at=read_total+i;
+                if(at<limit){receipt.prefix_hash^=static_cast<unsigned char>(data[i]);receipt.prefix_hash*=1099511628211ull;}
+                if(data[i]=='\n')++receipt.records;
+                final=data[i];
+            }
+            read_total+=n;
+        }
+        receipt.valid=!receipt.bytes||final=='\n';
+    }catch(...){return {};}
+    return receipt;
 }
 void write(Level level, Context context, Channel channel, std::string_view message) noexcept {
     detail::PreserveError preserve;

@@ -3,6 +3,7 @@
 #include "Engine/Core/Profiling/profiler.h"
 #include "overlay_internal.h"
 #include "Extension/Trainer/trainer_page.h"
+#include "Extension/ArcadeMode/arcade_balance_hud.h"
 #include "Extension/UI/Overlay/game_images.h"
 #include "plugin_overlay.h"
 #include "screen_look.h"
@@ -809,6 +810,7 @@ void render(IDXGISwapChain* presented, UINT flags) {
     const bool plugins_frame = plugins_pending();
     const bool item_browser_frame = item_browser_pending();
     const bool perf_frame = perf_hud_pending() || trainer_hud_pending();
+    const bool arcade_frame = dingosdk::arcade_mode::balance_hud_pending();
     const bool hub_frame = hub_page_pending();
     const bool grab_frame = frame_grab_pending() || depth_tap_pending() || depth_probe_pending();
     // A plugin's screen look is drawn under every frame it asks for (reskate.screen.look).
@@ -836,7 +838,7 @@ void render(IDXGISwapChain* presented, UINT flags) {
         // Hidden, the overlay still draws while a notice or chat line is on screen.
         if (s.loaded_notice_posted && !notices_pending() && !chat_frame && !game_text_frame && !skate_hud_frame &&
             !nametag_frame && !plugins_frame && !item_browser_frame && !perf_frame && !hub_frame && !map_download_frame && !mod_apply_frame && !look_frame &&
-            !shader_frame && !viewmodel_frame && !grab_frame) return;
+            !shader_frame && !viewmodel_frame && !grab_frame && !arcade_frame) return;
     } else if (!s.ui_was_interactive) {
         s.ui_was_interactive = true;
         s.last_model = {}; // Reopening immediately reads fresh state.
@@ -906,6 +908,7 @@ void render(IDXGISwapChain* presented, UINT flags) {
     draw_skate_hud();
     draw_perf_hud();
     draw_trainer_hud();
+    dingosdk::arcade_mode::draw_balance_hud();
     draw_notices();
     draw_item_browser();
     draw_plugin_dialog();

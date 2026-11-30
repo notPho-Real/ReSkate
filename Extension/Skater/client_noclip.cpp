@@ -10,9 +10,36 @@
 #include "Engine/Game/Build/20260929/launches.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
 #include "Engine/Game/Build/20260929/offboard_flight.h"
+#include "Engine/Game/Build/20260929/arcade_native_probe.h"
+#include "Engine/Game/Build/20260929/skater_state.h"
+#include "Engine/Game/Build/20260929/skater_body.h"
+#include "Engine/Game/Build/20260929/rigid_bodies.h"
+#include "Engine/Game/Abi/orientation_target.h"
+#include "Engine/Game/Build/20260929/body_drive.h"
+#include "Extension/World/native_body_drive.h"
+#include "Extension/Profile/local_profile_runtime.h"
+#include "Engine/Game/Multiplayer/session_tools.h"
+#include "Extension/ArcadeMode/arcade_movement.h"
+#include "Extension/ArcadeMode/arcade_mode.h"
+#include "Extension/ArcadeMode/arcade_push.h"
+#include "Extension/ArcadeMode/arcade_ground_motion_step.h"
+#include "Extension/ArcadeMode/arcade_ground_writer_observation.h"
+#include "Extension/ArcadeMode/arcade_air_motion.h"
+#include "Extension/ArcadeMode/arcade_vert_runtime.h"
+#include "Engine/Game/Build/20260929/placement_adapters.h"
+#include "Extension/ArcadeMode/arcade_wallplant_runtime.h"
+#include "Extension/ArcadeMode/arcade_custom_flatland_runtime.h"
+#include "Extension/ArcadeMode/arcade_flatland_surface.h"
+#include "Extension/ArcadeMode/arcade_native_wall_contact.h"
+#include "Extension/ArcadeMode/arcade_wallplant_hold.h"
+#include "Extension/ArcadeMode/arcade_ground_rotation.h"
 #include "free_flight.h"
+#include "Extension/Trainer/trainer_jump.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 namespace dingosdk::client_source::detail {
 namespace {
@@ -33,7 +60,8 @@ bool body_writable(std::size_t index, std::uintptr_t body) {
         cache.until = now + 1000;
     }
     if (cache.bodies[index] == body) return true;
-    if (!source_writable(body + 0x60, 0x20)) return false;
+    // Validate the complete flags/linear/angular region before either writer.
+    if (!source_writable(body + 0x60, 0x40)) return false;
     cache.bodies[index] = body;
     return true;
 }
@@ -53,6 +81,18 @@ template<class T> void body_write(std::uintptr_t address, const T& value) {
     T written{};
     source_require(memory::peek(address, written) && written == value, "Debug setting write could not be verified.");
 }
+// Shared by ordinary motion and the pending-only chooser handoff. All callers
+// stage and revalidate their entire original snapshot before this write loop.
+template<class Parts,class Vectors,class Flags,class Completed>
+void write_arcade_bodies(const Parts& parts,const Vectors& velocities,const Vectors& spins,
+        const Flags& flags,bool linear,bool angular,Completed completed) {
+    for(std::size_t i=0;i<parts.size();++i) {
+        if(linear)body_write(parts[i]+0x70,velocities[i]);
+        if(angular)body_write(parts[i]+0x90,spins[i]);
+        body_write(parts[i]+0x60,flags[i]|(linear?8u:0u)|(angular?0x20u:0u));
+        completed();
+    }
+}
 }
 std::atomic<bool>& noclip_hold_flag() { static std::atomic<bool> value{}; return value; }
 bool noclip_held() noexcept { return noclip_hold_flag().load(std::memory_order_acquire); }
@@ -64,7 +104,7 @@ void debug_stop_noclip(InteractiveDebug& debug) noexcept {
 }
 NoclipBodies debug_noclip_bodies(std::uintptr_t base, std::uintptr_t client, std::uintptr_t entity) {
     overlay::DebugModel skater;
-    (void)debug_skater(base, client, skater);
+    const auto transform = debug_skater(base, client, skater);
     source_require(skater.skater_identity == entity, "Skater changed; flight stopped.");
     SourceReader reader;
     const auto collection = reader.pointer(entity, 0x70);
@@ -73,6 +113,9 @@ NoclipBodies debug_noclip_bodies(std::uintptr_t base, std::uintptr_t client, std
         "Skater physics ownership changed.");
     NoclipBodies result;
     result.root = skater.skater_position;
+    result.forward = {transform[8], 0, transform[10]};
+    result.up = {transform[4], transform[5], transform[6]};
+    result.matrix = transform;
     result.core = reader.pointer(component, 0x70);
     source_require(reader.pointer(result.core) == base + addr::no_bail::bail_core_vtable, "Skater physics is unavailable.");
     const auto board = reader.pointer(reader.pointer(result.core, 0x430), 0x18);
@@ -290,40 +333,88 @@ constexpr int held_steps = 36;       // a push flagged this long is held (a tap 
 constexpr int hold_steps = 360;      // how long after a push the game holds its speed
 struct PushSpeed {
     std::atomic<float> factor{1}, stock{9.25f}, cruise{};
-    std::uintptr_t client{}, entity{};
+    std::atomic<std::uintptr_t> client{}, entity{};
     std::atomic<ULONGLONG> expires{};
+    std::atomic<ULONGLONG> arcade_expires{};
+    std::atomic<bool> arcade_crouched{};
+    std::atomic<std::uint64_t> arcade_epoch{};
+    // Physics thread only.
+    int pushing{}, since_push{hold_steps};
+    bool carried{}; // a held push is being carried past the game's last step
+    arcade_mode::GroundDrive arcade_drive;
+    arcade_mode::GroundMotionStep arcade_drive_steps;
+    arcade_mode::NativePushContact arcade_push_contacts;
+    NoBailSkater arcade_owner{};
+    std::uint64_t drive_epoch{};
     // A plugin's cruise control (set_plugin_cruise): the speed to ride at (0 none), whether it may
     // ease the skater off, and until when it holds.
     std::atomic<float> plugin{};
     std::atomic<bool> plugin_slow{};
     std::atomic<ULONGLONG> plugin_expires{};
     // Physics thread only.
-    int pushing{}, since_push{hold_steps};
-    bool carried{}; // a held push is being carried past the game's last step
     float reached{}; // the speed pushing has been carried to past the game's own ceiling (0: none)
 };
 PushSpeed& push_speed() { static auto* value = new PushSpeed; return *value; }
+bool read_arcade_air(arcade_mode::AirMotionIntent& out, arcade_mode::NativeManualContact* manual = nullptr,
+                     arcade_mode::GroundTurnCommand* ground_turn = nullptr) noexcept;
 void trainer_push_speed(std::uintptr_t core) noexcept {
     auto& p = push_speed();
+    const auto now = GetTickCount64();
+    const auto arcade_until = p.arcade_expires.load(std::memory_order_acquire);
+    const bool arcade = arcade_until >= now && arcade_until - now <= 150 && !multiplayer_session_active();
     const float factor = p.factor.load(std::memory_order_relaxed), cruise = p.cruise.load(std::memory_order_relaxed);
     const ULONGLONG ticks = GetTickCount64();
     const float plugin = ticks < p.plugin_expires.load(std::memory_order_acquire) ? p.plugin.load(std::memory_order_relaxed) : 0.0f;
     const bool plugin_slow = plugin > 0 && p.plugin_slow.load(std::memory_order_relaxed);
-    if ((factor == 1 && cruise <= 0 && plugin <= 0) || ticks >= p.expires.load(std::memory_order_acquire)) return;
+    if ((!arcade && factor == 1 && cruise <= 0 && plugin <= 0) || ticks >= p.expires.load(std::memory_order_acquire)) return;
     const auto watch = watched_physics_state();
-    if (!watch.valid || watch.state != 100) return; // riding the ground
+    if (!watch.valid || (watch.state != 100 && !(arcade && watch.state == 103))) {
+        p.arcade_drive.reset(); p.arcade_push_contacts.reset();
+        return;
+    }
     SourceLastError error;
     auto& state = source_state();
     if (!state.initialized.load(std::memory_order_acquire) || state.busy.test_and_set(std::memory_order_acquire)) return;
     SourceBusyScope scope{state.busy};
     try {
         const auto bodies = debug_noclip_bodies(state.trial.base, p.client, p.entity);
-        if (bodies.core != core || bodies.offboard || bodies.parts.empty()) return;
+        if (bodies.core != core || bodies.offboard || bodies.parts.empty()) {
+            p.arcade_drive.reset(); p.arcade_push_contacts.reset(); return;
+        }
         SourceReader reader;
         const float target = reader.value<float>(bodies.context, 0x17f4);
         // What the game's brake code tests: a brake held (bit 2) or one squeezed by some amount (bit 1, +0x1880).
         const auto requests = reader.value<std::uint32_t>(bodies.context, 0x13c4);
         const bool braking = (requests & 4u) != 0 || ((requests & 2u) != 0 && std::abs(reader.value<float>(bodies.context, 0x1880)) > 0.05f);
+        bool arcade_safe{}, arcade_start{}, arcade_crouched{};
+        arcade_mode::NativeInputFrame drive_frame{};
+        if (arcade) {
+            const auto epoch = p.arcade_epoch.load(std::memory_order_relaxed);
+            if (epoch != p.drive_epoch) {
+                p.arcade_drive.reset(); p.arcade_push_contacts.reset(); p.drive_epoch = epoch;
+            }
+            namespace native = game::build::v20260929::arcade_native_probe;
+            const auto contacts = reader.value<std::uint32_t>(bodies.context, native::request_words + 4) & 0xc000u;
+            const auto physics = reader.value<std::uint32_t>(bodies.context, native::selected_state);
+            const auto mode = reader.value<std::uint32_t>(bodies.rig_wrapper, native::crouch_mode);
+            NoBailSkater owner{};
+            if (!no_bail_skater(owner)) { p.arcade_drive.reset(); p.arcade_push_contacts.reset(); return; }
+            if (owner != p.arcade_owner) {
+                p.arcade_drive.reset(); p.arcade_push_contacts.reset(); p.arcade_owner = owner;
+            }
+            arcade_mode::NativeRequestSample sampled{};sampled.valid=true;sampled.state=physics;sampled.crouch_mode=mode;
+            sampled.words[0]=requests;sampled.words[1]=contacts;
+            drive_frame = arcade_mode::native_air_context(now,{owner.base,owner.entity,owner.core,owner.context,owner.rig},sampled);
+            const bool contact_recovery = p.arcade_push_contacts.poll(now, true, physics, mode, contacts,
+                (requests & 0x40u) != 0, false);
+            const auto ground = arcade_mode::ground_motion_context(physics, mode, contacts,
+                (requests & 0x40u) || contact_recovery, braking, p.arcade_crouched.load(std::memory_order_relaxed));
+            arcade_start = ground.may_start; arcade_crouched = ground.crouched;
+            arcade_safe = ground.eligible && !state.trial.debug.park_editor && !bodies.wipeout &&
+                reader.value<std::uint8_t>(p.entity, 0x7e0) == 0 && no_bail_skater(owner) &&
+                owner.base == state.trial.base && owner.entity == p.entity && owner.core == core &&
+                owner.context == bodies.context && owner.rig == bodies.rig_wrapper;
+        }
         std::array<std::array<float, 3>, 32> velocities{};
         std::array<std::uint32_t, 32> flags{};
         const auto count = std::min<std::size_t>(bodies.parts.size(), velocities.size());
@@ -332,6 +423,48 @@ void trainer_push_speed(std::uintptr_t core) noexcept {
             flags[i] = reader.value<std::uint32_t>(bodies.parts[i], 0x60);
         }
         reader.verify();
+        if (arcade) {
+            if (!arcade_safe) { p.arcade_drive.reset(); p.arcade_push_contacts.reset(); return; }
+            arcade_mode::AirMotionIntent controls{};
+            const bool controls_current = read_arcade_air(controls) && controls.enabled &&
+                now >= controls.sampled_at && now-controls.sampled_at <= 150 &&
+                controls.angular_proof.same_owner_observation(drive_frame,now) && controls.ground_controls.known;
+            const auto drive_step = p.arcade_drive_steps.consume(drive_frame,now,controls_current);
+            if (!drive_step) {
+                if (drive_step.status == arcade_mode::GroundStepStatus::unavailable) p.arcade_drive.reset();
+                return;
+            }
+            if (drive_step.baseline) p.arcade_drive.reset();
+            if (!controls.ground_controls.can_kick(std::hypot(std::hypot(velocities[0][0],velocities[0][2]),velocities[0][1]),arcade_crouched)) {
+                p.arcade_drive.reset(); return;
+            }
+            const float change = p.arcade_drive.step(drive_step.seconds, bodies.root, velocities[0],
+                arcade_crouched, arcade_start);
+            const float speed = std::hypot(velocities[0][0], velocities[0][2]);
+            if (!(change > .0001f)) return;
+            const auto direction = speed >= .05f ?
+                std::array<float, 3>{velocities[0][0], 0, velocities[0][2]} : bodies.forward;
+            const float direction_length = std::hypot(direction[0], direction[2]);
+            if (!std::isfinite(direction_length) || direction_length < .05f ||
+                (speed < .05f && (direction_length < .5f || direction_length > 1.5f))) {
+                p.arcade_drive.reset(); return;
+            }
+            const float dx = direction[0] / direction_length * change, dz = direction[2] / direction_length * change;
+            // Validate the complete batch before any native write; uniform
+            // additions preserve articulated relative and vertical momentum.
+            if (!arcade_mode::GroundDrive::apply_bodies({velocities.data(),count},dx,dz)) {
+                p.arcade_drive.reset(); p.arcade_push_contacts.reset(); return;
+            }
+            reader.verify();
+            NoBailSkater after{};
+            source_require(no_bail_skater(after) && after == p.arcade_owner,
+                "Ground acceleration ownership changed before writing.");
+            for (std::size_t i = 0; i < count; ++i) {
+                body_write(bodies.parts[i] + 0x70, velocities[i]);
+                body_write(bodies.parts[i] + 0x60, flags[i] | 8u);
+            }
+            return;
+        }
         if (requests & 0x40u) { // the push request the game's own push code tests
             ++p.pushing;
             p.since_push = 0;
@@ -378,7 +511,1658 @@ void trainer_push_speed(std::uintptr_t core) noexcept {
             body_write(bodies.parts[i] + 0x70, velocities[i]);
             body_write(bodies.parts[i] + 0x60, flags[i] | 8u);
         }
-    } catch (...) {}
+    } catch (...) { p.arcade_drive.reset(); p.arcade_push_contacts.reset(); }
+}
+// The command channel has one serialized Arcade producer. Native callbacks
+// take one coherent snapshot; they never wait for an input-thread publication.
+// Payload fields share their enclosing command/readiness seqlock. These are
+// copied original physics facts, not a native action clock or a fresh sample.
+struct AtomicAirSpinProof {
+    std::array<std::atomic<std::uintptr_t>,5> owner{};
+    std::atomic<std::uint64_t> generation{}, episode{}, departure{}, step{}, sampled{};
+    std::atomic<bool> valid{}, airborne{};
+    void store(const arcade_mode::NativeAirSpinProof& p) noexcept {
+        const std::array links{p.owner.base,p.owner.entity,p.owner.core,p.owner.context,p.owner.rig};
+        for(std::size_t i=0;i<links.size();++i)owner[i].store(links[i],std::memory_order_relaxed);
+        generation.store(p.owner_generation,std::memory_order_relaxed);episode.store(p.episode,std::memory_order_relaxed);
+        departure.store(p.departure,std::memory_order_relaxed);step.store(p.physics_step,std::memory_order_relaxed);
+        sampled.store(p.sampled_at,std::memory_order_relaxed);valid.store(p.valid,std::memory_order_relaxed);airborne.store(p.airborne,std::memory_order_relaxed);
+    }
+    arcade_mode::NativeAirSpinProof load() const noexcept {
+        return {{owner[0].load(std::memory_order_relaxed),owner[1].load(std::memory_order_relaxed),owner[2].load(std::memory_order_relaxed),
+            owner[3].load(std::memory_order_relaxed),owner[4].load(std::memory_order_relaxed)},generation.load(std::memory_order_relaxed),
+            episode.load(std::memory_order_relaxed),departure.load(std::memory_order_relaxed),step.load(std::memory_order_relaxed),
+            sampled.load(std::memory_order_relaxed),valid.load(std::memory_order_relaxed),airborne.load(std::memory_order_relaxed)};
+    }
+};
+struct ArcadeAir {
+    std::atomic<std::uint64_t> version{}, sampled{}, release_sequence{}, release_at{}, ready_until{}, epoch{};
+    std::atomic<unsigned> charge{}, ground_controls{}, spin_mode{}, spin_facts{};
+    std::atomic<std::int32_t> native_launch_id{}, native_followup_id{};
+    std::atomic<std::uint64_t> spin_epoch{},spin_serial{},left_pressed_at{},right_pressed_at{};
+    std::atomic<std::int64_t> spin_balance{};
+    std::atomic<float> yaw_rate{};
+    std::atomic<bool> enabled{}, angular_allowed{};
+    std::array<std::atomic<std::uintptr_t>,5> manual_owner{};
+    std::atomic<std::uint64_t> manual_sampled{};
+    std::atomic<std::uint32_t> manual_contacts{};
+    std::atomic<bool> manual_admitted{};
+    std::array<std::atomic<std::uint64_t>,3> manual_generations{};
+    AtomicAirSpinProof spin_proof, ready_proof;
+    arcade_mode::AtomicLaunchDescriptor launch;
+    std::atomic<std::uint64_t> turn_serial{},turn_at{},turn_step{},turn_sampled{};
+    std::array<std::atomic<std::uint64_t>,3> turn_generations{};
+    std::atomic<std::uint64_t> ready_version{};
+    // SourceState::busy protects the remaining physics/motion-thread state.
+    arcade_mode::AirMotion controller;
+    arcade_mode::GroundResistance ground_resistance;
+    arcade_mode::GroundMotionStep ground_steps;
+    arcade_mode::GroundYaw ground_yaw;
+    arcade_mode::GroundTurnAngularLease turn_write, air_write;
+    arcade_mode::GroundYawOutput ground_output{};
+    arcade_mode::AirMotionOutput output{};
+    bool vert_aligning{};
+    arcade_mode::NativeAirSpinProof output_proof{};
+    NoBailSkater owner{};
+    std::uintptr_t client{};
+    std::uint64_t stepped_at{}, generation{};
+};
+ArcadeAir& arcade_air() { static auto* value = new ArcadeAir; return *value; }
+bool read_arcade_air(arcade_mode::AirMotionIntent& out, arcade_mode::NativeManualContact* manual,
+                     arcade_mode::GroundTurnCommand* ground_turn) noexcept {
+    auto& a = arcade_air();
+    const auto before = a.version.load(std::memory_order_acquire);
+    if (before & 1u) return false;
+    arcade_mode::AirMotionIntent candidate = {a.enabled.load(std::memory_order_relaxed), a.angular_allowed.load(std::memory_order_relaxed),
+        a.sampled.load(std::memory_order_relaxed), a.release_sequence.load(std::memory_order_relaxed),
+        a.release_at.load(std::memory_order_relaxed), a.charge.load(std::memory_order_relaxed),
+        a.yaw_rate.load(std::memory_order_relaxed), a.epoch.load(std::memory_order_relaxed)};
+    candidate.angular_proof = a.spin_proof.load();
+    candidate.launch = a.launch.load();
+    candidate.native_launch_id = a.native_launch_id.load(std::memory_order_relaxed);
+    candidate.native_followup_id = a.native_followup_id.load(std::memory_order_relaxed);
+    const arcade_mode::GroundTurnCommand candidate_turn{a.turn_serial.load(std::memory_order_relaxed),a.turn_at.load(std::memory_order_relaxed),
+        {a.turn_generations[0].load(std::memory_order_relaxed),a.turn_generations[1].load(std::memory_order_relaxed),a.turn_generations[2].load(std::memory_order_relaxed)},
+        a.turn_step.load(std::memory_order_relaxed),a.turn_sampled.load(std::memory_order_relaxed)};
+    candidate.ground_controls = arcade_mode::GroundControl::decode(a.ground_controls.load(std::memory_order_relaxed));
+    candidate.spin = {a.spin_mode.load(std::memory_order_relaxed)==1 ? arcade_mode::SpinMode::tap : arcade_mode::SpinMode::held,
+        a.spin_epoch.load(std::memory_order_relaxed),a.spin_serial.load(std::memory_order_relaxed),a.spin_balance.load(std::memory_order_relaxed),
+        arcade_mode::SpinFacts::decode(a.spin_facts.load(std::memory_order_relaxed)),
+        a.left_pressed_at.load(std::memory_order_relaxed),a.right_pressed_at.load(std::memory_order_relaxed),
+        (a.spin_facts.load(std::memory_order_relaxed)&0x100u)!=0};
+    arcade_mode::NativeManualContact candidate_manual{};
+    if (manual) {
+        for (std::size_t i=0;i<candidate_manual.owner.size();++i) candidate_manual.owner[i]=a.manual_owner[i].load(std::memory_order_relaxed);
+        candidate_manual.sampled_at=a.manual_sampled.load(std::memory_order_relaxed);
+        candidate_manual.contacts=a.manual_contacts.load(std::memory_order_relaxed);
+        candidate_manual.admitted=a.manual_admitted.load(std::memory_order_relaxed);
+        candidate_manual.owner_generation=a.manual_generations[0].load(std::memory_order_relaxed);
+        candidate_manual.contact_generation=a.manual_generations[1].load(std::memory_order_relaxed);
+        candidate_manual.action_generation=a.manual_generations[2].load(std::memory_order_relaxed);
+    }
+    if (before != a.version.load(std::memory_order_acquire)) return false;
+    out = candidate;
+    if (manual) *manual = candidate_manual;
+    if (ground_turn) *ground_turn = candidate_turn;
+    return true;
+}
+void wallplant_read_current_intent(arcade_mode::AirMotionIntent& intent,std::uint64_t& now,
+        std::uint64_t generation) {
+    source_require(read_arcade_air(intent,nullptr,nullptr),"wallplant_intent_publication_busy");
+    // Input can publish after controller arbitration releases its lock. Compare
+    // the completed snapshot against a subsequent clock read, never the clock
+    // from before that publication. The original frame/hold deadlines stay fixed.
+    now=GetTickCount64();
+    source_require(intent.enabled,"wallplant_intent_disabled");
+    source_require(!generation || intent.generation==generation,"wallplant_intent_generation_changed");
+    source_require(now>=intent.sampled_at,"wallplant_intent_clock_reversed");
+    source_require(now-intent.sampled_at<=150,"wallplant_intent_expired");
+    source_require(!multiplayer_session_active(),"wallplant_intent_multiplayer");
+}
+struct WallplantBodyObservation {
+    std::array<float,3> root{},board{},forward{},velocity0{},velocity8{};
+    std::uint32_t pending0{},pending8{};
+};
+// Entity placement is a drive reference, not a physical-body measurement.
+// Read the same owned body records used by the native transform getter.
+WallplantBodyObservation wallplant_body_observation(const NoclipBodies& bodies,SourceReader& reader) {
+    namespace body=game::build::v20260929::skater_state;
+    WallplantBodyObservation out;
+    std::array<float,16> root{},board{};
+    for(unsigned row=0;row<4;++row) {
+        const auto root_row=reader.value<std::array<float,4>>(bodies.parts[body::board_root_body],
+            addr::skater_body::body_transform_offset+row*16);
+        const auto board_row=reader.value<std::array<float,4>>(bodies.parts[spawn::reference_body_index],
+            addr::skater_body::body_transform_offset+row*16);
+        std::copy(root_row.begin(),root_row.end(),root.begin()+row*4);
+        std::copy(board_row.begin(),board_row.end(),board.begin()+row*4);
+    }
+    source_require(valid_flight_transform(root) && valid_flight_transform(board),"hold_physical_transform");
+    for(unsigned axis=0;axis<3;++axis) {
+        out.root[axis]=root[12+axis];out.board[axis]=board[12+axis];out.forward[axis]=board[8+axis];
+    }
+    out.velocity0=reader.value<std::array<float,3>>(bodies.parts[body::board_root_body],body::body_velocity_offset);
+    out.velocity8=reader.value<std::array<float,3>>(bodies.parts[spawn::reference_body_index],body::body_velocity_offset);
+    for(unsigned axis=0;axis<3;++axis)
+        source_require(std::isfinite(out.velocity0[axis]) && std::isfinite(out.velocity8[axis]),"hold_physical_velocity");
+    out.pending0=reader.value<std::uint32_t>(bodies.parts[body::board_root_body],body::body_pending_flags_offset);
+    out.pending8=reader.value<std::uint32_t>(bodies.parts[spawn::reference_body_index],body::body_pending_flags_offset);
+    // Include the transform and velocity reads in one checked snapshot.
+    reader.verify();
+    return out;
+}
+struct WallplantPhysicalHold {
+    arcade_mode::WallplantCommand command{};
+    NoBailSkater owner{};
+    std::uintptr_t client{},entity{};
+    std::uint64_t started{},intent_generation{},targets{},first_target{},last_target{};
+    std::array<float,3> entry_root{},last_root{},last_velocity{},readback0{},readback8{},actual_forward{};
+    float maximum_drift{};
+    WallplantBodyObservation physical{},entry_physical{};
+    game::orientation_target::Result orientation{};
+    float orientation_limit{};
+    body_hit_identity::NativeHandle driven_body{};
+    std::array<float,16> entry_entity_matrix{},entry_board_matrix{};
+    std::array<float,16> orientation_reference{};
+    bool orientation_reference_owned{};
+    std::uint64_t physical_targets{};
+    std::uintptr_t native_departure{};
+    bool departure_attempted{},departure_submitted{};
+};
+// Payload is protected by SourceState::busy; idle physics/target callbacks only
+// read the atomic hint. Runtime cancellation never needs the source lock.
+WallplantPhysicalHold& wallplant_physical_hold() {static WallplantPhysicalHold value;return value;}
+std::atomic<std::uintptr_t> wallplant_hold_core{};
+body_drive::NativeDrive& wallplant_native_drive() {static body_drive::NativeDrive value;return value;}
+
+struct WallplantReleasedDeparture {
+    WallplantPhysicalHold release{};
+    arcade_mode::NativeInputFrame frame{};
+    std::uintptr_t object{};
+    std::uint64_t at{};
+    std::array<float,16> orientation_reference{};
+    std::uint64_t orientation_targets{};
+};
+WallplantReleasedDeparture& wallplant_released_departure() {static WallplantReleasedDeparture value;return value;}
+std::atomic<std::uintptr_t> wallplant_released_core{};
+// A short read-only window across the same release. This never grants a writer
+// or trajectory request and cannot prolong the physical hold.
+struct WallplantReleaseObservation {
+    WallplantPhysicalHold release{};
+    std::uint64_t at{};
+    unsigned remaining{};
+};
+WallplantReleaseObservation& wallplant_release_observation() {static WallplantReleaseObservation value;return value;}
+std::atomic<std::uintptr_t> wallplant_observed_release_core{};
+void wallplant_hold_log(const WallplantPhysicalHold& hold,const char* phase,const char* reason,
+        std::uint64_t now,std::uint32_t selected) noexcept {
+    try {
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT HOLD: occurrence={} contact={} phase={} reason={} ms={} started={} elapsed={} state={} targets={} first_target={} last_target={} entity_root={},{},{} anchor={},{},{} maximum_entity_target_error={} velocity={},{},{} exit={},{},{} pending_readback0={},{},{} pending_readback8={},{},{} entry_entity_root={},{},{} incoming={},{},{} reflected={},{},{} hold_forward={},{},{} target_normal={},{},{} entity_forward={},{},{} native_orientation_limit={} requested_orientation_error={} applied_orientation_error={} orientation_fraction={} native_drive=temporary_joint physical_targets={} hard_anchor_verified=false.",
+            hold.command.input_sequence,hold.command.contact,phase,reason,now,hold.started,
+            now>=hold.started?now-hold.started:0,selected,hold.targets,hold.first_target,hold.last_target,
+            hold.last_root[0],hold.last_root[1],hold.last_root[2],hold.command.anchor[0],
+            hold.command.anchor[1],hold.command.anchor[2],hold.maximum_drift,
+            hold.last_velocity[0],hold.last_velocity[1],hold.last_velocity[2],
+            hold.command.after[0],hold.command.after[1],hold.command.after[2],
+            hold.readback0[0],hold.readback0[1],hold.readback0[2],hold.readback8[0],hold.readback8[1],hold.readback8[2],
+            hold.entry_root[0],hold.entry_root[1],hold.entry_root[2],
+            hold.command.incoming[0],hold.command.incoming[1],hold.command.incoming[2],
+            hold.command.reflected[0],hold.command.reflected[1],hold.command.reflected[2],
+            hold.command.hold_forward[0],hold.command.hold_forward[1],hold.command.hold_forward[2],
+            hold.command.contact_normal[0],hold.command.contact_normal[1],hold.command.contact_normal[2],
+            hold.actual_forward[0],hold.actual_forward[1],hold.actual_forward[2],
+            hold.orientation_limit,hold.orientation.requested_error,hold.orientation.applied_error,hold.orientation.fraction,hold.physical_targets);
+        const auto& p=hold.physical;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT BODY: occurrence={} contact={} phase={} ms={} state={} root={},{},{} board={},{},{} forward={},{},{} velocity0={},{},{} velocity8={},{},{} pending0={} pending8={} entry_root={},{},{} entry_board={},{},{} physical_integration_verified=false.",
+            hold.command.input_sequence,hold.command.contact,phase,now,selected,
+            p.root[0],p.root[1],p.root[2],p.board[0],p.board[1],p.board[2],p.forward[0],p.forward[1],p.forward[2],
+            p.velocity0[0],p.velocity0[1],p.velocity0[2],p.velocity8[0],p.velocity8[1],p.velocity8[2],p.pending0,p.pending8,
+            hold.entry_physical.root[0],hold.entry_physical.root[1],hold.entry_physical.root[2],
+            hold.entry_physical.board[0],hold.entry_physical.board[1],hold.entry_physical.board[2]);
+    } catch(...) {}
+}
+void wallplant_hold_cancel(const char* reason,std::uint64_t now,std::uint32_t selected=0) noexcept {
+    auto& hold=wallplant_physical_hold();
+    if(!hold.command)return;
+    // A target callback may run on a different native producer. If removal
+    // cannot run here, the velocity wrapper services it before ordinary motion.
+    const bool detached=wallplant_native_drive().stop();
+    const auto cancelled=hold;hold={};wallplant_hold_core.store(0,std::memory_order_release);
+    if(!detached)logging::log(logging::Level::error,logging::Channel::skater,
+        "ARCADE WALLPLANT DRIVE: occurrence={} cleanup_pending=true uncertain={}.",
+        cancelled.command.input_sequence,wallplant_native_drive().uncertain());
+    arcade_mode::wallplant_runtime::finish_hold(cancelled.command,false,now);
+    wallplant_hold_log(cancelled,"cancel",reason,now,selected);
+}
+struct WallplantOrientationSnapshot {
+    std::array<float,16> actual{},local_root{};
+    std::array<float,3> root_spin{},reference_spin{};
+    float limit{};
+    std::uintptr_t root_body{},reference_body{};
+};
+WallplantOrientationSnapshot wallplant_orientation_snapshot(const arcade_mode::NativeInputOwner& owner,
+        SourceReader& reader) {
+    namespace native=addr::skater_state;
+    for(const auto& contract:spawn::orientation_limit_contracts) {
+        std::array<unsigned char,32> bytes{};
+        source_require(reader.raw(owner.base+contract.rva,bytes.data(),bytes.size()) &&
+            bytes==contract.bytes,"hold_orientation_contract");
+    }
+    const auto board=reader.pointer(reader.pointer(owner.core,native::board_holder_offset),native::board_physics_offset);
+    source_require(reader.pointer(board)==owner.base+native::board_physics_vtable,"hold_orientation_board");
+    const auto parts=reader.pointer(board,native::physics_bodies_offset);
+    source_require(reader.value<std::uint32_t>(parts,0)==native::board_body_count,"hold_orientation_layout");
+    const auto at=parts+spawn::reference_body_index*native::physics_body_size;
+    source_require(reader.pointer(at,native::body_owner_offset)==board,"hold_orientation_body_owner");
+    WallplantOrientationSnapshot result;
+    result.root_body=parts;result.reference_body=at;
+    source_require(reader.pointer(parts,native::body_owner_offset)==board,"hold_orientation_root_owner");
+    result.root_spin=reader.value<std::array<float,3>>(parts,native::body_spin_offset);
+    result.reference_spin=reader.value<std::array<float,3>>(at,native::body_spin_offset);
+    for(unsigned row=0;row<4;++row) {
+        const auto actual=reader.value<std::array<float,4>>(at,addr::skater_body::body_transform_offset+row*16);
+        const auto local=reader.value<std::array<float,4>>(owner.rig,spawn::rig_local_root+row*16);
+        std::copy(actual.begin(),actual.end(),result.actual.begin()+row*4);
+        std::copy(local.begin(),local.end(),result.local_root.begin()+row*4);
+    }
+    const auto configuration=reader.pointer(owner.base+spawn::physics_configuration)+spawn::orientation_configuration;
+    result.limit=3.14159265358979323846f;
+    for(auto offset:spawn::orientation_limit_offsets) {
+        const auto limit=reader.value<float>(configuration,offset);
+        source_require(std::isfinite(limit) && limit>0 && limit<=3.14159265358979323846f,
+            "hold_orientation_limit");
+        result.limit=std::min(result.limit,limit);
+    }
+    // Keep these watches in the caller's transaction. A separately verified
+    // snapshot can expire while the target is composed, before it is written.
+    return result;
+}
+struct WallplantDriveWitness {
+    body_hit_identity::NativeHandle body{};
+    std::array<float,16> matrix{};
+};
+WallplantDriveWitness wallplant_drive_witness(const NoBailSkater& owner,SourceReader& reader) {
+    namespace native=addr::skater_state;
+    const auto& pin=addr::body_drive::board_handle_consumer;
+    std::array<unsigned char,32> code{};
+    source_require(reader.raw(owner.base+pin.rva,code.data(),code.size()) && code==pin.bytes,
+        "drive_body_contract");
+    const auto holder=reader.pointer(owner.core,native::board_holder_offset);
+    const auto board=reader.pointer(holder,native::board_physics_offset);
+    source_require(reader.pointer(board)==owner.base+native::board_physics_vtable,"drive_board_owner");
+    const auto parts=reader.pointer(board,native::physics_bodies_offset);
+    source_require(reader.value<std::uint32_t>(parts,0)==native::board_body_count,"drive_board_count");
+    const auto part=parts+addr::body_drive::board_reference_index*native::physics_body_size;
+    source_require(reader.pointer(part,native::body_owner_offset)==board,"drive_part_owner");
+    const auto handles=reader.pointer(holder,addr::body_drive::board_handles);
+    WallplantDriveWitness out;
+    out.body=reader.value<body_hit_identity::NativeHandle>(handles,
+        addr::body_drive::board_reference_index*sizeof(body_hit_identity::NativeHandle));
+    for(unsigned row=0;row<4;++row) {
+        const auto lanes=reader.value<std::array<float,4>>(part,addr::skater_body::body_transform_offset+row*16);
+        std::copy(lanes.begin(),lanes.end(),out.matrix.begin()+row*4);
+    }
+    source_require(valid_flight_transform(out.matrix),"drive_body_transform");
+    return out;
+}
+body_drive::Pose wallplant_drive_pose(const std::array<float,16>& matrix) {
+    source_require(valid_flight_transform(matrix),"drive_pose");
+    const auto q=game::orientation_target::quaternion(matrix);
+    return {float(q[0]),float(q[1]),float(q[2]),float(q[3]),matrix[12],matrix[13],matrix[14],1};
+}
+enum class WallplantDriveFrame { entity, board };
+bool wallplant_physical_target(WallplantDriveFrame frame,const std::array<float,16>& entry_entity,
+    const std::array<float,16>& entry_board,const std::array<float,16>& reference,
+    std::array<float,16>& target) noexcept;
+void wallplant_update_physical_drive(WallplantDriveFrame frame,const std::array<float,16>& reference,SourceReader& reader) {
+    auto& hold=wallplant_physical_hold();
+    source_require(hold.command && wallplant_native_drive().active(),"drive_hold_inactive");
+    const auto witness=wallplant_drive_witness(hold.owner,reader);
+    source_require(witness.body==hold.driven_body,"drive_body_changed");
+    std::array<float,16> target{};
+    source_require(wallplant_physical_target(frame,hold.entry_entity_matrix,hold.entry_board_matrix,reference,target),
+        "drive_reference_frame");
+    reader.verify();
+    source_require(wallplant_native_drive().update(witness.body,wallplant_drive_pose(target)),"drive_target_failed");
+    if(hold.physical_targets!=UINT64_MAX)++hold.physical_targets;
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE WALLPLANT JOINT TARGET: occurrence={} contact={} ms={} body_index={} body_generation={} target={},{},{} forward={},{},{} target_count={} physical_integration_verified=false.",
+        hold.command.input_sequence,hold.command.contact,GetTickCount64(),witness.body.index,witness.body.generation,
+        target[12],target[13],target[14],target[8],target[9],target[10],hold.physical_targets);
+}
+void wallplant_cleanup_physical_drive() noexcept {
+    // A stale native query cannot extend a physical constraint indefinitely.
+    // Read runtime permission before acquiring the native transaction lock.
+    const auto held=arcade_mode::wallplant_runtime::held_command();
+    const auto now=GetTickCount64();
+    auto& state=source_state();
+    if(state.busy.test_and_set(std::memory_order_acquire))return;
+    SourceBusyScope scope{state.busy};
+    if(!wallplant_native_drive().occupied())return;
+    auto& hold=wallplant_physical_hold();
+    if(hold.command) {
+        const auto seconds=hold.command.native.physics_seconds;
+        const bool step_valid=std::isfinite(seconds) && seconds>0 && seconds<=.1f;
+        const auto grace=step_valid?static_cast<std::uint64_t>(std::ceil(seconds*1000.0)):0;
+        if(!held || held.input_sequence!=hold.command.input_sequence || held.contact!=hold.command.contact ||
+           !step_valid || now<hold.started ||
+           now-hold.started>arcade_mode::WallplantHoldContinuity::duration_ms+grace) {
+            wallplant_hold_cancel("drive_expired_or_withdrawn",now);return;
+        }
+        NoBailSkater owner{};
+        if(no_bail_skater(owner) && owner==hold.owner)return;
+        wallplant_hold_cancel("drive_owner_changed",now);
+    } else {
+        // Failed native calls are quarantined by the lease; stop never repeats
+        // an uncertain removal. A wrong producer has made no removal attempt.
+        wallplant_native_drive().stop();
+    }
+}
+bool wallplant_hold_target_matrix(const arcade_mode::WallplantCommand& command,
+        const std::array<float,16>& supplied,std::array<float,16>& target) noexcept {
+    if(!command.anchor_verified || !valid_flight_transform(supplied))return false;
+    for(unsigned axis=0;axis<3;++axis) {
+        if(!std::isfinite(command.anchor[axis]) || std::abs(command.anchor[axis])>1000000 ||
+           !std::isfinite(command.hold_forward[axis]))return false;
+    }
+    const float length=std::hypot(command.hold_forward[0],command.hold_forward[2]);
+    if(!std::isfinite(length) || length<.001f || command.hold_forward[1]!=0)return false;
+    const float x=command.hold_forward[0]/length,z=command.hold_forward[2]/length;
+    target=supplied;
+    // The plant establishes an upright outgoing frame. A local yaw would
+    // retain the incoming bank and pitch, aiming the drive away from that frame.
+    target[0]=z;target[1]=0;target[2]=-x;
+    target[4]=0;target[5]=1;target[6]=0;
+    target[8]=x;target[9]=0;target[10]=z;
+    for(unsigned axis=0;axis<3;++axis)target[12+axis]=command.anchor[axis];
+    return valid_flight_transform(target);
+}
+// Establish the outgoing reference over the already-owned planted phase.
+// Start with one native step at admission, then sample the same fixed arc by
+// elapsed time. This avoids an idle first step followed by a near-limit jump.
+// The independent native error and motion checks still bound every sample.
+bool wallplant_hold_orientation(const arcade_mode::WallplantCommand& command,
+        const std::array<float,16>& entry,double elapsed_seconds,
+        std::array<float,16>& target) noexcept {
+    const double step=command.native.physics_seconds;
+    const double duration=double(arcade_mode::WallplantHoldContinuity::duration_ms)/1000;
+    if(!std::isfinite(step) || step<=0 || step>.1 ||
+       !std::isfinite(elapsed_seconds) || elapsed_seconds<0)return false;
+    const auto fraction=std::min(1.,std::max(step,elapsed_seconds)/duration);
+    return game::orientation_target::interpolate(entry,target,fraction,target);
+}
+// Air supplies an entity anchor; the ground tail has already composed the
+// articulated board reference. Apply the measured origin offset only once.
+bool wallplant_physical_target(WallplantDriveFrame frame,const std::array<float,16>& entry_entity,
+        const std::array<float,16>& entry_board,const std::array<float,16>& reference,
+        std::array<float,16>& target) noexcept {
+    for(const auto& matrix:{entry_entity,entry_board,reference})
+        if(!valid_flight_transform(matrix))return false;
+    if(frame==WallplantDriveFrame::board) { target=reference;return true; }
+    if(frame!=WallplantDriveFrame::entity)return false;
+    std::array<float,3> local{};
+    for(unsigned row=0;row<3;++row)for(unsigned axis=0;axis<3;++axis)
+        local[row]+=(entry_board[12+axis]-entry_entity[12+axis])*entry_entity[row*4+axis];
+    auto out=reference;
+    for(unsigned axis=0;axis<3;++axis)for(unsigned row=0;row<3;++row)
+        out[12+axis]+=local[row]*reference[row*4+axis];
+    if(!valid_flight_transform(out))return false;
+    target=out;
+    return true;
+}
+// Admission follows ordinary movement preparation. Its first spring target
+// must already contain the checked anchor in the articulated board frame.
+bool wallplant_initial_drive_target(const arcade_mode::WallplantCommand& command,
+        const std::array<float,16>& entity,const std::array<float,16>& board,
+        const std::array<float,16>& actual,float limit,
+        const std::array<float,3>& root_spin,const std::array<float,3>& reference_spin,
+        std::array<float,16>& target,game::orientation_target::Result& report) noexcept {
+    std::array<float,16> anchored{},physical{};
+    float available{},travel{};
+    return wallplant_hold_target_matrix(command,entity,anchored) &&
+        wallplant_hold_orientation(command,board,0,anchored) &&
+        wallplant_physical_target(WallplantDriveFrame::entity,entity,board,anchored,physical) &&
+        game::orientation_target::motion_budget(limit,command.native.physics_seconds,
+            root_spin,reference_spin,available,travel) &&
+        game::orientation_target::bound(actual,physical,available,target,report);
+}
+// Move the native target pair together, preserving the relative articulated
+// pose and world-origin translation. These are drive targets, not body poses.
+bool wallplant_ground_target_matrices(const std::array<float,48>& supplied,
+        const std::array<float,3>& origin,const std::array<float,16>& target,
+        std::array<float,48>& result) noexcept {
+    std::array<float,16> local{},world{},inverse{};
+    std::copy_n(supplied.begin(),16,local.begin());
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    std::copy_n(supplied.begin()+32,16,inverse.begin());
+    if(!valid_flight_transform(local) || !valid_flight_transform(world) ||
+       !valid_flight_transform(inverse) || !valid_flight_transform(target))return false;
+    for(float v:origin)if(!std::isfinite(v) || std::abs(v)>1000000)return false;
+    // Refuse a target set whose inverse belongs to a different preparation.
+    for(unsigned column=0;column<3;++column)for(unsigned axis=0;axis<3;++axis)
+        if(std::abs(inverse[column*4+axis]-world[axis*4+column])>.05f)return false;
+    for(unsigned axis=0;axis<3;++axis) {
+        float v=inverse[12+axis];
+        for(unsigned j=0;j<3;++j)v+=world[axis*4+j]*world[12+j];
+        if(!std::isfinite(v) || std::abs(v)>.05f)return false;
+    }
+    std::array<float,16> moved=local,new_inverse=inverse;
+    const auto rotate=[&](const std::array<float,3>& vector) {
+        std::array<float,3> out{};
+        for(unsigned column=0;column<3;++column) {
+            float coefficient{};
+            for(unsigned axis=0;axis<3;++axis)coefficient+=world[column*4+axis]*vector[axis];
+            for(unsigned axis=0;axis<3;++axis)out[axis]+=target[column*4+axis]*coefficient;
+        }
+        return out;
+    };
+    for(unsigned column=0;column<3;++column) {
+        const auto basis=rotate({local[column*4],local[column*4+1],local[column*4+2]});
+        for(unsigned axis=0;axis<3;++axis)moved[column*4+axis]=basis[axis];
+    }
+    const auto displacement=rotate({local[12]+origin[0]-world[12],
+        local[13]+origin[1]-world[13],local[14]+origin[2]-world[14]});
+    for(unsigned axis=0;axis<3;++axis) {
+        moved[12+axis]=target[12+axis]+displacement[axis]-origin[axis];
+        new_inverse[12+axis]=0;
+        for(unsigned j=0;j<3;++j) {
+            new_inverse[axis*4+j]=target[j*4+axis];
+            new_inverse[12+axis]-=target[axis*4+j]*target[12+j];
+        }
+    }
+    if(!valid_flight_transform(moved) || !valid_flight_transform(new_inverse))return false;
+    result=supplied;
+    std::copy(moved.begin(),moved.end(),result.begin());
+    std::copy(target.begin(),target.end(),result.begin()+16);
+    std::copy(new_inverse.begin(),new_inverse.end(),result.begin()+32);
+    return true;
+}
+// The requested basis is the published outgoing reference. Convert it back
+// through the articulated root and local target to obtain the motion target;
+// assigning it directly to the motion target would apply those rotations again.
+bool wallplant_ground_orientation(const std::array<float,48>& supplied,
+        const std::array<float,3>& origin,const std::array<float,16>& local_root,
+        const std::array<float,16>& actual,float limit,std::array<float,16>& target,
+        game::orientation_target::Result& report,float target_limit=0,
+        const std::array<float,16>* owned_reference=nullptr) noexcept {
+    namespace orientation=game::orientation_target;
+    std::array<float,16> local{},world{};
+    std::copy_n(supplied.begin(),16,local.begin());
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    if(!orientation::basis_valid(local_root) || !orientation::basis_valid(local) ||
+       !orientation::basis_valid(actual) || !std::isfinite(limit) || !(limit>0) ||
+       limit>3.14159265358979323846f)return false;
+    const auto original_reference=orientation::compose_basis(local_root,local);
+    // An already invalid native pose remains a genuine cancellation. During
+    // a continuing plant the caller proves the preceding reference is ours: native
+    // ground preparation can otherwise restore its pre-plant contact basis.
+    const auto& preceding=owned_reference?*owned_reference:original_reference;
+    if(!orientation::basis_valid(preceding) || orientation::error(actual,preceding)>limit)return false;
+    if(target_limit==0)target_limit=limit;
+    if(!std::isfinite(target_limit) || target_limit<=0 || target_limit>limit)return false;
+    if(!valid_flight_transform(target))return false;
+    const auto reference=target;
+    // Converting back through the native float matrices can round the result
+    // past the boundary. Tighten only by that measured numerical overshoot;
+    // this is not another gameplay angle or turn-rate setting.
+    float numerical_limit=target_limit;
+    for(unsigned attempt=0;attempt<24;++attempt) {
+        std::array<float,16> bounded{};
+        orientation::Result result;
+        if(!orientation::bound(actual,reference,numerical_limit,bounded,result))return false;
+        const auto correction=orientation::compose_basis(orientation::inverse_basis(original_reference),bounded);
+        auto candidate=orientation::compose_basis(world,correction);
+        for(unsigned axis=0;axis<3;++axis)candidate[12+axis]=target[12+axis];
+        std::array<float,48> requested{};
+        if(!wallplant_ground_target_matrices(supplied,origin,candidate,requested))return false;
+        std::copy_n(requested.begin(),16,local.begin());
+        result.applied_error=orientation::error(actual,orientation::compose_basis(local_root,local));
+        if(result.applied_error<=target_limit) {target=candidate;report=result;return true;}
+        numerical_limit=std::nextafter(numerical_limit-(result.applied_error-target_limit),0.f);
+    }
+    return false;
+}
+// Native motion publishes a reference and then prepares a separate board
+// target. Route the same bounded reference there only when both still belong
+// to this exact preparation. The native
+// constraint drive, rather than a physical-pose write, performs the movement.
+bool wallplant_ground_drive_target(const std::array<float,16>& local_root,
+        const std::array<float,16>& local_target,const std::array<float,3>& origin,
+        const std::array<float,16>& actual,const std::array<float,16>& prepared_board,
+        const std::array<float,16>& reference,const std::array<float,16>& supplied,
+        float limit,std::array<float,16>& result) noexcept {
+    for(const auto& matrix:{local_root,local_target,actual,prepared_board,reference,supplied})
+        if(!valid_flight_transform(matrix))return false;
+    for(float value:origin)if(!std::isfinite(value) || std::abs(value)>1000000)return false;
+    if(!std::isfinite(limit) || limit<=0 || limit>3.14159265358979323846f ||
+       game::orientation_target::error(actual,reference)>limit)return false;
+    auto expected=game::orientation_target::compose_basis(local_root,local_target);
+    for(unsigned axis=0;axis<3;++axis) {
+        expected[12+axis]=local_target[12+axis]+origin[axis];
+        for(unsigned row=0;row<3;++row)
+            expected[12+axis]+=local_root[12+row]*local_target[row*4+axis];
+    }
+    auto candidate=supplied;
+    for(unsigned row=0;row<4;++row)for(unsigned axis=0;axis<3;++axis) {
+        const auto lane=row*4+axis;
+        // Float matrix publication tolerance, not a movement allowance.
+        if(std::abs(reference[lane]-expected[lane])>.001f ||
+           supplied[lane]!=prepared_board[lane])return false;
+        candidate[lane]=reference[lane];
+    }
+    result=candidate;
+    return true;
+}
+struct WallplantHandoff {
+    arcade_mode::WallplantExecutionProof execution{};
+    arcade_mode::wallplant_runtime::WriterProbe probe{};
+    arcade_mode::WallplantSelectionTicket ticket{};
+    std::uint64_t intent_generation{};
+    std::uint64_t collision_serial{};
+    std::uint64_t motion_serial{};
+};
+// A different scheduler/thread is rejected; no cross-thread frame is invented.
+WallplantHandoff& wallplant_handoff() { static thread_local WallplantHandoff value;return value; }
+void wallplant_selection_phase(std::uintptr_t selector,std::uint32_t selected,unsigned stage,const char* reason) noexcept {
+    const auto probe=arcade_mode::wallplant_runtime::retained_writer_probe();
+    if(!probe.contact)return;
+    SourceLastError error;
+    std::uintptr_t owned_selector{};
+    if(memory::peek(probe.native.owner.core+game::build::v20260929::arcade_native_probe::core_selector,owned_selector) && owned_selector==selector)
+        arcade_mode::wallplant_runtime::retained_writer_event(probe,stage,reason,selected,true,probe.native.owner.core);
+}
+std::uint64_t arcade_wallplant_before_selection(std::uintptr_t selector,std::uint32_t current) noexcept {
+    // Pinned chooser contract: core+440 owns selector, selector+8 is context.
+    // Its caller 47da1b0 commits the returned state only after this call. Native
+    // body +70 / dirty8 remains the same verified synchronization facility;
+    // this does not clear contact inputs or change the chooser's return value.
+    wallplant_selection_phase(selector,current,0,"before_selection");
+    auto& handoff=wallplant_handoff();
+    if(handoff.ticket.selector==selector)handoff={};
+    auto retained=arcade_mode::wallplant_runtime::writer_probe();
+    if(!retained.input) {
+        const auto contact=arcade_mode::wallplant_runtime::geometry_probe();
+        if(!contact.contact)return 0;
+        retained={0,contact.contact,contact.raw,contact.native};
+    }
+    SourceLastError error;
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) ||
+       !state.velocity_guard_active.load(std::memory_order_acquire) ||
+       !state.motion_original.load(std::memory_order_acquire))return 0;
+    // Foreign selectors must neither consume a pending request nor its receipt.
+    std::uintptr_t core_selector{};
+    if(!memory::peek(retained.native.owner.core+0x440,core_selector) || core_selector!=selector)return 0;
+    handoff={};
+    std::uint64_t now{};
+    const char* frame_reason="frame_not_read";
+    arcade_mode::WallplantExecutionProof execution{};
+    // remap_xinput holds ollie_mutex through request publication. The chooser
+    // must arbitrate before deciding that no pending A exists, or it can pass
+    // native201 while that same dispatch is still publishing the request.
+    const auto probe=arcade_mode::wallplant_pending_after_arbitration(retained,execution,[&] {
+        return arcade_mode::native_wallplant_context(retained.native.owner,now,&frame_reason);
+    },[] {return arcade_mode::wallplant_runtime::writer_probe();});
+    if(!probe.input) {
+        arcade_mode::wallplant_runtime::writer_event(retained,12,frame_reason,current,true,retained.native.owner.core);
+        return 0;
+    }
+    const auto note=[&](unsigned stage,const char* reason) {
+        arcade_mode::wallplant_runtime::writer_event(probe,stage,reason,current,true,probe.native.owner.core);
+    };
+    note(10,"before_selection");
+    const auto& frame=execution.native;
+    note(12,frame_reason);
+    if(!frame.valid){note(15,"Wallplant selection native admission changed.");return 0;}
+    if(state.busy.test_and_set(std::memory_order_acquire)){note(11,"selection_source_busy");return 0;}
+    SourceBusyScope scope{state.busy};
+    try {
+        arcade_mode::AirMotionIntent intent{};
+        wallplant_read_current_intent(intent,now,0);
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor,
+            "Wallplant selection yields to editing or flight.");
+        const auto& identity=push_speed();
+        source_require(now<identity.expires.load(std::memory_order_acquire),"Wallplant selection identity is stale.");
+        const auto client=identity.client.load(std::memory_order_relaxed),entity=identity.entity.load(std::memory_order_relaxed);
+        const auto bodies=debug_noclip_bodies(state.trial.base,client,entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) && owner.core==probe.native.owner.core && bodies.core==owner.core &&
+            !bodies.offboard && !bodies.wipeout && owner.base==state.trial.base && owner.entity==entity &&
+            owner.context==bodies.context && owner.rig==bodies.rig_wrapper,
+            "Wallplant selection local ownership changed.");
+        SourceReader reader;
+        source_require(reader.value<std::uint8_t>(entity,0x7e0)==0,"Wallplant selection yields to teleport.");
+        namespace native=game::build::v20260929::arcade_native_probe;
+        const auto selected=reader.value<std::uint32_t>(bodies.context,native::selected_state);
+        const arcade_mode::NativeInputOwner input_owner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        const auto owned_selector=reader.pointer(owner.core,0x440),selector_context=reader.pointer(selector,8);
+        source_require(arcade_mode::wallplant_selection_current(probe.native,input_owner,selector,owned_selector,
+            selector_context,current,selected,now),"Wallplant selection frame or selector changed.");
+        source_require(arcade_mode::wallplant_selection_current(frame,input_owner,selector,owned_selector,
+            selector_context,current,selected,now),"Wallplant selection native admission changed.");
+        arcade_mode::NativeRequestSample live{};live.valid=true;live.state=selected;
+        live.crouch_mode=reader.value<std::uint32_t>(bodies.rig_wrapper,native::crouch_mode);
+        live.words[0]=reader.value<std::uint32_t>(bodies.context,native::request_words);
+        live.words[1]=reader.value<std::uint32_t>(bodies.context,native::request_words+4);
+        source_require(arcade_mode::wallplant_execution_current(execution,input_owner,live,now),
+            "Wallplant selection native sample changed after admission.");
+        reader.verify();NoBailSkater after{};
+        source_require(no_bail_skater(after) && after==owner,"Wallplant selection owner changed.");
+        static thread_local std::uint64_t invocation{};
+        source_require(invocation!=UINT64_MAX,"Wallplant chooser invocation exhausted.");
+        handoff={execution,probe,{++invocation,probe.input,selector,current,0,false},intent.generation};
+        note(13,"selection_handoff_ready");
+        return invocation;
+    } catch(...) {
+        try{throw;}catch(const SourceGuard& issue){note(15,issue.message);}
+        catch(...){note(15,"selection_exception");}
+    }
+    return 0;
+}
+bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t core) noexcept {
+    if((!handoff.ticket.selected&&!handoff.collision_serial&&!handoff.motion_serial) || core!=handoff.execution.native.owner.core)return false;
+    SourceLastError error;
+    std::uint64_t now{};
+    const auto note=[&](unsigned stage,const char* reason,std::uint32_t selected=0) {
+        arcade_mode::wallplant_runtime::writer_event(handoff.probe,stage,reason,selected,selected!=0,core);
+    };
+    note(16,"reconstruction_writer_entry");
+    if(!arcade_mode::native_wallplant_execution_authorized(handoff.execution.native,now)) {
+        note(19,"reconstruction_controller_authority");return false;
+    }
+    auto& state=source_state();
+    if(state.busy.test_and_set(std::memory_order_acquire)){note(19,"reconstruction_source_busy");return false;}
+    SourceBusyScope scope{state.busy};
+    arcade_mode::WallplantCommand command{};
+    try {
+        source_require(state.initialized.load(std::memory_order_acquire) &&
+            state.velocity_guard_active.load(std::memory_order_acquire) &&
+            state.motion_original.load(std::memory_order_acquire),"Wallplant reconstruction writer unavailable.");
+        arcade_mode::AirMotionIntent intent{};
+        wallplant_read_current_intent(intent,now,handoff.intent_generation);
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor,
+            "Wallplant reconstruction yields to editing or flight.");
+        const auto& identity=push_speed();
+        source_require(now<identity.expires.load(std::memory_order_acquire),"Wallplant reconstruction identity stale.");
+        const auto client=identity.client.load(std::memory_order_relaxed),entity=identity.entity.load(std::memory_order_relaxed);
+        const auto bodies=debug_noclip_bodies(state.trial.base,client,entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) && owner.core==core && bodies.core==core &&
+            !bodies.offboard && !bodies.wipeout && owner.base==state.trial.base && owner.entity==entity &&
+            owner.context==bodies.context && owner.rig==bodies.rig_wrapper,
+            "Wallplant reconstruction owner changed.");
+        SourceReader reader;
+        source_require(reader.value<std::uint8_t>(entity,0x7e0)==0,"Wallplant reconstruction yields to teleport.");
+        const arcade_mode::NativeInputOwner input_owner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        namespace native=game::build::v20260929::arcade_native_probe;
+        const auto selector=reader.pointer(core,0x440);
+        source_require(reader.pointer(selector,8)==owner.context,"Wallplant reconstruction selector changed.");
+        arcade_mode::NativeRequestSample live{};live.valid=true;
+        live.state=reader.value<std::uint32_t>(bodies.context,native::selected_state);
+        live.crouch_mode=reader.value<std::uint32_t>(bodies.rig_wrapper,native::crouch_mode);
+        live.words[0]=reader.value<std::uint32_t>(bodies.context,native::request_words);
+        live.words[1]=reader.value<std::uint32_t>(bodies.context,native::request_words+4);
+        const auto previous=reader.value<std::uint32_t>(bodies.context,native::previous_selected_state);
+        if(handoff.motion_serial) {
+            namespace bail=game::build::v20260929::no_bail;
+            const auto animation=reader.value<std::uint32_t>(owner.context,bail::animation_request_offset);
+            source_require(arcade_mode::native_wall_contact::motion_uncontested(owner) &&
+                !handoff.execution.imported_contact && live.state==201 &&
+                !(live.words[0]&(bail::body_contact_context_mask|bail::impact_request_mask)) &&
+                !(animation&bail::animation_request_mask) && handoff.probe.motion==handoff.motion_serial &&
+                arcade_mode::wallplant_runtime::motion_current(handoff.motion_serial,handoff.execution.native) &&
+                arcade_mode::wallplant_execution_current(handoff.execution,input_owner,live,now),
+                "Wallplant motion scope or clean AIR observation changed.");
+        } else if(handoff.collision_serial) {
+            source_require(handoff.collision_serial==handoff.probe.raw &&
+                arcade_mode::native_wall_contact::collision_current(handoff.collision_serial,owner) &&
+                arcade_mode::wallplant_execution_current(handoff.execution,input_owner,live,now),
+                "Wallplant collision invocation or AIR observation changed.");
+        } else source_require(arcade_mode::wallplant_reconstruction_current(handoff.ticket,handoff.execution,
+            input_owner,selector,previous,live,now),"Wallplant native reconstruction or chooser result changed.");
+        const auto pending=arcade_mode::wallplant_runtime::writer_probe();
+        source_require(pending.input==handoff.probe.input && pending.contact==handoff.probe.contact &&
+            pending.raw==handoff.probe.raw && pending.motion==handoff.probe.motion && arcade_mode::wallplant_same_observation(
+                handoff.execution.native,pending.native),"Wallplant reconstruction input or episode changed.");
+        std::array<std::array<float,3>,32> velocities{},spins{};
+        std::array<std::uint32_t,32> flags{};
+        for(std::size_t i=0;i<bodies.parts.size();++i) {
+            velocities[i]=reader.value<std::array<float,3>>(bodies.parts[i],0x70);
+            spins[i]=reader.value<std::array<float,3>>(bodies.parts[i],0x90);
+            flags[i]=reader.value<std::uint32_t>(bodies.parts[i],0x60);
+            for(float v:spins[i])source_require(std::isfinite(v)&&std::abs(v)<1000,"Invalid native angular velocity.");
+        }
+        // Consume once, using actual reconstructed velocities and the unchanged
+        // original AIR observation. The current native100 state is only a
+        // completion phase of this recorded selector invocation, never admission.
+        const arcade_mode::WallplantReconstructionProof reconstruction{
+            handoff.ticket,handoff.execution,live,selector,previous,handoff.probe.contact};
+        const auto collision_source=handoff.collision_serial?
+            arcade_mode::native_wall_contact::observe(owner,now):arcade_mode::native_wall_contact::Snapshot{};
+        const arcade_mode::WallplantCollisionResponseProof collision{
+            handoff.execution,live,handoff.probe.input,handoff.probe.contact,handoff.collision_serial,collision_source.sampled_at};
+        command=arcade_mode::wallplant_runtime::consume(now,handoff.execution.native,velocities[0],handoff.probe.input,
+            (handoff.collision_serial||handoff.motion_serial)?nullptr:&reconstruction,handoff.collision_serial?&collision:nullptr);
+        note(17,command?"reconstruction_command_ready":"reconstruction_consume_empty",live.state);
+        if(!command)return false;
+        source_require(arcade_mode::wallplant_hold_anchor_current(command,bodies.root),
+            "Wallplant anchor moved beyond validated adjustment.");
+        std::array<float,16> hold_target{};
+        source_require(wallplant_hold_target_matrix(command,bodies.matrix,hold_target),
+            "Wallplant anchor or orientation is unavailable.");
+        source_require(!wallplant_physical_hold().command,"Wallplant physical phase already owns motion.");
+        arcade_mode::WallplantHoldContinuity admission;
+        source_require(admission.begin(command,now),"Wallplant hold origin is invalid.");
+        const auto drive_witness=wallplant_drive_witness(owner,reader);
+        const auto entry_orientation=wallplant_orientation_snapshot(input_owner,reader);
+        game::orientation_target::Result initial_turn;
+        std::array<float,16> initial_bounded{};
+        source_require(wallplant_initial_drive_target(command,bodies.matrix,drive_witness.matrix,
+            entry_orientation.actual,entry_orientation.limit,entry_orientation.root_spin,
+            entry_orientation.reference_spin,initial_bounded,initial_turn),
+            "Wallplant initial anchor or orientation is invalid.");
+        // Install the checked anchor before returning to the native caller.
+        // Waiting for the next preparation would leave the first held step
+        // targeting the wall.
+        // The articulated origin offset was composed above. These are spring
+        // targets only; no physical-body transform is repositioned here.
+        arcade_mode::AirMotionOutput brake{};brake.ready=brake.vertical=brake.horizontal=true;
+        brake.delta_x=-velocities[0][0];brake.delta_z=-velocities[0][2];
+        source_require(arcade_mode::AirMotion::apply_bodies(brake,velocities,spins,bodies.up),
+            "Wallplant entry brake is invalid.");
+        reader.verify();NoBailSkater after{};
+        source_require(no_bail_skater(after) && after==owner,"Wallplant reconstruction ownership changed before writing.");
+        source_require(arcade_mode::wallplant_runtime::current(command,now,handoff.execution.native,command.before),
+            "Wall contact changed before hold entry.");
+        source_require(!handoff.motion_serial ||
+            (arcade_mode::native_wall_contact::motion_uncontested(owner) &&
+             arcade_mode::wallplant_runtime::motion_current(handoff.motion_serial,handoff.execution.native)),
+            "Wallplant motion callback expired before hold entry.");
+        source_require(!handoff.collision_serial ||
+            arcade_mode::native_wall_contact::collision_current(handoff.collision_serial,owner),
+            "Wallplant collision authority changed before hold entry.");
+        source_require(wallplant_native_drive().start(owner.base,client,drive_witness.body,
+            wallplant_drive_pose(drive_witness.matrix)),"Wallplant physical drive unavailable.");
+        source_require(wallplant_native_drive().update(drive_witness.body,wallplant_drive_pose(initial_bounded)),
+            "Wallplant initial drive target failed.");
+        // Hold entry commit begin.
+        // Expiry must reject before the first body write. Once admitted, the
+        // hold owns its separate lifetime instead of the short query lease.
+        auto started=GetTickCount64();
+        source_require(arcade_mode::wallplant_runtime::begin_hold(command,started),
+            "Wallplant hold authority expired before entry brake.");
+        write_arcade_bodies(bodies.parts,velocities,spins,flags,true,false,[]{});
+        // Hold entry commit end.
+        SourceReader written;
+        const auto readback0=written.value<std::array<float,3>>(bodies.parts[0],0x70);
+        const auto readback8=written.value<std::array<float,3>>(bodies.parts[8],0x70);
+        const auto entry_physical=wallplant_body_observation(bodies,written);
+        written.verify();
+        auto& air=arcade_air();
+        air.controller.yield_ordinary_motion();air.output.vertical=air.output.horizontal=false;
+        auto& hold=wallplant_physical_hold();
+        wallplant_released_departure()={};wallplant_released_core.store(0,std::memory_order_release);
+        wallplant_release_observation()={};wallplant_observed_release_core.store(0,std::memory_order_release);
+        hold={};hold.command=command;hold.owner=owner;hold.client=client;hold.entity=entity;
+        hold.started=started;hold.intent_generation=intent.generation;hold.entry_root=hold.last_root=bodies.root;
+        hold.last_velocity=velocities[0];
+        hold.actual_forward={bodies.matrix[8],bodies.matrix[9],bodies.matrix[10]};
+        hold.readback0=readback0;hold.readback8=readback8;
+        hold.physical=hold.entry_physical=entry_physical;
+        hold.driven_body=drive_witness.body;hold.entry_entity_matrix=bodies.matrix;
+        hold.entry_board_matrix=drive_witness.matrix;
+        hold.physical_targets=1;hold.orientation=initial_turn;hold.orientation_limit=entry_orientation.limit;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT INITIAL TURN: occurrence={} ms={} fraction={} applied_error={} native_limit={} physics_seconds={} target_forward={},{},{} physical_integration_verified=false.",
+            command.input_sequence,started,command.native.physics_seconds/(float(arcade_mode::WallplantHoldContinuity::duration_ms)/1000),
+            initial_turn.applied_error,entry_orientation.limit,command.native.physics_seconds,
+            initial_bounded[8],initial_bounded[9],initial_bounded[10]);
+        hold.maximum_drift=std::hypot(bodies.root[0]-command.anchor[0],bodies.root[1]-command.anchor[1],bodies.root[2]-command.anchor[2]);
+        wallplant_hold_core.store(core,std::memory_order_release);
+        wallplant_hold_log(hold,"entry","braked",started,live.state);
+        note(18,"hold_entry_committed",live.state);
+        return true;
+    } catch(...) {
+        if(command) {
+            wallplant_native_drive().stop();
+            arcade_mode::wallplant_runtime::finish_hold(command,false,GetTickCount64());
+            arcade_mode::wallplant_runtime::completed(command,false);
+        }
+        try{throw;}catch(const SourceGuard& issue){note(19,issue.message);}
+        catch(...){note(19,"reconstruction_exception");}
+    }
+    return false;
+}
+struct WallplantReleaseTrajectory {
+    std::uintptr_t object{};
+    trainer::NativeTrajectoryParameters parameters{};
+};
+WallplantReleaseTrajectory wallplant_release_trajectory(std::uintptr_t base,
+        const NoBailSkater& owner, const std::array<float,3>& velocity, SourceReader& reader,
+        std::uintptr_t native_departure=0, bool air_update=false) {
+    namespace native = addr::trajectory;
+    WallplantReleaseTrajectory result;
+    result.object=reader.pointer(owner.core,native::core_object);
+    source_require(source_object(result.object) &&
+        reader.pointer(result.object,native::object_context)==owner.context &&
+        reader.pointer(owner.rig)==owner.context,"release_trajectory_owner");
+    if(native_departure) {
+        source_require(result.object==native_departure,"release_native_departure_owner");
+        reader.verify();
+        return result;
+    }
+    // The ordinary solver may leave a completed query awaiting selection at
+    // this callback. Let its own selector consume that result once, without
+    // clearing pending work or extending the hold when the result is not ready.
+    reader.verify();
+    // AIR updates leave pending work and its change notification to the native
+    // tick. submit_native_air_trajectory checks availability without selecting.
+    if(!air_update)source_require(trainer::consume_ready_native_trajectory(base,result.object),
+        "release_trajectory_busy");
+    reader.verify();
+    source_require(trainer::prepare_native_trajectory(base,owner.rig,result.parameters),
+        "release_trajectory_code");
+    // The native rig supplies both transforms and the current query origin.
+    // Only replace its requested launch, never a cached collision result.
+    const auto& values=result.parameters.values;
+    source_require(std::all_of(values.begin(),values.begin()+native::parameter_launch/sizeof(float),
+        [](float value){return std::isfinite(value);}) &&
+        std::all_of(velocity.begin(),velocity.end(),[](float value){return std::isfinite(value);}),
+        "release_trajectory_parameters");
+    std::copy(velocity.begin(),velocity.end(),result.parameters.values.begin()+native::parameter_velocity/sizeof(float));
+    reinterpret_cast<unsigned char*>(result.parameters.values.data())[native::parameter_launch]=air_update?0:1;
+    reader.verify();
+    return result;
+}
+void arcade_wallplant_hold_step(std::uintptr_t core) noexcept {
+    if(wallplant_hold_core.load(std::memory_order_acquire)!=core)return;
+    // Serialize current controller permission before SourceState::busy. The
+    // original admitted AIR frame is never renewed to authorize a later step.
+    const auto held=arcade_mode::wallplant_runtime::held_command();
+    std::uint64_t now=GetTickCount64();
+    const auto frame=held?arcade_mode::native_wallplant_hold_context(held.native.owner,now):arcade_mode::NativeInputFrame{};
+    auto& state=source_state();
+    if(state.busy.test_and_set(std::memory_order_acquire))return;
+    SourceBusyScope scope{state.busy};
+    auto& hold=wallplant_physical_hold();
+    if(!hold.command || hold.owner.core!=core)return;
+    WallplantPhysicalHold attempted_release{};
+    try {
+        source_require(state.initialized.load(std::memory_order_acquire) &&
+            state.velocity_guard_active.load(std::memory_order_acquire) &&
+            state.motion_original.load(std::memory_order_acquire),"hold_writer_unavailable");
+        arcade_mode::AirMotionIntent intent{};
+        wallplant_read_current_intent(intent,now,hold.intent_generation);
+        bool stale_query{};
+        const bool authority=frame.valid && arcade_mode::wallplant_runtime::hold_current(hold.command,now,frame,&stale_query);
+        if(stale_query)return;
+        source_require(held && held.input_sequence==hold.command.input_sequence &&
+            held.contact==hold.command.contact && authority,
+            "hold_authority");
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor,"hold_control_owner");
+        const auto bodies=debug_noclip_bodies(state.trial.base,hold.client,hold.entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) && owner==hold.owner && bodies.core==core &&
+            bodies.context==owner.context && bodies.rig_wrapper==owner.rig &&
+            !bodies.offboard && !bodies.wipeout,"hold_body_owner");
+        SourceReader reader;
+        source_require(reader.value<std::uint8_t>(hold.entity,0x7e0)==0,"hold_teleport");
+        const auto selected=reader.value<std::uint32_t>(bodies.context,
+            game::build::v20260929::arcade_native_probe::selected_state);
+        source_require(selected==100 || selected==200 || selected==201,"hold_native_state");
+        hold.physical=wallplant_body_observation(bodies,reader);
+        hold.last_root=bodies.root;
+        hold.actual_forward={bodies.matrix[8],bodies.matrix[9],bodies.matrix[10]};
+        const auto drift=std::hypot(bodies.root[0]-held.anchor[0],bodies.root[1]-held.anchor[1],bodies.root[2]-held.anchor[2]);
+        source_require(std::isfinite(drift),"hold_root_invalid");hold.maximum_drift=std::max(hold.maximum_drift,drift);
+        source_require(now>=hold.started,"hold_clock");
+        if(now-hold.started<arcade_mode::WallplantHoldContinuity::duration_ms)return;
+        source_require(hold.targets>0 && hold.physical_targets>0,"hold_target_never_applied");
+        std::array<std::array<float,3>,32> velocities{},spins{};
+        std::array<std::uint32_t,32> flags{};
+        for(std::size_t i=0;i<bodies.parts.size();++i) {
+            velocities[i]=reader.value<std::array<float,3>>(bodies.parts[i],0x70);
+            spins[i]=reader.value<std::array<float,3>>(bodies.parts[i],0x90);
+            flags[i]=reader.value<std::uint32_t>(bodies.parts[i],0x60);
+        }
+        hold.last_velocity=velocities[0];
+        const auto original_velocities=velocities,original_spins=spins;
+        arcade_mode::AirMotionOutput release{};release.ready=release.vertical=release.horizontal=true;
+        release.velocity_y=held.after[1];release.delta_x=held.after[0]-velocities[0][0];
+        release.delta_z=held.after[2]-velocities[0][2];
+        source_require(arcade_mode::AirMotion::apply_bodies(release,velocities,spins,bodies.up),"hold_release_velocity");
+        source_require(!hold.departure_attempted || (hold.departure_submitted && hold.native_departure),
+            "release_native_departure_failed");
+        std::array<float,16> release_reference{},published_reference{};
+        for(unsigned row=0;row<4;++row) {
+            const auto lanes=reader.value<std::array<float,4>>(owner.context,spawn::context_motion_reference+row*16);
+            std::copy(lanes.begin(),lanes.end(),release_reference.begin()+row*4);
+            const auto published=reader.value<std::array<float,4>>(owner.rig,spawn::rig_published_motion_reference+row*16);
+            std::copy(published.begin(),published.end(),published_reference.begin()+row*4);
+        }
+        const auto release_orientation=wallplant_orientation_snapshot(held.native.owner,reader);
+        source_require(game::orientation_target::basis_valid(release_reference) &&
+            game::orientation_target::same_basis(release_reference,published_reference) &&
+            game::orientation_target::error(release_orientation.actual,release_reference)<=release_orientation.limit,
+            "release_orientation_invalid");
+        auto trajectory=wallplant_release_trajectory(state.trial.base,owner,held.after,reader,hold.native_departure);
+        reader.verify();NoBailSkater after{};
+        source_require(no_bail_skater(after) && after==owner,"hold_release_owner");
+        const bool current=arcade_mode::wallplant_runtime::hold_current(hold.command,now,frame,&stale_query);
+        if(stale_query)return;
+        source_require(current,"hold_release_revalidation");
+        // Remove the owned solver joint before the exit impulse. The borrowed
+        // board keeps its native motion type, collisions and articulated joints.
+        source_require(wallplant_native_drive().stop(),"hold_drive_release_failed");
+        // Take the physical ticket before touching bodies: recursive callbacks
+        // and future ticks cannot turn a single release into repeated writes.
+        auto releasing=hold;attempted_release=releasing;
+        hold={};wallplant_hold_core.store(0,std::memory_order_release);
+        // The same single-release ticket owns the planner request and body
+        // write. A busy/failed planner cannot be retried as a second impulse.
+        if(!releasing.departure_attempted)
+            source_require(trainer::submit_native_trajectory(state.trial.base,trajectory.object,trajectory.parameters,true),
+                "release_trajectory_submit");
+        source_require(no_bail_skater(after) && after==owner,"release_trajectory_owner_changed");
+        SourceReader unchanged;
+        for(std::size_t i=0;i<bodies.parts.size();++i) {
+            source_require(unchanged.value<std::array<float,3>>(bodies.parts[i],0x70)==original_velocities[i] &&
+                unchanged.value<std::array<float,3>>(bodies.parts[i],0x90)==original_spins[i] &&
+                unchanged.value<std::uint32_t>(bodies.parts[i],0x60)==flags[i],"release_trajectory_body_changed");
+        }
+        unchanged.verify();
+        write_arcade_bodies(bodies.parts,velocities,spins,flags,true,false,[]{});
+        SourceReader written;
+        releasing.readback0=written.value<std::array<float,3>>(bodies.parts[0],0x70);
+        releasing.readback8=written.value<std::array<float,3>>(bodies.parts[8],0x70);
+        releasing.physical=wallplant_body_observation(bodies,written);
+        written.verify();
+        SourceReader planned;
+        const auto curve_position=planned.value<std::array<float,3>>(trajectory.object,addr::trajectory::curve_position);
+        const auto curve_velocity=planned.value<std::array<float,3>>(trajectory.object,addr::trajectory::curve_velocity);
+        const auto request_velocity=planned.value<std::array<float,3>>(trajectory.object,addr::trajectory::requested_velocity);
+        const auto pending=planned.value<std::uint8_t>(trajectory.object,addr::trajectory::query_pending);
+        const auto selected_curve=planned.value<std::uint8_t>(trajectory.object,addr::trajectory::curve_selected);
+        planned.verify();
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT PLAN ms={} input={} contact={} state={} submitted=true pending={} selected={} request_velocity=[{},{},{}] curve_position=[{},{},{}] curve_velocity=[{},{},{}] physical_integration_verified=false",
+            now,releasing.command.input_sequence,releasing.command.contact,selected,unsigned(pending),unsigned(selected_curve),
+            request_velocity[0],request_velocity[1],request_velocity[2],curve_position[0],curve_position[1],curve_position[2],
+            curve_velocity[0],curve_velocity[1],curve_velocity[2]);
+        arcade_mode::wallplant_runtime::finish_hold(releasing.command,true,now);
+        wallplant_release_observation()={releasing,now,4};
+        wallplant_observed_release_core.store(core,std::memory_order_release);
+        // The impulse is already spent. Retain orientation during this contact
+        // and consumed motion for its first native100->200 query, not a new kick.
+        if(selected==100 && frame.state==100 && !frame.airborne) {
+            wallplant_released_departure()={releasing,frame,trajectory.object,now,release_reference};
+            wallplant_released_core.store(core,std::memory_order_release);
+        }
+        wallplant_hold_log(releasing,"release","committed",now,selected);
+    } catch(...) {
+        // If a write failed after taking the local ticket, still withdraw the
+        // runtime receipt. No repair write or delayed retry is manufactured.
+        if(!hold.command) {
+            arcade_mode::wallplant_runtime::finish_hold(held,false,now);
+            if(attempted_release.command)wallplant_hold_log(attempted_release,"cancel","release_write_failed",now,0);
+        }
+        try{throw;}catch(const SourceGuard& issue){wallplant_hold_cancel(issue.message,now);}
+        catch(...){wallplant_hold_cancel("hold_exception",now);}
+    }
+}
+void wallplant_release_ground_authority(const WallplantReleasedDeparture& ticket,
+        const arcade_mode::NativeInputFrame& frame,std::uint64_t& now,SourceReader& reader) {
+    const auto& release=ticket.release;
+    const auto receipt=arcade_mode::wallplant_runtime::latest_completed();
+    source_require(receipt && receipt.input_sequence==release.command.input_sequence &&
+        receipt.contact==release.command.contact,"release_orientation_receipt");
+    arcade_mode::AirMotionIntent intent{};
+    wallplant_read_current_intent(intent,now,release.intent_generation);
+    const auto& state=source_state();
+    source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor,"release_orientation_control");
+    NoBailSkater owner{};
+    source_require(no_bail_skater(owner) && owner==release.owner,"release_orientation_owner");
+    const auto bodies=debug_noclip_bodies(state.trial.base,release.client,release.entity);
+    source_require(bodies.core==owner.core && bodies.context==owner.context && bodies.rig_wrapper==owner.rig &&
+        !bodies.offboard && !bodies.wipeout,"release_orientation_bodies");
+    const auto selected=reader.value<std::uint32_t>(owner.context,game::build::v20260929::arcade_native_probe::selected_state);
+    source_require(reader.pointer(owner.rig)==owner.context &&
+        reader.pointer(owner.core,addr::trajectory::core_object)==ticket.object &&
+        reader.pointer(ticket.object,addr::trajectory::object_context)==owner.context &&
+        reader.value<std::uint8_t>(release.entity,addr::rigid_bodies::entity_teleport)==0 &&
+        arcade_mode::wallplant_release_ground_current(release.command,ticket.frame,frame,ticket.at,now,selected),
+        "release_orientation_continuity");
+    const auto observation=wallplant_body_observation(bodies,reader);
+    source_require(arcade_mode::wallplant_release_velocity_current(release.command,observation.velocity0),
+        "release_orientation_motion");
+    reader.verify();
+}
+bool wallplant_released_native_departure(std::uintptr_t object,
+        trainer::NativeWorldTrajectoryOverride& request,bool completed) noexcept {
+    if(completed || !wallplant_released_core.load(std::memory_order_acquire))return false;
+    const auto receipt=arcade_mode::wallplant_runtime::latest_completed();
+    std::uint64_t now=GetTickCount64();
+    const auto frame=receipt?arcade_mode::native_wallplant_hold_context(receipt.native.owner,now):arcade_mode::NativeInputFrame{};
+    auto& state=source_state();
+    if(state.busy.test_and_set(std::memory_order_acquire))return false;
+    SourceBusyScope scope{state.busy};
+    auto& ticket=wallplant_released_departure();
+    if(!ticket.release.command || object!=ticket.object)return false;
+    // Consume before native execution, including refusals. No later query,
+    // retry or callback can turn this continuity proof into another impulse.
+    const auto departed=ticket;ticket={};wallplant_released_core.store(0,std::memory_order_release);
+    const auto& release=departed.release;
+    try {
+        SourceReader reader;
+        const auto& call=addr::trajectory::pop_query_call;
+        std::array<unsigned char,32> call_bytes{};
+        source_require(state.initialized.load(std::memory_order_acquire) &&
+            state.velocity_guard_active.load(std::memory_order_acquire) &&
+            request.caller==call.rva && reader.raw(state.trial.base+call.rva,call_bytes.data(),call_bytes.size()) &&
+            call_bytes==call.bytes,
+            "released_departure_route");
+        source_require(receipt && receipt.input_sequence==release.command.input_sequence &&
+            receipt.contact==release.command.contact,"released_departure_receipt");
+        arcade_mode::AirMotionIntent intent{};
+        wallplant_read_current_intent(intent,now,release.intent_generation);
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor,"released_departure_control");
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) && owner==release.owner,"released_departure_owner");
+        const auto bodies=debug_noclip_bodies(state.trial.base,release.client,release.entity);
+        source_require(bodies.core==owner.core && bodies.context==owner.context && bodies.rig_wrapper==owner.rig &&
+            !bodies.offboard && !bodies.wipeout,"released_departure_bodies");
+        const auto selected=reader.value<std::uint32_t>(owner.context,game::build::v20260929::arcade_native_probe::selected_state);
+        const auto previous=reader.value<std::uint32_t>(owner.context,game::build::v20260929::arcade_native_probe::previous_selected_state);
+        source_require(reader.pointer(owner.core,addr::trajectory::core_object)==object &&
+            reader.pointer(object,addr::trajectory::object_context)==owner.context && reader.pointer(owner.rig)==owner.context &&
+            reader.value<std::uint8_t>(release.entity,addr::rigid_bodies::entity_teleport)==0 &&
+            reader.value<std::uint8_t>(object,addr::trajectory::query_pending)==0,"released_departure_native_owner");
+        const auto observation=wallplant_body_observation(bodies,reader);
+        source_require(!observation.pending0 && !observation.pending8 &&
+            arcade_mode::wallplant_release_velocity_current(release.command,observation.velocity0) &&
+            arcade_mode::wallplant_release_velocity_current(release.command,observation.velocity8),
+            "released_departure_unconsumed_motion");
+        reader.verify();
+        NoBailSkater current{};
+        source_require(no_bail_skater(current) && current==owner,"released_departure_owner_changed");
+        now=GetTickCount64();
+        source_require(arcade_mode::wallplant_release_departure_current(release.command,departed.frame,
+            frame,departed.at,now,selected,previous),"released_departure_continuity");
+        request.velocity=observation.velocity0;request.receipt=release.command.input_sequence;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT DEPARTURE: occurrence={} contact={} ms={} released={} caller={} state={} previous={} consumed_velocity=[{},{},{}] body_write=false candidate_acceptance_verified=false",
+            request.receipt,release.command.contact,now,departed.at,request.caller,selected,previous,
+            request.velocity[0],request.velocity[1],request.velocity[2]);
+        return true;
+    } catch(...) {
+        const auto report=[&](const char* reason) {
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE WALLPLANT DEPARTURE REFUSED: occurrence={} contact={} ms={} released={} caller={} reason={} body_write=false",
+                release.command.input_sequence,release.command.contact,now,departed.at,request.caller,reason);
+        };
+        try{throw;}catch(const SourceGuard& issue){report(issue.message);}
+        catch(...){report("released_departure_exception");}
+        return false;
+    }
+}
+bool wallplant_native_departure(std::uintptr_t object,
+        trainer::NativeWorldTrajectoryOverride& request,bool completed) noexcept {
+    if(!wallplant_hold_core.load(std::memory_order_acquire))
+        return wallplant_released_native_departure(object,request,completed);
+    const auto held=arcade_mode::wallplant_runtime::held_command();
+    std::uint64_t now=GetTickCount64();
+    const auto frame=held?arcade_mode::native_wallplant_hold_context(held.native.owner,now):arcade_mode::NativeInputFrame{};
+    auto& state=source_state();
+    if(state.busy.test_and_set(std::memory_order_acquire))return false;
+    SourceBusyScope scope{state.busy};
+    auto& hold=wallplant_physical_hold();
+    if(!hold.command || !held || hold.command.input_sequence!=held.input_sequence ||
+       hold.command.contact!=held.contact)return false;
+    if(completed) {
+        if(!hold.departure_attempted || hold.native_departure!=object ||
+           request.receipt!=hold.command.input_sequence)return false;
+        hold.departure_submitted=request.submitted;
+        return true;
+    }
+    // A natural departure may submit its query before the +58 body callback.
+    // Supply the saved exit at that original submission, once the hold is due,
+    // instead of competing with its pending query after the callback returns.
+    if(hold.departure_attempted || now<hold.started ||
+       now-hold.started<arcade_mode::WallplantHoldContinuity::duration_ms)return false;
+    try {
+        source_require(state.initialized.load(std::memory_order_acquire) &&
+            state.velocity_guard_active.load(std::memory_order_acquire) && hold.targets>0,
+            "departure_writer_unavailable");
+        arcade_mode::AirMotionIntent intent{};
+        wallplant_read_current_intent(intent,now,hold.intent_generation);
+        bool stale{};
+        source_require(frame.valid && arcade_mode::wallplant_runtime::hold_current(hold.command,now,frame,&stale),
+            "departure_authority");
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor,
+            "departure_control_owner");
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) && owner==hold.owner,"departure_body_owner");
+        SourceReader reader;
+        const auto selected=reader.value<std::uint32_t>(owner.context,
+            game::build::v20260929::arcade_native_probe::selected_state);
+        source_require((selected==100 || selected==200 || selected==201) &&
+            reader.value<std::uint8_t>(hold.entity,0x7e0)==0 &&
+            reader.pointer(owner.core,addr::trajectory::core_object)==object &&
+            reader.pointer(object,addr::trajectory::object_context)==owner.context &&
+            reader.pointer(owner.rig)==owner.context &&
+            reader.value<std::uint8_t>(object,addr::trajectory::query_pending)==0,"departure_native_owner");
+        reader.verify();
+        request.velocity=hold.command.after;request.receipt=hold.command.input_sequence;
+        hold.native_departure=object;hold.departure_attempted=true;hold.departure_submitted=false;
+        return true;
+    } catch(...) { return false; }
+}
+bool arcade_wallplant_hold_target(std::uintptr_t rig,std::uintptr_t context,
+        const std::array<float,16>* supplied,std::array<float,16>& target,
+        const arcade_mode::NativeInputFrame& frame,std::uint64_t now,bool publish_drive=true) {
+    auto& hold=wallplant_physical_hold();
+    if(!hold.command)return false;
+    if(rig!=hold.owner.rig || context!=hold.owner.context)return false;
+    try {
+        bool stale_query{};
+        const bool authority=frame.valid && arcade_mode::wallplant_runtime::hold_current(hold.command,now,frame,&stale_query);
+        if(stale_query)return false;
+        source_require(authority,"target_authority");
+        if(now<hold.started)return false;
+        auto& state=source_state();
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor && !multiplayer_session_active(),"target_control_owner");
+        const auto bodies=debug_noclip_bodies(state.trial.base,hold.client,hold.entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner),"target_owner_unavailable");
+        source_require(owner==hold.owner && bodies.core==owner.core,"target_body_owner");
+        source_require(!bodies.offboard,"target_native_offboard");
+        source_require(!bodies.wipeout,"target_native_wipeout");
+        SourceReader reader;std::array<float,16> original{};
+        source_require(reader.value<std::uint8_t>(hold.entity,0x7e0)==0 &&
+            reader.raw(reinterpret_cast<std::uintptr_t>(supplied),original.data(),sizeof(original)) &&
+            wallplant_hold_target_matrix(hold.command,original,target) &&
+            wallplant_hold_orientation(hold.command,hold.entry_board_matrix,double(now-hold.started)/1000,target),
+            "target_transform");
+        const auto physical=wallplant_body_observation(bodies,reader);
+        reader.verify();NoBailSkater after{};
+        source_require(no_bail_skater(after) && after==owner,"target_owner");
+        const bool current=arcade_mode::wallplant_runtime::hold_current(hold.command,now,frame,&stale_query);
+        if(stale_query)return false;
+        source_require(current,"target_revalidation");
+        // hold_current enforces the original deadline plus one native step.
+        // The due release still owns this callback's target until its single
+        // body write consumes the receipt after original motion returns.
+        if(now<hold.started)return false;
+        if(publish_drive && frame.state!=100) {
+            const auto orientation=wallplant_orientation_snapshot(frame.owner,reader);
+            float available{},travel{};
+            source_require(game::orientation_target::motion_budget(orientation.limit,frame.physics_seconds,
+                orientation.root_spin,orientation.reference_spin,available,travel),"air_drive_motion_budget");
+            std::array<float,16> bounded{};
+            game::orientation_target::Result report;
+            source_require(game::orientation_target::bound(orientation.actual,target,available,bounded,report),
+                "air_drive_orientation");
+            target=bounded;
+            wallplant_update_physical_drive(WallplantDriveFrame::entity,target,reader);
+        }
+        hold.last_root=bodies.root;
+        hold.physical=physical;
+        hold.maximum_drift=std::max(hold.maximum_drift,std::hypot(bodies.root[0]-hold.command.anchor[0],
+            bodies.root[1]-hold.command.anchor[1],bodies.root[2]-hold.command.anchor[2]));
+        if(!hold.targets)hold.first_target=now;
+        if(hold.targets!=UINT64_MAX)++hold.targets;
+        hold.last_target=now;
+        return true;
+    } catch(const SourceGuard& issue) {wallplant_hold_cancel(issue.message,now);}
+      catch(...) {wallplant_hold_cancel("target_exception",now);}
+    return false;
+}
+void arcade_air_apply(std::uintptr_t core,bool wallplant_handoff_active=false) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    std::uint64_t vert_step{},vert_sampled{},vert_executed{};
+    const char* vert_stage="not_submitted";
+#endif
+    const auto wall_probe=arcade_mode::wallplant_runtime::writer_probe();
+    std::uint32_t wall_probe_state{};
+    bool wall_probe_state_known{};
+    const auto wall_writer=[&](unsigned stage,const char* reason) {
+        arcade_mode::wallplant_runtime::writer_event(wall_probe,stage,reason,wall_probe_state,wall_probe_state_known,core);
+    };
+    wall_writer(2,"writer_entry");
+    auto& a = arcade_air();
+    arcade_mode::AirMotionIntent intent{};
+    arcade_mode::NativeManualContact manual{};
+    arcade_mode::GroundTurnCommand ground_turn{};
+    const auto now = GetTickCount64();
+    auto& state = source_state();
+    if (!state.initialized.load(std::memory_order_acquire)) {wall_writer(3,"source_uninitialized");return;}
+    if (!state.velocity_guard_active.load(std::memory_order_acquire)) {wall_writer(3,"velocity_guard");return;}
+    if (!state.motion_original.load(std::memory_order_acquire)) {wall_writer(3,"motion_original");return;}
+    if (state.busy.test_and_set(std::memory_order_acquire)) {wall_writer(3,"source_busy");return;}
+    SourceBusyScope scope{state.busy};
+    if (!read_arcade_air(intent,&manual,&ground_turn)) {
+        wall_writer(3,"intent_snapshot");
+        // A failed snapshot has no command identity. Retire accepted work only;
+        // never spend a serial from an interleaved input publication.
+        a.ground_yaw.cancel(); a.ground_output={}; a.output={};
+        a.ready_until.store(0, std::memory_order_release); return;
+    }
+    if (now < intent.sampled_at || now - intent.sampled_at > 150 || multiplayer_session_active()) {
+        wall_writer(3,"intent_age_or_multiplayer");
+        a.ground_yaw.cancel(&ground_turn); a.ground_output={}; a.output={}; a.turn_write.clear(); a.air_write.clear();
+        a.ready_until.store(0, std::memory_order_release); return;
+    }
+    try {
+        source_require(!state.trial.debug.noclip && !state.trial.debug.park_editor, "Air motion yields to editing or flight.");
+        const auto& identity = push_speed();
+        source_require(now < identity.expires.load(std::memory_order_acquire), "Air motion identity is stale.");
+        const auto client = identity.client.load(std::memory_order_relaxed), entity = identity.entity.load(std::memory_order_relaxed);
+        const auto bodies = debug_noclip_bodies(state.trial.base, client, entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) && owner.core == core && bodies.core == core && !bodies.offboard && !bodies.wipeout &&
+            owner.base == state.trial.base && owner.entity == entity && owner.context == bodies.context && owner.rig == bodies.rig_wrapper,
+            "Air motion local ownership changed.");
+        SourceReader reader;
+        source_require(reader.value<std::uint8_t>(entity, 0x7e0) == 0, "Air motion yields to teleport.");
+        namespace native = game::build::v20260929::arcade_native_probe;
+        const auto physics = reader.value<std::uint32_t>(bodies.context, native::selected_state);
+        wall_probe_state=physics;wall_probe_state_known=true;
+        std::array<std::array<float, 3>, 32> velocities{}, spins{};
+        std::array<std::uint32_t, 32> flags{};
+        for (std::size_t i = 0; i < bodies.parts.size(); ++i) {
+            velocities[i] = reader.value<std::array<float, 3>>(bodies.parts[i], 0x70);
+            spins[i] = reader.value<std::array<float, 3>>(bodies.parts[i], 0x90);
+            flags[i] = reader.value<std::uint32_t>(bodies.parts[i], 0x60);
+            for (float v : spins[i]) source_require(std::isfinite(v) && std::abs(v) < 1000, "Invalid native angular velocity.");
+        }
+        const bool ordinary = arcade_mode::AirMotion::ordinary_basis(bodies.up);
+        if (a.owner != owner || a.generation != intent.generation ||
+            (a.stepped_at && (now < a.stepped_at || now - a.stepped_at > 150))) { a.controller.reset(); a.ground_resistance.reset(); a.ground_yaw.reset(); a.ground_output={}; }
+        const auto contacts = reader.value<std::uint32_t>(bodies.context, native::request_words + 4) & 0xc000u;
+        const auto mode = reader.value<std::uint32_t>(bodies.rig_wrapper, native::crouch_mode);
+        const auto requests = reader.value<std::uint32_t>(bodies.context, native::request_words);
+        arcade_mode::NativeRequestSample sampled{};sampled.valid=true;sampled.state=physics;sampled.crouch_mode=mode;
+        sampled.words[0]=requests;sampled.words[1]=contacts;
+        arcade_mode::MotionCleanupProof cleanup{};
+        const char* wall_frame_reason="frame_not_read";
+        arcade_mode::NativeInputCorrelation vert_correlation{};
+        const auto native_frame = arcade_mode::native_air_context(now,
+            {owner.base,owner.entity,owner.core,owner.context,owner.rig},sampled,&cleanup,
+            &wall_frame_reason,&vert_correlation);
+        wall_writer(4,wall_frame_reason);
+        // Angular writer observation begin. Reuse only the reads above.
+        arcade_mode::AngularWriterObservation angular_observation{
+            arcade_mode::begin_angular_writer_observation(now,{owner.base,owner.entity,owner.core,owner.context,owner.rig},native_frame,bodies.parts),
+            arcade_mode::finish_angular_writer_observation};
+        auto& angular_row=angular_observation.row;
+        angular_row.input_ms=intent.sampled_at;angular_row.input_generation=intent.generation;
+        angular_row.enabled=intent.enabled;angular_row.allowed=intent.angular_allowed;angular_row.published_rate=intent.yaw_rate;
+        angular_row.proof_ms=intent.angular_proof.sampled_at;angular_row.proof_step=intent.angular_proof.physics_step;
+        angular_row.proof_owner_generation=intent.angular_proof.owner_generation;
+        angular_row.proof_episode=intent.angular_proof.episode;angular_row.proof_departure=intent.angular_proof.departure;
+        angular_row.proof_valid=intent.angular_proof.valid;
+        angular_row.proof_owner_matches=intent.angular_proof.owner==arcade_mode::NativeInputOwner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        angular_row.spin_mode=static_cast<unsigned>(intent.spin.mode);angular_row.facts=intent.spin.facts.encode();angular_row.armed=intent.spin.physical_armed;
+        angular_row.spin_epoch=intent.spin.epoch;angular_row.spin_serial=intent.spin.serial;
+        angular_row.bodies=static_cast<unsigned>(bodies.parts.size());angular_row.before=angular_row.staged=spins[0];
+        angular_row.up=bodies.up;angular_row.forward=bodies.forward;
+        // Angular writer observation end.
+        // Ground writer observation begin. No new native reads or permissions.
+        arcade_mode::GroundWriterObservation writer_observation{
+            arcade_mode::begin_ground_writer_observation(now,{owner.base,owner.entity,owner.core,owner.context,owner.rig},native_frame,
+                intent.enabled,intent.ground_controls.down,requests),arcade_mode::finish_ground_writer_observation};
+        auto& writer_row=writer_observation.row;
+        // This receipt describes scalar resistance controls, not yaw ownership.
+        // Keep its existing wire bits while the internal carrier also owns LX.
+        writer_row.input_ms=intent.sampled_at;writer_row.input_generation=intent.generation;writer_row.controls=intent.ground_controls.encode()&0x1ffu;
+        writer_row.proof_ms=intent.angular_proof.sampled_at;writer_row.proof_step=intent.angular_proof.physics_step;
+        writer_row.proof_owner_generation=intent.angular_proof.owner_generation;
+        writer_row.proof_valid=intent.angular_proof.valid;writer_row.ordinary=ordinary;
+        writer_row.proof_owner_matches=intent.angular_proof.owner==arcade_mode::NativeInputOwner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        writer_row.state=physics;writer_row.mode=mode;writer_row.contacts=contacts;writer_row.requests=requests;
+        writer_row.bodies=static_cast<unsigned>(bodies.parts.size());writer_row.before=writer_row.staged=velocities[0];
+        // Ground writer observation end.
+        bool angular_release{};
+        float resistance_change{};
+        // Stage every owned change first. SourceReader keeps original bytes;
+        // no native write may invalidate that snapshot before final validation.
+        const auto commit_motion = [&](bool linear,bool angular) {
+            angular_observation.staging(angular,spins[0]); // Angular writer observation.
+            writer_observation.staging(linear,angular,velocities[0],resistance_change); // Ground writer observation.
+            if (!linear && !angular) return;
+            reader.verify(); NoBailSkater after{};
+            source_require(no_bail_skater(after) && after==owner, "Arcade motion ownership changed before writing.");
+            writer_observation.validated(); // Ground writer observation.
+            angular_observation.validated(); // Angular writer observation.
+            writer_observation.writing(); // Ground writer observation.
+            angular_observation.writing(); // Angular writer observation.
+            write_arcade_bodies(bodies.parts,velocities,spins,flags,linear,angular,[&] {
+                writer_observation.body_completed(); // Ground writer observation.
+                angular_observation.body_completed(); // Angular writer observation.
+            });
+            writer_observation.verified(); // Ground writer observation.
+            angular_observation.verified(); // Angular writer observation.
+            if (resistance_change<0) push_speed().arcade_drive.account_resistance(resistance_change);
+        };
+        const auto release_turn = [&](bool permitted,bool off=false) {
+            bool released{};
+            // AIR accepts a tilted native basis. Its exact write receipt, not
+            // the upright-only ground policy, also governs withdrawal.
+            if (off) {
+                const bool ground=a.turn_write.release_cleanup(cleanup,bodies.parts,spins,bodies.up,now,ordinary && permitted);
+                const bool air=a.air_write.release_cleanup(cleanup,bodies.parts,spins,bodies.up,now,permitted);
+                released=ground || air;
+            } else {
+                const bool ground=a.turn_write.release(native_frame,bodies.parts,spins,bodies.up,now,ordinary && permitted);
+                const bool air=a.air_write.release_cleanup(cleanup,bodies.parts,spins,bodies.up,now,permitted);
+                released=ground || air;
+            }
+            if (!released) return;
+            arcade_mode::AirMotionOutput neutral{}; neutral.ready=neutral.angular=true;
+            source_require(arcade_mode::AirMotion::apply_bodies(neutral,velocities,spins,bodies.up), "Invalid angular release.");
+            angular_release=true;
+            angular_row.release=true; // Angular writer observation.
+        };
+        if (!intent.enabled) {
+            arcade_mode::vert_runtime::cancel();
+            wall_writer(8,"intent_disabled");
+            a.ground_yaw.cancel(&ground_turn); a.ground_output={}; a.output={}; a.controller.reset();
+            a.ground_resistance.reset(); a.ready_until.store(0,std::memory_order_release);
+            release_turn(!manual.admitted,true); commit_motion(false,angular_release); return;
+        }
+        // OFF may have deferred withdrawal while the input mutex was busy.
+        // A new command generation must retire that original physical receipt
+        // before normal motion can consume or replace it. Cleanup retains its
+        // original owner/contact/action/body checks and write deadline.
+        if (a.generation != intent.generation && (a.turn_write.pending() || a.air_write.pending())) {
+            if (!cleanup.inspected) {
+                wall_writer(9,"cleanup_uninspected");
+                a.output={}; a.ground_output={}; a.ready_until.store(0,std::memory_order_release); return;
+            }
+            release_turn(!manual.admitted,true);
+        }
+        // A wallplant can only enter through the recorded chooser handoff.
+        // This ordinary motion path never bypasses its contact hold phase.
+        (void)wallplant_handoff_active;
+        wall_writer(6,"ordinary_motion_only");
+        arcade_mode::VertObservation vert_observation;
+        vert_observation.native=native_frame;
+        vert_observation.position=reader.value<std::array<float,3>>(bodies.parts[0],
+            game::build::v20260929::placement_adapters::parts_position);
+        vert_observation.velocity=velocities[0];vert_observation.up=bodies.up;vert_observation.enabled=intent.enabled;
+        vert_observation.contested=manual.admitted || mode>2 ||
+            arcade_mode::wallplant_runtime::preserves_combo(native_frame,now);
+        const auto support_contacts=arcade_mode::native_wall_contact::riding_support(owner,now);
+        if(support_contacts.valid && support_contacts.state==physics &&
+           arcade_mode::vert_riding_contact_mask(physics,contacts) &&
+           arcade_mode::AirMotion::same_velocity(support_contacts.seconds,bodies.seconds)) {
+            std::array<arcade_mode::VertRampContact,64> ramp_contacts{};std::size_t ramp_count{};
+            for(std::size_t i=0;i<support_contacts.count;++i) {
+                const auto& hit=support_contacts.contacts[i];
+                if(hit.bone>=4 || !hit.identity_valid || !hit.static_body || !hit.categories_known ||
+                   hit.kind==4 || hit.kind==5 || hit.kind==8 || hit.kind==11 ||
+                   !arcade_mode::native_wall_contact::current(hit,hit.shape.world))continue;
+                vert_observation.supported=true;
+                vert_observation.contacted_shape={hit.shape.world,hit.shape.index,hit.shape.generation};
+                vert_observation.contact_normal=hit.normal;vert_observation.contact_owner={};
+                arcade_mode::SurfaceGeometryWorldOwner stamp{};
+                if(arcade_mode::native_wall_contact::static_world_owner(vert_observation.contacted_shape,stamp)) {
+                    vert_observation.contact_point=hit.point;vert_observation.contact_owner=stamp;
+                    ramp_contacts[ramp_count++]={hit.point,hit.normal,vert_observation.contacted_shape,stamp};
+                }
+            }
+            vert_observation.native_ramp=arcade_mode::vert_ramp_contacts(
+                std::span<const arcade_mode::VertRampContact>{ramp_contacts.data(),ramp_count},
+                vert_observation.position,vert_observation.up);
+        }
+        // Native observation and contact reads take time. Do not spend a query
+        // lease using the earlier callback-entry clock after those reads.
+        const auto vert_now=GetTickCount64();
+        const auto vert_motion=arcade_mode::vert_runtime::step(vert_observation,vert_now,
+            {owner.base,owner.entity,owner.core,owner.context,owner.rig},wall_frame_reason,&vert_correlation,&sampled);
+        const auto& vert_plan=vert_motion.plan;a.vert_aligning=vert_motion.aligning;
+        const bool preserve_vert=vert_motion.native_flight || vert_motion.preserve_native;
+        if(preserve_vert)a.controller.yield_ordinary_motion();
+        auto output = a.controller.step(intent, {now, static_cast<std::uint64_t>(core), physics, bodies.seconds,
+            bodies.root[1], velocities[0][1], spins[0][1], ordinary, velocities[0][0], velocities[0][2],true,
+            arcade_mode::NativeAirSpinProof::from_frame(native_frame),
+            {native_frame.flip_known,native_frame.flip_id,native_frame.selection_object},
+            arcade_mode::wallplant_runtime::preserves_combo(native_frame,now),preserve_vert});
+        if(vert_plan) {
+            output.ready=output.vertical=output.horizontal=true;
+            output.velocity_y=vert_plan.velocity[1];
+            output.delta_x=vert_plan.velocity[0]-velocities[0][0];
+            output.delta_z=vert_plan.velocity[2]-velocities[0][2];
+        }
+        // Angular writer observation: controller result, before native writes.
+        angular_row.output_known=true;angular_row.output_ready=output.ready;angular_row.output_angular=output.angular;angular_row.output_rate=output.spin_y;
+        NoBailSkater after{};
+        reader.verify();
+        source_require(no_bail_skater(after) && after == owner, "Air motion ownership changed before execution.");
+        a.owner = owner; a.client = client; a.output = output;
+        if(vert_plan)a.output.vertical=a.output.horizontal=false;
+        a.output_proof = arcade_mode::NativeAirSpinProof::from_frame(native_frame); a.stepped_at = now; a.generation = intent.generation;
+        a.ready_version.fetch_add(1,std::memory_order_acq_rel);
+        a.ready_proof.store(output.ready ? arcade_mode::NativeAirSpinProof::from_frame(native_frame) : arcade_mode::NativeAirSpinProof{});
+        a.ready_until.store(output.ready && native_frame.valid ? native_frame.sampled_at + 150 : 0,std::memory_order_relaxed);
+        a.ready_version.fetch_add(1,std::memory_order_release);
+        // Ordinary ground and independently admitted Manual/Nose use the same
+        // resistance adapter. Native collision/braking loss is never restored.
+        // Fast arrivals retain the existing unknown-override protection.
+        const bool braking = (requests & 4u) != 0 || ((requests & 2u) != 0 &&
+            std::abs(reader.value<float>(bodies.context, 0x1880)) > .05f);
+        const bool balancing = manual.matches(now,{owner.base,owner.entity,owner.core,owner.context,owner.rig},physics,mode,contacts) &&
+            arcade_mode::native_manual_contact_current(manual);
+        const bool controls_current = intent.angular_proof.same_owner_observation(native_frame,now) && intent.ground_controls.known;
+        // A real Manual RS holder reserves vertical input before balance proof
+        // catches up. Reservation only withdraws ordinary scalar assistance.
+        const bool ground_eligible = controls_current && (balancing || !intent.ground_controls.manual_vertical_reserved) &&
+            (physics == 100 || physics == 103) && ordinary &&
+            (contacts == 0xc000u || balancing) && mode <= 2 && std::abs(velocities[0][1]) < .3f;
+        const auto ground_step = a.ground_steps.consume(native_frame,now,ground_eligible);
+        writer_row.balancing=balancing; // Ground writer observation.
+        writer_observation.policy(controls_current,ground_eligible,ground_step,braking); // Ground writer observation.
+        if (ground_step) {
+            if (ground_step.baseline) a.ground_resistance.reset();
+            const float speed = std::hypot(velocities[0][0], velocities[0][2]);
+            const auto& controls = intent.ground_controls;
+            const float total_speed = std::hypot(speed,velocities[0][1]);
+            const float facing_dot = velocities[0][0]*bodies.forward[0] + velocities[0][1]*bodies.forward[1] + velocities[0][2]*bodies.forward[2];
+            const bool selected_brake = controls_current && controls.known ? controls.trying_to_brake(total_speed,facing_dot) : braking;
+            writer_observation.selected(selected_brake); // Ground writer observation.
+            const arcade_mode::GroundFriction friction{!controls_current || !controls.known || controls.auto_kick,false};
+            static arcade_mode::FlatlandSurfaceJoin flatland_surfaces;
+            const auto support=arcade_mode::custom_flatland_runtime::status().animation_current ?
+                arcade_mode::native_wall_contact::board_material(owner,now) : arcade_mode::native_wall_contact::SupportMaterial{};
+            const auto surface=flatland_surfaces.observe(native_frame,support);
+            const auto flatland=arcade_mode::custom_flatland_runtime::consume(native_frame,now,velocities[0],balancing,surface);
+            const float change = flatland.admitted ? -std::hypot(flatland.x,flatland.z) :
+                a.ground_resistance.step(ground_step.seconds, speed,
+                    physics == 103 && push_speed().arcade_crouched.load(std::memory_order_relaxed), selected_brake, balancing,friction);
+            // The next ordinary step starts from actual post-Casper velocity.
+            // No second resistance budget or global rolling-friction mutation.
+            if(flatland.admitted)a.ground_resistance.reset();
+            writer_row.requested_resistance=change; // Ground writer observation.
+            if (change < 0 && speed > 0) {
+                const float dx = velocities[0][0] / speed * change, dz = velocities[0][2] / speed * change;
+                for (std::size_t i = 0; i < bodies.parts.size(); ++i) {
+                    velocities[i][0] += dx; velocities[i][2] += dz;
+                    for (float v : velocities[i])
+                        source_require(std::isfinite(v) && std::abs(v) < 1000, "Invalid ground resistance result.");
+                }
+                resistance_change=change;
+            }
+        } else if (ground_step.status == arcade_mode::GroundStepStatus::unavailable) a.ground_resistance.reset();
+        if(vert_plan) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            vert_step=native_frame.physics_step;vert_sampled=native_frame.sampled_at;vert_executed=vert_now;
+            vert_stage="native_submission";
+#endif
+            // AIR201 must notify its curve consumer of a replacement, so the
+            // native frame clock and alignment follow the new query. A pop
+            // setter skips this handoff on its first result (7feb native trial).
+            const bool air_update=physics==201;
+            auto trajectory=wallplant_release_trajectory(owner.base,owner,vert_plan.velocity,reader,0,air_update);
+            reader.verify();
+            source_require(no_bail_skater(after) && after==owner,"Vert trajectory owner changed.");
+            const bool submitted=air_update ?
+                trainer::submit_native_air_trajectory(owner.base,trajectory.object,trajectory.parameters) :
+                trainer::submit_native_trajectory(owner.base,trajectory.object,trajectory.parameters,true);
+#if defined(DINGOSDK_DEV_TOOLS)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE VERT PLANNER: episode={} step={} action={} submitted={} landing={},{},{}.",
+                native_frame.airborne_episode,native_frame.physics_step,static_cast<unsigned>(vert_plan.action),
+                submitted,vert_plan.landing[0],vert_plan.landing[1],vert_plan.landing[2]);
+#endif
+            source_require(submitted,"Vert native trajectory submission failed.");
+        }
+        a.ground_output=a.ground_yaw.step(intent,native_frame,now,bodies.seconds,velocities[0],ordinary,manual.admitted,&ground_turn);
+        auto applied=a.ground_output.ready ? arcade_mode::GroundYaw::body_output(a.ground_output) : output;
+        angular_row.ground_selected=a.ground_output.ready; // Angular writer observation.
+        // Neutral is a withdrawal of our previous ground rate, not permission
+        // to overwrite a new native impulse with an unconditional zero.
+        if (a.ground_output.ready && applied.angular && !a.ground_output.command.serial &&
+            !a.ground_output.controls.left && !a.ground_output.controls.right && a.ground_output.rate==0) {
+            a.ground_output.angular=false; applied.angular=false;
+        }
+        // A released AIR rate is conditional withdrawal of our exact write.
+        // A new native angular impulse wins; it cannot be replaced by zero.
+        if (!a.ground_output.ready && applied.angular && applied.spin_y==0 && !applied.tap_step) {
+            a.output.angular=false; applied.angular=false;
+        }
+        if (!a.ground_output.command.serial)
+            release_turn(!applied.angular && intent.angular_allowed && !manual.admitted);
+        if (applied.vertical || applied.angular || applied.horizontal)
+            source_require(arcade_mode::AirMotion::apply_bodies(applied, velocities, spins, bodies.up), "Arcade motion result is invalid.");
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(vert_step)vert_stage="body_write";
+#endif
+        commit_motion(resistance_change<0 || applied.vertical || applied.horizontal,applied.angular || angular_release);
+        if(vert_plan.action==arcade_mode::VertAction::level_out && physics==201) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            vert_stage="native_handoff";
+#endif
+            source_require(arcade_mode::vert_runtime::submitted_native_level_out(native_frame,GetTickCount64(),vert_plan),
+                "Vert native Level Out handoff changed.");
+            // The native AIR curve now owns future height and board alignment.
+            // Preserve independent spin input; no second impulse or pose writer.
+            a.output.vertical=a.output.horizontal=false;a.vert_aligning=false;
+#if defined(DINGOSDK_DEV_TOOLS)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE VERT NATIVE HANDOFF: step={} episode={} action={} physical_write_complete=true further_alignment=false adoption_verified=false landing_verified=false.",
+                native_frame.physics_step,native_frame.airborne_episode,static_cast<unsigned>(vert_plan.action));
+#endif
+        }
+        // Ordinary steering needs the same conditional withdrawal handoff as
+        // a half-turn; neither may leave a still-owned rate after cancellation.
+        if (a.ground_output.ready && applied.angular)
+            a.turn_write.record(native_frame,bodies.parts,spins,bodies.up,cleanup);
+        if (!a.ground_output.ready && applied.angular) {
+            a.turn_write.clear();
+            a.air_write.record(native_frame,bodies.parts,spins,bodies.up,cleanup);
+        } else if (cleanup.inspected || !a.air_write.pending()) a.air_write.clear();
+    } catch (...) {
+        try {throw;} catch(const SourceGuard& issue) {
+            wall_writer(7,issue.message);
+#if defined(DINGOSDK_DEV_TOOLS)
+            if(vert_step)logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE VERT EXECUTION REJECT: step={} sampled={} execution_ms={} stage={} reason={}.",
+                vert_step,vert_sampled,vert_executed,vert_stage,issue.message);
+#endif
+        }
+        catch(...) {wall_writer(7,"unknown_exception");}
+        arcade_mode::vert_runtime::cancel();
+        a.controller.reset(); a.ground_resistance.reset(); a.ground_yaw.reset(); a.ground_output={}; a.output = {}; a.turn_write.clear(); a.air_write.clear(); a.ready_until.store(0, std::memory_order_release);
+    }
+}
+bool arcade_air_target(std::uintptr_t rig, std::uintptr_t context,
+    const std::array<float, 16>* supplied, std::array<float, 16>& target) {
+    auto& a = arcade_air();
+    arcade_mode::AirMotionIntent intent{};
+    arcade_mode::NativeManualContact current_manual{};
+    arcade_mode::GroundTurnCommand ground_turn{};
+    const auto now = GetTickCount64();
+    if (!read_arcade_air(intent,&current_manual,&ground_turn) || !intent.enabled || intent.generation != a.generation ||
+        (!a.output.ready && !a.ground_output.ready) || !a.owner.core || now < a.stepped_at ||
+        now - a.stepped_at > 150 || now < intent.sampled_at || now - intent.sampled_at > 150 || multiplayer_session_active()) return false;
+    const bool requested_angular = a.output.angular && intent.angular_allowed;
+    const bool requested_ground=a.ground_output.ready && a.ground_output.angular && intent.angular_allowed;
+    if (!a.output.vertical && !requested_angular && !requested_ground && !a.vert_aligning) return false;
+    SourceReader reader;
+    if (reader.pointer(a.owner.core, 0x438) != rig || reader.pointer(a.owner.core, 0x3c0) != context) return false;
+    const auto bodies = debug_noclip_bodies(a.owner.base, a.client, a.owner.entity);
+    NoBailSkater owner{};
+    if (bodies.offboard || bodies.wipeout || !no_bail_skater(owner) || owner != a.owner) return false;
+    namespace native = game::build::v20260929::arcade_native_probe;
+    const auto state = reader.value<std::uint32_t>(context, native::selected_state);
+    if (state!=100 && state!=103 && state!=200 && state!=201) return false;
+    arcade_mode::NativeRequestSample sampled{};sampled.valid=true;sampled.state=state;
+    sampled.crouch_mode=reader.value<std::uint32_t>(bodies.rig_wrapper,native::crouch_mode);
+    sampled.words[0]=reader.value<std::uint32_t>(context,native::request_words);
+    sampled.words[1]=reader.value<std::uint32_t>(context,native::request_words + 4);
+    const auto current_frame=arcade_mode::native_air_context(now,
+        {owner.base,owner.entity,owner.core,owner.context,owner.rig},sampled);
+    if(state==100 || state==103){
+        if(!arcade_mode::AirMotion::ordinary_basis(bodies.up))return false;
+        if(!arcade_mode::GroundYaw::target_current(a.ground_output,intent,current_frame,now,current_manual.admitted,&ground_turn))return false;
+        source_require(reader.value<std::uint8_t>(owner.entity,0x7e0)==0 &&
+            reader.raw(reinterpret_cast<std::uintptr_t>(supplied),target.data(),sizeof(target)) && valid_flight_transform(target),
+            "Invalid native ground motion target.");
+        // The existing physical rig target is distinct from a display matrix.
+        // No display field is assumed or overwritten by this physical adapter.
+        for(unsigned column:{0u,4u,8u})for(unsigned axis=0;axis<3;++axis)target[column+axis]=bodies.matrix[column+axis];
+        arcade_mode::AirMotion::rotate_target(target,a.ground_output.angle_delta);
+        source_require(valid_flight_transform(target),"Ground motion target is out of bounds.");
+        reader.verify();return no_bail_skater(owner) && owner==a.owner;
+    }
+    const auto current=arcade_mode::NativeAirSpinProof::from_frame(current_frame);
+    if (a.output_proof.matches(current,now) && arcade_mode::AirMotion::other_native_action(
+            {current_frame.flip_known,current_frame.flip_id,current_frame.selection_object},a.output.native_launch_id,
+            arcade_mode::AirMotion::qualified_followup(intent,current,now))) {
+        // This callback can see the actor before the next body update. Retire
+        // the old trajectory now so a subsequent idle sample cannot revive it.
+        a.controller.yield_ordinary_motion();
+        a.output.vertical=a.output.horizontal=false;
+    }
+    const bool angular = arcade_mode::AirMotion::angular_target_current(a.output,intent,a.output_proof,current,now);
+    const float velocity_y=a.output.vertical ? reader.value<std::array<float,3>>(bodies.parts[0],0x70)[1] : 0;
+    const bool vertical=arcade_mode::AirMotion::ordinary_basis(bodies.up) && a.output.vertical && arcade_mode::AirMotion::vertical_target_current(a.output,intent,a.output_proof,current,now,
+        velocity_y,bodies.seconds,{current_frame.flip_known,current_frame.flip_id,current_frame.selection_object});
+    const auto vert_normal=arcade_mode::vert_runtime::alignment(current_frame,now);
+    const bool align=arcade_mode::vert_math::length(vert_normal)>.9f;
+    if (!vertical && !angular && !align) return false;
+    source_require(reader.value<std::uint8_t>(owner.entity, 0x7e0) == 0 &&
+        reader.raw(reinterpret_cast<std::uintptr_t>(supplied), target.data(), sizeof(target)) && valid_flight_transform(target),
+        "Invalid native air motion target.");
+    if (vertical) {
+        auto observed_output=a.output;observed_output.velocity_y=velocity_y;
+        target[13] = arcade_mode::AirMotion::next_height(bodies.root[1],observed_output,bodies.seconds);
+    }
+    if (angular) {
+        // Preserve the native actor's supplied orientation, including flip
+        // pitch/roll. Compose only this qualified step's local-up yaw delta.
+        arcade_mode::AirMotion::rotate_target(target, a.output.spin_y * bodies.seconds);
+    }
+    if(align) {
+        auto tilted=target;
+        if(arcade_mode::vert_align_target(tilted,vert_normal,bodies.seconds)) {
+            // Reuse the existing fingerprinted physical-reference limit, keeping
+            // native pose rejection and both bodies' angular travel budgets.
+            const auto physical=wallplant_orientation_snapshot(current_frame.owner,reader);
+            float available{},travel{};
+            game::orientation_target::Result report;
+            std::array<float,16> bounded{};
+            if(game::orientation_target::motion_budget(physical.limit,bodies.seconds,
+                physical.root_spin,physical.reference_spin,available,travel) &&
+               game::orientation_target::error(physical.actual,target)<available &&
+               game::orientation_target::bound(physical.actual,tilted,available,bounded,report))target=bounded;
+        }
+    }
+    source_require(valid_flight_transform(target), "Air motion target is out of bounds.");
+    reader.verify();
+    return no_bail_skater(owner) && owner == a.owner;
 }
 // A plugin's push (skater_push.h), written by the next on-board physics step.
 struct PushVelocity {
@@ -1099,28 +2883,83 @@ void trainer_transition(std::uintptr_t core) noexcept {
     } catch (...) {}
 }
 void noclip_physics_update(std::uintptr_t core) {
+    const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();
+    const auto retained_phase=[&](unsigned stage,const char* reason) {
+        if(!retained_probe.contact || core!=retained_probe.native.owner.core)return;
+        SourceLastError error;
+        std::uint32_t selected{};SourceReader reader;
+        const bool known=reader.raw(retained_probe.native.owner.context+
+            game::build::v20260929::arcade_native_probe::selected_state,&selected,sizeof(selected));
+        arcade_mode::wallplant_runtime::retained_writer_event(retained_probe,stage,reason,selected,known,core);
+    };
+    WallplantHandoff handoff{};
+    auto& staged=wallplant_handoff();
+    if(core==staged.execution.native.owner.core) {
+        handoff=staged;handoff.ticket=staged.ticket.take();staged={};
+    }
+    const auto probe=arcade_mode::wallplant_runtime::writer_probe();
+    const auto observe_phase=[&](unsigned stage,const char* reason) {
+        if(!probe.input || core!=probe.native.owner.core)return;
+        SourceLastError error;
+        std::uint32_t selected{};
+        SourceReader reader;
+        const bool known=core==probe.native.owner.core &&
+            reader.raw(probe.native.owner.context+game::build::v20260929::arcade_native_probe::selected_state,
+                &selected,sizeof(selected));
+        arcade_mode::wallplant_runtime::writer_event(probe,stage,reason,selected,known,core);
+    };
+    retained_phase(2,"before_original");
+    observe_phase(0,"before_original");
+    wallplant_cleanup_physical_drive();
     const auto original = source_state().velocity_update_original.load(std::memory_order_acquire);
     if (original) original(core);
-    noclip_apply_velocity(core);
-    trainer_apply_jump_scale(core);
+    observe_phase(1,"after_original");
+    retained_phase(3,"after_original");
+    const bool holding=wallplant_hold_core.load(std::memory_order_acquire)==core;
+    if(!holding) {
+        noclip_apply_velocity(core);
+        trainer_apply_jump_scale(core);
+    }
     if (const auto callback = physics_step_callback.load(std::memory_order_acquire)) callback();
-    trainer_push_speed(core);
-    apply_push_velocity(core);
-    apply_plugin_velocity(core);
-    trainer_pump_power(core);
-    trainer_air_gravity(core);
-    trainer_revert_boost(core);
-    trainer_transition(core);
+    if(!holding) {
+        trainer_push_speed(core);
+        arcade_air_apply(core,handoff.ticket.selected);
+        apply_push_velocity(core);
+        apply_plugin_velocity(core);
+        trainer_pump_power(core);
+        trainer_air_gravity(core);
+        trainer_revert_boost(core);
+        trainer_transition(core);
+    }
+    // Native100 entry 482c200 has reconstructed body velocities before this
+    // existing +58 update. All ordinary writers finish before the single kick.
+    (void)arcade_wallplant_enter_hold(handoff,core);
+    arcade_wallplant_hold_step(core);
+    retained_phase(4,"after_reconstruction");
 }
 bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::array<float,16>& target) noexcept {
     if(competition_stock_physics())return false;
     SourceLastError error;
     auto& state = source_state();
+    std::uint64_t hold_now=GetTickCount64();
+    arcade_mode::NativeInputFrame hold_frame{};
+    if(wallplant_hold_core.load(std::memory_order_acquire)) {
+        const auto held=arcade_mode::wallplant_runtime::held_command();
+        if(held && held.native.owner.rig==rig && held.native.owner.context==context)
+            hold_frame=arcade_mode::native_wallplant_hold_context(held.native.owner,hold_now);
+    }
     if (!state.initialized.load(std::memory_order_acquire) || !state.velocity_guard_active.load(std::memory_order_acquire) ||
         state.busy.test_and_set(std::memory_order_acquire)) return false;
     SourceBusyScope scope{state.busy};
+    if(arcade_wallplant_hold_target(rig,context,supplied,target,hold_frame,hold_now))return true;
+    const auto& held_target=wallplant_physical_hold();
+    if(held_target.command && rig==held_target.owner.rig && context==held_target.owner.context)return false;
     auto& debug = state.trial.debug;
+    if (!debug.noclip && !debug.park_editor && !debug.offboard_up_velocity.valid) {
+        try { if (arcade_air_target(rig, context, supplied, target)) return true; }
+        catch (...) { arcade_air().ready_until.store(0, std::memory_order_release); }
+    }
     auto& boost = debug.offboard_up_velocity;
     if (!debug.noclip && boost.valid && boost.applied) {
         try {
@@ -1192,6 +3031,348 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
       catch (...) { debug_stop_noclip(debug); debug.status = "Flight stopped after a motion error."; }
     return false;
 }
+// Called after the fingerprinted AIR position preparation and before its
+// caller publishes the reference or invokes the native drive. The query,
+// journaled A claim and existing physical hold commit share this call stack.
+void wallplant_admit_motion(std::uintptr_t rig,std::uintptr_t caller) noexcept {
+    if(competition_stock_physics() || !arcade_mode::enabled() ||
+       wallplant_hold_core.load(std::memory_order_acquire))return;
+    SourceLastError error;
+    try {
+        NoBailSkater owner{};
+        if(!no_bail_skater(owner) || owner.rig!=rig || caller!=owner.base+spawn::air_position_return)return;
+        arcade_mode::wallplant_runtime::MotionDiagnostic diagnostic{};
+        struct Report {
+            arcade_mode::wallplant_runtime::MotionDiagnostic& value;
+            ~Report(){arcade_mode::wallplant_runtime::motion_diagnostic(value);}
+        } report{diagnostic};
+        const arcade_mode::NativeInputOwner input_owner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        std::uint64_t now{};
+        const auto execution=arcade_mode::native_wallplant_context(input_owner,now);
+        diagnostic.native=execution.native;diagnostic.started=now;diagnostic.request_word=execution.live.words[0];
+        namespace bail=game::build::v20260929::no_bail;
+        std::uint32_t animation{};
+        diagnostic.reason="native_contention";
+        if(!arcade_mode::native_wall_contact::motion_uncontested(owner))return;
+        diagnostic.reason="native_frame";
+        if(!execution.native.valid || execution.native.state!=201 || execution.imported_contact)return;
+        diagnostic.reason="request_word";
+        if(execution.live.words[0]&(bail::body_contact_context_mask|bail::impact_request_mask))return;
+        diagnostic.reason="animation_read";
+        if(!memory::peek(owner.context+bail::animation_request_offset,animation))return;
+        diagnostic.animation=animation;diagnostic.reason="animation_request";
+        if(animation&bail::animation_request_mask)return;
+        diagnostic.reason="execution_authority";
+        if(!arcade_mode::native_wallplant_execution_authorized(execution.native,now))return;
+        diagnostic.reason="begin_motion";
+        const auto token=arcade_mode::wallplant_runtime::begin_motion(execution.native,now);
+        diagnostic.token=token;
+        if(!token)return;
+        struct End {std::uint64_t token;~End(){arcade_mode::wallplant_runtime::end_motion(token);}} end{token};
+        diagnostic.reason="geometry_exception";
+        query_arcade_wallplant_motion_geometry(token,execution.native,&diagnostic);
+        diagnostic.reason="input_claim";
+        if(!arcade_mode::claim_native_wallplant_contact(execution.native))return;
+        diagnostic.reason="writer_proof";
+        const auto probe=arcade_mode::wallplant_runtime::writer_probe();
+        if(probe.motion!=token || !probe.input || probe.raw ||
+           !arcade_mode::wallplant_same_observation(probe.native,execution.native))return;
+        const WallplantHandoff handoff{execution,probe,{},0,0,token};
+        diagnostic.reason="hold_entry";
+        if(arcade_wallplant_enter_hold(handoff,owner.core))diagnostic.reason="hold_entered";
+    } catch(...) {}
+}
+void wallplant_prepared_target(std::uintptr_t rig,float seconds,bool world_reference=false) {
+    SourceLastError error;
+    const bool released=!wallplant_hold_core.load(std::memory_order_acquire);
+    if((released && !wallplant_released_core.load(std::memory_order_acquire)) || competition_stock_physics())return;
+    const auto held=released?arcade_mode::wallplant_runtime::latest_completed():arcade_mode::wallplant_runtime::held_command();
+    if(!held || held.native.owner.rig!=rig)return;
+    std::uint64_t now=GetTickCount64();
+    const auto frame=arcade_mode::native_wallplant_hold_context(held.native.owner,now);
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) ||
+       !state.velocity_guard_active.load(std::memory_order_acquire) ||
+       state.busy.test_and_set(std::memory_order_acquire))return;
+    SourceBusyScope scope{state.busy};
+    try {
+        SourceReader reader;
+        source_require(reader.pointer(rig)==held.native.owner.context,"ground_target_context");
+        const auto selected=reader.value<std::uint32_t>(held.native.owner.context,
+            game::build::v20260929::arcade_native_probe::selected_state);
+        // The same preparation feeds the airborne state's native drive. A
+        // held plant must replace that target before its inward motion resumes.
+        // Post-release orientation ownership remains ground-only.
+        if(selected!=100 && (released || selected!=201))return;
+        auto& departure=wallplant_released_departure();
+        auto& hold=wallplant_physical_hold();
+        std::array<float,16> preceding{};
+        if(!released && hold.orientation_reference_owned) {
+            source_require(hold.command.input_sequence==held.input_sequence &&
+                hold.command.contact==held.contact,"hold_orientation_ticket");
+            for(unsigned row=0;row<4;++row) {
+                const auto lanes=reader.value<std::array<float,4>>(rig,
+                    spawn::rig_published_motion_reference+row*16);
+                std::copy(lanes.begin(),lanes.end(),preceding.begin()+row*4);
+            }
+            source_require(game::orientation_target::same_basis(preceding,hold.orientation_reference),
+                "hold_orientation_reference_changed");
+        }
+        if(released) {
+            source_require(departure.release.command.input_sequence==held.input_sequence &&
+                departure.release.command.contact==held.contact,"release_orientation_ticket");
+            wallplant_release_ground_authority(departure,frame,now,reader);
+            std::array<float,16> live_reference{};
+            for(unsigned row=0;row<4;++row) {
+                // The live context is reused between drives. Ownership is of
+                // the last published drive reference, which the native caller
+                // also retains on the rig. A different publisher still ends it.
+                const auto lanes=reader.value<std::array<float,4>>(rig,
+                    spawn::rig_published_motion_reference+row*16);
+                std::copy(lanes.begin(),lanes.end(),preceding.begin()+row*4);
+                const auto live=reader.value<std::array<float,4>>(held.native.owner.context,
+                    spawn::context_motion_reference+row*16);
+                std::copy(live.begin(),live.end(),live_reference.begin()+row*4);
+            }
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE WALLPLANT RELEASE REFERENCE: occurrence={} ms={} targets={} published_matches={} live_matches={} expected_forward={},{},{} published_forward={},{},{} live_forward={},{},{} read_only=true.",
+                held.input_sequence,now,departure.orientation_targets,
+                game::orientation_target::same_basis(preceding,departure.orientation_reference),
+                game::orientation_target::same_basis(live_reference,departure.orientation_reference),
+                departure.orientation_reference[8],departure.orientation_reference[9],departure.orientation_reference[10],
+                preceding[8],preceding[9],preceding[10],live_reference[8],live_reference[9],live_reference[10]);
+            source_require(game::orientation_target::same_basis(preceding,departure.orientation_reference),
+                "release_orientation_reference_changed");
+        }
+        constexpr auto offset=spawn::rig_local_motion_target;
+        static_assert(spawn::rig_world_motion_target==offset+64 &&
+            spawn::rig_inverse_motion_target==offset+128);
+        std::array<float,48> supplied{},replacement{},check{};
+        source_require(reader.raw(rig+offset,supplied.data(),sizeof(supplied)),"ground_target_read");
+        const auto origin=world_reference?std::array<float,3>{}:
+            reader.value<std::array<float,3>>(rig,spawn::rig_motion_origin);
+        auto preparation=supplied;
+        // AIR position publication composes the world target directly. Ground
+        // publication composes the local target and adds the native origin.
+        if(world_reference)std::copy_n(supplied.begin()+16,16,preparation.begin());
+        std::array<float,16> world{},target{};
+        std::copy_n(supplied.begin()+16,16,world.begin());
+        if(released) {
+            // Only carry the already established outgoing basis. The native
+            // ground callback advances position; the joint and plant are over.
+            source_require(wallplant_hold_target_matrix(held,world,target),"release_orientation_target");
+            for(unsigned axis=0;axis<3;++axis)target[12+axis]=world[12+axis];
+        } else if(!arcade_wallplant_hold_target(rig,held.native.owner.context,&world,target,frame,now,false))return;
+        const auto orientation=wallplant_orientation_snapshot(held.native.owner,reader);
+        float target_limit{},angular_travel{};
+        auto reference_motion=orientation.root_spin;
+        if(world_reference && !released && hold.orientation_reference_owned) {
+            // AIR publishes a fixed world-space basis. The native predicates
+            // compare body 8 with that stored basis, not with the moving root
+            // body. The preceding publication was proved ours above; reserve
+            // body 8 travel without making that fixed reference rotate again.
+            // Keep every physical observation finite and transaction-watched.
+            source_require(std::all_of(reference_motion.begin(),reference_motion.end(),
+                [](float value){return std::isfinite(value);}),"ground_target_motion_budget");
+            reference_motion={};
+        }
+        source_require(game::orientation_target::motion_budget(orientation.limit,seconds,
+            reference_motion,orientation.reference_spin,target_limit,angular_travel),"ground_target_motion_budget");
+        if(!released && hold.orientation_reference_owned) {
+            std::array<float,16> prepared_local{};
+            std::copy_n(preparation.begin(),16,prepared_local.begin());
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE WALLPLANT HOLD REFERENCE: occurrence={} ms={} elapsed={} native_limit={} prepared_error={} preceding_error={} published_matches=true read_only=true.",
+                held.input_sequence,now,now-hold.started,orientation.limit,
+                game::orientation_target::error(orientation.actual,
+                    game::orientation_target::compose_basis(orientation.local_root,prepared_local)),
+                game::orientation_target::error(orientation.actual,preceding));
+        }
+        game::orientation_target::Result turn;
+        source_require(wallplant_ground_orientation(preparation,origin,orientation.local_root,
+            orientation.actual,orientation.limit,target,turn,target_limit,
+            (released || hold.orientation_reference_owned)?&preceding:nullptr),"ground_target_orientation");
+        source_require(wallplant_ground_target_matrices(preparation,origin,target,replacement),"ground_target_pair");
+        if(world_reference)std::copy_n(supplied.begin(),16,replacement.begin());
+        source_require(source_writable(rig+offset,sizeof(replacement)),"ground_target_writable");
+        reader.verify();
+        source_require(reader.raw(rig+offset,check.data(),sizeof(check)) && check==supplied,
+            "ground_target_changed");
+        now=GetTickCount64();
+        if(released)wallplant_release_ground_authority(departure,frame,now,reader);
+        else {
+            bool stale_query{};
+            const bool current=arcade_mode::wallplant_runtime::hold_current(held,now,frame,&stale_query);
+            if(stale_query)return;
+            source_require(hold.command.input_sequence==held.input_sequence && now>=hold.started &&
+                current,"ground_target_expired");
+        }
+        // Authority lookup can yield to the physics publisher. Revalidate the
+        // physical basis, native limit and target origin at the write boundary.
+        reader.verify();
+        // Native preparation and its subsequent drive each run once. Replace
+        // only their coherent target triplet; contact, body and state data stay
+        // owned by the native solver. A failed copy withdraws this hold.
+        if(!copy_to(rig+offset,replacement.data(),sizeof(replacement)) ||
+           !reader.raw(rig+offset,check.data(),sizeof(check)) || check!=replacement) {
+            source_require(copy_to(rig+offset,supplied.data(),sizeof(supplied)) &&
+                reader.raw(rig+offset,check.data(),sizeof(check)) && check==supplied,
+                "ground_target_restore_failed");
+            source_require(false,"ground_target_write");
+        }
+        if(released) {
+            std::array<float,16> local{},prepared_local{};
+            std::copy_n(replacement.begin(),16,local.begin());
+            std::copy_n(preparation.begin(),16,prepared_local.begin());
+            departure.orientation_reference=game::orientation_target::compose_basis(orientation.local_root,local);
+            ++departure.orientation_targets;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE WALLPLANT RELEASE ORIENTATION: occurrence={} ms={} released={} targets={} native_limit={} prepared_error={} preceding_error={} applied_error={} world_position={},{},{} physical_forward={},{},{} body_write=false joint_active=false.",
+                held.input_sequence,now,departure.at,departure.orientation_targets,orientation.limit,
+                game::orientation_target::error(orientation.actual,game::orientation_target::compose_basis(orientation.local_root,prepared_local)),
+                game::orientation_target::error(orientation.actual,preceding),turn.applied_error,
+                target[12],target[13],target[14],orientation.actual[8],orientation.actual[9],orientation.actual[10]);
+            return;
+        }
+        hold.orientation=turn;hold.orientation_limit=orientation.limit;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT ORIENTATION: occurrence={} ms={} native_limit={} requested_error={} applied_error={} fraction={} target_forward={},{},{} physical_forward={},{},{} target_limit={} angular_travel={} physics_seconds={} root_spin={},{},{} reference_spin={},{},{}.",
+            held.input_sequence,now,orientation.limit,turn.requested_error,turn.applied_error,turn.fraction,
+            target[8],target[9],target[10],orientation.actual[8],orientation.actual[9],orientation.actual[10],
+            target_limit,angular_travel,seconds,orientation.root_spin[0],orientation.root_spin[1],orientation.root_spin[2],
+            orientation.reference_spin[0],orientation.reference_spin[1],orientation.reference_spin[2]);
+    } catch(...) {
+        const auto cancel=[&](const char* reason) {
+            if(released) {
+                wallplant_released_departure()={};wallplant_released_core.store(0,std::memory_order_release);
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE WALLPLANT RELEASE ORIENTATION END: occurrence={} ms={} reason={}.",held.input_sequence,now,reason);
+            } else wallplant_hold_cancel(reason,now);
+        };
+        try{throw;}catch(const SourceGuard& issue){cancel(issue.message);}
+        catch(...){cancel("ground_target_exception");}
+    }
+}
+void noclip_ground_target(std::uintptr_t rig,float seconds) {
+    const auto original=source_state().ground_target_original.load(std::memory_order_acquire);
+    if(!original)return;
+    original(rig,seconds);
+    wallplant_prepared_target(rig,seconds);
+}
+void wallplant_prepared_air_position(std::uintptr_t rig,std::uintptr_t caller) {
+    wallplant_admit_motion(rig,caller);
+    if(!wallplant_hold_core.load(std::memory_order_acquire))return;
+    const auto held=arcade_mode::wallplant_runtime::held_command();
+    if(!held || held.native.owner.rig!=rig ||
+       caller!=held.native.owner.base+spawn::air_position_return)return;
+    auto now=GetTickCount64();
+    const auto frame=arcade_mode::native_wallplant_hold_context(held.native.owner,now);
+    if(!frame.valid || frame.state!=201)return;
+    // AIR201 prepares its target from the authored flight curve, not through
+    // ground preparation. Replace the same coherent triplet before the native
+    // caller publishes its reference and tail-calls the board drive.
+    wallplant_prepared_target(rig,frame.physics_seconds,true);
+}
+void noclip_air_position(std::uintptr_t rig,const std::array<float,4>* position) {
+    const auto original=source_state().air_position_original.load(std::memory_order_acquire);
+    if(!original)return;
+#if defined(_MSC_VER)
+    const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+#else
+    const auto caller=reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+#endif
+    original(rig,position);
+    wallplant_prepared_air_position(rig,caller);
+}
+void wallplant_prepare_board_drive(std::uintptr_t rig,std::uintptr_t caller) noexcept {
+    SourceLastError error;
+    if(!wallplant_hold_core.load(std::memory_order_acquire) || competition_stock_physics())return;
+    const auto held=arcade_mode::wallplant_runtime::held_command();
+    if(!held || held.native.owner.rig!=rig ||
+       (caller!=held.native.owner.base+spawn::ground_drive_return &&
+        caller!=held.native.owner.base+spawn::air_drive_return &&
+        caller!=held.native.owner.base+spawn::air_position_drive_return))return;
+    auto now=GetTickCount64();
+    const auto frame=arcade_mode::native_wallplant_hold_context(held.native.owner,now);
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) ||
+       !state.velocity_guard_active.load(std::memory_order_acquire) ||
+       state.busy.test_and_set(std::memory_order_acquire))return;
+    SourceBusyScope scope{state.busy};
+    try {
+        auto& hold=wallplant_physical_hold();
+        source_require(hold.command.input_sequence==held.input_sequence && hold.targets &&
+            held.anchor_verified,"board_drive_hold");
+        SourceReader reader;
+        source_require(reader.pointer(rig)==held.native.owner.context,"board_drive_context");
+        const auto selected=reader.value<std::uint32_t>(held.native.owner.context,
+            game::build::v20260929::arcade_native_probe::selected_state);
+        source_require(selected==100 || selected==201,"board_drive_state");
+        const auto orientation=wallplant_orientation_snapshot(held.native.owner,reader);
+        const auto matrix=[&](std::uintptr_t base,std::uintptr_t offset) {
+            std::array<float,16> value{};
+            for(unsigned row=0;row<4;++row) {
+                const auto lanes=reader.value<std::array<float,4>>(base,offset+row*16);
+                std::copy(lanes.begin(),lanes.end(),value.begin()+row*4);
+            }
+            return value;
+        };
+        const bool world_reference=caller==held.native.owner.base+spawn::air_position_drive_return;
+        const auto local=matrix(rig,world_reference?spawn::rig_world_motion_target:spawn::rig_local_motion_target);
+        const auto origin=world_reference?std::array<float,3>{}:
+            reader.value<std::array<float,3>>(rig,spawn::rig_motion_origin);
+        const auto world=matrix(rig,spawn::rig_world_motion_target);
+        const auto reference=matrix(held.native.owner.context,spawn::context_motion_reference);
+        const auto published=matrix(rig,spawn::rig_published_motion_reference);
+        source_require(game::orientation_target::same_basis(reference,published),"board_drive_publication");
+        const auto supplied=matrix(rig,spawn::rig_board_drive_target);
+        // AIR's getter can transform its pose before storing this snapshot.
+        // Validate the exact native copy, while retaining body 8 for the
+        // physical orientation limit. Ground still requires raw body 8.
+        const auto prepared_board=world_reference?matrix(rig,spawn::rig_prepared_board_pose):orientation.actual;
+        for(unsigned axis=0;axis<3;++axis)
+            source_require(std::abs(world[12+axis]-held.anchor[axis])<=.001f,"board_drive_anchor");
+        std::array<float,16> replacement{},check{};
+        source_require(wallplant_ground_drive_target(orientation.local_root,local,origin,
+            orientation.actual,prepared_board,reference,supplied,orientation.limit,replacement),"board_drive_preparation");
+        arcade_mode::AirMotionIntent intent{};
+        wallplant_read_current_intent(intent,now,hold.intent_generation);
+        bool stale_query{};
+        if(!arcade_mode::wallplant_runtime::hold_current(held,now,frame,&stale_query)) {
+            if(stale_query)return;
+            source_require(false,"board_drive_expired");
+        }
+        source_require(source_writable(rig+spawn::rig_board_drive_target,sizeof(replacement)),"board_drive_writable");
+        reader.verify();
+        wallplant_update_physical_drive(WallplantDriveFrame::board,reference,reader);
+        if(!copy_to(rig+spawn::rig_board_drive_target,replacement.data(),sizeof(replacement)) ||
+           !reader.raw(rig+spawn::rig_board_drive_target,check.data(),sizeof(check)) || check!=replacement) {
+            source_require(copy_to(rig+spawn::rig_board_drive_target,supplied.data(),sizeof(supplied)) &&
+                reader.raw(rig+spawn::rig_board_drive_target,check.data(),sizeof(check)) && check==supplied,
+                "board_drive_restore_failed");
+            source_require(false,"board_drive_write");
+        }
+        // Only a successfully validated native publication can own the next
+        // hold step. Fresh ground preparation is not the preceding drive pose.
+        hold.orientation_reference=published;
+        hold.orientation_reference_owned=true;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT BOARD TARGET: occurrence={} contact={} ms={} state={} from={},{},{} target={},{},{} forward={},{},{} physical_pose_write=false.",
+            held.input_sequence,held.contact,now,selected,supplied[12],supplied[13],supplied[14],
+            replacement[12],replacement[13],replacement[14],replacement[8],replacement[9],replacement[10]);
+    } catch(const SourceGuard& issue) {wallplant_hold_cancel(issue.message,now);}
+      catch(...) {wallplant_hold_cancel("board_drive_exception",now);}
+}
+bool noclip_rig_drive(std::uintptr_t rig) {
+    const auto original=source_state().rig_drive_original.load(std::memory_order_acquire);
+#if defined(_MSC_VER)
+    const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+#else
+    const auto caller=reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+#endif
+    wallplant_prepare_board_drive(rig,caller);
+    return original?original(rig):false;
+}
 void noclip_skater_motion(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::uint8_t flags) {
     const auto original = source_state().motion_original.load(std::memory_order_acquire);
@@ -1210,6 +3391,105 @@ void noclip_skater_motion(std::uintptr_t rig, std::uintptr_t context,
 
 namespace dingosdk {
 using namespace client_source::detail;
+void observe_arcade_wallplant_native_response(std::uintptr_t rig,bool wipeout,
+        std::uint64_t callback,unsigned stage) noexcept {
+    if(stage>2)return;
+    const auto phase=stage==0?"before_listeners":stage==1?"before_skeleton":"after_skeleton";
+    if(!wallplant_hold_core.load(std::memory_order_acquire) &&
+       !wallplant_observed_release_core.load(std::memory_order_acquire))return;
+    SourceLastError error;
+    auto& state=source_state();
+    if(state.busy.test_and_set(std::memory_order_acquire))return;
+    SourceBusyScope scope{state.busy};
+    auto& observation=wallplant_release_observation();
+    const bool released=!wallplant_physical_hold().command;
+    const auto& hold=released?observation.release:wallplant_physical_hold();
+    if(!hold.command || hold.owner.rig!=rig)return;
+    const auto now=GetTickCount64();
+    const auto grace=static_cast<std::uint64_t>(std::ceil(hold.command.native.physics_seconds*1000.0));
+    if(released) {
+        if(!observation.remaining || now<observation.at ||
+           now-observation.at>arcade_mode::WallplantHoldContinuity::duration_ms) {
+            observation={};wallplant_observed_release_core.store(0,std::memory_order_release);return;
+        }
+        if(stage==2)--observation.remaining;
+    } else if(now<hold.started || now-hold.started>arcade_mode::WallplantHoldContinuity::duration_ms+grace)return;
+    try {
+        NoBailSkater owner{};
+        if(!no_bail_skater(owner) || owner!=hold.owner)return;
+        SourceReader reader;
+        const arcade_mode::NativeInputOwner input_owner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        const auto orientation=wallplant_orientation_snapshot(input_owner,reader);
+        std::array<float,16> reference{};
+        for(unsigned row=0;row<4;++row) {
+            const auto lanes=reader.value<std::array<float,4>>(owner.context,spawn::context_motion_reference+row*16);
+            std::copy(lanes.begin(),lanes.end(),reference.begin()+row*4);
+        }
+        namespace native=addr::skater_state;
+        source_require(reader.pointer(orientation.root_body,native::body_owner_offset)==
+            reader.pointer(orientation.reference_body,native::body_owner_offset),"hold_observer_body_owner");
+        const auto velocity=reader.value<std::array<float,3>>(orientation.reference_body,native::body_velocity_offset);
+        const auto spin0=reader.value<std::array<float,3>>(orientation.root_body,native::body_spin_offset);
+        const auto spin8=reader.value<std::array<float,3>>(orientation.reference_body,native::body_spin_offset);
+        const auto flags=reader.value<std::uint32_t>(orientation.reference_body,native::body_pending_flags_offset);
+        const auto selected=reader.value<std::uint32_t>(owner.context,native::physics_state_offset);
+        const auto root_velocity=reader.value<std::array<float,3>>(orientation.root_body,native::body_velocity_offset);
+        const auto root_position=reader.value<std::array<float,3>>(orientation.root_body,addr::skater_body::body_transform_offset+48);
+        const auto board_position=reader.value<std::array<float,3>>(orientation.reference_body,addr::skater_body::body_transform_offset+48);
+        const auto target_position=reader.value<std::array<float,3>>(owner.rig,spawn::rig_world_motion_target+48);
+        const auto reference_position=reader.value<std::array<float,3>>(owner.context,spawn::context_motion_reference+48);
+        // The prefix was checked before installing the drive trampoline.
+        source_require(state.rig_drive_original.load(std::memory_order_acquire)!=nullptr,
+            "hold_observer_drive_contract");
+        // Read XYZ separately. SIMD padding and an uninitialised drive record
+        // must not discard the independently valid body/reference observation.
+        const auto drive_velocity=reader.value<std::array<float,3>>(owner.rig,spawn::rig_target_velocity);
+        const auto previous_target=reader.value<std::array<float,3>>(owner.rig,spawn::rig_previous_target_position);
+        const auto finite_vector=[](const auto& vector) {
+            return std::all_of(vector.begin(),vector.end(),[](float value){return std::isfinite(value);});
+        };
+        const bool drive_valid=finite_vector(drive_velocity) && finite_vector(previous_target);
+        source_require(game::orientation_target::basis_valid(reference) &&
+            game::orientation_target::basis_valid(orientation.actual),"hold_observer_basis");
+        for(const auto& vector:{velocity,spin0,spin8})for(float v:vector)
+            source_require(std::isfinite(v),"hold_observer_motion");
+        reader.verify();NoBailSkater after{};
+        if(!no_bail_skater(after) || after!=owner)return;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT DRIVE: occurrence={} contact={} ms={} phase={} stage={} callback={} state={} root={},{},{} board={},{},{} velocity0={},{},{} velocity8={},{},{} target={},{},{} reference={},{},{} derived_valid={} derived_velocity={},{},{} previous_target={},{},{} read_only=true atomic_snapshot=false.",
+            hold.command.input_sequence,hold.command.contact,now,released?"released":"held",phase,callback,selected,
+            root_position[0],root_position[1],root_position[2],board_position[0],board_position[1],board_position[2],
+            root_velocity[0],root_velocity[1],root_velocity[2],velocity[0],velocity[1],velocity[2],
+            target_position[0],target_position[1],target_position[2],reference_position[0],reference_position[1],reference_position[2],
+            drive_valid,drive_velocity[0],drive_velocity[1],drive_velocity[2],previous_target[0],previous_target[1],previous_target[2]);
+        const auto& a=orientation.actual;const auto& r=reference;
+        // This is an original native callback observation, not the earlier
+        // pending-write readback and not a hook of the bail predicate itself.
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE WALLPLANT NATIVE: occurrence={} contact={} ms={} elapsed={} phase={} callback={} state={} core={} rig={} context={} original_wipeout={} limit={} observed_error={} last_target_error={} flags={} velocity8={},{},{} spin0={},{},{} spin8={},{},{} actual={},{},{},{},{},{},{},{},{} reference={},{},{},{},{},{},{},{},{}.",
+            hold.command.input_sequence,hold.command.contact,now,now-hold.started,phase,callback,selected,owner.core,owner.rig,owner.context,
+            wipeout,orientation.limit,game::orientation_target::error(a,r),hold.orientation.applied_error,flags,
+            velocity[0],velocity[1],velocity[2],spin0[0],spin0[1],spin0[2],spin8[0],spin8[1],spin8[2],
+            a[0],a[1],a[2],a[4],a[5],a[6],a[8],a[9],a[10],r[0],r[1],r[2],r[4],r[5],r[6],r[8],r[9],r[10]);
+    } catch(...) {}
+}
+std::uint64_t apply_arcade_wallplant_before_selection(std::uintptr_t selector,std::uint32_t current) noexcept {
+    return arcade_wallplant_before_selection(selector,current);
+}
+bool apply_arcade_wallplant_at_collision(const arcade_mode::WallplantExecutionProof& execution,std::uint64_t raw) noexcept {
+    const auto probe=arcade_mode::wallplant_runtime::writer_probe();
+    if(!raw || probe.raw!=raw || !probe.input ||
+       !arcade_mode::wallplant_same_observation(probe.native,execution.native))return false;
+    // This is the actual collision callback, not a fabricated chooser ticket.
+    // Both entry paths use the same brake, anchor, drive and hold transaction.
+    const WallplantHandoff handoff{execution,probe,{},0,raw};
+    return arcade_wallplant_enter_hold(handoff,execution.native.owner.core);
+}
+void finish_arcade_wallplant_selection(std::uint64_t ticket,std::uintptr_t selector,
+        std::uint32_t current,std::uint32_t chosen) noexcept {
+    wallplant_selection_phase(selector,chosen,1,"after_selection");
+    if(ticket)wallplant_handoff().ticket.finish(ticket,selector,current,chosen);
+}
 
 bool queue_skater_push_velocity(std::uintptr_t client,std::uintptr_t entity,const std::array<float,3>& velocity) noexcept {
     try {
@@ -1284,6 +3564,67 @@ void set_push_speed(std::uintptr_t client, std::uintptr_t entity, float factor, 
     p.stock.store(stock > 1 && stock < 100 ? stock : 9.25f, std::memory_order_relaxed);
     p.factor.store(factor > 0.02f && factor <= 1.0e6f ? factor : 1.0f, std::memory_order_relaxed);
     p.expires.store(GetTickCount64() + 500, std::memory_order_release);
+}
+void set_arcade_push_intent(bool active, bool crouched) noexcept {
+    auto& p = push_speed();
+    const auto now = GetTickCount64(), previous = p.arcade_expires.load(std::memory_order_relaxed);
+    if ((!active && previous) || (active && previous < now)) p.arcade_epoch.fetch_add(1, std::memory_order_relaxed);
+    p.arcade_crouched.store(crouched, std::memory_order_relaxed);
+    p.arcade_expires.store(active ? now + 150 : 0, std::memory_order_release);
+}
+void set_arcade_air_intent(bool active, std::uint64_t release_sequence, std::uint64_t release_at,
+    unsigned charge_ms, float yaw_rate, bool angular_allowed,
+    const arcade_mode::NativeManualContact* manual, const arcade_mode::NativeInputFrame* angular_proof,
+    const arcade_mode::GroundControl* ground_controls, const arcade_mode::SpinCommand* spin_command,
+    const arcade_mode::LaunchDescriptor* launch, const arcade_mode::GroundTurnCommand* ground_turn,
+    std::int32_t native_launch_id, std::int32_t native_followup_id) noexcept {
+    auto& a = arcade_air();
+    if (!active) a.ready_until.store(0, std::memory_order_release);
+    a.version.fetch_add(1, std::memory_order_acq_rel);
+    if (a.enabled.load(std::memory_order_relaxed) != active) a.epoch.fetch_add(1, std::memory_order_relaxed);
+    a.enabled.store(active, std::memory_order_relaxed);
+    a.sampled.store(GetTickCount64(), std::memory_order_relaxed);
+    a.release_sequence.store(release_sequence, std::memory_order_relaxed);
+    a.release_at.store(release_at, std::memory_order_relaxed);
+    a.charge.store(std::min(charge_ms, 200u), std::memory_order_relaxed);
+    a.native_launch_id.store(active && release_sequence && (native_launch_id==1 || native_launch_id==16) ? native_launch_id : 0,std::memory_order_relaxed);
+    a.native_followup_id.store(active && arcade_mode::ordinary_ollie_followup(native_followup_id) ? native_followup_id : 0,std::memory_order_relaxed);
+    a.launch.store(active && launch ? *launch : arcade_mode::LaunchDescriptor{});
+    const auto turn=active&&angular_allowed&&ground_turn ? *ground_turn : arcade_mode::GroundTurnCommand{};
+    a.turn_serial.store(turn.serial,std::memory_order_relaxed);a.turn_at.store(turn.requested_at,std::memory_order_relaxed);
+    a.turn_step.store(turn.physics_step,std::memory_order_relaxed);a.turn_sampled.store(turn.sampled_at,std::memory_order_relaxed);
+    a.turn_generations[0].store(turn.generations.owner,std::memory_order_relaxed);
+    a.turn_generations[1].store(turn.generations.contact,std::memory_order_relaxed);
+    a.turn_generations[2].store(turn.generations.action,std::memory_order_relaxed);
+    a.yaw_rate.store(yaw_rate, std::memory_order_relaxed);
+    a.angular_allowed.store(angular_allowed, std::memory_order_relaxed);
+    a.ground_controls.store(active && ground_controls ? ground_controls->encode() : 0,std::memory_order_relaxed);
+    const auto command=active && spin_command ? *spin_command : arcade_mode::SpinCommand{};
+    a.spin_mode.store(static_cast<unsigned>(command.mode),std::memory_order_relaxed);
+    a.spin_epoch.store(command.epoch,std::memory_order_relaxed);a.spin_serial.store(command.serial,std::memory_order_relaxed);
+    a.spin_balance.store(command.balance,std::memory_order_relaxed);a.spin_facts.store(command.facts.encode()|(command.physical_armed?0x100u:0u),std::memory_order_relaxed);
+    a.left_pressed_at.store(command.left_pressed_at,std::memory_order_relaxed);a.right_pressed_at.store(command.right_pressed_at,std::memory_order_relaxed);
+    auto spin = angular_proof ? arcade_mode::NativeAirSpinProof::from_frame(*angular_proof) : arcade_mode::NativeAirSpinProof{};
+    spin.valid = active && spin.valid;
+    a.spin_proof.store(spin);
+    for (std::size_t i=0;i<a.manual_owner.size();++i)
+        a.manual_owner[i].store(manual?manual->owner[i]:0,std::memory_order_relaxed);
+    a.manual_sampled.store(manual?manual->sampled_at:0,std::memory_order_relaxed);
+    a.manual_contacts.store(manual?manual->contacts:0,std::memory_order_relaxed);
+    a.manual_admitted.store(active&&manual&&manual->admitted,std::memory_order_relaxed);
+    a.manual_generations[0].store(manual?manual->owner_generation:0,std::memory_order_relaxed);
+    a.manual_generations[1].store(manual?manual->contact_generation:0,std::memory_order_relaxed);
+    a.manual_generations[2].store(manual?manual->action_generation:0,std::memory_order_relaxed);
+    a.version.fetch_add(1, std::memory_order_release);
+}
+bool arcade_air_motion_ready(const arcade_mode::NativeInputFrame* current) noexcept {
+    if (!current) return false;
+    auto& a = arcade_air();const auto before=a.ready_version.load(std::memory_order_acquire);
+    if(before & 1u)return false;
+    const auto now=GetTickCount64(),until=a.ready_until.load(std::memory_order_acquire);
+    const auto proof=a.ready_proof.load();
+    return before==a.ready_version.load(std::memory_order_acquire) && until && until>=now && until-now<=150 &&
+        proof.matches(arcade_mode::NativeAirSpinProof::from_frame(*current),now);
 }
 void set_air_gravity(std::uintptr_t client, std::uintptr_t entity, float factor, float landing, float timing) noexcept {
     auto& g = air_gravity();
@@ -1366,10 +3707,19 @@ bool start_client_noclip_velocity(std::uintptr_t base) noexcept {
         if (!reader.raw(base + spawn::physics_update, bytes.data(), bytes.size()) || bytes != spawn::physics_update_prefix ||
             reader.pointer(base + addr::no_bail::bail_core_vtable, 0x58) != base + spawn::physics_update ||
             !reader.raw(base + spawn::skater_motion, bytes.data(), bytes.size()) || bytes != spawn::skater_motion_prefix ||
+            !reader.raw(base + spawn::ground_motion_target, bytes.data(), bytes.size()) || bytes != spawn::ground_motion_target_prefix ||
+            !reader.raw(base + spawn::rig_drive_contract.rva, bytes.data(), bytes.size()) || bytes != spawn::rig_drive_contract.bytes ||
+            !reader.raw(base + spawn::air_position_target, bytes.data(), bytes.size()) || bytes != spawn::air_position_target_prefix ||
             !offboard_flight_compatible(base)) return false;
+        for(const auto& contract:spawn::board_drive_contracts)
+            if(!reader.raw(base+contract.rva,bytes.data(),bytes.size()) || bytes!=contract.bytes)return false;
         reader.verify();
         auto* target = reinterpret_cast<void*>(base + spawn::physics_update);
         auto* motion_target = reinterpret_cast<void*>(base + spawn::skater_motion);
+        auto* ground_target = reinterpret_cast<void*>(base + spawn::ground_motion_target);
+        auto* drive_target = reinterpret_cast<void*>(base + spawn::rig_drive_contract.rva);
+        auto* position_target = reinterpret_cast<void*>(base + spawn::air_position_target);
+        HookBatch batch;
         void* original{};
         if (hook_prepare(target, reinterpret_cast<void*>(&noclip_physics_update), &original) != HookOk) return false;
         if (!original) { (void)hook_remove(target); return false; }
@@ -1383,9 +3733,35 @@ bool start_client_noclip_velocity(std::uintptr_t base) noexcept {
             state.velocity_update_original.store(nullptr); return false;
         }
         state.motion_original.store(reinterpret_cast<SourceSkaterMotion>(original), std::memory_order_release);
+        original=nullptr;
+        if(hook_prepare(ground_target,reinterpret_cast<void*>(&noclip_ground_target),&original)!=HookOk || !original) {
+            (void)hook_remove(ground_target);(void)hook_remove(motion_target);(void)hook_remove(target);
+            state.motion_original.store(nullptr);state.velocity_update_original.store(nullptr);return false;
+        }
+        state.ground_target_original.store(reinterpret_cast<SourceGroundTarget>(original),std::memory_order_release);
+        original=nullptr;
+        if(hook_prepare(drive_target,reinterpret_cast<void*>(&noclip_rig_drive),&original)!=HookOk || !original) {
+            (void)hook_remove(drive_target);(void)hook_remove(ground_target);
+            (void)hook_remove(motion_target);(void)hook_remove(target);
+            state.ground_target_original.store(nullptr);state.motion_original.store(nullptr);
+            state.velocity_update_original.store(nullptr);return false;
+        }
+        state.rig_drive_original.store(reinterpret_cast<SourceRigDrive>(original),std::memory_order_release);
+        original=nullptr;
+        if(hook_prepare(position_target,reinterpret_cast<void*>(&noclip_air_position),&original)!=HookOk || !original) {
+            (void)hook_remove(position_target);(void)hook_remove(drive_target);(void)hook_remove(ground_target);
+            (void)hook_remove(motion_target);(void)hook_remove(target);
+            state.rig_drive_original.store(nullptr);state.ground_target_original.store(nullptr);
+            state.motion_original.store(nullptr);state.velocity_update_original.store(nullptr);return false;
+        }
+        state.air_position_original.store(reinterpret_cast<SourceAirPosition>(original),std::memory_order_release);
         // Keep trampolines on uncertain enable results; handlers still forward.
-        if (hook_enable(target) != HookOk || hook_enable(motion_target) != HookOk) return false;
+        if (hook_queue_enable(target) != HookOk || hook_queue_enable(motion_target) != HookOk ||
+            hook_queue_enable(ground_target)!=HookOk || hook_queue_enable(drive_target)!=HookOk ||
+            hook_queue_enable(position_target)!=HookOk ||
+            hook_apply_queued()!=HookOk) return false;
         state.velocity_guard_active.store(true, std::memory_order_release);
+        trainer::set_native_world_trajectory_bridge(&wallplant_native_departure);
         return true;
     } catch (...) { return false; }
 }

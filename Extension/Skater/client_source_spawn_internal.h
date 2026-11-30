@@ -26,6 +26,9 @@ using SourceCameraMode = void (*)(std::uintptr_t, std::uint32_t);
 using SourceCameraTransform = void (*)(std::uintptr_t, const std::array<float, 16>*);
 using SourcePhysicsUpdate = void (*)(std::uintptr_t);
 using SourceSkaterMotion = void (*)(std::uintptr_t, std::uintptr_t, const std::array<float,16>*, std::uint8_t);
+using SourceAirPosition = void (*)(std::uintptr_t, const std::array<float,4>*);
+using SourceGroundTarget = void (*)(std::uintptr_t, float);
+using SourceRigDrive = bool (*)(std::uintptr_t);
 struct SourceGuard { const char* message; };
 inline void source_require(bool value, const char* message) { if (!value) throw SourceGuard{message}; }
 inline bool source_range(std::uintptr_t value, std::size_t size) {
@@ -211,6 +214,9 @@ struct SourceState {
     std::atomic<std::uintptr_t> offboard_boost_core{};
     std::atomic<SourcePhysicsUpdate> velocity_update_original{};
     std::atomic<SourceSkaterMotion> motion_original{};
+    std::atomic<SourceGroundTarget> ground_target_original{};
+    std::atomic<SourceAirPosition> air_position_original{};
+    std::atomic<SourceRigDrive> rig_drive_original{};
     SourceTrial trial;
 };
 struct SourceCameraSnapshot {
@@ -225,6 +231,9 @@ struct NoclipBodies {
     bool offboard{};
     bool wipeout{}; // Spread-eagle/torpedo use the native wipeout physics path.
     std::array<float, 3> root{}; // Entity root: the camera target and the idle motion target.
+    std::array<float, 3> forward{}; // Existing validated entity transform, horizontal direction only.
+    std::array<float, 3> up{}; // Same validated transform; ordinary-air applicability, never a native state flag.
+    std::array<float, 16> matrix{}; // Validated actual entity transform for a bounded one-step motion target.
     std::array<std::uintptr_t, 32> parts{}; // Board 0..8, native skeleton velocity parts 1..23.
 };
 constexpr std::uintptr_t camera_fov_offset = 0xac;
@@ -252,7 +261,7 @@ SourceState& source_state();
 bool source_writable(std::uintptr_t address, std::size_t size);
 // source_spawn_camera.cpp
 SourceCameraSnapshot source_camera_snapshot(const SourceTrial& trial, std::uintptr_t client);
-std::array<float, 16> debug_view_matrix(const SourceTrial& trial, const SourceCameraSnapshot& camera);
+std::array<float, 16> debug_view_matrix(const SourceTrial& trial, const SourceCameraSnapshot& camera,unsigned* observed_kind=nullptr);
 // client_debug.cpp
 double source_flight_now();
 std::array<float, 16> debug_skater(std::uintptr_t base, std::uintptr_t client, overlay::DebugModel& model);

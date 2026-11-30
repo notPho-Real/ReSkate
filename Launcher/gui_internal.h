@@ -218,7 +218,7 @@ struct Settings {
     int map_mesh_pool_mb{};
     int menu_key{static_cast<int>(launcher::default_menu_key)};
     int console_key{static_cast<int>(launcher::default_console_key)};
-    int log_level{2};
+    int log_level{3};
     std::string arguments;
     // The launcher's own text and layout, in percent of the size Windows' display scale gives
     // (interface_sizes). A size that would not fit the screen is cut to the largest that does.

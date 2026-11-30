@@ -88,3 +88,7 @@ can only be checked in the game, say so, and say what you did and did not verify
 - Commit subjects name the area, then say what now happens in a plain sentence, for example
   `Launcher: a start map in Settings, GAME, instead of always San Vansterdam`.
 - Keep a change to what was asked. Leave unrelated cleanups for their own change.
+
+## Arcade integration
+
+Follow the source-first gameplay engineering rule in [.codex/README.md](.codex/README.md) before mechanic changes or hardware experiments.

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string_view>
 #include <vector>
+#include "local_profile_preference_snapshot.h"
 #include "Engine/Game/World/park_rotation.h"
 #include "Engine/Game/World/world_layers.h"
 #include "Engine/Game/World/world_controls.h"
@@ -66,6 +67,13 @@ bool queue_local_park_paste(const EditorPasteRequest &);
 bool queue_local_park_object_set(const EditorObjectSetRequest &);
 bool queue_local_park_delete(const EditorDeleteRequest &);
 void tick_local_park_editor() noexcept;
+// Called only from the existing native client update callback. Observation only.
+void tick_arcade_surface_geometry(std::uintptr_t client) noexcept;
+void query_arcade_wallplant_collision_geometry() noexcept;
+namespace arcade_mode {struct NativeInputFrame; namespace wallplant_runtime {struct MotionDiagnostic;}}
+void query_arcade_wallplant_motion_geometry(std::uint64_t,const arcade_mode::NativeInputFrame&,
+    arcade_mode::wallplant_runtime::MotionDiagnostic*) noexcept;
+void tick_arcade_traffic_surface(std::uintptr_t park) noexcept;
 ControllerBindingsModel local_profile_controller_bindings();
 bool set_local_freecam_controller(bool);
 bool local_freecam_controller();
@@ -87,6 +95,8 @@ bool teleport_to_local_placed_object(std::string_view map, std::uint64_t token);
 // Teleports the local skater to a world position (sent within 5 s, when the skater can be
 // moved). False when the game's teleport is unavailable.
 bool teleport_local_skater(const std::array<float, 3>& position);
+// Optional upright world heading; the position-only overload retains heading zero.
+bool teleport_local_skater(const std::array<float, 3>& position, float heading);
 // The same, facing `heading` (radians about world up; 0 = +Z, the way the other teleports face).
 // An explicit choice sets the native arrival preference at dispatch. The game may
 // retain it after arrival; omission leaves that preference unchanged. True means
@@ -144,6 +154,7 @@ bool set_local_progression(const std::vector<std::string>& arguments);
 namespace profile_runtime {
 bool local_profile_store_ready() noexcept;
 std::optional<bool> local_preference(std::string_view key) noexcept;
+profile::PreferenceSnapshot local_arcade_preference_snapshot() noexcept;
 void set_local_preference(std::string_view key, bool value) noexcept;
 // The same "ReSkate." store for numbers and text. A key keeps the type it was
 // first saved with. set_local_values saves several at once (one transaction).

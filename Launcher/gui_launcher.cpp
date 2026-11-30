@@ -1,6 +1,7 @@
 #include "gui_internal.h"
 
 #include "depot_output.h"
+#include "depot_login.h"
 #include "mod_manager.h"
 #include "text_encoding.h"
 #include "start_maps.h"
@@ -65,7 +66,7 @@ Settings load_settings(const fs::path& path) {
             settings.menu_key = static_cast<int>(launcher::default_menu_key);
             settings.console_key = static_cast<int>(launcher::default_console_key);
         }
-        const auto level = json.value("log_level", std::string("info"));
+        const auto level = json.value("log_level", std::string("warning"));
         for (std::size_t index = 0; index < log_levels.size(); ++index)
             if (level == log_levels[index]) settings.log_level = static_cast<int>(index);
         settings.arguments = json.value("arguments", std::string());
@@ -486,11 +487,13 @@ void Launcher::run_download(bool validate) {
         if (qr_login_) login.username.clear();
     }
     if (!login.username.empty()) set(Phase::downloading, "Signing in to Steam", login.username);
+    const bool qr_login = login.username.empty();
+    update::DepotQrAccount qr_account;
     const auto code = update::run_depot_downloader(depot_downloader, config->game,
         session_.paths.directory, validate, login, [&](std::string_view line) {
             // DepotDownloader names the account it signs in ("Logging 'name' into Steam3"); the log
             // travels with crash reports, so the name is left out.
-            std::string logged(line);
+            std::string logged = qr_account.feed(line);
             if (!login.username.empty())
                 for (auto at = logged.find(login.username); at != std::string::npos; at = logged.find(login.username, at + 8))
                     logged.replace(at, login.username.size(), "<hidden>");
@@ -500,7 +503,7 @@ void Launcher::run_download(bool validate) {
                 if (last_lines.size() >= 40) last_lines.pop_front();
                 last_lines.push_back(logged.substr(0, 300));
             }
-            output.feed(line);
+            output.feed(logged);
             std::lock_guard lock(mutex_);
             if (line.find("Use the Steam Mobile App to confirm") != std::string_view::npos) {
                 state_.status = "Approve the sign-in in the Steam app";
@@ -532,6 +535,10 @@ void Launcher::run_download(bool validate) {
         state_.detail = "Download cancelled. It will resume where it stopped.";
         return;
     }
+    if (const auto account = qr_account.remembered(qr_login, login.remember, code == 0, cancel_)) {
+        settings_.steam_username = *account;
+        save();
+    }
     if (launcher_app::game_files_supported(session_.paths)) {
         set(Phase::ready, "Ready to skate", "Skate build installed.");
         return;
@@ -539,7 +546,8 @@ void Launcher::run_download(bool validate) {
     timing.fail();
     logging::log(logging::Level::warning, logging::Channel::launcher, "The Steam download did not finish (exit code {}). DepotDownloader's last lines:", code);
     for (const auto& line : last_lines) logging::write(logging::Level::warning, logging::Channel::launcher, "  " + line);
-    fail(std::format("The Steam download did not finish (exit code {}). {}", code, output.message));
+    fail(std::format("The Steam download did not finish (exit code {}). {}", code,
+                     output.failure.empty() ? output.message : output.failure));
 }
 
 // Shaders the game built for one set of mods, kept in its shader cache and reused by the next launch,

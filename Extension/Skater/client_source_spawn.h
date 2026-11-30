@@ -4,11 +4,22 @@
 #include <string>
 #include "Extension/UI/Overlay/overlay.h"
 
+namespace dingosdk::arcade_mode { struct NativeManualContact; struct NativeInputFrame; struct GroundControl; struct SpinCommand; struct LaunchDescriptor; struct GroundTurnCommand; struct WallplantExecutionProof; }
 namespace dingosdk {
 // Binds the native camera functions the debug controls use. Installs no hooks.
 void initialize_client_source_spawn(std::uintptr_t base);
 // Installs the exact camera-reset handler guard; forwarding is unchanged until a Noclip request is queued.
 bool start_client_noclip_velocity(std::uintptr_t base) noexcept;
+// Prepare one admitted AIR wallplant for the immediate native velocity update.
+// The ticket records the original chooser result; neither call changes it.
+std::uint64_t apply_arcade_wallplant_before_selection(std::uintptr_t selector,std::uint32_t current) noexcept;
+void finish_arcade_wallplant_selection(std::uint64_t ticket,std::uintptr_t selector,
+    std::uint32_t current,std::uint32_t chosen) noexcept;
+bool apply_arcade_wallplant_at_collision(const arcade_mode::WallplantExecutionProof&,std::uint64_t raw) noexcept;
+// Read the bounded hold/release before listeners, before the original response,
+// and after it. The callback sequence ties the observations together; no writes.
+void observe_arcade_wallplant_native_response(std::uintptr_t rig,bool wipeout,
+    std::uint64_t callback,unsigned stage) noexcept;
 // A plugin's push (skater_push.h): one horizontal velocity at the next on-board physics step,
 // in competition physics only. Uses the verified local physics owner and never enables trainer
 // boosts.
@@ -31,6 +42,25 @@ void set_physics_step_callback(void (*callback)() noexcept) noexcept;
 // rolling skater that is not braking gains speed up to it (m/s). Publish every client tick: it
 // expires after 500 ms.
 void set_push_speed(std::uintptr_t client, std::uintptr_t entity, float factor, float stock, float cruise) noexcept;
+// Arcade's local ground drive intent only. The existing physics writer resolves
+// and revalidates Trainer's local owner, contacts and native braking each step.
+// Expires after150ms; disabled in multiplayer. False relinquishes immediately.
+void set_arcade_push_intent(bool active, bool crouched = false) noexcept;
+// Serialized Arcade input producer. An accepted crouch/release supplies the
+// monotonic event identity; physical A without that admission cannot launch.
+// Native physics still selects takeoff/contact/bail. Leases expire after150ms.
+// A nonzero release requires its captured descriptor; null never selects a
+// charged ordinary fallback. Descriptor transport grants no actor/phase proof.
+void set_arcade_air_intent(bool active, std::uint64_t release_sequence, std::uint64_t release_at,
+    unsigned charge_ms, float yaw_rate, bool angular_allowed,
+    const arcade_mode::NativeManualContact* manual = nullptr,
+    const arcade_mode::NativeInputFrame* angular_proof = nullptr,
+    const arcade_mode::GroundControl* ground_controls = nullptr,
+    const arcade_mode::SpinCommand* spin_command = nullptr,
+    const arcade_mode::LaunchDescriptor* launch = nullptr,
+    const arcade_mode::GroundTurnCommand* ground_turn = nullptr,
+    std::int32_t native_launch_id = 0, std::int32_t native_followup_id = 0) noexcept;
+bool arcade_air_motion_ready(const arcade_mode::NativeInputFrame* current = nullptr) noexcept;
 // A plugin's cruise control (reskate.skater.cruise): a rolling skater that is not braking is carried
 // up to `speed` (m/s; 0 off, at most 30), and with `may_slow` eased down to it when not pushing. Rides
 // on the trainer's skater and expiry (set_push_speed); it expires after 300 ms, so set it every tick.
@@ -138,6 +168,9 @@ std::uintptr_t client_free_camera_view() noexcept;
 // camera acquired by this function; it never changes another debug camera. A positive
 // `fov` is applied to the spectate camera while it is held; its own comes back after.
 bool update_party_camera(std::uintptr_t base, std::uintptr_t client, bool ready, bool phase,
+    const std::array<float, 16>* transform, std::string& detail, float fov = 0) noexcept;
+// Same guarded native lease, with distinct ownership: cannot restore or replace a party view.
+bool update_arcade_camera(std::uintptr_t base, std::uintptr_t client, bool ready, bool phase,
     const std::array<float, 16>* transform, std::string& detail, float fov = 0) noexcept;
 // The local skater's animation component (what the pose hooks are called with), or 0. Client thread.
 std::uintptr_t local_skater_component(std::uintptr_t base, std::uintptr_t client) noexcept;

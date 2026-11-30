@@ -170,12 +170,16 @@ struct FlightInput {
 };
 
 // May change what the GAME reads from an XInput pad (never what ReSkate itself reads). `user` is
-// the XInput slot. Called on whatever thread the game polls from, once per poll that returns a
-// pad. Plugins' hidden pad controls (Extension/Skater/pad_hide.h, reskate.input.hide).
+// the XInput slot, or slot3 for native PlayStation HID reads. Called on the
+// game polling/completion thread, once per completed available pad. An
+// unavailable marker retires ownership without supplying a physical edge.
+// Plugins use this filter through Extension/Skater/pad_hide.h.
 struct GamepadValues {
     std::uint16_t buttons = 0;
     std::uint8_t left_trigger = 0, right_trigger = 0;
     std::int16_t left_x = 0, left_y = 0, right_x = 0, right_y = 0;
+    // Unavailable retires this source's ownership; it is not a physical release.
+    bool available = true;
 };
 using GamepadFilter = void (*)(unsigned user, GamepadValues& pad) noexcept;
 

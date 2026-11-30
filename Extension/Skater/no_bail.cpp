@@ -1,4 +1,6 @@
 #include "no_bail.h"
+#include "Extension/ArcadeMode/arcade_native_wall_contact.h"
+#include "client_source_spawn.h"
 #include "Extension/Skater/skater_events.h"
 #include "Engine/Game/Input/controller_bindings.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -19,6 +21,7 @@
 #include <string>
 #include <initializer_list>
 #include <intrin.h>
+#include <utility>
 
 namespace dingosdk {
 namespace {
@@ -65,6 +68,7 @@ struct Protection {
     std::uintptr_t base{};
     bool mount_test{}; // the selector's mount request test is the known one
     BoardLock board;
+    NativeBailRequest<Owner> balance_bail;
     bool board_rearm{}; // protected by lock; pending arrival-preference restoration
     RecordCause cause_original{};
     ChooseState choose_original{};
@@ -287,6 +291,15 @@ bool raise_request(std::uintptr_t context, std::uintptr_t offset, LONG mask) noe
 bool cancel_impact_request(std::uintptr_t context) noexcept {
     return cancel_request(context, impact_request_offset, impact_request_mask);
 }
+bool emit_balance_impact(const Owner& owner) noexcept {
+    const auto address = owner.context + impact_request_offset;
+    if ((address & (alignof(LONG) - 1)) != 0) return false;
+    __try {
+        _InterlockedOr(reinterpret_cast<volatile LONG*>(address), impact_request_mask);
+        protection().cause_original(owner.causes, impact_bail_calls[0].reason, 0.0f);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 bool cancel_wipeout_requests(std::uintptr_t context) noexcept {
     return cancel_impact_request(context) &&
         cancel_request(context, animation_request_offset, animation_request_mask);
@@ -341,6 +354,24 @@ void hold_off_board(std::uintptr_t selector, std::uint32_t current) noexcept {
     Owner current_owner;
     if (!resolve(board.owner.client, board.owner.entity, current_owner) || current_owner != board.owner) return;
     (void)cancel_request(current_owner.context, animation_request_offset, mount_request_mask);
+}
+std::pair<std::uint64_t, bool> take_balance_bail(std::uintptr_t selector, std::uint32_t current) noexcept {
+    auto& p = protection();
+    if (!p.ready.load(std::memory_order_acquire)) return {};
+    AcquireSRWLockShared(&p.lock);
+    const auto ticket = p.balance_bail.ticket();
+    const auto lease = p.lease;
+    ReleaseSRWLockShared(&p.lock);
+    if (!ticket || selector != ticket->owner.selector) return {};
+    Owner owner{};
+    const bool valid = resolve(ticket->owner.client, ticket->owner.entity, owner);
+    const bool riding = (current >= 100 && current < 300) || (current >= 400 && current < 500);
+    AcquireSRWLockExclusive(&p.lock);
+    const bool take = p.balance_bail.take(*ticket, valid && riding ? owner : Owner{},
+                                         GetTickCount64(), lease.active(GetTickCount64()));
+    ReleaseSRWLockExclusive(&p.lock);
+    if (!take) return {};
+    return {ticket->serial, emit_balance_impact(owner)};
 }
 // ---- Dark Pop ---------------------------------------------------------------------------
 // Before skate. 0.32.0, landing a dark catch (the board upside down) with a D-pad direction held popped the skater
@@ -2123,9 +2154,11 @@ void ragdoll_on_foot(std::uintptr_t selector) noexcept {
         raised ? "raised" : "not raised", flags, pointer(offboard, flight::state_now_offset) - offboard, told_impact, told_bail, told_manual);
 }
 std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
+    std::pair<std::uint64_t, bool> balance_request{};
     {
         LastError error;
         hold_off_board(selector, current);
+        balance_request = take_balance_bail(selector, current);
         dark_pop_before(selector, current);
     }
     // A wipeout asked for (no_bail_request_wipeout): its cause goes in as the game's contact tests
@@ -2144,6 +2177,7 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     // transitions can still run. Some contact tests return Wipeout directly;
     // retain the current state only for that result, never ordinary Offboard.
     const bool filtered = filter_requests(selector, &Owner::selector);
+    const auto wallplant_ticket=apply_arcade_wallplant_before_selection(selector,current);
     auto next = protection().choose_original(selector, current);
     LastError error;
     if (force_wipeout && next != wipeout_physics_state) {
@@ -2155,6 +2189,12 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     auto chosen = filtered && next == wipeout_physics_state && protected_owner(selector, &Owner::selector) ? current : next;
     chosen = dark_pop_after(selector, current, chosen);
     fast_probe_record(selector, current, next, chosen);
+    if (balance_request.first) {
+        auto& p = protection();
+        AcquireSRWLockExclusive(&p.lock);
+        p.balance_bail.finish(balance_request.first, balance_request.second, chosen);
+        ReleaseSRWLockExclusive(&p.lock);
+    }
     auto& w = state_watch();
     if (selector == w.selector.load(std::memory_order_acquire) && GetTickCount64() < w.until.load(std::memory_order_acquire)) {
         if (const auto before = w.state.exchange(chosen, std::memory_order_acq_rel); before != chosen) {
@@ -2171,9 +2211,13 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
         }
     }
     track_spin(selector, chosen);
+    finish_arcade_wallplant_selection(wallplant_ticket,selector,current,chosen);
     return chosen;
 }
 void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
+    static thread_local std::uint64_t sequence{};
+    const auto callback=++sequence;
+    observe_arcade_wallplant_native_response(rig,wipeout,callback,0);
     // The state post-update can raise another request after the selector ran.
     // Filter at this consumer, then let native constraints and recovery run.
     if (filter_requests(rig, &Owner::rig)) wipeout = false;
@@ -2198,7 +2242,9 @@ void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
                 if (listener) listener(skater, seconds, wipeout);
         }
     }
+    observe_arcade_wallplant_native_response(rig,wipeout,callback,1);
     protection().skeleton_original(rig, seconds, wipeout);
+    observe_arcade_wallplant_native_response(rig,wipeout,callback,2);
 }
 bool clear_contact_output(std::uintptr_t contacts) noexcept {
     if (contacts < 0x10000 || contacts > highest - body_contact_output_offset) return false;
@@ -2329,6 +2375,7 @@ void publish_animation(std::uintptr_t core) {
     fall_watch_step(core, false);
 #endif
     protection().publish_original(core);
+    arcade_mode::native_wall_contact::finish_publication(core);
 #if defined(DINGOSDK_DEV_TOOLS)
     fall_watch_step(core, true);
 #endif
@@ -2531,9 +2578,42 @@ void clear_no_bail() noexcept {
     auto& p = protection();
     AcquireSRWLockExclusive(&p.lock);
     p.lease = {};
+    p.balance_bail.cancel();
     ReleaseSRWLockExclusive(&p.lock);
 }
 bool no_bail_skater(NoBailSkater& skater) noexcept { return published_skater(0, skater); }
+std::uint64_t request_balance_bail(const NoBailSkater& observed) noexcept {
+    LastError error;
+    auto& p = protection();
+    if (!p.ready.load(std::memory_order_acquire)) return 0;
+    AcquireSRWLockShared(&p.lock);
+    const auto lease = p.lease;
+    ReleaseSRWLockShared(&p.lock);
+    Owner current{};
+    std::uint32_t state{};
+    const auto now = GetTickCount64();
+    if (lease.active(now) || !resolve(lease.owner.client, lease.owner.entity, current) || current != lease.owner ||
+        observed.base != p.base || observed.entity != current.entity || observed.core != current.core ||
+        observed.context != current.context || observed.rig != current.rig ||
+        !read(current.context + 0x1414, state) || (state != 100 && !(state >= 400 && state < 500))) return 0;
+    AcquireSRWLockExclusive(&p.lock);
+    const auto serial = p.lease.owner == current && !p.lease.active(now) ? p.balance_bail.queue(current, now) : 0;
+    ReleaseSRWLockExclusive(&p.lock);
+    return serial;
+}
+void cancel_balance_bail() noexcept {
+    auto& p = protection();
+    AcquireSRWLockExclusive(&p.lock);
+    p.balance_bail.cancel();
+    ReleaseSRWLockExclusive(&p.lock);
+}
+NativeBailStatus balance_bail_status() noexcept {
+    auto& p = protection();
+    AcquireSRWLockShared(&p.lock);
+    const auto status = p.balance_bail.status();
+    ReleaseSRWLockShared(&p.lock);
+    return status;
+}
 void dark_pop_update(bool enabled, std::uintptr_t board, bool unpatch, bool hold, bool one_press,
     unsigned route_stay, unsigned route_guard, bool keep_speed, bool catch_dismount, bool feet, bool adaptive, bool catch_timeout, float pop_strength, bool hold_landing, bool dark_exit, bool full_flight, bool hold_flight, unsigned stay_physical, bool early_physics, bool reaim, bool hide_dpad) noexcept {
     auto& d = dark_pop();

@@ -111,6 +111,7 @@ add_library(dingosdk_runtime SHARED
     Extension/World/world_entities.cpp
     Extension/World/owned_bodies.cpp
     Extension/World/traffic_vehicles.cpp
+    Extension/World/native_body_drive.cpp
     Extension/World/character_room.cpp
     Extension/World/guid_table_guard.cpp
     Extension/Skater/bone_cam.cpp
@@ -172,6 +173,8 @@ add_library(dingosdk_runtime SHARED
     Extension/UI/hud_corner.cpp
     Extension/UI/hud_stack.cpp
     Extension/UI/score_line_hud.cpp
+    Extension/UI/score_multiplier_asset.cpp
+    Extension/UI/score_multiplier_pack.cpp
     Extension/Assets/morph_memory_pool.cpp
     Extension/Assets/native_render_resource_pool.cpp
     Extension/World/native_entity_pages.cpp
@@ -206,6 +209,25 @@ add_library(dingosdk_runtime SHARED
     Extension/Skater/physics_tuning.cpp
     Extension/Multiplayer/Remote/remote_collision.cpp
     Extension/Skater/physics_tuning_model.cpp
+    Extension/ArcadeMode/arcade_traffic_surface_provider.cpp
+    Extension/ArcadeMode/arcade_surface_geometry.cpp
+    Extension/ArcadeMode/arcade_vert_runtime.cpp
+    Extension/ArcadeMode/arcade_mode.cpp
+    Extension/ArcadeMode/arcade_native_flip_transition.cpp
+    Extension/ArcadeMode/arcade_native_grab_transition.cpp
+    Extension/ArcadeMode/arcade_native_held_flip.cpp
+    Extension/ArcadeMode/arcade_native_manual_pose.cpp
+    Extension/ArcadeMode/arcade_native_ground_input.cpp
+    Extension/ArcadeMode/arcade_native_stance.cpp
+    Extension/ArcadeMode/arcade_wallplant_runtime.cpp
+    Extension/ArcadeMode/arcade_custom_flatland_runtime.cpp
+    Extension/ArcadeMode/arcade_native_grind_transition.cpp
+    Extension/ArcadeMode/arcade_authored_gestures.cpp
+    Extension/ArcadeMode/arcade_score_probe.cpp
+    Extension/ArcadeMode/arcade_native_score.cpp
+    Extension/ArcadeMode/arcade_grind_runtime.cpp
+    Extension/ArcadeMode/arcade_grind_fixture.cpp
+    Extension/ArcadeMode/arcade_balance_hud.cpp
     Extension/Trainer/trainer.cpp
     Extension/Trainer/trainer_presets.cpp
     Extension/Trainer/trainer_jump.cpp
@@ -306,6 +328,14 @@ target_link_libraries(dingosdk_custom_level_manifest PUBLIC dingosdk_json)
 target_link_libraries(dingosdk_runtime PRIVATE dingosdk_custom_level_manifest)
 
 set_target_properties(dingosdk_runtime PROPERTIES OUTPUT_NAME "ReSkate" PREFIX "")
+# Board material evidence is also used by the independent Casper dev opt-in.
+target_sources(dingosdk_runtime PRIVATE Extension/ArcadeMode/arcade_native_wall_contact.cpp)
+if(DINGOSDK_ARCADE_WALLPLANTS)
+    target_compile_definitions(dingosdk_runtime PRIVATE DINGOSDK_ARCADE_WALLPLANTS)
+    target_sources(dingosdk_runtime PRIVATE
+        Extension/ArcadeMode/arcade_wallplant_animation.cpp)
+endif()
+include("${PROJECT_SOURCE_DIR}/cmake/ArcadeEvidence.cmake")
 
 # The game as a Spotify Connect device (Extension/Music/spotify_device.h): SpotifyHelper/, a
 # Rust library on librespot, built by cargo and linked into ReSkate.dll. Without cargo the DLL
@@ -315,15 +345,16 @@ find_program(DINGOSDK_CARGO cargo HINTS "$ENV{USERPROFILE}/.cargo/bin")
 set(dingosdk_spotify_dir "${PROJECT_SOURCE_DIR}/SpotifyHelper")
 if(WIN32 AND DINGOSDK_CARGO AND EXISTS "${dingosdk_spotify_dir}/Cargo.toml")
     set(dingosdk_spotify_lib "${dingosdk_spotify_dir}/target/release/reskate_spotify.lib")
-    # Every module of the library (stream.rs changed alone did not rebuild it when only lib.rs was named).
     file(GLOB dingosdk_spotify_sources CONFIGURE_DEPENDS "${dingosdk_spotify_dir}/src/*.rs")
-    add_custom_command(OUTPUT "${dingosdk_spotify_lib}"
-        COMMAND "${DINGOSDK_CARGO}" build --release --lib
+    # Cargo must validate its fingerprints even when a CI cache restored a newer
+    # .lib than the checkout. A timestamp-only custom OUTPUT can link stale Rust.
+    add_custom_target(dingosdk_spotify_device
+        COMMAND "${DINGOSDK_CARGO}" build --locked --release --lib
+        BYPRODUCTS "${dingosdk_spotify_lib}"
         WORKING_DIRECTORY "${dingosdk_spotify_dir}"
         DEPENDS ${dingosdk_spotify_sources} "${dingosdk_spotify_dir}/Cargo.toml" "${dingosdk_spotify_dir}/Cargo.lock"
         COMMENT "Building the Spotify device (cargo)"
         VERBATIM)
-    add_custom_target(dingosdk_spotify_device DEPENDS "${dingosdk_spotify_lib}")
     add_dependencies(dingosdk_runtime dingosdk_spotify_device)
     # (An import library of the Windows API that the Rust code is linked against, which cargo
     # has fetched beside the code that uses it.)
@@ -361,16 +392,10 @@ set(dingosdk_startup_art "${PROJECT_SOURCE_DIR}/assets/startup_splash.png")
 if(NOT EXISTS "${dingosdk_startup_art}")
     set(dingosdk_startup_art "${PROJECT_SOURCE_DIR}/assets/startup_splash.jpg")
 endif()
-# Adding or removing the picture re-runs the configure step: a glob of its two names, which CMake
-# checks itself. A folder named in CMAKE_CONFIGURE_DEPENDS did that before, but MSBuild knows only
-# files there, so it re-ran CMake in every project on every build, and a parallel build's CMake runs
-# collided writing the same generated files ("Configuring incomplete" in a release build).
-file(GLOB dingosdk_startup_art_names CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/assets/startup_splash.png" "${PROJECT_SOURCE_DIR}/assets/startup_splash.jpg")
+include("${PROJECT_SOURCE_DIR}/cmake/OptionalAssets.cmake")
 # Chat emotes (Better Chat's pack format; Extension/UI/Overlay/chat_emotes.h), built into
 # ReSkate.dll when the repository has assets/emotes/emotes.json and emotes.png (globbed likewise).
 set(dingosdk_emotes "${PROJECT_SOURCE_DIR}/assets/emotes")
-file(GLOB dingosdk_emotes_names CONFIGURE_DEPENDS "${dingosdk_emotes}/emotes.json" "${dingosdk_emotes}/emotes.png")
 if(EXISTS "${dingosdk_emotes}/emotes.json" AND EXISTS "${dingosdk_emotes}/emotes.png")
     file(TO_NATIVE_PATH "${dingosdk_emotes}" dingosdk_emotes_native)
     string(REPLACE "\\" "\\\\" dingosdk_emotes_native "${dingosdk_emotes_native}")

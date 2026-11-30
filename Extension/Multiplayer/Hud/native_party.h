@@ -38,6 +38,7 @@ void update_party_position(const Pose *pose) noexcept;
 // Points the party Spectate camera at a session player's skater from code (the
 // throwdown turn camera). 0 stops a spectate this function started. Game thread.
 void spectate_party_member(std::uint64_t id) noexcept;
+bool party_camera_requested() noexcept;
 // Whether Spectate holds the camera, or is giving it back: a plugin's camera waits. Game thread.
 bool party_spectating() noexcept;
 // Returns only a record owned by this adapter, validated against this manager.

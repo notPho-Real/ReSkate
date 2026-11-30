@@ -1212,6 +1212,7 @@ void spectate_party_member(std::uint64_t id) noexcept {
         }
     } catch (...) {}
 }
+bool party_camera_requested() noexcept { return state().spectating.load(std::memory_order_acquire) != 0; }
 bool party_spectating() noexcept {
     auto &s = state();
     return s.spectating.load(std::memory_order_acquire) != 0 || s.camera_owned;

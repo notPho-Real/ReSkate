@@ -29,7 +29,10 @@ it is also how you bail). With the menu open the controller works in it. With th
 Everything is also a console command (`~`): `trainer open [tune|practice|map|movement|presets|game|pop|speed|bails|grinds|tricklining|transition|pumping|foot|everything]`, `trainer status`, `trainer set <id> <value>`,
 `trainer find <words>`, `trainer preset apply|remove|export <name>`, `trainer preset import`, `trainer dial <multiplier> <preset name>`,
 `trainer reset <id>|all|tricks|presets|everything|section <name>`, `trainer marker save|go|clear [slot]`,
-`trainer tp <x> <y> <z>`, `trainer waypoint [info]`, `trainer ground <x> <z>`, `trainer where`, `trainer jumps`, `trainer dump`, `trainer selftest`.
+`trainer tp <x> <y> <z> [heading -360..360]`, `trainer waypoint [info]`, `trainer ground <x> <z>`, `trainer where`, `trainer jumps`, `trainer dump`, `trainer selftest`.
+The optional heading sets an upright arrival through the existing native teleport;
+omitting it retains the zero-heading arrival. `trainer where` and telemetry report
+heading with zero along world +Z and90 along +X.
 
 ## Quick settings
 

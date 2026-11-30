@@ -239,5 +239,26 @@ inline bool set_playstation_stick(PlayStationPad kind, bool bluetooth, std::uint
     refresh_playstation_bluetooth_crc(report, size);
     return true;
 }
+template<class Filter> bool filter_playstation_exit_report(PlayStationPad kind,
+        std::uint8_t* report,std::size_t size,Filter&& filter) noexcept {
+    const bool bluetooth=playstation_bluetooth(size);
+    const auto before=parse_playstation_report(kind,bluetooth,report,size);
+    if (!before) return false;
+    auto pad=*before;filter(pad);
+    if (pad.left_trigger==before->left_trigger && pad.right_trigger==before->right_trigger && pad.left_x==before->left_x) return false;
+    std::uint8_t *sticks{},*shoulder{},*left{},*right{};
+    const auto id=report[0];
+    // Write the same layout that the upstream parser identified, including long USB reads.
+    if (kind==PlayStationPad::dualsense && ((id==0x01&&dualsense_usb_layout(report,size,bluetooth))||id==0x31)) {
+        auto* data=report+(id==0x31?2:1);sticks=data;left=data+4;right=data+5;shoulder=data+8;
+    } else if(id==0x01) {sticks=report+1;shoulder=report+6;left=report+8;right=report+9;}
+    else if(kind==PlayStationPad::dualshock4 && id==0x11) {sticks=report+3;shoulder=report+8;left=report+10;right=report+11;}
+    else return false;
+    if (pad.left_trigger!=before->left_trigger) {*left=pad.left_trigger;if(!pad.left_trigger)*shoulder=static_cast<std::uint8_t>(*shoulder&~0x04u);}
+    if (pad.right_trigger!=before->right_trigger) {*right=pad.right_trigger;if(!pad.right_trigger)*shoulder=static_cast<std::uint8_t>(*shoulder&~0x08u);}
+    if (pad.left_x!=before->left_x)sticks[0]=static_cast<std::uint8_t>(std::clamp(static_cast<int>(pad.left_x)/258+128,0,255));
+    refresh_playstation_bluetooth_crc(report,size);
+    return true;
+}
 
 }

@@ -1,4 +1,11 @@
+#include "display_turn.h"
 #include "skater_animation.h"
+#include "Extension/AnimationStudio/board_geometry.h"
+#include "body_pose.h"
+#include "body_contact.h"
+#include "owned_playback_hold.h"
+#include "pose_seed_stamp.h"
+#include "board_pose.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
 #include "Engine/Game/Build/20260929/native_skater.h"
@@ -95,24 +102,8 @@ Joint joint_of(const NativeBone& b) noexcept {
 // The board's rig (board_pose.h): 16 bones, 0 its reference, 1 its place in the world, 2 the deck's
 // mount, which carries the deck, the trucks and the wheels.
 constexpr std::uint32_t board_bones = 16;
-constexpr std::size_t board_mount = 2;
+constexpr std::size_t board_mount_joint = 2;
 Joint board_parent(const std::array<NativeBone, board_bones>& b) noexcept { return compose(joint_of(b[0]), joint_of(b[1])); }
-
-// The body: Hips (7) and every joint below it. A clip replaces these only, never the placement
-// joints the game moves the skater with, nor the board's bones in the skater's rig.
-const std::array<bool, skeleton_joints>& body_joints() {
-    static const auto mask = [] {
-        std::array<bool, skeleton_joints> m{};
-        for (std::uint16_t i = 0; i < skeleton_joints; ++i)
-            for (int at = i; at >= 0; at = parent(static_cast<std::uint16_t>(at)))
-                if (at == hips_joint) {
-                    m[i] = true;
-                    break;
-                }
-        return m;
-    }();
-    return mask;
-}
 
 // ---- a clip on the floor (Play::floor; from Animation Studio, PR 297) -------------------------------------
 // The board under the feet, as when riding. The game's clips leave the board where the animators had it,
@@ -133,10 +124,8 @@ float on_ground_share(const Clip& clip, float seconds) noexcept {
 // a little) and the bottoms of its four wheels; a board at rest stands on its wheels with its mount
 // 0.087 m up. Its up is the axis nearest the placement joint's up, its length the one nearest the line
 // of the feet, both from the board at the clip's start. Kept per clip.
-struct BoardShape {
-    std::array<Vec3, 6> points{};
-    Vec3 up{0, 1, 0};
-};
+using BoardShape = board_geometry::Shape;
+using board_geometry::lowest_point;
 const BoardShape& board_shape(const Clip& clip) {
     thread_local const Clip* cached = nullptr;
     thread_local BoardShape shape;
@@ -146,43 +135,8 @@ const BoardShape& board_shape(const Clip& clip) {
     clip.sample(0, pose);
     Joint board;
     (void)clip.sample_board(0, board);
-    const auto placed = world(pose, placement_joint);
-    const auto left = relative(placed, world(pose, left_foot_joint)).position, right = relative(placed, world(pose, right_foot_joint)).position;
-    const Vec3 feet{left[0] - right[0], 0, left[2] - right[2]};
-    std::size_t up = 1, along = 0;
-    float best_up = -1, best_along = -1;
-    std::array<Vec3, 3> axes{};
-    for (std::size_t i = 0; i < 3; ++i) {
-        Vec3 e{};
-        e[i] = 1;
-        axes[i] = rotate(board.rotation, e);
-        if (std::abs(axes[i][1]) > best_up) best_up = std::abs(axes[i][1]), up = i;
-    }
-    for (std::size_t i = 0; i < 3; ++i) {
-        if (i == up) continue;
-        const float d = std::abs(axes[i][0] * feet[0] + axes[i][2] * feet[2]);
-        if (d > best_along) best_along = d, along = i;
-    }
-    const std::size_t side = 3 - up - along;
-    const float up_sign = axes[up][1] >= 0 ? 1.0f : -1.0f;
-    const auto point = [&](float l, float u, float w) {
-        Vec3 v{};
-        v[along] = l;
-        v[up] = u * up_sign;
-        v[side] = w;
-        return v;
-    };
-    shape.up = point(0, 1, 0);
-    constexpr float tip = 0.40f, kick = 0.04f, wheelbase = 0.18f, track = 0.09f, wheels = 0.087f;
-    shape.points = {point(tip, kick, 0), point(-tip, kick, 0), point(wheelbase, -wheels, track), point(wheelbase, -wheels, -track),
-                    point(-wheelbase, -wheels, track), point(-wheelbase, -wheels, -track)};
+    shape = board_geometry::from_pose(pose, board);
     return shape;
-}
-// The lowest point of a board (its mount in the world): what touches the ground first.
-float lowest_point(const Joint& board, const BoardShape& shape) noexcept {
-    float low = board.position[1];
-    for (const auto& pt : shape.points) low = std::min(low, board.position[1] + rotate(board.rotation, pt)[1]);
-    return low;
 }
 // `board` (under the placement joint) under the feet of `pose` (the clip's at `seconds`), only while it
 // lies flat: at the pop the back foot stands on the tail and the board is steep. Full up to 8 degrees of
@@ -256,14 +210,18 @@ std::string pop_of(float air) {
 struct Plan {
     std::optional<Play> play;
     double started{};
+    double controlled_until{};
+    float display_radians{};
     float from{};               // the clip's seconds at `started`
     std::optional<float> held;  // paused at these seconds of the clip
     std::uint64_t serial{};
+    std::uint64_t hold_deadline{},hold_released_at{};
     std::vector<Replacement> replacements;
     bool allowed{};
     float record_seconds{}; // > 0: record this long, from the next update
     std::uint64_t record_serial{};
     std::optional<arm_reach::Goal> reach;
+    double pose_until{};
     double reach_until{}, joints_until{}; // now_seconds() until which the reach holds, and the joints are read
     double local_pose_until{};            // ...and the whole pose is (local_pose())
     std::optional<BoardMount> board_mount; // board_mount(), until board_mount_until
@@ -308,10 +266,24 @@ struct PreviewSample {
     std::uint64_t sequence{};
 };
 std::mutex preview_mutex;
+std::atomic<double> native_pose_until{};
+std::atomic<std::uint64_t> controlled_ticket{};
+std::atomic<double> controlled_until{};
+std::atomic<std::uintptr_t> native_pose_entity{};
+std::mutex native_pose_mutex;
+NativePose native_pose_sample;
+double native_pose_at{};
+std::uint64_t native_pose_generation{}, native_pose_sample_generation{}; // native_pose_mutex
 std::array<PreviewSample, 2> preview_samples;
 // The joints asked for as last evaluated (joint()), for the client thread.
 std::mutex joints_mutex;
 std::vector<std::pair<std::uint16_t, Joint>> joints_now;
+std::uintptr_t joints_component{};
+double joints_at{};
+std::uint64_t joints_sequence{};
+std::mutex pose_mutex;
+PoseObservation pose_now;
+double pose_at{};
 // The whole pose as the game animated it (local_pose()), and when it was read.
 std::vector<Joint> local_pose_now;
 double local_pose_at{-1e9};
@@ -324,6 +296,22 @@ std::vector<std::pair<std::uint16_t, double>> joints_asked;
 std::mutex plan_mutex;
 std::shared_ptr<const Plan> plan_now = std::make_shared<Plan>();
 Plan plan_draft; // the client thread's, published as plan_now
+std::atomic<double> render_seed_until{};
+NativePose render_seed_sample; // native_pose_mutex
+PoseSeedStamp render_seed_stamp;
+double render_seed_at{};
+std::uintptr_t render_seed_holder{};
+std::shared_ptr<const Plan> render_seed_plan;
+// Remember the upstream mount's before/after pair so an unchanged buffer
+// cannot feed its previous visual mount back into a new native seed.
+std::mutex board_seed_mutex;
+struct BoardSeedUnderlay {
+    PoseSeedStamp owner;
+    std::uintptr_t buffer{};
+    std::array<NativeBone, board_bones> before{}, written{};
+    double at{};
+};
+BoardSeedUnderlay board_seed_underlay;
 std::shared_ptr<const Plan> plan() {
     std::lock_guard lock(plan_mutex);
     return plan_now;
@@ -334,6 +322,25 @@ void publish() {
     plan_now = std::move(next);
 }
 std::atomic<std::uint64_t> finished_serial{}; // the play the animation thread saw finish
+std::mutex playback_evidence_mutex;
+PlaybackEvidence playback_observed;
+bool observe_playback(std::uint64_t ticket,unsigned phase,float time=0) {
+    if(!ticket)return false;
+    std::lock_guard lock(playback_evidence_mutex);
+    auto& evidence=playback_observed;
+    if(evidence.ticket!=ticket)return false;
+    if(phase==0 && std::isfinite(time)) {
+        if(!evidence.samples)evidence.first_sample=time;
+        evidence.last_sample=time;
+        if(evidence.samples!=UINT64_MAX)++evidence.samples;
+    } else if(phase==1 && evidence.writes!=UINT64_MAX)++evidence.writes;
+    else if(phase==2) {
+        if(evidence.draws!=UINT64_MAX)++evidence.draws;
+        evidence.feet_valid=false;
+        evidence.contact.reset();
+    }
+    return true;
+}
 std::mutex recorded_mutex;
 std::shared_ptr<const Clip> recorded; // under recorded_mutex
 std::atomic<bool> record_running{};
@@ -416,7 +423,8 @@ struct Pending {
     std::vector<std::pair<std::uint16_t, pose_offset::Written>> written; // the render thread's, a joint each
     std::uintptr_t written_buffer{};
     std::uintptr_t written_interface{}, written_component{};
-    double at{};
+    double at{}, copied_at{};
+    PlaybackFrame sample, drawn_sample, copied;
     // What the buffer held where the pose was written for the render, put back once the renderer has
     // copied the pose (on_drawn). The game does not set every part of every joint again before the next
     // animation update; it only puts back a stored pose after two of every three renders (2026-10-25, a
@@ -429,11 +437,30 @@ struct Pending {
     std::vector<NativeBone> game; // [game_first, game_first + size)
     std::uint32_t game_first{};
     std::uintptr_t game_buffer{}, game_interface{};
+    std::uint64_t play_ticket{}, written_ticket{};
+    std::uint64_t contact_ticket{};
+    std::optional<Vec3> contact_anchor;
+    std::optional<Quat> contact_rotation;
+    std::optional<arm_reach::Placed> contact_attempt;
+    Vec3 left_foot{}, right_foot{};
+    std::uintptr_t feet_component{};
+    bool feet_valid{};
+    bool contact_reachable{};
+    bool contact_body_frame_applied{};
+    std::optional<PlaybackEvidence::Contact> contact_evidence;
     void clear_pose() {
         bones.clear();
         deltas.clear();
         replay.clear();
         written.clear();
+        sample = {};
+        play_ticket = 0;
+        contact_ticket = 0;
+        contact_anchor.reset();
+        contact_rotation.reset();
+        contact_attempt.reset();
+        contact_evidence.reset();
+        feet_valid = contact_reachable = contact_body_frame_applied = false;
     }
 };
 Pending& pending() {
@@ -452,6 +479,88 @@ PendingBoard& pending_board() {
     static auto* p = new PendingBoard;
     return *p;
 }
+PoseSeedStamp seed_owner() {
+    auto& l = live(); // Caller holds native_pose_mutex.
+    return {l.base.load(std::memory_order_acquire), native_pose_entity.load(std::memory_order_acquire),
+        l.component.load(std::memory_order_acquire), l.board_holder.load(std::memory_order_acquire),
+        native_pose_generation};
+}
+bool seed_plan_clear(const Plan& p, double now) {
+    return p.allowed && !board_pose::mount_modified() && !p.play && p.replacements.empty() && !record_running.load(std::memory_order_acquire) &&
+        !(p.reach && now < p.reach_until) && !(p.carry && now < p.carry_until) &&
+        !(p.board_mount && now < p.board_mount_until) &&
+        (p.offsets.empty() || now >= p.offsets_until) &&
+        (p.others_offsets.empty() || now >= p.others_until) &&
+        !room_shown.load(std::memory_order_acquire) &&
+        now >= room_restore_until.load(std::memory_order_acquire);
+}
+// Called before this render puts any overlay on the body. Read both rigs twice;
+// a partially updated native buffer is never published as an entry seed.
+void capture_render_seed(std::uintptr_t component, std::uintptr_t holder, const Pending& pending_pose) {
+    const double at = now_seconds();
+    if (at >= render_seed_until.load(std::memory_order_acquire)) return;
+    const auto snap = plan();
+    if (!seed_plan_clear(*snap, at) || !pending_pose.bones.empty() || !pending_pose.deltas.empty() ||
+        !pending_pose.replay.empty() || !pending_pose.written.empty()) return;
+    {
+        auto& board = pending_board();
+        std::lock_guard lock(board.mutex);
+        if (board.weight > 0) return;
+    }
+    PoseSeedStamp owner;
+    {
+        std::lock_guard lock(native_pose_mutex);
+        owner = seed_owner();
+    }
+    if (owner.component != component || !pose_seed_current(owner, owner, at, at)) return;
+    const auto body = multiplayer::read_native_pose_layout(peek, owner.base, holder, 512);
+    const auto board = multiplayer::read_native_pose_layout(peek, owner.base, owner.board_holder, 64);
+    if (!body.buffer || body.count != skeleton_joints || !board.buffer || board.count != board_bones) return;
+    thread_local std::array<NativeBone, skeleton_joints> bones, checked_body;
+    std::array<NativeBone, board_bones> deck{}, checked_board{};
+    {
+        // Serialize with our board writer. Native changes are caught by the
+        // second read; no engine lock or physics write is introduced here.
+        std::lock_guard lock(board_seed_mutex);
+        if (!peek(body.buffer, bones.data(), sizeof(bones)) ||
+            !peek(board.buffer, deck.data(), sizeof(deck)) ||
+            !peek(body.buffer, checked_body.data(), sizeof(checked_body)) ||
+            !peek(board.buffer, checked_board.data(), sizeof(checked_board)) ||
+            std::memcmp(bones.data(), checked_body.data(), sizeof(bones)) ||
+            std::memcmp(deck.data(), checked_board.data(), sizeof(deck))) return;
+        const auto& under = board_seed_underlay;
+        if (under.owner == owner && under.buffer == board.buffer &&
+            std::memcmp(&deck[1], &under.written[1], sizeof(NativeBone)*(board_bones-1)) == 0) {
+            if (!pose_seed_current(under.owner, owner, under.at, at)) return;
+            deck = under.before;
+        }
+    }
+    const auto body_after = multiplayer::read_native_pose_layout(peek, owner.base, holder, 512);
+    const auto board_after = multiplayer::read_native_pose_layout(peek, owner.base, owner.board_holder, 64);
+    if (body_after.buffer != body.buffer || body_after.count != body.count ||
+        board_after.buffer != board.buffer || board_after.count != board.count ||
+        read<std::uintptr_t>(component + addr::native_skater::component_animation_holder_offset).value_or(0) != holder || plan() != snap) return;
+    if (!seed_plan_clear(*snap, now_seconds())) return;
+    NativePose sample;
+    sample.joints.reserve(skeleton_joints);
+    for (const auto& bone : bones) {
+        const auto joint = joint_of(bone);
+        if (!finite(joint)) return;
+        sample.joints.push_back(joint);
+    }
+    for (std::size_t i = 0; i <= board_mount_joint; ++i)
+        if (!finite(joint_of(deck[i]))) return;
+    sample.board = relative(world(sample.joints, placement_joint),
+        compose(board_parent(deck), joint_of(deck[board_mount_joint])));
+    if (!finite(sample.board)) return;
+    sample.base = owner.base; sample.entity = owner.entity;
+    std::lock_guard lock(native_pose_mutex);
+    if (!pose_seed_current(owner, seed_owner(), at, now_seconds())) return;
+    sample.sequence = render_seed_sample.sequence + 1;
+    render_seed_sample = std::move(sample);
+    render_seed_stamp = owner; render_seed_at = at; render_seed_plan = snap; render_seed_holder = holder;
+}
+
 // What other players get of the local skater: the same joints as the renderer.
 struct SentPose {
     std::mutex mutex;
@@ -487,7 +596,7 @@ void record_frame(Live& l, double at, const std::optional<bool>& air) {
     l.taking.times.push_back(t);
     l.taking.frames.insert(l.taking.frames.end(), l.pose.begin(), l.pose.begin() + skeleton_joints);
     const auto placement = world(l.pose, placement_joint);
-    if (l.board_ok) l.taking.board.push_back(relative(placement, compose(board_parent(l.board), joint_of(l.board[board_mount]))));
+    if (l.board_ok) l.taking.board.push_back(relative(placement, compose(board_parent(l.board), joint_of(l.board[board_mount_joint]))));
     else l.taking_board = false;
     const bool up = air && *air;
     if (up && !l.was_air && l.taking.takeoff < 0) l.taking.takeoff = t;
@@ -636,6 +745,9 @@ void on_animation(std::uintptr_t component) noexcept {
         const bool reaching = snap->reach && now < snap->reach_until;
         const bool joints_wanted = (now < snap->joints_until && !snap->joints_read.empty()) || now < snap->local_pose_until;
         const bool joints_asked_for = now < snap->joints_until && !snap->joints_read.empty();
+        const bool pose_wanted = now < snap->pose_until ||
+            now < native_pose_until.load(std::memory_order_acquire) ||
+            now < render_seed_until.load(std::memory_order_acquire);
         const bool posing = !snap->offsets.empty() && now < snap->offsets_until;
         const bool posing_others = !snap->others_offsets.empty() && now < snap->others_until;
         // (With a pose of their own for the others, the pose for everyone is this screen's alone.)
@@ -648,14 +760,25 @@ void on_animation(std::uintptr_t component) noexcept {
         // standing in the room, far under the map, and he fell from there when the room was left.)
         const bool after_room = now < room_restore_until.load(std::memory_order_acquire);
         if (!busy && !reaching && !carrying && !joints_wanted && !posing && !posing_others && !in_room && !mounting && !l.room_written_valid &&
-            !after_room &&
+            !after_room && !pose_wanted &&
             (!snap->allowed || (!snap->play && snap->replacements.empty()))) {
             std::lock_guard lock(pending().mutex);
             pending().clear_pose();
             SetLastError(error);
             return;
         }
-        const auto base = l.base.load(std::memory_order_acquire);
+        std::uintptr_t base{}, pose_entity{};
+        std::uint64_t pose_generation{};
+        {
+            std::lock_guard lock(native_pose_mutex);
+            if (component != l.component.load(std::memory_order_acquire)) {
+                SetLastError(error);
+                return;
+            }
+            base = l.base.load(std::memory_order_acquire);
+            pose_entity = native_pose_entity.load(std::memory_order_acquire);
+            pose_generation = native_pose_generation;
+        }
         const auto holder = read<std::uintptr_t>(component + 0xa0);
         if (!holder || !*holder) throw std::runtime_error("the skater has no animation yet");
         const auto layout = multiplayer::read_native_pose_layout(peek, base, *holder, 512);
@@ -666,7 +789,7 @@ void on_animation(std::uintptr_t component) noexcept {
         if (const auto bh = l.board_holder.load(std::memory_order_acquire)) {
             const auto bl = multiplayer::read_native_pose_layout(peek, base, bh, 64);
             l.board_ok = bl.buffer && bl.count == board_bones && peek(bl.buffer, l.board.data(), sizeof(l.board)) &&
-                         finite(compose(board_parent(l.board), joint_of(l.board[board_mount])));
+                         finite(compose(board_parent(l.board), joint_of(l.board[board_mount_joint])));
         }
         l.bones.resize(layout.count);
         if (!peek(layout.buffer, l.bones.data(), l.bones.size() * sizeof(NativeBone))) throw std::runtime_error("the skater's pose is unreadable");
@@ -714,6 +837,13 @@ void on_animation(std::uintptr_t component) noexcept {
         if (!room_shown.load(std::memory_order_acquire)) l.room_written_valid = false;
         l.pose.resize(layout.count);
         for (std::size_t i = 0; i < layout.count; ++i) l.pose[i] = joint_of(l.bones[i]);
+        if (pose_wanted && std::all_of(l.pose.begin(), l.pose.end(), anim_studio::finite)) {
+            std::lock_guard lock(pose_mutex);
+            pose_now.joints = l.pose;
+            pose_now.component = component;
+            ++pose_now.sequence;
+            pose_at = now;
+        }
         if (now < snap->local_pose_until) {
             std::lock_guard lock(joints_mutex);
             local_pose_now = l.pose;
@@ -729,6 +859,24 @@ void on_animation(std::uintptr_t component) noexcept {
         }
         const double at = now_seconds();
         const auto air = in_the_air(base, component);
+        if (pose_wanted && l.board_ok) {
+            const auto placement = world(l.pose, placement_joint);
+            const auto board = relative(placement, compose(board_parent(l.board), joint_of(l.board[board_mount_joint])));
+            if (pose_entity && finite(board) && std::all_of(l.pose.begin(), l.pose.end(), [](const auto& j) { return finite(j); })) {
+                std::lock_guard lock(native_pose_mutex);
+                // A client owner change during evaluation cannot relabel the
+                // old body/board pose as the new skater's seed.
+                if (pose_generation == native_pose_generation) {
+                    native_pose_sample.joints = l.pose;
+                    native_pose_sample.board = board;
+                    native_pose_sample.base = base;
+                    native_pose_sample.entity = pose_entity;
+                    ++native_pose_sample.sequence;
+                    native_pose_sample_generation = pose_generation;
+                    native_pose_at = at;
+                }
+            }
+        }
         // Recording: the pose as the game animated it, before anything here changes it.
         if (wants_record) {
             l.record_serial.store(snap->record_serial, std::memory_order_release);
@@ -753,7 +901,8 @@ void on_animation(std::uintptr_t component) noexcept {
 
         const Clip* clip = nullptr;
         float t = -1, weight = 0;
-        if (snap->allowed && snap->play && snap->play->clip && !snap->play->clip->empty()) {
+        if (snap->allowed && snap->play && snap->play->clip && !snap->play->clip->empty() &&
+            (!snap->controlled_until || at < snap->controlled_until)) {
             // A clip played in place from when it was asked for.
             const auto& p = *snap->play;
             clip = p.clip.get();
@@ -768,6 +917,11 @@ void on_animation(std::uintptr_t component) noexcept {
                 const float after = (run - length) / std::max(p.speed, 0.05f);
                 weight = std::min(weight, blend > 0 ? 1 - std::clamp(after / blend, 0.0f, 1.0f) : 0.0f);
                 if (weight <= 0) finished_serial.store(snap->serial, std::memory_order_release);
+            }
+            if(snap->held && snap->hold_deadline) {
+                const auto fading=owned_hold_weight(GetTickCount64(),snap->hold_deadline,snap->hold_released_at,blend);
+                weight=std::min(weight,fading);
+                if(fading<=0)finished_serial.store(snap->serial,std::memory_order_release);
             }
         } else if (snap->allowed && !snap->replacements.empty() && air) {
             // A game trick with a replacement: the clip plays on the body from the takeoff, blended in
@@ -839,6 +993,12 @@ void on_animation(std::uintptr_t component) noexcept {
         }
         Joint board_target;
         float board_weight = 0;
+        // An owned clip can finish by fading to the native pose. A zero authored
+        // weight still needs a rendered endpoint receipt; the entry blend must
+        // have completed before that receipt can acknowledge playback.
+        const bool controlled_sample = !in_room && snap->controlled_until && snap->play &&
+            clip == snap->play->clip.get() && t >= 0 && weight >= .999f;
+        if (clip && t >= 0) weight *= clip->weight(t);
         if (clip && t >= 0 && weight > 0) {
             const auto placement = world(l.pose, placement_joint);
             l.custom.resize(layout.count);
@@ -851,19 +1011,14 @@ void on_animation(std::uintptr_t component) noexcept {
             const bool has_board = clip->sample_board(t, rel);
             if (snap->play && snap->play->floor && clip == snap->play->clip.get() && clip->joints > left_foot_joint)
                 place_on_floor(l, *clip, t, placement, has_board ? &rel : nullptr, air && *air);
+            if (snap->play && clip == snap->play->clip.get() && snap->display_radians != 0)
+                (void)display_turn(l.custom, has_board ? &rel : nullptr, snap->display_radians);
             if (has_board) {
                 board_target = compose(placement, rel);
                 board_weight = weight;
             }
-            const auto& body = body_joints();
-            for (std::size_t i = 0; i < std::min<std::size_t>(layout.count, clip->joints); ++i) {
-                if (!body[i]) continue;
-                auto& j = l.pose[i];
-                const auto& c = l.custom[i];
-                j.rotation = slerp(j.rotation, c.rotation, weight);
-                if (clip->keeps_position(i)) continue; // the skater's own build
-                for (std::size_t k = 0; k < 3; ++k) j.position[k] += (c.position[k] - j.position[k]) * weight;
-            }
+            blend_body_pose(l.pose, l.custom, *clip, weight,
+                snap->play && clip == snap->play->clip.get() && snap->display_radians != 0);
             first = 2;
             last = layout.count;
         }
@@ -943,13 +1098,26 @@ void on_animation(std::uintptr_t component) noexcept {
                     if (const auto w = anim_studio::world(pose, index); anim_studio::finite(w)) placed.emplace_back(index, w);
             std::lock_guard lock(joints_mutex);
             joints_now.swap(placed);
+            joints_component=component;
+            joints_at=at;
+            ++joints_sequence;
         }
         // In the room the placement is written too (it is the room's), and nothing else need change.
         if (in_room) {
             if (last > first) first = std::min<std::size_t>(first, placement_joint);
             else first = placement_joint, last = placement_joint + 1u;
         }
-        if (at_draw && last > first) {
+        if (controlled_sample && weight == 0 && last <= first) {
+            auto& p = pending();
+            std::lock_guard lock(p.mutex);
+            p.buffer = layout.buffer;
+            p.first = p.last = 0;
+            p.bones.clear();p.deltas.clear();p.replay.clear();
+            p.at = at;
+            p.sample = {snap->serial, 0, snap->play->clip, t,
+                l.base.load(std::memory_order_acquire),
+                native_pose_entity.load(std::memory_order_acquire), 0};
+        } else if (at_draw && last > first) {
             thread_local std::vector<pose_offset::Delta> deltas;
             deltas.clear();
             const bool only_deltas = std::all_of(snap->offsets.begin(), snap->offsets.end(), [](const PoseOffset& o) { return !o.place && !o.keep_children && !o.scale_to; });
@@ -962,11 +1130,13 @@ void on_animation(std::uintptr_t component) noexcept {
             p.first = static_cast<std::uint32_t>(first);
             p.last = static_cast<std::uint32_t>(last);
             p.bones.clear();
+            p.sample = {};
             p.deltas = deltas;
             if (only_deltas) p.replay.clear();
             else p.replay = snap->offsets;
             p.replay_weight = snap->offsets_weight;
             p.at = at;
+            p.play_ticket=0;
         } else if (last > first) {
             for (std::size_t i = first; i < last; ++i)
                 if (!finite(l.pose[i])) throw std::runtime_error("a clip made a broken pose; nothing was written");
@@ -993,6 +1163,13 @@ void on_animation(std::uintptr_t component) noexcept {
                 p.deltas.clear();
                 p.replay.clear();
                 p.at = at;
+                p.sample = {};
+                if (controlled_sample)
+                    p.sample = {snap->serial, 0, snap->play->clip, t,
+                        l.base.load(std::memory_order_acquire),
+                        native_pose_entity.load(std::memory_order_acquire), 0};
+                p.play_ticket=snap->play && clip==snap->play->clip.get() ? snap->serial : 0;
+                observe_playback(p.play_ticket,0,t);
             }
             if (clip) {
                 auto& pr = probe();
@@ -1169,7 +1346,14 @@ void on_render(std::uintptr_t animation_interface) noexcept {
         }
         auto& p = pending();
         std::lock_guard lock(p.mutex);
-        p.game.clear(); // only ever what this render wrote over
+        p.game.clear(); p.drawn_sample={}; // only ever what this render wrote over
+        p.written_ticket=0;
+        p.feet_valid=false;
+        p.contact_reachable=false;
+        p.contact_body_frame_applied=false;
+        p.contact_evidence.reset();
+        p.contact_attempt.reset();
+        capture_render_seed(component, *holder, p);
         // The pose as the renderer is handed it, for a plugin that asks (drawn_pose): read before anything
         // here goes on it. A joint still holding what the last render put on it (the game did not set it
         // again) is given as it was before that.
@@ -1194,6 +1378,18 @@ void on_render(std::uintptr_t animation_interface) noexcept {
             std::lock_guard probe_lock(pr.mutex);
             ++(pr.*n);
         };
+        if (p.sample.ticket && p.bones.empty() && p.deltas.empty() && p.replay.empty() &&
+            now_seconds() - p.at <= .1) {
+            const auto layout = multiplayer::read_native_pose_layout(peek, l.base.load(std::memory_order_acquire), *holder, 512);
+            if (layout.buffer == p.buffer && layout.count == skeleton_joints) {
+                // The authored fade has ended. Acknowledge the native pose only
+                // after its draw; never overwrite its post-physics bone buffer.
+                p.drawn_sample = p.sample;
+                p.game_interface = animation_interface;
+            }
+            SetLastError(error);
+            return;
+        }
         if ((p.bones.empty() && p.deltas.empty() && p.replay.empty()) || now_seconds() - p.at > 0.1) {
             if (!p.bones.empty() || !p.deltas.empty() || !p.replay.empty()) {
                 count(&Probe::stale);
@@ -1269,10 +1465,101 @@ void on_render(std::uintptr_t animation_interface) noexcept {
                 std::memcpy(current[i].position.data(), p.bones[i].position.data(), 12);
             }
         }
+        // Physics can change placement between animation evaluation and draw.
+        // Resolve an owned held endpoint against the placement read here, then
+        // restore these render-only rotations through the existing on_drawn path.
+        const auto contact_plan=plan();
+        if(p.play_ticket && p.deltas.empty() && p.first==2 && p.last==skeleton_joints &&
+           contact_plan->serial==p.play_ticket && contact_plan->allowed && contact_plan->held &&
+           contact_plan->hold_deadline && contact_plan->play && contact_plan->play->contact) {
+            const auto& play=*contact_plan->play;
+            const auto elapsed=static_cast<float>(now_seconds()-contact_plan->started);
+            const float entering=play.blend>0?std::clamp(elapsed/play.blend,0.f,1.f):1.f;
+            const float weight=std::min(entering,owned_hold_weight(GetTickCount64(),contact_plan->hold_deadline,
+                contact_plan->hold_released_at,play.blend));
+            std::array<NativeBone,2> placement{};
+            if(weight>0 && peek(layout.buffer,placement.data(),sizeof(placement))) {
+                thread_local std::array<Joint,skeleton_joints> rendered;
+                for(std::size_t i=0;i<placement.size();++i)rendered[i]=joint_of(placement[i]);
+                // A levelled held contact owns its one blend from the current
+                // native draw pose, not from the earlier animation blend.
+                for(std::size_t i=0;i<current.size();++i)
+                    rendered[i+2]=joint_of(play.contact->level_body?p.game[i]:current[i]);
+                if(p.contact_ticket!=p.play_ticket) {
+                    p.contact_ticket=p.play_ticket;
+                    const auto foot=world(rendered,play.contact->joint);
+                    p.contact_rotation.reset();
+                    p.contact_anchor=!play.contact->level_body && finite(foot)?arm_reach::plane_point(foot.position,
+                        play.contact->point,play.contact->normal):std::nullopt;
+                    if(play.contact->frame && !play.contact->level_body) {
+                        const auto target=held_contact_target(rendered,*play.clip,play.at,
+                            play.contact->joint,*play.contact->frame,play.contact->point,play.contact->normal,play.contact->level_body);
+                        p.contact_anchor=target?std::optional(target->position):std::nullopt;
+                        if(target)p.contact_rotation=target->rotation;
+                    }
+                }
+                if(play.contact->level_body && play.contact->frame) {
+                    std::optional<arm_reach::Placed> anchor;
+                    if(p.contact_anchor && p.contact_rotation)
+                        anchor=arm_reach::Placed{*p.contact_anchor,*p.contact_rotation};
+                    p.contact_body_frame_applied=blend_held_surface_contact(rendered,*play.clip,play.at,
+                        play.contact->joint,*play.contact->frame,play.contact->point,play.contact->normal,weight,anchor,&p.contact_attempt);
+                    p.contact_reachable=p.contact_body_frame_applied;
+                    if(p.contact_reachable) {
+                        p.contact_anchor=anchor->position;p.contact_rotation=anchor->rotation;
+                    }
+                }
+                // The limb-only path retains its existing endpoint. Levelled
+                // contacts above commit their endpoint only after a full solve.
+                if(p.contact_anchor && !play.contact->level_body) {
+                    const auto reached=arm_reach::reach_joint(rendered,play.contact->joint,*p.contact_anchor,weight,p.contact_rotation);
+                    p.contact_reachable=reached.valid && reached.reached;
+                }
+                if(p.contact_reachable)
+                    for(std::size_t i=0;i<current.size();++i) {
+                        current[i].rotation=rendered[i+2].rotation;
+                        std::memcpy(current[i].position.data(),rendered[i+2].position.data(),12);
+                    }
+            }
+        }
         if (poke(layout.buffer + p.first * sizeof(NativeBone), current.data(), current.size() * sizeof(NativeBone))) {
+            p.drawn_sample=p.sample;
             p.game_first = p.first;
             p.game_buffer = layout.buffer;
             p.game_interface = animation_interface;
+            p.written_ticket=p.play_ticket;
+            const bool tracked=observe_playback(p.written_ticket,1);
+            // Read only the two placement joints not owned by this clip. The
+            // remaining transforms are the exact values just written above.
+            // Publish this measurement only after the matching draw callback.
+            if(tracked && p.first==2 && p.last==skeleton_joints && p.deltas.empty()) {
+                std::array<NativeBone,2> placement{};
+                if(peek(layout.buffer,placement.data(),sizeof(placement))) {
+                    thread_local std::array<Joint,skeleton_joints> rendered;
+                    for(std::size_t i=0;i<placement.size();++i)rendered[i]=joint_of(placement[i]);
+                    for(std::size_t i=0;i<current.size();++i)rendered[i+2]=joint_of(current[i]);
+                    const auto left=world(rendered,left_foot_joint);
+                    const auto right=world(rendered,right_foot_joint);
+                    if(finite(left) && finite(right)) {
+                        p.left_foot=left.position;p.right_foot=right.position;
+                        p.feet_component=component;p.feet_valid=true;
+                        const auto measured_target=p.contact_attempt?std::optional(p.contact_attempt->position):p.contact_anchor;
+                        if(contact_plan->serial==p.written_ticket && contact_plan->play && contact_plan->play->contact &&
+                           contact_plan->play->contact->frame && measured_target) {
+                            const auto& contact=*contact_plan->play->contact;
+                            const auto foot=world(rendered,contact.joint);
+                            if(finite(foot)) {
+                                const auto normal=rotate(foot.rotation,contact.frame->normal);
+                                auto reference=foot.position;
+                                for(std::size_t k=0;k<3;++k)reference[k]-=normal[k]*contact.frame->clearance*foot.scale[0];
+                                const auto target_error=std::hypot(foot.position[0]-(*measured_target)[0],
+                                    foot.position[1]-(*measured_target)[1],foot.position[2]-(*measured_target)[2]);
+                                p.contact_evidence=PlaybackEvidence::Contact{contact.joint,reference,normal,target_error,p.contact_reachable,p.contact_body_frame_applied};
+                            }
+                        }
+                    }
+                }
+            }
             // In the room the pose is left in the buffer once it is drawn, as it was before a drawn pose was
             // taken back off (on_drawn). The game goes on to this buffer after the renderer has copied it to
             // decide whether the skater is in the picture at all: with his placement given back, he stood a
@@ -1293,10 +1580,31 @@ void on_drawn(std::uintptr_t animation_interface) noexcept {
     try {
         auto& p = pending();
         std::lock_guard lock(p.mutex);
-        if (!p.game.empty() && animation_interface == p.game_interface &&
-            poke(p.game_buffer + p.game_first * sizeof(NativeBone), p.game.data(), p.game.size() * sizeof(NativeBone)))
-            p.written.clear(); // A completed restore makes a later matching native value genuine, not an old overlay.
+        if (animation_interface == p.game_interface && p.drawn_sample.ticket) {
+            const auto sequence = p.copied.sequence;
+            p.copied = p.drawn_sample;
+            p.copied.sequence = sequence == UINT64_MAX ? sequence : sequence + 1;
+            p.copied_at = now_seconds();
+            p.drawn_sample = {};
+        }
+        if (!p.game.empty() && animation_interface == p.game_interface) {
+            observe_playback(p.written_ticket,2);
+            if(p.written_ticket && p.feet_valid && live().component.load(std::memory_order_acquire)==p.feet_component) {
+                std::lock_guard evidence_lock(playback_evidence_mutex);
+                if(playback_observed.ticket==p.written_ticket && playback_observed.component==p.feet_component) {
+                    playback_observed.feet_drawn_at=GetTickCount64();
+                    playback_observed.left_foot=p.left_foot;
+                    playback_observed.right_foot=p.right_foot;
+                    playback_observed.feet_valid=true;
+                    playback_observed.contact=p.contact_evidence;
+                }
+            }
+            if(poke(p.game_buffer + p.game_first * sizeof(NativeBone), p.game.data(), p.game.size() * sizeof(NativeBone)))
+                p.written.clear(); // The restored native pose must not be mistaken for our previous overlay.
+        }
         p.game.clear();
+        p.written_ticket=0;
+        p.feet_valid=false;
     } catch (...) {
     }
     SetLastError(error);
@@ -1349,6 +1657,9 @@ void on_board_render(std::uintptr_t animation_interface, std::uintptr_t /*render
         board_before.animation_interface = 0;
         if (weight <= 0) holding = wrote = false;
         if (weight > 0) {
+            PoseSeedStamp owner;
+            { std::lock_guard lock(native_pose_mutex); owner = seed_owner(); }
+            std::lock_guard seed_lock(board_seed_mutex);
             const auto layout = multiplayer::read_native_pose_layout(peek, l.base.load(std::memory_order_acquire), bh, 64);
             std::array<NativeBone, board_bones> b{};
             if (layout.buffer && layout.count == board_bones && peek(layout.buffer, b.data(), sizeof(b))) {
@@ -1365,23 +1676,23 @@ void on_board_render(std::uintptr_t animation_interface, std::uintptr_t /*render
                 }
                 // The deck's mount too: placed from a mount the physics had moved, the deck and the
                 // trucks under it came apart.
-                for (std::uint32_t i = board_mount; i < board_bones; ++i) b[i] = held[i];
+                for (std::uint32_t i = board_mount_joint; i < board_bones; ++i) b[i] = held[i];
                 // A plugin's own places for bones under the mount (the trucks set at rest on the deck, a truck
                 // turned by a key): held as taken, a truck stood however the game's board physics had it at
                 // that moment, and a board taken while its trucks were turned kept them hanging off the deck.
                 for (const auto& bone : placed) {
-                    if (bone.bone <= board_mount || bone.bone >= board_bones) continue;
+                    if (bone.bone <= board_mount_joint || bone.bone >= board_bones) continue;
                     auto& place = b[bone.bone];
                     if (bone.rotation) place.rotation = *bone.rotation;
                     if (bone.position) std::memcpy(place.position.data(), bone.position->data(), 12);
                 }
-                (void)poke(layout.buffer + board_mount * sizeof(NativeBone), &b[board_mount], (board_bones - board_mount) * sizeof(NativeBone));
-                const auto now_mount = compose(board_parent(b), joint_of(b[board_mount]));
+                (void)poke(layout.buffer + board_mount_joint * sizeof(NativeBone), &b[board_mount_joint], (board_bones - board_mount_joint) * sizeof(NativeBone));
+                const auto now_mount = compose(board_parent(b), joint_of(b[board_mount_joint]));
                 Joint want = target;
                 want.rotation = slerp(now_mount.rotation, target.rotation, weight);
                 for (std::size_t i = 0; i < 3; ++i) want.position[i] = now_mount.position[i] + (target.position[i] - now_mount.position[i]) * weight;
                 want.scale = now_mount.scale;
-                const auto mount_local = joint_of(b[board_mount]);
+                const auto mount_local = joint_of(b[board_mount_joint]);
                 const auto root_world = compose(want, relative(mount_local, Joint{}));
                 const auto root_local = relative(joint_of(b[0]), root_world);
                 if (finite(root_local)) {
@@ -1392,6 +1703,7 @@ void on_board_render(std::uintptr_t animation_interface, std::uintptr_t /*render
                 }
                 written = b;
                 wrote = true;
+                board_seed_underlay = {owner, layout.buffer, under, written, now_seconds()};
             }
         }
     } catch (...) {
@@ -1400,8 +1712,10 @@ void on_board_render(std::uintptr_t animation_interface, std::uintptr_t /*render
 }
 
 bool hooked{};
+bool playback_requested{};
 std::string failure;
 std::uint64_t serial{};
+std::uint64_t borrowed_play{};
 }
 
 void watch_room(bool on) noexcept { room_watch.store(on, std::memory_order_release); }
@@ -1412,12 +1726,166 @@ void show_in_room(bool on) noexcept {
     if (room_shown.exchange(on, std::memory_order_acq_rel) && !on) room_restore_until.store(now_seconds() + 3, std::memory_order_release);
 }
 void play(std::optional<Play> clip) {
+    controlled_ticket.store(0,std::memory_order_release);
+    borrowed_play = 0;
+    plan_draft.hold_deadline=plan_draft.hold_released_at=0;
+    plan_draft.controlled_until = 0;
+    plan_draft.display_radians = 0;
     plan_draft.play = std::move(clip);
     plan_draft.started = now_seconds();
     plan_draft.from = plan_draft.play ? plan_draft.play->at : 0;
     plan_draft.held = plan_draft.play && plan_draft.play->paused ? std::optional(plan_draft.from) : std::nullopt;
     plan_draft.serial = ++serial;
     publish();
+}
+std::uint64_t try_play(Play clip) {
+    if (!can_play() || !clip.clip || clip.clip->empty() ||
+        !std::isfinite(clip.speed) || clip.speed <= 0 || !std::isfinite(clip.blend) || clip.blend < 0 ||
+        !std::isfinite(clip.at) || clip.at < 0 || clip.at >= clip.clip->duration() ||
+        clip.loop || clip.paused || serial == UINT64_MAX) return 0;
+    play(std::move(clip));
+    borrowed_play = plan_draft.serial;
+    {
+        std::lock_guard lock(playback_evidence_mutex);
+        playback_observed={};playback_observed.ticket=borrowed_play;
+        playback_observed.component=live().component.load(std::memory_order_acquire);
+    }
+    return borrowed_play;
+}
+std::uint64_t try_hold(Play clip,std::uint64_t deadline) {
+    if(!can_play() || !owned_hold_deadline(GetTickCount64(),deadline) || !clip.clip || clip.clip->empty() ||
+       !std::isfinite(clip.clip->duration()) || clip.clip->duration()<=0 ||
+       !std::isfinite(clip.at) || clip.at<0 || clip.at>clip.clip->duration() ||
+       !std::isfinite(clip.speed) || clip.speed<=0 || !std::isfinite(clip.blend) || clip.blend<0 || clip.blend>1 ||
+       clip.loop || serial==UINT64_MAX)return 0;
+    if(clip.contact && (clip.contact->joint>=clip.clip->joints || clip.contact->joint<2 ||
+       !std::all_of(clip.contact->point.begin(),clip.contact->point.end(),
+           [](float value){return std::isfinite(value) && std::abs(value)<1e6f;}) ||
+       !arm_reach::plane_point(clip.contact->point,clip.contact->point,clip.contact->normal) ||
+       (clip.contact->frame && !arm_reach::valid_contact_frame(*clip.contact->frame))))return 0;
+    // Publish the pause and its expiry together; no intermediate unbounded
+    // paused plan is ever visible to the animation thread.
+    controlled_ticket.store(0,std::memory_order_release);
+    plan_draft.controlled_until=0;
+    plan_draft.display_radians=0;
+    clip.paused=true;borrowed_play=0;plan_draft.play=std::move(clip);
+    plan_draft.started=now_seconds();plan_draft.from=plan_draft.play->at;
+    plan_draft.held=plan_draft.from;plan_draft.serial=++serial;
+    plan_draft.hold_deadline=deadline;plan_draft.hold_released_at=0;
+    publish();borrowed_play=plan_draft.serial;
+    {
+        std::lock_guard lock(playback_evidence_mutex);
+        playback_observed={};playback_observed.ticket=borrowed_play;
+        playback_observed.component=live().component.load(std::memory_order_acquire);
+    }
+    return borrowed_play;
+}
+bool release_play(std::uint64_t ticket) {
+    const auto released=owned_hold_release(ticket,borrowed_play,plan_draft.serial,plan_draft.hold_deadline,
+        plan_draft.held.has_value(),plan_draft.hold_released_at,GetTickCount64());
+    if(!released)return false;
+    if(!plan_draft.hold_released_at) {
+        plan_draft.hold_released_at=*released;publish();
+    }
+    return true;
+}
+std::optional<PlaybackEvidence> playback_evidence(std::uint64_t ticket) noexcept {
+    try {
+        std::lock_guard lock(playback_evidence_mutex);
+        if(ticket && playback_observed.ticket==ticket)return playback_observed;
+    } catch(...) {}
+    return std::nullopt;
+}
+bool can_play() noexcept {
+    return hooked && plan_draft.allowed && live().component.load(std::memory_order_acquire) && !playing();
+}
+std::uint64_t try_play_controlled(Play clip) {
+    clip.paused = false;
+    const auto ticket = try_play(std::move(clip));
+    if (ticket) {
+        plan_draft.held = plan_draft.from;
+        plan_draft.controlled_until = now_seconds() + .15;
+        controlled_until.store(plan_draft.controlled_until,std::memory_order_release);
+        controlled_ticket.store(ticket,std::memory_order_release);
+        publish();
+    }
+    return ticket;
+}
+bool seek_owned(std::uint64_t ticket, float seconds) {
+    return seek_owned(ticket, seconds, 0);
+}
+bool seek_owned(std::uint64_t ticket, float seconds, float display_radians) {
+    if (!std::isfinite(display_radians)) return false;
+    if (!controlled_play_current(ticket) || !owns_play(ticket) || !plan_draft.held ||
+        !std::isfinite(seconds) || seconds < 0 || seconds > plan_draft.play->clip->duration()) return false;
+    plan_draft.held = seconds;
+    plan_draft.display_radians = std::remainder(display_radians, 6.283185307179586f);
+    plan_draft.controlled_until = now_seconds() + .15;
+    controlled_until.store(plan_draft.controlled_until,std::memory_order_release);
+    publish();
+    return true;
+}
+bool replace_owned(std::uint64_t ticket, std::shared_ptr<const Clip> clip, float seconds) {
+    if (!controlled_play_current(ticket) || !owns_play(ticket) || !plan_draft.held ||
+        !clip || clip->empty() || !std::isfinite(clip->duration()) || clip->duration() <= 0 ||
+        !std::isfinite(seconds) || seconds < 0 || seconds > clip->duration()) return false;
+    plan_draft.play->clip = std::move(clip);
+    plan_draft.held = seconds;
+    // Keep started: blending again from the native pose would flash through
+    // that pose between two continuous externally authored phases.
+    plan_draft.controlled_until = now_seconds() + .15;
+    controlled_until.store(plan_draft.controlled_until,std::memory_order_release);
+    publish();
+    return true;
+}
+bool controlled_play_current(std::uint64_t ticket) noexcept {
+    return ticket && controlled_ticket.load(std::memory_order_acquire)==ticket &&
+        now_seconds()<controlled_until.load(std::memory_order_acquire) &&
+        controlled_ticket.load(std::memory_order_acquire)==ticket;
+}
+std::optional<PlaybackFrame> playback_frame(std::uint64_t ticket) noexcept {
+    if (!controlled_play_current(ticket)) return std::nullopt;
+    auto& p = pending();
+    std::lock_guard lock(p.mutex);
+    const double age = now_seconds() - p.copied_at;
+    if (p.copied.ticket != ticket || !p.copied.sequence || age < 0 || age > .15)
+        return std::nullopt;
+    auto result = p.copied;
+    result.age = age;
+    return result;
+}
+std::optional<NativePose> native_pose() {
+    const double now = now_seconds();
+    native_pose_until.store(now + .15, std::memory_order_release);
+    prepare_playback();
+    std::lock_guard lock(native_pose_mutex);
+    if (!native_pose_sample.sequence || native_pose_sample_generation != native_pose_generation || now < native_pose_at || now-native_pose_at > .15 ||
+        native_pose_sample.entity != native_pose_entity.load(std::memory_order_acquire)) return std::nullopt;
+    auto sample = native_pose_sample;
+    sample.age = now-native_pose_at;
+    return sample;
+}
+std::optional<NativePose> native_render_pose() {
+    const double now = now_seconds();
+    render_seed_until.store(now + .15, std::memory_order_release);
+    prepare_playback();
+    const auto snap = plan();
+    if (!seed_plan_clear(*snap, now)) return std::nullopt;
+    std::lock_guard lock(native_pose_mutex);
+    if (!render_seed_sample.sequence || render_seed_plan != snap ||
+        !pose_seed_current(render_seed_stamp, seed_owner(), render_seed_at, now) ||
+        read<std::uintptr_t>(render_seed_stamp.component + addr::native_skater::component_animation_holder_offset).value_or(0) != render_seed_holder) return std::nullopt;
+    auto sample = render_seed_sample;
+    sample.age = now-render_seed_at;
+    return sample;
+}
+void prepare_playback() noexcept { playback_requested = true; }
+bool owns_play(std::uint64_t ticket) noexcept {
+    return ticket && borrowed_play == ticket && plan_draft.serial == ticket && playing() &&
+        (!plan_draft.controlled_until || now_seconds() < plan_draft.controlled_until);
+}
+void cancel_play(std::uint64_t ticket) {
+    if (ticket && borrowed_play == ticket && plan_draft.serial == ticket) play(std::nullopt);
 }
 std::optional<float> play_time() {
     if (!plan_draft.play || !plan_draft.play->clip) return std::nullopt;
@@ -1430,6 +1898,11 @@ std::optional<float> play_time() {
 }
 void seek(float seconds) {
     if (!plan_draft.play || !plan_draft.play->clip) return;
+    borrowed_play = 0;
+    plan_draft.hold_deadline=plan_draft.hold_released_at=0;
+    controlled_ticket.store(0,std::memory_order_release);
+    plan_draft.controlled_until = 0;
+    plan_draft.display_radians = 0;
     const float t = std::clamp(seconds, 0.0f, plan_draft.play->clip->duration());
     if (plan_draft.held) plan_draft.held = t;
     else {
@@ -1441,7 +1914,16 @@ void seek(float seconds) {
     publish();
 }
 void pause(bool paused) {
-    if (!plan_draft.play || !plan_draft.play->clip || paused == plan_draft.held.has_value()) return;
+    if (!plan_draft.play || !plan_draft.play->clip) return;
+    borrowed_play = 0;
+    plan_draft.hold_deadline=plan_draft.hold_released_at=0;
+    controlled_ticket.store(0,std::memory_order_release);
+    plan_draft.controlled_until = 0;
+    plan_draft.display_radians = 0;
+    if (paused == plan_draft.held.has_value()) {
+        publish();
+        return;
+    }
     if (paused) plan_draft.held = play_time();
     else {
         const float t = *plan_draft.held;
@@ -1452,7 +1934,11 @@ void pause(bool paused) {
     publish();
 }
 bool playing() noexcept {
-    return plan_draft.play.has_value() && finished_serial.load(std::memory_order_acquire) != plan_draft.serial;
+    if(plan_draft.play && plan_draft.held && plan_draft.hold_deadline &&
+       owned_hold_weight(GetTickCount64(),plan_draft.hold_deadline,plan_draft.hold_released_at,
+           plan_draft.play->blend)<=0)return false;
+    return plan_draft.play.has_value() && finished_serial.load(std::memory_order_acquire) != plan_draft.serial &&
+        (plan_draft.controlled_until == 0 || now_seconds() < plan_draft.controlled_until);
 }
 void pose(std::vector<PoseOffset> offsets, float weight, Shown shown, bool still) {
     // For the others alone: kept beside the pose drawn here, which it leaves as it is.
@@ -1561,6 +2047,30 @@ std::optional<arm_reach::Placed> hand(arm_reach::Hand side) {
     if (!at) return std::nullopt;
     return arm_reach::Placed{at->position, at->rotation, at->scale[0]};
 }
+std::optional<JointObservation> joint_observation(std::uint16_t index) {
+    (void)joint(index); // Keep the existing bounded subscription alive.
+    const auto now=now_seconds();
+    std::lock_guard lock(joints_mutex);
+    if(!joints_component || joints_component!=live().component.load(std::memory_order_acquire) ||
+       !joints_sequence || now<joints_at)return {};
+    for(const auto& [at,w]:joints_now)
+        if(at==index)return JointObservation{w,joints_component,now-joints_at,joints_sequence};
+    return {};
+}
+std::optional<PoseObservation> pose_observation() {
+    const auto now = now_seconds();
+    if (plan_draft.pose_until < now + 1.0) {
+        plan_draft.pose_until = now + 2.0;
+        publish();
+    }
+    std::lock_guard lock(pose_mutex);
+    if (!pose_now.component || pose_now.component != live().component.load(std::memory_order_acquire) ||
+        !pose_now.sequence || now < pose_at || now - pose_at > .1 ||
+        pose_now.joints.size() != skeleton_joints) return {};
+    auto result = pose_now;
+    result.age = now - pose_at;
+    return result;
+}
 void set_replacements(std::vector<Replacement> list) {
     plan_draft.replacements = std::move(list);
     publish();
@@ -1586,17 +2096,34 @@ std::string current_trick() noexcept {
 
 void tick(std::uintptr_t base, std::uintptr_t component, bool allowed) {
     auto& l = live();
+    std::uintptr_t pose_entity{}, pose_holder{};
     if (component && base) {
         // The skater's board (its own entity, with a 16-bone rig): its animation holder.
         std::uintptr_t holder{};
         try {
             const auto collection = read<std::uintptr_t>(component + 0x18).value_or(0);
             const auto entity = collection ? read<std::uintptr_t>(collection).value_or(0) : 0;
+            pose_entity = entity;
             if (entity) holder = multiplayer::read_native_board(peek, base, entity).holder;
         } catch (...) {}
-        l.board_holder.store(holder, std::memory_order_release);
+        pose_holder = holder;
     }
-    if (component != l.component.load(std::memory_order_acquire)) {
+    if (plan_draft.controlled_until &&
+        (!allowed || base != l.base.load(std::memory_order_acquire) ||
+         component != l.component.load(std::memory_order_acquire) ||
+         pose_entity != native_pose_entity.load(std::memory_order_acquire) ||
+         now_seconds() >= plan_draft.controlled_until)) {
+        // Gameplay/owner loss revokes the cross-thread receipt immediately;
+        // the physics consumer need not wait for its next client callback.
+        play(std::nullopt);
+    }
+    {
+        std::lock_guard lock(native_pose_mutex);
+        if (base != l.base.load(std::memory_order_acquire) || component != l.component.load(std::memory_order_acquire) ||
+            pose_entity != native_pose_entity.load(std::memory_order_acquire) ||
+            pose_holder != l.board_holder.load(std::memory_order_acquire)) ++native_pose_generation;
+        native_pose_entity.store(pose_entity, std::memory_order_release);
+        l.board_holder.store(pose_holder, std::memory_order_release);
         l.base.store(base, std::memory_order_release);
         l.component.store(component, std::memory_order_release);
     }
@@ -1630,9 +2157,10 @@ void tick(std::uintptr_t base, std::uintptr_t component, bool allowed) {
         publish();
     }
     const double now = now_seconds();
-    const bool wanted = plan_draft.play || !plan_draft.replacements.empty() || recording() ||
+    const bool wanted = playback_requested || plan_draft.play || !plan_draft.replacements.empty() || recording() ||
                         (plan_draft.reach && now < plan_draft.reach_until) || (plan_draft.carry && now < plan_draft.carry_until) ||
-                        now < plan_draft.joints_until || now < preview_until.load(std::memory_order_acquire) ||
+                        now < plan_draft.joints_until || now < plan_draft.local_pose_until || now < plan_draft.pose_until ||
+                        (plan_draft.board_mount && now < plan_draft.board_mount_until) || now < preview_until.load(std::memory_order_acquire) ||
                         (!plan_draft.offsets.empty() && now < plan_draft.offsets_until) ||
                         (!plan_draft.others_offsets.empty() && now < plan_draft.others_until) || room_watch.load(std::memory_order_acquire) ||
                         room_shown.load(std::memory_order_acquire) || now < room_restore_until.load(std::memory_order_acquire);

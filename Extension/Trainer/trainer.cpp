@@ -1604,10 +1604,10 @@ bool teleport_allowed(std::string &why) {
     }
     return true;
 }
-std::string go_to(const Vec3 &position, const std::string &what) {
+std::string go_to(const Vec3 &position, const std::string &what, float heading = 0) {
     std::string why;
     if (!teleport_allowed(why)) return "error: " + why;
-    if (!teleport_local_skater(position)) return "error: teleporting is unavailable right now.";
+    if (!teleport_local_skater(position, heading)) return "error: teleporting is unavailable right now.";
     state().motion.valid = false;
     return "Teleporting to " + what + ".";
 }
@@ -1975,6 +1975,7 @@ void drive_flip_speed(std::uintptr_t base, bool airborne, float to_landing) {
 void observe(std::uintptr_t base, std::uintptr_t client, std::uint64_t now) {
     auto &s = state();
     auto &t = s.telemetry;
+    t.sampled_ms = 0; t.sampled_entity = 0;
     auto &m = s.motion;
     overlay::DebugModel skater;
     std::array<float, 16> matrix{};
@@ -2108,6 +2109,9 @@ void observe(std::uintptr_t base, std::uintptr_t client, std::uint64_t now) {
     t.airborne = m.airborne;
     t.speed = horizontal(velocity);
     t.vertical = velocity[1];
+    // Publish provenance only after position, velocity and physics belong to
+    // this observation; first samples, teleports and hitches remain unverified.
+    if (watch.valid) { t.sampled_ms = now; t.sampled_entity = s.entity; }
     t.top_speed = std::max(t.top_speed, t.speed);
     m.velocity = velocity;
     m.position = position;
@@ -3571,8 +3575,11 @@ std::string run(std::string_view verb, const std::vector<std::string> &a) {
     }
     if (v == "tp") {
         const auto x = number(arg(0)), y = number(arg(1)), z = number(arg(2));
-        if (!x || !y || !z) return "error: usage: trainer tp <x> <y> <z>";
-        return go_to({static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*z)}, "that point");
+        const auto heading = arg(3).empty() ? std::optional<double>{0} : number(arg(3));
+        if (!x || !y || !z || !heading || std::abs(*heading) > 360)
+            return "error: usage: trainer tp <x> <y> <z> [heading -360..360]";
+        return go_to({static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*z)},
+                     "that point", static_cast<float>(*heading));
     }
     if (v == "spot") {
         const auto index = number(arg(0));

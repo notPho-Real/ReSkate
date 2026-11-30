@@ -1,5 +1,8 @@
 #include <Windows.h>
 #include "crash_reporter.h"
+#include "crash_capture_name.h"
+#include "crash_dump_retry.h"
+#include "crash_dump_snapshot.h"
 #include <DbgHelp.h>
 #include "Engine/Core/Debug/protocol.h"
 #include "Engine/Core/Debug/upload.h"
@@ -55,7 +58,7 @@ std::filesystem::path game_folder(HANDLE process) noexcept {
 // The event fields a report carries besides its tags (report_details.h): the log's last lines,
 // the mods the game ran with, an anonymous ID for this install and how long the game had run.
 Json event_details(HANDLE process, const std::filesystem::path& game_root, const SharedReport& report,
-        const std::filesystem::path& dump, std::size_t& mod_count) {
+    const std::filesystem::path& dump, std::size_t& mod_count) {
     Json details = Json::object();
     if (auto crumbs = log_breadcrumbs(log_attachment_path(dump)); crumbs.is_object()) details["breadcrumbs"] = std::move(crumbs);
     Json context = Json::object();
@@ -90,8 +93,9 @@ Json event_details(HANDLE process, const std::filesystem::path& game_root, const
     }
     return details;
 }
-bool publish_dump(HANDLE process, const std::filesystem::path& game_root, const std::filesystem::path& temporary,
-        const SharedReport& report, const char* source) {
+bool publish_dump(HANDLE process, const std::filesystem::path& game_root,
+    const std::filesystem::path& temporary, const SharedReport& report, const char* source,
+    bool snapshot = false, DWORD snapshot_error = ERROR_SUCCESS) {
     auto dump = temporary; dump.replace_extension(L".dmp");
     Json attributes = Json::object();
     attributes["application"] = "ReSkate";
@@ -117,6 +121,10 @@ bool publish_dump(HANDLE process, const std::filesystem::path& game_root, const 
     }
     attributes["report.id"] = utf8(dump.stem().c_str());
     attributes["capture.source"] = source;
+    if (stuck) {
+        attributes["capture.snapshot"] = snapshot ? "true" : "false";
+        attributes["capture.snapshot_error"] = std::to_string(snapshot_error);
+    }
     // (Tags for grouping crashes by the level and the graphics card; absent when unknown.)
     if (const auto destination = field(report.destination); !destination.empty()) {
         attributes["game.destination"] = destination;
@@ -166,27 +174,63 @@ bool publish_dump(HANDLE process, const std::filesystem::path& game_root, const 
     }
     return true;
 }
-bool save_dump(HANDLE process, const std::filesystem::path& game_root, const SharedReport& report,
-        const std::filesystem::path& directory) {
-    const auto id = std::format(L"{}-{}-{}", GetCurrentProcessId(), GetTickCount64(), report.thread_id);
+bool save_dump(HANDLE process, const std::filesystem::path& game_root,
+    const SharedReport& report, const std::filesystem::path& directory) {
+    // Retain the failing Windows operation before cleanup changes GetLastError.
+    // A capture acknowledgment only releases the parent; it does not prove that
+    // the dump was saved. Keep evidence for that distinction beside the queue.
+    const auto diagnostic = [&](const char* stage, DWORD error) noexcept {
+        try {
+            const auto name = report.source == CaptureSource::stuck_load
+                ? L"stuck-capture-diagnostic.txt" : L"capture-diagnostic.txt";
+            std::ofstream(directory / name)
+                << "source=" << static_cast<DWORD>(report.source) << " stage=" << stage
+                << " windows_error=" << error << '\n';
+        } catch (...) {}
+    };
+    const auto id = capture_file_stem(GetCurrentProcessId(), GetTickCount64(), report.thread_id);
     const auto temporary = directory / (id + L".tmp");
     Handle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (file.value == INVALID_HANDLE_VALUE) return false;
+    if (file.value == INVALID_HANDLE_VALUE) {
+        diagnostic("create", GetLastError());
+        return false;
+    }
     MINIDUMP_EXCEPTION_INFORMATION exception{report.thread_id, report.exception, TRUE};
+    DumpSnapshot snapshot(process, report.source == CaptureSource::stuck_load);
+    MINIDUMP_CALLBACK_INFORMATION callbacks{DumpSnapshot::callback, nullptr};
     // With the memory the stacks point at, so a crash on a freed or overwritten object shows that
     // object and the list it was found in, not just the registers (a few MB more a dump).
     constexpr auto flags = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo |
         MiniDumpWithUnloadedModules | MiniDumpWithIndirectlyReferencedMemory);
-    const auto written = MiniDumpWriteDump(process, GetProcessId(process), file.value, flags, &exception, nullptr, nullptr);
+    const auto result = write_dump_retry([&]() -> std::uint32_t {
+        if (MiniDumpWriteDump(snapshot.handle(process), GetProcessId(process), file.value, flags, &exception, nullptr,
+                snapshot.captured() ? &callbacks : nullptr)) return ERROR_SUCCESS;
+        const auto error = GetLastError();
+        diagnostic("write", error);
+        return error;
+    }, [&]() -> std::uint32_t {
+        if (!SetFilePointerEx(file.value, LARGE_INTEGER{}, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) return GetLastError();
+        return ERROR_SUCCESS;
+    }, static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_PARTIAL_COPY)));
+    const auto written = result.error == ERROR_SUCCESS;
+    const auto write_error = result.error;
     const auto durable = written && FlushFileBuffers(file.value);
+    const auto flush_error = durable || !written ? ERROR_SUCCESS : GetLastError();
     CloseHandle(file.release());
-    if (!durable) { DeleteFileW(temporary.c_str()); return false; }
-    return publish_dump(process, game_root, temporary, report,
+    if (!durable) {
+        diagnostic(written ? "flush" : result.reset_failed ? "reset" : "write", written ? flush_error : write_error);
+        DeleteFileW(temporary.c_str());
+        return false;
+    }
+    const auto published = publish_dump(process, game_root, temporary, report,
         report.source == CaptureSource::game_fatal_handler ? "game-fatal-handler" :
-        report.source == CaptureSource::stuck_load ? "stuck-load" : "unhandled-exception");
+        report.source == CaptureSource::stuck_load ? "stuck-load" : "unhandled-exception",
+        snapshot.captured(), snapshot.error());
+    diagnostic(published ? "published" : "publish-failed", ERROR_SUCCESS);
+    return published;
 }
-bool collect_native_dump(HANDLE process, const std::filesystem::path& game_root, const SharedReport& report,
-        const std::filesystem::path& directory) {
+bool collect_native_dump(HANDLE process, const std::filesystem::path& game_root,
+    const SharedReport& report, const std::filesystem::path& directory) {
     const auto native = find_native_dump(report.native_directory.data(), GetProcessId(process), process_creation_seconds(process));
     if (!native) return false;
     const auto temporary = directory / std::format(L"native-{}-{}-{}.tmp", native->process_id, native->process_created, native->thread_id);
@@ -223,7 +267,9 @@ int run(int argc, wchar_t** argv) {
     const auto upload = [&] { std::lock_guard lock(uploading); upload_pending(url, directory); };
     std::jthread uploader(upload);
     std::vector<std::jthread> stuck_uploads;
-    // (Before the game hears this helper is ready: it waits for that, so it has not exited yet.)
+    // Native crash dumps are collected after the parent exits, when querying
+    // its image path can fail. Retain the verified folder before acknowledging
+    // readiness, while start() still keeps the parent alive waiting for us.
     const auto game_root = game_folder(handles[parent].value);
     SetEvent(handles[ready].value);
     const HANDLE wait_for[]{handles[requested].value, handles[stopping].value, handles[parent].value};

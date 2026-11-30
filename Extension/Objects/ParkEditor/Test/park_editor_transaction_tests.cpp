@@ -419,6 +419,62 @@ int main() {
                 std::cerr << "failed transaction: status=" << e.status << '\n';
             require(!e.transaction && !e.failed, "Transaction failed to finish");
         };
+        // Mod loads can be accepted without starting a native transaction.
+        // Keep that completed no-op distinct from a changed layout, including
+        // changed layouts whose old objects are already absent from native.
+        {
+            const auto old_root = e.data_root;
+            const auto old_mods = e.park_mods;
+            const auto old_project = e.project;
+            const auto old_layout = r.document.maps[r.map];
+            const auto old_undo = e.undo, old_redo = e.redo;
+            struct TemporaryPark {
+                std::filesystem::path path;
+                ~TemporaryPark() { std::error_code error; std::filesystem::remove_all(path, error); }
+            } directory{std::filesystem::temp_directory_path() /
+                ("editor-load-test-" + std::to_string(GetCurrentProcessId()) + "-" +
+                 std::to_string(GetTickCount64()))};
+            const std::string folder = "load-fixture";
+            const profile::ObjectLayout populated{{7, "own_bk_ramp", {1, 2, 3}, {0, 0, 0, 1}}};
+            std::filesystem::create_directories(directory.path / mods::mods_folder / folder);
+            e.data_root = directory.path;
+            e.park_mods = {{folder, {"Load fixture", "", "", ""}, true, {r.map}}};
+            for (const auto operation : {"mod-open", "mod-load"}) {
+                for (const bool nonempty : {false, true}) {
+                    const auto layout = nonempty ? populated : profile::ObjectLayout{};
+                    r.document.maps[r.map] = layout;
+                    e.undo = {{layout, layout}};
+                    e.redo = {{layout, layout}};
+                    e.project = "existing-project";
+                    editor::save_mod_park(directory.path / mods::mods_folder, folder, {r.map, layout});
+                    const auto revision_before = e.revision;
+                    const auto creates_before = fixture::creates, deletes_before = fixture::deletes,
+                               saves_before = fixture::saves;
+                    const auto status = edit_local_park(operation, r.map, e.generation, e.revision, folder, {});
+                    require(status == "No changes." && e.status == status && !e.transaction,
+                            "Identical mod load must retain completed no-change status");
+                    require(e.revision == revision_before + 1 && same_layout(r.document.maps[r.map], layout) &&
+                                e.undo.size() == 1 && e.redo.size() == 1 && fixture::creates == creates_before &&
+                                fixture::deletes == deletes_before && fixture::saves == saves_before,
+                            "Identical mod load changed history, document or native work");
+                    require(e.project == (std::string_view(operation) == "mod-open" ? folder : "existing-project"),
+                            "No-op load changed project-binding semantics");
+                    // Both create work and saved-only removal still start a transaction.
+                    const auto changed = nonempty ? profile::ObjectLayout{} : populated;
+                    editor::save_mod_park(directory.path / mods::mods_folder, folder, {r.map, changed});
+                    const auto loading = edit_local_park(operation, r.map, e.generation, e.revision, folder, {});
+                    require(loading == "Loading Load fixture..." && e.transaction &&
+                                same_layout(e.transaction->change.before, layout) &&
+                                same_layout(e.transaction->change.after, changed) && e.transaction->history == 0 &&
+                                same_layout(r.document.maps[r.map], layout) && e.undo.size() == 1 && e.redo.size() == 1,
+                            "Changed mod load lost its transaction, loading status or uncommitted history");
+                    e.transaction.reset(); // Fixture cancels before any native work is dispatched.
+                }
+            }
+            r.document.maps[r.map] = old_layout;
+            e.undo = old_undo; e.redo = old_redo;
+            e.data_root = old_root; e.park_mods = old_mods; e.project = old_project;
+        }
         profile::PlacedObject ramp{0, "own_bk_ramp", {1, 2, 3}, {0, 0, 0, 1}};
         require(!run("place", ramp).starts_with("error"), "Place request rejected");
         update_park_editor();
@@ -448,6 +504,43 @@ int main() {
         update_park_editor();
         require(e.surface.object == first.id && e.surface.entity == first_entity,
                 "Collision body/root mapping failed to select the persistent object");
+        {
+            const auto previous_thread = cosmetic_runtime().update_thread;
+            cosmetic_runtime().update_thread = GetCurrentThreadId();
+            const EditorSurfaceRequest diagnostic{e.generation, 600, probe.origin, probe.direction, 0, true};
+            const auto query_count = fixture::surface_calls, create_count = fixture::creates,
+                move_count = fixture::moves, delete_count = fixture::deletes, save_count = fixture::saves;
+            const auto revision = e.revision, cursor_result = e.surface.id;
+            const auto measured = read_local_park_surface(diagnostic, revision);
+            require(measured && measured->object == first.id && measured->id == diagnostic.id &&
+                        fixture::surface_calls == query_count + 1 && e.surface.id == cursor_result,
+                    "Independent read-only query lost identity or changed the cursor result");
+            auto expired = diagnostic; --expired.generation;
+            require(!read_local_park_surface(expired, revision) &&
+                        !read_local_park_surface(diagnostic, revision + 1),
+                    "Read-only query accepted a stale generation or revision");
+            e.probe = diagnostic;
+            require(!read_local_park_surface(diagnostic, revision) && e.probe && e.probe->id == diagnostic.id,
+                    "Read-only query consumed a queued editor cursor request");
+            e.probe.reset();
+            e.transaction.emplace();
+            e.transaction->steps.push_back({park_editor_detail::Kind::create, ramp});
+            require(!read_local_park_surface(diagnostic, revision) && e.transaction &&
+                        e.transaction->steps.size() == 1 && !e.transaction->sent,
+                    "Read-only query drained or advanced an editor mutation");
+            e.transaction.reset();
+            r.clearing = true;
+            require(!read_local_park_surface(diagnostic, revision) && r.clearing,
+                    "Read-only query serviced a pending layout clear");
+            r.clearing = false;
+            cosmetic_runtime().update_thread = 0;
+            require(!read_local_park_surface(diagnostic, revision), "Read-only query ran outside its client thread");
+            cosmetic_runtime().update_thread = previous_thread;
+            require(fixture::surface_calls == query_count + 1 && fixture::creates == create_count &&
+                        fixture::moves == move_count && fixture::deletes == delete_count && fixture::saves == save_count &&
+                        e.revision == revision && r.document.maps[r.map].size() == 1,
+                    "Read-only diagnostic changed native objects, document or editor revision");
+        }
         fixture::table_valid = false;
         require(queue_local_park_surface({e.generation, 9, probe.origin, probe.direction, 0, true}),
                 "Transient-table collision selection was not queued");
