@@ -130,7 +130,7 @@ inline unsigned run() {
                 check(calls.constructs==1 && calls.destroys==0 && !(at&15),"parameter lifetime covers callback on aligned storage");
                 check(seen.status==NativeActorParameterStatus::valid && seen.orientation==values.orientation &&
                       seen.position==values.position && seen.scale==values.scale && seen.start_tick==values.start_tick &&
-                      seen.facing==values.facing && seen.mirrored==mirrored && seen.orientation_valid==1,
+                      seen.facing==values.facing && seen.mirrored==static_cast<std::uint8_t>(mirrored) && seen.orientation_valid==1,
                       "native initialization receives explicit typed values for either mirror direction");
                 return mirrored;
             };
