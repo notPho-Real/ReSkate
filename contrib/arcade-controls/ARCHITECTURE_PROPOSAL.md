@@ -95,3 +95,20 @@ API or full owner package. Exact identities and limitations are in
 Gameplay remains a separately distributed ordinary Luau mod. SDK patches exclude
 the historical gameplay branch, research runners, private captures, extracted
 assets and public-updater changes. No upstream PR or discussion has been submitted.
+
+
+## Shared ownership implementation
+
+The native control observer and controller routing kernel are now reusable SDK
+types. The historical input adapter delegates to them; the native callback, its
+mutex, sample timing and cancellation calls are unchanged. This removes a
+mode-type dependency before the plugin session/action boundary is connected.
+
+The route accepts the caller's physical sample type and neutral predicate, so
+fixed stick/trigger thresholds remain gameplay policy. Transport admission is
+separate from action admission: the original native owner proof does not grant
+a new contact/action phase, and a read cursor cannot claim a trigger.
+
+This stage adds no Luau native-command function. The next session adapter must
+reuse these objects and the existing action/event journal, with plugin identity
+and unload cleanup, rather than instantiate a competing recognition pipeline.

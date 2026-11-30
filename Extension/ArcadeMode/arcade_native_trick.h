@@ -1,14 +1,10 @@
 #pragma once
 #include "Engine/Game/Build/20260929/arcade_tricks.h"
+#include "Engine/Game/Skater/native_control_types.h"
 #include <cstdint>
 
 namespace dingosdk::arcade_mode {
-struct NativeFlipSelection {
-    bool valid{};
-    std::int32_t id{-1};
-    std::uintptr_t object{}; // Internal lifetime identity; never serialized or logged.
-    bool operator==(const NativeFlipSelection&) const = default;
-};
+using NativeFlipSelection = skater_control::Selection;
 // Reader is a bounded read(address, typed_value). Owner validation is the caller's
 // responsibility; a replaced selection object invalidates this read as well.
 template<class Reader>

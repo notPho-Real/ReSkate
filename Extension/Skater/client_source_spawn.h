@@ -1,10 +1,11 @@
 #pragma once
+#include "Engine/Game/Skater/native_control_types.h"
 #include <cstdint>
 #include <array>
 #include <string>
 #include "Extension/UI/Overlay/overlay.h"
 
-namespace dingosdk::arcade_mode { struct NativeManualContact; struct NativeInputFrame; struct GroundControl; struct SpinCommand; struct LaunchDescriptor; struct GroundTurnCommand; struct WallplantExecutionProof; }
+namespace dingosdk::arcade_mode { struct NativeManualContact; using NativeInputFrame = skater_control::Frame; struct GroundControl; struct SpinCommand; struct LaunchDescriptor; struct GroundTurnCommand; struct WallplantExecutionProof; }
 namespace dingosdk {
 // Binds the native camera functions the debug controls use. Installs no hooks.
 void initialize_client_source_spawn(std::uintptr_t base);

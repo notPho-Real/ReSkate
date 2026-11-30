@@ -330,12 +330,44 @@ separate `gameplay-migration` branch. Current implementation:
 The actual plugin-host tests are added, including denied permission, but their
 local full build is blocked by the installed macOS standard library's missing
 floating-point `from_chars` in existing console parsing. This is not a gameplay
-failure. Windows host tests and runtime compilation remain required.
+failure. Windows preflight passed for published input-history source
+33a0c782b484cbc26e18be495be9609051db4e91 in
+[CI 46528955077](https://github.com/notPho-Real/ReSkate/actions/runs/46528955077).
+The complete integration/plugin-host gate and packaging are still running.
 
 The Luau modules are not yet wired to native action execution. Next is the
-owner/episode-bound request and exclusive-consumption boundary, then moving
-bindings/selection into the plugin and verifying unload, cancellation and native
-latency. Raw history alone cannot authorize a landing action. No migrated gameplay
+owner/episode-bound request and exclusive-consumption boundary, then connecting the migrated
+bindings/selection and verifying unload, cancellation and native latency. Raw history alone cannot authorize a landing action. No migrated gameplay
 acceptance, completed SDK architecture or owner-ready package is claimed.
 
-Standalone Luau policy checkpoint: 76aaabf111a124ed4181b17f4b8e96262cdfd4e7.
+Standalone Luau policy checkpoint: 9c2f7cd (following setup 76aaabf1 and
+selection c1a64c5a). The existing named/grind selection matrix passes 756 reference
+checks; automatic-push policy passes 1,874 reference checks. No new trick mappings
+or cruise-speed limits were added. These modules are not connected to execution.
+
+## Native ownership extraction checkpoint
+
+The retained native observation state is now shared SDK code in
+`Engine/Game/Skater/native_control_state.h`. It preserves the original physics
+timestamps, rider/contact/action generations, airborne episodes, invalidation,
+correlation and diagnostic mismatch reporting. Gameplay-specific client-phase
+continuation stays in the existing adapter. There is no second native tracker.
+
+The existing controller route is now `input::ControllerRoute`, with physical
+sample and neutral-policy adapters. Controller ambiguity, finite explicit
+selection, neutral arming, owner proof, freshness and revocation are unchanged.
+Gameplay normalization remains outside the SDK routing kernel.
+
+Eight affected existing test executables pass locally, including 98 native state,
+47 native selection, 894 route checks and the production wrapper/capture fixtures.
+The SDK headers also compile and execute independently with strict warnings and
+without Arcade headers. These are internal C++ building blocks: no new script
+permission, public native action API, native gameplay acceptance or owner-ready
+candidate is claimed. Windows compilation of this extraction is pending the
+next source validation batch.
+
+Next implementation boundary: one plugin-owned session using these existing
+route and observation primitives, original-event claims and supported native
+adapters. Session installation/replacement and unload must revoke pending
+authority without manufacturing fresh edges. The preserved 840c245b DLL remains
+the comparison baseline, not the requested Luau owner-playtest package.

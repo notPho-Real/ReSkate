@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Game/Skater/native_control_types.h"
 #include <cstdint>
 #include <array>
 #include "arcade_controller_capture_types.h"
@@ -9,11 +10,11 @@
 
 namespace dingosdk::arcade_mode {
 struct NativeManualContact;
-struct NativeInputFrame;
-struct NativeInputOwner;
-struct NativeRequestSample;
+using NativeInputFrame = skater_control::Frame;
+using NativeInputOwner = skater_control::Owner;
+using NativeRequestSample = skater_control::Sample;
 struct MotionCleanupProof;
-struct NativeInputCorrelation;
+using NativeInputCorrelation = skater_control::Correlation;
 struct WallplantExecutionProof;
 struct GroundWriterEvidence;
 struct AngularWriterEvidence;
