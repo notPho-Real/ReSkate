@@ -86,10 +86,10 @@ public:
     // Validate the whole footprint before changing any ownership. Recognition
     // may explicitly share one held prerequisite; all other claims are exclusive
     // under the supplied reject mask. This is not a cross-thread lock.
-    bool consume(std::span<const std::uint64_t> events, std::uint32_t owner,
+    bool consume(std::span<const std::uint64_t> events, std::uint32_t claim_owner,
                  std::uint32_t reject_owners = ~std::uint32_t{0},
                  std::uint64_t shared_sequence = 0) noexcept {
-        if (events.empty() || !owner || events.size() > capacity) return false;
+        if (events.empty() || !claim_owner || events.size() > capacity) return false;
         std::array<std::size_t, capacity> indices{};
         for (std::size_t m = 0; m < events.size(); ++m) {
             bool found{};
@@ -99,7 +99,7 @@ public:
             }
             if (!found) return false;
         }
-        for (std::size_t m = 0; m < events.size(); ++m) at(indices[m]).owners |= owner;
+        for (std::size_t m = 0; m < events.size(); ++m) at(indices[m]).owners |= claim_owner;
         return true;
     }
 protected:

@@ -68,7 +68,12 @@ Supported executable remains build 20260929.
   ea31d76eeae87a101dcb61e82d9fd9ca1a2cb98937b009287b00251e76793d10.
 - Published input extraction: 53ea48d939306de0a23e3a5e8ed7c33a3b143268;
   [consolidated CI 46491248996](https://github.com/notPho-Real/ReSkate/actions/runs/46491248996)
-  is running. No additional full build is requested for status or fixture-only edits.
+  compiled the runtime and passed full integration, but Windows preflight failed:
+  MSVC C4459 found the generic journal's claim parameter hiding a fixture global.
+  The release gate correctly failed and installer packaging did not run.
+  The parameter is now renamed without behavior changes. The generated ground-writer
+  fixture passes 2,741 checks under the strict warning policy, alongside journal,
+  input-session and physical-state tests. A corrected integrated build is required.
 - Exact integrated DLL native regressions: pending; no inherited claim.
 - [Capability audit and proposed boundary](CAPABILITIES.md): complete initial inventory
   of 823 changed paths; [reviewable PR groups](PR_SERIES.md) prepared, not submitted.
@@ -114,10 +119,11 @@ qualification, and the existing 450 ms throw window are now explicit. Compatibil
 and strict fixture boundaries remain covered, and sampling covers 30/60/120 Hz.
 All 666 checks pass offline. Its old failures on unchanged and extracted source
 remain retained; they were stale expectations, not a demonstrated gameplay defect.
-This fixture is still outside the existing CI preflight selection; no Windows result
-is claimed for this test-only correction.
+The repaired physical-state fixture is now explicitly selected in Windows preflight;
+its first Windows result is pending. Existing compatibility/strict cases remain tests,
+not selectable product control profiles.
 
-The extraction needs the running consolidated Windows build. Native acceptance
+The extraction needs a corrected green Windows preflight and integrated package. Native acceptance
 remains attached only to the preserved Core DLL.
 
 The copy-out cursor additionally preserves between-tick edge timestamps, reports
