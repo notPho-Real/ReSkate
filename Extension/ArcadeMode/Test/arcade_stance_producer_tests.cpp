@@ -10,6 +10,8 @@ bool owner_available=true;
 dingosdk::NoBailSkater owner;
 std::uintptr_t expected_secondary{},expected_model{};
 std::uint8_t cell{},requested{};
+unsigned factory_calls{},factory_effect{};
+std::uintptr_t factory_secondary{},factory_output{},factory_context{},factory_actor{};
 void check(bool valid,const char* message) {
     ++checks;if(!valid){std::cerr<<message<<'\n';std::exit(1);}
 }
@@ -17,6 +19,15 @@ std::uintptr_t original(std::uintptr_t secondary,std::uintptr_t model,std::uint8
     ++calls;check(GetLastError()==123,"native caller last-error preserved on entry");
     check(secondary==expected_secondary && model==expected_model,"native arguments preserved");
     requested=cell=value;SetLastError(345);return 0x12345678;
+}
+std::uintptr_t factory(std::uintptr_t secondary,std::uintptr_t output,std::uintptr_t context) {
+    ++factory_calls;check(GetLastError()==123,"factory native entry last-error preserved");
+    check(secondary==factory_secondary && output==factory_output && context==factory_context,
+          "factory forwards all native arguments");
+    std::memcpy(reinterpret_cast<void*>(output),&factory_actor,sizeof(factory_actor));
+    if(factory_effect==1)owner_available=false;
+    if(factory_effect==2)++dingosdk::arcade_mode::native_stance::producer.epoch;
+    SetLastError(345);return factory_effect==3?0:output;
 }
 }
 namespace dingosdk {
@@ -104,6 +115,7 @@ int main() {
     put(evaluation,actor_layout::evaluation_view,fixture::expected_model+8);
     check(!before_actor_evaluate(address(actor),address(evaluation),1.0f).epoch,
           "foreign animation model cannot issue a capture ticket");
+    check(producer.actor_foreign_view==1,"foreign-view exclusion is reported rather than hidden by zero rejects");
     put(evaluation,actor_layout::evaluation_view,fixture::expected_model);
     const auto changed=before_actor_evaluate(address(actor),address(evaluation),1.0f);
     put(actor_asset,0,std::array<std::uint32_t,4>{9,2,3,4});
@@ -117,6 +129,64 @@ int main() {
     const auto actor_dropped=producer.dropped.load();
     observed_actor_initialized(address(actor),0.0f,fixture::expected_model,0);
     check(producer.dropped.load()==actor_dropped+1,"actor capacity loss is explicit");
+    // The actual factory wrapper observes the creator before either the ordinary
+    // actor or optimized clip-controller branch; it never chooses that branch.
+    alignas(8) std::array<std::uint8_t,0x30> construction{};
+    std::uintptr_t output{};
+    put(construction,initialization::construction_parameters,address(parameters));
+    put(construction,initialization::construction_view,fixture::expected_model);
+    put(actor_asset,16+initialization::factory_interface,fixture::owner.base+initialization::factory_interface_type);
+    put(actor_asset,16+initialization::asset_loop_point,-1.0f);
+    put(actor,0,fixture::owner.base+0x61b9ea0);
+    fixture::factory_secondary=asset+initialization::factory_interface;
+    fixture::factory_output=reinterpret_cast<std::uintptr_t>(&output);
+    fixture::factory_context=address(construction);fixture::factory_actor=address(actor);
+    original_actor_factory=&fixture::factory;
+    const auto factory_invoke=[&] {
+        const auto calls=fixture::factory_calls;SetLastError(123);
+        const auto result=observe_actor_factory(fixture::factory_secondary,fixture::factory_output,fixture::factory_context);
+        check(fixture::factory_calls==calls+1 && result==(fixture::factory_effect==3?0:fixture::factory_output) &&
+              output==fixture::factory_actor && GetLastError()==345,
+              "factory called exactly once with original output slot, result and last-error");
+    };
+    producer.until=0;factory_invoke();check(!producer.factory_count,"OFF observer adds no factory rows");
+    producer.until=GetTickCount64()+5000;factory_invoke();
+    check(producer.factory_count==1 && producer.factories[0].local_view &&
+          producer.factories[0].asset==asset && producer.factories[0].actor==address(actor) &&
+          producer.factories[0].runtime_type==0x61b9ea0 && producer.factories[0].result_readable &&
+          producer.factories[0].parameter_status==dingosdk::NativeActorParameterStatus::valid &&
+          producer.factories[0].content_flags==2114 && producer.factories[0].loop_point==-1.0f,
+          "factory retains exact asset, native path result and concrete initialization status");
+    // A returned controller of another native type remains observation, not a
+    // claim that ordinary actor hooks covered it or that stance was committed.
+    put(actor,0,fixture::owner.base+0x619b4f0);
+    put(construction,initialization::construction_view,fixture::expected_model+8);
+    factory_invoke();
+    check(producer.factory_count==2 && !producer.factories[1].local_view &&
+          producer.factories[1].runtime_type==0x619b4f0,
+          "foreign view and alternate returned runtime type remain explicitly distinct");
+    put(construction,initialization::construction_view,fixture::expected_model);
+    fixture::factory_actor=0;factory_invoke();
+    check(producer.factory_count==3 && producer.factories[2].result_readable && !producer.factories[2].actor,
+          "native null result is retained without inventing a controller");
+    fixture::factory_actor=address(actor);fixture::factory_effect=3;factory_invoke();
+    check(producer.factory_count==4 && !producer.factories[3].result_readable,
+          "unexpected native return slot is not dereferenced or treated as a controller");
+    fixture::factory_effect=1;const auto factory_rejected=producer.factory_rejected;factory_invoke();
+    check(producer.factory_count==4 && producer.factory_rejected==factory_rejected+1,
+          "owner replacement rejects the factory pair without suppressing original execution");
+    fixture::owner_available=true;fixture::factory_effect=2;factory_invoke();
+    check(producer.factory_count==4,"factory result cannot attach to a later capture epoch");
+    fixture::factory_effect=0;
+    put(actor_asset,16+initialization::factory_interface,std::uintptr_t{});factory_invoke();
+    check(producer.factory_count==4,"unauthenticated factory interface is forwarded but not captured");
+    put(actor_asset,16+initialization::factory_interface,fixture::owner.base+initialization::factory_interface_type);
+    producer.until=GetTickCount64()-1;factory_invoke();
+    check(producer.factory_count==4,"expired factory capture still forwards native execution");
+    producer.until=GetTickCount64()+5000;producer.factory_count=producer.factories.size();
+    const auto factory_dropped=producer.dropped.load();factory_invoke();
+    check(producer.dropped.load()==factory_dropped+1,"factory capacity loss is explicit");
+    producer.factories_drained=producer.factory_count;
     producer.actors_drained=producer.actor_count;
     check(!capture_producers(5001),"oversized capture rejected");
     check(capture_producers(0) && !producer.until.load(),"explicit stop closes observation gate");

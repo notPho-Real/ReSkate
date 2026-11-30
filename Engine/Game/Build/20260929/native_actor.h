@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <array>
 
 namespace dingosdk::game::build::v20260929::native_actor {
 // ActorControllerInitParams constructor 0x127d510 installs these two tables.
@@ -15,4 +16,13 @@ inline constexpr std::uintptr_t mirrored=0x58,orientation_valid=0x59;
 // Initialization combines asset flag bit9 with the typed parameter's Mirrored
 // value into this actor-local byte. This is not persistent animation stance.
 inline constexpr std::uintptr_t actor_mirrored=0x91,asset_content_flags=0x78;
+// Asset constructor 127d330 installs the factory interface at +28. Its +18
+// slot is 1272550. The factory can select a native clip controller without
+// calling ActorController initialization or evaluation. Observe both paths.
+inline constexpr std::uintptr_t factory=0x1272550,factory_interface=0x28;
+inline constexpr std::uintptr_t factory_interface_type=0x61ba8d8;
+inline constexpr std::uintptr_t construction_parameters=0x18,construction_view=0x20;
+inline constexpr std::uintptr_t asset_loop_point=0x70;
+inline constexpr std::array<unsigned char,16> factory_prefix{
+    0x4c,0x8b,0xdc,0x53,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xec,0x78,0x8b,0x79,0x50};
 }

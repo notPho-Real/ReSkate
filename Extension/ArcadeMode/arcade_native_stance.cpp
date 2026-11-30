@@ -60,6 +60,15 @@ struct ActorRow {
     int actor_mirrored{-1};
     bool content_flags_known{};
 };
+struct FactoryRow {
+    std::uint64_t ms{},before_ms{};
+    std::uintptr_t asset{},view{},parameters{},actor{},runtime_type{};
+    std::array<std::uint32_t,4> guid{};
+    std::uint32_t content_flags{};
+    float loop_point{};
+    NativeActorParameterStatus parameter_status{NativeActorParameterStatus::unreadable};
+    bool local_view{},result_readable{};
+};
 struct ProducerCapture {
     std::mutex mutex;
     std::atomic<std::uint64_t> until{},dropped{};
@@ -70,7 +79,11 @@ struct ProducerCapture {
     std::size_t count{},drained{};
     std::array<ActorRow,4096> actors{};
     std::size_t actor_count{},actors_drained{};
-    std::uint64_t actor_rejected{},actor_started{},actor_paired{};
+    std::uint64_t actor_rejected{},actor_started{},actor_paired{},actor_foreign_view{};
+    std::array<FactoryRow,1024> factories{};
+    std::size_t factory_count{},factories_drained{};
+    std::uint64_t factory_started{},factory_paired{},factory_rejected{};
+    bool factory_attached{};
     std::uint64_t epoch{};
     bool pending{},attached{};
 } producer;
@@ -145,6 +158,74 @@ struct PreserveLastError {
     DWORD value=GetLastError();
     ~PreserveLastError(){SetLastError(value);}
 };
+using ActorFactory=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,std::uintptr_t);
+ActorFactory original_actor_factory{};
+// A foreign construction view is reported as foreign, never attributed to the
+// local rider. The native factory owns all allocations, parameters and output.
+std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t output,std::uintptr_t context) {
+    if(!producer.until.load(std::memory_order_acquire))return original_actor_factory(secondary,output,context);
+    FactoryRow row{};std::uint64_t epoch{};
+    {
+        const PreserveLastError error;
+        std::unique_lock lock(producer.mutex,std::try_to_lock);
+        if(!lock.owns_lock())producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        else if(producer.pending && GetTickCount64()<producer.until.load(std::memory_order_acquire)) {
+            namespace layout=game::build::v20260929::native_actor;
+            namespace asset_layout=game::build::v20260929::arcade_held_flip;
+            NoBailSkater current{};std::uintptr_t model{},type{},interface_type{};
+            row.before_ms=GetTickCount64();
+            row.asset=secondary>=layout::factory_interface?secondary-layout::factory_interface:0;
+            if(!no_bail_skater(current) || current!=producer.owner ||
+               !memory::peek(current.core+animation::model,model) || model!=producer.model) {
+                producer.until.store(0,std::memory_order_release);++producer.factory_rejected;
+            } else if(row.asset>=0x10000 && !(row.asset&7) &&
+                      memory::peek(row.asset,type) && type==current.base+asset_layout::actor_type &&
+                      memory::peek(secondary,interface_type) && interface_type==current.base+layout::factory_interface_type &&
+                      memory::peek(row.asset-asset_layout::asset_guid_prefix,row.guid) &&
+                      memory::peek(row.asset+layout::asset_content_flags,row.content_flags) &&
+                      memory::peek(row.asset+layout::asset_loop_point,row.loop_point) && std::isfinite(row.loop_point) &&
+                      memory::peek(context+layout::construction_view,row.view) &&
+                      memory::peek(context+layout::construction_parameters,row.parameters)) {
+                row.local_view=row.view==model+animation::model_state;
+                row.parameter_status=read_native_actor_parameters([](auto at,auto& v){return memory::peek(at,v);},
+                    current.base,row.parameters).status;
+                epoch=producer.epoch;++producer.factory_started;
+            } else ++producer.factory_rejected;
+        }
+    }
+    const auto result=original_actor_factory(secondary,output,context);
+    if(!epoch)return result;
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return result;}
+    if(!producer.pending || epoch!=producer.epoch)return result;
+    NoBailSkater current{};std::uintptr_t model{},view{},asset_type{},interface_type{};
+    std::array<std::uint32_t,4> guid{};
+    namespace layout=game::build::v20260929::native_actor;
+    namespace asset_layout=game::build::v20260929::arcade_held_flip;
+    row.ms=GetTickCount64();
+    if(row.ms<row.before_ms || row.ms>=producer.until.load(std::memory_order_acquire) ||
+       !no_bail_skater(current) || current!=producer.owner ||
+       !memory::peek(current.core+animation::model,model) || model!=producer.model ||
+       !memory::peek(context+layout::construction_view,view) || view!=row.view ||
+       !memory::peek(row.asset,asset_type) || asset_type!=current.base+asset_layout::actor_type ||
+       !memory::peek(secondary,interface_type) || interface_type!=current.base+layout::factory_interface_type ||
+       !memory::peek(row.asset-asset_layout::asset_guid_prefix,guid) || guid!=row.guid) {
+        ++producer.factory_rejected;return result;
+    }
+    // The ABI returns the supplied smart-pointer slot, not the controller.
+    // Preserve an unreadable/null result as such; do not invent an actor.
+    row.result_readable=result==output && memory::peek(output,row.actor);
+    if(row.result_readable && row.actor) {
+        std::uintptr_t type{};
+        row.result_readable=!(row.actor&7) && memory::peek(row.actor,type) && type>=current.base;
+        if(row.result_readable)row.runtime_type=type-current.base;
+    }
+    ++producer.factory_paired;
+    if(producer.factory_count<producer.factories.size())producer.factories[producer.factory_count++]=row;
+    else producer.dropped.fetch_add(1,std::memory_order_relaxed);
+    return result;
+}
 std::optional<NativeActorObservation> actor_sample(std::uintptr_t actor,std::uintptr_t view) noexcept {
     NoBailSkater before{},after{};std::uintptr_t model{};
     if(!no_bail_skater(before) || before!=producer.owner ||
@@ -153,7 +234,7 @@ std::optional<NativeActorObservation> actor_sample(std::uintptr_t actor,std::uin
     }
     // A different view is outside this capture. Do not infer ownership through
     // nearby pointers or another animation instance of the same asset.
-    if(view!=model+animation::model_state)return std::nullopt;
+    if(view!=model+animation::model_state){++producer.actor_foreign_view;return std::nullopt;}
     auto sample=read_native_actor_observation([](auto at,auto& v){return memory::peek(at,v);},
         before.base,actor,view,model+animation::model_state);
     if(!sample || !no_bail_skater(after) || after!=before ||
@@ -168,8 +249,10 @@ void append_actor(const ActorRow& row) noexcept {
 }
 void drain_producers() noexcept {
     std::array<ProducerRow,64> rows{};std::array<ActorRow,64> actors{};
-    std::size_t count{},actor_count{};
-    std::uint64_t epoch{},dropped{},total{},actor_total{},actor_rejected{},actor_unpaired{};bool ended{};
+    std::array<FactoryRow,16> factories{};
+    std::size_t count{},actor_count{},factory_count{};
+    std::uint64_t epoch{},dropped{},total{},actor_total{},actor_rejected{},actor_unpaired{},foreign_view{};
+    std::uint64_t factory_total{},factory_rejected{},factory_unpaired{};bool ended{};
     {
         std::lock_guard lock(producer.mutex);
         if(!producer.pending)return;
@@ -180,10 +263,14 @@ void drain_producers() noexcept {
         while(count<rows.size() && producer.drained<producer.count)rows[count++]=producer.rows[producer.drained++];
         while(actor_count<actors.size() && producer.actors_drained<producer.actor_count)
             actors[actor_count++]=producer.actors[producer.actors_drained++];
+        while(factory_count<factories.size() && producer.factories_drained<producer.factory_count)
+            factories[factory_count++]=producer.factories[producer.factories_drained++];
         ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count &&
-            producer.actors_drained==producer.actor_count;
+            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count;
         if(ended){actor_total=producer.actor_count;actor_rejected=producer.actor_rejected;
-            actor_unpaired=producer.actor_started-producer.actor_paired;}
+            actor_unpaired=producer.actor_started-producer.actor_paired;foreign_view=producer.actor_foreign_view;
+            factory_total=producer.factory_count;factory_rejected=producer.factory_rejected;
+            factory_unpaired=producer.factory_started-producer.factory_paired;}
         if(ended){producer.pending=false;total=producer.count;dropped=producer.dropped.load(std::memory_order_relaxed);}
     }
     for(std::size_t i=0;i<count;++i) {
@@ -209,9 +296,16 @@ void drain_producers() noexcept {
                 p.mirrored,p.orientation_valid,row.actor_mirrored,row.content_flags_known,row.content_flags);
         }
     }
+    for(std::size_t i=0;i<factory_count;++i) {
+        const auto& row=factories[i];const auto& g=row.guid;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE FACTORY: epoch={} ms={} before_ms={} asset={} guid_words_le={:08x},{:08x},{:08x},{:08x} view={} local_view={} parameters={} parameter_status={} content_flags={} loop_point={} actor={} runtime_type_rva={} result_readable={} physical_completion=unverified.",
+            epoch,row.ms,row.before_ms,row.asset,g[0],g[1],g[2],g[3],row.view,row.local_view,row.parameters,
+            static_cast<unsigned>(row.parameter_status),row.content_flags,row.loop_point,row.actor,row.runtime_type,row.result_readable);
+    }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
-        epoch,total,dropped,actor_total,actor_rejected,actor_unpaired);
+        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} actor_foreign_view={} factory_rows={} factory_rejected={} factory_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
+        epoch,total,dropped,actor_total,actor_rejected,actor_unpaired,foreign_view,factory_total,factory_rejected,factory_unpaired);
 }
 struct Evidence {std::uint64_t sequence{};bool submitted{},changed{};};
 Evidence pending;
@@ -511,10 +605,23 @@ bool capture_producers(unsigned milliseconds) noexcept {
         if(hook_enable(target)!=HookOk)return false;
         producer.attached=true;
     }
+    if(!producer.factory_attached) {
+        namespace layout=game::build::v20260929::native_actor;
+        auto bytes=layout::factory_prefix;
+        if(!memory::peek(skater.base+layout::factory,bytes) || bytes!=layout::factory_prefix)return false;
+        auto* target=reinterpret_cast<void*>(skater.base+layout::factory);void* original{};
+        if(hook_prepare(target,reinterpret_cast<void*>(&observe_actor_factory),&original)!=HookOk)return false;
+        original_actor_factory=reinterpret_cast<ActorFactory>(original);
+        HookBatch batch;
+        if(hook_enable(target)!=HookOk)return false;
+        producer.factory_attached=true;
+    }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
     producer.count=producer.drained=0;
     producer.actor_count=producer.actors_drained=0;producer.actor_rejected=0;
-    producer.actor_started=producer.actor_paired=0;
+    producer.actor_started=producer.actor_paired=producer.actor_foreign_view=0;
+    producer.factory_count=producer.factories_drained=0;
+    producer.factory_started=producer.factory_paired=producer.factory_rejected=0;
     producer.dropped.store(0,std::memory_order_relaxed);
     producer.pending=true;++producer.epoch;
     unsigned mask{};for(unsigned i=0;i<descriptors.size();++i)if(descriptors[i])mask|=1u<<i;

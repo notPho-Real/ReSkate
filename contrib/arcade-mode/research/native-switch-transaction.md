@@ -20,7 +20,7 @@ The existing dev-only `arcadestancecapture` now also receives original actor
 initialization and paired evaluation observations from the shared ActorController
 hooks. It records asset identity, native start tick, initialization-parameter
 identity, before/after ticks and duration under the captured local animation
-model. It introduces no hook, input handler or native write. Initialization may
+model. The original actor observation reused existing hooks. Initialization may
 itself evaluate the actor, so an evaluation row before its initialization row
 must not be treated as an independent completed action. The concrete ActorControllerInitParams type is decoded read-only after native
 initialization returns: orientation, position, scale, start tick, facing,
@@ -42,7 +42,11 @@ preflight (149/149), and runtime/launcher builds in run `46318242032`.
 The initialization decoding extension `16939da7` also passed targeted Windows
 tests (55/55), preflight (149/149), policy, Linux, macOS and runtime/launcher
 builds in run `46327690993`. Full integration and native acceptance remain
-unrun. No DLL was installed and no hardware input or preference was changed.
+unrun. In the separately approved S03 session, the Core engineer installed the
+verified diagnostic, ran one unchanged stock recovery reference, then restored
+and rehashed the exact Core DLL. All 187 rollback snapshots were preserved;
+game and launcher were stopped and the lease revoked. No second session is
+authorized.
 
 Further supported-build tracing:
 
@@ -93,6 +97,27 @@ include board-backward XOR mirroring, mirroring itself, and mirroring with the
 preferred-stance polarity applied. These are derived publications, not three
 independent confirmations. A nearby container-copy call receives a leftover
 mirroring argument but does not consume it; it is not a physical mirror API.
+
+S03 retained 2,648 contiguous input records with zero drops, 181 actor rows,
+zero rejected/unpaired actor observations, an advancing shuffle weight and the
+persistent native mirroring setter event. None of those actor rows has the
+master actor identity. This is inconclusive: foreign animation views were
+silently excluded, and the asset factory has an optimized native controller
+path that bypasses ordinary ActorController initialization/evaluation.
+
+The follow-up diagnostic observes that exact supported-build factory before
+and after its original invocation. It records asset GUID, actual content flags,
+loop point, initialization type, construction view, returned runtime type and
+whether the view matches the captured player. Foreign views remain explicitly
+unattributed. It adds one fingerprint-checked dev-only hook, bounded to the same
+five-second capture and 1,024 factory rows. Native arguments, allocation,
+reference counts, returned smart-pointer slot and last-error are preserved.
+The footer separately reports foreign actor views, factory rejection, unpaired
+calls and capacity/contention loss. It never selects a controller or writes
+animation/stance state. The production fixture exercises original forwarding,
+foreign views, alternate/null results, owner/epoch changes, expiry and overflow.
+This follow-up has passed the 2,621 portable checks; Windows validation is
+pending. No follow-up hardware session has been requested or performed.
 
 Critical remaining evidence:
 
