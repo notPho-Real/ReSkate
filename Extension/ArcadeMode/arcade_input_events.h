@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <span>
 #include "arcade_input_policy.h"
+#include "Engine/Game/Input/event_journal.h"
 
 namespace dingosdk::arcade_mode {
 enum class InputContext : std::uint8_t { unknown, ground, air, balance, rail, foot, lip };
@@ -69,21 +70,19 @@ struct InputMatch {
 };
 // Allocation-free event journal. Timestamps and sequence identities survive ring
 // rotation; consumption is transactional and never represented by held state.
-class InputHistory {
+class InputHistory : private input::EventJournal<InputEvent> {
+    using Journal = input::EventJournal<InputEvent>;
 public:
-    static constexpr std::size_t capacity = 100;
-    void reset() noexcept { size_ = start_ = 0; now_ = 0; clocked_ = false; }
-    void clear_intent() noexcept { size_ = start_ = 0; }
-    bool advance(std::uint64_t now) noexcept {
-        if (clocked_ && now < now_) { reset(); now_ = now; clocked_ = true; return false; }
-        now_ = now; clocked_ = true;
-        return true;
-    }
+    using Journal::capacity;
+    using Journal::reset;
+    using Journal::clear_intent;
+    using Journal::advance;
+    using Journal::EventView;
+    using Journal::events;
+    using Journal::overflows;
     void record(InputToken token, std::uint64_t now, std::int16_t manual_vertical = 0,
                 std::uint16_t buttons = 0, std::int16_t direction = 0) noexcept {
-        if (!advance(now)) return;
-        if (size_ == capacity) { erase_front(); ++overflows_; }
-        at(size_++) = {token, now, ++sequence_, 0, manual_vertical, manual_vertical ? now : 0, buttons, direction};
+        Journal::record({token, now, 0, 0, manual_vertical, manual_vertical ? now : 0, buttons, direction}, now);
     }
     void qualify_manual_direction(std::int16_t direction, std::int16_t vertical,
                                   std::uint64_t now) noexcept {
@@ -99,24 +98,6 @@ public:
             return;
         }
     }
-    struct EventView {
-        const InputHistory* journal;
-        struct Iterator {
-            const InputHistory* journal;
-            std::size_t index;
-            const InputEvent& operator*() const noexcept { return journal->at(index); }
-            Iterator& operator++() noexcept { ++index; return *this; }
-            bool operator!=(const Iterator& other) const noexcept { return index != other.index; }
-        };
-        Iterator begin() const noexcept { return {journal, 0}; }
-        Iterator end() const noexcept { return {journal, journal->size_}; }
-        std::size_t size() const noexcept { return journal->size_; }
-        bool empty() const noexcept { return journal->size_ == 0; }
-        const InputEvent& operator[](std::size_t index) const noexcept { return journal->at(index); }
-        const InputEvent& back() const noexcept { return journal->at(journal->size_ - 1); }
-    };
-    EventView events() const noexcept { return {this}; }
-    std::uint64_t overflows() const noexcept { return overflows_; }
     InputMatch match(const InputPattern& pattern, std::uint64_t now) const noexcept {
         InputMatch result{};
         if (pattern.steps.empty() || pattern.steps.size() > 6) return {};
@@ -369,26 +350,9 @@ public:
     bool consume(const InputMatch& match, std::uint32_t owner,
                  std::uint32_t reject_owners = ~std::uint32_t{0}) noexcept {
         if (!match || !owner || match.count > match.events.size()) return false;
-        std::array<std::size_t, InputHistory::capacity> indices{};
-        for (std::size_t m = 0; m < match.count; ++m) {
-            bool found{};
-            for (std::size_t i = 0; i < size_; ++i) if (at(i).sequence == match.events[m]) {
-                if (at(i).sequence != match.held_reuse && (at(i).owners & reject_owners)) return false;
-                indices[m] = i; found = true; break;
-            }
-            if (!found) return false;
-        }
-        for (std::size_t m = 0; m < match.count; ++m) at(indices[m]).owners |= owner;
-        return true;
+        return Journal::consume(std::span<const std::uint64_t>(match.events).first(match.count),
+                                owner, reject_owners, match.held_reuse);
     }
-private:
-    InputEvent& at(std::size_t logical) noexcept { return events_[(start_ + logical) % capacity]; }
-    const InputEvent& at(std::size_t logical) const noexcept { return events_[(start_ + logical) % capacity]; }
-    void erase_front() noexcept { start_ = (start_ + 1) % capacity; --size_; }
-    std::array<InputEvent, capacity> events_{};
-    std::size_t size_{}, start_{};
-    std::uint64_t sequence_{}, now_{}, overflows_{};
-    bool clocked_{};
 };
 struct PhysicalInputSample {
     std::uint16_t buttons{};

@@ -1,6 +1,6 @@
 # Arcade Controls integration status
 
-Updated 2026-11-29. Alternative control and gameplay system for ReSkate.
+Updated 2026-11-30. Alternative control and gameplay system for ReSkate.
 This integration branch is experimental; it is not an owner-ready plugin package.
 
 ## Preserved native baseline
@@ -55,13 +55,17 @@ Supported executable remains build 20260929.
 - Offline clang++ checks passed: orientation 268, vert 10,696, trigger dispatch 96,
   Manual step 13,560, and native score progress/settlement regression.
   These do not establish native gameplay or Windows compatibility.
-- Integrated Windows compile, plugin tests, packaging: running
+- Integrated Windows compile, plugin tests, packaging: passed
   [46359570651](https://github.com/notPho-Real/ReSkate/actions/runs/46359570651),
-  exact source `d89d1ab17ca5d8c427f33d4d31d72de72c828ab6`.
+  exact source `d89d1ab17ca5d8c427f33d4d31d72de72c828ab6`: 149 preflight and
+  140 integration tests; accepted-channel publication skipped.
+- Published POC corrections: `5ac2f6a302c92888c68d30c3aac96e8fc56f7f04`;
+  [candidate CI 46483583661](https://github.com/notPho-Real/ReSkate/actions/runs/46483583661) is running.
 - Exact integrated DLL native regressions: pending build; no inherited claim.
 - [Capability audit and proposed boundary](CAPABILITIES.md): complete initial inventory
   of 823 changed paths; [reviewable PR groups](PR_SERIES.md) prepared, not submitted.
-  Substantial deterministic-session migration awaits architectural review.
+  Owner approved staged deterministic-session extraction on 2026-11-30;
+  specific API contracts remain subject to validation and maintainer feedback.
 - Separate installable Arcade Controls plugin: not yet implemented.
 - Ground RT Switch: deferred from initial POC; independent engineer owns it.
   POC preparation disables the unverified native predicate actuator, so it cannot
@@ -83,3 +87,24 @@ identify narrow deterministic native gaps, and prepare the plugin migration
 proposal before any substantial new subsystem. Historical SDK-bound gameplay
 is preserved here for integration comparison, not proposed wholesale upstream.
 No upstream PR is submitted or authorized by this document.
+
+## Journal extraction checkpoint
+
+The runtime uses the extracted generic event journal for bounded storage,
+sequence identity, clock continuity and atomic consumption. Recognition and
+native dispatch retain their existing owners and cadence. No plugin control API
+or second input engine has been introduced.
+
+Offline checks pass: generic journal 22,185; existing event architecture 1,951;
+production session 14,255 plus 648 takeoff and 326 jump-idle cases; source input
+contract 2,981,393; trigger dispatch/input 96/66; digital Manual 3,605; rail handoff
+166. The new generic test is registered in CMake and the active Windows preflight.
+
+An additional physical-state fixture fails its old Y-axis normalization expectation
+on both the unchanged 5ac2f6a3 headers and the extraction. It is outside the existing
+149-test preflight selection. This is a reproduced pre-existing fixture mismatch,
+not evidence of a new gameplay regression; neither source thresholds nor acceptance
+gates were weakened. Its baseline and extracted results are retained.
+
+This extraction still needs Windows compilation in the next consolidated source
+candidate. Native acceptance remains attached only to the preserved Core DLL.

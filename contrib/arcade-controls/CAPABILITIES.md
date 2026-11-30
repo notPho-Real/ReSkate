@@ -3,7 +3,8 @@
 Status: proposal for review, based on official main
 `086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa` and integration
 `d89d1ab17ca5d8c427f33d4d31d72de72c828ab6`.
-No new subsystem or upstream PR is approved by this document.
+The owner approved staged extraction on 2026-11-30. Specific API schemas still
+need incremental validation and maintainer feedback; no upstream PR is authorized.
 
 ## Finding
 
@@ -122,10 +123,24 @@ physics owners, never silently takes over. Focus loss, unload, reload, error-sto
 map change, disconnect, bail and OFF cancel pending work and restore only state
 still owned by that session.
 
-This is a substantial SDK contract, not yet an approved API. Before building it,
-review the rule schema and capability boundaries with the owner, then prepare
-maintainer feedback material. Do not create a parallel interpreter, port the
+The owner approved this staged direction on 2026-11-30. Start with small reusable
+extractions, then validate the rule schema and capability boundaries and prepare
+maintainer feedback material before committing to a large subsystem. Do not create a parallel interpreter, port the
 entire mode blindly, or ship a plugin that merely enables hardcoded C++ gameplay.
 
 The current merged DLL can establish upstream integration compatibility. It is
 not yet the separately installable, architecturally aligned owner-test package.
+
+## First extraction
+
+The existing runtime now delegates its ring storage, event identity, clock
+continuity, overflow accounting and transactional consumption to
+`Engine/Game/Input/event_journal.h`. Arcade recognition, normalization, Manual
+qualification, contextual precedence and expiry windows remain in their existing
+owner for this step. There is one journal implementation, not a second input path.
+The generic template contains no gameplay vocabulary or native actor references.
+
+This is an internal C++ extraction, not a plugin API or a completed migration.
+No new script authority or permission is introduced. The next boundary is a
+generation-scoped read cursor and bounded immutable rule installation through
+the existing plugin lifecycle and controller replacement ownership.
