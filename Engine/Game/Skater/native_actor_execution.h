@@ -2,6 +2,7 @@
 #include "Engine/Game/Skater/native_animation_transaction_observation.h"
 #include "Engine/Game/Skater/native_animation_tag_binding.h"
 #include "Engine/Game/Skater/native_actor_tag_retirement.h"
+#include "Engine/Game/Skater/native_pose_blend.h"
 #if defined(_WIN32)
 #include <intrin.h>
 #endif
@@ -87,7 +88,8 @@ struct NativeActorPoseResult {
 // blend a pose back to riding, or report a gameplay transition complete.
 class NativeActorExecution {
     std::uintptr_t base_{},actor_{},asset_{},type_{},view_{},owner_{},provider_{},definition_{};
-    std::uint64_t last_step_{};
+    std::uint64_t last_step_{},last_blend_step_{};
+    std::uintptr_t last_pose_{},last_context_{},last_builder_{};
     std::array<std::uint32_t,4> guid_{};
     NativeActorExecutionState state_{NativeActorExecutionState::empty};
     template<class Reader>
@@ -166,6 +168,7 @@ public:
            !read(base_+a::null_pose,empty_pose) ||
            !read(actor_+c::actor_time,result.before_tick) || !std::isfinite(result.before_tick))return std::nullopt;
         last_step_=step; // A failed invocation must not be retried in this step.
+        last_pose_=last_context_=last_builder_=0;
         if(!calls.evaluate(evaluator(base_,type_),actor_,context,native_delta,result.pose) ||
            !current(read) || !read(context+a::evaluation_builder,after) || after!=builder ||
            !read(context+a::evaluation_view,after) || after!=view_ ||
@@ -176,7 +179,43 @@ public:
         if(!result.pose || result.pose==empty_pose)return std::nullopt;
         // The pose is an opaque native job result, valid only in this job.
         // It is neither a render skeleton nor a persistent reference to cache.
+        last_pose_=result.pose;last_context_=context;last_builder_=builder;
         return result;
+    }
+    // Call before returning from the same native evaluation that produced the
+    // owned actor job. Identity checks are not a cross-thread lifetime lease.
+    // The caller authenticates the local model and owns this serialized job.
+    template<class Reader,class BlendCalls>
+    std::optional<std::uintptr_t> blend_original(Reader&& read,BlendCalls& calls,
+            std::uintptr_t context,std::uint64_t step,std::uintptr_t original_pose,
+            float actor_weight) noexcept {
+        using namespace native_actor_execution_detail;
+        if(state_!=NativeActorExecutionState::ready || !calls.bound(base_) ||
+           !step || step!=last_step_ || step==last_blend_step_ || context!=last_context_ ||
+           !last_pose_ || !pointer(original_pose) || !std::isfinite(actor_weight) ||
+           actor_weight<0 || actor_weight>1)return std::nullopt;
+        std::uintptr_t builder{},view{},empty_pose{};std::uint32_t header{};
+        if(!current(read) || !read(context+a::evaluation_builder,builder) || builder!=last_builder_ ||
+           !read(context+a::evaluation_view,view) || view!=view_ ||
+           !read(base_+a::null_pose,empty_pose) || original_pose==empty_pose ||
+           !read(original_pose,header) || !read(last_pose_,header))return std::nullopt;
+        const auto source=read_native_pose_source(read,base_,view_);
+        if(!source || source->pose!=owner_ || source->definition!=definition_)return std::nullopt;
+        const std::array<std::uintptr_t,2> pair{provider_,definition_};
+        last_blend_step_=step; // A failed native job construction is not retried.
+        std::uintptr_t output{},after{};
+        const bool returned=calls.blend(builder,pair,original_pose,last_pose_,actor_weight,output);
+        const auto current_source=read_native_pose_source(read,base_,view_);
+        if(!returned || !output || output==empty_pose || !current(read) ||
+           !read(context+a::evaluation_builder,after) || after!=builder ||
+           !read(context+a::evaluation_view,after) || after!=view || !current_source ||
+           current_source->cell!=source->cell || current_source->runtime!=source->runtime ||
+           current_source->source_view!=source->source_view || current_source->key!=source->key ||
+           current_source->feature!=source->feature || current_source->provider!=source->provider ||
+           current_source->pose!=source->pose || current_source->definition!=source->definition) {
+            state_=NativeActorExecutionState::fault;return std::nullopt;
+        }
+        return output;
     }
     void stop() noexcept {if(state_==NativeActorExecutionState::ready)state_=NativeActorExecutionState::stopped;}
     template<class Reader,class Calls>
@@ -185,7 +224,8 @@ public:
            !calls.bound(base_) || !current(read) ||
            native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
         const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
-        calls.release(actor);base_=asset_=type_=view_=owner_=provider_=definition_=0;last_step_=0;return true;
+        calls.release(actor);base_=asset_=type_=view_=owner_=provider_=definition_=0;
+        last_step_=last_blend_step_=0;last_pose_=last_context_=last_builder_=0;return true;
     }
 };
 }

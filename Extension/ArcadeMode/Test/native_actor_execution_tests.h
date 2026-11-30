@@ -81,6 +81,38 @@ struct Calls {
     }
     void release(std::uintptr_t instance) {++releases;arguments_valid&=instance==actor;}
 };
+inline void physical_pose(Memory& m) {
+    namespace p=game::build::v20260929::native_pose;
+    constexpr std::uintptr_t page=0x40000000,runtime=0x41000000,feature=0x42000000;
+    constexpr std::uint32_t key=0x08080001,offset=0x80;
+    const auto descriptor=base+p::descriptor;
+    m.put(descriptor,base+p::descriptor_type);
+    m.put(descriptor+p::descriptor_secondary,base+p::descriptor_secondary_type);
+    m.put(base+p::descriptor_type+p::get_slot,base+p::get);m.put(descriptor+p::key,key);
+    m.put(view+p::pages+sizeof(std::uintptr_t),page);
+    m.put(page+p::occupied+(offset>>5)*sizeof(std::uint32_t),std::uint32_t{1});
+    m.put(page+offset,runtime);m.put(runtime,base+p::runtime_type);
+    m.put(runtime+p::feature,feature);m.put(runtime+p::provider,provider+0x1000);
+    m.put(runtime+p::pose,owner);m.put(owner+p::pose_definition,definition);
+    m.put(pose,std::uint32_t{1});m.put(0x39000000,std::uint32_t{1});
+}
+struct BlendCalls {
+    Memory& memory;
+    unsigned blends{};
+    bool arguments_valid{true},fail{},change_view{},change_owner{},change_pair{},change_physical{};
+    std::uintptr_t output{0x46000000};float expected_weight{0.5f};
+    bool bound(std::uintptr_t value) const {return value==base;}
+    bool blend(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
+               std::uintptr_t first,std::uintptr_t second,float weight,std::uintptr_t& result) {
+        ++blends;arguments_valid&=input_builder==builder && pair==std::array<std::uintptr_t,2>{provider,definition} &&
+            first==0x39000000 && second==pose && weight==expected_weight;
+        if(change_view)memory.put(evaluation+a::evaluation_view,foreign);
+        if(change_owner)memory.put(actor+a::controller_owner,foreign);
+        if(change_pair)memory.put(actor+a::controller_definition,foreign);
+        if(change_physical)memory.put(0x41000000+game::build::v20260929::native_pose::provider,foreign);
+        result=output;return !fail;
+    }
+};
 struct ParameterCalls {
     unsigned constructs{},destroys{};
     bool available{true},wrong_type{},wrong_return{};
@@ -103,6 +135,62 @@ inline unsigned run() {
     const auto check=[&](bool valid,const char* message) {
         ++checks;if(!valid){std::fprintf(stderr,"FAIL native actor execution: %s\n",message);std::exit(1);}
     };
+    {
+        namespace p=game::build::v20260929::native_pose;
+        auto m=fixture();physical_pose(m);m.put(base+p::blend_pair,p::blend_pair_prefix);
+        const auto read=[&](auto at,auto& value){return m.read(at,value);};
+        NativePoseBlendFunctions functions;
+        check(functions.bind(read,base) && functions.bound(base),"native two-pose blend entry authenticates");
+        for(std::size_t i=0;i<p::blend_pair_prefix.size();++i) {
+            m.bytes[base+p::blend_pair+i]^=1;
+            check(!functions.bind(read,base) && !functions.bound(base),"changed blend entry refuses native invocation");
+            m.bytes[base+p::blend_pair+i]^=1;
+        }
+        for(float weight:{0.f,0.25f,0.5f,0.75f,1.f}) {
+            auto memory=fixture();physical_pose(memory);Calls actor_calls{memory};BlendCalls blend_calls{memory};
+            blend_calls.expected_weight=weight;
+            const auto r=[&](auto at,auto& value){return memory.read(at,value);};NativeActorExecution execution;
+            check(execution.create(r,actor_calls,base,asset,context,view),"composition owns an authenticated native actor");
+            check(!execution.blend_original(r,blend_calls,evaluation,1,0x39000000,weight),"no blend before native evaluation");
+            check(execution.evaluate(r,actor_calls,evaluation,1.f,1).has_value(),"owned pose produced on current native job");
+            check(execution.blend_original(r,blend_calls,evaluation,1,0x39000000,weight)==blend_calls.output &&
+                  blend_calls.blends==1 && blend_calls.arguments_valid,"native blend receives both jobs, typed pair and exact weight");
+            check(!execution.blend_original(r,blend_calls,evaluation,1,0x39000000,weight) && blend_calls.blends==1,
+                  "duplicate polling cannot compose twice in one step");
+            check(execution.evaluate(r,actor_calls,evaluation,1.f,2).has_value(),"next native step advances actor");
+            check(!execution.blend_original(r,blend_calls,evaluation,1,0x39000000,weight),"old step cannot reuse previous pose job");
+            check(execution.blend_original(r,blend_calls,evaluation,2,0x39000000,weight).has_value(),"new step composes its own job");
+            execution.stop();check(!execution.blend_original(r,blend_calls,evaluation,2,0x39000000,weight),"stopped actor cannot compose");
+            check(execution.release_reference(r,actor_calls),"composition preserves existing explicit native retirement");
+        }
+        for(unsigned variant=0;variant<15;++variant) {
+            auto memory=fixture();physical_pose(memory);Calls actor_calls{memory};BlendCalls blend_calls{memory};
+            const auto r=[&](auto at,auto& value){return memory.read(at,value);};NativeActorExecution execution;
+            check(execution.create(r,actor_calls,base,asset,context,view) &&
+                  execution.evaluate(r,actor_calls,evaluation,1.f,1).has_value(),"negative blend fixture advances natively");
+            std::uintptr_t original=0x39000000;float weight=0.5f;std::uint64_t step=1;
+            if(variant==0)original=empty_pose;
+            if(variant==1)original=0;
+            if(variant==2)weight=-0.1f;
+            if(variant==3)weight=1.1f;
+            if(variant==4)weight=std::numeric_limits<float>::quiet_NaN();
+            if(variant==5)step=2;
+            if(variant==6)memory.put(evaluation+a::evaluation_builder,foreign);
+            if(variant==7)memory.put(owner+p::pose_definition,foreign);
+            if(variant==8)memory.put(0x41000000+p::pose,foreign);
+            if(variant==9)blend_calls.fail=true;
+            if(variant==10)blend_calls.output=empty_pose;
+            if(variant==11)blend_calls.change_view=true;
+            if(variant==12)blend_calls.change_owner=true;
+            if(variant==13)blend_calls.change_pair=true;
+            if(variant==14)blend_calls.change_physical=true;
+            check(!execution.blend_original(r,blend_calls,evaluation,step,original,weight),"invalid or changed native composition cannot publish success");
+            check(blend_calls.blends==(variant>=9?1u:0u),"admission errors avoid native calls; post-call errors do not repeat them");
+            if(variant>=9)check(execution.state()==NativeActorExecutionState::fault &&
+                !execution.blend_original(r,blend_calls,evaluation,1,0x39000000,0.5f) && blend_calls.blends==1,
+                "failed native composition faults closed without fabricating cancellation or retry");
+        }
+    }
     {
         auto m=fixture();m.put(base+a::parameters_construct,a::parameters_construct_prefix);
         m.put(base+a::parameters_destroy,a::parameters_destroy_prefix);

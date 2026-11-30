@@ -522,3 +522,60 @@ cleanup are covered. Windows validation of this new component remains pending.
 The component is not part of the already verified diagnostic DLL. The selected
 coordinator route still needs the live physical context correlation, native pose
 delivery/composition, persistent commitment and bidirectional native acceptance.
+
+
+### S08 physical context reference and native pose composition
+
+S08 used the verified diagnostic runtime `8d059f9a` for one ordinary push and
+release. Its retained capture has SHA-256
+`389b0a72a17a8d1a634697233b262aff8d73b102117fbb0c19653358aeb3c33b`.
+All seven factory rows correlate to the local physical pose owner and definition,
+with stable source identities and matching construction/retained provider pairs.
+The FeatureGameState provider is distinct from the controller provider in every
+row; those interfaces must not be conflated. All seven returned ordinary
+ActorController instances. This reference does not explain the missing master
+shuffle through an optimized factory path. No master shuffle or new stance
+commitment was observed in this ordinary-push reference.
+
+The producer stream retained seven paired factory rows and 158 actor rows with
+no producer drops or unpaired rows. The controller footer is explicitly
+incomplete: its drop counter changed from 201 to 202, despite retaining all
+2,650 expected rows. Therefore the whole capture is not lossless. This capture
+contains no foreign or orphan factory rows; other foreign animation views remain
+unattributed. Core closed the lease, restored the exact prior installation and
+preserved all 193 snapshots and the score pack. No further hardware is queued.
+
+The resulting actuator decision is unchanged but better supported. Route A's
+stock recovery still lacks the required forward-riding trajectory. Route B's
+owned actor/factory facilities are usable components, not an independent complete
+actuator. Route C, composing existing clips through the authorized coordinator,
+remains preferred. Construction ownership correlation is now established; the
+missing interfaces are the serialized local graph evaluation/publication boundary,
+supported entry/exit trajectory, and persistent stance/consumer commitment.
+
+Implementation proceeds with authenticated native two-pose composition at
+`10d50a0`, used by native BlendStack and other controllers. Its inputs are the
+live job builder, retained provider/definition pair, two pose jobs and a weight.
+It constructs native dependencies through `10d4f10` and processor `1174780`;
+math `488c4d0` / `4885070` establishes weight zero selects the first pose and
+weight one the second, including the native constructor's depth-based reorder.
+The ordinary caller's remaining argument profile is preserved exactly. This is
+a native job constructor, not a write to a render skeleton or physics buffer.
+
+The owned-actor API now permits one such composition per evaluation step, only
+with its actual evaluation context/builder and matching physical owner/definition.
+It rejects stale steps, duplicate construction, unavailable sources and changing
+identities. Invocation failures fault the actor; they never publish success or
+retry in that step. Callers must already own the serialized evaluation and keep
+all native dependencies alive until retirement; pointer checks cannot grant that
+lifetime. No gameplay operation is enabled by this component alone.
+
+The focused suite passes 4,239 strict-warning checks and the same checks under
+address/undefined sanitizers, including weight endpoints, intermediate weights,
+invalid inputs and identity changes during invocation. These simulated native
+calls verify our production adapter, not physical gameplay. Targeted Windows
+validation of the blend adapter remains pending. The preceding scoped-parameter
+component passed Windows workflow `46518246396`, 55/55 tests after its typed-byte
+comparison repair. Both preferred stances, physical travel/support, persistent
+commitment, downstream tricks and OFF restoration still need exact-candidate
+native acceptance.
