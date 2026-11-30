@@ -194,5 +194,76 @@
     "video_timebase_matches_wall_clock": false,
     "scope": "Visual corroboration only; native timestamps establish balance duration.",
     "receipt_sha256": "4ccf4e36c53e034ca1aa93323abe7c51c62a81eaca53d615187c6bc257425b49"
+  },
+  "grind_session": {
+    "trial": "AC03",
+    "source": "840c245bd6c2986e2d4c6478b5df3462064fedcf",
+    "dll_sha256": "675956447f931cd09e095a359325a999eb32b581e5cb1c2b42b61acb6aeee179",
+    "receipt_sha256": "9482ed4cba86105d10c4769cfa7e31b25ed633e5cf6b32dd0f5550ed4fc8dc3c",
+    "states": [
+      {
+        "seconds": 0.004,
+        "state": 100
+      },
+      {
+        "seconds": 1.364,
+        "state": 103
+      },
+      {
+        "seconds": 1.461,
+        "state": 201
+      },
+      {
+        "seconds": 2.184,
+        "state": 401
+      },
+      {
+        "seconds": 2.549,
+        "state": 200
+      },
+      {
+        "seconds": 2.623,
+        "state": 201
+      },
+      {
+        "seconds": 3.42,
+        "state": 100
+      }
+    ],
+    "samples": 200,
+    "owner_count": 1,
+    "first_post_grind_kickflip_velocity_y": 3.1555731296539307,
+    "supported_landing": true,
+    "landing_contact_samples": 35,
+    "original_gates_passed": true,
+    "temporary_rail_removed": true,
+    "render_review": "Three retained stills corroborate rail support/balance HUD, airborne pop-out, and native Kickflip label. Video frames are secondary, not authoritative score-bank or clock evidence.",
+    "limitations": [
+      "Old physical recipe does not establish lossless controller capture.",
+      "No authoritative native bank sampling in this recipe; visible LINE273 is not bank acceptance.",
+      "No Manual follow-up or repeatability claim.",
+      "External physical/actor reads are non-atomic."
+    ],
+    "date": "2026-11-30",
+    "restoration": {
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "files": {
+        "ReSkate.dll": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+        "ReSkateLauncher.settings.json": "17b756fb2ffb6a57c65f78ad0e6de29bdc3d571f685df63d996f1f23e69f7ddb",
+        ".arcade-mode-install.json": "356f7c66812dc4fc4102ab95eec84bc6ec7cc8fc355dbfcc98fbe4a809b00f99"
+      },
+      "processes_stopped": true,
+      "rollback_count": 192,
+      "all_rollbacks_preserved": true,
+      "score_pack_preserved": true,
+      "exclusive_lease_closed": true
+    },
+    "evidence_sha256": {
+      "ac03_rail_flip.json": "9482ed4cba86105d10c4769cfa7e31b25ed633e5cf6b32dd0f5550ed4fc8dc3c",
+      "ac03-native-summary.json": "d2b148cf94f0e036d49591bf834a1b2a96289457211ebe66307d5dc746206bfa",
+      "ac03_rail_remove.json": "02d7a6c74c052dfa5c2eb7865c821a69aedc312cba857bf1857699bfdfc9d850",
+      "ac03_preservation.json": "cf412b237e060f5bfba044d80927b977e09b335551bd2dbc2b4bd9551b9f646b",
+      "ac03-closed-authority.json": "d6352733486a938c936e9ae18c7da03bd9e6545ca6d5f6b5552f180783763132"
+    }
   }
 }

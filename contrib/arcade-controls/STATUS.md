@@ -169,7 +169,7 @@ Reference receipt SHA-256:
 `3542d48a1133fd3138495295ff0b6a3ed70dd96c927e6a09df0b0bb0794b6baf`.
 Exact Core7c2 DLL/settings/receipt restoration passed; 189 rollback snapshots and
 the score pack are preserved. The exclusive hardware lease is closed and revoked.
-No additional Switch session is requested; investigation remains independently owned.
+S08 is now queued after the completed Core regressions; investigation remains independently owned.
 
 ## AC01 integrated native checkpoint
 
@@ -199,8 +199,8 @@ a post-install check was scheduled before installation, and rollback template
 rebinding omitted S07 from the expected inventory. Both guards stopped before the
 respective mutation; all original receipts are retained. No runtime rebuild is needed.
 
-Remaining owner-package gates: exact-candidate grind and broader ordinary-180
-stance/stock-control restoration regressions; plugin host lifecycle and
+Remaining owner-package gates: broader ordinary-180 stance/stock-control restoration
+regressions; plugin host lifecycle and
 permission/owner boundaries; staged gameplay policy migration. Manual/Pivot,
 Nose Manual/Nollie and the representative camera/console-OFF path now pass in AC02. The separate
 presentation preview is reproducibly packaged and tested, but does not enable or
@@ -245,3 +245,32 @@ Normal close and independent exact Core restoration passed. All 191 rollback
 snapshots and the score pack are preserved; the hardware lease is closed/revoked.
 The current [receipt](NATIVE_ACCEPTANCE.json) contains hashes for successful and
 interrupted trials. No owner-ready package claim or public-updater change.
+
+## AC03 integrated grind checkpoint
+
+The unchanged 840c245b DLL passed the retained rail-entry/pop-out/Kickflip recipe.
+Across 200 native samples with one owner, the sequence was riding → launch → air →
+grind state 401 → pop-out → air → riding. The post-grind native Kickflip 2 appeared
+during ascent at 3.156 m/s; two-truck supported landing was retained in 35 samples.
+Both original native prerequisite gates passed, with no worker or observer errors.
+Actual native and cached simulation steps were 1/30 second.
+
+Three retained video stills corroborate rail support and the balance HUD, airborne
+pop-out, and the native Kickflip label. The visible line total is not authoritative
+banking evidence. This older recipe does not establish lossless controller capture,
+a Manual follow-up, or repeatability; those are not inferred from this result.
+
+The temporary native rail was removed through its exact owned map/generation/
+revision/geometry record before normal game closure. Exact Core DLL/settings/
+receipt restoration and all 192 rollback snapshots plus the score pack passed
+independent verification. The AC03 lease is closed and revoked. No runtime source,
+physical threshold, or DLL changed; no CI rerun was needed.
+
+The separate S08 stock-push diagnostic is queued. Its runtime source is
+8d059f9ab083b909788e5697fc0b0573c7297361, DLL SHA-256
+b272f4e4191fe901a5596b614208d8fcc32528c033ffc0922a5868968f8fdd37
+(50,330,624 bytes). Runtime build succeeded in 46507538206, whose broad preflight
+failed on missing test fixture stubs. Fixture-only descendant e03acde6 passed
+[tests-only CI 46514283870](https://github.com/notPho-Real/ReSkate/actions/runs/46514283870):
+149 Windows preflight tests, 55 targeted tests, Linux and macOS. No runtime rebuild
+or integration of the independent Switch actuator is implied.
