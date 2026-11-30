@@ -4,6 +4,7 @@
 #include "Engine/Game/Skater/native_clip_parameters.h"
 #include "Engine/Game/Skater/native_pose_source.h"
 #include "Engine/Game/Skater/native_pose_submission.h"
+#include "Engine/Game/Skater/native_pose_construction.h"
 #include <map>
 #include <limits>
 #include <cstdio>
@@ -78,15 +79,15 @@ struct Calls {
     Memory& memory;
     unsigned creates{},evaluates{},releases{};
     bool fail_create{},fail_evaluate{},no_advance{};
-    std::uintptr_t produced_pose{pose},called_function{},factory_function{};
+    std::uintptr_t produced_pose{pose},called_function{},factory_function{},input_context_expected{context};
     bool arguments_valid{true};
     float received_start{};
     bool bound(std::uintptr_t value) const {return value==base;}
     bool create(std::uintptr_t function,std::uintptr_t input,std::uintptr_t input_context,std::uintptr_t& output) {
-        ++creates;factory_function=function;arguments_valid&=input==asset && input_context==context;
+        ++creates;factory_function=function;arguments_valid&=input==asset && input_context==input_context_expected;
         if(function==base+a::clip_factory) {
             std::uintptr_t init{};
-            if(memory.read(context+a::construction_parameters,init) && init) {
+            if(memory.read(input_context+a::construction_parameters,init) && init) {
                 const auto value=read_native_clip_parameters([&](auto at,auto& out){return memory.read(at,out);},base,init);
                 arguments_valid&=value.status==NativeActorParameterStatus::valid;
                 received_start=value.start;memory.put(actor+c::actor_time,received_start);
@@ -150,6 +151,21 @@ struct ParameterCalls {
         return storage+(wrong_return?8u:0u);
     }
     void destroy(std::uintptr_t storage) {++destroys;destroyed=storage;}
+};
+struct ConstructionCalls {
+    Memory& memory;
+    unsigned retained{},derived{},pairs_released{},poses_released{};
+    bool available{true},fail{},empty{},wrong_definition{},change_source{},arguments_valid{true};
+    bool bound(std::uintptr_t value) const {return available && value==base;}
+    void retain_pose(std::uintptr_t value){++retained;arguments_valid&=value==owner;}
+    bool derive(std::uintptr_t input,std::array<std::uintptr_t,2>& pair) {
+        ++derived;arguments_valid&=input==definition && retained==1 && !poses_released;
+        pair={empty?0:provider,wrong_definition?foreign:definition};
+        if(change_source)memory.put(0x41000000+game::build::v20260929::native_pose::provider,foreign);
+        return !fail;
+    }
+    void release_pair(std::array<std::uintptr_t,2>&){++pairs_released;arguments_valid&=!poses_released;}
+    void release_pose(std::uintptr_t value){++poses_released;arguments_valid&=value==owner && pairs_released==1;}
 };
 struct ClipParameterCalls {
     unsigned constructs{},destroys{};bool available{true},wrong_type{},wrong_return{};
@@ -503,6 +519,68 @@ inline unsigned run() {
         memory.put(parameters+a::parameters_interface,base+a::parameters_interface_type);
         check(!execution.create([&](auto at,auto& out){return memory.read(at,out);},calls,base,asset,context,view) && !calls.creates,
               "actor-only parameters cannot be silently consumed as a clip stance request");
+    }
+    {
+        namespace p=game::build::v20260929::native_pose;
+        const auto setup=[] {
+            auto memory=clip_fixture();physical_pose(memory);memory.put(0x41000000+p::provider,definition);
+            memory.put(base+p::construction_pair,p::construction_pair_prefix);
+            memory.put(base+p::construction_pair_release,p::construction_pair_release_prefix);
+            memory.put(base+p::construction_pose_retain,p::construction_pose_retain_prefix);
+            memory.put(base+p::construction_pose_release,p::construction_pose_release_prefix);return memory;
+        };
+        auto memory=setup();const auto read=[&](auto at,auto& out){return memory.read(at,out);};
+        NativePoseConstructionFunctions functions;
+        check(functions.bind(read,base),"native construction derivation and distinct reference interfaces authenticate");
+        for(auto entry:{p::construction_pair,p::construction_pair_release,p::construction_pose_retain,p::construction_pose_release}) {
+            const auto size=entry==p::construction_pose_retain?13u:16u;
+            for(std::uintptr_t byte=0;byte<size;++byte) {
+                memory.bytes[base+entry+byte]^=1;
+                check(!functions.bind(read,base),"changed physical construction entry prevents invocation");
+                memory.bytes[base+entry+byte]^=1;
+            }
+        }
+        for(unsigned fault=0;fault<10;++fault) {
+            auto m=setup();const auto r=[&](auto at,auto& out){return m.read(at,out);};
+            auto source=read_native_pose_source(r,base,view);check(source.has_value(),"physical construction fixture observed");
+            ConstructionCalls calls{m};unsigned uses{};std::uintptr_t init{};
+            if(fault==1)calls.available=false;
+            if(fault==2)source->provider=foreign;
+            if(fault==3)init=1;
+            if(fault==4)calls.fail=true;
+            if(fault==5)calls.empty=true;
+            if(fault==6)calls.wrong_definition=true;
+            if(fault==7)calls.change_source=true;
+            const auto use=[&](std::uintptr_t at) {
+                ++uses;std::array<std::uintptr_t,5> values{};
+                std::memcpy(values.data(),reinterpret_cast<const void*>(at),sizeof(values));
+                check(values==std::array<std::uintptr_t,5>{owner,provider,definition,init,view},
+                      "factory receives native derived provider, physical owner, definition and exact view");
+                if(fault==9)m.put(0x41000000+p::provider,foreign);
+                return fault!=8;
+            };
+            check(with_native_pose_construction(r,calls,base,*source,init,use)==(fault==0),
+                  "physical construction propagates admitted callback result only");
+            const unsigned invoked=(fault>=1 && fault<=3)?0u:1u;
+            check(calls.retained==invoked && calls.derived==invoked && calls.pairs_released==invoked &&
+                  calls.poses_released==invoked && calls.arguments_valid && uses==((fault==0 || fault>=8)?1u:0u),
+                  "every acquired construction reference closes once in native order even on failure");
+        }
+        auto m=setup();const auto r=[&](auto at,auto& out){return m.read(at,out);};
+        const auto source=read_native_pose_source(r,base,view);ConstructionCalls construction{m};Calls calls{m};
+        NativeActorExecution execution;
+        const auto create=[&](std::uintptr_t at) {
+            std::array<std::uintptr_t,5> context_values{};
+            std::memcpy(context_values.data(),reinterpret_cast<const void*>(at),sizeof(context_values));
+            m.put(at,context_values);calls.input_context_expected=at;
+            return execution.create(r,calls,base,asset,at,view);
+        };
+        check(source && with_native_pose_construction(r,construction,base,*source,0,create),
+              "scoped physical construction transfers an actual owned controller through the production factory path");
+        check(construction.pairs_released==1 && construction.poses_released==1 && calls.arguments_valid &&
+              execution.evaluate(r,calls,evaluation,1.f,1).has_value(),
+              "owned controller remains evaluable after temporary construction references close");
+        execution.stop();check(execution.release_reference(r,calls),"controller retains its separate normal retirement lifecycle");
     }
     // Exercise standalone asset dispatch through the same owned execution and
     // physical blend path, including native tag retirement after cancellation.

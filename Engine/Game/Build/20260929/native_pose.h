@@ -9,6 +9,8 @@ namespace dingosdk::game::build::v20260929::native_pose {
 inline constexpr std::uintptr_t descriptor=0x71e3608,descriptor_type=0x6079fb0;
 inline constexpr std::uintptr_t descriptor_secondary=0x20,descriptor_secondary_type=0x607a068;
 inline constexpr std::uintptr_t key=0x28,get_slot=0xa0,get=0x41c3a0;
+// The historical source field name provider is the definition input to487c770,
+// not its returned counted provider. S08 matched it to pose_definition in7/7 rows.
 inline constexpr std::uintptr_t runtime_type=0x61adc68,feature=8,provider=0x10,pose=0x18;
 inline constexpr std::uintptr_t pose_definition=0x20;
 // 11dcd40 indexes bytes and occupation bits, inheriting missing cells via +8.
@@ -43,5 +45,21 @@ inline constexpr std::array<std::array<unsigned char,5>,3> submit_call_prefixes{
 // through120af70 and returns an empty task handle. Tag retirement is separate.
 inline constexpr std::uintptr_t submit_profile_type=0x619e350,submit_queued=0x10;
 inline constexpr std::size_t submit_profile_size=0x20;
+
+// Root construction11f5480 derives a counted provider from the physical source
+// definition through487c770(output,definition,null,null). The output pair owns
+// its first pointer;487d430 releases that reference. The pose uses a distinct
+// +18 reference count through18a80d0/24f4090. Factory context is five pointers:
+// pose,derived_provider,definition,initialization_parameters,model_view.
+inline constexpr std::uintptr_t construction_pair=0x487c770,construction_pair_release=0x487d430;
+inline constexpr std::uintptr_t construction_pose_retain=0x18a80d0,construction_pose_release=0x24f4090;
+inline constexpr std::array<unsigned char,16> construction_pair_prefix{
+    0x40,0x53,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xec,0x78,0x48,0xc7,0x01};
+inline constexpr std::array<unsigned char,16> construction_pair_release_prefix{
+    0x48,0x8b,0x09,0x48,0x85,0xc9,0x74,0x17,0xb8,0xff,0xff,0xff,0xff,0xf0,0x0f,0xc1};
+inline constexpr std::array<unsigned char,13> construction_pose_retain_prefix{
+    0xb8,0x01,0x00,0x00,0x00,0xf0,0x0f,0xc1,0x41,0x18,0xff,0xc0,0xc3};
+inline constexpr std::array<unsigned char,16> construction_pose_release_prefix{
+    0x40,0x53,0x48,0x83,0xec,0x20,0xbb,0xff,0xff,0xff,0xff,0xf0,0x0f,0xc1,0x59,0x18};
 
 }

@@ -684,3 +684,23 @@ have this source field equal to the physical pose's definition, while the actual
 controller provider is distinct. The historical capture key `provider` for the
 source field must not be used as the factory's construction-provider pointer.
 This identity correlation does not grant a cross-job asset lifetime.
+
+
+### Physical-source factory context
+
+The construction adapter now follows `11f5480`: derive the native counted
+provider/definition pair through `487c770` with its ordinary null optional
+arguments, retain the physical pose through `18a80d0`, and supply the five-pointer
+factory context with explicit parameters and model view. Temporary provider and
+pose references close through `487d430` and `24f4090`, including failed factories
+and source turnover. A returned controller owns its separate references and
+continues through the existing evaluation/tag-retirement lifecycle. No original
+controller slot is replaced.
+
+The adapter requires an authenticated current local job and rechecks the complete
+physical source before and after construction. These references do not retain an
+asset bundle or the model view. That remaining ownership requirement is explicit;
+a matching pointer or a passing callback cannot provide it. Focused sanitizer
+checks pass 4,748, including actual production factory-path integration and source
+turnover during the callback. Runtime invocation and native gameplay acceptance
+remain unavailable until the complete transition and lifetime contracts are met.
