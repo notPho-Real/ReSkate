@@ -31,8 +31,7 @@ flags and actor-local mirroring have separate known/unknown indicators. None of
 these values alone supplies an authoritative source/destination riding stance. Actor rows do not prove physical
 feet, support, mirroring, or completion. The footer includes actor rows, rejected
 observations, unpaired evaluations and combined capacity/contention loss; all-producer coverage remains
-false. OFF observation is intentional. Runtime input and trigger priorities are
-unchanged.
+false. OFF observation is intentional. Contextual trigger priorities are unchanged.
 
 Offline: the production readers and existing stance/lease tests pass 2,621
 checks with C++20 and warnings as errors. The Windows production capture fixture
@@ -134,6 +133,30 @@ it is derived from ClipInitParams and does not answer the concrete actor-paramet
 query. Requiring concrete ActorControllerInitParams would reject this native
 path. Its source mirroring must be recovered from the parent/wrapper and event
 snapshot, not invented from an unsupported parameter status.
+
+The production RT adapter now uses a narrow transaction coordinator. It retains
+one original journal edge, explicit preferred/source/target riding stance, the
+native entity/animation/board owner, absolute deadlines and one native request.
+Duplicate polls do not advance it. Commit requires positive native animation
+advancement and an owner/actor/graph-bound event with matching saved source and
+target. Native exit is separate. Completion then requires persistent physical
+riding lead relative to world travel, coherent native support, authoritative
+relative stance, all downstream input-consumer evidence and confirmed cleanup.
+Board-local axis polarity is not used to define the riding lead. OFF and context
+cancellation release input immediately and restore only transaction-owned
+changes; they never copy old stance bits over a completed native transition.
+Unconfirmed cleanup faults closed and prevents another transaction.
+
+The previous EAT predicate actuator has been removed from the production path.
+The native operation port currently advertises no capabilities, so ordinary
+RT Switch is unavailable until invocation, native physical support, commitment,
+consumer interpretation and restoration are authenticated. No fallback reports
+success. The coordinator and readers pass 3,448 focused offline checks including
+both preferred stances/directions, repeated toggles, duplicate polling,
+30/60/120Hz, contextual RT owners, interruptions, early publication, native exit,
+physical/consumer mismatch and cleanup. These are logic tests, not gameplay
+acceptance. The next stock reference must inform route A, B or C; a coordinator
+is now implemented independently of the unresolved invocation function.
 
 Critical remaining evidence:
 

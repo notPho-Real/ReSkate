@@ -1,0 +1,196 @@
+#pragma once
+#include "Extension/ArcadeMode/arcade_stance_transaction.h"
+#include <cstdio>
+#include <cstdlib>
+
+namespace dingosdk::arcade_mode::stance_transaction_test {
+inline unsigned checks{};
+inline void require(bool value,const char* message) {
+    ++checks;if(!value){std::fprintf(stderr,"stance transaction: %s\n",message);std::exit(1);}
+}
+// This port models receipts to exercise the production coordinator. It cannot
+// validate a game interface, physical animation, or native stance acceptance.
+struct Port {
+    StanceNativeOperations capabilities{true,true,true,true,true,true,true,2000,200};
+    StanceNativeObservation observation{};
+    StanceTransactionPlan submitted{};
+    StanceCleanup cleanup=StanceCleanup::restored;
+    unsigned requests{},observes{},cancels{},releases{},cleanup_polls{};
+    bool accepted=true;
+    StanceNativeOperations operations() const noexcept {return capabilities;}
+    bool request(const StanceTransactionPlan& plan) noexcept {++requests;submitted=plan;return accepted;}
+    StanceNativeObservation observe(const StanceTransactionPlan& plan) noexcept {
+        ++observes;require(plan.serial==submitted.serial && plan.owner==submitted.owner,"observation keeps original owner and serial");
+        return observation;
+    }
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop) noexcept {
+        ++cancels;require(plan.owner==submitted.owner,"cancellation uses original owner, never replacement");return cleanup;
+    }
+    StanceCleanup release(const StanceTransactionPlan& plan) noexcept {
+        ++releases;require(plan.target==submitted.target,"release retains destination stance");return cleanup;
+    }
+    StanceCleanup poll_cleanup(const StanceTransactionPlan&) noexcept {++cleanup_polls;return cleanup;}
+};
+struct Fixture {
+    StanceTransaction transaction;
+    Port port;
+    StanceTransactionFrame current{};
+    TriggerPress trigger{};
+    std::uint64_t now=100,sequence=1;
+    explicit Fixture(PreferredRidingStance preferred=PreferredRidingStance::regular,
+                     RelativeRidingStance relative=RelativeRidingStance::natural) {
+        current.native={true,true,{1,1,1},1,now};
+        current.native.flip={true,-1,0x10000,100,1,0,1,1,1};
+        current.owner={0x10000,0x20000,0x30000,0x40000,1};
+        current.stance=current.interpretation={preferred,relative};
+        current.stance_authoritative=current.interpretation_authoritative=true;
+        current.ordinary_forward=current.gameplay=current.enabled=true;
+        current.verified_consumers=stance_all_consumers;
+        current.physical.travel_velocity={0,0,4};current.physical.board_axis={0,0,1};
+        current.physical.nose={0,0,0.4f};current.physical.tail={0,0,-0.4f};current.physical.body_forward={1,0,0};
+        current.physical.native_support=current.physical.native_body_pose=current.physical.nose_tail_known=true;
+        current.physical.physics_step=1;pose(current.stance.leading());edge();
+    }
+    void pose(RidingFoot foot) {
+        const float z=foot==RidingFoot::left?0.2f:-0.2f;
+        current.physical.left_foot={0,0.2f,z};current.physical.right_foot={0,0.2f,-z};
+    }
+    void edge() {
+        trigger={{{InputSource::triggers,1,InputEdge::press},now,sequence},{},InputContext::ground,
+                 current.native,TriggerOwner::switch_stance,now+TriggerJournal::context_window_ms};
+    }
+    bool start() {return transaction.request(trigger,current,now,port);}
+    void sample(unsigned dt,float tick,bool active=true,bool commit=false,bool exit=false) {
+        now+=dt;++current.native.physics_step;current.native.sampled_at=now;current.physical.physics_step=current.native.physics_step;
+        port.observation={current.owner,transaction.plan().serial,current.native.physics_step,now,0x50000,0x60000,tick,
+            transaction.plan().source,transaction.plan().target,active,commit,exit,false};
+    }
+    void poll() {transaction.update(current,now,port);}
+    void advance(unsigned dt,float tick,bool active=true,bool commit=false,bool exit=false) {sample(dt,tick,active,commit,exit);poll();}
+    void reach_exit(unsigned dt=16) {
+        require(start(),"valid original RT is admitted");advance(dt,0);advance(dt,1);
+        current.stance=current.interpretation=transaction.plan().target;
+        advance(dt,2,true,true);pose(transaction.plan().target.leading());advance(dt,3,true,false,true);
+        require(transaction.phase()==StanceTransactionPhase::settling,"native exit still requires persistent physical/consumer evidence");
+    }
+};
+inline unsigned run() {
+    checks=0;
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30,60,120}) {
+        Fixture f(preferred,source);const unsigned dt=1000/hz;
+        for(unsigned toggle=0;toggle<3;++toggle) {
+            const auto initial=f.current.stance;const auto request_count=f.port.requests;
+            f.reach_exit(dt);
+            require(f.transaction.plan().source==initial && f.transaction.plan().target==initial.opposite(),"explicit bidirectional source and target");
+            const auto observed=f.port.observes;
+            for(unsigned duplicate=0;duplicate<8;++duplicate)f.poll();
+            require(f.port.observes==observed && f.port.requests==request_count+1,"duplicate input polls neither reinvoke nor advance native boundaries");
+            for(unsigned step=0;step<30 && f.transaction.owns_input();++step)f.advance(dt,3,false);
+            require(f.transaction.phase()==StanceTransactionPhase::completed && f.port.releases==toggle+1,"rate-independent persistence completes and releases exactly once");
+            require(!f.start(),"retired physical RT cannot start another transaction");
+            ++f.sequence;f.edge();
+        }
+    }
+    for(unsigned unavailable=0;unavailable<9;++unavailable) {
+        Fixture f;
+        if(unavailable==0)f.port.capabilities.request=false;
+        if(unavailable==1)f.port.capabilities.cancel=false;
+        if(unavailable==2)f.port.capabilities.restore=false;
+        if(unavailable==3)f.port.capabilities.animation=false;
+        if(unavailable==4)f.port.capabilities.commit=false;
+        if(unavailable==5)f.port.capabilities.support=false;
+        if(unavailable==6)f.port.capabilities.interpretation=false;
+        if(unavailable==7)f.port.capabilities.transaction_limit_ms=0;
+        if(unavailable==8)f.port.capabilities.cleanup_limit_ms=1001;
+        require(!f.start() && f.port.requests==0,"incomplete native operation remains unavailable");
+        f.port.capabilities={true,true,true,true,true,true,true,2000,200};
+        require(!f.start(),"unsupported original edge is retired, not replayed when capability appears");
+    }
+    for(unsigned conflict=0;conflict<9;++conflict) {
+        Fixture f;
+        if(conflict==0)f.trigger.owner=TriggerOwner::manual_pivot;
+        if(conflict==1)f.trigger.owner=TriggerOwner::landing_revert;
+        if(conflict==2)f.current.competing_action=true;
+        if(conflict==3)f.current.native.airborne=true;
+        if(conflict==4)f.current.native.rail_family=true;
+        if(conflict==5)f.current.stance_authoritative=false;
+        if(conflict==6)f.current.physical.native_support=false;
+        if(conflict==7)f.current.ordinary_forward=false;
+        if(conflict==8)f.current.owner.animation=0;
+        require(!f.start() && !f.port.requests,"ground admission preserves contextual priorities and authenticated physical owner");
+    }
+    for(unsigned interruption=0;interruption<8;++interruption) {
+        Fixture f;require(f.start(),"cancellation fixture admitted");f.advance(16,0);
+        if(interruption==0)f.current.enabled=false;
+        if(interruption==1)f.current.gameplay=false;
+        if(interruption==2)++f.current.owner.generation;
+        if(interruption==3)f.current.native.airborne=true;
+        if(interruption==4)f.current.native.rail_family=true;
+        if(interruption==5)f.current.competing_action=true;
+        if(interruption==6)f.current.native.flip.state=0;
+        if(interruption==7)f.now+=InputTiming::native_sample_lease_ms+1;
+        f.poll();f.poll();f.transaction.cancel(StanceStop::off,f.now,f.port);
+        require(f.port.cancels==1 && f.transaction.phase()==StanceTransactionPhase::cancelled && !f.transaction.owns_input(),
+                "OFF/menu/owner/air/grind/action/bail/stale interrupts once and releases input");
+    }
+    {Fixture f;require(f.start(),"early publication fixture");f.advance(16,0);f.current.stance=f.transaction.plan().target;f.advance(16,1);
+     require(f.transaction.stop_reason()==StanceStop::premature_publication && !f.port.releases,"a stance publication without native commit never completes");}
+    {Fixture f;require(f.start(),"unadvanced commit fixture");f.advance(16,0,true,true);
+     require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence,"commit before positive native advancement is rejected");}
+    {Fixture f;require(f.start(),"exit without commit fixture");f.advance(16,0);f.advance(16,1,true,false,true);
+     require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence,"animation exit is not stance commitment");}
+    for(unsigned mismatch=0;mismatch<5;++mismatch) {
+        Fixture f;require(f.start(),"native identity fixture");f.advance(16,0);f.sample(16,1,true,true);
+        if(mismatch==0)++f.port.observation.serial;
+        if(mismatch==1)++f.port.observation.owner.core;
+        if(mismatch==2)++f.port.observation.actor;
+        if(mismatch==3)f.port.observation.source_snapshot=f.transaction.plan().target;
+        if(mismatch==4)f.port.observation.committed_stance=f.transaction.plan().source;
+        f.poll();require(f.port.cancels==1 && !f.port.releases,"foreign or mismatched native receipt cannot commit");
+    }
+    for(unsigned missing=0;missing<4;++missing) {
+        Fixture f;f.reach_exit();
+        if(missing==0)f.pose(f.transaction.plan().source.leading());
+        if(missing==1)f.current.verified_consumers&=~stance_nollie;
+        if(missing==2)f.current.interpretation=f.transaction.plan().source;
+        if(missing==3)f.current.stance_authoritative=false;
+        f.advance(16,3,false);
+        require(f.transaction.stop_reason()==StanceStop::publication_mismatch && !f.port.releases,
+                "physical target, authoritative stance and all downstream consumers are independently required");
+    }
+    {Fixture f;f.current.physical.board_axis={0,0,-1};std::swap(f.current.physical.nose,f.current.physical.tail);
+     require(f.start(),"board-local axis polarity does not define world-travel riding lead");}
+    {Fixture f;require(f.start(),"support loss fixture");f.current.physical.native_support=false;f.advance(16,0);
+     require(f.transaction.stop_reason()==StanceStop::support_lost,"support loss cancels without fabricating actor completion");}
+    {Fixture f;require(f.start(),"travel reversal fixture");f.current.physical.travel_velocity={0,0,-4};f.advance(16,0);
+     require(f.transaction.stop_reason()==StanceStop::support_lost,"world travel reversal cannot masquerade as the requested toggle");}
+    {Fixture f;f.reach_exit();f.port.cleanup=StanceCleanup::pending;
+     for(unsigned i=0;i<10 && f.transaction.owns_input();++i)f.advance(16,3,false);
+     require(f.transaction.phase()==StanceTransactionPhase::cleanup && !f.transaction.owns_input() && f.port.releases==1,
+             "native exit does not declare clean completion while override restoration is pending");
+     const auto polls=f.port.cleanup_polls;f.poll();require(f.port.cleanup_polls==polls,"duplicate cleanup poll does not repeat work");
+     f.port.cleanup=StanceCleanup::restored;++f.now;f.poll();
+     require(f.transaction.phase()==StanceTransactionPhase::completed,"verified restoration closes completion");}
+    {Fixture f;require(f.start(),"bounded cleanup fixture");f.port.cleanup=StanceCleanup::pending;
+     f.transaction.cancel(StanceStop::off,f.now,f.port);f.now+=201;f.poll();
+     require(f.transaction.phase()==StanceTransactionPhase::faulted && f.transaction.busy() && !f.transaction.owns_input(),
+             "cleanup timeout blocks reuse and releases input without inventing restoration");}
+    {Fixture f;require(f.start(),"request deadline fixture");
+     for(unsigned i=0;i<40 && f.transaction.owns_input();++i)f.advance(16,0,false);
+     require(f.transaction.stop_reason()==StanceStop::expired && f.port.requests==1,"waiting cannot renew original RT deadline");}
+    for(unsigned phase=0;phase<4;++phase) {
+        Fixture f;require(f.start(),"OFF lifecycle fixture");
+        if(phase>=1){f.advance(16,0);f.advance(16,1);}
+        if(phase>=2){f.current.stance=f.current.interpretation=f.transaction.plan().target;f.advance(16,2,true,true);}
+        if(phase>=3){f.pose(f.transaction.plan().target.leading());f.advance(16,3,true,false,true);}
+        const auto stance=f.current.stance;f.port.cleanup=StanceCleanup::native_owner_released;
+        f.transaction.cancel(StanceStop::off,f.now,f.port);
+        require(f.port.cancels==1 && !f.port.releases && f.current.stance==stance &&
+                f.transaction.phase()==StanceTransactionPhase::cancelled,
+                "OFF releases each lifecycle phase without restoring stale source stance bits");
+    }
+    return checks;
+}
+}

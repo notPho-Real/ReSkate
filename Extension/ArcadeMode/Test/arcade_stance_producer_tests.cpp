@@ -251,5 +251,9 @@ int main() {
     check(capture_producers(0) && !producer.until.load(),"explicit stop closes observation gate");
     producer.drained=producer.count;drain_producers();
     check(!producer.pending && !capture_producers(0),"end drain permits a later capture and rejects an idle stop");
+    tick(fixture::owner.base,true);
+    check(!available(),"production Switch remains unavailable while any native operation is unbound");
+    check(!native_port.operations().complete() && transaction.phase()==dingosdk::arcade_mode::StanceTransactionPhase::idle,
+          "production port does not fabricate native capabilities or completion");
     std::cout<<fixture::checks<<" native producer adapter checks passed\n";
 }

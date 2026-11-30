@@ -3,6 +3,7 @@
 #include "Extension/ArcadeMode/arcade_stance_transition_scope.h"
 #include "Engine/Game/Skater/native_actor_observation.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
+#include "arcade_stance_transaction_tests.h"
 #include <limits>
 #include <map>
 #include <cstdio>
@@ -573,4 +574,4 @@ void awaiting_acknowledgement_reserves_neutral() {
 }
 
 }
-int main(){native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}
+int main(){checks+=dingosdk::arcade_mode::stance_transaction_test::run();native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}

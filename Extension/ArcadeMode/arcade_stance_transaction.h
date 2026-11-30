@@ -1,0 +1,249 @@
+#pragma once
+#include "arcade_trigger_input.h"
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace dingosdk::arcade_mode {
+enum class PreferredRidingStance { unknown,regular,goofy };
+enum class RelativeRidingStance { unknown,natural,switch_stance };
+enum class RidingFoot { unknown,left,right };
+struct RidingStance {
+    PreferredRidingStance preferred{};
+    RelativeRidingStance relative{};
+    bool known() const noexcept {return preferred!=PreferredRidingStance::unknown && relative!=RelativeRidingStance::unknown;}
+    RidingStance opposite() const noexcept {
+        return {preferred,relative==RelativeRidingStance::natural?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+    }
+    RidingFoot leading() const noexcept {
+        if(!known())return RidingFoot::unknown;
+        const bool left=(preferred==PreferredRidingStance::regular)==(relative==RelativeRidingStance::natural);
+        return left?RidingFoot::left:RidingFoot::right;
+    }
+    bool operator==(const RidingStance&) const=default;
+};
+struct StanceTransactionOwner {
+    std::uintptr_t entity{},core{},animation{},board{};
+    std::uint64_t generation{};
+    bool valid() const noexcept {return entity && core && animation && board && generation;}
+    bool operator==(const StanceTransactionOwner&) const=default;
+};
+using StanceVector=std::array<float,3>;
+// All vectors are world-space. Board axis and physical nose/tail identity are
+// retained separately; no board-local bone order defines relative stance.
+struct StancePhysicalObservation {
+    StanceVector travel_velocity{},board_axis{},nose{},tail{},body_forward{},left_foot{},right_foot{};
+    std::uint64_t physics_step{};
+    bool native_support{},nose_tail_known{},native_body_pose{};
+    static bool finite(const StanceVector& v) noexcept {
+        for(auto x:v)if(!std::isfinite(x))return false;
+        return true;
+    }
+    bool valid() const noexcept {
+        return physics_step && native_support && nose_tail_known && native_body_pose &&
+            finite(travel_velocity) && finite(board_axis) && finite(nose) && finite(tail) &&
+            finite(body_forward) && finite(left_foot) && finite(right_foot);
+    }
+    RidingFoot leading() const noexcept {
+        if(!valid())return RidingFoot::unknown;
+        float speed2{},projection{};
+        for(unsigned i=0;i<3;++i){speed2+=travel_velocity[i]*travel_velocity[i];projection+=(left_foot[i]-right_foot[i])*travel_velocity[i];}
+        // Nearly stationary/side-by-side feet cannot establish a riding lead.
+        if(!std::isfinite(speed2) || !std::isfinite(projection) || speed2<0.0625f ||
+           std::abs(projection)<0.05f*std::sqrt(speed2))return RidingFoot::unknown;
+        return projection>0?RidingFoot::left:RidingFoot::right;
+    }
+    bool same_travel_direction(const StancePhysicalObservation& before) const noexcept {
+        if(!valid() || !before.valid())return false;
+        float dot{};for(unsigned i=0;i<3;++i)dot+=travel_velocity[i]*before.travel_velocity[i];
+        return std::isfinite(dot) && dot>0;
+    }
+};
+// A provider must authenticate each consumer against the resulting native
+// stance. This mask is evidence, not a request to rewrite trick bindings.
+enum StanceConsumer : unsigned { stance_steering=1,stance_push=2,stance_ollie=4,stance_nollie=8,
+    stance_flip=16,stance_grab=32,stance_manual=64,stance_all_consumers=127 };
+struct StanceTransactionFrame {
+    InputNativeContext native{};
+    StanceTransactionOwner owner{};
+    RidingStance stance{},interpretation{};
+    StancePhysicalObservation physical{};
+    unsigned verified_consumers{};
+    bool stance_authoritative{},interpretation_authoritative{},ordinary_forward{},competing_action{},gameplay{},enabled{};
+};
+struct StanceTransactionPlan {
+    TriggerPress original{};
+    StanceTransactionOwner owner{};
+    RidingStance source{},target{};
+    StancePhysicalObservation physical_source{};
+    std::uint64_t serial{},requested_at{},start_step{},deadline{};
+};
+struct StanceNativeOperations {
+    bool request{},cancel{},restore{},animation{},commit{},support{},interpretation{};
+    std::uint64_t transaction_limit_ms{},cleanup_limit_ms{};
+    bool complete() const noexcept {
+        return request && cancel && restore && animation && commit && support && interpretation &&
+            transaction_limit_ms && transaction_limit_ms<=5000 && cleanup_limit_ms && cleanup_limit_ms<=1000;
+    }
+};
+struct StanceNativeObservation {
+    StanceTransactionOwner owner{};
+    std::uint64_t serial{},physics_step{},observed_at{};
+    std::uintptr_t graph{},actor{};
+    float animation_tick{};
+    RidingStance source_snapshot{},committed_stance{};
+    bool animation_active{},commit_event{},animation_exited{},cancelled{};
+};
+enum class StanceCleanup { pending,restored,native_owner_released,unavailable };
+enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
+    native_cancelled,invalid_native_evidence,premature_publication,support_lost,publication_mismatch };
+enum class StanceTransactionPhase { idle,requested,animating,committed,settling,cleanup,completed,cancelled,faulted };
+// One transaction uses the existing original RT record. The native port owns
+// invocation, actor lifetime and restoration; unsupported operations remain off.
+class StanceTransaction {
+public:
+    static constexpr std::uint64_t persistence_ms=50;
+    template<class Port>
+    bool request(const TriggerPress& trigger,const StanceTransactionFrame& frame,std::uint64_t now,Port& port) noexcept {
+        if(busy() || !trigger || trigger.press.sequence<=retired_sequence_)return false;
+        retired_sequence_=trigger.press.sequence;
+        const auto capabilities=port.operations();
+        if(!capabilities.complete() || !admit(trigger,frame,now) || serial_==std::numeric_limits<std::uint64_t>::max() ||
+           now>std::numeric_limits<std::uint64_t>::max()-capabilities.transaction_limit_ms)return false;
+        plan_={trigger,frame.owner,frame.stance,frame.stance.opposite(),frame.physical,++serial_,now,
+               frame.native.physics_step,now+capabilities.transaction_limit_ms};
+        // A false return guarantees that the port acquired no native ownership.
+        if(!port.request(plan_)){plan_={};return false;}
+        capabilities_=capabilities;phase_=StanceTransactionPhase::requested;
+        last_poll_=now;last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
+        graph_=actor_=0;advanced_=committed_=exited_=false;native_tick_=0;
+        commit_step_=exit_step_=settled_at_=settled_step_=stable_steps_=0;
+        cleanup_completion_=false;return true;
+    }
+    template<class Port>
+    void update(const StanceTransactionFrame& frame,std::uint64_t now,Port& port) noexcept {
+        if(phase_==StanceTransactionPhase::cleanup){poll_cleanup(now,port);return;}
+        if(!owns_input())return;
+        if(!frame.enabled){cancel(StanceStop::off,now,port);return;}
+        if(!frame.gameplay){cancel(StanceStop::menu,now,port);return;}
+        if(frame.owner!=plan_.owner || frame.native.generations.owner!=plan_.owner.generation){cancel(StanceStop::owner_changed,now,port);return;}
+        if(frame.native.airborne){cancel(StanceStop::airborne,now,port);return;}
+        if(frame.native.rail_family){cancel(StanceStop::grind,now,port);return;}
+        if(frame.native.flip.state!=100){cancel(StanceStop::bail,now,port);return;}
+        if(frame.competing_action){cancel(StanceStop::manual_or_action,now,port);return;}
+        if(now<last_poll_ || now-last_poll_>InputTiming::native_sample_lease_ms ||
+           !frame.native.required || !frame.native.fresh(now) || frame.native.physics_step<last_step_ ||
+           frame.native.sampled_at<last_sample_){cancel(StanceStop::stale,now,port);return;}
+        if(now>plan_.deadline || (phase_==StanceTransactionPhase::requested && now>plan_.original.deadline)) {
+            cancel(StanceStop::expired,now,port);return;
+        }
+        last_poll_=now;
+        if(frame.native.physics_step==last_step_)return; // Duplicate polls do not advance any boundary.
+        last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
+        if(!frame.physical.valid() || frame.physical.physics_step!=last_step_ ||
+           !frame.physical.same_travel_direction(plan_.physical_source)){cancel(StanceStop::support_lost,now,port);return;}
+        const auto observation=port.observe(plan_);
+        if(observation.serial!=plan_.serial || observation.owner!=plan_.owner ||
+           observation.physics_step!=last_step_ || observation.observed_at>now ||
+           now-observation.observed_at>InputTiming::native_sample_lease_ms ||
+           !std::isfinite(observation.animation_tick)){cancel(StanceStop::invalid_native_evidence,now,port);return;}
+        if(observation.cancelled){cancel(StanceStop::native_cancelled,now,port);return;}
+        if(observation.animation_active) {
+            if(!observation.graph || !observation.actor ||
+               (actor_ && (actor_!=observation.actor || graph_!=observation.graph)) ||
+               (actor_ && observation.animation_tick<native_tick_)){cancel(StanceStop::invalid_native_evidence,now,port);return;}
+            if(actor_ && observation.animation_tick>native_tick_)advanced_=true;
+            graph_=observation.graph;actor_=observation.actor;native_tick_=observation.animation_tick;
+            if(phase_==StanceTransactionPhase::requested)phase_=StanceTransactionPhase::animating;
+        }
+        if(observation.commit_event) {
+            if(!advanced_ || !actor_ || observation.actor!=actor_ || observation.graph!=graph_ ||
+               observation.source_snapshot!=plan_.source || observation.committed_stance!=plan_.target) {
+                cancel(StanceStop::invalid_native_evidence,now,port);return;
+            }
+            if(!committed_){committed_=true;commit_step_=last_step_;phase_=StanceTransactionPhase::committed;}
+        }
+        if(frame.stance_authoritative && frame.stance!=plan_.source && !committed_) {
+            cancel(StanceStop::premature_publication,now,port);return;
+        }
+        if(observation.animation_exited) {
+            if(!advanced_ || !committed_ || observation.actor!=actor_ || observation.graph!=graph_) {
+                cancel(StanceStop::invalid_native_evidence,now,port);return;
+            }
+            if(!exited_){exited_=true;exit_step_=last_step_;phase_=StanceTransactionPhase::settling;}
+        }
+        if(!exited_)return;
+        if(last_step_<=exit_step_ || last_step_<=commit_step_)return;
+        if(!frame.stance_authoritative || frame.stance!=plan_.target ||
+           frame.physical.leading()!=plan_.target.leading() || !frame.interpretation_authoritative ||
+           frame.interpretation!=plan_.target || (frame.verified_consumers&stance_all_consumers)!=stance_all_consumers) {
+            cancel(StanceStop::publication_mismatch,now,port);return;
+        }
+        if(!stable_steps_){settled_at_=now;settled_step_=last_step_;stable_steps_=1;return;}
+        if(last_step_>settled_step_){++stable_steps_;settled_step_=last_step_;}
+        if(stable_steps_>=2 && now-settled_at_>=persistence_ms) {
+            cleanup_completion_=true;start_cleanup(now,port.release(plan_));
+        }
+    }
+    template<class Port>
+    void cancel(StanceStop reason,std::uint64_t now,Port& port) noexcept {
+        if(!owns_input())return;
+        stop_=reason;cleanup_completion_=false;
+        // Restore only this port's overrides. A native committed stance is never
+        // undone by copying old bits, and a replacement owner must not be touched.
+        start_cleanup(now,port.cancel(plan_,reason));
+    }
+    bool owns_input() const noexcept {
+        return phase_==StanceTransactionPhase::requested || phase_==StanceTransactionPhase::animating ||
+            phase_==StanceTransactionPhase::committed || phase_==StanceTransactionPhase::settling;
+    }
+    bool busy() const noexcept {return owns_input() || phase_==StanceTransactionPhase::cleanup || phase_==StanceTransactionPhase::faulted;}
+    StanceTransactionPhase phase() const noexcept {return phase_;}
+    StanceStop stop_reason() const noexcept {return stop_;}
+    const StanceTransactionPlan& plan() const noexcept {return plan_;}
+private:
+    static bool admit(const TriggerPress& trigger,const StanceTransactionFrame& frame,std::uint64_t now) noexcept {
+        const auto& n=frame.native;
+        if(trigger.owner!=TriggerOwner::switch_stance || trigger.context!=InputContext::ground ||
+           trigger.press.token!=InputToken{InputSource::triggers,1,InputEdge::press} ||
+           now<trigger.press.at || now>trigger.deadline || trigger.deadline<trigger.press.at ||
+           trigger.deadline-trigger.press.at>TriggerJournal::context_window_ms ||
+           !frame.enabled || !frame.gameplay || frame.competing_action || !frame.ordinary_forward ||
+           !frame.owner.valid() || frame.owner.generation!=n.generations.owner ||
+           !n.required || !n.fresh(now) || !n.flip.valid || !n.flip.object || n.flip.state!=100 || n.flip.mode>1 ||
+           n.airborne || n.rail_family || !trigger.native.required || !trigger.native.fresh(trigger.press.at) ||
+           trigger.native.airborne || trigger.native.rail_family || trigger.native.flip.state!=100 ||
+           trigger.native.generations!=n.generations || trigger.native.flip.object!=n.flip.object ||
+           trigger.native.physics_step>n.physics_step || !frame.stance_authoritative || !frame.stance.known() ||
+           !frame.physical.valid() || frame.physical.physics_step!=n.physics_step ||
+           frame.physical.leading()!=frame.stance.leading())return false;
+        return !trigger.released || (trigger.release.token==InputToken{InputSource::triggers,1,InputEdge::release} &&
+            trigger.release.sequence>trigger.press.sequence && trigger.release.at>=trigger.press.at && trigger.release.at<=now);
+    }
+    void start_cleanup(std::uint64_t now,StanceCleanup receipt) noexcept {
+        phase_=StanceTransactionPhase::cleanup;cleanup_started_=cleanup_polled_=now;finish_cleanup(receipt);
+    }
+    void finish_cleanup(StanceCleanup receipt) noexcept {
+        if(receipt==StanceCleanup::restored || receipt==StanceCleanup::native_owner_released)
+            phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::cancelled;
+        else if(receipt==StanceCleanup::unavailable)phase_=StanceTransactionPhase::faulted;
+    }
+    template<class Port> void poll_cleanup(std::uint64_t now,Port& port) noexcept {
+        if(now<cleanup_polled_ || now<cleanup_started_ || now-cleanup_started_>capabilities_.cleanup_limit_ms) {
+            phase_=StanceTransactionPhase::faulted;return;
+        }
+        if(now==cleanup_polled_)return;
+        cleanup_polled_=now;finish_cleanup(port.poll_cleanup(plan_));
+    }
+    StanceTransactionPlan plan_{};
+    StanceNativeOperations capabilities_{};
+    StanceTransactionPhase phase_{};
+    StanceStop stop_{};
+    std::uint64_t serial_{},retired_sequence_{},last_poll_{},last_step_{},last_sample_{},commit_step_{},exit_step_{};
+    std::uint64_t settled_at_{},settled_step_{},stable_steps_{},cleanup_started_{},cleanup_polled_{};
+    std::uintptr_t graph_{},actor_{};
+    float native_tick_{};
+    bool advanced_{},committed_{},exited_{},cleanup_completion_{};
+};
+}
