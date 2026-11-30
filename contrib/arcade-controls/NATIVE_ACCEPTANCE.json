@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "trial": "AC01",
+  "date": "2026-11-30",
+  "source": "840c245bd6c2986e2d4c6478b5df3462064fedcf",
+  "dll_sha256": "675956447f931cd09e095a359325a999eb32b581e5cb1c2b42b61acb6aeee179",
+  "dll_bytes": 47125504,
+  "ci": {
+    "run_id": 46499845729,
+    "preflight": 151,
+    "integration": 141,
+    "conclusion": "success"
+  },
+  "installer": {
+    "artifact_id": 15420555388,
+    "archive_sha256": "45eef60db0d6195c3566f3e320239f3c571638fd5a87f756030ce02ff0eb8f3f"
+  },
+  "result": "accepted targeted integrated vert combo regression; not owner-ready package",
+  "unchanged_reference": "P50 physical sequence and thresholds; only process and source identities rebound",
+  "physical": {
+    "revert_board_degrees": 171.81900517891148,
+    "revert_hips_degrees": 158.93374634601017,
+    "revert_measured_samples": 24,
+    "seamless_handoff_samples": 47,
+    "handoff_uncertain_samples": 1,
+    "manual_seconds": 3.407252643,
+    "manual_samples": 138,
+    "manual_qualified_samples": 136,
+    "manual_uncertain_samples": 2,
+    "ascending_native_flip_id": 2,
+    "first_flip_vertical_velocity": 1.7033296823501587,
+    "supported_landing": true,
+    "native_bank_points": 427,
+    "pre_off_bank_observations": 39
+  },
+  "controller_capture": {
+    "expected": 4735,
+    "drained": 4735,
+    "retained": 4735,
+    "dropped": 0,
+    "contiguous": true,
+    "complete": true
+  },
+  "landing_publication": {
+    "observed": true,
+    "records": 1,
+    "input_authority": false,
+    "scope": "observe_landing_publication branch observed during this successful line; not proof it was necessary for RT admission"
+  },
+  "restoration": {
+    "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+    "files": {
+      "ReSkate.dll": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "ReSkateLauncher.settings.json": "17b756fb2ffb6a57c65f78ad0e6de29bdc3d571f685df63d996f1f23e69f7ddb",
+      ".arcade-mode-install.json": "356f7c66812dc4fc4102ab95eec84bc6ec7cc8fc355dbfcc98fbe4a809b00f99"
+    },
+    "processes_stopped": true,
+    "rollback_count": 190,
+    "all_rollbacks_preserved": true,
+    "score_pack_preserved": true,
+    "exclusive_lease_closed": true
+  },
+  "evidence_sha256": {
+    "ac01_vert_chain.json": "f26cf65d489988e59ddd83cdd402b5e82387a7c4ba30e70ba5978ee8b1b5a523",
+    "ac01-native-summary.json": "d6864820fca8a57d7eaba569a4cf2899baca6e3a89551e7ea518fc6be37bd8d9",
+    "ac01-native-binding-review.json": "1e670676b7a4a8918acad4dddd8632fd75e904e6c52c949a4fcf21fc17066d85",
+    "ac01_preservation.json": "f9b676595735967552e42a4de5af29395795810ef87373ede231c5316bcf699e",
+    "ac01-closed-authority.json": "7f3a5a29af678ab25e1f9491f49d80be7b36c423432fe55bd8a3016ad69c11b9"
+  },
+  "limitations": [
+    "Native physical and score reads are external, non-atomic samples; uncertain observations are retained, not counted as qualified support.",
+    "Balance telemetry freshness is bounded by observer arrival; native generation clock is not independently correlated.",
+    "One exact integrated regression; prior repeatability belongs to the preserved Core DLL.",
+    "OFF was exercised and sampled, but comprehensive stock control/camera restoration and plugin lifecycle remain separate gates.",
+    "P48 contact discrepancy is unchanged; no reproduced causal actuator defect or proven observer artifact.",
+    "No ground RT Switch acceptance; gameplay plugin migration remains incomplete."
+  ],
+  "runner_corrections": [
+    "Post-install identity check was initially scheduled before install; guard rejected before input or mutation.",
+    "Rollback expected inventory omitted S07 after template rebinding; guard rejected before restoration. Corrected from retained install hashes to require all 190 snapshots."
+  ]
+}

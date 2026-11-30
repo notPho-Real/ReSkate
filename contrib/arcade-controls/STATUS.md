@@ -75,17 +75,21 @@ Supported executable remains build 20260929.
   fixture passes 2,741 checks under the strict warning policy, alongside journal,
   input-session and physical-state tests. Corrected source:
   840c245bd6c2986e2d4c6478b5df3462064fedcf; [CI 46499845729](https://github.com/notPho-Real/ReSkate/actions/runs/46499845729)
-  is running. No native session has started for this candidate.
-- Exact integrated DLL native regressions: pending; no inherited claim.
+  passed: 151 preflight and 141 integration tests, runtime build and installer packaging.
+  DLL SHA-256: 675956447f931cd09e095a359325a999eb32b581e5cb1c2b42b61acb6aeee179
+  (47,125,504 bytes). Installer artifact: 15420555388; archive SHA-256:
+  45eef60db0d6195c3566f3e320239f3c571638fd5a87f756030ce02ff0eb8f3f.
+- AC01 accepted the complete P50-reference physical combo on that exact integrated DLL;
+  see [the native receipt](NATIVE_ACCEPTANCE.json) and checkpoint below.
 - [Capability audit and proposed boundary](CAPABILITIES.md): complete initial inventory
   of 823 changed paths; [reviewable PR groups](PR_SERIES.md) prepared, not submitted.
   Owner approved staged deterministic-session extraction on 2026-11-30;
   specific API contracts remain subject to validation and maintainer feedback.
 - Separate Luau presentation preview: implemented and independently packaged.
-  Plugin source: 82c9ef5b4f2d9d384960952c11ce02914261ee7f.
-  ZIP SHA-256: 9c137a8100a633cc250c81f98d89777b0ee912e36b1c76122ae2ebdb22aa0d0d.
+  Plugin source: b63087ae9c3aff10cce862496cb99a12c48c43f6.
+  ZIP SHA-256: 1f7ba76f11fcbc2f8ecfbe44d573ead855aef59503d536792c63b797d1a9711b.
   It contains searchable Trickpedia entries and the fixed control guide (116 existing
-  entries / 178 recipes), requests only menu permission, and passes 18,278 checks
+  entries / 178 recipes), requests only menu permission, and passes 18,287 checks
   in the pinned Luau VM with bounded menu fixtures. Those fixtures are not native
   UI acceptance or a substitute for host permission-denial tests.
   It does not enable C++ gameplay, claim input, or constitute the completed gameplay plugin.
@@ -130,11 +134,11 @@ and strict fixture boundaries remain covered, and sampling covers 30/60/120 Hz.
 All 666 checks pass offline. Its old failures on unchanged and extracted source
 remain retained; they were stale expectations, not a demonstrated gameplay defect.
 The repaired physical-state fixture is now explicitly selected in Windows preflight;
-its first Windows result is pending. Existing compatibility/strict cases remain tests,
+it passed in the corrected 151-test Windows preflight. Existing compatibility/strict cases remain tests,
 not selectable product control profiles.
 
-The extraction needs a corrected green Windows preflight and integrated package. Native acceptance
-remains attached only to the preserved Core DLL.
+The extraction passed the corrected full Windows build and integrated packaging.
+AC01 now supplies targeted native acceptance on the extracted implementation.
 
 The copy-out cursor additionally preserves between-tick edge timestamps, reports
 overwritten events, and rejects continuation after cancellation or clock rollback.
@@ -166,3 +170,37 @@ Reference receipt SHA-256:
 Exact Core7c2 DLL/settings/receipt restoration passed; 189 rollback snapshots and
 the score pack are preserved. The exclusive hardware lease is closed and revoked.
 No additional Switch session is requested; investigation remains independently owned.
+
+## AC01 integrated native checkpoint
+
+Source 840c245b loaded with the verified DLL identity above. The unchanged P50
+worker completed genuine vert flight, landing RT, physical Revert, seamless Manual
+admission, 3.407 seconds of physical balance, Ollie, native Kickflip during ascent,
+supported landing and a 427-point native bank observed 39 times before OFF.
+Independent board/hips turn measurements were 171.82/158.93 degrees across 24 samples;
+no physical threshold changed. All 4,735 controller records were retained, unique
+and contiguous, with zero drops and no overflow.
+
+The landing-publication fallback branch was observed once in this successful line.
+It explicitly supplied no input authority. This closes the absence-of-execution
+evidence gap for that branch, but does not prove the fallback was necessary to
+admit this RT edge. P48's separate contact discrepancy remains unresolved.
+
+Physical and score reads remain non-atomic. The handoff retained one uncertain
+sample; the 138-sample Manual interval retained two uncertain samples and 136
+qualified samples. The established verifier passed without treating uncertain
+observations as qualified support or lowering thresholds. Balance telemetry has
+bounded arrival freshness; native generation-clock correlation remains unverified.
+
+The session closed normally. Exact Core DLL/settings/receipt restoration and all
+190 rollback snapshots plus the score pack passed independent verification. The
+exclusive lease is closed and revoked. Two runner-only defects were corrected:
+a post-install check was scheduled before installation, and rollback template
+rebinding omitted S07 from the expected inventory. Both guards stopped before the
+respective mutation; all original receipts are retained. No runtime rebuild is needed.
+
+Remaining owner-package gates: exact-candidate Manual/Pivot, grind and broader
+stance/camera/stock-control restoration regressions; plugin host lifecycle and
+permission/owner boundaries; staged gameplay policy migration. The separate
+presentation preview is reproducibly packaged and tested, but does not enable or
+replace gameplay. Ground RT Switch stays deferred and is not a POC blocker.

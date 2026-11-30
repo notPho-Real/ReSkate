@@ -82,11 +82,13 @@ supported action and its cancellation first, before migrating the whole catalog.
 
 ## Verification and distribution
 
-The upstream-integrated baseline compiled and passed 149 preflight and 140 integration
-tests at 5ac2f6a3. The journal/matcher extraction and its strict-warning correction
-are in a separate consolidated build; exact-candidate native validation is pending.
-Historical native combo acceptance belongs to the preserved earlier DLL and is
-not claimed for the new integration.
+The extracted journal/matcher and strict-warning correction passed full integrated
+CI 46499845729 at 840c245b: 151 preflight and 141 integration tests. AC01 then
+completed the native vert-to-Revert-to-Manual-to-ascending-Kickflip line with a
+427-point pre-OFF bank and all 4,735 controller events retained without drops.
+This validates the targeted integration path, not the unimplemented plugin action
+API or full owner package. Exact identities and limitations are in
+[the acceptance receipt](NATIVE_ACCEPTANCE.json).
 
 Gameplay remains a separately distributed ordinary Luau mod. SDK patches exclude
 the historical gameplay branch, research runners, private captures, extracted
