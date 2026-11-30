@@ -6,17 +6,38 @@ Supported game: **20260929**. Experimental only; the accepted channel is unchang
 Latest compiled checkpoint: `7c2cd2576b468baa6110f87058108fcf71fe6a6a`,
 full green [CI46325044244](https://github.com/notPho-Real/ReSkate/actions/runs/46325044244),
 149 Windows preflight and137 integration tests, verified experimental installer.
-The accepted updater is unchanged. **Not owner-ready:** independent native Switch
-implementation and its integrated acceptance are still outstanding.
+The accepted updater is unchanged. **Not owner-ready:** qualification of the
+intermittent Revert-to-Manual contact failure, outstanding core regressions and
+independent native Switch integration remain acceptance gates.
 
-Core/Vert native acceptance now has two complete transactions on that exact DLL:
+Acceptance convergence: P48 repeats the corrected P47 runner on the same DLL,
+but stops on front-wheel1 plus rear-wheel2/3 contact97.58ms after sampled native
+return. Native Manual intent remains1. All2,787 controller records are retained
+without drops; OFF and normal close complete, preserving187 rollback snapshots.
+Preparation takes3.22ms and returned LS stays neutral with RS-20000, so the prior
+score-read delay and steering leak do not explain this failure. P48 remains a
+failure. P49's stock Revert-to-Manual control sustains4.880s of sampled rear-only
+support, but its lower speed and normal-to-fakie direction differ from P48's
+fakie-to-normal return. It does not justify treating P48 as settling. P49 retains
+2,402 records without drops, but lacks returned-controller source7 and is not a
+complete capture acceptance. Physical thresholds remain unchanged.
+
+The private observer now retains subsequent support and native scoring after a
+front/rear contact instead of immediately aborting observation. The failed row
+remains contrary, the unchanged continuity gate withholds later tricks, and an
+explicit failure prevents acceptance. Offline replay retains P48's actual failed
+row; no runtime, input trajectory or physical threshold changes are involved.
+
+Core/Vert native evidence has four complete transactions on that exact DLL:
 
 | Evidence | Physical landing Revert (board/hips) | Continuous Manual | Native pre-OFF whole-line bank | Controller capture |
 | --- | --- | --- | --- | --- |
 | P44 |171.62° /160.56° |3.468s |426points,40 observations |4,799/4,799; zero drops |
 | P47c |171.85° /159.12° |3.409s |421points,40 observations |4,771/4,771; zero drops |
+| P50 |174.30° /163.54° |3.410s |412points,39 observations |4,718/4,718; zero drops |
+| P51,25cm offset approach |172.22° /163.00° |3.408s |426points,38 observations |4,796/4,796; zero drops |
 
-Both establish genuine vert/AIR, seamless native101→100 balance, an ascending
+These establish genuine vert/AIR, seamless native101→100 balance, an ascending
 native Kickflip actor2, supported landing and native whole-line banking before
 cleanup OFF. P47c retains43 handoff observations, with one unavailable physical
 read inside the unchanged freshness bound. Fakie changes from true at landing
@@ -24,6 +45,13 @@ to false after the physical Revert. The returned controller packet is neutral LS
 with partial RS at native return despite the still-held physical entry diagonal,
 confirming `fa088ae3` steering ownership. The landing trigger has one Revert
 consumer; it is not replayed as ground Switch.
+P50 records no contact failures and40 fully qualified handoff observations. Its
+OFF cleanup and normal close preserve the installed DLL and187 rollback snapshots.
+It is a successful repeat, not an explanation or reclassification of P48.
+P51 completes the second additional repeat, with43 handoff observations and two
+unavailable reads inside the original freshness bound. Neither P50 nor P51
+records a contact failure. Keep the runtime unchanged; retain P48's unresolved
+contact qualification separately from these successful repeats.
 
 P45 remains a retained failure: a brief front-wheel contact after native return.
 Its input gate sampled101, then blocked70.26ms on a diagnostic score-tree read
@@ -41,8 +69,9 @@ Private SSD evidence: `ps2-controls-source/rc51-candidate-a235-hil/`, including
 All186 rollback snapshots and the score pack survive normal close; the hardware
 lease is revoked. The new7c2 missed-callback publication path retains its10,696
 offline checks but was not exercised by a diagnostic publication in these native
-passes. Next: integrate the independently validated Switch change, then repeat
-the affected integrated acceptance. Do not rebuild for this evidence update.
+passes. Next: qualify P48's first physical divergence and complete outstanding
+core regressions, then integrate the independently validated Switch change.
+The two additional repeats are complete. Do not rebuild for this evidence update.
 
 Earlier checkpoint (November29, retained evidence): `fa088ae3` passes full CI46313114672,
 including149 Windows preflight and137 integration tests. P42 completes genuine
