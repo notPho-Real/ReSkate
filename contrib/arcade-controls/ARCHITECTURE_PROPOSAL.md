@@ -100,9 +100,12 @@ assets and public-updater changes. No upstream PR or discussion has been submitt
 ## Shared ownership implementation
 
 The native control observer and controller routing kernel are now reusable SDK
-types. The historical input adapter delegates to them; the native callback, its
-mutex, sample timing and cancellation calls are unchanged. This removes a
-mode-type dependency before the plugin session/action boundary is connected.
+types. The sole producer runs at the existing native callback with its original
+sample clock. The historical controller consumes a session-local view under its
+existing mutex; cancelling that view does not reset the shared producer. Native
+consumer dispatch runs after releasing the observer mutex. Scene teardown
+invalidates observations that overlap it. This removes a mode dependency before
+the plugin session/action boundary is connected.
 
 The route accepts the caller's physical sample type and neutral predicate, so
 fixed stick/trigger thresholds remain gameplay policy. Transport admission is
@@ -126,3 +129,9 @@ This is internal groundwork for the typed action API, not a public command
 surface. Script requests still need original-event claims, plugin/session
 identity and current native owner/episode validation. The mode-specific caller
 continues using the same actor and mutex while those boundaries are connected.
+
+The read-only reskate.skater.control_state() exposes correlated, pointer-free
+observations under skater.read. Original controller history and native state are
+separate read capabilities; combining them in Luau does not create a consumed
+input or a native execution lease. The remaining action session must bind these
+inside the existing journal/admission path.

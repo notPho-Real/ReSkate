@@ -1,0 +1,80 @@
+// Production request/cleanup admission, with native predicates controlled.
+#include "Extension/Skater/native_flip.h"
+#include "Engine/Game/Skater/flip_motion_entry.h"
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <mutex>
+namespace dingosdk::skater_actions::flip {
+namespace {
+struct Lease { NoBailSkater owner{}; std::uint64_t serial{}; std::int32_t requested{}; };
+Lease lease;
+std::mutex mutex;
+skater_control::ActionDelivery delivery_state;
+bool available_now=true, owner_valid=true, airborne=true, ascending=true, grab_owned=false;
+std::function<void()> during_validation;
+std::uint64_t now=100;
+unsigned retired{};
+Interlock interlock{nullptr,[](const NoBailSkater&) noexcept{return grab_owned;}};
+using skater_control::flip_motion::ordinary_flip;
+Lease snapshot() noexcept {return lease;}
+bool valid(const Lease&) noexcept {
+    if(during_validation){auto callback=std::move(during_validation);during_validation={};callback();}
+    return owner_valid;
+}
+bool in_air(const Lease&) noexcept{return airborne;}
+bool rising(const Lease&) noexcept{return ascending;}
+std::uint64_t GetTickCount64() noexcept{return now;}
+void retire_locked() noexcept{++retired;lease={};}
+}
+bool available() noexcept{return available_now;}
+@native_flip_request_source@
+@native_flip_cancel_source@
+}
+namespace {
+unsigned checks{};
+void check(bool value,const char* why){
+    ++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}
+}
+}
+int main(){
+    using namespace dingosdk;
+    using namespace skater_actions::flip;
+    const NoBailSkater rider{1,2,3,4,5};
+    const auto reset=[&] {
+        lease={rider,7,0};delivery_state.begin(7,100);now=101;
+        available_now=owner_valid=airborne=ascending=true;grab_owned=false;during_validation={};
+    };
+    reset();
+    check(!request(rider,0,2) && !request(rider,6,2) && !request(rider,8,2),
+        "absent, expired and foreign tickets cannot borrow the current native lease");
+    check(lease.requested==0 && delivery_state.snapshot(7).phase==skater_control::ActionDelivery::Phase::armed,
+        "rejected ticket neither writes selection nor produces a request receipt");
+    auto other=rider;++other.entity;
+    check(!request(other,7,2),"another native rider cannot use this ticket");
+    check(!request(rider,7,1) && !request(rider,7,-1),"unsupported actor identities remain refused");
+    for(unsigned failure=0;failure<5;++failure){
+        reset();
+        if(failure==0)available_now=false;
+        if(failure==1)owner_valid=false;
+        if(failure==2)airborne=false;
+        if(failure==3)ascending=false;
+        if(failure==4)grab_owned=true;
+        check(!request(rider,7,2) && lease.requested==0,"ticket does not bypass native availability, owner, flight, ascent or grab ownership");
+    }
+    reset();during_validation=[] {++lease.serial;};
+    check(!request(rider,7,2) && lease.requested==0,"lease replacement between native validation and queue write is refused");
+    reset();
+    check(request(rider,7,2) && lease.requested==2,"exact current ticket queues the supported native selection");
+    check(delivery_state.snapshot(7).phase==skater_control::ActionDelivery::Phase::requested &&
+        delivery_state.snapshot(7).requested_at==101,"receipt reports request only, never initialization");
+    check(!request(rider,7,3) && lease.requested==2,"a second request cannot rewrite an already queued actor");
+    reset();retired=0;
+    cancel(0);cancel(6);cancel(8);
+    check(retired==0 && lease.serial==7,"stale caller cancellation cannot retire a later native lease");
+    cancel(7);
+    check(retired==1 && !lease.serial,"exact caller cancellation reaches existing native cleanup once");
+    cancel(7);
+    check(retired==1,"repeat cancellation cannot affect another transaction");
+    std::cout<<checks<<" production native flip ticket checks passed\n";
+}

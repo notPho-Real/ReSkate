@@ -432,3 +432,39 @@ Next: connect one plugin-owned action session to original journal claims and the
 existing native adapters, then wire the already ported Luau setup, trick-selection
 and push policies. The plugin is not yet a gameplay replacement; no new native
 acceptance or owner-ready package is claimed.
+
+## Native flip service checkpoint
+
+Published observer/action-delivery source:
+3134da9b9bfd0e4a27b7ff1e884bc349407e047a, CI 46538482966.
+Its targeted checks and Linux integration passed. The Mac/Linux lab suites
+failed one source-boundary test that still searched for the removed
+validate_request_probe function and scanned unrelated logging code. The test is
+corrected locally, explicitly checks its boundary, and also checks the shared
+producer. All 18 telemetry contract tests pass; no runtime timing or physical
+threshold was changed to address this test failure. Windows preflight also exposed MSVC C4459: the newly templated continuation
+adapter's owner parameter shadowed a generated fixture global. That parameter
+is renamed without changing behavior; warnings remain errors. Runtime build
+and the corrected Windows gates remain pending.
+
+The existing flip actuator now resides in the shared skater action service.
+The legacy controller forwards to the same native lease and three hooks; its
+grab interlock is retained as a required process-lifetime native dependency.
+Existing actor selection, ascent admission, native commit/evaluation and cleanup
+bodies were compared against the pre-extraction source after resolving the
+relocated layout constants. Native GUIDs and fingerprints are unchanged.
+
+Requests and caller cancellation now require the exact armed ticket. An old
+request cannot acquire a newly armed lease, and stale caller cleanup cannot
+cancel a later action. Actual production request/cancellation fixtures cover
+foreign/zero/replaced tickets and availability, rider, AIR, ascent and grab
+failures (16 checks, also strict ASan/UBSan). The native delivery,
+immediate-flip entry and rail follow-up fixtures also pass. After the Windows
+parameter rename, all 15 selected observation, native-state and production
+Manual reservation tests pass, including their rollback controls. This is internal SDK execution infrastructure, not a public Luau
+command or new native gameplay acceptance.
+
+Remaining: exclusive plugin/session admission through the original input journal,
+permission-gated supported-action requests, full gameplay policy wiring, exact
+Windows compilation and native regression of the representative Luau package.
+The preserved native baseline remains untouched.

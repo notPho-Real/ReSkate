@@ -36,8 +36,11 @@ class InputTelemetryContract(unittest.TestCase):
 
     def test_continuous_producers_do_not_format_or_log(self):
         source = (ROOT / "Extension/ArcadeMode/arcade_mode.cpp").read_text()
+        # Refuse a missing boundary instead of silently inspecting the rest of the file.
+        observer_end = "NativeRequestSample native_request_sample("
+        self.assertEqual(source.count(observer_end), 1)
         regions = [source.split("void update_combo(", 1)[1].split("void write_client_telemetry", 1)[0],
-                   source.split("void observe_combo_step(", 1)[1].split("bool validate_request_probe", 1)[0],
+                   source.split("void observe_combo_step(", 1)[1].split(observer_end, 1)[0],
                    source.split("void observe_xinput_source(", 1)[1]]
         for region in regions:
             self.assertNotIn("logging::", region)
@@ -46,6 +49,14 @@ class InputTelemetryContract(unittest.TestCase):
         # Bounded startup catalog emission is the only direct client log left.
         self.assertEqual(re.findall(r'"(ARCADE [^":]+):', client),
                          ["ARCADE AUTHORED GESTURE", "ARCADE AUTHORED LABEL", "ARCADE AUTHORED ARC"])
+
+    def test_shared_physics_producer_does_not_format_or_log(self):
+        source = (ROOT / "Extension/Skater/control_observer.cpp").read_text()
+        self.assertEqual(source.count("void on_step("), 1)
+        self.assertEqual(source.count("bool start("), 1)
+        producer = source.split("void on_step(", 1)[1].split("bool start(", 1)[0]
+        self.assertNotIn("logging::", producer)
+        self.assertNotIn("std::format", producer)
 
     def test_native_ui_observer_only_publishes_detached_rows(self):
         source = (ROOT / "Extension/ArcadeMode/arcade_score_probe.cpp").read_text()

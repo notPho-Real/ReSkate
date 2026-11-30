@@ -1,5 +1,6 @@
 #include "control_observer.h"
 #include "Engine/Core/Platform/memory.h"
+#include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/control_observation.h"
 #include "Engine/Game/Skater/flip_selection.h"
 #include <Windows.h>
@@ -10,7 +11,7 @@
 
 namespace dingosdk::control_observer {
 namespace {
-namespace layout = game::build::v20260929::control_observation;
+namespace layout = addr::control_observation;
 std::mutex state_mutex, start_mutex;
 skater_control::State state;
 std::array<Listener, 8> listeners{};
