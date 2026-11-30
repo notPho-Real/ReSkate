@@ -33,6 +33,8 @@ struct Lease {
     std::uintptr_t initialized_ptm{};
 };
 Lease lease;
+skater_control::ActionDelivery delivery_state;
+NoBailSkater delivery_owner{};
 std::uint64_t next_serial{}, retry_at{};
 struct StateAsset { const char* name; Guid guid; std::uintptr_t object{}; };
 std::array<StateAsset,4> assets{{
@@ -106,7 +108,10 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
             const bool ollie=current==1 || current==16 || (l.from_rail && current==31);
             if (ollie && l.requested && !l.delivered && allowed && rising(l) && (intent==0 || intent==current)) {
                 std::lock_guard lock(mutex);
-                if (lease.serial==l.serial && write_intent(l,l.requested)) lease.delivered=l.delivered=true;
+                if (lease.serial==l.serial && write_intent(l,l.requested)) {
+                    lease.delivered=l.delivered=true;
+                    (void)delivery_state.intent(l.serial,GetTickCount64());
+                }
             }
             // Keep the existing launch node available for its native IsChanged
             // self-transition. Pending selection must survive its evaluation;
@@ -144,7 +149,10 @@ bool commit(std::uintptr_t path,std::uintptr_t result,std::uintptr_t parameters,
     const bool committed=original_commit(path,result,parameters,update);
     if (committed && e && e->initialized) {
         std::lock_guard lock(mutex);
-        if (lease.serial==e->lease.serial) lease.initialized_ptm=e->ptm;
+        if (lease.serial==e->lease.serial) {
+            lease.initialized_ptm=e->ptm;
+            (void)delivery_state.commit(e->lease.serial,GetTickCount64());
+        }
     }
     return committed;
 }
@@ -166,6 +174,9 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
             duration>0 && duration<10000 && read(ptm+0x1c,ticks) && ticks>0 && pointer(ptm+0x8970)) {
             std::lock_guard lock(mutex);
             if (lease.serial==l.serial && lease.initialized_ptm==ptm) {
+                // Only this advancing evaluation confirms the selected actor.
+                // A successful prediction commit alone is not initialization.
+                (void)delivery_state.initialize(l.serial,GetTickCount64());
                 std::int32_t intent{};
                 if (state(l,1,intent) && intent==l.requested) write_intent(l,0);
                 logging::log(logging::Level::info,logging::Channel::skater,
@@ -179,6 +190,8 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
 }
 void cancel() noexcept {
     std::lock_guard lock(mutex);
+    const auto now=GetTickCount64();
+    (void)delivery_state.cancel(lease.serial,now,lease.serial && now>lease.expires);
     NoBailSkater owner{};std::int32_t intent{};
     if (lease.delivered && no_bail_skater(owner) && owner==lease.owner && state_block(owner)==lease.block &&
         state(lease,1,intent) && intent==lease.requested) write_intent(lease,0);
@@ -195,6 +208,13 @@ std::optional<int> observed_trick(const NoBailSkater& expected) noexcept {
         !no_bail_skater(after) || after != before || state_block(after) != block || !in_air(observation))
         return std::nullopt;
     return selected;
+}
+skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& expected,std::uint64_t ticket) noexcept {
+    if (!available()) return {};
+    std::lock_guard lock(mutex);
+    NoBailSkater current{};
+    if (!no_bail_skater(current) || current!=expected || current!=delivery_owner) return {};
+    return delivery_state.snapshot(ticket);
 }
 bool available() noexcept { return hooks_ready.load() && assets_ready.load() && gameplay_allowed.load(); }
 void tick(bool gameplay) noexcept {
@@ -231,13 +251,17 @@ void tick(bool gameplay) noexcept {
     if (!valid(l) || (l.airborne && !air)) { cancel();return; }
     if (air) { std::lock_guard lock(mutex);if (lease.serial==l.serial) lease.airborne=true; }
 }
-void arm(const NoBailSkater& owner,bool from_rail) noexcept {
-    if (!available()) return;
+std::uint64_t arm(const NoBailSkater& owner,bool from_rail) noexcept {
+    if (!available()) return 0;
     const auto block=state_block(owner);
-    if (!block) return;
+    if (!block) return 0;
     std::lock_guard lock(mutex);
-    lease={owner,block,++next_serial,GetTickCount64()+2500};
+    const auto now=GetTickCount64();
+    lease={owner,block,++next_serial,now+2500};
     lease.from_rail=from_rail;
+    delivery_owner=owner;
+    delivery_state.begin(lease.serial,now);
+    return lease.serial;
 }
 bool request(const NoBailSkater& owner,std::int32_t id) noexcept {
     if (!available() || !ordinary_flip(id)) return false;
@@ -246,7 +270,9 @@ bool request(const NoBailSkater& owner,std::int32_t id) noexcept {
     if (!valid(l) || owner!=l.owner || !in_air(l) || !rising(l)) return false;
     std::lock_guard lock(mutex);
     if (lease.serial!=l.serial || lease.requested) return false;
-    lease.requested=id;return true;
+    lease.requested=id;
+    (void)delivery_state.request(lease.serial,id,GetTickCount64());
+    return true;
 }
 bool start(std::uintptr_t base) noexcept {
     if (hooks_ready.load()) return true;

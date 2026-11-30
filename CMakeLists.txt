@@ -519,6 +519,9 @@ if(DINGOSDK_BUILD_CAPTURE_TESTS AND TARGET dingosdk_capture)
 endif()
 option(DINGOSDK_BUILD_PLUGIN_TESTS "Build plugin host regression tests" OFF)
 if(DINGOSDK_BUILD_PLUGIN_TESTS)
+    add_executable(dingosdk_action_delivery_tests Engine/Game/Skater/Test/action_delivery_tests.cpp)
+    target_include_directories(dingosdk_action_delivery_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME action_delivery COMMAND dingosdk_action_delivery_tests)
     enable_testing()
     # The owned-body contracts behind reskate.world.physics (Engine/Game/World): definitions, the
     # command mailbox, ray batches and their budget, hit identity, measured contact and shape

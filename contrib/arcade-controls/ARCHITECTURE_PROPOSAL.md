@@ -112,3 +112,17 @@ a new contact/action phase, and a read cursor cannot claim a trigger.
 This stage adds no Luau native-command function. The next session adapter must
 reuse these objects and the existing action/event journal, with plugin identity
 and unload cleanup, rather than instantiate a competing recognition pipeline.
+
+
+## Native action delivery observations
+
+The first actuator boundary now distinguishes an accepted request from native
+intent delivery, motion commit and confirmed advancing evaluation. The existing
+flip bridge produces these observations at its current native sites, keyed by
+the ticket returned when its lease is armed. A prediction-only commit is not
+initialization; initialization is not animation completion or scoring.
+
+This is internal groundwork for the typed action API, not a public command
+surface. Script requests still need original-event claims, plugin/session
+identity and current native owner/episode validation. The mode-specific caller
+continues using the same actor and mutex while those boundaries are connected.

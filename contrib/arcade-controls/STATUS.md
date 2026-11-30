@@ -330,10 +330,17 @@ separate `gameplay-migration` branch. Current implementation:
 The actual plugin-host tests are added, including denied permission, but their
 local full build is blocked by the installed macOS standard library's missing
 floating-point `from_chars` in existing console parsing. This is not a gameplay
-failure. Windows preflight passed for published input-history source
-33a0c782b484cbc26e18be495be9609051db4e91 in
-[CI 46528955077](https://github.com/notPho-Real/ReSkate/actions/runs/46528955077).
-The complete integration/plugin-host gate and packaging are still running.
+failure. Published input-history source 33a0c782b484cbc26e18be495be9609051db4e91 passed
+[CI 46528955077](https://github.com/notPho-Real/ReSkate/actions/runs/46528955077):
+152 Windows preflight and 142 integration tests, including actual plugin-host
+execution, runtime compilation and installer packaging. DLL SHA-256:
+7e2709f5292b1f7d5a88b58ac6f50adcf42012cfee805cd3cbd56b3e5955eddc
+(47,138,816 bytes). Runtime artifact 15432229480, ZIP SHA-256:
+9d2f7f8f3334386d30f7da42c39d0cc5cfa190882fe68b40f53f29e6ca191aa6.
+Installer artifact 15432732973, ZIP SHA-256:
+71692637eaf319aacf808972b166b535be2ae078f26b77760674d3fa3114c0e8.
+The runtime/source identity was independently checked. It was not installed,
+native-tested or offered as the Luau owner-playtest package.
 
 The Luau modules are not yet wired to native action execution. Next is the
 owner/episode-bound request and exclusive-consumption boundary, then connecting the migrated
@@ -363,11 +370,37 @@ Eight affected existing test executables pass locally, including 98 native state
 The SDK headers also compile and execute independently with strict warnings and
 without Arcade headers. These are internal C++ building blocks: no new script
 permission, public native action API, native gameplay acceptance or owner-ready
-candidate is claimed. Windows compilation of this extraction is pending the
-next source validation batch.
+candidate is claimed. Published extraction 8bbb2427afccccf44fda57890236e121989b42da is
+running [CI 46532878995](https://github.com/notPho-Real/ReSkate/actions/runs/46532878995);
+its Windows targeted suite passed. Full integration is still pending.
 
 Next implementation boundary: one plugin-owned session using these existing
 route and observation primitives, original-event claims and supported native
 adapters. Session installation/replacement and unload must revoke pending
 authority without manufacturing fresh edges. The preserved 840c245b DLL remains
 the comparison baseline, not the requested Luau owner-playtest package.
+
+
+## Native flip delivery boundary
+
+The accepted native motion-entry reader is now a reusable SDK helper. Its
+unchanged clip/tag offsets and GUIDs live in the supported-build header; the
+existing adapter aliases the helper. Native pop/jump tag boundaries, sample
+selection and bit preservation remain covered by the retained fixtures.
+
+The existing flip actuator now records exact-ticket request, intent-write,
+motion-commit and advancing-evaluation observations. `arm` returns the ticket;
+a read requires that ticket and the same current native owner. Prediction
+commits do not establish initialization. An initialized delivery does not claim
+animation completion, a physical landing or banking. Old/overwritten tickets
+are unavailable; cancellation cannot be revived by late callbacks.
+
+Focused verification: 29 strict/sanitized delivery-state checks, 16,238 existing
+neutral-flip production checks and 1,456 rail-pop checks pass. Actual native
+callback compilation/acceptance remains pending the next consolidated runtime
+batch. No public scripting command or new permission is exposed by this step.
+
+Next: move the sole native observation producer behind the shared SDK boundary,
+preserving the original callback and per-session cancellation; then connect
+owner-bound plugin requests to the existing actuator. Do not use the cleanup-only
+OFF observation as input authority or add a competing physics tracker.
