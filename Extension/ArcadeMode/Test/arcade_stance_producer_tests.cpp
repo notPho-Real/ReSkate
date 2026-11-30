@@ -3,6 +3,7 @@
 #include "Extension/ArcadeMode/arcade_native_stance.cpp"
 #include <cstdlib>
 #include <iostream>
+#include <vector>
 
 namespace fixture {
 unsigned checks{},calls{};
@@ -16,6 +17,59 @@ std::uintptr_t blend_controller{},blend_output{},blend_context{},blend_master{};
 std::uintptr_t factory_secondary{},factory_output{},factory_context{},factory_actor{};
 void check(bool valid,const char* message) {
     ++checks;if(!valid){std::cerr<<message<<'\n';std::exit(1);}
+}
+void physical_source_checks() {
+    using namespace dingosdk::arcade_mode;
+    using namespace dingosdk::arcade_mode::native_stance;
+    namespace state=dingosdk::game::build::v20260929::skater_state;
+    namespace body=dingosdk::game::build::v20260929::skater_body;
+    const auto saved_owner=owner;
+    std::vector<unsigned char> core_bytes(0x500),rig_bytes(0x3000),rig_physics(0x30),
+        rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
+    const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
+    const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
+    owner={0x140000000,0x20000,address(core_bytes),0x30000,address(rig_bytes)};
+    put(rig_bytes,state::rig_physics_offset,address(rig_physics));
+    put(rig_physics,0,owner.base+state::rig_physics_vtable);put(rig_physics,state::physics_bodies_offset,address(rig_bodies));
+    put(rig_bodies,0,state::rig_body_count);put(core_bytes,state::board_holder_offset,address(holder));
+    put(holder,state::board_physics_offset,address(board_physics));put(board_physics,0,owner.base+state::board_physics_vtable);
+    put(board_physics,state::physics_bodies_offset,address(board_bodies));put(board_bodies,0,state::board_body_count);
+    const auto pose=[&](auto& pool,std::uintptr_t physical_owner,unsigned index,float z) {
+        dingosdk::NativeRidingPose::Transform transform{};transform[0]=transform[5]=transform[10]=transform[15]=1;transform[14]=z;
+        put(pool,index*state::physics_body_size+state::body_owner_offset,physical_owner);
+        put(pool,index*state::physics_body_size+body::body_transform_offset,transform);
+    };
+    pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
+    pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
+    put(board_bodies,state::body_owner_offset,address(board_physics));
+    put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,0,0,1};
+    tick(owner.base,true);observe_physics(owner,native,true);
+    auto frame=native_port.frame(owner,native,100);
+    check(frame.owner.board==address(board_physics) && frame.physical.physics_step==1 &&
+          frame.physical.left_foot[2]==.3f && frame.physical.right_foot[2]==-.3f && frame.physical.travel_velocity[2]==4,
+          "actual port consumes owned native body data from the original physics callback");
+    check(!frame.physical.valid() && !frame.physical.native_body_pose && !frame.physical.native_support &&
+          !frame.physical.nose_tail_known && !frame.stance_authoritative && !frame.interpretation_authoritative &&
+          !available(),"raw native bodies cannot synthesize support, pose authority, stance or consumer commitment");
+    check(!native_port.frame(owner,native,100+InputTiming::native_sample_lease_ms+1).owner.board,
+          "actual adapter rejects expired physics without a polling refresh");
+    auto next=native;++next.physics_step;++next.sampled_at;next.flip.step=next.physics_step;
+    check(!native_port.frame(owner,next,next.sampled_at).owner.board,"actual adapter cannot borrow another physics step");
+    for(unsigned fault=0;fault<8;++fault) {
+        observe_physics(owner,native,true);auto interrupted=native;
+        if(fault==0)interrupted.airborne=true;
+        if(fault==1)interrupted.rail_family=true;
+        if(fault==2)interrupted.flip.mode=1;
+        if(fault==3)interrupted.flip.state=602;
+        if(fault==4)owner_available=false;
+        if(fault==5)tick(owner.base,false);
+        if(fault==6)cancel();
+        if(fault<=4 || fault==7)observe_physics(owner,interrupted,fault!=7);
+        check(!native_port.frame(owner,native,100).owner.board,"actual cancellation/unreadable/owner-change path clears the source");
+        owner_available=true;tick(owner.base,true);
+    }
+    cancel();owner=saved_owner;
 }
 void commit_route_checks() {
     using namespace dingosdk::arcade_mode::native_stance;
@@ -366,5 +420,6 @@ int main() {
     check(!available(),"production Switch remains unavailable while any native operation is unbound");
     check(!native_port.operations().complete() && transaction.phase()==dingosdk::arcade_mode::StanceTransactionPhase::idle,
           "production port does not fabricate native capabilities or completion");
+    fixture::physical_source_checks();
     std::cout<<fixture::checks<<" native producer adapter checks passed\n";
 }

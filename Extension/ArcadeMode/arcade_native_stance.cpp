@@ -1,6 +1,7 @@
 #include "arcade_native_stance.h"
 #include "arcade_input_dispatch.h"
 #include "arcade_stance_transaction.h"
+#include "arcade_stance_physics.h"
 #include "Extension/Progression/local_entitlement_trigger_runtime.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Game/Build/image_identity.h"
@@ -27,17 +28,29 @@ std::mutex mutex;
 std::uintptr_t image{};
 bool permitted{};
 StanceTransaction transaction;
+StancePhysicsSource physical_source;
 // The coordinator is production code, but no complete native actuator has yet
 // passed the supported-build ownership/physical contract. Do not fall back to
 // the failed EAT predicate, B delivery, a pose override or raw stance bits.
 struct NativeStancePort {
     StanceNativeOperations operations() const noexcept {return {};}
-    StanceTransactionFrame frame(const NoBailSkater& skater,const InputNativeContext& native) const noexcept {
+    StanceTransactionFrame frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now) const noexcept {
         StanceTransactionFrame result;result.native=native;
         result.owner.entity=skater.entity;result.owner.core=skater.core;result.owner.generation=native.generations.owner;
         result.enabled=permitted;result.gameplay=permitted;
-        // Animation/board ownership, source stance, physical support and native
-        // consumer evidence remain unavailable until their provider is bound.
+        if(const auto* pose=physical_source.current(
+                {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now)) {
+            result.owner.board=pose->board_physics;
+            result.physical.physics_step=native.physics_step;
+            result.physical.travel_velocity=pose->travel_velocity;
+            result.physical.board_axis={pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
+            result.physical.left_foot={pose->left_foot[12],pose->left_foot[13],pose->left_foot[14]};
+            result.physical.right_foot={pose->right_foot[12],pose->right_foot[13],pose->right_foot[14]};
+        }
+        // Raw native body transforms are now bound to the original step. Their
+        // on-board animation ownership, physical sole support and anatomical
+        // forward/nose-tail conventions still require native correlation. Keep
+        // those validity flags false; derived stance bits cannot supply them.
         return result;
     }
     bool request(const StanceTransactionPlan&) noexcept {return false;}
@@ -532,8 +545,24 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
     std::lock_guard lock(mutex);
     permitted=gameplay && base && (!image || image==base);
     if(!image && base)image=base;
-    if(!permitted)transaction.cancel(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
+    if(!permitted) {
+        physical_source.clear();
+        transaction.cancel(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
+    }
     if(transaction.phase()==StanceTransactionPhase::cleanup)transaction.update({},GetTickCount64(),native_port);
+}
+void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable) noexcept {
+    std::lock_guard lock(mutex);
+    if(!permitted || !readable || skater.base!=image || !native.required || !native.fresh(native.sampled_at) ||
+       !native.flip.valid || !native.flip.object || native.airborne || native.rail_family ||
+       native.flip.state!=100 || native.flip.mode!=0) {
+        physical_source.clear();return;
+    }
+    const auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
+                                          skater.base,skater.core,skater.rig);
+    NoBailSkater after{};
+    if(!no_bail_skater(after) || after!=skater){physical_source.clear();return;}
+    physical_source.publish({skater.base,skater.entity,skater.core,skater.context,skater.rig},native,pose);
 }
 bool available() noexcept {
     std::lock_guard lock(mutex);
@@ -542,22 +571,23 @@ bool available() noexcept {
 bool request(const NoBailSkater& skater,const InputRequest& request,const InputNativeContext& native,std::uint64_t now) noexcept {
     std::lock_guard lock(mutex);
     if(request.action!=InputAction::switch_stance || request.input_sequence!=request.trigger.press.sequence)return false;
-    return transaction.request(request.trigger,native_port.frame(skater,native),now,native_port);
+    return transaction.request(request.trigger,native_port.frame(skater,native,now),now,native_port);
 }
 StanceControl controls(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now,std::uint64_t tick) noexcept {
     std::lock_guard lock(mutex);(void)tick;
-    transaction.update(native_port.frame(skater,native),now,native_port);
+    transaction.update(native_port.frame(skater,native,now),now,native_port);
     return transaction.owns_input()?StanceControl{true,0,transaction.plan().serial,5}:StanceControl{};
 }
 void delivered(const NoBailSkater& skater,const InputNativeContext& native,StanceControl control,
                std::uint16_t final_buttons,std::uint64_t now,std::uint64_t tick) noexcept {
     std::lock_guard lock(mutex);(void)tick;
-    transaction.update(native_port.frame(skater,native),now,native_port);
+    transaction.update(native_port.frame(skater,native,now),now,native_port);
     if(transaction.owns_input() && (!control.owned || control.serial!=transaction.plan().serial ||
        control.phase!=5 || control.buttons || final_buttons))transaction.cancel(StanceStop::publication_mismatch,now,native_port);
 }
 void cancel() noexcept {
-    std::lock_guard lock(mutex);transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
+    std::lock_guard lock(mutex);physical_source.clear();
+    transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
 }
 #if defined(DINGOSDK_DEV_TOOLS)
 void observed_actor_initialized(std::uintptr_t actor,float start_tick,

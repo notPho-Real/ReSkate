@@ -1,0 +1,116 @@
+#pragma once
+#include "Extension/ArcadeMode/arcade_stance_physics.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <vector>
+
+namespace dingosdk::arcade_mode::stance_physics_test {
+inline unsigned run() {
+    unsigned checks{};
+    const auto check=[&](bool value,const char* message) {
+        ++checks;if(!value){std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1);}
+    };
+    namespace s=game::build::v20260929::skater_state;
+    namespace b=game::build::v20260929::skater_body;
+    constexpr std::uintptr_t base=0x140000000,core=0x100000,rig=0x200000;
+    constexpr std::uintptr_t rp=0x300000,rb=0x400000,bh=0x500000,bp=0x600000,bb=0x700000;
+    std::map<std::uintptr_t,std::vector<unsigned char>> memory;
+    const auto put=[&](std::uintptr_t at,const auto& value) {
+        std::vector<unsigned char> bytes(sizeof(value));std::memcpy(bytes.data(),&value,sizeof(value));memory[at]=bytes;
+    };
+    put(rig+s::rig_physics_offset,rp);put(rp,base+s::rig_physics_vtable);
+    put(rp+s::physics_bodies_offset,rb);put(rb,s::rig_body_count);
+    put(core+s::board_holder_offset,bh);put(bh+s::board_physics_offset,bp);
+    put(bp,base+s::board_physics_vtable);put(bp+s::physics_bodies_offset,bb);put(bb,s::board_body_count);
+    const auto matrix=[](float x,float z) {NativeRidingPose::Transform t{};t[0]=t[5]=t[10]=t[15]=1;t[12]=x;t[14]=z;return t;};
+    const auto pose=[&](std::uintptr_t pool,std::uintptr_t owner,unsigned index,const auto& transform) {
+        put(pool+index*s::physics_body_size+s::body_owner_offset,owner);
+        put(pool+index*s::physics_body_size+b::body_transform_offset,transform);
+    };
+    pose(rb,rp,16,matrix(-.1f,.3f));pose(rb,rp,20,matrix(.1f,-.3f));
+    pose(rb,rp,23,matrix(0,0));pose(bb,bp,8,matrix(0,0));
+    put(bb+s::body_owner_offset,bp);put(bb+s::body_velocity_offset,std::array<float,3>{0,0,4});
+    const auto original=memory;
+    std::uintptr_t unavailable{},changed{};std::map<std::uintptr_t,unsigned> reads;
+    const auto read=[&](std::uintptr_t at,auto& value) {
+        ++reads[at];const auto found=memory.find(at);
+        if(at==unavailable || found==memory.end() || found->second.size()!=sizeof(value))return false;
+        std::memcpy(&value,found->second.data(),sizeof(value));
+        if(at==changed && reads[at]>1)reinterpret_cast<unsigned char*>(&value)[0]^=1;
+        return true;
+    };
+    auto result=read_native_riding_pose(read,base,core,rig);
+    check(result && result->board_physics==bp && result->rig_physics==rp,"physical pools preserve native ownership");
+    check(result->left_foot[14]==.3f && result->right_foot[14]==-.3f && result->travel_velocity[2]==4,
+          "anatomical feet, board reference8 and motion-root travel remain distinct");
+    check(!reads.contains(bb+b::body_transform_offset),"motion-root orientation never substitutes for board reference8");
+    for(const auto& [at,bytes]:original) {
+        (void)bytes;unavailable=at;reads.clear();
+        check(!read_native_riding_pose(read,base,core,rig),"incomplete native body observation is unavailable");
+    }
+    unavailable=0;
+    reads.clear();(void)read_native_riding_pose(read,base,core,rig);const auto stable_reads=reads;
+    for(const auto& [at,count]:stable_reads)if(count>1) {
+        changed=at;reads.clear();
+        check(!read_native_riding_pose(read,base,core,rig),"owner/pool/count change during native read is refused");
+    }
+    changed=0;
+    for(unsigned fault=0;fault<8;++fault) {
+        memory=original;auto transform=matrix(0,0);
+        if(fault==0)transform[0]=0;
+        if(fault==1)transform[1]=1;
+        if(fault==2)transform[12]=std::numeric_limits<float>::quiet_NaN();
+        if(fault<3)put(rb+16*s::physics_body_size+b::body_transform_offset,transform);
+        if(fault==3)put(bb+s::body_velocity_offset,std::array<float,3>{0,0,std::numeric_limits<float>::infinity()});
+        if(fault==4)put(rb,std::uint32_t{24});
+        if(fault==5)put(bp,base+s::rig_physics_vtable);
+        if(fault==6)put(rb+20*s::physics_body_size+s::body_owner_offset,bp);
+        if(fault==7)put(bb+8*s::physics_body_size+s::body_owner_offset,rp);
+        check(!read_native_riding_pose(read,base,core,rig),"malformed transforms and foreign physical bodies are refused");
+    }
+    memory=original;reads.clear();result=read_native_riding_pose(read,base,core,rig);
+    const NativeInputOwner owner{base,0x800000,core,0x900000,rig};
+    const auto context=[](std::uint64_t at,std::uint64_t step) {
+        InputNativeContext n{true,true,{1,1,1},step,at};n.flip={true,-1,0xa00000,100,0,0,step};return n;
+    };
+    for(unsigned interval:{8u,17u,33u}) {
+        StancePhysicsSource source;auto n=context(100,1);source.publish(owner,n,result);
+        check(source.current(owner,n,100)!=nullptr,"physics source accepts the original input step");
+        auto duplicate=*result;duplicate.left_foot[14]=9;source.publish(owner,n,duplicate);
+        check(source.current(owner,n,100)->left_foot[14]==.3f,"duplicate publication cannot replace original-step physical evidence");
+        check(!source.current(owner,n,100+InputTiming::native_sample_lease_ms+1),"input polls cannot renew a physics source lease");
+        const auto next=context(100+interval,2);
+        check(!source.current(owner,next,next.sampled_at),"a later input frame cannot borrow an earlier body pose");
+        source.publish(owner,next,result);check(source.current(owner,next,next.sampled_at)!=nullptr,"30/60/120Hz source uses the original physics serial");
+        for(unsigned fault=0;fault<9;++fault) {
+            StancePhysicsSource selected;selected.publish(owner,next,result);auto other=next;auto other_owner=owner;
+            if(fault==0)++other_owner.entity;
+            if(fault==1)++other_owner.core;
+            if(fault==2)++other_owner.rig;
+            if(fault==3)++other.generations.owner;
+            if(fault==4)++other.generations.contact;
+            if(fault==5)++other.generations.action;
+            if(fault==6)++other.physics_step;
+            if(fault==7)++other.sampled_at;
+            if(fault==8)other.valid=false;
+            check(!selected.current(other_owner,other,next.sampled_at),"body source cannot rebind to different input/owner identity");
+        }
+        for(unsigned fault=0;fault<7;++fault) {
+            StancePhysicsSource selected;selected.publish(owner,next,result);auto other=context(100+2*interval,3);
+            if(fault==0)other.airborne=true;
+            if(fault==1)other.rail_family=true;
+            if(fault==2)other.flip.state=602;
+            if(fault==3)other.flip.mode=1;
+            if(fault==4)other.flip.valid=false;
+            if(fault==5)other.valid=false;
+            selected.publish(owner,other,fault==6?std::nullopt:result);
+            check(!selected.current(owner,next,next.sampled_at),"unreadable or competing native context revokes the prior source");
+        }
+        source.clear();check(!source.current(owner,next,next.sampled_at),"OFF/menu cancellation clears physical observation");
+    }
+    return checks;
+}
+}

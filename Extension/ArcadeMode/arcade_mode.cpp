@@ -1290,6 +1290,7 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
 #if defined(DINGOSDK_DEV_TOOLS)
         emit_manual_pivot_evidence(now,{});
 #endif
+        native_stance::observe_physics(owner,{},false);
         capture_native_frame.valid=false;
         native_input_state.invalidate(); motion_cleanup_state.invalidate(); physical_manual_steps.invalidate(); native_readiness.reset(); publish_input_context({}); arcade_input.invalidate_authority();
         input_capture_correlation.maintain(GetTickCount64(),{},input_telemetry.client_dropped(),capture_row);
@@ -1321,6 +1322,7 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
 #if defined(DINGOSDK_DEV_TOOLS)
         emit_manual_pivot_evidence(now,{});
 #endif
+        native_stance::observe_physics(owner,{},false);
         capture_native_frame.valid=false;
         native_input_state.invalidate(); motion_cleanup_state.invalidate(); physical_manual_steps.invalidate(); native_readiness.reset(); publish_input_context({}); arcade_input.invalidate_authority();
         input_capture_correlation.maintain(GetTickCount64(),{},input_telemetry.client_dropped(),capture_row);
@@ -1337,6 +1339,8 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
         if (clock_valid) {
             const auto frame = native_input_state.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation);
             wallplant_runtime::observe_physics(frame);
+            native_stance::observe_physics(owner,InputNativeContext::from_frame(frame),
+                                           enabled() && skater_physics::available());
             (void)motion_cleanup_state.observe(now,input_owner(owner),sample,flip,wipeout);
             capture_native_frame=frame;capture_native_words=sample.words;capture_physics_dt=seconds;
             capture_manual_pivot_motion={};
@@ -1369,6 +1373,7 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
 #if defined(DINGOSDK_DEV_TOOLS)
             emit_manual_pivot_evidence(now,{});
 #endif
+            native_stance::observe_physics(owner,{},false);
             capture_native_frame.valid=false;
             native_input_state.invalidate(); motion_cleanup_state.invalidate(); physical_manual_steps.invalidate(); native_readiness.reset(); publish_input_context({}); arcade_input.invalidate_authority();
             input_capture_correlation.maintain(GetTickCount64(),{},input_telemetry.client_dropped(),capture_row);

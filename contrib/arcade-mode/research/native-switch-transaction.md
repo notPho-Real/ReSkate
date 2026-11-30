@@ -315,3 +315,29 @@ unknown/non-game frames remain explicitly unattributed and failed unwinds consum
 the budget. Stack frames alone never establish ownership or acceptance.
 The exact helper passes 35 portable production-path checks; actual scoped callback
 and Windows compilation checks must pass before any coordinated native session.
+
+
+### Production physics source
+
+The coordinator now receives native anatomical foot bodies, the board's body8
+orientation reference and separate motion-root velocity from the existing local
+physics callback. A general supported-build reader checks body types, pool counts,
+transforms and ownership again after reading. The source retains the original
+input frame, owner and timestamp; polling cannot refresh it or attach its pose
+to a later step. OFF, menu, owner loss, unreadable data and competing contexts
+clear the source. It adds no hook, native call, input journal or pose write.
+
+These are raw native physical-body observations. On-board animation ownership,
+sole support and anatomical/nose-tail conventions still require correlation.
+Their validity flags and native actuator capabilities remain unavailable; this
+change cannot convert a body transform or derived bit into successful stance
+completion. The immutable S07 diagnostic continues to use `4440fabf`, separately
+from this later production implementation. That diagnostic passed all required
+CI (149 Windows preflight and 55 targeted tests), with its exact DLL and
+restoration protocol handed to Core.
+
+The new production readers and coordinator pass 3,615 focused checks in optimized
+and address/undefined sanitizer builds. Twelve checks execute the actual
+physical callback and port-frame implementation; the existing exact publication
+fixture also passes. Windows validation of this later change and native
+acceptance remain pending.

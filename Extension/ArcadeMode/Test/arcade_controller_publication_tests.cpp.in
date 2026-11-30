@@ -29,7 +29,7 @@ test::Fixture fixture;
 StanceTransaction& transaction=fixture.transaction;
 bool permitted=true;
 struct Port: test::Port {
-    StanceTransactionFrame frame(const NoBailSkater&,const InputNativeContext& native) const noexcept {
+    StanceTransactionFrame frame(const NoBailSkater&,const InputNativeContext& native,std::uint64_t) const noexcept {
         auto result=fixture.current;result.native=native;return result;
     }
 } native_port;
