@@ -202,3 +202,11 @@ saved Boolean values, cycles and parent graph identity. Windows production-path
 fixtures additionally exercise the actual scoped callbacks and original forwarding;
 validation of this batched descendant is pending. This is evidence collection
 for a selected native dependency, not a working stance-toggle claim.
+
+Windows targeted validation of `641bfda2` passed, including the actual native
+factory/StateFlow/tag callback fixture. Full preflight stopped at configuration:
+the controller-publication harness still extracted removed EAT lease functions.
+It now composes the current availability/request/control/delivery adapter instead.
+The replacement passes 109 exact adapter checks locally; the complete generated
+publication fixture also passes its unchanged stance routing, packet retirement,
+binding and native publication checks. No failed preflight is counted as green.
