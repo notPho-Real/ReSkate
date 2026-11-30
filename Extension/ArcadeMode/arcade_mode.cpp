@@ -2297,7 +2297,11 @@ void on_client_tick() noexcept {
         bool gameplay = enabled() && observed_clock && ui.available && !ui.in_menu && input.available;
         native_flip::tick(gameplay && focus_available);
         native_grab::tick(gameplay && focus_available);
-        native_stance::tick(score_probe_base,gameplay && focus_available);
+        // Ground stance toggling is deferred from this POC. Keep the historical
+        // experiment isolated: do not install its predicate hook or reserve
+        // controls. Native rotations, Manual Pivot and landing Revert retain
+        // their separate, verified ownership paths.
+        native_stance::tick(score_probe_base,false);
         native_held_flip::tick(score_probe_base,gameplay && focus_available && native_grab::available());
         native_manual_pose::tick(score_probe_base,gameplay && focus_available && native_grab::available());
         native_footplant::tick(score_probe_base,gameplay && focus_available && native_grab::available());

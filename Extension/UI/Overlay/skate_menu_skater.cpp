@@ -158,7 +158,7 @@ void cheats_tab(SkateMenu& menu, const Model& model, const CallbacksV3& callback
     const auto& debug = model.debug;
     begin_card(menu, "arcade-mode", "ARCADE MODE");
     bool arcade = arcade_mode::enabled();
-    if (toggle_row(menu, "Arcade Mode", "Use Arcade Controls. Changes apply immediately.", arcade,
+    if (toggle_row(menu, "Arcade Controls", "Use Arcade Controls. Changes apply immediately.", arcade,
             callbacks.queue_console_command != nullptr, arcade ? "ON" : "OFF"))
         send_console(menu, callbacks, arcade ? "arcademode on" : "arcademode off");
     const auto grab=arcade_mode::selected_grab();

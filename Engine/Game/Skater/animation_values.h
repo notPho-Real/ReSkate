@@ -89,7 +89,7 @@ inline Values read(std::uintptr_t base, std::uintptr_t core) {
                     value->boolean = true;
                     value->descriptor = node;
                     value->defaulted = true;
-                    if (!memory::peek(node + layout::key, value->key)) continue;
+                    if (!memory::peek(node + layout::key, value->key) || (value->key >> 24)) continue;
                 }
             }
             if (!value) continue;

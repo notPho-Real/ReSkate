@@ -1002,7 +1002,8 @@ void auxiliary_mode_contract() {
         }
     }
     // The actual caller supports selecting this experiment only while disabled.
-    for(auto cadence:{17u,34u})for(auto mode:{ActionExperiment::grabs,ActionExperiment::classic,ActionExperiment::revert_backside}) {
+    for(auto cadence:{8u,17u,34u})for(auto mode:{ActionExperiment::grabs,ActionExperiment::classic,ActionExperiment::revert_backside})
+    for(bool actuator:{false,true}) {
         NativeInputState producer;NativeInputOwner owner{1,2,3,4,5};auto input_storage=std::make_unique<ArcadeInput>(true);auto& input=*input_storage;
         unsigned switches{};
         const InputAdapter stance_change{&switches,[](void* context,const InputRequest& request) noexcept {
@@ -1017,13 +1018,18 @@ void auxiliary_mode_contract() {
             input.publish_native_context(frame);input.publish_authority(now,frame.owner_generation,1,true);
             return input.poll(0,now,0,0,0,0,0,true,true,false,0,rt>30,false,false,now/cadence,false,{},false,false,
                 SkatePose::riding,false,false,false,false,true,false,0,rt,mode,true,true,false,
-                {},{},{},{},{},{},{},{},{},{},stance_change);
+                {},{},{},{},{},{},{},{},{},{},actuator?stance_change:InputAdapter{});
         };
         poll(1000,0);const auto out=poll(1000+cadence,255);
         const bool enabled=mode!=ActionExperiment::grabs;
-        check(!out.action.owned&&!out.action.requested&&out.action.consume_rt==enabled&&switches==(enabled?1u:0u)&&
+        check(!out.action.owned&&!out.action.requested&&out.action.consume_rt==enabled&&switches==(enabled&&actuator?1u:0u)&&
             input.input_diagnostic(0)->recognition_count==(enabled?1u:0u),
-            "ordinary ground RT reaches only Switch in enabled modes and cannot start a hidden Revert actor");
+            "ordinary ground RT cannot start a hidden Revert, including when its stance actuator is unavailable");
+        const auto dispatched=switches;
+        actuator=true;
+        const auto held=poll(1000+2*cadence,255);
+        check(!held.action.owned&&!held.action.requested&&switches==dispatched,
+            "an unsupported ground RT stays consumed if an actuator later becomes available while held");
     }
 }
 

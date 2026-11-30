@@ -1974,7 +1974,7 @@ void tools_page(Ui &ui, ImVec2 a, ImVec2 z) {
         case parks_tab: parks_rows(rows, context); break;
         case skater_tab:
             opt_heading(rows, "ARCADE");
-            opt_toggle(rows, "Arcade Mode", arcade_mode::enabled(), console,
+            opt_toggle(rows, "Arcade Controls", arcade_mode::enabled(), console,
                        "Use Arcade controls and trick combinations.",
                        [&context](bool on) { context.run(on ? "arcademode on" : "arcademode off"); });
             skater_rows(rows, context);
