@@ -26,4 +26,22 @@ inline constexpr std::uintptr_t blend_pair=0x10d50a0;
 inline constexpr std::array<unsigned char,16> blend_pair_prefix{
     0x48,0x89,0x6c,0x24,0x20,0x56,0x57,0x41,0x57,0x48,0x83,0xec,0x70,0x48,0x8b,0x05};
 
+// Physical model jobs 116b300/116b570/1228d60 resolve the root through
+// 11f61d0, evaluate with the model+48 view, dispatch tags through11f71d0,
+// then submit to the FeatureGameState pose. Other callers are not admitted.
+inline constexpr std::uintptr_t submit=0x11e5fc0;
+inline constexpr std::array<unsigned char,16> submit_prefix{
+    0x40,0x53,0x56,0x57,0x41,0x56,0x48,0x83,0xec,0x68,0x48,0x8b,0xb4,0x24,0xb8,0x00};
+inline constexpr std::array<std::uintptr_t,3> submit_call_sites{0x116b4aa,0x116b745,0x1228f6a};
+inline constexpr std::array<std::array<unsigned char,5>,3> submit_call_prefixes{{
+    {0xe8,0x11,0xab,0x07,0x00},
+    {0xe8,0x76,0xa8,0x07,0x00},
+    {0xe8,0x51,0xd0,0xfb,0xff}}};
+// A nonzero profile+10 selects120d810's alternate route, which can queue
+// work through11e5cf0. The ordinary
+// route executes dependency kernels via11e6290/11e37e0, releases job resources
+// through120af70 and returns an empty task handle. Tag retirement is separate.
+inline constexpr std::uintptr_t submit_profile_type=0x619e350,submit_queued=0x10;
+inline constexpr std::size_t submit_profile_size=0x20;
+
 }

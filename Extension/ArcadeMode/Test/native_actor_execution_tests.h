@@ -2,6 +2,7 @@
 #include "Engine/Game/Skater/native_actor_execution.h"
 #include "Engine/Game/Skater/native_actor_parameters.h"
 #include "Engine/Game/Skater/native_pose_source.h"
+#include "Engine/Game/Skater/native_pose_submission.h"
 #include <map>
 #include <limits>
 #include <cstdio>
@@ -135,6 +136,100 @@ inline unsigned run() {
     const auto check=[&](bool valid,const char* message) {
         ++checks;if(!valid){std::fprintf(stderr,"FAIL native actor execution: %s\n",message);std::exit(1);}
     };
+    {
+        namespace p=game::build::v20260929::native_pose;
+        constexpr std::uintptr_t profile=0x47000000,output=0x48000000,composed=0x46000000,original_job=0x39000000;
+        const auto submission_fixture=[&]() {
+            auto memory=fixture();physical_pose(memory);
+            memory.put(base+p::submit,p::submit_prefix);
+            for(std::size_t i=0;i<p::submit_call_sites.size();++i)
+                memory.put(base+p::submit_call_sites[i],p::submit_call_prefixes[i]);
+            memory.put(profile,std::array<unsigned char,p::submit_profile_size>{});
+            memory.put(profile,base+p::submit_profile_type);
+            memory.put(profile+p::submit_queued,std::uint8_t{});
+            memory.put(composed,std::uint32_t{1});return memory;
+        };
+        {
+            auto memory=submission_fixture();const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+            NativePoseSubmissionBinding binding;
+            check(binding.bind(read,base),"physical submission and each original caller authenticate");
+            for(std::size_t i=0;i<p::submit_prefix.size();++i) {
+                memory.bytes[base+p::submit+i]^=1;
+                check(!binding.bind(read,base),"changed physical submission entry refuses composition");
+                memory.bytes[base+p::submit+i]^=1;
+            }
+            for(auto site:p::submit_call_sites)for(std::size_t i=0;i<5;++i) {
+                memory.bytes[base+site+i]^=1;
+                check(!binding.bind(read,base),"changed direct physical caller refuses composition");
+                memory.bytes[base+site+i]^=1;
+            }
+        }
+        for(auto site:p::submit_call_sites) {
+            auto memory=submission_fixture();const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+            NativePoseSubmissionBinding binding;check(binding.bind(read,base),"submission fixture binds");
+            Calls actor_calls{memory};BlendCalls blend_calls{memory};NativeActorExecution execution;
+            check(execution.create(read,actor_calls,base,asset,context,view),"submission owns its actor before evaluation");
+            const NativePoseSubmissionArguments args{output,builder,original_job,owner,view,profile};
+            unsigned originals{};std::uintptr_t submitted{};
+            const auto original=[&](auto slot,auto job_builder,auto job,auto destination,auto model_view,auto native_profile) {
+                ++originals;submitted=job;
+                check(slot==output && job_builder==builder && destination==owner && model_view==view && native_profile==profile,
+                      "physical submission preserves every native argument except the composed job");return slot;
+            };
+            const auto compose=[&](const auto& input,const NativePoseSource& source)->std::optional<std::uintptr_t> {
+                check(source.pose==owner && input.job==original_job,"composer receives the authenticated physical destination");
+                if(!execution.evaluate(read,actor_calls,evaluation,1.f,1))return std::nullopt;
+                return execution.blend_original(read,blend_calls,evaluation,1,input.job,0.5f);
+            };
+            auto result=with_native_pose_submission(read,binding,base,base+site+5,view,args,compose,original);
+            check(result.native_result==output && result.composed && result.source_current_after_return && submitted==composed &&
+                  originals==1 && actor_calls.evaluates==1 && blend_calls.blends==1,
+                  "owned actor evaluation and blend flow through the original physical submission exactly once");
+            result=with_native_pose_submission(read,binding,base,base+site+5,view,args,compose,original);
+            check(!result.composed && !result.source_current_after_return && submitted==original_job && originals==2 &&
+                  actor_calls.evaluates==1 && blend_calls.blends==1,"duplicate step preserves native submission without advancing owned actor twice");
+        }
+        for(unsigned variant=0;variant<19;++variant) {
+            auto memory=submission_fixture();const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+            NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission fixture binds");
+            NativePoseSubmissionArguments args{output,builder,original_job,owner,view,profile};
+            auto caller=base+p::submit_call_sites[0]+5;auto local_view=view;
+            if(variant==0)caller++;
+            if(variant==1)local_view=foreign;
+            if(variant==2)args.destination=foreign;
+            if(variant==3)memory.put(profile+p::submit_queued,std::uint8_t{1});
+            if(variant==4)memory.put(profile,foreign);
+            if(variant==5)args.job=empty_pose;
+            if(variant==6)args.builder=0;
+            if(variant==7)memory.put(0x41000000+p::pose,foreign);
+            if(variant==8)args.output=0;
+            if(variant==9)memory.bytes.erase(original_job);
+            unsigned originals{},compositions{};std::uintptr_t submitted{};
+            const auto compose=[&](const auto&,const auto&)->std::optional<std::uintptr_t> {
+                ++compositions;
+                if(variant==10)return std::nullopt;
+                if(variant==11)return empty_pose;
+                if(variant==12)return foreign;
+                if(variant==13)memory.put(0x41000000+p::provider,foreign);
+                if(variant==14)memory.put(profile+p::submit_queued,std::uint8_t{1});
+                if(variant==15)return original_job;
+                if(variant==18)memory.put(profile+sizeof(std::uintptr_t),foreign);
+                return composed;
+            };
+            const auto original=[&](auto slot,auto job_builder,auto job,auto destination,auto model_view,auto native_profile) {
+                ++originals;submitted=job;
+                check(slot==args.output && job_builder==args.builder && destination==args.destination && model_view==args.view &&
+                      native_profile==args.profile,"unsupported submission preserves original native arguments");
+                if(variant==16)memory.put(0x41000000+p::provider,foreign);
+                return variant==17?foreign:slot;
+            };
+            const auto result=with_native_pose_submission(read,binding,base,caller,local_view,args,compose,original);
+            check(originals==1 && compositions==(variant<10?0u:1u),"invalid inputs skip composition and original always runs once");
+            check(result.composed==(variant==16 || variant==17) && !result.source_current_after_return &&
+                  submitted==((variant==16 || variant==17)?composed:args.job),"invalid or changing ownership cannot report a stable composed return");
+            check(result.native_result==(variant==17?foreign:args.output),"original native return is preserved without fabricated success");
+        }
+    }
     {
         namespace p=game::build::v20260929::native_pose;
         auto m=fixture();physical_pose(m);m.put(base+p::blend_pair,p::blend_pair_prefix);

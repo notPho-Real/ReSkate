@@ -579,3 +579,53 @@ component passed Windows workflow `46518246396`, 55/55 tests after its typed-byt
 comparison repair. Both preferred stances, physical travel/support, persistent
 commitment, downstream tricks and OFF restoration still need exact-candidate
 native acceptance.
+
+
+### Physical native pose submission boundary
+
+The blend component `070b15d5` passed targeted Windows workflow `46522596129`,
+55/55 tests, including stance input and the actual producer wrappers. No runtime
+DLL or hardware installation was requested for that component.
+
+The physical publication dependency is now traced in the supported binary.
+Model jobs `116b300`, `116b570` and `1228d60` read FeatureGameState's pose,
+resolve the real root controller through `11f61d0`, evaluate it with the live
+builder and model view, dispatch native events through `11f71d0`, and submit
+the resulting job to that same physical pose through `11e5fc0`. The root getter
+uses descriptor `7271e70` and runtime `+10`. It is distinct from the previously
+examined definition getter `11f18c0`; no root-controller replacement is needed
+at the submission boundary.
+
+For the ordinary profile, submission builds the dependency graph through
+`11e58b0`, executes kernels via `11e6290` / `11e37e0`, releases job resources
+through `120af70`, and returns an empty task handle in the original output slot.
+A different profile branch reaches `120d810` / `11e5cf0` and can queue work.
+The adapter refuses that branch; an arbitrary elapsed frame is not a retirement
+proof. Animation event retirement remains separate from pose-job execution.
+
+The new production submission adapter authenticates the entry and three exact
+native call sites. It accepts only the current local model view, matching
+physical destination and unchanged ordinary native profile. The composer may
+return a new job built in the current builder. Only that job argument changes;
+the native output slot, destination, view, builder and profile are preserved,
+and the original function is invoked exactly once even when admission fails.
+Unknown, missing, empty, unchanged or foreign results cannot synthesize a
+composition. The adapter returns the original native result and separately
+reports whether the physical source identity still matches after return.
+Neither report establishes stance completion.
+
+The focused production-path tests exercise actor evaluation, native blend and
+submission together, including all three callers, duplicate steps, wrong bytes,
+foreign owners, queued profiles, invalid jobs and identity/profile changes.
+All 4,390 checks pass with strict warnings in optimized and address/undefined
+sanitizer builds. This adapter is not yet installed as a runtime hook. The
+current native-delta/owner scope, source-asset lifetime, cancellation and native
+stance commitments must be connected before enabling the Arcade port.
+
+A bounded closed-game request for six existing entry/exit sequence and clip
+metadata records is prepared with Core. It requires no launch, input, DLL or
+preference change. The already decoded crossing clip starts with one foot away
+from the board, so authored entry/exit and native support cannot be assumed.
+No extracted assets enter the repository. Route C remains selected and the
+bidirectional ground RT toggle remains unavailable pending the complete native
+transaction and physical acceptance.
