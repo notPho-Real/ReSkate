@@ -629,3 +629,33 @@ from the board, so authored entry/exit and native support cannot be assumed.
 No extracted assets enter the repository. Route C remains selected and the
 bidirectional ground RT toggle remains unavailable pending the complete native
 transaction and physical acceptance.
+
+
+### Standalone clip execution
+
+The selected foot-crossing asset is a `ClipControllerAsset`, not an actor sequence.
+Supported-build constructor `1127db0` installs asset type `6197be8` and factory
+interface `6197c70` at `+28`; slot `+18` invokes `10e7e40`. That factory calls
+`10e46d0` and transfers one controller reference. Its native `ClipController`
+(`618c138`) and `ExtendedClipController` (`618c2d8`) evaluate through `10ecd40`
+and `10ed240`. Both use the shared `11f3fe0` owner/provider/definition/tag-bundle
+initialization, native clock `+1c`, and `11f4640` / `11f7b10` tag queue path.
+The extended type is not evidence that the authored clip loops.
+
+Owned execution now supports this separate factory binding and both returned
+runtime types, reusing the existing physical blend and retirement lifecycle.
+Asset/runtime family mismatches are rejected. Standalone initialization currently
+accepts only native defaults: actor mirroring parameters must not be silently
+passed to a factory that queries a different parameter interface. No clip, pose,
+heading or stance flags are rewritten. Asset/model lifetime must still be held by
+the owning serialized native job.
+
+Focused strict and sanitizer tests pass 4,562 checks, including both clip runtime
+paths at half/one/two native tick deltas, repeated polling, physical composition,
+wrong factory/type/owner rejection, cancellation and pending native tags. The
+preceding submission adapter passed Windows run `46526627803`, 55/55 tests.
+These results establish callable transaction components, not gameplay acceptance.
+Runtime wiring, supported riding entry/exit, persistent stance commitment and
+native downstream interpretation remain required before enabling ground RT.
+Core has queued the six-range closed-game S09 asset read for the entry/exit
+trajectory question; the Switch worktree has not accessed the hardware.

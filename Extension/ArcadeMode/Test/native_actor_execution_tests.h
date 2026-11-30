@@ -50,6 +50,16 @@ inline Memory fixture(bool optimized=false) {
     m.put(type+a::evaluate_slot,base+(optimized?a::optimized_evaluate:a::ordinary_evaluate));
     m.put(type+a::destroy_slot,base+a::destroy);return m;
 }
+inline Memory clip_fixture(bool extended=false) {
+    auto m=fixture();
+    m.put(base+a::clip_factory,a::clip_factory_prefix);m.put(base+a::clip_evaluate,a::clip_evaluate_prefix);
+    m.put(base+a::extended_clip_evaluate,a::extended_clip_evaluate_prefix);
+    m.put(asset,base+a::clip_asset_type);m.put(asset+a::factory_interface,base+a::clip_factory_interface_type);
+    m.put(base+a::clip_factory_interface_type+a::factory_slot,base+a::clip_factory);
+    const auto type=base+a::clip_runtime_types[extended?1:0];
+    m.put(actor,type);m.put(type+a::evaluate_slot,base+(extended?a::extended_clip_evaluate:a::clip_evaluate));
+    m.put(type+a::destroy_slot,base+a::destroy);return m;
+}
 inline void tags(Memory& m) {
     m.put(actor+a::controller_tag_bundle,bundle);m.put(bundle+a::tag_bundle_begin,entries);
     m.put(bundle+a::tag_bundle_end,entries+sizeof(std::uintptr_t));m.put(entries,collection);
@@ -67,11 +77,11 @@ struct Calls {
     Memory& memory;
     unsigned creates{},evaluates{},releases{};
     bool fail_create{},fail_evaluate{},no_advance{};
-    std::uintptr_t produced_pose{pose},called_function{};
+    std::uintptr_t produced_pose{pose},called_function{},factory_function{};
     bool arguments_valid{true};
     bool bound(std::uintptr_t value) const {return value==base;}
-    bool create(std::uintptr_t input,std::uintptr_t input_context,std::uintptr_t& output) {
-        ++creates;arguments_valid&=input==asset && input_context==context;
+    bool create(std::uintptr_t function,std::uintptr_t input,std::uintptr_t input_context,std::uintptr_t& output) {
+        ++creates;factory_function=function;arguments_valid&=input==asset && input_context==context;
         output=fail_create?0:actor;return true;
     }
     bool evaluate(std::uintptr_t function,std::uintptr_t instance,std::uintptr_t input_context,float delta,std::uintptr_t& output) {
@@ -409,6 +419,55 @@ inline unsigned run() {
         m.put(parent_view+p::parent,std::uintptr_t{});
         check(!read_native_pose_source([&](auto at,auto& value){return m.read(at,value);},base,view),
             "missing occupied cell never falls back to the shared default");
+    }
+    // Exercise standalone asset dispatch through the same owned execution and
+    // physical blend path, including native tag retirement after cancellation.
+    for(bool extended:{false,true})for(float delta:{0.5f,1.f,2.f}) {
+        auto m=clip_fixture(extended);physical_pose(m);tags(m);
+        const auto read=[&](auto at,auto& value){return m.read(at,value);};
+        NativeActorFunctions functions;NativeActorExecution execution;Calls calls{m};BlendCalls blend{m};
+        check(functions.bind_clip(read,base),"standalone clip functions authenticate independently");
+        check(execution.create(read,calls,base,asset,context,view) && calls.factory_function==base+a::clip_factory,
+              "standalone clip uses its actual factory rather than the actor factory");
+        for(std::uint64_t step=1;step<=4;++step) {
+            const auto result=execution.evaluate(read,calls,evaluation,delta,step);
+            check(result && result->advanced && result->pose==pose &&
+                  calls.called_function==base+(extended?a::extended_clip_evaluate:a::clip_evaluate),
+                  "native clip time and pose result remain independently observed");
+            check(execution.blend_original(read,blend,evaluation,step,0x39000000,0.5f).has_value(),
+                  "clip job composes with original physical source in the owning job");
+            check(!execution.evaluate(read,calls,evaluation,delta,step) &&
+                  !execution.blend_original(read,blend,evaluation,step,0x39000000,0.5f),
+                  "duplicate native polling cannot evaluate or compose the clip again");
+        }
+        m.put(flags,std::uint8_t{1});execution.stop();
+        check(!execution.evaluate(read,calls,evaluation,delta,5) && !execution.release_reference(read,calls),
+              "cancelled clip cannot evaluate or release pending native tags");
+        m.put(flags,std::uint8_t{});
+        check(execution.release_reference(read,calls) && calls.releases==1 && calls.arguments_valid && blend.arguments_valid,
+              "retired clip releases precisely its factory reference");
+    }
+    for(auto entry:{a::clip_factory,a::clip_evaluate,a::extended_clip_evaluate,a::destroy}) {
+        for(std::uintptr_t byte=0;byte<16;++byte) {
+            auto m=clip_fixture();m.bytes[base+entry+byte]^=1;
+            NativeActorFunctions functions;
+            check(!functions.bind_clip([&](auto at,auto& value){return m.read(at,value);},base),
+                  "every changed native clip entry byte refuses the binding");
+        }
+    }
+    for(unsigned fault=0;fault<6;++fault) {
+        auto m=clip_fixture();Calls calls{m};NativeActorExecution execution;
+        if(fault==0)m.put(asset+a::factory_interface,base+a::factory_interface_type);
+        if(fault==1)m.put(base+a::clip_factory_interface_type+a::factory_slot,base+a::factory);
+        if(fault==2)m.put(context+a::construction_parameters,parameters);
+        if(fault==3)m.put(context+a::construction_view,foreign);
+        if(fault==4)m.put(actor,base+a::actor_runtime_types[0]);
+        if(fault==5)m.put(base+a::clip_runtime_types[0]+a::evaluate_slot,base+a::ordinary_evaluate);
+        const auto read=[&](auto at,auto& value){return m.read(at,value);};
+        check(!execution.create(read,calls,base,asset,context,view),
+              "wrong factory family, parameters, owner or returned runtime cannot make a clip ready");
+        check(calls.creates==(fault<4?0u:1u) && !execution.evaluate(read,calls,evaluation,1.f,1),
+              "rejected clip contracts never invoke native evaluation");
     }
     for(bool optimized:{false,true})for(float delta:{0.5f,1.f,2.f}) {
         auto m=fixture(optimized);Calls calls{m};NativeActorExecution execution;

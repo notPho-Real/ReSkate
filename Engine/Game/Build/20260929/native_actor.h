@@ -35,6 +35,21 @@ inline constexpr std::uintptr_t construction_parameters=0x18,construction_view=0
 inline constexpr std::uintptr_t asset_loop_point=0x70;
 inline constexpr std::array<unsigned char,16> factory_prefix{
     0x4c,0x8b,0xdc,0x53,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xec,0x78,0x8b,0x79,0x50};
+// Standalone ClipControllerAsset constructor 1127db0 installs primary6197be8
+// and the +28 factory interface6197c70. Factory10e7e40 constructs10e46d0;
+// it selects plain or extended playback while retaining the same base owner,
+// provider, definition and tag bundle initialized by11f3fe0. Neither variant
+// consumes ActorController Mirrored parameters or commits persistent stance.
+inline constexpr std::uintptr_t clip_asset_type=0x6197be8,clip_factory_interface_type=0x6197c70;
+inline constexpr std::uintptr_t clip_factory=0x10e7e40;
+inline constexpr std::array<std::uintptr_t,2> clip_runtime_types{0x618c138,0x618c2d8};
+inline constexpr std::uintptr_t clip_evaluate=0x10ecd40,extended_clip_evaluate=0x10ed240;
+inline constexpr std::array<unsigned char,16> clip_factory_prefix{
+    0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18,0x41,0x56,0x48,0x83,0xec,0x30};
+inline constexpr std::array<unsigned char,16> clip_evaluate_prefix{
+    0x48,0x8b,0xc4,0x48,0x89,0x58,0x18,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x81};
+inline constexpr std::array<unsigned char,16> extended_clip_evaluate_prefix{
+    0x48,0x8b,0xc4,0x48,0x89,0x58,0x18,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x8d};
 // SignalDrivenBlendSpaceControllerAsset ctor12ac440 and runtime ctor12b26f0.
 // The latter owns a master clock/tag controller and a separate pose subject.
 inline constexpr std::uintptr_t blendspace_asset_type=0x61c0f08,blendspace_type=0x61c1c48;

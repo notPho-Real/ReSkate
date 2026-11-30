@@ -16,6 +16,9 @@ NativeTagRetirement native_actor_tag_retirement(Reader&& read,std::uintptr_t bas
     std::uintptr_t type{},bundle{},begin{},end{},queue{},alternative{},after{};
     if(!pointer(base) || !pointer(controller) || !read(controller,type))return NativeTagRetirement::unknown;
     bool known{};for(const auto rva:a::actor_runtime_types)known|=type==base+rva;
+    // Standalone clips share11f3fe0's bundle ownership and11f4640/11f7b10's
+    // queue path. A stopped clip still waits for those native tags to retire.
+    for(const auto rva:a::clip_runtime_types)known|=type==base+rva;
     if(!known || !read(controller+a::controller_tag_bundle,bundle))return NativeTagRetirement::unknown;
     if(!bundle)return read(controller,after) && after==type &&
         read(controller+a::controller_tag_bundle,after) && !after?

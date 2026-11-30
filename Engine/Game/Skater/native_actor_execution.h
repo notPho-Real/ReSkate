@@ -19,6 +19,13 @@ bool code(Reader& read,std::uintptr_t at,const std::array<unsigned char,N>& expe
 inline std::uintptr_t evaluator(std::uintptr_t base,std::uintptr_t type) noexcept {
     if(type==base+a::actor_runtime_types[0])return base+a::ordinary_evaluate;
     if(type==base+a::actor_runtime_types[2])return base+a::optimized_evaluate;
+    if(type==base+a::clip_runtime_types[0])return base+a::clip_evaluate;
+    if(type==base+a::clip_runtime_types[1])return base+a::extended_clip_evaluate;
+    return 0;
+}
+inline std::uintptr_t asset_type(std::uintptr_t base,std::uintptr_t type) noexcept {
+    if(type==base+a::actor_runtime_types[0] || type==base+a::actor_runtime_types[2])return base+c::actor_type;
+    if(type==base+a::clip_runtime_types[0] || type==base+a::clip_runtime_types[1])return base+a::clip_asset_type;
     return 0;
 }
 }
@@ -29,32 +36,47 @@ inline std::uintptr_t evaluator(std::uintptr_t base,std::uintptr_t type) noexcep
 // entry checks. No function here changes an existing graph's controller slots.
 class NativeActorFunctions {
     std::uintptr_t base_{};
+    bool clips_{};
 public:
     template<class Reader>
     bool bind(Reader&& read,std::uintptr_t base) noexcept {
         using namespace native_actor_execution_detail;
-        base_=0;
+        base_=0;clips_=false;
         if(!pointer(base) || !code(read,base+a::factory,a::factory_prefix) ||
            !code(read,base+a::ordinary_evaluate,a::ordinary_evaluate_prefix) ||
            !code(read,base+a::optimized_evaluate,a::optimized_evaluate_prefix) ||
            !code(read,base+a::destroy,a::destroy_prefix))return false;
         base_=base;return true;
     }
+    // A clip binding is deliberately separate: the actor factory must never
+    // receive a ClipControllerAsset through its similarly shaped interface.
+    template<class Reader>
+    bool bind_clip(Reader&& read,std::uintptr_t base) noexcept {
+        using namespace native_actor_execution_detail;
+        base_=0;clips_=false;
+        if(!pointer(base) || !code(read,base+a::clip_factory,a::clip_factory_prefix) ||
+           !code(read,base+a::clip_evaluate,a::clip_evaluate_prefix) ||
+           !code(read,base+a::extended_clip_evaluate,a::extended_clip_evaluate_prefix) ||
+           !code(read,base+a::destroy,a::destroy_prefix))return false;
+        base_=base;clips_=true;return true;
+    }
     bool bound(std::uintptr_t base) const noexcept {return base_ && base_==base;}
 
 private:
     friend class NativeActorExecution;
 #if defined(_WIN32)
-    bool create(std::uintptr_t asset,std::uintptr_t context,std::uintptr_t& output) const noexcept {
+    bool create(std::uintptr_t function,std::uintptr_t asset,std::uintptr_t context,std::uintptr_t& output) const noexcept {
         using namespace native_actor_execution_detail;
-        if(!base_)return false;
+        if(!base_ || function!=base_+(clips_?a::clip_factory:a::factory))return false;
         using Factory=std::uintptr_t*(*)(std::uintptr_t,std::uintptr_t*,std::uintptr_t);
-        return reinterpret_cast<Factory>(base_+a::factory)(asset+a::factory_interface,&output,context)==&output;
+        return reinterpret_cast<Factory>(function)(asset+a::factory_interface,&output,context)==&output;
     }
     bool evaluate(std::uintptr_t function,std::uintptr_t actor,std::uintptr_t context,float delta,
                   std::uintptr_t& output) const noexcept {
         using namespace native_actor_execution_detail;
-        if(!base_ || (function!=base_+a::ordinary_evaluate && function!=base_+a::optimized_evaluate))return false;
+        if(!base_ || (clips_?
+            (function!=base_+a::clip_evaluate && function!=base_+a::extended_clip_evaluate):
+            (function!=base_+a::ordinary_evaluate && function!=base_+a::optimized_evaluate)))return false;
         using Evaluate=std::uintptr_t*(*)(std::uintptr_t,std::uintptr_t*,float,std::uintptr_t);
         return reinterpret_cast<Evaluate>(function)(actor,&output,delta,context)==&output;
     }
@@ -70,7 +92,7 @@ private:
         }
     }
 #else
-    bool create(std::uintptr_t,std::uintptr_t,std::uintptr_t&) const=delete;
+    bool create(std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t&) const=delete;
     bool evaluate(std::uintptr_t,std::uintptr_t,std::uintptr_t,float,std::uintptr_t&) const=delete;
     void release(std::uintptr_t) const=delete;
 #endif
@@ -82,12 +104,12 @@ struct NativeActorPoseResult {
     float before_tick{},after_tick{};
     bool advanced{};
 };
-// Owns the factory's one reference. Explicit close is required on the owning
-// animation job; an arbitrary-thread destructor must not call native code.
+// Owns the actor or standalone clip factory's one reference. Explicit close is
+// required on the owning animation job; an arbitrary-thread destructor must not call native code.
 // Stop prevents further evaluation. It does not cancel queued animation tags,
 // blend a pose back to riding, or report a gameplay transition complete.
 class NativeActorExecution {
-    std::uintptr_t base_{},actor_{},asset_{},type_{},view_{},owner_{},provider_{},definition_{};
+    std::uintptr_t base_{},actor_{},asset_{},asset_type_{},type_{},view_{},owner_{},provider_{},definition_{};
     std::uint64_t last_step_{},last_blend_step_{};
     std::uintptr_t last_pose_{},last_context_{},last_builder_{};
     std::array<std::uint32_t,4> guid_{};
@@ -96,11 +118,11 @@ class NativeActorExecution {
     bool current(Reader& read) const noexcept {
         using namespace native_actor_execution_detail;
         std::uintptr_t value{};std::int32_t count{};std::array<std::uint32_t,4> guid{};
-        return actor_ && evaluator(base_,type_) &&
+        return actor_ && evaluator(base_,type_) && asset_type(base_,type_)==asset_type_ &&
             read(actor_,value) && value==type_ &&
             read(actor_+a::references,count) && count>0 &&
             read(actor_+c::actor_asset,value) && value==asset_ &&
-            read(asset_,value) && value==base_+c::actor_type &&
+            read(asset_,value) && value==asset_type_ &&
             read(asset_-c::asset_guid_prefix,guid) && guid==guid_ &&
             read(actor_+a::controller_owner,value) && value==owner_ &&
             read(actor_+a::controller_provider,value) && value==provider_ &&
@@ -122,15 +144,21 @@ public:
         if(state_!=NativeActorExecutionState::empty || !calls.bound(base) ||
            !pointer(base) || !pointer(asset) || !pointer(context) || !pointer(expected_view))return false;
         std::uintptr_t type{},secondary{},function{},owner{},provider{},definition{},view{},parameters{},after{};
-        if(!read(asset,type) || type!=base+c::actor_type ||
-           !read(asset-c::asset_guid_prefix,guid_) ||
-           !read(asset+a::factory_interface,secondary) || secondary!=base+a::factory_interface_type ||
-           !read(secondary+a::factory_slot,function) || function!=base+a::factory ||
+        if(!read(asset,type) || (type!=base+c::actor_type && type!=base+a::clip_asset_type))return false;
+        const bool clip=type==base+a::clip_asset_type;
+        if(!read(asset-c::asset_guid_prefix,guid_) ||
+           !read(asset+a::factory_interface,secondary) ||
+           secondary!=base+(clip?a::clip_factory_interface_type:a::factory_interface_type) ||
+           !read(secondary+a::factory_slot,function) || function!=base+(clip?a::clip_factory:a::factory) ||
            !read(context+a::construction_owner,owner) || !pointer(owner) ||
            !read(context+a::construction_provider,provider) || !pointer(provider) ||
            !read(context+a::construction_definition,definition) || !pointer(definition) ||
            !read(context+a::construction_view,view) || view!=expected_view ||
            !read(context+a::construction_parameters,parameters))return false;
+        // The standalone factory queries a different parameter interface.
+        // Default initialization is supported; do not silently ignore an actor
+        // mirror/start request until that clip parameter contract is bound.
+        if(clip && parameters)return false;
         if(parameters) {
             const auto actor_parameters=read_native_actor_parameters(read,base,parameters);
             const auto clip_parameters=read_native_clip_parameters(read,base,parameters);
@@ -142,9 +170,9 @@ public:
            !read(context+a::construction_provider,after) || after!=provider ||
            !read(context+a::construction_definition,after) || after!=definition ||
            !read(context+a::construction_view,after) || after!=view)return false;
-        base_=base;asset_=asset;view_=view;owner_=owner;
-        const bool returned=calls.create(asset,context,actor_);
-        if(!actor_) {base_=asset_=view_=owner_=0;return false;}
+        base_=base;asset_=asset;asset_type_=type;view_=view;owner_=owner;
+        const bool returned=calls.create(function,asset,context,actor_);
+        if(!actor_) {base_=asset_=asset_type_=view_=owner_=0;return false;}
         // Keep an unexpected result quarantined instead of destroying through
         // an unrecognized table. This is a contract failure, never readiness.
         // The optimized factory may derive a new provider pair. Own and check
@@ -224,7 +252,7 @@ public:
            !calls.bound(base_) || !current(read) ||
            native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
         const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
-        calls.release(actor);base_=asset_=type_=view_=owner_=provider_=definition_=0;
+        calls.release(actor);base_=asset_=asset_type_=type_=view_=owner_=provider_=definition_=0;
         last_step_=last_blend_step_=0;last_pose_=last_context_=last_builder_=0;return true;
     }
 };
