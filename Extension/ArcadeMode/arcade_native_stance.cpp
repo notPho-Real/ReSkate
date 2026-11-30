@@ -13,6 +13,7 @@
 #include <Windows.h>
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Engine/Game/Skater/native_bool_default.h"
+#include "Engine/Game/Build/supported_build.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
 #include "Engine/Game/Skater/native_animation_transaction_observation.h"
 #include <intrin.h>
@@ -74,6 +75,10 @@ struct ProducerRow {
     unsigned property{};
     BlendspaceScope blendspace{};
     BoolTagScope tag{};
+    StateFlowScope parent{};
+    std::array<std::uintptr_t,24> commit_route_rvas{};
+    unsigned commit_route_depth{};
+    bool commit_route_attempted{};
     std::uintptr_t view{};
     bool local_view{};
     int before{-1},after{-1};
@@ -117,6 +122,7 @@ struct ProducerCapture {
     std::array<std::uintptr_t,producer_names.size()> descriptors{};
     std::array<ProducerRow,4096> rows{};
     std::size_t count{},drained{};
+    unsigned commit_route_attempts{};
     std::array<ActorRow,4096> actors{};
     std::size_t actor_count{},actors_drained{};
     std::uint64_t actor_rejected{},actor_started{},actor_paired{},actor_foreign_view{};
@@ -135,6 +141,26 @@ struct ProducerCapture {
 // invokes the setter except the original game invocation being observed.
 using BoolSetter=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,std::uint8_t);
 BoolSetter original_bool_setter{};
+// S04 reached the real mode2 commitment without the selected shuffle actor.
+// Retain the existing parent scope and one bounded native call route at that
+// precise event, so graph ownership does not depend on a guessed clip GUID.
+// Non-game frames retain their positions as zero RVAs; a stack is not ownership.
+template<class Capture>
+void capture_commit_route(ProducerRow& row,std::uintptr_t base,Capture capture) noexcept {
+    if(row.property || !row.local_view || !row.owner_current || !row.tag.epoch ||
+       row.tag.epoch!=producer.epoch || row.tag.mode!=2 || row.tag.source<0 || row.tag.source>1 ||
+       row.before<0 || row.before>1 || row.after!=static_cast<int>(row.requested) ||
+       row.after==row.before || row.after!=1-row.tag.source || producer.commit_route_attempts>=4)return;
+    ++producer.commit_route_attempts;row.commit_route_attempted=true;
+    std::array<void*,24> frames{};
+    row.commit_route_depth=std::min<unsigned>(capture(frames.data(),static_cast<unsigned>(frames.size())),
+                                            static_cast<unsigned>(frames.size()));
+    for(unsigned i=0;i<row.commit_route_depth;++i) {
+        const auto at=reinterpret_cast<std::uintptr_t>(frames[i]);
+        if(at>=base && at-base<supported_build::game_image_size)row.commit_route_rvas[i]=at-base;
+    }
+}
+
 int producer_value(std::uintptr_t base,std::uintptr_t descriptor,std::uintptr_t model,
                    std::uint32_t& key) noexcept {
     if(!memory::peek(descriptor+animation::key,key))return -1;
@@ -170,6 +196,7 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
        executing_bool_tag.descriptor==descriptor && executing_bool_tag.model+animation::model_state==model)
         row.tag=executing_bool_tag;
     if(executing_blendspace.epoch && executing_blendspace.epoch==producer.epoch)row.blendspace=executing_blendspace;
+    if(executing_stateflow.epoch && executing_stateflow.epoch==producer.epoch)row.parent=executing_stateflow;
     const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     row.caller=caller>=current.base?caller-current.base:0;
     std::uintptr_t resource{};
@@ -186,6 +213,9 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
     const auto native_error=GetLastError();
     row.after=producer_value(current.base,descriptor,model,row.key_after);
     row.owner_current=no_bail_skater(current) && current==producer.owner;
+    capture_commit_route(row,producer.owner.base,[](void** frames,unsigned count) {
+        return CaptureStackBackTrace(1,static_cast<DWORD>(count),frames,nullptr);
+    });
     if(producer.count<producer.rows.size())producer.rows[producer.count++]=row;
     else producer.dropped.fetch_add(1,std::memory_order_relaxed);
     SetLastError(native_error);return result;
@@ -440,10 +470,18 @@ void drain_producers() noexcept {
     for(std::size_t i=0;i<count;++i) {
         const auto& row=rows[i];
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} blendspace={} master={} subject={} blendspace_view={} view={} local_view={} tag={} tag_mode={} tag_snapshot={} tag_source={} physical_completion=unverified.",
+            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} blendspace={} master={} subject={} blendspace_view={} view={} local_view={} tag={} tag_mode={} tag_snapshot={} tag_source={} parent={} parent_asset={} parent_child={} parent_view={} parent_mirrored={} parent_guid_words_le={:08x},{:08x},{:08x},{:08x} commit_route_attempted={} commit_route_depth={} physical_completion=unverified.",
             epoch,row.ms,row.property,row.requested,row.before,row.after,row.key_before,row.key_after,
             row.caller,row.expression,row.instance,row.state,row.owner_current,
-            row.blendspace.controller,row.blendspace.master,row.blendspace.subject,row.blendspace.view,row.view,row.local_view,row.tag.tag,row.tag.mode,row.tag.snapshot,row.tag.source);
+            row.blendspace.controller,row.blendspace.master,row.blendspace.subject,row.blendspace.view,row.view,row.local_view,row.tag.tag,row.tag.mode,row.tag.snapshot,row.tag.source,
+            row.parent.sample.controller,row.parent.sample.asset,row.parent.sample.child,row.parent.sample.view,
+            row.parent.epoch?static_cast<int>(row.parent.sample.mirrored):-1,
+            row.parent.sample.guid[0],row.parent.sample.guid[1],row.parent.sample.guid[2],row.parent.sample.guid[3],
+            row.commit_route_attempted,row.commit_route_depth);
+        for(unsigned frame=0;frame<row.commit_route_depth;++frame)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE COMMIT ROUTE: epoch={} ms={} tag={} frame={} game_rva={} ownership=unattributed.",
+                epoch,row.ms,row.tag.tag,frame,row.commit_route_rvas[frame]);
     }
     for(std::size_t i=0;i<actor_count;++i) {
         const auto& row=actors[i];const auto& a=row.sample;const auto& g=a.guid_words;
@@ -658,7 +696,7 @@ bool capture_producers(unsigned milliseconds) noexcept {
         HookBatch batch;if(hook_enable(target)!=HookOk)return false;producer.bool_tag_attached=true;
     }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
-    producer.count=producer.drained=0;
+    producer.count=producer.drained=0;producer.commit_route_attempts=0;
     producer.actor_count=producer.actors_drained=0;producer.actor_rejected=0;
     producer.actor_started=producer.actor_paired=producer.actor_foreign_view=0;
     producer.factory_count=producer.factories_drained=0;

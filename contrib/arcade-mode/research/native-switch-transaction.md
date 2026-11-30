@@ -284,3 +284,34 @@ The board-direction regression fix at `7270a87e` passed exact Windows preflight
 (149/149), targeted tests, policy, Linux, macOS, runtime and Deck packaging in
 run `46349544546`. Integration and release publication were skipped by policy.
 No new hardware deployment was performed for that implementation change.
+
+
+### Existing trajectory inspection after S04
+
+The owner reaffirmed authorization for necessary work. Core completed two bounded
+closed-game exports, S05 (eight records, 47,133 bytes) and S06 (three dependencies,
+2,186 bytes), preserving the exact installation, score pack and all 188 snapshots.
+The existing pinned decoders and authenticated rig/channel maps were reused;
+extracted data remains private and is not repository content.
+
+The existing switch-setup-from-push mongo clip has a board-fixed authored foot
+crossing: right-minus-left longitudinal separation changes from about -0.919 m
+to +0.306 m while decoded board rotation remains constant. It begins with the
+left foot extended off the board, however. This is a possible component for
+route C, not a demonstrated riding-to-riding transaction. The ordinary push
+variant retains foot order. Both sequences contain setup-weight/motion tags,
+not a persistent mirroring commitment. Their reference-frame curves do not
+establish native world travel, support, blending or input interpretation.
+The foot-step sequences' shared imported controller is still unresolved; its
+identity differs from the separately decoded NullController. No placeholder
+or pose classification is inferred merely from those names.
+
+The selected remaining dependency is native animation/physics evaluation ownership.
+S04's actual mode2 setter reached no selected blendspace. The existing diagnostic
+now retains its enclosing StateFlow directly on every selected producer row and
+captures a bounded call route only on an authenticated local mode2 value change.
+It adds no hook or native write. At most four events per capture unwind 24 frames;
+unknown/non-game frames remain explicitly unattributed and failed unwinds consume
+the budget. Stack frames alone never establish ownership or acceptance.
+The exact helper passes 35 portable production-path checks; actual scoped callback
+and Windows compilation checks must pass before any coordinated native session.

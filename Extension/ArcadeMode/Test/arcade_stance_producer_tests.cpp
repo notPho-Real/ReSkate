@@ -17,6 +17,50 @@ std::uintptr_t factory_secondary{},factory_output{},factory_context{},factory_ac
 void check(bool valid,const char* message) {
     ++checks;if(!valid){std::cerr<<message<<'\n';std::exit(1);}
 }
+void commit_route_checks() {
+    using namespace dingosdk::arcade_mode::native_stance;
+    constexpr std::uintptr_t base=0x140000000;
+    const auto saved_epoch=producer.epoch;producer.epoch=17;
+    for(unsigned fault=0;fault<13;++fault) {
+        producer.commit_route_attempts=0;ProducerRow row;
+        row.local_view=row.owner_current=true;row.tag.epoch=producer.epoch;
+        row.tag.mode=2;row.tag.source=0;row.before=0;row.after=row.requested=1;
+        if(fault==1)row.property=1;
+        if(fault==2)row.local_view=false;
+        if(fault==3)row.owner_current=false;
+        if(fault==4)row.tag.epoch=0;
+        if(fault==5)--row.tag.epoch;
+        if(fault==6)row.tag.mode=1;
+        if(fault==7)row.tag.source=-1;
+        if(fault==8)row.before=-1;
+        if(fault==9)row.before=1;
+        if(fault==10)row.after=0;
+        if(fault==11)row.tag.source=1;
+        if(fault==12)producer.commit_route_attempts=4;
+        unsigned calls{};
+        capture_commit_route(row,base,[&](void** frames,unsigned capacity) {
+            ++calls;check(capacity==24,"commit route has a fixed unwind bound");
+            frames[0]=reinterpret_cast<void*>(base+16);frames[1]=reinterpret_cast<void*>(base-1);
+            frames[2]=reinterpret_cast<void*>(base+dingosdk::supported_build::game_image_size);
+            frames[3]=reinterpret_cast<void*>(base+32);return 4u;
+        });
+        check((calls==1)==(fault==0),"only a current local mode2 inversion acquires a call route");
+        check(row.commit_route_attempted==(fault==0),"unattempted route stays explicit");
+        if(!fault)check(row.commit_route_depth==4 && row.commit_route_rvas[0]==16 &&
+            row.commit_route_rvas[1]==0 && row.commit_route_rvas[2]==0 && row.commit_route_rvas[3]==32,
+            "non-game frames retain their positions without false native attribution");
+    }
+    producer.commit_route_attempts=0;unsigned calls{};
+    for(unsigned i=0;i<6;++i) {
+        ProducerRow row;row.local_view=row.owner_current=true;row.tag.epoch=producer.epoch;
+        row.tag.mode=2;row.tag.source=0;row.before=0;row.after=row.requested=1;
+        capture_commit_route(row,base,[&](void**,unsigned) {++calls;return 0u;});
+        check(row.commit_route_attempted==(i<4) && !row.commit_route_depth,
+            "failed unwinds remain explicit and consume the finite event budget");
+    }
+    check(calls==4,"no capture can unwind more than four commitment events");
+    producer.commit_route_attempts=0;producer.epoch=saved_epoch;
+}
 std::uintptr_t original(std::uintptr_t secondary,std::uintptr_t model,std::uint8_t value) {
     ++calls;check(GetLastError()==123,"native caller last-error preserved on entry");
     check(secondary==expected_secondary && model==expected_model,"native arguments preserved");
@@ -91,6 +135,7 @@ int main() {
     fixture::expected_secondary=address(descriptor)+animation::secondary_type;
     fixture::expected_model=address(model)+animation::model_state;
     original_bool_setter=&fixture::original;
+    fixture::commit_route_checks();
     const auto invoke=[&](std::uint8_t value) {
         const auto before=fixture::calls;SetLastError(123);
         const auto result=observe_bool_setter(fixture::expected_secondary,fixture::expected_model,value);
@@ -285,6 +330,21 @@ int main() {
           "StateFlow original result, last-error and outer scope survive exactly one call");
     check(producer.blendspaces[0].parent.sample.controller==address(graph) &&
           producer.blendspaces[0].parent.sample.guid[0]==9,"shuffle evaluation retains actual enclosing parent graph");
+    check(producer.rows[0].parent.sample.controller==address(graph) &&
+          producer.rows[0].parent.sample.guid[0]==9,"commitment producer retains parent without actor identity inference");
+    put(blend_asset,0,std::array<std::uint32_t,4>{1,2,3,4});
+    put(evaluation,actor_layout::evaluation_view,fixture::expected_model+8);
+    const auto parent_row=producer.count;SetLastError(123);
+    (void)observe_stateflow_evaluate(fixture::graph_controller,fixture::graph_output,1.0f,fixture::graph_context);
+    check(!producer.rows[parent_row].blendspace.controller &&
+          producer.rows[parent_row].parent.sample.controller==address(graph) &&
+          producer.rows[parent_row].parent.sample.view==fixture::expected_model+8 && producer.rows[parent_row].local_view,
+          "unselected blendspace cannot hide the actual parent; foreign graph view stays distinct from local setter");
+    executing_stateflow={producer.epoch-1,{}};executing_stateflow.sample.controller=address(graph);
+    const auto stale_parent_row=producer.count;invoke(1);
+    check(!producer.rows[stale_parent_row].parent.epoch,"a previous capture parent cannot attach to the current producer");
+    executing_stateflow={};put(evaluation,actor_layout::evaluation_view,fixture::expected_model);
+    put(blend_asset,0,contract::shuffle_blendspace_guid_words);
     put(tag_asset,initialization::bool_tag_descriptor,address(descriptor)|4);
     put(tag_asset,initialization::bool_tag_mode,std::uint32_t{2});
     fixture::tag_asset=address(tag_asset);fixture::tag_snapshot=fixture::expected_model+8;
