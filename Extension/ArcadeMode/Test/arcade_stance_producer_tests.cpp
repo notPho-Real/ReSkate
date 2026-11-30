@@ -10,7 +10,8 @@ bool owner_available=true;
 dingosdk::NoBailSkater owner;
 std::uintptr_t expected_secondary{},expected_model{};
 std::uint8_t cell{},requested{};
-unsigned factory_calls{},factory_effect{},blend_calls{},blend_effect{};
+unsigned factory_calls{},factory_effect{},blend_calls{},blend_effect{},tag_calls{},stateflow_calls{};
+std::uintptr_t tag_asset{},tag_snapshot{},graph_controller{},graph_context{},graph_output{};
 std::uintptr_t blend_controller{},blend_output{},blend_context{},blend_master{};
 std::uintptr_t factory_secondary{},factory_output{},factory_context{},factory_actor{};
 void check(bool valid,const char* message) {
@@ -41,6 +42,26 @@ std::uintptr_t blend(std::uintptr_t controller,std::uintptr_t output,float delta
     if(blend_effect==1)owner_available=false;
     if(blend_effect==2)++producer.epoch;
     SetLastError(345);return 0x12345678;
+}
+
+std::uintptr_t tag(std::uintptr_t asset,std::uintptr_t unused2,std::uintptr_t unused3,std::uintptr_t model,std::uintptr_t snapshot) {
+    using namespace dingosdk::arcade_mode::native_stance;
+    ++tag_calls;check(GetLastError()==123,"tag preserves caller last-error");
+    check(asset==tag_asset && unused2==23 && unused3==37 && model==producer.model && snapshot==tag_snapshot,
+          "tag forwards all consumed arguments and opaque unused integer slots");
+    check(executing_bool_tag.tag==asset && executing_bool_tag.snapshot==snapshot && executing_bool_tag.mode==2,
+          "tag source view and mode are scoped to this original evaluation");
+    (void)observe_bool_setter(expected_secondary,expected_model,1);
+    SetLastError(345);return 0x12345678;
+}
+std::uintptr_t stateflow(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    using namespace dingosdk::arcade_mode::native_stance;
+    ++stateflow_calls;check(GetLastError()==123,"StateFlow preserves caller last-error");
+    check(controller==graph_controller && output==graph_output && delta==1.0f && context==graph_context,
+          "StateFlow forwards controller, output, floating delta and context");
+    check(executing_stateflow.sample.controller==controller && executing_stateflow.sample.mirrored==1,
+          "native parent scope retains inherited mirroring");
+    return observe_blendspace_evaluate(blend_controller,blend_output,delta,blend_context);
 }
 
 }
@@ -85,7 +106,9 @@ int main() {
           "missing model values stay unknown while the real setter receipt is retained");
     producer.descriptors[0]=0;invoke(0);check(producer.count==1,"unselected descriptor is not captured");
     producer.descriptors[0]=address(descriptor);++fixture::expected_model;
-    invoke(1);check(producer.count==1,"foreign model is not captured");--fixture::expected_model;
+    invoke(1);check(producer.count==2 && !producer.rows[1].local_view && producer.rows[1].view==fixture::expected_model,
+        "foreign setter view is retained explicitly without ownership attribution");--fixture::expected_model;
+    producer.count=1;
     producer.until=GetTickCount64()-1;invoke(0);check(producer.count==1,"expired observer forwards without a row");
     producer.until=GetTickCount64()+5000;fixture::owner_available=false;
     invoke(1);check(!producer.until.load() && producer.count==1,"owner loss stops observation without suppressing native execution");
@@ -245,6 +268,34 @@ int main() {
     fixture::blend_effect=0;executing_blendspace={};producer.blendspace_count=producer.blendspaces.size();
     const auto blend_dropped=producer.dropped.load();blend_invoke();
     check(producer.dropped.load()==blend_dropped+1,"graph buffer overflow remains explicit");
+    // Exercise both scoped wrappers through the actual production entry points.
+    producer.blendspace_count=0;producer.count=0;producer.until=GetTickCount64()+5000;
+    alignas(8) std::array<std::uint8_t,0xc0> graph{},graph_asset{},tag_asset{};
+    put(graph,0,fixture::owner.base+initialization::stateflow_type);
+    put(graph,initialization::stateflow_asset,address(graph_asset)+16);
+    put(graph,initialization::stateflow_child,address(blendspace));
+    put(graph,initialization::stateflow_mirrored,std::uint8_t{1});
+    put(graph_asset,16,fixture::owner.base+initialization::stateflow_asset_type);
+    put(graph_asset,0,std::array<std::uint32_t,4>{9,8,7,6});
+    fixture::graph_controller=address(graph);fixture::graph_context=address(evaluation);fixture::graph_output=fixture::blend_output;
+    original_stateflow_evaluate=&fixture::stateflow;
+    SetLastError(123);
+    check(observe_stateflow_evaluate(fixture::graph_controller,fixture::graph_output,1.0f,fixture::graph_context)==0x12345678 &&
+          GetLastError()==345 && fixture::stateflow_calls==1 && !executing_stateflow.epoch,
+          "StateFlow original result, last-error and outer scope survive exactly one call");
+    check(producer.blendspaces[0].parent.sample.controller==address(graph) &&
+          producer.blendspaces[0].parent.sample.guid[0]==9,"shuffle evaluation retains actual enclosing parent graph");
+    put(tag_asset,initialization::bool_tag_descriptor,address(descriptor)|4);
+    put(tag_asset,initialization::bool_tag_mode,std::uint32_t{2});
+    fixture::tag_asset=address(tag_asset);fixture::tag_snapshot=fixture::expected_model+8;
+    original_bool_tag_evaluate=&fixture::tag;
+    SetLastError(123);const auto tag_row=producer.count;
+    check(observe_bool_tag_evaluate(fixture::tag_asset,23,37,producer.model,fixture::tag_snapshot)==0x12345678 &&
+          GetLastError()==345 && fixture::tag_calls==1 && !executing_bool_tag.epoch,
+          "tag original result, last-error and outer scope survive exactly one call");
+    check(producer.rows[tag_row].tag.tag==fixture::tag_asset && producer.rows[tag_row].tag.snapshot==fixture::tag_snapshot &&
+          producer.rows[tag_row].tag.mode==2 && producer.rows[tag_row].tag.source==-1,
+          "local write is correlated with actual tag source, preserving unknown saved value");
     producer.blendspaces_drained=producer.blendspace_count;
     producer.actors_drained=producer.actor_count;
     check(!capture_producers(5001),"oversized capture rejected");

@@ -36,4 +36,22 @@ inline constexpr std::array<unsigned char,17> blendspace_evaluate_prefix{
 inline constexpr std::array<std::uintptr_t,4> actor_runtime_types{
     0x61b9ea0,0x61b9fd0,0x619b490,0x61b92e0};
 inline constexpr std::uintptr_t sequence_asset_type=0x61bab98;
+// ClipControllerInitParamsND ctor1270a90. This type has no Actor Mirrored field.
+inline constexpr std::uintptr_t nd_parameters_type=0x61b9978,nd_parameters_interface_type=0x61b99e0;
+inline constexpr std::uintptr_t nd_start=0x28,nd_count=0x30,nd_items=0x34;
+// StateFlow ctor129c0b0 retains asset+70 and inherited/explicit mirror+A3.
+// Evaluation forwards (controller, output, XMM2 delta, context); context+8 is view.
+inline constexpr std::uintptr_t stateflow_type=0x61be1d0,stateflow_asset_type=0x61c0758;
+inline constexpr std::uintptr_t stateflow_asset=0x70,stateflow_child=0x78,stateflow_mirrored=0xa3;
+inline constexpr std::uintptr_t stateflow_evaluate=0x12a4e50;
+inline constexpr std::array<unsigned char,16> stateflow_evaluate_prefix{
+    0xc5,0xfa,0x11,0x54,0x24,0x18,0x53,0x56,0x57,0x48,0x81,0xec,0x90,0x00,0x00,0x00};
+// Boolean tag evaluation reads its fifth argument (saved model view) and writes
+// live model+48. Mode2 inverts that saved value, not the current live value.
+// RDX/R8 and floating-point argument registers are not consumed by this body.
+inline constexpr std::uintptr_t bool_tag_evaluate=0x10cb650;
+inline constexpr std::uintptr_t bool_tag_descriptor=0x40,bool_tag_mode=0x50;
+inline constexpr std::array<unsigned char,16> bool_tag_evaluate_prefix{
+    0x48,0x89,0x5c,0x24,0x10,0x56,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x49,0x8b,0xf1};
+inline constexpr std::uintptr_t view_parent=0x8,view_pages=0x18;
 }

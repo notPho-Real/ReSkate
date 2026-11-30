@@ -3,6 +3,7 @@
 #include "Extension/ArcadeMode/arcade_stance_transition_scope.h"
 #include "Engine/Game/Skater/native_actor_observation.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
+#include "Engine/Game/Skater/native_animation_transaction_observation.h"
 #include "arcade_stance_transaction_tests.h"
 #include <limits>
 #include <map>
@@ -40,6 +41,73 @@ struct ScopeMemory {
         return true;
     }
 };
+void native_transaction_observation_reads() {
+    namespace a=dingosdk::game::build::v20260929::native_actor;
+    namespace v=dingosdk::game::build::v20260929::animation_values;
+    constexpr std::uintptr_t base=0x140000000,parameters=0x20000,descriptor=0x30000,
+        view=0x40000,parent=0x50000,page=0x60000,controller=0x70000,asset=0x80000,context=0x90000;
+    for(unsigned fault=0;fault<9;++fault) {
+        ScopeMemory m;m.put(parameters,base+a::nd_parameters_type);
+        m.put(parameters+a::parameters_interface,base+a::nd_parameters_interface_type);
+        m.put(parameters+a::nd_start,3.0f);m.put(parameters+a::nd_count,std::uint32_t{2});
+        m.put(parameters+a::nd_items,0.25f);m.put(parameters+a::nd_items+4,0.75f);
+        if(fault==1)m.put(parameters,base+a::parameters_type);
+        if(fault==2)m.put(parameters+a::parameters_interface,std::uintptr_t{});
+        if(fault==3)m.put(parameters+a::nd_count,std::uint32_t{5});
+        if(fault==4)m.put(parameters+a::nd_start,std::numeric_limits<float>::infinity());
+        if(fault==5)m.put(parameters+a::nd_items,std::numeric_limits<float>::quiet_NaN());
+        unsigned reads{};
+        auto result=dingosdk::read_native_clip_parameters([&](auto at,auto& value){
+            if(fault==6 && at==parameters && ++reads==2)return false;
+            if(fault==7 && at==parameters+a::nd_items+4)return false;
+            return m.read(at,value);
+        },base,fault==8?0:parameters);
+        check((result.status==dingosdk::NativeActorParameterStatus::valid)==(fault==0),"only authenticated complete ND parameters are valid");
+        if(!fault)check(result.start==3 && result.count==2 && result.items[1]==0.75f,"ND start and blend items retain exact values");
+    }
+    for(unsigned fault=0;fault<10;++fault) {
+        ScopeMemory m;m.put(descriptor+v::type,base+v::bool_type);m.put(descriptor+v::secondary_type,base+v::bool_secondary);
+        m.put(descriptor+v::key,std::uint32_t{0x01014001});
+        m.put(view+a::view_pages+8,std::uintptr_t{});m.put(view+a::view_parent,parent);
+        m.put(parent+a::view_pages+8,page);m.put(page+v::occupied,std::uint32_t{1u<<20});
+        m.put(page+20,std::uint8_t{1});m.put(parent+a::view_parent,std::uintptr_t{});
+        if(fault==1)m.put(descriptor+v::type,std::uintptr_t{});
+        if(fault==2)m.put(page+20,std::uint8_t{2});
+        if(fault==3){m.put(parent+a::view_pages+8,std::uintptr_t{});m.put(parent+a::view_parent,view);}
+        if(fault==4)m.put(page+v::occupied,std::uint32_t{});
+        if(fault==5)m.put(parent+a::view_pages+8,page+1);
+        if(fault==6)m.put(view+a::view_parent,parent+1);
+        if(fault==7)m.put(page+20,std::uint8_t{});
+        unsigned reads{};
+        auto result=dingosdk::read_native_bool_view([&](auto at,auto& value){
+            if(fault==8 && at==descriptor+v::key && ++reads==2)return false;
+            if(fault==9 && at==page+v::occupied)return false;
+            return m.read(at,value);
+        },base,descriptor,view);
+        check(result.has_value()==(fault==0 || fault==7),"saved-view inheritance rejects cycles, malformed values and incomplete reads");
+        if(result)check(*result==(fault==0),"saved view preserves Boolean false separately from unknown");
+    }
+    for(unsigned fault=0;fault<9;++fault) {
+        ScopeMemory m;m.put(controller,base+a::stateflow_type);m.put(controller+a::stateflow_asset,asset);
+        m.put(asset,base+a::stateflow_asset_type);m.put(asset-16,std::array<std::uint32_t,4>{1,2,3,4});
+        m.put(controller+a::stateflow_child,parameters);m.put(controller+a::stateflow_mirrored,std::uint8_t{1});
+        m.put(context+8,view);
+        if(fault==1)m.put(controller,base+a::stateflow_type+8);
+        if(fault==2)m.put(asset,base+a::stateflow_asset_type+8);
+        if(fault==3)m.put(controller+a::stateflow_child,parameters+1);
+        if(fault==4)m.put(controller+a::stateflow_mirrored,std::uint8_t{2});
+        if(fault==5)m.put(context+8,std::uintptr_t{});
+        if(fault==6)m.put(controller+a::stateflow_child,std::uintptr_t{});
+        unsigned reads{};
+        auto result=dingosdk::read_native_stateflow([&](auto at,auto& value){
+            if(fault==7 && at==controller+a::stateflow_asset && ++reads==2)return false;
+            if(fault==8 && at==asset-16)return false;
+            return m.read(at,value);
+        },base,controller,context);
+        check(result.has_value()==(fault==0 || fault==6),"parent StateFlow needs authenticated runtime, asset, view and mirror");
+        if(result)check(result->controller==controller && result->guid[0]==1 && result->mirrored==1,"parent graph identity and inherited mirror remain distinct from persistent stance");
+    }
+}
 void native_blendspace_reads() {
     namespace a=dingosdk::game::build::v20260929::native_actor;
     namespace actor=dingosdk::game::build::v20260929::arcade_held_flip;
@@ -574,4 +642,4 @@ void awaiting_acknowledgement_reserves_neutral() {
 }
 
 }
-int main(){checks+=dingosdk::arcade_mode::stance_transaction_test::run();native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}
+int main(){native_transaction_observation_reads();checks+=dingosdk::arcade_mode::stance_transaction_test::run();native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}

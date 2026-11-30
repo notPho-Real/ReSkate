@@ -115,8 +115,10 @@ The footer separately reports foreign actor views, factory rejection, unpaired
 calls and capacity/contention loss. It never selects a controller or writes
 animation/stance state. The production fixture exercises original forwarding,
 foreign views, alternate/null results, owner/epoch changes, expiry and overflow.
-This follow-up has passed the 2,621 portable checks; Windows validation is
-pending. No follow-up hardware session has been requested or performed.
+The factory diagnostic at `9a1c0716` passed Windows preflight, targeted tests
+and the runtime build (CI run 46342436359). Its later descendants require their
+own Windows validation. The owner has authorized coordinating one bounded
+stock reference with Core; no Switch hardware action has occurred since S03.
 
 The diagnostic also observes the exact shuffle blendspace's original evaluation.
 Its native owner keeps separate master and pose-subject controllers; the reader
@@ -165,7 +167,12 @@ Critical remaining evidence:
   for that boundary, not another predicate-injection trial.
 - Native physics ownership and downstream stance consumers in both directions.
 
-No actuator is selected until those contracts justify a complete transaction.
+Route B is the current infrastructure direction: the Arcade coordinator owns
+request/lifecycle while native facilities must own animation and physical stance.
+Route A remains a possible native operation behind that interface. The existing
+shuffle geometry does not yet justify using it for a forward toggle; route C
+requires an appropriate existing pose trajectory and the same verified native
+commitment interfaces. No native actuator is enabled until that evidence exists.
 A coordinator is permitted, but cannot manufacture missing physical/state
 interfaces. The Core/Vert engineer retains exclusive hardware authority.
 
@@ -176,3 +183,22 @@ Regular and Goofy natural/switch round trips, repeated RT, pushing, steering,
 Ollie/Nollie, ascending Kickflip and Manual, with feet/support and native state as
 primary evidence. Preserve travel/momentum and verify OFF during each lifecycle
 phase. No ground Revert, heading write or cosmetic-only result qualifies.
+
+The batched reference diagnostic now reads the actual ND initialization type,
+item count/start/items, and observes StateFlow evaluation around the selected
+shuffle. The enclosing graph's identity, current child, view and inherited or
+explicit mirror byte remain distinct from persistent stance. Boolean-tag
+callback observation binds the saved fifth-argument view, mode and source value
+to the original setter. Mode2 inverts this saved source. Lookup follows bounded
+native view inheritance without allocating pages or calling a native getter.
+Unreadable/default-unverified sources remain unknown. All selected foreign-view
+setter writes are retained explicitly with `local_view=false`; correlation does
+not silently grant local-player ownership. These diagnostics are dev-only,
+fingerprinted and preserve original invocation, results and last-error.
+
+The current portable suite passes 3,481 checks in optimized and address/undefined
+sanitizer builds. New cases cover ND values, malformed/incomplete reads, inherited
+saved Boolean values, cycles and parent graph identity. Windows production-path
+fixtures additionally exercise the actual scoped callbacks and original forwarding;
+validation of this batched descendant is pending. This is evidence collection
+for a selected native dependency, not a working stance-toggle claim.

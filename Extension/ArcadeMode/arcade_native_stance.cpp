@@ -14,6 +14,7 @@
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Engine/Game/Skater/native_bool_default.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
+#include "Engine/Game/Skater/native_animation_transaction_observation.h"
 #include <intrin.h>
 #include <string_view>
 #endif
@@ -49,6 +50,18 @@ namespace animation=game::build::v20260929::animation_values;
 constexpr std::array<std::string_view,4> producer_names{
     "Animation/Dingo/Bool.Anim.Mirrored", "Animation/Dingo/Bool.GP.Push.Mongo",
     "Animation/Dingo/Bool.GP.TwoFeetOnBoard", "Animation/Dingo/Bool.Intent.SwitchFromFakie"};
+struct StateFlowScope {
+    std::uint64_t epoch{};
+    NativeStateFlowObservation sample{};
+};
+thread_local StateFlowScope executing_stateflow;
+struct BoolTagScope {
+    std::uint64_t epoch{};
+    std::uintptr_t tag{},descriptor{},model{},snapshot{};
+    std::uint32_t mode{};
+    int source{-1};
+};
+thread_local BoolTagScope executing_bool_tag;
 struct BlendspaceScope {
     std::uint64_t epoch{};
     std::uintptr_t controller{},master{},subject{},view{};
@@ -60,6 +73,9 @@ struct ProducerRow {
     std::uint32_t expression{},key_before{},key_after{},state{};
     unsigned property{};
     BlendspaceScope blendspace{};
+    BoolTagScope tag{};
+    std::uintptr_t view{};
+    bool local_view{};
     int before{-1},after{-1};
     std::uint8_t requested{};
     bool owner_current{};
@@ -83,12 +99,15 @@ struct FactoryRow {
     float loop_point{};
     NativeActorParameterStatus parameter_status{NativeActorParameterStatus::unreadable};
     bool local_view{},result_readable{};
+    NativeClipParameters clip_parameters{};
+    StateFlowScope parent{};
 };
 struct BlendspaceRow {
     NativeBlendspaceObservation before{},after{};
     std::uint64_t ms{},before_ms{};
     float delta{};
     bool local_view{};
+    StateFlowScope parent{};
 };
 struct ProducerCapture {
     std::mutex mutex;
@@ -108,7 +127,7 @@ struct ProducerCapture {
     std::array<BlendspaceRow,1024> blendspaces{};
     std::size_t blendspace_count{},blendspaces_drained{};
     std::uint64_t blendspace_started{},blendspace_paired{},blendspace_rejected{};
-    bool blendspace_attached{};
+    bool blendspace_attached{},stateflow_attached{},bool_tag_attached{};
     std::uint64_t epoch{};
     bool pending{},attached{};
 } producer;
@@ -119,18 +138,8 @@ BoolSetter original_bool_setter{};
 int producer_value(std::uintptr_t base,std::uintptr_t descriptor,std::uintptr_t model,
                    std::uint32_t& key) noexcept {
     if(!memory::peek(descriptor+animation::key,key))return -1;
-    if(!(key>>24)) {
-        const auto value=read_native_bool_default([](auto at,auto& v){return memory::peek(at,v);},base,descriptor);
-        return value?static_cast<int>(*value):-1;
-    }
-    const auto index=(key>>12)&0x7ff;
-    std::uintptr_t page{};std::uint32_t occupied{};std::uint8_t value{};
-    if(index>animation::last_value ||
-       !memory::peek(model+animation::pages+(key&0xfff)*sizeof(std::uintptr_t),page) ||
-       page<0x10000 || (page&7) ||
-       !memory::peek(page+animation::occupied+(index>>5)*sizeof(std::uint32_t),occupied) ||
-       !(occupied&(1u<<(index&31))) || !memory::peek(page+index,value) || value>1)return -1;
-    return value;
+    const auto value=read_native_bool_view([](auto at,auto& v){return memory::peek(at,v);},base,descriptor,model);
+    return value?static_cast<int>(*value):-1;
 }
 std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model,std::uint8_t value) {
     const auto until=producer.until.load(std::memory_order_acquire);
@@ -145,7 +154,7 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
     const auto descriptor=secondary>=animation::secondary_type?secondary-animation::secondary_type:0;
     const auto found=std::find(producer.descriptors.begin(),producer.descriptors.end(),descriptor);
     if(now>=until || !producer.until.load(std::memory_order_acquire) || !descriptor ||
-       model!=producer.model+animation::model_state || found==producer.descriptors.end()) {
+       found==producer.descriptors.end()) {
         lock.unlock();SetLastError(saved_error);return original_bool_setter(secondary,model,value);
     }
     NoBailSkater current{};std::uintptr_t current_model{};
@@ -156,7 +165,10 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
         lock.unlock();SetLastError(saved_error);return original_bool_setter(secondary,model,value);
     }
     ProducerRow row{};row.ms=now;row.property=static_cast<unsigned>(found-producer.descriptors.begin());
-    row.requested=value;
+    row.requested=value;row.view=model;row.local_view=model==producer.model+animation::model_state;
+    if(executing_bool_tag.epoch && executing_bool_tag.epoch==producer.epoch &&
+       executing_bool_tag.descriptor==descriptor && executing_bool_tag.model+animation::model_state==model)
+        row.tag=executing_bool_tag;
     if(executing_blendspace.epoch && executing_blendspace.epoch==producer.epoch)row.blendspace=executing_blendspace;
     const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     row.caller=caller>=current.base?caller-current.base:0;
@@ -167,12 +179,12 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
         memory::peek(vm+expression::vm_instance,row.instance);
         if(memory::peek(vm+expression::vm_resource,resource))memory::peek(resource+expression::resource_key,row.expression);
     }
-    row.before=producer_value(current.base,descriptor,producer.model,row.key_before);
+    row.before=producer_value(current.base,descriptor,model,row.key_before);
     memory::peek(current.context+contract::physics_state,row.state);
     SetLastError(saved_error);
     const auto result=original_bool_setter(secondary,model,value);
     const auto native_error=GetLastError();
-    row.after=producer_value(current.base,descriptor,producer.model,row.key_after);
+    row.after=producer_value(current.base,descriptor,model,row.key_after);
     row.owner_current=no_bail_skater(current) && current==producer.owner;
     if(producer.count<producer.rows.size())producer.rows[producer.count++]=row;
     else producer.dropped.fetch_add(1,std::memory_order_relaxed);
@@ -215,6 +227,8 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
                 row.local_view=row.view==model+animation::model_state;
                 row.parameter_status=read_native_actor_parameters([](auto at,auto& v){return memory::peek(at,v);},
                     current.base,row.parameters).status;
+                row.clip_parameters=read_native_clip_parameters([](auto at,auto& v){return memory::peek(at,v);},current.base,row.parameters);
+                if(executing_stateflow.epoch==producer.epoch)row.parent=executing_stateflow;
                 epoch=producer.epoch;++producer.factory_started;
             } else ++producer.factory_rejected;
         }
@@ -254,6 +268,55 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
 }
 using BlendspaceEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
 BlendspaceEvaluate original_blendspace_evaluate{};
+BlendspaceEvaluate original_stateflow_evaluate{};
+std::uintptr_t observe_stateflow_evaluate(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    if(!producer.until.load(std::memory_order_acquire))return original_stateflow_evaluate(controller,output,delta,context);
+    StateFlowScope current;
+    {
+        const PreserveLastError error;
+        std::unique_lock lock(producer.mutex,std::try_to_lock);
+        if(!lock.owns_lock())producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        else if(producer.pending && GetTickCount64()<producer.until.load(std::memory_order_acquire)) {
+            NoBailSkater owner{};std::uintptr_t model{};
+            if(no_bail_skater(owner) && owner==producer.owner &&
+               memory::peek(owner.core+animation::model,model) && model==producer.model) {
+                const auto sample=read_native_stateflow([](auto at,auto& v){return memory::peek(at,v);},owner.base,controller,context);
+                if(sample)current={producer.epoch,*sample};
+            }
+        }
+    }
+    struct Scope {StateFlowScope previous=executing_stateflow;~Scope(){executing_stateflow=previous;}} scope;
+    executing_stateflow=current;
+    return original_stateflow_evaluate(controller,output,delta,context);
+}
+using BoolTagEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t);
+BoolTagEvaluate original_bool_tag_evaluate{};
+std::uintptr_t observe_bool_tag_evaluate(std::uintptr_t tag,std::uintptr_t unused2,std::uintptr_t unused3,
+                                       std::uintptr_t model,std::uintptr_t snapshot) {
+    if(!producer.until.load(std::memory_order_acquire))return original_bool_tag_evaluate(tag,unused2,unused3,model,snapshot);
+    BoolTagScope current;
+    {
+        const PreserveLastError error;
+        std::unique_lock lock(producer.mutex,std::try_to_lock);
+        if(!lock.owns_lock())producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        else if(producer.pending && GetTickCount64()<producer.until.load(std::memory_order_acquire)) {
+            namespace a=game::build::v20260929::native_actor;
+            NoBailSkater owner{};std::uintptr_t owner_model{},descriptor{};std::uint32_t mode{};
+            if(no_bail_skater(owner) && owner==producer.owner &&
+               memory::peek(owner.core+animation::model,owner_model) && owner_model==producer.model &&
+               memory::peek(tag+a::bool_tag_descriptor,descriptor) && memory::peek(tag+a::bool_tag_mode,mode)) {
+                descriptor&=~std::uintptr_t{4};
+                if(std::find(producer.descriptors.begin(),producer.descriptors.end(),descriptor)!=producer.descriptors.end() && descriptor) {
+                    const auto value=read_native_bool_view([](auto at,auto& v){return memory::peek(at,v);},owner.base,descriptor,snapshot);
+                    current={producer.epoch,tag,descriptor,model,snapshot,mode,value?static_cast<int>(*value):-1};
+                }
+            }
+        }
+    }
+    struct Scope {BoolTagScope previous=executing_bool_tag;~Scope(){executing_bool_tag=previous;}} scope;
+    executing_bool_tag=current;
+    return original_bool_tag_evaluate(tag,unused2,unused3,model,snapshot);
+}
 std::optional<NativeBlendspaceObservation> blendspace_sample(std::uintptr_t controller,std::uintptr_t context) noexcept {
     NoBailSkater current{};std::uintptr_t model{};
     if(!no_bail_skater(current) || current!=producer.owner ||
@@ -282,6 +345,7 @@ std::uintptr_t observe_blendspace_evaluate(std::uintptr_t controller,std::uintpt
             if(before && std::isfinite(delta)) {
                 row.before=*before;row.before_ms=GetTickCount64();row.delta=delta;
                 row.local_view=before->view==producer.model+animation::model_state;
+                if(executing_stateflow.epoch==producer.epoch)row.parent=executing_stateflow;
                 epoch=producer.epoch;++producer.blendspace_started;
             } else if(before)++producer.blendspace_rejected;
         }
@@ -376,10 +440,10 @@ void drain_producers() noexcept {
     for(std::size_t i=0;i<count;++i) {
         const auto& row=rows[i];
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} blendspace={} master={} subject={} blendspace_view={} physical_completion=unverified.",
+            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} blendspace={} master={} subject={} blendspace_view={} view={} local_view={} tag={} tag_mode={} tag_snapshot={} tag_source={} physical_completion=unverified.",
             epoch,row.ms,row.property,row.requested,row.before,row.after,row.key_before,row.key_after,
             row.caller,row.expression,row.instance,row.state,row.owner_current,
-            row.blendspace.controller,row.blendspace.master,row.blendspace.subject,row.blendspace.view);
+            row.blendspace.controller,row.blendspace.master,row.blendspace.subject,row.blendspace.view,row.view,row.local_view,row.tag.tag,row.tag.mode,row.tag.snapshot,row.tag.source);
     }
     for(std::size_t i=0;i<actor_count;++i) {
         const auto& row=actors[i];const auto& a=row.sample;const auto& g=a.guid_words;
@@ -400,16 +464,21 @@ void drain_producers() noexcept {
     for(std::size_t i=0;i<factory_count;++i) {
         const auto& row=factories[i];const auto& g=row.guid;
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE FACTORY: epoch={} ms={} before_ms={} asset={} guid_words_le={:08x},{:08x},{:08x},{:08x} view={} local_view={} parameters={} parameter_status={} content_flags={} loop_point={} actor={} runtime_type_rva={} result_readable={} physical_completion=unverified.",
+            "ARCADE STANCE FACTORY: epoch={} ms={} before_ms={} asset={} guid_words_le={:08x},{:08x},{:08x},{:08x} view={} local_view={} parameters={} parameter_status={} content_flags={} loop_point={} actor={} runtime_type_rva={} result_readable={} clip_parameter_status={} clip_start={} clip_count={} clip_items={},{},{},{} parent={} parent_view={} parent_mirrored={} physical_completion=unverified.",
             epoch,row.ms,row.before_ms,row.asset,g[0],g[1],g[2],g[3],row.view,row.local_view,row.parameters,
-            static_cast<unsigned>(row.parameter_status),row.content_flags,row.loop_point,row.actor,row.runtime_type,row.result_readable);
+            static_cast<unsigned>(row.parameter_status),row.content_flags,row.loop_point,row.actor,row.runtime_type,row.result_readable,
+            static_cast<unsigned>(row.clip_parameters.status),row.clip_parameters.start,row.clip_parameters.count,
+            row.clip_parameters.items[0],row.clip_parameters.items[1],row.clip_parameters.items[2],row.clip_parameters.items[3],
+            row.parent.sample.controller,row.parent.sample.view,row.parent.epoch?static_cast<int>(row.parent.sample.mirrored):-1);
     }
     for(std::size_t i=0;i<blendspace_count;++i) {
         const auto& row=blendspaces[i];const auto& a=row.before;const auto& g=a.master_guid;
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE BLENDSPACE: epoch={} ms={} before_ms={} controller={} asset={} view={} local_view={} master={} subject={} master_type_rva={} subject_type_rva={} master_known={} master_asset={} master_guid_words_le={:08x},{:08x},{:08x},{:08x} master_before={} master_after={} master_duration={} delta={} physical_completion=unverified.",
+            "ARCADE STANCE BLENDSPACE: epoch={} ms={} before_ms={} controller={} asset={} view={} local_view={} master={} subject={} master_type_rva={} subject_type_rva={} master_known={} master_asset={} master_guid_words_le={:08x},{:08x},{:08x},{:08x} master_before={} master_after={} master_duration={} delta={} parent={} parent_asset={} parent_guid_words_le={:08x},{:08x},{:08x},{:08x} parent_child={} parent_view={} parent_mirrored={} physical_completion=unverified.",
             epoch,row.ms,row.before_ms,a.controller,a.asset,a.view,row.local_view,a.master,a.subject,a.master_type,a.subject_type,
-            a.master_known,a.master_asset,g[0],g[1],g[2],g[3],a.master_tick,row.after.master_tick,a.master_duration,row.delta);
+            a.master_known,a.master_asset,g[0],g[1],g[2],g[3],a.master_tick,row.after.master_tick,a.master_duration,row.delta,row.parent.sample.controller,row.parent.sample.asset,
+            row.parent.sample.guid[0],row.parent.sample.guid[1],row.parent.sample.guid[2],row.parent.sample.guid[3],
+            row.parent.sample.child,row.parent.sample.view,row.parent.epoch?static_cast<int>(row.parent.sample.mirrored):-1);
     }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} actor_foreign_view={} factory_rows={} factory_rejected={} factory_unpaired={} blendspace_rows={} blendspace_rejected={} blendspace_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
@@ -569,6 +638,24 @@ bool capture_producers(unsigned milliseconds) noexcept {
         HookBatch batch;
         if(hook_enable(target)!=HookOk)return false;
         producer.blendspace_attached=true;
+    }
+    if(!producer.stateflow_attached) {
+        namespace a=game::build::v20260929::native_actor;
+        auto bytes=a::stateflow_evaluate_prefix;
+        if(!memory::peek(skater.base+a::stateflow_evaluate,bytes) || bytes!=a::stateflow_evaluate_prefix)return false;
+        auto* target=reinterpret_cast<void*>(skater.base+a::stateflow_evaluate);void* original{};
+        if(hook_prepare(target,reinterpret_cast<void*>(&observe_stateflow_evaluate),&original)!=HookOk)return false;
+        original_stateflow_evaluate=reinterpret_cast<BlendspaceEvaluate>(original);
+        HookBatch batch;if(hook_enable(target)!=HookOk)return false;producer.stateflow_attached=true;
+    }
+    if(!producer.bool_tag_attached) {
+        namespace a=game::build::v20260929::native_actor;
+        auto bytes=a::bool_tag_evaluate_prefix;
+        if(!memory::peek(skater.base+a::bool_tag_evaluate,bytes) || bytes!=a::bool_tag_evaluate_prefix)return false;
+        auto* target=reinterpret_cast<void*>(skater.base+a::bool_tag_evaluate);void* original{};
+        if(hook_prepare(target,reinterpret_cast<void*>(&observe_bool_tag_evaluate),&original)!=HookOk)return false;
+        original_bool_tag_evaluate=reinterpret_cast<BoolTagEvaluate>(original);
+        HookBatch batch;if(hook_enable(target)!=HookOk)return false;producer.bool_tag_attached=true;
     }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
     producer.count=producer.drained=0;
