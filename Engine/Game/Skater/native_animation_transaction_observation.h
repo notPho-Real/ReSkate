@@ -17,11 +17,12 @@ NativeClipParameters read_native_clip_parameters(Reader&& read,std::uintptr_t ba
     std::uintptr_t type{},secondary{},after{};
     if(parameters<0x10000 || (parameters&7) || !read(parameters,type) ||
        !read(parameters+a::parameters_interface,secondary))return result;
-    if(type!=base+a::nd_parameters_type || secondary!=base+a::nd_parameters_interface_type) {
+    const bool plain=type==base+a::clip_parameters_type && secondary==base+a::clip_parameters_interface_type;
+    if(!plain && (type!=base+a::nd_parameters_type || secondary!=base+a::nd_parameters_interface_type)) {
         result.status=NativeActorParameterStatus::unsupported;return result;
     }
-    if(!read(parameters+a::nd_start,result.start) || !std::isfinite(result.start) ||
-       !read(parameters+a::nd_count,result.count) || result.count>result.items.size())return result;
+    if(!read(parameters+a::clip_parameters_start,result.start) || !std::isfinite(result.start))return result;
+    if(!plain && (!read(parameters+a::nd_count,result.count) || result.count>result.items.size()))return result;
     for(std::uint32_t i=0;i<result.count;++i)
         if(!read(parameters+a::nd_items+i*sizeof(float),result.items[i]) || !std::isfinite(result.items[i]))return result;
     if(!read(parameters,after) || after!=type || !read(parameters+a::parameters_interface,after) || after!=secondary)return result;

@@ -659,3 +659,28 @@ Runtime wiring, supported riding entry/exit, persistent stance commitment and
 native downstream interpretation remain required before enabling ground RT.
 Core has queued the six-range closed-game S09 asset read for the entry/exit
 trajectory question; the Switch worktree has not accessed the hardware.
+
+
+### Typed clip phase initialization
+
+The standalone clip start contract is now authenticated. Native query `112abf0`
+recognizes the base initialization interface; constructor `1129140` creates its
+48-byte object, and `1129420` is the non-deleting cleanup. Caller `126aec0` uses
+that object on its stack, writes the native start tick at `+28`, supplies it via
+construction context `+18`, and destroys it after the child factory returns.
+`10e46d0` consumes this same query and start field. The ND parameter interface
+also answers the base query; actor mirroring parameters remain a different type.
+
+A scoped clip parameter API now follows that lifecycle and accepts finite,
+nonnegative native start ticks. The factory validates the typed parameters and
+rechecks their context pointer before invocation. Initialization is separate from
+positive native advancement; no actor clock or completion flag is directly
+written. Focused strict and sanitizer tests pass 4,650 checks.
+
+The root construction path also resolves S08's differing provider pointers:
+FeatureGameState `+10` supplies a definition to `487c770`; that function creates
+an owned provider/definition pair. All seven retained S08 factory correlations
+have this source field equal to the physical pose's definition, while the actual
+controller provider is distinct. The historical capture key `provider` for the
+source field must not be used as the factory's construction-provider pointer.
+This identity correlation does not grant a cross-job asset lifetime.

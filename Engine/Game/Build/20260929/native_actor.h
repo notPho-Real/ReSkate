@@ -61,6 +61,20 @@ inline constexpr std::array<unsigned char,17> blendspace_evaluate_prefix{
 inline constexpr std::array<std::uintptr_t,4> actor_runtime_types{
     0x61b9ea0,0x61b9fd0,0x619b490,0x61b92e0};
 inline constexpr std::uintptr_t sequence_asset_type=0x61bab98;
+// The base clip initialization query112abf0 recognizes BA1ABF34. Native
+// caller126aec0 constructs48 stack bytes with1129140, writes start+28,
+// passes context+18 to the child factory, then calls1129420 (non-deleting).
+// Standalone clip constructor10e46d0 consumes this start through that query.
+inline constexpr std::uintptr_t clip_parameters_type=0x6198968,clip_parameters_interface_type=0x61989d0;
+inline constexpr std::uintptr_t clip_parameters_construct=0x1129140,clip_parameters_destroy=0x1129420;
+inline constexpr std::uintptr_t clip_parameters_query=0x112abf0,clip_parameters_start=0x28;
+inline constexpr std::size_t clip_parameters_size=0x30;
+inline constexpr std::array<unsigned char,16> clip_parameters_construct_prefix{
+    0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0xe8,0xb2,0xa6,0x0d,0x00,0x48,0x8d};
+inline constexpr std::array<unsigned char,16> clip_parameters_destroy_prefix{
+    0x48,0x8d,0x05,0x41,0xf5,0x06,0x05,0x48,0x89,0x01,0x48,0x8d,0x05,0x9f,0xf5,0x06};
+inline constexpr std::array<unsigned char,16> clip_parameters_query_prefix{
+    0x81,0xfa,0x34,0xbf,0x1a,0xba,0x74,0x08,0x81,0xfa,0xde,0xfb,0x59,0xf5,0x75,0x05};
 // ClipControllerInitParamsND ctor1270a90. This type has no Actor Mirrored field.
 inline constexpr std::uintptr_t nd_parameters_type=0x61b9978,nd_parameters_interface_type=0x61b99e0;
 inline constexpr std::uintptr_t nd_start=0x28,nd_count=0x30,nd_items=0x34;

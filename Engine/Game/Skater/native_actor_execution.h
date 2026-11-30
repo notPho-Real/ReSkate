@@ -155,21 +155,21 @@ public:
            !read(context+a::construction_definition,definition) || !pointer(definition) ||
            !read(context+a::construction_view,view) || view!=expected_view ||
            !read(context+a::construction_parameters,parameters))return false;
-        // The standalone factory queries a different parameter interface.
-        // Default initialization is supported; do not silently ignore an actor
-        // mirror/start request until that clip parameter contract is bound.
-        if(clip && parameters)return false;
         if(parameters) {
             const auto actor_parameters=read_native_actor_parameters(read,base,parameters);
             const auto clip_parameters=read_native_clip_parameters(read,base,parameters);
-            if(actor_parameters.status!=NativeActorParameterStatus::valid &&
-               clip_parameters.status!=NativeActorParameterStatus::valid)return false;
+            if(clip) {
+                // An actor Mirrored field is not a clip initialization input.
+                if(clip_parameters.status!=NativeActorParameterStatus::valid || clip_parameters.start<0)return false;
+            } else if(actor_parameters.status!=NativeActorParameterStatus::valid &&
+                      clip_parameters.status!=NativeActorParameterStatus::valid)return false;
         }
         if(!read(asset,after) || after!=type ||
            !read(context+a::construction_owner,after) || after!=owner ||
            !read(context+a::construction_provider,after) || after!=provider ||
            !read(context+a::construction_definition,after) || after!=definition ||
-           !read(context+a::construction_view,after) || after!=view)return false;
+           !read(context+a::construction_view,after) || after!=view ||
+           !read(context+a::construction_parameters,after) || after!=parameters)return false;
         base_=base;asset_=asset;asset_type_=type;view_=view;owner_=owner;
         const bool returned=calls.create(function,asset,context,actor_);
         if(!actor_) {base_=asset_=asset_type_=view_=owner_=0;return false;}

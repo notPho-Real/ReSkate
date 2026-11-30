@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/Game/Skater/native_actor_execution.h"
 #include "Engine/Game/Skater/native_actor_parameters.h"
+#include "Engine/Game/Skater/native_clip_parameters.h"
 #include "Engine/Game/Skater/native_pose_source.h"
 #include "Engine/Game/Skater/native_pose_submission.h"
 #include <map>
@@ -79,9 +80,18 @@ struct Calls {
     bool fail_create{},fail_evaluate{},no_advance{};
     std::uintptr_t produced_pose{pose},called_function{},factory_function{};
     bool arguments_valid{true};
+    float received_start{};
     bool bound(std::uintptr_t value) const {return value==base;}
     bool create(std::uintptr_t function,std::uintptr_t input,std::uintptr_t input_context,std::uintptr_t& output) {
         ++creates;factory_function=function;arguments_valid&=input==asset && input_context==context;
+        if(function==base+a::clip_factory) {
+            std::uintptr_t init{};
+            if(memory.read(context+a::construction_parameters,init) && init) {
+                const auto value=read_native_clip_parameters([&](auto at,auto& out){return memory.read(at,out);},base,init);
+                arguments_valid&=value.status==NativeActorParameterStatus::valid;
+                received_start=value.start;memory.put(actor+c::actor_time,received_start);
+            }
+        }
         output=fail_create?0:actor;return true;
     }
     bool evaluate(std::uintptr_t function,std::uintptr_t instance,std::uintptr_t input_context,float delta,std::uintptr_t& output) {
@@ -138,6 +148,21 @@ struct ParameterCalls {
         put(a::parameters_interface,base+a::parameters_interface_type);
         put(a::orientation,std::array<float,4>{0,0,0,1});put(a::scale,1.f);
         return storage+(wrong_return?8u:0u);
+    }
+    void destroy(std::uintptr_t storage) {++destroys;destroyed=storage;}
+};
+struct ClipParameterCalls {
+    unsigned constructs{},destroys{};bool available{true},wrong_type{},wrong_return{};
+    std::uintptr_t constructed{},destroyed{};
+    bool bound(std::uintptr_t value) const {return available && value==base;}
+    std::uintptr_t construct(std::uintptr_t storage) {
+        ++constructs;constructed=storage;
+        const auto put=[&](std::size_t offset,const auto& value) {
+            std::memcpy(reinterpret_cast<void*>(storage+offset),&value,sizeof(value));
+        };
+        put(0,base+a::clip_parameters_type+(wrong_type?8u:0u));
+        put(a::parameters_interface,base+a::clip_parameters_interface_type);
+        put(a::clip_parameters_start,0.f);return storage+(wrong_return?8u:0u);
     }
     void destroy(std::uintptr_t storage) {++destroys;destroyed=storage;}
 };
@@ -419,6 +444,65 @@ inline unsigned run() {
         m.put(parent_view+p::parent,std::uintptr_t{});
         check(!read_native_pose_source([&](auto at,auto& value){return m.read(at,value);},base,view),
             "missing occupied cell never falls back to the shared default");
+    }
+    {
+        auto m=clip_fixture();m.put(base+a::clip_parameters_construct,a::clip_parameters_construct_prefix);
+        m.put(base+a::clip_parameters_destroy,a::clip_parameters_destroy_prefix);
+        m.put(base+a::clip_parameters_query,a::clip_parameters_query_prefix);
+        NativeClipParameterFunctions functions;
+        const auto read=[&](auto at,auto& out){return m.read(at,out);};
+        check(functions.bind(read,base),"base clip parameter constructor, query and cleanup authenticate");
+        for(auto entry:{a::clip_parameters_construct,a::clip_parameters_destroy,a::clip_parameters_query})
+            for(std::uintptr_t byte=0;byte<16;++byte) {
+                m.bytes[base+entry+byte]^=1;
+                check(!functions.bind(read,base),"changed clip parameter code refuses scoped initialization");
+                m.bytes[base+entry+byte]^=1;
+            }
+        for(float start:{0.f,0.5f,15.f,35.25f})for(bool fail:{false,true}) {
+            auto memory=clip_fixture();Calls calls{memory};calls.fail_create=fail;
+            ClipParameterCalls parameters_calls;NativeActorExecution execution;unsigned uses{};
+            const auto read_clip=[&](auto at,auto& out){return memory.read(at,out);};
+            const auto use=[&](std::uintptr_t at) {
+                ++uses;
+                std::array<unsigned char,a::clip_parameters_size> copy{};
+                std::memcpy(copy.data(),reinterpret_cast<const void*>(at),copy.size());memory.put(at,copy);
+                memory.put(context+a::construction_parameters,at);
+                const auto init=read_native_clip_parameters(read_clip,base,at);
+                check(!(at&15) && parameters_calls.constructs==1 && !parameters_calls.destroys &&
+                      init.status==NativeActorParameterStatus::valid && init.start==start && !init.count,
+                      "base clip initialization has bounded aligned lifetime and no ND array reads");
+                return execution.create(read_clip,calls,base,asset,context,view);
+            };
+            check(with_native_clip_parameters(parameters_calls,base,start,use)==!fail,
+                  "scoped initialization preserves actual native factory result");
+            check(uses==1 && parameters_calls.destroys==1 && parameters_calls.constructed==parameters_calls.destroyed &&
+                  calls.received_start==start && calls.arguments_valid,
+                  "clip start is consumed synchronously and initialization storage is always destroyed");
+            if(!fail) {
+                const auto result=execution.evaluate(read_clip,calls,evaluation,0.5f,1);
+                check(result && result->before_tick==start && result->after_tick==start+0.5f && result->advanced,
+                      "clip initialization does not substitute for subsequent native advancement");
+                execution.stop();check(execution.release_reference(read_clip,calls),"initialized clip closes through normal native retirement");
+            }
+        }
+        for(unsigned fault=0;fault<6;++fault) {
+            ClipParameterCalls calls;float start=1;unsigned uses{};
+            if(fault==0)start=-1;
+            if(fault==1)start=std::numeric_limits<float>::quiet_NaN();
+            if(fault==2)start=std::numeric_limits<float>::infinity();
+            if(fault==3)calls.available=false;
+            if(fault==4)calls.wrong_type=true;
+            if(fault==5)calls.wrong_return=true;
+            check(!with_native_clip_parameters(calls,base,start,[&](auto){++uses;return true;}) && !uses &&
+                  calls.constructs==(fault<4?0u:1u) && calls.destroys==calls.constructs,
+                  "invalid clip initialization avoids factory use and pairs any constructed lifetime");
+        }
+        auto memory=clip_fixture();Calls calls{memory};NativeActorExecution execution;
+        memory.put(context+a::construction_parameters,parameters);
+        memory.put(parameters,base+a::parameters_type);
+        memory.put(parameters+a::parameters_interface,base+a::parameters_interface_type);
+        check(!execution.create([&](auto at,auto& out){return memory.read(at,out);},calls,base,asset,context,view) && !calls.creates,
+              "actor-only parameters cannot be silently consumed as a clip stance request");
     }
     // Exercise standalone asset dispatch through the same owned execution and
     // physical blend path, including native tag retirement after cancellation.
