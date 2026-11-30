@@ -55,9 +55,13 @@ Supported executable remains build 20260929.
 - Offline clang++ checks passed: orientation 268, vert 10,696, trigger dispatch 96,
   Manual step 13,560, and native score progress/settlement regression.
   These do not establish native gameplay or Windows compatibility.
-- Integrated Windows compile, plugin tests, packaging: pending CI.
+- Integrated Windows compile, plugin tests, packaging: running
+  [46359570651](https://github.com/notPho-Real/ReSkate/actions/runs/46359570651),
+  exact source `d89d1ab17ca5d8c427f33d4d31d72de72c828ab6`.
 - Exact integrated DLL native regressions: pending build; no inherited claim.
-- Plugin/SDK capability audit and contribution boundaries: in progress.
+- [Capability audit and proposed boundary](CAPABILITIES.md): complete initial inventory
+  of 823 changed paths; [reviewable PR groups](PR_SERIES.md) prepared, not submitted.
+  Substantial deterministic-session migration awaits architectural review.
 - Separate installable Arcade Controls plugin: not yet implemented.
 - Ground RT Switch: deferred from initial POC; independent engineer owns it.
   No cosmetic substitute or ground Revert is permitted.

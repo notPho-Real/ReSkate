@@ -1,5 +1,9 @@
 # RC5.1 Core/Vert engineering status
 
+Current work has moved to [Arcade Controls integration](../arcade-controls/STATUS.md).
+The native results below remain historical evidence. Direct ground Switch is
+deferred from the initial POC; the accepted Core baseline remains preserved.
+
 Updated November 29, 2026 (Pacific), through P52 gameplay and the S06 export.
 Branch: `arcade-stage-rc51-core-20261122`. Supported game: **20260929**.
 This is the current acceptance record; older roadmap checkpoints are historical.

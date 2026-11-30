@@ -1,0 +1,71 @@
+# Draft SDK contribution series
+
+Not submitted. Based on official main `086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa`.
+The historical integration branch is a working reference, not the PR diff.
+
+## Architecture cover note
+
+Alternative control systems need physical input history and native action
+lifecycles that remain valid across controller polls, physics steps and client
+ticks. ReSkate already supplies controller replacement, native clips, camera
+leases, physics events, geometry queries and score observations. This proposal
+extends those facilities only where their contracts cannot preserve timing or
+ownership.
+
+Arcade Controls will own its fixed layout, trick selection, pushing policy, combo
+rules and presentation in a separately distributed Luau plugin. The SDK will not
+contain its bindings or a built-in mode. No raw memory, arbitrary native execution,
+unrestricted state writes, console execution or progression authority is exposed.
+
+The first patch can stand alone. The control-session/action contracts in
+[the capability proposal](CAPABILITIES.md) need feedback before implementation.
+Each later patch must be independently useful and include a minimal plugin
+example, permission-denial tests and explicit cleanup behavior.
+
+## First proposed PR
+
+**Title:** Skater: read authenticated defaults from active animation descriptors
+
+The native graph can list an unbound Boolean whose value comes from its asset
+default. Treating that as unavailable hides genuine false/true observations.
+Read the default only after authenticating descriptor type, secondary type,
+zero key type, getter address and getter fingerprint, and a stable key reread.
+
+Keep upstream's named descriptor discovery unchanged: an unbound descriptor
+found elsewhere in memory does not establish ownership by the active rider.
+Allocated but unoccupied pages also remain unknown. Shared defaults never expose
+a writable address or become animation-property write targets.
+
+**Scope:** the per-build Boolean getter contract, a generic read-only helper,
+active-graph integration in `animation_values::read`, and plugin regression tests.
+Exclude all Arcade gameplay, actor experiments, hardware runners and extracted
+assets. Existing `skater.read` permission and permission-denial tests apply;
+the plugin still receives values rather than native addresses.
+
+**Example:** a plugin with `skater.read` requests an allowlisted named animation
+property and distinguishes an absent value from an observed false Boolean.
+This patch grants no ability to initiate a transition or write a default.
+
+**Failure and cleanup:** unknown getter/type, changed descriptor key, unoccupied
+bound slot or unlisted unbound descriptor returns unavailable. There is no new
+hook, lease, persistent mutation or unload work.
+
+**Verification:** the integrated source passes 268 offline native-orientation
+checks. The merged plugin fixture adds a globally discovered/unbound negative
+case and retains active-graph true/false and wrong-getter cases. Windows plugin
+test and DLL results must be attached after integration CI finishes. Existing
+native captures are inherited observations on the earlier DLL; they are not
+native acceptance of this patch.
+
+## Remaining groups
+
+| Order | Capability | Minimal example and tests | Native boundary |
+|---|---|---|---|
+| 2 | Physical controller journal and exclusive session | Physical tap counter without losing between-tick edges; denied read/write authority, controller replacement, expiry/overflow, focus/unload | Existing controller route; never run Luau in polling hooks |
+| 3 | Typed native action requests and lifecycle | One supported native action with actual initialization receipt; stale/foreign/consumed input, unsupported action, cancellation | Native scheduler/actor admission; no arbitrary invocation |
+| 4 | Riding support and bounded balance/turn/trajectory ownership | Read-only truck support viewer, then one supported balance request; owner/bail/unload and physics-step races | Existing validated support and native motion consumers |
+| 5 | Missing geometry ownership/clearance facts | Surface eligibility viewer; rotated/translated fixtures and true obstruction negatives | Existing world query owner and contact publication |
+| 6 | Native score lifecycle observations | Native bank display from authoritative settlement; bail and delayed revisions | Existing native score/trick observers; display never creates bank |
+
+API names, permission names, request budgets and rule schema remain proposals.
+Do not open six placeholder PRs or claim their tests have already been written.

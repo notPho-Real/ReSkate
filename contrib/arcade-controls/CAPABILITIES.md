@@ -1,0 +1,131 @@
+# Arcade Controls: SDK and plugin boundary
+
+Status: proposal for review, based on official main
+`086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa` and integration
+`d89d1ab17ca5d8c427f33d4d31d72de72c828ab6`.
+No new subsystem or upstream PR is approved by this document.
+
+## Finding
+
+The existing plugin runtime covers much of the presentation, animation and
+observation work. It does not expose the accepted controller-rate journal or the
+native action/contact ownership needed for seamless balance handoffs. Moving the
+current input loop wholesale into a tick callback would lose physical edges.
+Wrapping the current C++ mode in an enable-plugin API would leave gameplay policy
+in the SDK. Neither is the proposed migration.
+
+Retain the proven journal and native admission code, extract reusable ownership
+and execution capabilities, and supply bindings and selection rules from the
+Arcade Controls plugin. Changes below require incremental regression, not a
+mechanical rename. Existing upstream capability is reused unless its contract
+fails a specific requirement.
+
+## Capability matrix
+
+A = reuse upstream; B = missing reusable native capability; C = plugin policy;
+D = development-only; E = omit/defer. Mixed rows require an actual ownership split.
+Complexity describes migration effort, not a delivery promise.
+
+| Component / current implementation | Existing upstream equivalent | Ownership and required API | Timing / constraints | Complexity; regression risk; PR |
+|---|---|---|---|---|
+| Controller reads and replacement: `arcade_mode.cpp::remap_xinput`, `arcade_controller_route.h` | `Game::gamepad/write_pad`, `input::PadOutputs`, overlay XInput/HID hooks | A/B: reuse routes, focus gates, replacement lease; add generation-bound session ownership, not a second device stack | Original physical packet must be observed before replacement. Recheck actual controller/native owner at delivery | High; routing/restoration; SDK 2 |
+| Physical journal: `InputHistory`, `InputEvents` | Tick snapshots and named action presses; no equivalent lossless physical-edge API | B: extract bounded timestamp/sequence journal; read cursor + explicit overflow and owner epoch, no raw pointers | Preserve ordering, original timestamps, expiry, consumption and held-baseline reset; no Luau on input thread | High; quick taps/context leakage; SDK 2 |
+| Trigger arbitration: `InputSession`, `UnifiedInput`, setup/revert/vert controllers | No equivalent contextual arbitration | B/C: generic atomic event claim and action admission in SDK; fixed LT/RT precedence and tap/hold policy in plugin-installed rules | Single edge, single action; original context/episode survives publication order; cancellation on owner change/bail/OFF | High; accepted landing handoff; SDK 2–3 + plugin |
+| Trick vocabulary and combinations: `arcade_input_policy.h`, `arcade_authored_gestures.*`, dispatch tables | `tricks.gesture` reads flick diagrams; not action execution | C for vocabulary/bindings; B for typed native action requests with lifecycle receipts | Select only verified native identity; queued is not initialized/completed; no arbitrary actor/native calls | High; repeated flips/actor routing; SDK 3 + plugin |
+| Native action adapters: `arcade_native_*transition.*`, `arcade_action_runtime.h` | `flip_state`, `rail_target/select_rail_target`, `skater.frame` observe or select limited state | A/B: reuse observations and rail selector; expose supported actions through opaque owner-scoped handles | Admission at existing native boundaries, expiry and cancellation; actor identity stays private | High; animation/action ownership; SDK 3 |
+| Auto-push and ground steering: `arcade_ground_motion*`, `arcade_mode.cpp` | `skater.push/cruise/set_velocity`, `launches::Shape` | A/C for policy; B only for missing bounded steering execution contract | Compare existing native push to cruise semantics; do not replace verified momentum/stance behavior on API-name similarity | Medium/high; steering and speed; SDK 4 + plugin |
+| Launch, prewind and aerial rotation: spin/air-motion controllers | `shape_launch`, board velocity/spin, physics steps | A/B/C: use native launch service, add bounded rotation intent where missing; prewind/selection in plugin | Ground prewind never rotates; physics-step owner/episode and contact revalidation | High; ascent/landing; SDK 4 + plugin |
+| Manual support: manual acquisition/step/physics/observation headers | Physics events and animation values lack authoritative riding truck/contact admission | B/C: generic riding support snapshot and native balance request/continuation; gesture/balance-game rules in plugin | Physical one-truck support, actuator-phase revalidation; three seconds is test minimum, no timeout | High; physical support/combo; SDK 3–4 |
+| Pivot and landing Revert: revert input and existing actuator | No equivalent complete supported transition | B/C: bounded supported turn request with native balance successor; contextual policy in plugin | Preserve independent board/hips rotation, contact continuity and input claim | High; P50/P51 chain; SDK 4 + plugin |
+| Vert flight and Level Out: `arcade_vert_air.h`, `arcade_vert_runtime.cpp` | Launch/physics observation and raycasts only partially equivalent | B/C: reusable contact/trajectory execution primitives; vert qualification and destination policy in plugin | Do not move native AIR handoff to delayed event callback; retain corrected publication history | High; takeoff/return; SDK 4–5 |
+| Wallplants: surface geometry, native wall contact and hold/runtime | `world.raycast`, world entities/physics bodies | A/B/C: reuse generic queries; add missing static-world ownership/clearance results; wallplant rules in plugin | Fresh geometry/contact provenance; no map IDs; retain rotation/translation invariants | High; clearance/support; SDK 5 + plugin |
+| Casper and pose playback: custom-flatland runtime/playback | Animation Studio `game_clips`, clip playback, pose placement and board pose | A/B/C: reuse clips and single-owner playback; separate physical balance from rendered pose; policy in plugin | Native assets only; rendered board orientation never establishes physical support | High; cancellation/support; SDK 3–4 + plugin |
+| Native score and trick observation: `arcade_native_score*`, settlement/boundary | `score.current`, trick feed/watch, `tricks.label/record_as` | A/B: reuse native feed; expose missing action/settlement provenance only. C: combo presentation/rules | Bank evidence is native settled score before OFF, never HUD total; no progression writes | Medium/high; bank/bail; SDK 6 |
+| Balance HUD, Trickpedia, menus, settings | `overlay`, `hud.score_line`, `ui`, storage, mod menu | A/C: ordinary plugin presentation, fixed control scheme; no new native menu mode | Presentation on client/draw tick; display-only score line must stay display-only | Medium; HUD lifetime; plugin |
+| Camera follow/orbit/restoration: camera input/control + observer recovery | Plugin camera lease/cycle, native camera infrastructure | A/B/C: reuse native camera ownership; follow policy in plugin; propose only missing bounded native-follow intent | Source controller/owner must agree; release after unload/OFF/owner change | Medium/high; restoration; SDK 4 + plugin |
+| Native bool defaults: `native_bool_default.h`, `animation_values.h` | Upstream named descriptor discovery and occupied-page reading | A/B: retain discovery, authenticate defaults only for active-graph listed descriptors; optional provenance exposure | Defaults read-only; an unoccupied allocated page is unknown; globally discovered defaults are not rider observations | Low; observer correctness; SDK 1 |
+| Asset carrier/import and score-asset construction | Upstream boxed-value and mod-merge infrastructure | A/B: keep generic independent-type import only if tests demonstrate gap; C: presentation assets generated from owner install | No extracted game data shipped. Generic resource fixes separate from control APIs | Medium; merge correctness; separate resource PR |
+| HIL, capture queues, actor diagnostics, telemetry, fixture generation | Existing dev tools and test targets | D: private evidence/runner; useful generic diagnostics only behind dev guards, tests beside capability | No research capture on production hot path by default; release-build negative checks | Medium; runtime overhead/security; dev/test PR only |
+| Direct grounded stance-toggle experiment / unsupported Pressure execution | No verified complete actuator in accepted baseline | E: defer; preserve independent source. No fake toggle, ground Revert or unrelated flip | Correct ordinary native stance remains mandatory | Excluded initial POC |
+| Historical release tooling, fork CI, local agent config, research/roadmap history | Upstream distribution and contribution rules | D/E: retain on development branch; exclude proposed SDK series and plugin ZIP | Never change accepted updater; package explicit allowlist only | Low; privacy/distribution; packaging only |
+| Unrelated launcher/crash, multiplayer, trainer, profile and editor fixes | Mixed generic changes already in the development history | E for this initial contribution; independently useful fixes may get separate PRs with their tests | Keep in recovery/integration until individually assessed; do not bulk-submit | Separate review; outside control series |
+
+`CONTRIBUTION_INVENTORY.json` inventories every changed path against official
+main and assigns review ownership groups. It is a scoping inventory, not a claim
+that every historical line has been audited or is safe to cherry-pick wholesale.
+
+## Cadence and lifetime evidence
+
+Source contracts, not measured latency: `plugin_runtime::on_client_tick` calls
+`Host::tick`; `Host::follow_game` drains retained physics events later on that
+thread. `physics_step` is an ordered observation, not a synchronous physics hook.
+The upstream queue retains at most 512 steps. `PadOutputs` holds one replacement
+per controller for 100 ms and drops it on input loss or owner release.
+`gamepad()` supplies the current physical sample, without an edge timestamp.
+These limits are visible in current source and the
+[input](https://docs.reskate.dev/plugins/api/input) and
+[event](https://docs.reskate.dev/plugins/events) documentation.
+
+No plugin callback cadence, p95 latency or execution-budget measurement has been
+made on the integrated DLL yet. Do not quote client FPS as controller cadence.
+Measure controller-edge → recognition → native admission/initialization separately,
+and physics publication → plugin delivery separately. Use existing capture
+receipts/counters; compare 30/60/120 Hz offline schedules, then one native
+representative session when the boundary exists. Host interruption/time limits
+remain enabled; timeout/unload must revoke native authority immediately.
+
+## Proposed reviewable series
+
+1. **Typed animation observation correctness.** Active-graph defaults with native
+   getter fingerprints and unknown-vs-false semantics. No action authority.
+   Existing plugin permission remains `skater.read`; add explicit provenance only
+   if needed by clients. Tests: listed true/false defaults, wrong getter/type,
+   unoccupied allocated page, unlisted discovery, permission denial.
+2. **Deterministic controller sessions.** Extract the existing journal and generation
+   checks into the input layer. Reuse `PadOutputs` ownership and overlay routing.
+   Proposed `input.events` read permission and `input.control` opt-in execution
+   permission; names and separation require maintainer feedback.
+3. **Native action requests and receipts.** Typed supported catalog, bounded request
+   lifetime, actual initialization/completion/cancel events. No raw action IDs chosen
+   by script, native addresses, arbitrary calls or flag writes. Permission
+   `skater.actions` proposed; validation at request and execution.
+4. **Physical support and bounded movement.** Fresh riding support observations and
+   narrowly scoped balance/turn/trajectory intents, reusing launch and animation
+   ownership. Separate read authority from physical control. Do not expose generic
+   unrestricted transforms as a workaround.
+5. **Environment query completion.** General eligible-surface/clearance ownership
+   facts absent from existing raycast APIs, backed by the current offline fixtures.
+6. **Native score lifecycle observations.** Only missing authoritative settlement
+   and event provenance, using `events.tricks`; no score-label-as-bank mechanism.
+
+Each PR needs a small independent plugin example, positive and denied-permission
+tests, stale/foreign-owner and unload tests, exact CI identity, and a truthful
+native-verification section. Examples and Arcade Controls distribute separately;
+ordinary gameplay plugins do not become SDK built-in modes.
+
+## Architectural decision before substantial migration
+
+Recommended: retain the proven native journal/admission kernel and make it accept
+a bounded, immutable rule description installed by a plugin on the client thread.
+The plugin owns control bindings, trick mappings, thresholds and contextual
+precedence. Native code evaluates only validated generic matching, event claims,
+ownership/freshness checks and supported actuator admission at their existing
+cadences. No Luau callback runs in XInput, contact or physics hooks.
+
+A proposed session is scoped to plugin identity + real controller + rider generation.
+Rule installation is atomic; replacement invalidates pending intent without
+turning held buttons into fresh presses. Requests carry opaque event/episode tokens,
+deadline, supported action and bounded parameters. Native code rejects stale,
+foreign, unsupported and consumed inputs; replies distinguish queued, initialized,
+completed, cancelled and expired. A lease competes with existing input/animation/
+physics owners, never silently takes over. Focus loss, unload, reload, error-stop,
+map change, disconnect, bail and OFF cancel pending work and restore only state
+still owned by that session.
+
+This is a substantial SDK contract, not yet an approved API. Before building it,
+review the rule schema and capability boundaries with the owner, then prepare
+maintainer feedback material. Do not create a parallel interpreter, port the
+entire mode blindly, or ship a plugin that merely enables hardcoded C++ gameplay.
+
+The current merged DLL can establish upstream integration compatibility. It is
+not yet the separately installable, architecturally aligned owner-test package.

@@ -1,5 +1,9 @@
 # Arcade gameplay roadmap
 
+Current work has moved to [Arcade Controls integration](../arcade-controls/STATUS.md).
+The native results below remain historical evidence. Direct ground Switch is
+deferred from the initial POC; the accepted Core baseline remains preserved.
+
 Current acceptance and blockers: [ENGINEERING_STATUS.md](ENGINEERING_STATUS.md),
 with the [complete campaign receipt index](NATIVE_TRIALS.json). Update these at
 meaningful checkpoints, including evidence-only commits. Earlier checkpoints
