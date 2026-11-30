@@ -18,6 +18,7 @@
 #include "Engine/Game/Skater/native_blendspace_observation.h"
 #include "Engine/Game/Skater/native_animation_transaction_observation.h"
 #include "Engine/Game/Skater/native_animation_tag_binding.h"
+#include "Engine/Game/Skater/native_pose_source.h"
 #include <intrin.h>
 #include <string_view>
 #endif
@@ -120,6 +121,9 @@ struct FactoryRow {
     NativeActorParameterStatus parameter_status{NativeActorParameterStatus::unreadable};
     bool local_view{},result_readable{};
     NativeClipParameters clip_parameters{};
+    std::array<std::uintptr_t,3> construction{},retained{};
+    bool construction_readable{},construction_stable{},retained_readable{};
+    std::optional<NativePoseSource> local_before{},local_after{},view_before{},view_after{};
     StateFlowScope parent{};
 };
 struct BlendspaceRow {
@@ -270,6 +274,10 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
                       memory::peek(context+layout::construction_view,row.view) &&
                       memory::peek(context+layout::construction_parameters,row.parameters)) {
                 row.local_view=row.view==model+animation::model_state;
+                row.construction_readable=memory::peek(context,row.construction);
+                const auto read=[](auto at,auto& v){return memory::peek(at,v);};
+                row.local_before=read_native_pose_source(read,current.base,model+animation::model_state);
+                row.view_before=row.local_view?row.local_before:read_native_pose_source(read,current.base,row.view);
                 row.parameter_status=read_native_actor_parameters([](auto at,auto& v){return memory::peek(at,v);},
                     current.base,row.parameters).status;
                 row.clip_parameters=read_native_clip_parameters([](auto at,auto& v){return memory::peek(at,v);},current.base,row.parameters);
@@ -306,6 +314,17 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
         row.result_readable=!(row.actor&7) && memory::peek(row.actor,type) && type>=current.base;
         if(row.result_readable)row.runtime_type=type-current.base;
     }
+    std::array<std::uintptr_t,3> construction_after{};
+    row.construction_stable=row.construction_readable && memory::peek(context,construction_after) &&
+        construction_after==row.construction;
+    // Unknown returned types remain in the row, with no interpretation of their
+    // private fields. Equality here is a sample, not a retained native lifetime.
+    if(row.result_readable && row.actor &&
+       (row.runtime_type==layout::actor_runtime_types[0] || row.runtime_type==layout::actor_runtime_types[2]))
+        row.retained_readable=memory::peek(row.actor+layout::controller_owner,row.retained);
+    const auto read=[](auto at,auto& v){return memory::peek(at,v);};
+    row.local_after=read_native_pose_source(read,current.base,model+animation::model_state);
+    row.view_after=row.local_view?row.local_after:read_native_pose_source(read,current.base,row.view);
     ++producer.factory_paired;
     if(producer.factory_count<producer.factories.size())producer.factories[producer.factory_count++]=row;
     else producer.dropped.fetch_add(1,std::memory_order_relaxed);
@@ -532,6 +551,20 @@ void drain_producers() noexcept {
             static_cast<unsigned>(row.clip_parameters.status),row.clip_parameters.start,row.clip_parameters.count,
             row.clip_parameters.items[0],row.clip_parameters.items[1],row.clip_parameters.items[2],row.clip_parameters.items[3],
             row.parent.sample.controller,row.parent.sample.view,row.parent.epoch?static_cast<int>(row.parent.sample.mirrored):-1);
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE FACTORY CONTEXT: epoch={} ms={} actor={} view={} local_view={} construction_readable={} construction_stable={} construction_owner={} construction_provider={} construction_definition={} retained_readable={} retained_owner={} retained_provider={} retained_definition={} lifetime_ownership=unattributed.",
+            epoch,row.ms,row.actor,row.view,row.local_view,row.construction_readable,row.construction_stable,
+            row.construction[0],row.construction[1],row.construction[2],row.retained_readable,
+            row.retained[0],row.retained[1],row.retained[2]);
+        const auto emit_source=[&](const char* origin,const std::optional<NativePoseSource>& source) {
+            const auto value=source.value_or(NativePoseSource{});
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE FACTORY POSE SOURCE: epoch={} ms={} actor={} origin={} readable={} view={} source_view={} inherited={} cell={} runtime={} feature={} provider={} pose={} definition={} lifetime_ownership=unattributed.",
+                epoch,row.ms,row.actor,origin,source.has_value(),value.view,value.source_view,value.inheritance,
+                value.cell,value.runtime,value.feature,value.provider,value.pose,value.definition);
+        };
+        emit_source("local_before",row.local_before);emit_source("local_after",row.local_after);
+        emit_source("construction_before",row.view_before);emit_source("construction_after",row.view_after);
     }
     for(std::size_t i=0;i<blendspace_count;++i) {
         const auto& row=blendspaces[i];const auto& a=row.before;const auto& g=a.master_guid;

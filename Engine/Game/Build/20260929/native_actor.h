@@ -83,9 +83,12 @@ inline constexpr std::array<unsigned char,16> optimized_evaluate_prefix{
 inline constexpr std::uintptr_t destroy=0x12c77e0;
 inline constexpr std::array<unsigned char,16> destroy_prefix{
     0x48,0x85,0xc9,0x74,0x0c,0x48,0x8b,0x01,0xba,0x01,0x00,0x00,0x00,0x48,0xff,0x60};
-inline constexpr std::uintptr_t references=8,controller_owner=0x30,controller_rig=0x38;
+inline constexpr std::uintptr_t references=8,controller_owner=0x30;
+// 11f3fe0 copies both provider words. The second word is consumed by native
+// pose evaluation and mirroring; retaining only the first does not identify it.
+inline constexpr std::uintptr_t controller_provider=0x38,controller_definition=0x40;
 inline constexpr std::uintptr_t destroy_slot=0x20,evaluate_slot=0x58;
-inline constexpr std::uintptr_t construction_owner=0,construction_rig=8;
+inline constexpr std::uintptr_t construction_owner=0,construction_provider=8,construction_definition=0x10;
 inline constexpr std::uintptr_t evaluation_builder=0,evaluation_view=8,null_pose=0x72bd0b0;
 // 11f6d00 appends +48 links to queue 0/8. 11f6930 transfers dispatched
 // collections to +58 links at queue 10/18; a later non-advanced pass calls

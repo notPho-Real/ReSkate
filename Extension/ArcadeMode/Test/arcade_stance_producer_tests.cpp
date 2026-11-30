@@ -269,6 +269,9 @@ int main() {
     // actor or optimized clip-controller branch; it never chooses that branch.
     alignas(8) std::array<std::uint8_t,0x30> construction{};
     std::uintptr_t output{};
+    const std::array<std::uintptr_t,3> construction_words{0x22000000,0x23000000,0x24000000};
+    const std::array<std::uintptr_t,3> retained_words{0x22000000,0x25000000,0x26000000};
+    put(construction,0,construction_words);put(actor,initialization::controller_owner,retained_words);
     put(construction,initialization::construction_parameters,address(parameters));
     put(construction,initialization::construction_view,fixture::expected_model);
     put(actor_asset,16+initialization::factory_interface,fixture::owner.base+initialization::factory_interface_type);
@@ -293,13 +296,18 @@ int main() {
           producer.factories[0].parameter_status==dingosdk::NativeActorParameterStatus::valid &&
           producer.factories[0].content_flags==2114 && producer.factories[0].loop_point==-1.0f,
           "factory retains exact asset, native path result and concrete initialization status");
+    check(producer.factories[0].construction_readable && producer.factories[0].construction_stable &&
+          producer.factories[0].construction==construction_words && producer.factories[0].retained_readable &&
+          producer.factories[0].retained==retained_words && !producer.factories[0].local_before &&
+          !producer.factories[0].local_after,
+          "actual factory wrapper preserves both provider words without inventing unavailable physical source ownership");
     // A returned controller of another native type remains observation, not a
     // claim that ordinary actor hooks covered it or that stance was committed.
     put(actor,0,fixture::owner.base+0x619b4f0);
     put(construction,initialization::construction_view,fixture::expected_model+8);
     factory_invoke();
     check(producer.factory_count==2 && !producer.factories[1].local_view &&
-          producer.factories[1].runtime_type==0x619b4f0,
+          producer.factories[1].runtime_type==0x619b4f0 && !producer.factories[1].retained_readable,
           "foreign view and alternate returned runtime type remain explicitly distinct");
     put(construction,initialization::construction_view,fixture::expected_model);
     fixture::factory_actor=0;factory_invoke();

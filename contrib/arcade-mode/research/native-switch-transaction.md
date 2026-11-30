@@ -450,3 +450,42 @@ clip. No factory-context reconstruction, render-pose override, direct stance
 write or board manipulation is enabled. Genuine forward-riding acceptance
 remains outstanding; the owned-controller implementation is a component of the
 selected coordinator route, not an accepted Switch actuator.
+
+
+### Physical pose source and construction context
+
+`4fe535d3` passed the targeted Windows suite (55/55), in addition to its
+3,986 local assertions and sanitizer checks. Subsequent static analysis found
+that the retained provider is a pair: controller `+38/+40`, copied from
+construction `+8/+10`. Both identities are now checked. The optimized factory
+may derive that pair; it is not required to equal the construction input.
+
+The supported physical pose path is now identified independently of render
+playback. `febe60` reads the local model view's `FeatureGameState` property
+(`71e3608`), then runtime `+18` and pose definition `+20`. It queries native
+joint transforms into the packet consumed by `ff15d0` / `47d7ac0`. Runtime
+`61adc68` is constructed by `11fcc90`; `11fd3f0` publishes it and invokes
+`11fd840` initialization. The latter retains provider `+10` and pose `+18`
+through distinct reference interfaces. `11fcd90` destroys and unpublishes it.
+These findings come from the pinned supported executable, not another build.
+
+A general read-only source observer now authenticates the descriptor, getter,
+occupied cell, runtime type and repeated identities. Shared defaults are refused;
+inherited views retain their actual origin. The existing bounded factory
+callback records construction and returned provider pairs alongside before/after
+local and construction-view pose identities. Foreign or unavailable views stay
+explicitly unattributed. No new hook, native invocation or property write is added.
+
+This resolves how to observe the physical native context, not its lifetime lease
+or safe replacement. The next native question is whether the observed factory
+context and retained pair correspond to this physical source. Existing captures
+omit these words, so replay cannot answer it. Route C through the existing
+coordinator remains selected; the live RT actuator remains unavailable. Physical
+entry/exit blending, support, commitment and downstream interpretation still
+require implementation and exact-candidate acceptance.
+
+The updated focused suite passes 4,062 assertions with warnings as errors and
+address/undefined sanitizers. The actual factory wrapper fixture also checks
+returned provider provenance and preserves an unavailable physical source; its
+Windows validation is pending. A bounded ordinary push reference can answer the
+remaining context correlation without another stock recovery timing experiment.

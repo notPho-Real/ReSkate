@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Game/Skater/native_actor_execution.h"
+#include "Engine/Game/Skater/native_pose_source.h"
 #include <map>
 #include <limits>
 #include <cstdio>
@@ -9,10 +10,10 @@ namespace dingosdk::arcade_mode::native_actor_execution_test {
 namespace a=game::build::v20260929::native_actor;
 namespace c=game::build::v20260929::arcade_held_flip;
 inline constexpr std::uintptr_t base=0x10000000,asset=0x20000000,context=0x21000000,
-    view=0x22000000,owner=0x23000000,rig=0x24000000,actor=0x25000000,
+    view=0x22000000,owner=0x23000000,provider=0x24000000,actor=0x25000000,
     evaluation=0x26000000,builder=0x27000000,pose=0x28000000,empty_pose=0x29000000,
     bundle=0x30000000,entries=0x31000000,collection=0x32000000,tag_asset=0x33000000,
-    flags=0x34000001,previous=0x34000000,queue=0x35000000,foreign=0x36000000,parameters=0x37000000;
+    flags=0x34000001,previous=0x34000000,queue=0x35000000,foreign=0x36000000,parameters=0x37000000,definition=0x38000000;
 struct Memory {
     std::map<std::uintptr_t,unsigned char> bytes;
     template<class T> void put(std::uintptr_t at,const T& value) {
@@ -34,13 +35,15 @@ inline Memory fixture(bool optimized=false) {
     m.put(asset,base+c::actor_type);m.put(asset-c::asset_guid_prefix,std::array<std::uint32_t,4>{1,2,3,4});
     m.put(asset+a::factory_interface,base+a::factory_interface_type);
     m.put(base+a::factory_interface_type+a::factory_slot,base+a::factory);
-    m.put(context+a::construction_owner,owner);m.put(context+a::construction_rig,rig);
+    m.put(context+a::construction_owner,owner);m.put(context+a::construction_provider,provider);
+    m.put(context+a::construction_definition,definition);
     m.put(context+a::construction_view,view);m.put(context+a::construction_parameters,std::uintptr_t{});
     m.put(evaluation+a::evaluation_view,view);m.put(evaluation+a::evaluation_builder,builder);
     m.put(base+a::null_pose,empty_pose);
     const auto type=base+a::actor_runtime_types[optimized?2:0];
     m.put(actor,type);m.put(actor+a::references,std::int32_t{1});m.put(actor+c::actor_asset,asset);
-    m.put(actor+a::controller_owner,owner);m.put(actor+a::controller_rig,rig);
+    m.put(actor+a::controller_owner,owner);m.put(actor+a::controller_provider,provider);
+    m.put(actor+a::controller_definition,definition);
     m.put(actor+c::actor_time,0.f);m.put(actor+a::controller_tag_bundle,std::uintptr_t{});
     m.put(type+a::evaluate_slot,base+(optimized?a::optimized_evaluate:a::ordinary_evaluate));
     m.put(type+a::destroy_slot,base+a::destroy);return m;
@@ -82,6 +85,78 @@ inline unsigned run() {
     const auto check=[&](bool valid,const char* message) {
         ++checks;if(!valid){std::fprintf(stderr,"FAIL native actor execution: %s\n",message);std::exit(1);}
     };
+    {
+        namespace p=game::build::v20260929::native_pose;
+        constexpr std::uintptr_t descriptor=base+p::descriptor,page=0x40000000,source=0x41000000,
+            feature=0x42000000,parent_view=0x43000000;
+        constexpr std::uint32_t key=0x08080001,offset=0x80;
+        const auto make=[&] {
+            Memory m;m.put(descriptor,base+p::descriptor_type);
+            m.put(descriptor+p::descriptor_secondary,base+p::descriptor_secondary_type);
+            m.put(base+p::descriptor_type+p::get_slot,base+p::get);m.put(descriptor+p::key,key);
+            m.put(view+p::pages+sizeof(std::uintptr_t),page);
+            m.put(page+p::occupied+(offset>>5)*sizeof(std::uint32_t),std::uint32_t{1});
+            m.put(page+offset,source);m.put(source,base+p::runtime_type);
+            m.put(source+p::feature,feature);m.put(source+p::provider,provider);m.put(source+p::pose,pose);
+            m.put(pose+p::pose_definition,definition);return m;
+        };
+        auto m=make();
+        const auto sample=read_native_pose_source([&](auto at,auto& value){return m.read(at,value);},base,view);
+        check(sample && sample->runtime==source && sample->feature==feature && sample->provider==provider &&
+            sample->pose==pose && sample->definition==definition && sample->view==view && sample->source_view==view &&
+            !sample->inheritance,"physical pose source preserves native provider and occupied local view identity");
+        for(unsigned fault=0;fault<16;++fault) {
+            auto invalid=make();
+            if(fault==0)invalid.put(descriptor,base+p::descriptor_type+8);
+            if(fault==1)invalid.put(descriptor+p::descriptor_secondary,base+p::descriptor_secondary_type+8);
+            if(fault==2)invalid.put(base+p::descriptor_type+p::get_slot,base+p::get+1);
+            if(fault==3)invalid.put(descriptor+p::key,std::uint32_t{});
+            if(fault==4)invalid.put(descriptor+p::key,std::uint32_t{0x08718001});
+            if(fault==5)invalid.put(descriptor+p::key,key+0x1000);
+            if(fault==6)invalid.put(view+p::pages+sizeof(std::uintptr_t),page+1);
+            if(fault==7)invalid.put(page+offset,std::uintptr_t{});
+            if(fault==8)invalid.put(source,base+p::runtime_type+8);
+            if(fault==9)invalid.put(source+p::feature,std::uintptr_t{});
+            if(fault==10)invalid.put(source+p::provider,std::uintptr_t{});
+            if(fault==11)invalid.put(source+p::pose,std::uintptr_t{});
+            if(fault==12)invalid.put(pose+p::pose_definition,std::uintptr_t{});
+            if(fault==13)invalid.put(page+p::occupied+(offset>>5)*sizeof(std::uint32_t),std::uint32_t{});
+            if(fault==14)invalid.put(page+offset,source+1);
+            if(fault==15)invalid.put(source+p::pose,pose+1);
+            check(!read_native_pose_source([&](auto at,auto& value){return invalid.read(at,value);},base,view),
+                "untyped, missing, default or malformed physical pose source remains unavailable");
+        }
+        m.put(parent_view+p::pages+sizeof(std::uintptr_t),page);
+        m.put(view+p::pages+sizeof(std::uintptr_t),std::uintptr_t{});m.put(view+p::parent,parent_view);
+        const auto inherited=read_native_pose_source([&](auto at,auto& value){return m.read(at,value);},base,view);
+        check(inherited && inherited->view==view && inherited->source_view==parent_view && inherited->inheritance==1,
+            "inherited source stays explicitly attributed to its actual view");
+        unsigned reads{};
+        check(read_native_pose_source([&](auto at,auto& value){++reads;return m.read(at,value);},base,view).has_value(),
+            "record inherited production read path");
+        for(unsigned fail=1;fail<=reads;++fail) {
+            unsigned count{};
+            check(!read_native_pose_source([&](auto at,auto& value){return ++count!=fail && m.read(at,value);},base,view),
+                "every unreadable physical source identity remains unknown");
+        }
+        for(auto at:{descriptor,descriptor+p::descriptor_secondary,base+p::descriptor_type+p::get_slot,
+                     descriptor+p::key,view+p::pages+sizeof(std::uintptr_t),view+p::parent,
+                     parent_view+p::pages+sizeof(std::uintptr_t),page+p::occupied+(offset>>5)*sizeof(std::uint32_t),
+                     page+offset,source,source+p::feature,source+p::provider,source+p::pose,pose+p::pose_definition}) {
+            auto changing=m;unsigned visits{};
+            check(!read_native_pose_source([&](auto address,auto& value){
+                if(address==at && ++visits==2)changing.put(at,std::uint8_t{0xff});
+                return changing.read(address,value);
+            },base,view),"changed repeated source or inheritance identity remains unknown");
+        }
+        m.put(parent_view+p::pages+sizeof(std::uintptr_t),std::uintptr_t{});
+        m.put(parent_view+p::parent,view);
+        check(!read_native_pose_source([&](auto at,auto& value){return m.read(at,value);},base,view),
+            "cyclic inherited views cannot authorize a physical pose");
+        m.put(parent_view+p::parent,std::uintptr_t{});
+        check(!read_native_pose_source([&](auto at,auto& value){return m.read(at,value);},base,view),
+            "missing occupied cell never falls back to the shared default");
+    }
     for(bool optimized:{false,true})for(float delta:{0.5f,1.f,2.f}) {
         auto m=fixture(optimized);Calls calls{m};NativeActorExecution execution;
         auto read=[&](auto at,auto& value){return m.read(at,value);};NativeActorFunctions functions;
@@ -118,25 +193,28 @@ inline unsigned run() {
         check(execution.create(read,calls,base,asset,context,view),"authenticated native source parameters pass unchanged");
         execution.stop();check(execution.release_reference(read,calls),"typed-parameter instance closes");
     }
-    for(unsigned fault=0;fault<13;++fault) {
+    for(unsigned fault=0;fault<16;++fault) {
         auto m=fixture();Calls calls{m};NativeActorExecution execution;
         auto read=[&](auto at,auto& value){return m.read(at,value);};
         if(fault==0)m.put(asset,std::uintptr_t{});
         if(fault==1)m.put(asset+a::factory_interface,base+a::parameters_type);
         if(fault==2)m.put(base+a::factory_interface_type+a::factory_slot,base+a::factory+1);
         if(fault==3)m.put(context+a::construction_owner,std::uintptr_t{});
-        if(fault==4)m.put(context+a::construction_rig,std::uintptr_t{});
+        if(fault==4)m.put(context+a::construction_provider,std::uintptr_t{});
         if(fault==5)m.put(context+a::construction_view,view+8);
         if(fault==6)m.bytes.erase(context+a::construction_parameters);
         if(fault==7)m.put(context+a::construction_parameters,parameters);
         if(fault==8)m.bytes.erase(asset-c::asset_guid_prefix);
         if(fault==9)m.put(context+a::construction_owner,owner+1);
-        if(fault==10)m.put(context+a::construction_rig,rig+1);
+        if(fault==10)m.put(context+a::construction_provider,provider+1);
         if(fault==11)m.put(context+a::construction_parameters,parameters+1);
         if(fault==12)m.bytes.erase(context+a::construction_view);
+        if(fault==13)m.put(context+a::construction_definition,std::uintptr_t{});
+        if(fault==14)m.put(context+a::construction_definition,definition+1);
+        if(fault==15)m.bytes.erase(context+a::construction_definition);
         check(!execution.create(read,calls,base,asset,context,view) && !calls.creates,"invalid factory context never invokes native code");
     }
-    for(unsigned fault=0;fault<12;++fault) {
+    for(unsigned fault=0;fault<14;++fault) {
         auto m=fixture();Calls calls{m};NativeActorExecution execution;
         auto read=[&](auto at,auto& value){return m.read(at,value);};
         check(execution.create(read,calls,base,asset,context,view),"evaluation negative owns factory reference");
@@ -145,14 +223,33 @@ inline unsigned run() {
         if(fault==2)m.put(actor,base+a::actor_runtime_types[2]);
         if(fault==3)m.put(actor+c::actor_asset,asset+8);
         if(fault==4)m.put(actor+a::controller_owner,owner+8);
-        if(fault==5)m.put(actor+a::controller_rig,rig+8);
+        if(fault==5)m.put(actor+a::controller_provider,provider+8);
         if(fault==6)m.put(actor+a::references,std::int32_t{});
         if(fault==7)m.put(asset-c::asset_guid_prefix,std::array<std::uint32_t,4>{1,2,3,5});
         if(fault==8)m.put(base+a::actor_runtime_types[0]+a::evaluate_slot,base+a::ordinary_evaluate+1);
         if(fault==9)m.put(base+a::actor_runtime_types[0]+a::destroy_slot,base+a::destroy+1);
         if(fault==10)m.put(actor+c::actor_time,std::numeric_limits<float>::quiet_NaN());
         if(fault==11)m.bytes.erase(base+a::null_pose);
+        if(fault==12)m.put(actor+a::controller_definition,definition+8);
+        if(fault==13)m.bytes.erase(actor+a::controller_definition);
         check(!execution.evaluate(read,calls,evaluation,1.f,1) && !calls.evaluates,"foreign or stale owner cannot advance native pose");
+    }
+    {
+        auto m=fixture(true);Calls calls{m};NativeActorExecution execution;
+        m.put(actor+a::controller_provider,provider+8);m.put(actor+a::controller_definition,definition+8);
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        check(execution.create(read,calls,base,asset,context,view),"optimized factory may return a derived provider pair");
+        check(execution.evaluate(read,calls,evaluation,1.f,1).has_value(),"derived provider pair evaluates under its retained identity");
+        execution.stop();check(execution.release_reference(read,calls),"derived provider pair closes normally");
+    }
+    for(auto offset:{a::construction_owner,a::construction_provider,a::construction_definition}) {
+        auto m=fixture();Calls calls{m};NativeActorExecution execution;unsigned visits{};
+        auto read=[&](auto at,auto& value){
+            if(at==context+offset && ++visits==2)m.put(at,std::uintptr_t{owner+8});
+            return m.read(at,value);
+        };
+        check(!execution.create(read,calls,base,asset,context,view) && !calls.creates,
+            "changed construction pair or owner refuses the factory call");
     }
     for(auto offset:{a::factory,a::ordinary_evaluate,a::optimized_evaluate,a::destroy}) {
         auto m=fixture();m.put(base+offset,std::uint8_t{});NativeActorFunctions functions;

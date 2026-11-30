@@ -61,7 +61,7 @@ private:
         using namespace native_actor_execution_detail;
         // This is the same atomic reference transfer used by native parent
         // controllers. The caller still holds one reference; never decrement
-        // a borrowed actor or substitute the rig-provider release function.
+        // a borrowed actor or substitute the provider release function.
         static_assert(sizeof(long)==sizeof(std::int32_t));
         if(_InterlockedExchangeAdd(reinterpret_cast<volatile long*>(actor+a::references),-1)==1) {
             using Destroy=void(*)(std::uintptr_t);
@@ -86,7 +86,7 @@ struct NativeActorPoseResult {
 // Stop prevents further evaluation. It does not cancel queued animation tags,
 // blend a pose back to riding, or report a gameplay transition complete.
 class NativeActorExecution {
-    std::uintptr_t base_{},actor_{},asset_{},type_{},view_{},owner_{},rig_{};
+    std::uintptr_t base_{},actor_{},asset_{},type_{},view_{},owner_{},provider_{},definition_{};
     std::uint64_t last_step_{};
     std::array<std::uint32_t,4> guid_{};
     NativeActorExecutionState state_{NativeActorExecutionState::empty};
@@ -101,7 +101,8 @@ class NativeActorExecution {
             read(asset_,value) && value==base_+c::actor_type &&
             read(asset_-c::asset_guid_prefix,guid) && guid==guid_ &&
             read(actor_+a::controller_owner,value) && value==owner_ &&
-            read(actor_+a::controller_rig,value) && value==rig_ &&
+            read(actor_+a::controller_provider,value) && value==provider_ &&
+            read(actor_+a::controller_definition,value) && value==definition_ &&
             read(type_+a::evaluate_slot,value) && value==evaluator(base_,type_) &&
             read(type_+a::destroy_slot,value) && value==base_+a::destroy;
     }
@@ -118,13 +119,14 @@ public:
         using namespace native_actor_execution_detail;
         if(state_!=NativeActorExecutionState::empty || !calls.bound(base) ||
            !pointer(base) || !pointer(asset) || !pointer(context) || !pointer(expected_view))return false;
-        std::uintptr_t type{},secondary{},function{},owner{},rig{},view{},parameters{},after{};
+        std::uintptr_t type{},secondary{},function{},owner{},provider{},definition{},view{},parameters{},after{};
         if(!read(asset,type) || type!=base+c::actor_type ||
            !read(asset-c::asset_guid_prefix,guid_) ||
            !read(asset+a::factory_interface,secondary) || secondary!=base+a::factory_interface_type ||
            !read(secondary+a::factory_slot,function) || function!=base+a::factory ||
            !read(context+a::construction_owner,owner) || !pointer(owner) ||
-           !read(context+a::construction_rig,rig) || !pointer(rig) ||
+           !read(context+a::construction_provider,provider) || !pointer(provider) ||
+           !read(context+a::construction_definition,definition) || !pointer(definition) ||
            !read(context+a::construction_view,view) || view!=expected_view ||
            !read(context+a::construction_parameters,parameters))return false;
         if(parameters) {
@@ -133,15 +135,22 @@ public:
             if(actor_parameters.status!=NativeActorParameterStatus::valid &&
                clip_parameters.status!=NativeActorParameterStatus::valid)return false;
         }
-        if(!read(asset,after) || after!=type || !read(context+a::construction_view,after) || after!=view)return false;
+        if(!read(asset,after) || after!=type ||
+           !read(context+a::construction_owner,after) || after!=owner ||
+           !read(context+a::construction_provider,after) || after!=provider ||
+           !read(context+a::construction_definition,after) || after!=definition ||
+           !read(context+a::construction_view,after) || after!=view)return false;
         base_=base;asset_=asset;view_=view;owner_=owner;
         const bool returned=calls.create(asset,context,actor_);
         if(!actor_) {base_=asset_=view_=owner_=0;return false;}
         // Keep an unexpected result quarantined instead of destroying through
         // an unrecognized table. This is a contract failure, never readiness.
+        // The optimized factory may derive a new provider pair. Own and check
+        // the actual returned pair, without assuming it equals the input.
         state_=NativeActorExecutionState::fault;
         if(!returned || !pointer(actor_) || !read(actor_,type_) || !evaluator(base_,type_) ||
-           !read(actor_+a::controller_rig,rig_) || !pointer(rig_) || !current(read))return false;
+           !read(actor_+a::controller_provider,provider_) || !pointer(provider_) ||
+           !read(actor_+a::controller_definition,definition_) || !pointer(definition_) || !current(read))return false;
         state_=NativeActorExecutionState::ready;return true;
     }
     template<class Reader,class Calls>
@@ -176,7 +185,7 @@ public:
            !calls.bound(base_) || !current(read) ||
            native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
         const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
-        calls.release(actor);base_=asset_=type_=view_=owner_=rig_=0;last_step_=0;return true;
+        calls.release(actor);base_=asset_=type_=view_=owner_=provider_=definition_=0;last_step_=0;return true;
     }
 };
 }
