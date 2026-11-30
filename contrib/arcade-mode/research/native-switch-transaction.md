@@ -233,3 +233,54 @@ implementation fails the half-turn regression; the corrected portable suite
 passes 3,505 checks in optimized and address/undefined sanitizer builds. The
 complete exact-adapter/publication fixture also passes. Windows validation of
 this later coordinator change remains pending; it does not alter the S04 DLL.
+
+
+### S04 result and actuator decision
+
+Core completed the exact `89da8c38` reference and restored `7c2cd257` with
+188/188 rollback snapshots and the score pack preserved. Input delivery was
+2,650/2,650 with zero drops; 340 native samples and a 1.211-second passive tail
+were retained. The private reference SHA256 is
+`619fa6e9794fab1a864a55a347594cea14c57f552aa82de36afe47eb08f0a179`.
+This session is closed and its hardware authority revoked.
+
+1. **Learned:** all 11 observed factory results were ordinary controllers
+   (`61b9ea0`); none matched master `f1db78ce-c66b-4ac5-f1db-78cec66b4ac5`.
+   The selected blendspace produced no rows. The 175 ordinary actor rows and
+   factory rows had no rejected, unpaired or foreign-view records. Thus the
+   optimized path does not explain S03 from this capture. Missing construction,
+   parent graph, initialization and exit remain missing, rather than inferred.
+   The mirroring callback did authenticate mode2 inversion: saved view
+   `1912300344` supplied false and the local view `5914429224` changed false to
+   true. A later invocation set true again. The foreign view is independently
+   correlated as the saved Boolean snapshot, not as the local physical pose owner.
+2. **Actuator:** route C is now preferred for the pose trajectory, using the
+   existing route B coordinator. Route A is not the sole dependency and is not
+   justified as the forward actuator. S04's preceding turn changed travel-relative
+   foot lead; the recovery itself did not exchange it. After recovery, right-minus-
+   left ankle separation was approximately +0.344 m along the physical board and
+   -0.344 m along travel. Named truck direction agreed with the physical board
+   axis. Preferred Goofy, body orientation, animation mirroring, native relative
+   stance publication and input interpretation remain separate observations.
+   Mirroring/switch publication persisted, but native input interpretation was
+   not tested. Weight advancement corroborates authored activity; a reset to
+   weight1 is not an authenticated native exit.
+3. **Missing interfaces:** appropriate existing pose trajectory, native animation
+   and physics ownership, an owner-bound persistent commitment and downstream
+   consumer proof, plus cancellation/restoration. Reusing the original recovery
+   sequence through route B does not by itself supply these contracts.
+4. **Proceeding now:** the coordinator already enforces original RT ownership,
+   explicit source/target, arbitration, advancement/commit/exit boundaries,
+   physical support, persistence and bounded OFF cleanup. The board-turn regression
+   is fixed. Exact catalog ranges for existing foot-step sequences and switch
+   push-transition sequences/resources are prepared for a separate private,
+   closed-game read-only export; their names are not evidence of suitable motion.
+   Native operations remain unavailable until those contracts can be bound.
+
+No direct forward RT toggle, either preferred-stance round trip, downstream
+trick behavior or native OFF acceptance has been established by S04.
+
+The board-direction regression fix at `7270a87e` passed exact Windows preflight
+(149/149), targeted tests, policy, Linux, macOS, runtime and Deck packaging in
+run `46349544546`. Integration and release publication were skipped by policy.
+No new hardware deployment was performed for that implementation change.
