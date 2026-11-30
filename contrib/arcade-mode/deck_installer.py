@@ -14,7 +14,7 @@ import urllib.parse
 import time
 import uuid
 
-TITLE = "ReSkate Arcade Mode"
+TITLE = "ReSkate Arcade Controls"
 SETTINGS = "ReSkateLauncher.settings.json"
 BACKUP = "ReSkate.dll.arcade-stock.bak"
 RECEIPT = ".arcade-mode-install.json"
@@ -318,7 +318,7 @@ def install_buttons(bundle, game, manifest, register_steam=True):
     applications.mkdir(parents=True, exist_ok=True)
     desktop = Path.home() / "Desktop"
     desktop.mkdir(exist_ok=True)
-    for name, filename, arguments in (("Update Arcade Mode", "reskate-arcade-update.desktop", ""),
+    for name, filename, arguments in (("Update Arcade Controls", "reskate-arcade-update.desktop", ""),
                                       ("Restore Stock ReSkate", "reskate-arcade-restore.desktop", " --restore")):
         content = ("[Desktop Entry]\nType=Application\nName=" + name +
                    "\nIcon=applications-games\nTerminal=false\nExec=python3 " +
@@ -360,17 +360,17 @@ def main(bundle):
         installing = True
         if (game / BACKUP).is_file():
             installing = dialog("question", "Skate found at:\n" + str(game) +
-                                "\n\nInstall Arcade Mode, or restore your saved stock DLL?",
-                                ("Install Arcade Mode", "Restore stock"))
-        if not dialog("question", ("Install Arcade Mode?" if installing else "Restore stock ReSkate?") +
+                                "\n\nInstall Arcade Controls, or restore your saved stock DLL?",
+                                ("Install Arcade Controls", "Restore stock"))
+        if not dialog("question", ("Install Arcade Controls?" if installing else "Restore stock ReSkate?") +
                       "\n\n" + str(game) + "\n\nClose Skate and its launcher first.",
                       ("Install" if installing else "Restore", "Cancel")):
             return
         if installing:
             install_bundle(bundle, game)
-            message = ("Arcade Mode installed!\n\nYour stock DLL is backed up and automatic ReSkate updates "
+            message = ("Arcade Controls installed!\n\nYour stock DLL is backed up and automatic ReSkate updates "
                        "are turned off.\n\nReturn to Gaming Mode and start Skate as usual. "
-                       "Use Update Arcade Mode for future builds and Restore Stock ReSkate to switch back. "
+                       "Use Update Arcade Controls for future builds and Restore Stock ReSkate to switch back. "
                        "Both buttons are on your desktop and were submitted to Steam for Gaming Mode. "
                        "You can delete the downloaded installer.")
         else:

@@ -38,8 +38,8 @@ def build(dll_path, commit, output):
             "exec(compile(z.read('installer.py'),'installer.py','exec'),{'__name__':'__main__','BUNDLE':z})")
     # Desktop Entry has two escape passes: key-value unescaping, then Exec quoting.
     code = code.replace("\\", "\\\\\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
-    header = ('[Desktop Entry]\nType=Application\nName=Install ReSkate Arcade Mode\n'
-              'Comment=Install Arcade Mode or restore stock ReSkate\nIcon=applications-games\n'
+    header = ('[Desktop Entry]\nType=Application\nName=Install ReSkate Arcade Controls\n'
+              'Comment=Install Arcade Controls or restore stock ReSkate\nIcon=applications-games\n'
               'Terminal=false\nExec=python3 -c "' + code + '" %k\n# ARCADE_PAYLOAD\n')
     base64_data = base64.b64encode(data).decode()
     encoded = "\n".join("#" + base64_data[i:i+120] for i in range(0, len(base64_data), 120))

@@ -36,7 +36,7 @@ def validate_channel(value):
         raise ValueError("The update information is invalid. Your installed version is unchanged.")
     expected = RELEASES + "arcade-build-" + value["commit"] + "/Install-ReSkate-Arcade.desktop"
     if value.get("url") != expected:
-        raise ValueError("The update did not point to a versioned Arcade Mode release.")
+        raise ValueError("The update did not point to a versioned Arcade Controls release.")
     return value
 
 
@@ -76,7 +76,7 @@ def update(game, directory):
         if (state.get("commit") == channel["commit"] and dll.is_file()
                 and hashlib.sha256(dll.read_bytes()).hexdigest() == state.get("dll_sha256")
                 and installer.load_settings(game).get("updates") is False):
-            return "Arcade Mode is already up to date. Start Skate as usual."
+            return "Arcade Controls is already up to date. Start Skate as usual."
     data = download(channel["url"])
     with unpack_download(data, channel["sha256"]) as bundle:
         manifest = json.loads(bundle.read("manifest.json"))
@@ -86,7 +86,7 @@ def update(game, directory):
         namespace = {"__name__": "arcade_update_install"}
         exec(compile(bundle.read("installer.py"), "installer.py", "exec"), namespace)
         namespace["install_bundle"](bundle, game, register_steam=False)
-    return "Arcade Mode updated! Start Skate as usual. Your stock backup is safe."
+    return "Arcade Controls updated! Start Skate as usual. Your stock backup is safe."
 
 
 def main():
@@ -102,13 +102,13 @@ def main():
                                     ("Restore", "Cancel")):
                 return
             installer.change_installation(game)
-            message = "Stock ReSkate restored. Use Update Arcade Mode whenever you want to switch back."
+            message = "Stock ReSkate restored. Use Update Arcade Controls whenever you want to switch back."
         else:
             # Keep a window visible while downloading, including when launched from Gaming Mode.
             progress = None
             if installer.shutil.which("zenity"):
                 progress = subprocess.Popen(["zenity", "--progress", "--pulsate", "--no-cancel",
-                    "--auto-close", "--title=" + installer.TITLE, "--text=Checking for an Arcade Mode update..."],
+                    "--auto-close", "--title=" + installer.TITLE, "--text=Checking for an Arcade Controls update..."],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 message = update(game, directory)

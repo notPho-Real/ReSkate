@@ -69,9 +69,12 @@ Supported executable remains build 20260929.
   Manual Pivot and qualified landing Revert retain their existing routing.
   The 14,255-check input-session regression passes, including unavailable-adapter
   and held-trigger no-replay cases at 30/60/120 Hz representative intervals.
-- POC preparation also names both control-menu toggles Arcade Controls and fixes
+- POC preparation also names both control-menu toggles and experimental installer dialogs
+  Arcade Controls and fixes
   candidate metadata to identify current upstream. Historical metadata remains at
-  the immutable published Core reference. These edits await their compiled candidate.
+  the immutable published Core reference. Installer receipt names, backup paths and the accepted channel URL remain unchanged.
+  The 15 focused installer/update/rollback tests pass.
+  These edits await their compiled candidate.
 - Native stance interpretation after ordinary rotations, landings and Reverts,
   controller restoration and plugin lifecycle remain POC gates.
 
