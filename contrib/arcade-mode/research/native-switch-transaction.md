@@ -210,3 +210,10 @@ It now composes the current availability/request/control/delivery adapter instea
 The replacement passes 109 exact adapter checks locally; the complete generated
 publication fixture also passes its unchanged stance routing, packet retirement,
 binding and native publication checks. No failed preflight is counted as green.
+
+Pre-handoff constructor audit corrected the StateFlow asset identity: constructor
+`12ac020` installs primary table `61c0738`; `61c0758` is the type-name getter slot,
+not the table start. The read-only follow-through similarly uses node asset
+primary `61c0898` from constructor `12ad340`. This was caught against the pinned
+executable before hardware; synthetic readers alone would not catch a wrong
+shared constant. The corrected candidate requires its own Windows validation.

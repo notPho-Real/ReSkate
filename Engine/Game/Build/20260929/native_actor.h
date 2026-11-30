@@ -40,8 +40,9 @@ inline constexpr std::uintptr_t sequence_asset_type=0x61bab98;
 inline constexpr std::uintptr_t nd_parameters_type=0x61b9978,nd_parameters_interface_type=0x61b99e0;
 inline constexpr std::uintptr_t nd_start=0x28,nd_count=0x30,nd_items=0x34;
 // StateFlow ctor129c0b0 retains asset+70 and inherited/explicit mirror+A3.
+// Asset ctor12ac020 installs primary61c0738;61c0758 is its type-name slot.
 // Evaluation forwards (controller, output, XMM2 delta, context); context+8 is view.
-inline constexpr std::uintptr_t stateflow_type=0x61be1d0,stateflow_asset_type=0x61c0758;
+inline constexpr std::uintptr_t stateflow_type=0x61be1d0,stateflow_asset_type=0x61c0738;
 inline constexpr std::uintptr_t stateflow_asset=0x70,stateflow_child=0x78,stateflow_mirrored=0xa3;
 inline constexpr std::uintptr_t stateflow_evaluate=0x12a4e50;
 inline constexpr std::array<unsigned char,16> stateflow_evaluate_prefix{
