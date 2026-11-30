@@ -1,4 +1,8 @@
-# Draft SDK contribution series
+# Single Arcade Controls PR preparation
+
+One combined contribution, not separately submitted SDK PRs. Internal dependency
+sections below remain independently reviewable. Maintainer feedback is welcome
+in the PR; it is not a prerequisite to preparing the implementation.
 
 Not submitted. Based on official main `086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa`.
 The historical integration branch is a working reference, not the PR diff.
@@ -18,11 +22,11 @@ contain its bindings or a built-in mode. No raw memory, arbitrary native executi
 unrestricted state writes, console execution or progression authority is exposed.
 
 The first patch can stand alone. The control-session/action contracts in
-[the capability proposal](CAPABILITIES.md) need feedback before implementation.
+[the capability proposal](CAPABILITIES.md) are being implemented and validated before owner playtesting.
 Each later patch must be independently useful and include a minimal plugin
 example, permission-denial tests and explicit cleanup behavior.
 
-## First proposed PR
+## First review section
 
 **Title:** Skater: read authenticated defaults from active animation descriptors
 

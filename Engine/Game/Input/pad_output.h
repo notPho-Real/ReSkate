@@ -12,6 +12,7 @@ struct PadOutput {
     std::uint16_t buttons{};
     std::uint8_t left_trigger{}, right_trigger{};
     std::int16_t left_x{}, left_y{}, right_x{}, right_y{};
+    bool operator==(const PadOutput&) const = default;
 };
 class PadOutputs {
 public:

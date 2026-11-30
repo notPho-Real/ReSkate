@@ -5,6 +5,7 @@
 #include "Extension/ArcadeMode/arcade_mode.h"
 #include "scripted_pad.h"
 #include "Engine/Game/Input/pad_output.h"
+#include "Engine/Game/Input/pad_history.h"
 #include "Extension/UI/NativeMenu/throwdown_menu.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
 #include "Engine/Game/Input/playstation_report.h"
@@ -270,15 +271,25 @@ void handle_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
     if (overlay_input_access) return;
     if (block_polled_input()) {
         (void)input::pad_outputs().read(input::PadOutputs::playstation, GetTickCount64(), false);
+        input::pad_history().observe(input::PadOutputs::playstation, std::nullopt, GetTickCount64(), false);
         invalidate_hid_filter(); neutral_hid(read, size); return;
     }
-    if (!read.buffer || !size || size > read.capacity) { invalidate_hid_filter(); return; }
+    if (!read.buffer || !size || size > read.capacity) {
+        input::pad_history().observe(input::PadOutputs::playstation, std::nullopt, GetTickCount64(), true);
+        invalidate_hid_filter(); return;
+    }
     auto* bytes = static_cast<std::uint8_t*>(read.buffer);
     const bool bluetooth = playstation_bluetooth(size);
     const auto parsed = parse_playstation_report(read.kind, bluetooth, bytes, size);
-    if (!parsed) { invalidate_hid_filter(); return; }
+    if (!parsed) {
+        input::pad_history().observe(input::PadOutputs::playstation, std::nullopt, GetTickCount64(), true);
+        invalidate_hid_filter(); return;
+    }
     dingosdk::overlay::GamepadValues pad{parsed->buttons, parsed->left_trigger, parsed->right_trigger,
         parsed->left_x, parsed->left_y, parsed->right_x, parsed->right_y};
+    input::pad_history().observe(input::PadOutputs::playstation,
+        input::PadOutput{pad.buttons, pad.left_trigger, pad.right_trigger,
+            pad.left_x, pad.left_y, pad.right_x, pad.right_y}, GetTickCount64(), output_allowed());
     (void)replace_pad(input::PadOutputs::playstation, pad);
     if (const auto filter = gamepad_filter().load(std::memory_order_acquire)) filter(3, pad);
     const PlayStationGamepad replacement{pad.buttons, pad.left_trigger, pad.right_trigger,
@@ -625,6 +636,15 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     }
     if (result == ERROR_SUCCESS && output) note_xinput(user, *output);
     const bool scripted = outer && output && scripted_pad(user, *output);
+    if (outer) {
+        std::optional<input::PadOutput> physical;
+        if (!scripted && result == ERROR_SUCCESS && output) {
+            const auto& g = output->Gamepad;
+            physical = input::PadOutput{g.wButtons, g.bLeftTrigger, g.bRightTrigger,
+                g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
+        }
+        input::pad_history().observe(user, physical, GetTickCount64(), output_allowed());
+    }
     if (scripted) {
         result = ERROR_SUCCESS;
         arcade_mode::disconnect_xinput_source(user);
@@ -1161,6 +1181,15 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     }
     if (result == ERROR_SUCCESS && output) note_xinput(user, *output);
     const bool scripted = game_poll && output && scripted_pad(user, *output);
+    if (outer) {
+        std::optional<input::PadOutput> physical;
+        if (!scripted && result == ERROR_SUCCESS && output) {
+            const auto& g = output->Gamepad;
+            physical = input::PadOutput{g.wButtons, g.bLeftTrigger, g.bRightTrigger,
+                g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
+        }
+        input::pad_history().observe(user, physical, GetTickCount64(), output_allowed());
+    }
     if (scripted) {
         result = ERROR_SUCCESS;
         arcade_mode::disconnect_xinput_source(user);

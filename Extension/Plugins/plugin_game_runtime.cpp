@@ -1472,6 +1472,9 @@ public:
         if (!pad.valid) return std::nullopt;
         return PadInput{pad.left_x, pad.left_y, pad.right_x, pad.right_y, pad.left_trigger, pad.right_trigger, pad.buttons, pad.playstation};
     }
+    input::PadHistory::Page input_history(unsigned controller, std::optional<input::PadHistory::Cursor> cursor) override {
+        return input::pad_history().read(controller, cursor, GetTickCount64(), input_allowed());
+    }
     std::string write_pad(std::string_view plugin, unsigned controller, std::optional<PadInput> pad) override {
         if (!pad) return input::pad_outputs().write(plugin, controller, std::nullopt, GetTickCount64());
         if (!input_allowed()) return "the game does not have gameplay input";

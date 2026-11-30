@@ -11,6 +11,7 @@
 
 namespace dingosdk::plugins {
 namespace {
+// The input permission also covers bounded original controller history; it grants no execution authority.
 // What each permission opens, where it is not plain from its name: "skater.control" the skater's
 // push (with push_wait / push_reset), hold, flip speed (reskate.skater.flip_speed) and the competition's
 // stock physics (reskate.physics);

@@ -3509,9 +3509,13 @@ struct WorldApi {
             lua_pushnil(L);
             return 1;
         }
+        push_pad(L, *pad);
+        return 1;
+    }
+    static void push_pad(lua_State* L, const PadInput& pad) {
         lua_createtable(L, 0, 10);
-        const std::pair<const char*, float> axes[] = {{"left_x", pad->left_x}, {"left_y", pad->left_y}, {"right_x", pad->right_x},
-                                                       {"right_y", pad->right_y}, {"left_trigger", pad->left_trigger}, {"right_trigger", pad->right_trigger}};
+        const std::pair<const char*, float> axes[] = {{"left_x", pad.left_x}, {"left_y", pad.left_y}, {"right_x", pad.right_x},
+                                                       {"right_y", pad.right_y}, {"left_trigger", pad.left_trigger}, {"right_trigger", pad.right_trigger}};
         for (const auto& [name, value] : axes) {
             lua_pushnumber(L, value);
             lua_setfield(L, -2, name);
@@ -3520,10 +3524,65 @@ struct WorldApi {
         static constexpr std::pair<const char*, std::uint32_t> names[] = {
             {"up", 0x1}, {"down", 0x2}, {"left", 0x4}, {"right", 0x8}, {"start", 0x10}, {"back", 0x20}, {"left_stick", 0x40},
             {"right_stick", 0x80}, {"lb", 0x100}, {"rb", 0x200}, {"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000}};
-        push_buttons(L, pad->buttons, names, std::size(names));
+        push_buttons(L, pad.buttons, names, std::size(names));
         lua_setfield(L, -2, "buttons");
-        lua_pushboolean(L, pad->playstation);
+        lua_pushboolean(L, pad.playstation);
         lua_setfield(L, -2, "playstation");
+    }
+    static PadInput normalized_pad(const input::PadOutput& pad, unsigned controller) {
+        const auto axis = [](std::int16_t value) {
+            return static_cast<float>(value) / (value < 0 ? 32768.0f : 32767.0f);
+        };
+        return {axis(pad.left_x), axis(pad.left_y), axis(pad.right_x), axis(pad.right_y),
+            pad.left_trigger / 255.0f, pad.right_trigger / 255.0f, pad.buttons, controller == 4};
+    }
+    // A bounded copy of original physical changes, never a script callback in an
+    // input hook. The cursor is observation identity, not native action authority.
+    static int input_history(lua_State* L) {
+        auto& plugin = plugin_of(L);
+        need(L, plugin, "input", "reskate.input.history");
+        unsigned controller = 0;
+        if (lua_type(L, 1) == LUA_TSTRING) {
+            if (std::string_view(lua_tostring(L, 1)) != "playstation")
+                luaL_argerror(L, 1, "controller is 0 to 3, or playstation");
+            controller = 4;
+        } else if (!lua_isnoneornil(L, 1)) {
+            if (lua_type(L, 1) != LUA_TNUMBER) luaL_argerror(L, 1, "controller must be a number or playstation");
+            const double value = lua_tonumber(L, 1);
+            if (!std::isfinite(value) || value < 0 || value > 3 || value != std::floor(value))
+                luaL_argerror(L, 1, "controller is 0 to 3, or playstation");
+            controller = static_cast<unsigned>(value);
+        }
+        std::optional<input::PadHistory::Cursor> cursor;
+        if (!lua_isnoneornil(L, 2)) {
+            if (lua_type(L, 2) != LUA_TSTRING) luaL_argerror(L, 2, "cursor must be the returned string");
+            size_t length{};
+            const auto* text = lua_tolstring(L, 2, &length);
+            if (length > 48) luaL_argerror(L, 2, "invalid history cursor");
+            cursor = input::PadHistory::decode({text, length});
+            if (!cursor) luaL_argerror(L, 2, "invalid history cursor");
+        }
+        const auto page = game_of(plugin).input_history(controller, cursor);
+        lua_createtable(L, 0, 6);
+        lua_pushstring(L, input::PadHistory::status_name(page.status)); lua_setfield(L, -2, "status");
+        lua_pushnumber(L, static_cast<double>(page.lost)); lua_setfield(L, -2, "lost");
+        lua_pushnumber(L, static_cast<double>(page.sampled_at)); lua_setfield(L, -2, "sampled_at_ms");
+        if (page.current) {
+            const auto next = input::PadHistory::encode(page.cursor);
+            lua_pushlstring(L, next.data(), next.size()); lua_setfield(L, -2, "cursor");
+            push_pad(L, normalized_pad(*page.current, controller)); lua_setfield(L, -2, "current");
+        }
+        lua_createtable(L, static_cast<int>(page.count), 0);
+        for (std::size_t i = 0; i < page.count; ++i) {
+            const auto& event = page.events[i];
+            lua_createtable(L, 0, 3);
+            lua_pushnumber(L, static_cast<double>(event.at)); lua_setfield(L, -2, "at_ms");
+            const auto sequence = std::to_string(event.sequence);
+            lua_pushlstring(L, sequence.data(), sequence.size()); lua_setfield(L, -2, "sequence");
+            push_pad(L, normalized_pad(event.pad, controller)); lua_setfield(L, -2, "pad");
+            lua_rawseti(L, -2, static_cast<int>(i + 1));
+        }
+        lua_setfield(L, -2, "events");
         return 1;
     }
     // A whole replacement for a real controller, in the same units as input.gamepad().
@@ -4137,7 +4196,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                {"game", game_current}, {"game_next", game_next}});
     add_functions(L, "progression", {{"get", progress}});
     add_functions(L, "settings", {{"game", setting}, {"names", setting_names}, {"set", setting_set}});
-    add_functions(L, "input", {{"bind", bind}, {"flight", input_flight}, {"gamepad", input_gamepad}, {"joystick", input_joystick}, {"joysticks", input_joysticks}, {"capture", input_capture},
+    add_functions(L, "input", {{"bind", bind}, {"flight", input_flight}, {"gamepad", input_gamepad}, {"history", input_history}, {"joystick", input_joystick}, {"joysticks", input_joysticks}, {"capture", input_capture},
                                {"write", input_write}, {"hide", input_hide}, {"cursor", input_cursor}, {"text", input_text}});
     add_functions(L, "room", {{"open", room_open}, {"leave", room_leave}, {"state", room_state}, {"show", room_show}, {"place", room_place}});
     add_functions(L, "ui", {{"screen", screen}, {"open", open}, {"close", close}});

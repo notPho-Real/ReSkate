@@ -1,7 +1,7 @@
 name: Arcade Mode development
 on:
   push:
-    branches: [arcade-mode, main, 'arcade-stage-*', 'ci-optimization/arcade', arcade-controls-integration]
+    branches: [arcade-mode, main, 'arcade-stage-*', 'ci-optimization/arcade', arcade-controls-integration, arcade-controls-luau]
   workflow_dispatch:
     inputs:
       full_integration:
@@ -29,7 +29,7 @@ jobs:
       full_integration: ${{ inputs.full_integration == true || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/arcade-mode' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[full integration]') || contains(github.event.head_commit.message, '[release candidate]') }}
       tests_only: ${{ inputs.tests_only == true && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/arcade-stage-') }}
       cold_cache: ${{ inputs.cold_cache == true }}
-      benchmark: ${{ inputs.benchmark == true || github.ref == 'refs/heads/arcade-controls-integration' }}
+      benchmark: ${{ inputs.benchmark == true || github.ref == 'refs/heads/arcade-controls-integration' || github.ref == 'refs/heads/arcade-controls-luau' }}
 
   publish:
     needs: [validation]

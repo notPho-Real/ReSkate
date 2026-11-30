@@ -1,7 +1,8 @@
 # Arcade Controls integration status
 
 Updated 2026-11-30. Alternative control and gameplay system for ReSkate.
-This integration branch is experimental; it is not an owner-ready plugin package.
+This migration branch is experimental; the owner candidate must include Luau gameplay.
+The validated 840c245b integration remains preserved independently.
 
 ## Preserved native baseline
 
@@ -299,3 +300,42 @@ The game closed normally. Exact Core DLL/settings/receipt restoration, all 193
 rollback snapshots and the score pack passed independent verification. The S08
 lease is closed/revoked. Integrated gameplay remains on the green 840c245b build;
 the independent diagnostic DLL was not merged or left installed.
+
+## Luau owner-playtest requirement
+
+The owner clarified that their playtest must represent the proposed **single
+Arcade Controls PR**, including its Luau gameplay migration. The old C++ gameplay
+DLL is a preserved regression reference, not the owner-test deliverable.
+Dedicated ground Switch remains deferred.
+
+AC04 was cancelled before installation, launch or hardware access. AC01–AC03
+remain unchanged on 840c245b. The device remains at the independently verified
+S08 restoration, with all 193 rollback snapshots preserved.
+
+Migration is isolated on `arcade-controls-luau`; the standalone package has a
+separate `gameplay-migration` branch. Current implementation:
+
+- Generic bounded original-controller history and a read-only `input.history`
+  API using the existing event journal and permission model.
+- Native capture publication before replacement/masking; no second recognizer or
+  script callback in input hooks.
+- Luau history consumption with bounded draining and cancellation on lost input.
+- Luau LT setup policy preserving the existing physical tap/hold, charge, launch
+  freeze and context/owner rules. Direct C++ reference replay: 2,490 checks pass.
+- Portable history: 57 strict-warning checks pass. Luau history consumer: 12 pass.
+  Production controller capture: 38,271 checks; telemetry: 4,431 checks.
+  History also passes address/undefined sanitizers. The API and host-test
+  translation units pass local compilation.
+
+The actual plugin-host tests are added, including denied permission, but their
+local full build is blocked by the installed macOS standard library's missing
+floating-point `from_chars` in existing console parsing. This is not a gameplay
+failure. Windows host tests and runtime compilation remain required.
+
+The Luau modules are not yet wired to native action execution. Next is the
+owner/episode-bound request and exclusive-consumption boundary, then moving
+bindings/selection into the plugin and verifying unload, cancellation and native
+latency. Raw history alone cannot authorize a landing action. No migrated gameplay
+acceptance, completed SDK architecture or owner-ready package is claimed.
+
+Standalone Luau policy checkpoint: 76aaabf111a124ed4181b17f4b8e96262cdfd4e7.

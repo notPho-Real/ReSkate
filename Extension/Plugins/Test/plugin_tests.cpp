@@ -1196,6 +1196,12 @@ struct FakeGame final : Game {
     std::optional<FlightInput> flight_input(std::string_view) override { return FlightInput{1, 0, 0.5f, 3, 4, true}; }
     std::optional<PadInput> pad = PadInput{0.25f, 0, 0, 0, 0, 1, 0x1000, false};
     std::optional<PadInput> gamepad(int controller) override { read_controller = controller; return pad; }
+    dingosdk::input::PadHistory history;
+    unsigned history_reads{};
+    dingosdk::input::PadHistory::Page input_history(unsigned controller, std::optional<dingosdk::input::PadHistory::Cursor> cursor) override {
+        ++history_reads;
+        return history.read(controller, cursor, 1005, true);
+    }
     std::optional<bool> gameplay_option(std::string_view name) override { return name == "example" ? std::optional<bool>{true} : std::nullopt; }
     std::string hold_gameplay_option(std::string_view, std::string_view name, std::optional<bool>) override { return name == "example" ? "" : "unknown option"; }
     std::optional<RailTarget> rail_target() override { return RailTarget{true, true, {0, 0, 1}}; }
@@ -6702,6 +6708,48 @@ void plugins_set_the_flip_speed() {
 // What a camera mode needs (the Filmer): an arm that reaches, where the hand is, cruise control, the
 // mouse, and the right stick and stick clicks kept from the game.
 
+
+void plugins_read_original_controller_history() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    using namespace dingosdk::input;
+    PadOutput physical{}; physical.left_x = -32768; physical.right_x = 32767;
+    environment.fake.history.observe(0, physical, 1000, true);
+    auto cursor = environment.fake.history.read(0, std::nullopt, 1000, true).cursor;
+    physical.left_trigger = 255; environment.fake.history.observe(0, physical, 1001, true);
+    physical.left_trigger = 0; environment.fake.history.observe(0, physical, 1002, true);
+    host.apply({script("history", R"(
+        local first = reskate.input.history(0)
+        assert(first.status == 'baseline' and #first.events == 0)
+        assert(first.current.left_x == -1 and first.current.right_x == 1)
+        local page = reskate.input.history(0, '0:1:0')
+        assert(page.status == 'ready' and #page.events == 2 and page.lost == 0)
+        assert(page.events[1].at_ms == 1001 and page.events[1].pad.left_trigger == 1)
+        assert(page.events[2].at_ms == 1002 and page.events[2].pad.left_trigger == 0)
+        assert(page.events[1].sequence == '1' and page.events[2].sequence == '2')
+        assert(#reskate.input.history(0, page.cursor).events == 0)
+        for _, bad in {'0:0:0', '0:1:-1', '0:1:1:1', '0:1:18446744073709551616', 1} do
+            assert(not pcall(reskate.input.history, 0, bad))
+        end
+        for _, bad in {0.5, -1, 4, true, math.huge, 'all'} do
+            assert(not pcall(reskate.input.history, bad))
+        end
+        assert(reskate.input.history('playstation').status == 'unavailable')
+    )", R"("input")")});
+    running(host, "history", environment);
+    const auto reads = environment.fake.history_reads;
+    host.apply({script("denied_history", R"(
+        local ok, why = pcall(reskate.input.history, 0)
+        assert(not ok and why:find('input'))
+    )")});
+    running(host, "denied_history", environment);
+    check(environment.fake.history_reads == reads, "denied history never reaches native boundary");
+    environment.fake.history.observe(0, physical, 1003, false);
+    environment.fake.history.observe(0, physical, 1004, true);
+    check(environment.fake.history.read(0, cursor, 1005, true).status == PadHistory::Status::reset,
+          "history cancellation reaches plugin-facing service");
+}
+
 void plugins_write_normalized_controllers() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -10021,6 +10069,7 @@ int main() {
         run(plugins_place_set_pieces);
         run(plugins_show_a_skater_copy);
         run(plugins_have_what_a_prop_hunt_needs);
+        run(plugins_read_original_controller_history);
         run(plugins_write_normalized_controllers);
         run(controller_reports_preserve_non_controls);
         run(plugins_read_flip_state);

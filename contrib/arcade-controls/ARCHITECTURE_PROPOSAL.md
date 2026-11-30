@@ -1,11 +1,13 @@
 # Alternative controls through reusable SDK capabilities
 
-Draft for maintainer feedback; not submitted.
+Single Arcade Controls PR architecture draft; not submitted.
+The owner will test the representative Luau/plugin implementation before submission.
 
 Arcade Controls is an alternative control and gameplay plugin. Its bindings,
 trick vocabulary, automatic-push policy, contextual choices and presentation belong
 in Luau. The historical native implementation is an integration reference, not a
-proposed built-in mode or one large upstream PR.
+proposed built-in mode. The contribution is being prepared as one PR with clearly
+separated SDK and plugin review sections.
 
 ## Existing APIs and the remaining gap
 
@@ -52,7 +54,7 @@ Read and execution permissions should be separate, following the existing manife
 validation and sandbox conventions. Denial, stale/foreign ownership, overflow,
 interrupted delivery and unload require tests before a script API is accepted.
 
-## Small contributions before a larger interface
+## Review sections within the single contribution
 
 Two internal patches are isolated against official main
 086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa:
@@ -67,7 +69,7 @@ Two internal patches are isolated against official main
 These patches do not expose a new scripting permission. They are independently
 reviewable foundations, not a claim that the proposed controller-session API exists.
 
-## Feedback requested before a substantial subsystem
+## Design questions to explain in the PR
 
 - Is a bounded native matching/admission kernel, configured by immutable plugin
   rules, the appropriate boundary for deterministic alternative controls?
