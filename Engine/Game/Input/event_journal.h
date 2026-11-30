@@ -16,8 +16,8 @@ public:
     static constexpr std::size_t capacity = Capacity;
     // Identities and loss accounting survive cancellation. A stale claim must
     // not acquire a different event after a reset or clock discontinuity.
-    void reset() noexcept { size_ = start_ = 0; now_ = 0; clocked_ = false; }
-    void clear_intent() noexcept { size_ = start_ = 0; }
+    void reset() noexcept { clear_intent(); now_ = 0; clocked_ = false; }
+    void clear_intent() noexcept { size_ = start_ = 0; ++epoch_; }
     bool advance(std::uint64_t now) noexcept {
         if (clocked_ && now < now_) { reset(); now_ = now; clocked_ = true; return false; }
         now_ = now; clocked_ = true;
@@ -47,6 +47,42 @@ public:
     };
     EventView events() const noexcept { return {this}; }
     std::uint64_t overflows() const noexcept { return overflows_; }
+    // Cursors belong to this journal instance; a session registry must also
+    // bind them to its controller/rider owner. Epochs expose cancellation and
+    // clock discontinuities, not native action or physics ownership.
+    struct Cursor {
+        std::uint64_t epoch{}, after{};
+        bool operator==(const Cursor&) const = default;
+    };
+    enum class ReadStatus : std::uint8_t { ready, invalidated, ahead };
+    struct ReadResult {
+        Cursor next{};
+        std::size_t count{};
+        std::uint64_t lost{};
+        ReadStatus status{ReadStatus::ready};
+    };
+    Cursor tail_cursor() const noexcept { return {epoch_, sequence_}; }
+    Cursor begin_cursor() const noexcept { return {epoch_, size_ ? at(0).sequence - 1 : sequence_}; }
+    // Copy a bounded page, never return borrowed memory to a delayed callback.
+    // A stale epoch is explicit: readers cannot silently replay a new owner.
+    ReadResult read(Cursor cursor, std::span<Event> output) const noexcept {
+        ReadResult result{cursor};
+        if (cursor.epoch != epoch_) { result.status = ReadStatus::invalidated; return result; }
+        if (cursor.after > sequence_) { result.status = ReadStatus::ahead; return result; }
+        if (!size_) return result;
+        const auto oldest = at(0).sequence;
+        if (cursor.after < oldest - 1) {
+            result.lost = oldest - 1 - cursor.after;
+            result.next.after = oldest - 1;
+        }
+        for (std::size_t i = 0; i < size_ && result.count < output.size(); ++i) {
+            const auto& event = at(i);
+            if (event.sequence <= result.next.after) continue;
+            output[result.count++] = event;
+            result.next.after = event.sequence;
+        }
+        return result;
+    }
     // Validate the whole footprint before changing any ownership. Recognition
     // may explicitly share one held prerequisite; all other claims are exclusive
     // under the supplied reject mask. This is not a cross-thread lock.
@@ -73,7 +109,7 @@ protected:
 private:
     std::array<Event, capacity> events_{};
     std::size_t start_{};
-    std::uint64_t sequence_{}, now_{}, overflows_{};
+    std::uint64_t sequence_{}, now_{}, overflows_{}, epoch_{1};
     bool clocked_{};
 };
 }

@@ -95,7 +95,7 @@ sequence identity, clock continuity and atomic consumption. Recognition and
 native dispatch retain their existing owners and cadence. No plugin control API
 or second input engine has been introduced.
 
-Offline checks pass: generic journal 22,185; existing event architecture 1,951;
+Offline checks pass: generic journal/cursor 24,033; existing event architecture 1,951;
 production session 14,255 plus 648 takeoff and 326 jump-idle cases; source input
 contract 2,981,393; trigger dispatch/input 96/66; digital Manual 3,605; rail handoff
 166. The new generic test is registered in CMake and the active Windows preflight.
@@ -108,3 +108,25 @@ gates were weakened. Its baseline and extracted results are retained.
 
 This extraction still needs Windows compilation in the next consolidated source
 candidate. Native acceptance remains attached only to the preserved Core DLL.
+
+The copy-out cursor additionally preserves between-tick edge timestamps, reports
+overwritten events, and rejects continuation after cancellation or clock rollback.
+The existing event and production-session suites pass again with these epochs.
+Script permissions and owner-scoped session delivery remain the next boundary.
+
+## Latest independent diagnostic handoff
+
+S07 ran once on source `4440fabfe198fd1040a7aaa4b68d7bb0416e9d33`,
+DLL SHA-256 `083cadb8523c2b8fd0b59fcdef74811cdba0d01ba343474f472d96ac09f4d969`,
+green [CI 46356385235](https://github.com/notPho-Real/ReSkate/actions/runs/46356385235).
+The stock reference returned 337 native samples without worker errors. Its supplied
+analyzer found one complete commitment call route and 337 physical-body observations
+without missing/rejected frames. This is diagnostic evidence for the independent
+Switch engineer, not ground RT acceptance or an integration regression result.
+Controller-capture completeness and clock-domain correlation remain separate claims.
+
+Reference receipt SHA-256:
+`3542d48a1133fd3138495295ff0b6a3ed70dd96c927e6a09df0b0bb0794b6baf`.
+Exact Core7c2 DLL/settings/receipt restoration passed; 189 rollback snapshots and
+the score pack are preserved. The exclusive hardware lease is closed and revoked.
+No additional Switch session is requested; investigation remains independently owned.

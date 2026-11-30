@@ -144,3 +144,9 @@ This is an internal C++ extraction, not a plugin API or a completed migration.
 No new script authority or permission is introduced. The next boundary is a
 generation-scoped read cursor and bounded immutable rule installation through
 the existing plugin lifecycle and controller replacement ownership.
+
+The journal now supplies bounded copy-out pages with explicit lost-event counts,
+future-cursor rejection and cancellation epochs. A delayed callback cannot borrow
+mutable ring storage or silently continue across a reset. This cursor is local
+to one journal instance; the future plugin session must additionally bind it to
+controller/rider ownership. No script-facing API or permission is claimed yet.

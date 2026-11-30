@@ -40,6 +40,67 @@ void transaction_tests() {
     journal.reset(); journal.record({}, 0);
     check(journal.events().back().sequence == 5, "owner reset preserves monotonic identity");
 }
+void cursor_tests() {
+    using Journal = EventJournal<Event, 3>;
+    Journal journal;
+    const auto start = journal.tail_cursor();
+    std::array<Event, 2> page{};
+    check(journal.read(start, page).count == 0, "new reader sees no invented event");
+    for (int i = 1; i <= 5; ++i) journal.record({0, 0, 0, i}, 10);
+    auto result = journal.read(start, page);
+    check(result.status == Journal::ReadStatus::ready && result.count == 2 && result.lost == 2,
+          "slow reader receives explicit loss and a bounded retained page");
+    check(page[0].sequence == 3 && page[1].sequence == 4, "equal-time events retain original ordering");
+    page[0].owners = 255;
+    check(journal.events()[0].owners == 0, "reader owns a copy and cannot consume through it");
+    result = journal.read(result.next, page);
+    check(result.count == 1 && !result.lost && page[0].sequence == 5, "next page has no duplicate or invented drop");
+    check(journal.read(result.next, page).count == 0, "finished cursor never replays held history");
+    auto ahead = result.next; ++ahead.after;
+    check(journal.read(ahead, page).status == Journal::ReadStatus::ahead, "future cursor is rejected");
+    auto empty = journal.read(start, {});
+    check(empty.count == 0 && empty.lost == 2 && empty.next.after == 2, "zero-sized page acknowledges only reported loss");
+    const auto all = journal.begin_cursor();
+    check(journal.read(all, page).count == 2, "explicit retained-history cursor starts at the oldest retained event");
+    journal.clear_intent();
+    journal.record({}, 11);
+    check(journal.read(result.next, page).status == Journal::ReadStatus::invalidated,
+          "cancelled context cannot silently continue into new intent");
+    auto current = journal.tail_cursor();
+    journal.reset();
+    check(journal.read(current, page).status == Journal::ReadStatus::invalidated, "owner reset invalidates readers");
+    journal.record({}, 50); current = journal.tail_cursor();
+    check(!journal.advance(49) && journal.read(current, page).status == Journal::ReadStatus::invalidated,
+          "clock rollback invalidates readers even when sequence IDs are retained");
+}
+void delayed_reader_tests() {
+    for (const std::uint64_t poll : {8u, 17u, 34u}) {
+        EventJournal<Event> journal;
+        auto cursor = journal.tail_cursor();
+        std::array<Event, 7> page{};
+        std::uint64_t expected = 1, delivered{};
+        // Controller samples and client delivery have independent cadences.
+        // Several physical edges may precede one callback; pages retain all.
+        for (std::uint64_t now = 0; now < 1000; ++now) {
+            if (now % 2 == 0) journal.record({0, 0, 0, static_cast<int>(now)}, now);
+            if (now % poll == 0 || now == 999) {
+                for (;;) {
+                    const auto result = journal.read(cursor, page);
+                    check(result.status == decltype(journal)::ReadStatus::ready && result.lost == 0,
+                          "bounded client paging retains between-tick edges");
+                    for (std::size_t i = 0; i < result.count; ++i) {
+                        check(page[i].sequence == expected++ && page[i].at == (page[i].sequence - 1) * 2,
+                              "callback cadence cannot replace physical timestamps");
+                        ++delivered;
+                    }
+                    cursor = result.next;
+                    if (result.count < page.size()) break;
+                }
+            }
+        }
+        check(delivered == 500, "all physical edges delivered exactly once");
+    }
+}
 template<std::size_t Capacity>
 void model_test(std::uint64_t interval) {
     EventJournal<Event, Capacity> journal;
@@ -93,6 +154,8 @@ void model_test(std::uint64_t interval) {
 }
 int main() {
     transaction_tests();
+    cursor_tests();
+    delayed_reader_tests();
     for (const auto interval : {8u, 17u, 34u}) {
         model_test<3>(interval);
         model_test<100>(interval);
