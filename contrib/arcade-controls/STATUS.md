@@ -199,8 +199,49 @@ a post-install check was scheduled before installation, and rollback template
 rebinding omitted S07 from the expected inventory. Both guards stopped before the
 respective mutation; all original receipts are retained. No runtime rebuild is needed.
 
-Remaining owner-package gates: exact-candidate Manual/Pivot, grind and broader
-stance/camera/stock-control restoration regressions; plugin host lifecycle and
-permission/owner boundaries; staged gameplay policy migration. The separate
+Remaining owner-package gates: exact-candidate grind and broader ordinary-180
+stance/stock-control restoration regressions; plugin host lifecycle and
+permission/owner boundaries; staged gameplay policy migration. Manual/Pivot,
+Nose Manual/Nollie and the representative camera/console-OFF path now pass in AC02. The separate
 presentation preview is reproducibly packaged and tested, but does not enable or
 replace gameplay. Ground RT Switch stays deferred and is not a POC blocker.
+
+## AC02 core regression checkpoint
+
+The same 840c245b DLL passed the retained Manual/Pivot sequence: 3.277 seconds of
+physical Manual; 193.69/166.51 degrees of independent board/hips rotation at 698 ms;
+supported fakie Manual continuation; native Kickflip ascending at 3.623 m/s;
+supported landing; and a new 329-point bank observed 37 times before OFF. The
+unchanged 180±30-degree rotation and 30-degree coherence limits passed. This older
+physical recipe does not establish complete controller capture.
+
+The Nose Manual line then passed with 3.308 seconds of front-only physical balance,
+native Nollie 16 → Nollie Kickflip 17 during ascent at 3.950 m/s, supported landing
+and a new 335-point bank observed 38 times before OFF. All 4,777 controller events
+were retained, unique and contiguous, with zero drops. This is Nose Manual pop
+evidence; the recipe does not press LT, so it does not newly verify LT tap setup.
+
+Camera orbit reached both directions and recentered to 4.21 degrees. All 171 ON
+ticks and 180 OFF ticks were retained; OFF had zero Arcade camera writes. Native
+camera restoration on console focus withdrawal passed. Direct OFF of an actively
+owned camera and every presented frame remain separate, unproven claims.
+
+An earlier Nose trial stopped after all 13 scheduled inputs when a readiness read
+aged to 114 ms during the passive tail. It retained 3.308 seconds of physical Nose
+Manual and all 3,243 controller events. No new pre-OFF bank was observed. The
+runner now permits bounded observation only after every input was delivered and
+released, neutralization succeeded, and focus/owner remain valid. Fifteen offline
+checks cover the retained failure and negative cases; all 89 existing functions,
+active-input freshness checks, physical thresholds and session limits are unchanged.
+The follow-up passed normally, without exercising that recovery branch. No runtime
+source or DLL changed and no CI rerun was needed.
+
+The score analyzer also now rejects an inherited previous-line bank using a
+pre-trial native identity baseline. The first Nose trial's retained 329 points
+belonged to the preceding Manual line; it is explicitly rejected as new evidence.
+The valid AC01 427, Manual 329 and subsequent Nose 335 banks remain established.
+
+Normal close and independent exact Core restoration passed. All 191 rollback
+snapshots and the score pack are preserved; the hardware lease is closed/revoked.
+The current [receipt](NATIVE_ACCEPTANCE.json) contains hashes for successful and
+interrupted trials. No owner-ready package claim or public-updater change.

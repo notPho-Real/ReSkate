@@ -78,5 +78,121 @@
   "runner_corrections": [
     "Post-install identity check was initially scheduled before install; guard rejected before input or mutation.",
     "Rollback expected inventory omitted S07 after template rebinding; guard rejected before restoration. Corrected from retained install hashes to require all 190 snapshots."
-  ]
+  ],
+  "additional_session": {
+    "trial": "AC02",
+    "date": "2026-11-30",
+    "source": "840c245bd6c2986e2d4c6478b5df3462064fedcf",
+    "dll_sha256": "675956447f931cd09e095a359325a999eb32b581e5cb1c2b42b61acb6aeee179",
+    "manual_pivot": {
+      "manual_seconds": 3.276994307,
+      "manual_qualified_samples": 108,
+      "manual_uncertain_samples": 5,
+      "pivot_board_degrees": 193.68952282998708,
+      "pivot_hips_degrees": 166.50818157544074,
+      "pivot_elapsed_ms": 698,
+      "successor_fakie": true,
+      "first_flip_vertical_velocity": 3.6229896545410156,
+      "supported_landing": true,
+      "pre_off_bank_points": 329,
+      "pre_off_bank_observations": 37,
+      "capture_completeness": "This retained older physical recipe does not establish lossless controller capture."
+    },
+    "nose_manual": {
+      "manual_seconds": 3.308444808,
+      "qualified_samples": 117,
+      "uncertain_samples": 1,
+      "native_ids": [
+        16,
+        17
+      ],
+      "first_flip_vertical_velocity": 3.9503586292266846,
+      "supported_landing": true,
+      "new_native_bank_points": 335,
+      "pre_off_observations": 38,
+      "capture_records": 4777,
+      "capture_dropped": 0,
+      "capture_complete": true,
+      "scope": "Nose Manual pop and native Nollie Kickflip; this recipe does not press LT"
+    },
+    "camera": {
+      "native_orbit_verified": true,
+      "neutral_recenter_verified": true,
+      "native_focus_restoration_verified": true,
+      "off_no_arcade_writes_verified": true,
+      "captures": {
+        "1": {
+          "ticks": 171,
+          "complete": true,
+          "writers": 157
+        },
+        "2": {
+          "ticks": 180,
+          "complete": true,
+          "writers": 0
+        }
+      },
+      "yaw_degrees": {
+        "minimum": -106.91614638167144,
+        "maximum": 63.164542903724126,
+        "neutral_final": 4.205303846412746
+      },
+      "limitation": "Console focus releases the active camera before OFF. This establishes the actual console/OFF path, not direct OFF of an actively owned lease; model tests cover that separate lifecycle. Native selected-view poses and two still frames do not prove every presented frame or switch-follow behavior."
+    },
+    "prior_nose_failure": {
+      "manual_seconds": 3.308458549,
+      "readiness_age_ms": 114,
+      "interrupted_phase": 13,
+      "scheduled_events": 13,
+      "capture_records": 3243,
+      "capture_complete": true,
+      "capture_dropped": 0,
+      "neutralized": true,
+      "new_pre_off_bank_observed": false,
+      "classification": "Runner stopped during passive completion after all input; not a demonstrated gameplay defect. Original failed receipt retained."
+    },
+    "runner_correction": {
+      "scope": "Only after all scheduled input is delivered and released, successful neutralization and unchanged focus/owner: continue bounded passive observation. No active-input freshness or physical threshold changes.",
+      "offline_checks": 15,
+      "unchanged_existing_functions": 89,
+      "native_followup_passed": true,
+      "recovery_branch_exercised_in_followup": false
+    },
+    "score_observer": {
+      "correction": "Require a new native previous-line points/action identity relative to trial baseline. Retained prior bank cannot prove this trial bank.",
+      "accepted_ac01_and_manual_banks_rechecked": true,
+      "interrupted_nose_prior_329_bank_rejected": true,
+      "successful_nose_inherited_rows_ignored": 213
+    },
+    "restoration": {
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "files": {
+        "ReSkate.dll": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+        "ReSkateLauncher.settings.json": "17b756fb2ffb6a57c65f78ad0e6de29bdc3d571f685df63d996f1f23e69f7ddb",
+        ".arcade-mode-install.json": "356f7c66812dc4fc4102ab95eec84bc6ec7cc8fc355dbfcc98fbe4a809b00f99"
+      },
+      "processes_stopped": true,
+      "rollback_count": 191,
+      "all_rollbacks_preserved": true,
+      "score_pack_preserved": true,
+      "exclusive_lease_closed": true
+    },
+    "evidence_sha256": {
+      "ac02_manual.json": "c8c99d1090f1444585fc307eda98f75450b72c18c017434b4c538d4d4fbf0844",
+      "ac02_nose.json": "b3cff57457b5659bec781ac0ebb2e4465010bffbfce655a2a1bb31273ca13935",
+      "ac02_nose_passive.json": "22f10a1ef4e3b3e7a9a93aada3c47972bcf160b0e1efb16e215997f6ec284b6a",
+      "ac02_camera.json": "90064c59bdac61ee8e923cd17b3e394ab8daf74882ad7a0c1381a15e27625eeb",
+      "ac02-native-binding-review.json": "f307a3ac491e1eee71d0a08c7193f02e9a85c496ffd936eaa7e9e21a4dd80484",
+      "ac02-passive-tail-review.json": "41d016edc91a296cf85bbcac75fd3fe77a3e38ac5594bbe317a79c171cc30ba0",
+      "ac02-score-provenance-review.json": "681efb33f16eeb9286adc60ee160e8843f1e0f9ffc14bcbf0b381edfb810d66e",
+      "ac02_preservation.json": "b5cacc21f57a309fae18fbd810af89984495673e2fa04df04a48ba6546491da4",
+      "ac02-closed-authority.json": "fef44cc5e48c38e6eb0a0ada28a4a0f4fe9f33e502dd31d06398055e2c983f7e"
+    }
+  },
+  "ac01_visual_corroboration": {
+    "manual_hud_visible_in_two_retained_frames": true,
+    "video_timebase_matches_wall_clock": false,
+    "scope": "Visual corroboration only; native timestamps establish balance duration.",
+    "receipt_sha256": "4ccf4e36c53e034ca1aa93323abe7c51c62a81eaca53d615187c6bc257425b49"
+  }
 }
