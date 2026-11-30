@@ -140,6 +140,9 @@ The stock reference returned 337 native samples without worker errors. Its suppl
 analyzer found one complete commitment call route and 337 physical-body observations
 without missing/rejected frames. This is diagnostic evidence for the independent
 Switch engineer, not ground RT acceptance or an integration regression result.
+The producer footer separately reports rows=3, dropped=3, actor_rows=182,
+factory_rows=11 and blendspace_rows=0. The 24-frame commitment route is useful
+diagnostic evidence, but this is not a lossless native transaction capture.
 Controller-capture completeness and clock-domain correlation remain separate claims.
 
 Reference receipt SHA-256:

@@ -71,3 +71,17 @@ native acceptance of this patch.
 
 API names, permission names, request budgets and rule schema remain proposals.
 Do not open six placeholder PRs or claim their tests have already been written.
+
+## Prepared internal input dependency
+
+A four-file patch against official main contains only EventJournal, EventPattern /
+EventMatch / match_sequence, their independent regression test and CMake registration.
+It applies cleanly without the Arcade adapter, development history or gameplay policy.
+Patch SHA-256: 23f855e5b92e0568f1f97dc9a3fd5f921c0b73157ca9b961babdf162c87c014b.
+Its generic regression compiles independently and passes 24,109 offline checks.
+
+This is an internal dependency of the proposed controller-session API, not a
+completed script capability or a submission-ready controller-session PR. No
+plugin authority exists yet, so no new permission is declared. Session ownership,
+permission-denial and unload tests and a working plugin example must accompany
+the later API boundary; they must not be claimed from these C++ fixtures.
