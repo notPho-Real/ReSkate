@@ -78,7 +78,7 @@ inline unsigned run() {
     checks=0;
     for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(const auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
-    for(const unsigned hz:{30,60,120}) {
+    for(const unsigned hz:{30u,60u,120u}) {
         Fixture f(preferred,source);const unsigned dt=1000/hz;
         for(unsigned toggle=0;toggle<3;++toggle) {
             const auto initial=f.current.stance;const auto request_count=f.port.requests;

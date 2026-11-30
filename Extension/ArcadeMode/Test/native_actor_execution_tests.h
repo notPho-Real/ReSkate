@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Game/Skater/native_actor_execution.h"
+#include "Engine/Game/Skater/native_actor_parameters.h"
 #include "Engine/Game/Skater/native_pose_source.h"
 #include <map>
 #include <limits>
@@ -80,11 +81,80 @@ struct Calls {
     }
     void release(std::uintptr_t instance) {++releases;arguments_valid&=instance==actor;}
 };
+struct ParameterCalls {
+    unsigned constructs{},destroys{};
+    bool available{true},wrong_type{},wrong_return{};
+    std::uintptr_t constructed{},destroyed{};
+    bool bound(std::uintptr_t value) const {return available && value==base;}
+    std::uintptr_t construct(std::uintptr_t storage) {
+        ++constructs;constructed=storage;
+        const auto put=[&](std::size_t offset,const auto& value) {
+            std::memcpy(reinterpret_cast<void*>(storage+offset),&value,sizeof(value));
+        };
+        put(0,base+a::parameters_type+(wrong_type?8u:0u));
+        put(a::parameters_interface,base+a::parameters_interface_type);
+        put(a::orientation,std::array<float,4>{0,0,0,1});put(a::scale,1.f);
+        return storage+(wrong_return?8u:0u);
+    }
+    void destroy(std::uintptr_t storage) {++destroys;destroyed=storage;}
+};
 inline unsigned run() {
     unsigned checks{};
     const auto check=[&](bool valid,const char* message) {
         ++checks;if(!valid){std::fprintf(stderr,"FAIL native actor execution: %s\n",message);std::exit(1);}
     };
+    {
+        auto m=fixture();m.put(base+a::parameters_construct,a::parameters_construct_prefix);
+        m.put(base+a::parameters_destroy,a::parameters_destroy_prefix);
+        const auto read=[&](auto at,auto& value){return m.read(at,value);};
+        NativeActorParameterFunctions functions;
+        check(functions.bind(read,base) && functions.bound(base),"native parameter entry points authenticate");
+        for(auto entry:{a::parameters_construct,a::parameters_destroy}) {
+            for(std::size_t i=0;i<a::parameters_construct_prefix.size();++i) {
+                m.bytes[base+entry+i]^=1;
+                check(!functions.bind(read,base) && !functions.bound(base),"changed parameter entry disables native calls");
+                m.bytes[base+entry+i]^=1;
+            }
+        }
+        for(bool mirrored:{false,true}) {
+            ParameterCalls calls;NativeActorParameterValues values;
+            values.mirrored=mirrored;values.orientation_valid=true;
+            values.position={1,2,3};values.scale=1.13f;values.start_tick=2;values.facing=-1.5f;
+            unsigned uses{};
+            const auto use=[&](std::uintptr_t at) {
+                ++uses;
+                const auto local=[](std::uintptr_t location,auto& output) {
+                    std::memcpy(&output,reinterpret_cast<const void*>(location),sizeof(output));return true;
+                };
+                const auto seen=read_native_actor_parameters(local,base,at);
+                check(calls.constructs==1 && calls.destroys==0 && !(at&15),"parameter lifetime covers callback on aligned storage");
+                check(seen.status==NativeActorParameterStatus::valid && seen.orientation==values.orientation &&
+                      seen.position==values.position && seen.scale==values.scale && seen.start_tick==values.start_tick &&
+                      seen.facing==values.facing && seen.mirrored==mirrored && seen.orientation_valid==1,
+                      "native initialization receives explicit typed values for either mirror direction");
+                return mirrored;
+            };
+            check(with_native_actor_parameters(calls,base,values,use)==mirrored,"callback result preserved");
+            check(uses==1 && calls.destroys==1 && calls.destroyed==calls.constructed,
+                  "success and failed factory callback both destroy exactly the constructed object");
+        }
+        for(unsigned variant=0;variant<9;++variant) {
+            ParameterCalls calls;NativeActorParameterValues values;unsigned uses{};
+            if(variant==0)calls.available=false;
+            if(variant==1)values.scale=0;
+            if(variant==2)values.start_tick=-1;
+            if(variant==3)values.facing=std::numeric_limits<float>::infinity();
+            if(variant==4)values.position[1]=std::numeric_limits<float>::quiet_NaN();
+            if(variant==5)values.orientation[2]=std::numeric_limits<float>::quiet_NaN();
+            if(variant==6){values.orientation_valid=true;values.orientation={0,0,0,0};}
+            if(variant==7)calls.wrong_type=true;
+            if(variant==8)calls.wrong_return=true;
+            check(!with_native_actor_parameters(calls,base,values,[&](auto){++uses;return true;}) && !uses,
+                  "unsupported parameter binding, values or native result never reach factory");
+            check(calls.constructs==(variant>=7?1u:0u) && calls.destroys==calls.constructs,
+                  "rejection preserves constructor/destructor pairing without destroying uninitialized storage");
+        }
+    }
     {
         namespace p=game::build::v20260929::native_pose;
         constexpr std::uintptr_t descriptor=base+p::descriptor,page=0x40000000,source=0x41000000,

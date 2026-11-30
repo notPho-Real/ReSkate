@@ -10,6 +10,16 @@ namespace dingosdk::game::build::v20260929::native_actor {
 inline constexpr std::uintptr_t parameters_type=0x61ba798;
 inline constexpr std::uintptr_t parameters_interface_type=0x61ba800;
 inline constexpr std::uintptr_t parameters_interface=0x20;
+// f40790 constructs a 0x60-byte stack object, supplies it through construction
+// context+18, and destroys it after the factory and initialization return.
+// Use the non-deleting destructor, never a fabricated table or heap delete.
+inline constexpr std::uintptr_t parameters_construct=0x127d510,parameters_destroy=0x127db80;
+inline constexpr std::size_t parameters_size=0x60;
+inline constexpr std::array<unsigned char,16> parameters_construct_prefix{
+    0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0xe8,0xe2,0x62,0xf8,0xff,0x48,0x8d};
+inline constexpr std::array<unsigned char,16> parameters_destroy_prefix{
+    0x48,0x8d,0x05,0x11,0xcc,0xf3,0x04,0x48,0x89,0x01,0x48,0x8d,0x05,0x6f,0xcc,0xf3};
+
 inline constexpr std::uintptr_t orientation=0x30,position=0x40;
 inline constexpr std::uintptr_t scale=0x4c,start_tick=0x50,facing=0x54;
 inline constexpr std::uintptr_t mirrored=0x58,orientation_valid=0x59;

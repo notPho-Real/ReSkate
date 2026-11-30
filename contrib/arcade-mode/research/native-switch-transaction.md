@@ -489,3 +489,36 @@ address/undefined sanitizers. The actual factory wrapper fixture also checks
 returned provider provenance and preserves an unavailable physical source; its
 Windows validation is pending. A bounded ordinary push reference can answer the
 remaining context correlation without another stock recovery timing experiment.
+
+
+### Scoped native actor initialization parameters
+
+The diagnostic runtime at `8d059f9a` built successfully. Its broad Windows test
+job failed because the Manual fixture lacked two observer stubs. The fixture-only
+repair `e03acde6` passed the tests-only workflow `46514283870`: 149 Windows
+preflight tests and 55 targeted tests, with Linux and macOS checks also passing.
+This does not relabel the earlier failed run or establish gameplay acceptance.
+
+The initialization-parameter lifecycle is now closed from the supported binary.
+Caller `f40790` constructs a `0x60`-byte stack object through `127d510`, supplies
+it at construction context `+18`, and invokes non-deleting destructor `127db80`
+after native construction and initialization. Constructor bases initialize the
+native object header and shared-empty metadata; destruction delegates through
+`1203b30`, `12c5a00` and `5d43ab0` to release that metadata. The deleting
+destructor is a different interface and is not used for owned stack storage.
+
+The new scoped parameter API calls these authenticated native entry points. It
+accepts explicit orientation, position, scale, start tick, facing and mirroring;
+it writes only its own freshly constructed parameter object. The callback runs
+within that lifetime, and cleanup occurs on both success and failure. It must
+run synchronously on the owning native animation job. No actor, view, stance or
+physical pose is overwritten, and the callback must not retain the parameter
+address. These clip initialization values do not establish persistent stance.
+
+The focused production-interface suite passes 4,121 checks with strict warnings
+and address/undefined sanitizers. Byte mismatches, invalid values, unexpected
+native construction results, both mirroring inputs and unsuccessful callback
+cleanup are covered. Windows validation of this new component remains pending.
+The component is not part of the already verified diagnostic DLL. The selected
+coordinator route still needs the live physical context correlation, native pose
+delivery/composition, persistent commitment and bidirectional native acceptance.
