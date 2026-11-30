@@ -37,28 +37,28 @@ void commit_route_checks() {
         if(fault==10)row.after=0;
         if(fault==11)row.tag.source=1;
         if(fault==12)producer.commit_route_attempts=4;
-        unsigned calls{};
+        unsigned route_calls{};
         capture_commit_route(row,base,[&](void** frames,unsigned capacity) {
-            ++calls;check(capacity==24,"commit route has a fixed unwind bound");
+            ++route_calls;check(capacity==24,"commit route has a fixed unwind bound");
             frames[0]=reinterpret_cast<void*>(base+16);frames[1]=reinterpret_cast<void*>(base-1);
             frames[2]=reinterpret_cast<void*>(base+dingosdk::supported_build::game_image_size);
             frames[3]=reinterpret_cast<void*>(base+32);return 4u;
         });
-        check((calls==1)==(fault==0),"only a current local mode2 inversion acquires a call route");
+        check((route_calls==1)==(fault==0),"only a current local mode2 inversion acquires a call route");
         check(row.commit_route_attempted==(fault==0),"unattempted route stays explicit");
         if(!fault)check(row.commit_route_depth==4 && row.commit_route_rvas[0]==16 &&
             row.commit_route_rvas[1]==0 && row.commit_route_rvas[2]==0 && row.commit_route_rvas[3]==32,
             "non-game frames retain their positions without false native attribution");
     }
-    producer.commit_route_attempts=0;unsigned calls{};
+    producer.commit_route_attempts=0;unsigned route_calls{};
     for(unsigned i=0;i<6;++i) {
         ProducerRow row;row.local_view=row.owner_current=true;row.tag.epoch=producer.epoch;
         row.tag.mode=2;row.tag.source=0;row.before=0;row.after=row.requested=1;
-        capture_commit_route(row,base,[&](void**,unsigned) {++calls;return 0u;});
+        capture_commit_route(row,base,[&](void**,unsigned) {++route_calls;return 0u;});
         check(row.commit_route_attempted==(i<4) && !row.commit_route_depth,
             "failed unwinds remain explicit and consume the finite event budget");
     }
-    check(calls==4,"no capture can unwind more than four commitment events");
+    check(route_calls==4,"no capture can unwind more than four commitment events");
     producer.commit_route_attempts=0;producer.epoch=saved_epoch;
 }
 std::uintptr_t original(std::uintptr_t secondary,std::uintptr_t model,std::uint8_t value) {
