@@ -10,7 +10,8 @@ bool owner_available=true;
 dingosdk::NoBailSkater owner;
 std::uintptr_t expected_secondary{},expected_model{};
 std::uint8_t cell{},requested{};
-unsigned factory_calls{},factory_effect{};
+unsigned factory_calls{},factory_effect{},blend_calls{},blend_effect{};
+std::uintptr_t blend_controller{},blend_output{},blend_context{},blend_master{};
 std::uintptr_t factory_secondary{},factory_output{},factory_context{},factory_actor{};
 void check(bool valid,const char* message) {
     ++checks;if(!valid){std::cerr<<message<<'\n';std::exit(1);}
@@ -29,6 +30,19 @@ std::uintptr_t factory(std::uintptr_t secondary,std::uintptr_t output,std::uintp
     if(factory_effect==2)++dingosdk::arcade_mode::native_stance::producer.epoch;
     SetLastError(345);return factory_effect==3?0:output;
 }
+std::uintptr_t blend(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    using namespace dingosdk::arcade_mode::native_stance;
+    ++blend_calls;check(GetLastError()==123,"blendspace original last-error preserved on entry");
+    check(controller==blend_controller && output==blend_output && context==blend_context && delta==1.0f,
+          "blendspace native arguments and floating point delta preserved");
+    (void)observe_bool_setter(expected_secondary,expected_model,1);
+    float tick{};std::memcpy(&tick,reinterpret_cast<const void*>(blend_master+0x1c),sizeof(tick));++tick;
+    std::memcpy(reinterpret_cast<void*>(blend_master+0x1c),&tick,sizeof(tick));
+    if(blend_effect==1)owner_available=false;
+    if(blend_effect==2)++producer.epoch;
+    SetLastError(345);return 0x12345678;
+}
+
 }
 namespace dingosdk {
 bool no_bail_skater(NoBailSkater& value) noexcept {value=fixture::owner;return fixture::owner_available;}
@@ -187,6 +201,51 @@ int main() {
     const auto factory_dropped=producer.dropped.load();factory_invoke();
     check(producer.dropped.load()==factory_dropped+1,"factory capacity loss is explicit");
     producer.factories_drained=producer.factory_count;
+    alignas(8) std::array<std::uint8_t,0x100> blendspace{},blend_asset{},subject{};
+    put(blendspace,0,fixture::owner.base+initialization::blendspace_type);
+    put(blendspace,initialization::blendspace_asset,address(blend_asset)+16);
+    put(blendspace,initialization::blendspace_master,address(actor));
+    put(blendspace,initialization::blendspace_subject,address(subject));
+    put(blend_asset,16,fixture::owner.base+initialization::blendspace_asset_type);
+    put(blend_asset,0,contract::shuffle_blendspace_guid_words);
+    put(subject,0,fixture::owner.base+0x1234);
+    put(actor,0,fixture::owner.base+initialization::actor_runtime_types[0]);
+    fixture::blend_controller=address(blendspace);fixture::blend_output=0x50000;
+    fixture::blend_context=address(evaluation);fixture::blend_master=address(actor);
+    original_blendspace_evaluate=&fixture::blend;
+    producer.count=producer.drained=0;producer.until=GetTickCount64()+5000;
+    const auto blend_invoke=[&] {
+        const auto calls=fixture::blend_calls;SetLastError(123);
+        const auto result=observe_blendspace_evaluate(fixture::blend_controller,fixture::blend_output,1.0f,fixture::blend_context);
+        check(fixture::blend_calls==calls+1 && result==0x12345678 && GetLastError()==345,
+              "blendspace original result and last-error preserved exactly once");
+    };
+    executing_blendspace={999,1,2,3,4};blend_invoke();
+    check(executing_blendspace.epoch==999 && executing_blendspace.controller==1,
+          "nested scope restores the previous thread-local correlation");
+    check(producer.blendspace_count==1 && producer.blendspaces[0].local_view &&
+          producer.blendspaces[0].after.master_tick==producer.blendspaces[0].before.master_tick+1,
+          "native master advancement is paired through the owning blendspace");
+    check(producer.count==1 && producer.rows[0].blendspace.controller==address(blendspace) &&
+          producer.rows[0].blendspace.master==address(actor) && producer.rows[0].blendspace.subject==address(subject),
+          "original setter is correlated with its active master and pose subject");
+    put(evaluation,actor_layout::evaluation_view,fixture::expected_model+8);blend_invoke();
+    check(producer.blendspace_count==2 && !producer.blendspaces[1].local_view &&
+          producer.rows[1].blendspace.view==fixture::expected_model+8,
+          "foreign graph view stays explicit even when its event reaches the local property");
+    put(evaluation,actor_layout::evaluation_view,fixture::expected_model);
+    put(blend_asset,0,std::array<std::uint32_t,4>{1,2,3,4});blend_invoke();
+    check(producer.blendspace_count==2 && !producer.rows[2].blendspace.controller,
+          "unselected nested graph cannot inherit another graph correlation");
+    put(blend_asset,0,contract::shuffle_blendspace_guid_words);
+    fixture::blend_effect=1;blend_invoke();
+    check(producer.blendspace_count==2 && !producer.until.load(),"owner loss rejects graph completion and closes capture");
+    fixture::owner_available=true;producer.until=GetTickCount64()+5000;fixture::blend_effect=2;blend_invoke();
+    check(producer.blendspace_count==2,"graph pair cannot attach to a later capture epoch");
+    fixture::blend_effect=0;executing_blendspace={};producer.blendspace_count=producer.blendspaces.size();
+    const auto blend_dropped=producer.dropped.load();blend_invoke();
+    check(producer.dropped.load()==blend_dropped+1,"graph buffer overflow remains explicit");
+    producer.blendspaces_drained=producer.blendspace_count;
     producer.actors_drained=producer.actor_count;
     check(!capture_producers(5001),"oversized capture rejected");
     check(capture_producers(0) && !producer.until.load(),"explicit stop closes observation gate");

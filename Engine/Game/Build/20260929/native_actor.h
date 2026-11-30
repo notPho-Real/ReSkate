@@ -25,4 +25,15 @@ inline constexpr std::uintptr_t construction_parameters=0x18,construction_view=0
 inline constexpr std::uintptr_t asset_loop_point=0x70;
 inline constexpr std::array<unsigned char,16> factory_prefix{
     0x4c,0x8b,0xdc,0x53,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xec,0x78,0x8b,0x79,0x50};
+// SignalDrivenBlendSpaceControllerAsset ctor12ac440 and runtime ctor12b26f0.
+// The latter owns a master clock/tag controller and a separate pose subject.
+inline constexpr std::uintptr_t blendspace_asset_type=0x61c0f08,blendspace_type=0x61c1c48;
+inline constexpr std::uintptr_t blendspace_asset=0x60,blendspace_master=0x68,blendspace_subject=0x70;
+inline constexpr std::uintptr_t blendspace_evaluate=0x12b87d0;
+inline constexpr std::array<unsigned char,17> blendspace_evaluate_prefix{
+    0x40,0x53,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xec,0x58,0x48,0x8b,0x41,0x60};
+// These controller constructors all retain their source asset at +60.
+inline constexpr std::array<std::uintptr_t,4> actor_runtime_types{
+    0x61b9ea0,0x61b9fd0,0x619b490,0x61b92e0};
+inline constexpr std::uintptr_t sequence_asset_type=0x61bab98;
 }

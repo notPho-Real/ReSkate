@@ -2,6 +2,7 @@
 #include "Extension/ArcadeMode/arcade_native_asset_cache.h"
 #include "Extension/ArcadeMode/arcade_stance_transition_scope.h"
 #include "Engine/Game/Skater/native_actor_observation.h"
+#include "Engine/Game/Skater/native_blendspace_observation.h"
 #include <limits>
 #include <map>
 #include <cstdio>
@@ -38,6 +39,48 @@ struct ScopeMemory {
         return true;
     }
 };
+void native_blendspace_reads() {
+    namespace a=dingosdk::game::build::v20260929::native_actor;
+    namespace actor=dingosdk::game::build::v20260929::arcade_held_flip;
+    constexpr std::uintptr_t base=0x140000000,controller=0x20000,asset=0x30000,context=0x40000,
+        view=0x50000,master=0x60000,subject=0x70000,source=0x80000;
+    for(unsigned fault=0;fault<14;++fault) {
+        ScopeMemory m;
+        m.put(controller,base+a::blendspace_type);m.put(controller+a::blendspace_asset,asset);
+        m.put(asset,base+a::blendspace_asset_type);m.put(asset-16,std::array<std::uint32_t,4>{1,2,3,4});
+        m.put(context+actor::evaluation_view,view);m.put(controller+a::blendspace_master,master);
+        m.put(controller+a::blendspace_subject,subject);m.put(master,base+a::actor_runtime_types[0]);
+        m.put(subject,base+0x1234);m.put(master+actor::actor_asset,source);
+        m.put(source,base+actor::actor_type);m.put(source-16,std::array<std::uint32_t,4>{5,6,7,8});
+        m.put(master+actor::actor_time,20.0f);m.put(master+actor::actor_duration,108.0f);
+        if(fault==1)m.put(controller,base+a::blendspace_type+8);
+        if(fault==2)m.put(asset,base+a::blendspace_asset_type+8);
+        if(fault==3)m.put(master,base+0x4321);
+        if(fault==4)m.put(context+actor::evaluation_view,std::uintptr_t{});
+        if(fault==5)m.put(master+actor::actor_time,std::numeric_limits<float>::quiet_NaN());
+        if(fault==6)m.put(master+actor::actor_duration,0.0f);
+        if(fault==7)m.put(controller+a::blendspace_master,std::uintptr_t{});
+        if(fault==8)m.put(controller+a::blendspace_subject,std::uintptr_t{});
+        if(fault==9)m.put(source,base+actor::actor_type+8);
+        if(fault==10)m.put(master,base+a::actor_runtime_types[2]);
+        if(fault==11){m.put(master,base+a::actor_runtime_types[3]);m.put(source,base+a::sequence_asset_type);}
+        unsigned master_reads{};
+        const auto result=dingosdk::read_native_blendspace_observation([&](auto at,auto& value){
+            if(fault==12 && at==controller+a::blendspace_master && ++master_reads==2)return false;
+            if(fault==13 && at==source-16)return false;
+            return m.read(at,value);
+        },base,controller,context);
+        const bool valid=fault==0 || fault==3 || fault==10 || fault==11;
+        check(result.has_value()==valid,"blendspace read rejects invalid identities, pointers, clocks and interrupted reads");
+        if(result) {
+            check(result->controller==controller && result->view==view && result->master==master && result->subject==subject,
+                  "blendspace retains distinct native owner, master and pose subject");
+            check(result->master_known==(fault!=3),"unknown controller runtime remains opaque");
+            if(fault!=3)check(result->master_asset==source && result->master_guid[0]==5 && result->master_tick==20.0f,
+                             "ordinary, optimized and container master retain independently read source identity");
+        }
+    }
+}
 void native_actor_reads() {
     namespace a=dingosdk::game::build::v20260929::arcade_held_flip;
     constexpr std::uintptr_t image=0x140000000,actor=0x20000,asset=0x30000,view=0x40000;
@@ -530,4 +573,4 @@ void awaiting_acknowledgement_reserves_neutral() {
 }
 
 }
-int main(){native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}
+int main(){native_blendspace_reads();native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}

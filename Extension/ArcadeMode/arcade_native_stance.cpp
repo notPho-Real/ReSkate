@@ -15,6 +15,7 @@
 #include <Windows.h>
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Engine/Game/Skater/native_bool_default.h"
+#include "Engine/Game/Skater/native_blendspace_observation.h"
 #include <intrin.h>
 #include <string_view>
 #endif
@@ -40,11 +41,17 @@ namespace animation=game::build::v20260929::animation_values;
 constexpr std::array<std::string_view,4> producer_names{
     "Animation/Dingo/Bool.Anim.Mirrored", "Animation/Dingo/Bool.GP.Push.Mongo",
     "Animation/Dingo/Bool.GP.TwoFeetOnBoard", "Animation/Dingo/Bool.Intent.SwitchFromFakie"};
+struct BlendspaceScope {
+    std::uint64_t epoch{};
+    std::uintptr_t controller{},master{},subject{},view{};
+};
+thread_local BlendspaceScope executing_blendspace;
 struct ProducerRow {
     std::uint64_t ms{};
     std::uintptr_t caller{},instance{};
     std::uint32_t expression{},key_before{},key_after{},state{};
     unsigned property{};
+    BlendspaceScope blendspace{};
     int before{-1},after{-1};
     std::uint8_t requested{};
     bool owner_current{};
@@ -69,6 +76,12 @@ struct FactoryRow {
     NativeActorParameterStatus parameter_status{NativeActorParameterStatus::unreadable};
     bool local_view{},result_readable{};
 };
+struct BlendspaceRow {
+    NativeBlendspaceObservation before{},after{};
+    std::uint64_t ms{},before_ms{};
+    float delta{};
+    bool local_view{};
+};
 struct ProducerCapture {
     std::mutex mutex;
     std::atomic<std::uint64_t> until{},dropped{};
@@ -84,6 +97,10 @@ struct ProducerCapture {
     std::size_t factory_count{},factories_drained{};
     std::uint64_t factory_started{},factory_paired{},factory_rejected{};
     bool factory_attached{};
+    std::array<BlendspaceRow,1024> blendspaces{};
+    std::size_t blendspace_count{},blendspaces_drained{};
+    std::uint64_t blendspace_started{},blendspace_paired{},blendspace_rejected{};
+    bool blendspace_attached{};
     std::uint64_t epoch{};
     bool pending{},attached{};
 } producer;
@@ -132,6 +149,7 @@ std::uintptr_t observe_bool_setter(std::uintptr_t secondary,std::uintptr_t model
     }
     ProducerRow row{};row.ms=now;row.property=static_cast<unsigned>(found-producer.descriptors.begin());
     row.requested=value;
+    if(executing_blendspace.epoch && executing_blendspace.epoch==producer.epoch)row.blendspace=executing_blendspace;
     const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     row.caller=caller>=current.base?caller-current.base:0;
     std::uintptr_t resource{};
@@ -226,6 +244,74 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
     else producer.dropped.fetch_add(1,std::memory_order_relaxed);
     return result;
 }
+using BlendspaceEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
+BlendspaceEvaluate original_blendspace_evaluate{};
+std::optional<NativeBlendspaceObservation> blendspace_sample(std::uintptr_t controller,std::uintptr_t context) noexcept {
+    NoBailSkater current{};std::uintptr_t model{};
+    if(!no_bail_skater(current) || current!=producer.owner ||
+       !memory::peek(current.core+animation::model,model) || model!=producer.model) {
+        producer.until.store(0,std::memory_order_release);++producer.blendspace_rejected;return std::nullopt;
+    }
+    namespace layout=game::build::v20260929::native_actor;
+    std::uintptr_t asset{};std::array<std::uint32_t,4> guid{};
+    if(!memory::peek(controller+layout::blendspace_asset,asset) || asset<0x10000 ||
+       !memory::peek(asset-contract::asset_guid_prefix,guid) || guid!=contract::shuffle_blendspace_guid_words)
+        return std::nullopt;
+    auto result=read_native_blendspace_observation([](auto at,auto& value){return memory::peek(at,value);},
+        current.base,controller,context);
+    if(!result || result->guid!=guid){++producer.blendspace_rejected;return std::nullopt;}
+    return result;
+}
+std::uintptr_t observe_blendspace_evaluate(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    if(!producer.until.load(std::memory_order_acquire))return original_blendspace_evaluate(controller,output,delta,context);
+    BlendspaceRow row{};std::uint64_t epoch{};
+    {
+        const PreserveLastError error;
+        std::unique_lock lock(producer.mutex,std::try_to_lock);
+        if(!lock.owns_lock())producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        else if(producer.pending && GetTickCount64()<producer.until.load(std::memory_order_acquire)) {
+            const auto before=blendspace_sample(controller,context);
+            if(before && std::isfinite(delta)) {
+                row.before=*before;row.before_ms=GetTickCount64();row.delta=delta;
+                row.local_view=before->view==producer.model+animation::model_state;
+                epoch=producer.epoch;++producer.blendspace_started;
+            } else if(before)++producer.blendspace_rejected;
+        }
+    }
+    std::uintptr_t result{};
+    {
+        struct Scope {
+            BlendspaceScope previous=executing_blendspace;
+            ~Scope(){executing_blendspace=previous;}
+        } scope;
+        // Correlation only. A nested evaluation cannot inherit another graph's
+        // identity, and a foreign view never becomes a local ownership proof.
+        executing_blendspace={epoch,controller,row.before.master,row.before.subject,row.before.view};
+        result=original_blendspace_evaluate(controller,output,delta,context);
+    }
+    if(!epoch)return result;
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return result;}
+    if(!producer.pending || producer.epoch!=epoch)return result;
+    row.ms=GetTickCount64();
+    if(row.ms<row.before_ms || row.ms>=producer.until.load(std::memory_order_acquire)) {
+        ++producer.blendspace_rejected;return result;
+    }
+    const auto after=blendspace_sample(controller,context);
+    if(!after)return result;
+    if(after->asset!=row.before.asset || after->guid!=row.before.guid || after->view!=row.before.view ||
+       after->master!=row.before.master || after->subject!=row.before.subject ||
+       after->master_type!=row.before.master_type || after->subject_type!=row.before.subject_type ||
+       after->master_known!=row.before.master_known || after->master_asset!=row.before.master_asset ||
+       after->master_guid!=row.before.master_guid || after->master_duration!=row.before.master_duration) {
+        ++producer.blendspace_rejected;return result;
+    }
+    row.after=*after;++producer.blendspace_paired;
+    if(producer.blendspace_count<producer.blendspaces.size())producer.blendspaces[producer.blendspace_count++]=row;
+    else producer.dropped.fetch_add(1,std::memory_order_relaxed);
+    return result;
+}
 std::optional<NativeActorObservation> actor_sample(std::uintptr_t actor,std::uintptr_t view) noexcept {
     NoBailSkater before{},after{};std::uintptr_t model{};
     if(!no_bail_skater(before) || before!=producer.owner ||
@@ -250,9 +336,11 @@ void append_actor(const ActorRow& row) noexcept {
 void drain_producers() noexcept {
     std::array<ProducerRow,64> rows{};std::array<ActorRow,64> actors{};
     std::array<FactoryRow,16> factories{};
-    std::size_t count{},actor_count{},factory_count{};
+    std::array<BlendspaceRow,16> blendspaces{};
+    std::size_t count{},actor_count{},factory_count{},blendspace_count{};
     std::uint64_t epoch{},dropped{},total{},actor_total{},actor_rejected{},actor_unpaired{},foreign_view{};
-    std::uint64_t factory_total{},factory_rejected{},factory_unpaired{};bool ended{};
+    std::uint64_t factory_total{},factory_rejected{},factory_unpaired{};
+    std::uint64_t blendspace_total{},blendspace_rejected{},blendspace_unpaired{};bool ended{};
     {
         std::lock_guard lock(producer.mutex);
         if(!producer.pending)return;
@@ -265,20 +353,25 @@ void drain_producers() noexcept {
             actors[actor_count++]=producer.actors[producer.actors_drained++];
         while(factory_count<factories.size() && producer.factories_drained<producer.factory_count)
             factories[factory_count++]=producer.factories[producer.factories_drained++];
+        while(blendspace_count<blendspaces.size() && producer.blendspaces_drained<producer.blendspace_count)
+            blendspaces[blendspace_count++]=producer.blendspaces[producer.blendspaces_drained++];
         ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count &&
-            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count;
+            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count && producer.blendspaces_drained==producer.blendspace_count;
         if(ended){actor_total=producer.actor_count;actor_rejected=producer.actor_rejected;
             actor_unpaired=producer.actor_started-producer.actor_paired;foreign_view=producer.actor_foreign_view;
             factory_total=producer.factory_count;factory_rejected=producer.factory_rejected;
-            factory_unpaired=producer.factory_started-producer.factory_paired;}
+            factory_unpaired=producer.factory_started-producer.factory_paired;
+            blendspace_total=producer.blendspace_count;blendspace_rejected=producer.blendspace_rejected;
+            blendspace_unpaired=producer.blendspace_started-producer.blendspace_paired;}
         if(ended){producer.pending=false;total=producer.count;dropped=producer.dropped.load(std::memory_order_relaxed);}
     }
     for(std::size_t i=0;i<count;++i) {
         const auto& row=rows[i];
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} physical_completion=unverified.",
+            "ARCADE STANCE PRODUCER: epoch={} ms={} property={} requested={} before={} after={} key_before={} key_after={} caller_rva={} expression={} instance={} state={} owner_current={} blendspace={} master={} subject={} blendspace_view={} physical_completion=unverified.",
             epoch,row.ms,row.property,row.requested,row.before,row.after,row.key_before,row.key_after,
-            row.caller,row.expression,row.instance,row.state,row.owner_current);
+            row.caller,row.expression,row.instance,row.state,row.owner_current,
+            row.blendspace.controller,row.blendspace.master,row.blendspace.subject,row.blendspace.view);
     }
     for(std::size_t i=0;i<actor_count;++i) {
         const auto& row=actors[i];const auto& a=row.sample;const auto& g=a.guid_words;
@@ -303,9 +396,17 @@ void drain_producers() noexcept {
             epoch,row.ms,row.before_ms,row.asset,g[0],g[1],g[2],g[3],row.view,row.local_view,row.parameters,
             static_cast<unsigned>(row.parameter_status),row.content_flags,row.loop_point,row.actor,row.runtime_type,row.result_readable);
     }
+    for(std::size_t i=0;i<blendspace_count;++i) {
+        const auto& row=blendspaces[i];const auto& a=row.before;const auto& g=a.master_guid;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE BLENDSPACE: epoch={} ms={} before_ms={} controller={} asset={} view={} local_view={} master={} subject={} master_type_rva={} subject_type_rva={} master_known={} master_asset={} master_guid_words_le={:08x},{:08x},{:08x},{:08x} master_before={} master_after={} master_duration={} delta={} physical_completion=unverified.",
+            epoch,row.ms,row.before_ms,a.controller,a.asset,a.view,row.local_view,a.master,a.subject,a.master_type,a.subject_type,
+            a.master_known,a.master_asset,g[0],g[1],g[2],g[3],a.master_tick,row.after.master_tick,a.master_duration,row.delta);
+    }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} actor_foreign_view={} factory_rows={} factory_rejected={} factory_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
-        epoch,total,dropped,actor_total,actor_rejected,actor_unpaired,foreign_view,factory_total,factory_rejected,factory_unpaired);
+        "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} actor_foreign_view={} factory_rows={} factory_rejected={} factory_unpaired={} blendspace_rows={} blendspace_rejected={} blendspace_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
+        epoch,total,dropped,actor_total,actor_rejected,actor_unpaired,foreign_view,factory_total,factory_rejected,factory_unpaired,
+        blendspace_total,blendspace_rejected,blendspace_unpaired);
 }
 struct Evidence {std::uint64_t sequence{};bool submitted{},changed{};};
 Evidence pending;
@@ -616,12 +717,25 @@ bool capture_producers(unsigned milliseconds) noexcept {
         if(hook_enable(target)!=HookOk)return false;
         producer.factory_attached=true;
     }
+    if(!producer.blendspace_attached) {
+        namespace layout=game::build::v20260929::native_actor;
+        auto bytes=layout::blendspace_evaluate_prefix;
+        if(!memory::peek(skater.base+layout::blendspace_evaluate,bytes) || bytes!=layout::blendspace_evaluate_prefix)return false;
+        auto* target=reinterpret_cast<void*>(skater.base+layout::blendspace_evaluate);void* original{};
+        if(hook_prepare(target,reinterpret_cast<void*>(&observe_blendspace_evaluate),&original)!=HookOk)return false;
+        original_blendspace_evaluate=reinterpret_cast<BlendspaceEvaluate>(original);
+        HookBatch batch;
+        if(hook_enable(target)!=HookOk)return false;
+        producer.blendspace_attached=true;
+    }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
     producer.count=producer.drained=0;
     producer.actor_count=producer.actors_drained=0;producer.actor_rejected=0;
     producer.actor_started=producer.actor_paired=producer.actor_foreign_view=0;
     producer.factory_count=producer.factories_drained=0;
     producer.factory_started=producer.factory_paired=producer.factory_rejected=0;
+    producer.blendspace_count=producer.blendspaces_drained=0;
+    producer.blendspace_started=producer.blendspace_paired=producer.blendspace_rejected=0;
     producer.dropped.store(0,std::memory_order_relaxed);
     producer.pending=true;++producer.epoch;
     unsigned mask{};for(unsigned i=0;i<descriptors.size();++i)if(descriptors[i])mask|=1u<<i;

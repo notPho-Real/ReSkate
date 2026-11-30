@@ -6,6 +6,8 @@
 
 namespace dingosdk::game::build::v20260929::arcade_stance {
 using Guid=arcade_held_flip::Guid;
+// Exported identity of the native shuffle blendspace, read-only diagnostics.
+inline constexpr std::array<std::uint32_t,4> shuffle_blendspace_guid_words{0x88dbb21b,0xb4ec3b7a,0x1bb2db88,0xecb47a3b};
 // Resolved from the original Regular -> ChangeStance expression in a live
 // supported-build capture. This consumes the predicate; native EAT still owns
 // branch selection, timing, initialization and cancellation.

@@ -119,6 +119,22 @@ foreign views, alternate/null results, owner/epoch changes, expiry and overflow.
 This follow-up has passed the 2,621 portable checks; Windows validation is
 pending. No follow-up hardware session has been requested or performed.
 
+The diagnostic also observes the exact shuffle blendspace's original evaluation.
+Its native owner keeps separate master and pose-subject controllers; the reader
+records both, the master runtime/source identities and paired clock advancement.
+A bounded thread-local scope correlates the original mirroring setter with that
+evaluation, restores enclosing scope, and leaves foreign views unattributed.
+This covers already-created controllers without inferring their initialization.
+Unknown controller types stay opaque. No native evaluation is added or changed.
+The expanded portable reader checks pass 2,646 assertions. Windows validation of
+this descendant remains pending.
+
+Static construction passes InitParamsND (one item, start zero) to the master;
+it is derived from ClipInitParams and does not answer the concrete actor-parameter
+query. Requiring concrete ActorControllerInitParams would reject this native
+path. Its source mirroring must be recovered from the parent/wrapper and event
+snapshot, not invented from an unsupported parameter status.
+
 Critical remaining evidence:
 
 - Original actor initialization, positive advancement, source snapshot, event
