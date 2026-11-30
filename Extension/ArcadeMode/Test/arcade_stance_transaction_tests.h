@@ -162,6 +162,21 @@ inline unsigned run() {
     }
     {Fixture f;f.current.physical.board_axis={0,0,-1};std::swap(f.current.physical.nose,f.current.physical.tail);
      require(f.start(),"board-local axis polarity does not define world-travel riding lead");}
+    {Fixture f;f.reach_exit();std::swap(f.current.physical.nose,f.current.physical.tail);
+     f.current.physical.board_axis={0,0,-1};f.advance(16,3,false);
+     require(f.port.cancels==1 && !f.port.releases && !f.transaction.owns_input(),
+             "a physical board half-turn cannot complete a forward stance toggle");}
+    {Fixture f;f.reach_exit();f.current.physical.board_axis={0,0,-1};
+     for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,3,false);
+     require(f.transaction.phase()==StanceTransactionPhase::completed,
+             "axis convention changes alone do not imply a physical nose-tail turn");}
+    for(unsigned degenerate=0;degenerate<3;++degenerate) {
+        Fixture f;
+        if(degenerate==0)f.current.physical.nose=f.current.physical.tail;
+        if(degenerate==1)f.current.physical.board_axis={};
+        if(degenerate==2)f.current.physical.body_forward={};
+        require(!f.start() && !f.port.requests,"unknown physical directions cannot establish stance support");
+    }
     {Fixture f;require(f.start(),"support loss fixture");f.current.physical.native_support=false;f.advance(16,0);
      require(f.transaction.stop_reason()==StanceStop::support_lost,"support loss cancels without fabricating actor completion");}
     {Fixture f;require(f.start(),"travel reversal fixture");f.current.physical.travel_velocity={0,0,-4};f.advance(16,0);

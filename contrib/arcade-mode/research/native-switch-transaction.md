@@ -217,3 +217,19 @@ not the table start. The read-only follow-through similarly uses node asset
 primary `61c0898` from constructor `12ad340`. This was caught against the pinned
 executable before hardware; synthetic readers alone would not catch a wrong
 shared constant. The corrected candidate requires its own Windows validation.
+
+Exact diagnostic `89da8c38` passed Windows preflight (149/149), targeted tests,
+policy, Linux, macOS, runtime and Deck packaging in run `46346497608`.
+The verified dev DLL is `6d1bbdfdce9ef8aefa4468affe6810bfbd607898a522a3bd5ff059700f17426e`.
+Core received the bounded S04 stock-reference handoff; its result and exact
+restoration remain pending. This is diagnostic validation, not a working toggle.
+
+An independent coordinator regression showed that unchanged travel could still
+permit a physical board half-turn to count as completion. The coordinator now
+rejects reversal of the identified nose-to-tail direction and refuses degenerate
+physical directions. It still accepts either initial board-axis polarity and
+does not use that axis sign or bone ordering to define riding stance. The old
+implementation fails the half-turn regression; the corrected portable suite
+passes 3,505 checks in optimized and address/undefined sanitizer builds. The
+complete exact-adapter/publication fixture also passes. Windows validation of
+this later coordinator change remains pending; it does not alter the S04 DLL.

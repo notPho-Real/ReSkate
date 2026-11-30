@@ -40,10 +40,26 @@ struct StancePhysicalObservation {
         for(auto x:v)if(!std::isfinite(x))return false;
         return true;
     }
+    StanceVector nose_direction() const noexcept {
+        return {nose[0]-tail[0],nose[1]-tail[1],nose[2]-tail[2]};
+    }
+    static bool direction_known(const StanceVector& v) noexcept {
+        if(!finite(v))return false;
+        double length2{};for(float x:v)length2+=static_cast<double>(x)*x;
+        return length2>1e-8;
+    }
     bool valid() const noexcept {
         return physics_step && native_support && nose_tail_known && native_body_pose &&
-            finite(travel_velocity) && finite(board_axis) && finite(nose) && finite(tail) &&
-            finite(body_forward) && finite(left_foot) && finite(right_foot);
+            finite(travel_velocity) && direction_known(board_axis) && finite(nose) && finite(tail) &&
+            direction_known(nose_direction()) && direction_known(body_forward) && finite(left_foot) && finite(right_foot);
+    }
+    bool same_board_direction(const StancePhysicalObservation& before) const noexcept {
+        if(!valid() || !before.valid())return false;
+        const auto current=nose_direction(),source=before.nose_direction();
+        double dot{};for(unsigned i=0;i<3;++i)dot+=static_cast<double>(current[i])*source[i];
+        // Use identified physical nose/tail points. The unpolarized board axis
+        // and left/right bone ordering cannot establish a board half-turn.
+        return dot>0;
     }
     RidingFoot leading() const noexcept {
         if(!valid())return RidingFoot::unknown;
@@ -97,7 +113,7 @@ struct StanceNativeObservation {
 };
 enum class StanceCleanup { pending,restored,native_owner_released,unavailable };
 enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
-    native_cancelled,invalid_native_evidence,premature_publication,support_lost,publication_mismatch };
+    native_cancelled,invalid_native_evidence,premature_publication,support_lost,board_direction_changed,publication_mismatch };
 enum class StanceTransactionPhase { idle,requested,animating,committed,settling,cleanup,completed,cancelled,faulted };
 // One transaction uses the existing original RT record. The native port owns
 // invocation, actor lifetime and restoration; unsupported operations remain off.
@@ -143,6 +159,9 @@ public:
         last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
         if(!frame.physical.valid() || frame.physical.physics_step!=last_step_ ||
            !frame.physical.same_travel_direction(plan_.physical_source)){cancel(StanceStop::support_lost,now,port);return;}
+        if(!frame.physical.same_board_direction(plan_.physical_source)) {
+            cancel(StanceStop::board_direction_changed,now,port);return;
+        }
         const auto observation=port.observe(plan_);
         if(observation.serial!=plan_.serial || observation.owner!=plan_.owner ||
            observation.physics_step!=last_step_ || observation.observed_at>now ||
