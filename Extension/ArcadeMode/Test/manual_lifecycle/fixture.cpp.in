@@ -120,7 +120,13 @@ namespace dingosdk::arcade_mode::native_grab {void cancel()noexcept{}} // Nonact
 namespace dingosdk::arcade_mode::native_stance {
 unsigned cancellations{};bool live{};
 void cancel()noexcept{++cancellations;live=false;}
+// This fixture has no native rigid-body pool. Keep the production observer
+// call compiled without claiming that simulated Manual samples supply a pose.
+void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable)noexcept{
+ if(readable)std::abort();
 }
+}
+namespace dingosdk::skater_physics {bool available()noexcept{return false;}}
 namespace dingosdk::arcade_mode::native_footplant {void cancel()noexcept{}}
 namespace dingosdk::arcade_mode::native_ground_grab {void cancel()noexcept{}}
 // No wall collision/physics is supplied by the manual fixture. Keep current
