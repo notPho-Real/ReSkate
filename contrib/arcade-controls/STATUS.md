@@ -169,7 +169,7 @@ Reference receipt SHA-256:
 `3542d48a1133fd3138495295ff0b6a3ed70dd96c927e6a09df0b0bb0794b6baf`.
 Exact Core7c2 DLL/settings/receipt restoration passed; 189 rollback snapshots and
 the score pack are preserved. The exclusive hardware lease is closed and revoked.
-S08 is now queued after the completed Core regressions; investigation remains independently owned.
+S08 has now completed after the Core regressions; investigation remains independently owned.
 
 ## AC01 integrated native checkpoint
 
@@ -266,7 +266,7 @@ receipt restoration and all 192 rollback snapshots plus the score pack passed
 independent verification. The AC03 lease is closed and revoked. No runtime source,
 physical threshold, or DLL changed; no CI rerun was needed.
 
-The separate S08 stock-push diagnostic is queued. Its runtime source is
+The separate S08 stock-push diagnostic has completed; see its qualified result below. Its runtime source is
 8d059f9ab083b909788e5697fc0b0573c7297361, DLL SHA-256
 b272f4e4191fe901a5596b614208d8fcc32528c033ffc0922a5868968f8fdd37
 (50,330,624 bytes). Runtime build succeeded in 46507538206, whose broad preflight
@@ -274,3 +274,28 @@ failed on missing test fixture stubs. Fixture-only descendant e03acde6 passed
 [tests-only CI 46514283870](https://github.com/notPho-Real/ReSkate/actions/runs/46514283870):
 149 Windows preflight tests, 55 targeted tests, Linux and macOS. No runtime rebuild
 or integration of the independent Switch actuator is implied.
+
+## S08 coordinated diagnostic checkpoint
+
+The independently built 8d059f9a diagnostic ran one stock push/release with Arcade
+OFF, after AC03 was closed and restored. Its supplied worker changed only process
+identity bindings. All three scheduled input events were delivered; 351 physical
+samples and seven complete, local factory-context records were retained without
+worker/observer errors. The supplied analyzer matched the local pose owner,
+definition and retained input pair in all seven records. Provider pointers differed
+in all seven, as expected for distinct native interfaces; this is not a lifetime
+ownership grant or physical Switch acceptance.
+
+The original producer footer reports zero dropped/unpaired factory records and
+158 actor rows, but explicitly does not claim coverage of all native producers.
+The controller capture retained all 2,650 unique, contiguous numbered records and
+reported expected=drained=2,650, dropped=0 and overflow=false. It also reported
+complete=false and a global drop counter change from 201 to 202. The entire
+transaction is therefore not labeled lossless. No missing terminal record was
+invented and no repeat trial was run. The independent Switch engineer received
+the exact trace and its limitations for offline analysis.
+
+The game closed normally. Exact Core DLL/settings/receipt restoration, all 193
+rollback snapshots and the score pack passed independent verification. The S08
+lease is closed/revoked. Integrated gameplay remains on the green 840c245b build;
+the independent diagnostic DLL was not merged or left installed.

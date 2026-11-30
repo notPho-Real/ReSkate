@@ -265,5 +265,86 @@
       "ac03_preservation.json": "cf412b237e060f5bfba044d80927b977e09b335551bd2dbc2b4bd9551b9f646b",
       "ac03-closed-authority.json": "d6352733486a938c936e9ae18c7da03bd9e6545ca6d5f6b5552f180783763132"
     }
+  },
+  "independent_diagnostic_session": {
+    "trial": "S08",
+    "source": "8d059f9ab083b909788e5697fc0b0573c7297361",
+    "dll_sha256": "b272f4e4191fe901a5596b614208d8fcc32528c033ffc0922a5868968f8fdd37",
+    "native_gameplay_acceptance": false,
+    "worker_error": false,
+    "observer_error": false,
+    "physical_samples": 351,
+    "factory_complete_rows": 7,
+    "foreign_rows": 0,
+    "orphan_rows": 0,
+    "factory_loss_free_footer": true,
+    "producer_footers": [
+      {
+        "epoch": "2",
+        "rows": "0",
+        "dropped": "0",
+        "actor_rows": "158",
+        "actor_rejected": "0",
+        "actor_unpaired": "0",
+        "actor_foreign_view": "0",
+        "factory_rows": "7",
+        "factory_rejected": "0",
+        "factory_unpaired": "0",
+        "blendspace_rows": "0",
+        "blendspace_rejected": "0",
+        "blendspace_unpaired": "0",
+        "all_native_producers_covered": "false",
+        "physical_completion": "unverified"
+      }
+    ],
+    "controller_capture": {
+      "expected": 2650,
+      "drained": 2650,
+      "retained": 2650,
+      "unique": true,
+      "contiguous": true,
+      "dropped": 0,
+      "overflow": false,
+      "complete": false,
+      "drop_begin": 201,
+      "drop_end": 202
+    },
+    "physical_input": {
+      "events": 3,
+      "dropped": 0,
+      "scope": "uinput writes; game-poll completeness remains false"
+    },
+    "matching_local_rows": 7,
+    "provider_pointer_equal_rows": 0,
+    "qualification": "Factory context correlation only. Native invocation lifetime, physical Switch completion, and full controller completeness are not established. No repeat requested.",
+    "evidence_sha256": {
+      "s08_reference.json": "389b0a72a17a8d1a634697233b262aff8d73b102117fbb0c19653358aeb3c33b",
+      "s08-analysis.json": "9c2a092ebe1716caeee3d29b989712d23ddf8cb5e09399fc5d078b6ca16cb573",
+      "s08-binding-review.json": "39cc09cbab96b85d32def3fb793bf0beefd7a5215d66b38932f1ad7eb45c663c",
+      "s08-diagnostic-verification.json": "3b939f40de7d78be8d4c48967c3804eab242900d99a8148cc6ef94263714d43f",
+      "s08-native-summary.json": "3c8619b1db1bae1606d49f8661b97deb3b060d755639ef92f69bf27dd2bde7f9",
+      "s08_preservation.json": "1ad7d62711daa9ea8839c8f52fc08ac50949dec41086eb364dd8c71689d4a346",
+      "s08-closed-authority.json": "ff65140d7dbe346d99be09a5e771d88a8b2b79a61f4507ef07ff0b787f152568"
+    },
+    "date": "2026-11-30",
+    "runtime_ci_run": 46507538206,
+    "runtime_ci_conclusion": "failure",
+    "runtime_build_conclusion": "success",
+    "tests_only_source": "e03acde6c00a1275ed6160a0e61dbca3d6237ae0",
+    "tests_only_run": 46514283870,
+    "tests_only_conclusion": "success",
+    "restoration": {
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "files": {
+        "ReSkate.dll": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+        "ReSkateLauncher.settings.json": "17b756fb2ffb6a57c65f78ad0e6de29bdc3d571f685df63d996f1f23e69f7ddb",
+        ".arcade-mode-install.json": "356f7c66812dc4fc4102ab95eec84bc6ec7cc8fc355dbfcc98fbe4a809b00f99"
+      },
+      "processes_stopped": true,
+      "rollback_count": 193,
+      "all_rollbacks_preserved": true,
+      "score_pack_preserved": true,
+      "exclusive_lease_closed": true
+    }
   }
 }
