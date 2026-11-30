@@ -1,0 +1,2065 @@
+{
+  "schema": 1,
+  "updated_pacific_date": "2026-11-29",
+  "scope": "Retained p-prefixed Core/Vert campaign gameplay and probe receipts, plus P38 timeout and coordinated S03/S04 references; exports separately classified. Earlier feature acceptance is retained in ROADMAP.md.",
+  "interpretation": "This is receipt metadata, not automatic acceptance. Reported duration and last footer do not establish complete gameplay; assessments and ENGINEERING_STATUS.md govern. No game assets, native memory or raw traces are included.",
+  "accepted_repeatability": [
+    "p50_vert_chain.json",
+    "p51_vert_chain.json"
+  ],
+  "trials": [
+    {
+      "receipt": "p07_levelout.json",
+      "receipt_sha256": "ced659fedd1d390bc1583530113b2a6c214a5ecff2a4e5721edfa16f35567a3f",
+      "source": "07c18436b53fa150c688186dcba567ea6bff85ee",
+      "dll_sha256": "07ab4bf2618b10c19ffa2aa0b4d8b4c327c8dbf30a51fc2d2ef521186ce6a93a",
+      "sequence": "p07_levelout",
+      "sample_count": 460,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p07_native.json",
+      "receipt_sha256": "2c9434b4b9fce9df6d41f1d379b462b35a05cba111e66b64ce0698736578ce44",
+      "source": "07c18436b53fa150c688186dcba567ea6bff85ee",
+      "dll_sha256": "07ab4bf2618b10c19ffa2aa0b4d8b4c327c8dbf30a51fc2d2ef521186ce6a93a",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p07_natural.json",
+      "receipt_sha256": "d1d6283566a0d19b243b12f93391f2f11c24f7a7721cf68eb402d90db6dfdd53",
+      "source": "07c18436b53fa150c688186dcba567ea6bff85ee",
+      "dll_sha256": "07ab4bf2618b10c19ffa2aa0b4d8b4c327c8dbf30a51fc2d2ef521186ce6a93a",
+      "sequence": "p07_natural",
+      "sample_count": 462,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p07_ramp60.json",
+      "receipt_sha256": "2f9a7c18c2aa22637b9eaf4b61576d9e3a2d2e25453fcb2b142574cdb7633957",
+      "source": "07c18436b53fa150c688186dcba567ea6bff85ee",
+      "dll_sha256": "07ab4bf2618b10c19ffa2aa0b4d8b4c327c8dbf30a51fc2d2ef521186ce6a93a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p10_off_paired.json",
+      "receipt_sha256": "1b19ee3cfcf00cced4cec7c7e6c60a614399effb3d496309bfbe7161fd293212",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": "candidate_camera_binding_correction",
+      "sample_count": 1106,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p10_probe.json",
+      "receipt_sha256": "9a9951e483958dcf3c341dcd0291844234818276ed7003db7c00b31a71b428b1",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p10_ramp.json",
+      "receipt_sha256": "6fe140d70023af09454d91e6bbb2f399c1547edaa05f4193ff11f479686609fb",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p10_vert_chain.json",
+      "receipt_sha256": "32da0ad221e3f90be8093796164bf907bc647b5c406a669abbd809f2fe5be61a",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": "vert_revert_manual",
+      "sample_count": 552,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p11_probe.json",
+      "receipt_sha256": "117ba64f946ac26bcac7ff7007f31dbb0b27e9e907bcfb49f8bb664e9e3967a4",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p11_ramp.json",
+      "receipt_sha256": "8bff9e2b017c4e260917f16258503629cb357bd1092ec19a078643f21f6bd5d4",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p11_vert_chain.json",
+      "receipt_sha256": "030ff609d959c452fde37f91147cc86e15c78a72d5bbabc4f79794fbe0d2b7a9",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": "vert_revert_manual",
+      "sample_count": 558,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p14_native.json",
+      "receipt_sha256": "7ad03b5228d02d46575e89ffa947b403bdf088f31577a673a9db1f9d6208470f",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": null,
+      "sample_count": 0,
+      "errors": [
+        "{'stage': 'physical_sample', 'type': 'Unavailable', 'message': 'Native level is not active'}"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p14_switch.json",
+      "receipt_sha256": "56976d74f78c1c844e85ea4cc22f8802875b9178ebc2710dedb22d4661b89d1c",
+      "source": "3bcce5b66e19481e1f51bc4efc326d709c877c7a",
+      "dll_sha256": "751cb8ffa69fd020c997a1b2de9a44eb95ecaad2d54b8b1727dafc708746b4a7",
+      "sequence": "ground_rt_coast_there_and_back",
+      "sample_count": 452,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p15_native.json",
+      "receipt_sha256": "738e572acc62d2c330b1f90e37a615556e477594892d833612ef13880337504e",
+      "source": "e2c3cf5e9260e4330afb2b54f793afb431a372be",
+      "dll_sha256": "b65525c5001c9d29e0c611cc09d7047153d356e2badd45abc22390a029e1a3d5",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p15_ramp60.json",
+      "receipt_sha256": "75e480fce6299bc6bddb615693b3468fb0274d65c17a36780670fad7dd16c7fb",
+      "source": "e2c3cf5e9260e4330afb2b54f793afb431a372be",
+      "dll_sha256": "b65525c5001c9d29e0c611cc09d7047153d356e2badd45abc22390a029e1a3d5",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p15_vert_chain.json",
+      "receipt_sha256": "ab2dbb4acf7d3c1dfa37b1b45af20cec78f192cb1a19583d4bd46fbee9a9e412",
+      "source": "e2c3cf5e9260e4330afb2b54f793afb431a372be",
+      "dll_sha256": "b65525c5001c9d29e0c611cc09d7047153d356e2badd45abc22390a029e1a3d5",
+      "sequence": "vert_revert_manual",
+      "sample_count": 498,
+      "errors": [
+        "AssertionError",
+        "FileNotFoundError: [Errno 2] No such file or directory: '[private path]'"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p15s_native.json",
+      "receipt_sha256": "3b6c1fba66d51fe651c5b0544a881448e47d9dddc3b525f17e5e954519ce636b",
+      "source": "e2c3cf5e9260e4330afb2b54f793afb431a372be",
+      "dll_sha256": "b65525c5001c9d29e0c611cc09d7047153d356e2badd45abc22390a029e1a3d5",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p15s_switch.json",
+      "receipt_sha256": "5142aade4cd2fda8103c7260bec9660705944cf0f1a80ffe159298b646490557",
+      "source": "e2c3cf5e9260e4330afb2b54f793afb431a372be",
+      "dll_sha256": "b65525c5001c9d29e0c611cc09d7047153d356e2badd45abc22390a029e1a3d5",
+      "sequence": "ground_rt_coast_there_and_back",
+      "sample_count": 420,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p16_native.json",
+      "receipt_sha256": "07b6e05451ea6d165ef8c2bc2d4a8f803ad85744e747fa264b6b08977ebd5522",
+      "source": "3f037882434779ae7a88b17df98e58b773847665",
+      "dll_sha256": "56045bb921d2905e15468b9794c0c5a4175187fd4ee17b6fd4a95458b6969eb9",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p16_ramp60.json",
+      "receipt_sha256": "399181ca92c84b8228674b381e3b7d285de79b789f941808398a870c66442c5c",
+      "source": "3f037882434779ae7a88b17df98e58b773847665",
+      "dll_sha256": "56045bb921d2905e15468b9794c0c5a4175187fd4ee17b6fd4a95458b6969eb9",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p16_vert_chain.json",
+      "receipt_sha256": "3c84808c766aa2244576e03d90bdb3ec130043e20d6d3ece296b054f9c85f227",
+      "source": "3f037882434779ae7a88b17df98e58b773847665",
+      "dll_sha256": "56045bb921d2905e15468b9794c0c5a4175187fd4ee17b6fd4a95458b6969eb9",
+      "sequence": "vert_revert_manual",
+      "sample_count": 550,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p16s_native.json",
+      "receipt_sha256": "33e6a998e01df64eb515caca3fae5a53721cc22b1a9e613f7602f067906ddf7f",
+      "source": "3f037882434779ae7a88b17df98e58b773847665",
+      "dll_sha256": "56045bb921d2905e15468b9794c0c5a4175187fd4ee17b6fd4a95458b6969eb9",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p16s_stock.json",
+      "receipt_sha256": "be9c1e9a8c3bb085aa31784db8377b1eed6c7b0b49f4e6285652e332ddc1c114",
+      "source": "3f037882434779ae7a88b17df98e58b773847665",
+      "dll_sha256": "56045bb921d2905e15468b9794c0c5a4175187fd4ee17b6fd4a95458b6969eb9",
+      "sequence": "stock_b_doubletap_coast",
+      "sample_count": 506,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p17_native.json",
+      "receipt_sha256": "6d9a822ad6eedf2fa9a93613e26473db1804629a18b55823c3a33b88c06380a1",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p17_ramp60.json",
+      "receipt_sha256": "4c2169b62d03c7bb7a43895b84af489e62a5cbed426f102b847fcf8876a9a7e8",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p17_vert_chain.json",
+      "receipt_sha256": "68b6e2c52625ee6a6a7d70c004d24f92f89a13b86ca103414d9afa5700cfbc50",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 550,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p18_native.json",
+      "receipt_sha256": "1ec5b9786c49d8aa5c93cf609a6c0448c0a02ba2ced0af9861fdb856a0c305f2",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p18_ramp60.json",
+      "receipt_sha256": "a7b71c1971a8952f0e26db8db5f2bc95b5cdf8ffbb5b425ea2bdbe47f6eb9473",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p18_vert_chain.json",
+      "receipt_sha256": "6af84ca72492c9a30c0fe5c14ac4507c632de6c915f58ab676e6326f699b47ac",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 545,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p18s_stock.json",
+      "receipt_sha256": "a470a62ee415abd49120730137762541c6193ff9f50460b79868834ca2463d53",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "stock_b_doubletap_twofeet",
+      "sample_count": 462,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p19_native.json",
+      "receipt_sha256": "4147e8b692b5b48a8ff59738236295c238ed93e91dcd7cf867045e67dd5f9ccf",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p19_ramp60.json",
+      "receipt_sha256": "8bfc65d2038e74bfaf58004e0eb62464cea5117ebd774b8f2e6d1275de85d576",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p19_vert_chain.json",
+      "receipt_sha256": "44f668ee88f2491c71c32d3cba539a489e3e29332681469cea90f89a50f3ab71",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 595,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p20_native.json",
+      "receipt_sha256": "0130665dc7cc331399476bb5dfcf23e40f32e35d50be5d0ae4534e9bcb996913",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p20_off_paired.json",
+      "receipt_sha256": "0f8570d7895a83032cd3da16f595d006073d51f48c98cec8c0deacffc3ff6587",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "candidate_camera_binding_correction",
+      "sample_count": 1202,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p21_ramp60.json",
+      "receipt_sha256": "b1c7b300ca387dd214e8dc1be873b6b64592d1f31e04a58942ad06979cf140a7",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p21_vert_chain.json",
+      "receipt_sha256": "30c09db4071e42517d6ce4c2f45d0f9876db159dd590617bec6bdcacf4f9b966",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 796,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": 3.447849236,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p22_ramp60.json",
+      "receipt_sha256": "1c3d0675e31d1b3570d06d1237e81ba0c5243042928155d1894f4a052fe42856",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p22_vert_chain.json",
+      "receipt_sha256": "d8f992bfc8ea0974b2e70c38ed4e872e04d69f6a3c09f10ec67c52d8c4ec91f2",
+      "source": "2da0b35e806b060d54dfc8d277c897476ad1337d",
+      "dll_sha256": "211c62ac25cd906982b6421780ea5cd2c8d0cc9e856bde885149493dc3c8553a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 675,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p23_vert_chain.json",
+      "receipt_sha256": "46df2a00b48fbdce273c52ad3d6fd7a4d9eadb1a2a8ea3be1752464af75f0333",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 412,
+      "errors": [
+        "AssertionError: Manual log backlog or truncation",
+        "AssertionError: Manual missing prior-current rename continuity"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p24_vert_chain.json",
+      "receipt_sha256": "5fa49a44253cb1f7fe54413a9a0ce6f3dfb471687a75f5f49772a0add5580637",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "vert_revert_manual",
+      "sample_count": 981,
+      "errors": [],
+      "assessment": "Native418-point pre-OFF bank; not seamless or complete capture.",
+      "reported_manual_seconds": 3.397817418,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_hold_fakie_push_b_v2.json",
+      "receipt_sha256": "b89a15cc514ec1afa607de1e7467876e010e4f9e3bd24bcde9f91a2d3fa556e5",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_hold_fakie_push_b_reference",
+      "sample_count": 709,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_regular_fakie_b.json",
+      "receipt_sha256": "104a7e2b6dbe1c4cb4673652a913ee321678bc68ca332693213378e5e278e74f",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_regular_fakie_b_reference",
+      "sample_count": 491,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_reset_fakie_push.json",
+      "receipt_sha256": "12dfcfb0f60c69a6a7ef699a50c08ac8d54122316db3ba7d31e0e07932f002fd",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_fakie_push_reference",
+      "sample_count": 494,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_stock_fakie_b.json",
+      "receipt_sha256": "d4169436e344fa2c1510c78aa0b3ad9b2074648bb68288a95102c38040218db2",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_fakie_b_reference",
+      "sample_count": 543,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_stock_fakie_push.json",
+      "receipt_sha256": "85295fd675567214df87dddceef8fde95930fc2330b5cd32b0a781e928b4c302",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_fakie_push_reference",
+      "sample_count": 441,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_stock_reset.json",
+      "receipt_sha256": "b308af65b0b5f40de3b5c50db5e01167f3af65d1dd5eea2e3b85d6bac0569d7c",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p25_stock_switch_b.json",
+      "receipt_sha256": "7fb7d8f02169156912ecf7d945c9cd3ef62d9fa35b306658bc86d17eb4dbda9d",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_switch_b_reference",
+      "sample_count": 482,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p26_stock_producer_b.json",
+      "receipt_sha256": "06f86c66e84e95b225bbe15be0119a26f1fb0a26825f668686e6beafa6c58287",
+      "source": "06e5ccb5b7ee27193025e8bcef89f8a82809e646",
+      "dll_sha256": "cf68fbe70133b1fd8f7acd88ce3a063cbd2d703e4569f47d2177b83c9796097a",
+      "sequence": "stock_producer_fakie_b_reference",
+      "sample_count": 362,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p27_stock_producer_b.json",
+      "receipt_sha256": "e7a993bffd4b8a97a02b9ac421a438a33da07e4dd49030bba4d803bcd9826357",
+      "source": "908a17021d12d026208739afe245717751bc60dd",
+      "dll_sha256": "6ea3839eba440777b66b68cc858d257120fe633e31fb7376f32f97e6a229f552",
+      "sequence": "stock_producer_fakie_b_reference",
+      "sample_count": 209,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p27_stock_producer_b2.json",
+      "receipt_sha256": "e780e19befdc89f5ed0036a854af862f23374420393b1586c5f779ec1bcbe8c7",
+      "source": "908a17021d12d026208739afe245717751bc60dd",
+      "dll_sha256": "6ea3839eba440777b66b68cc858d257120fe633e31fb7376f32f97e6a229f552",
+      "sequence": "stock_producer_fakie_b_reference",
+      "sample_count": 253,
+      "errors": [
+        "AssertionError: Native fakie must survive observation preparation"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p27_stock_producer_b3.json",
+      "receipt_sha256": "5ac267e7d407465e728c389ca1dfa351292e9bc360fa910c45e543dbb6267db9",
+      "source": "908a17021d12d026208739afe245717751bc60dd",
+      "dll_sha256": "6ea3839eba440777b66b68cc858d257120fe633e31fb7376f32f97e6a229f552",
+      "sequence": "stock_producer_fakie_b_reference",
+      "sample_count": 201,
+      "errors": [
+        "AssertionError: Capture overlap too short; gameplay withheld"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p27_stock_producer_b4.json",
+      "receipt_sha256": "835d8df8226f5584028cfeb79681066075e6087e1ade0a654f0d2992529690c7",
+      "source": "908a17021d12d026208739afe245717751bc60dd",
+      "dll_sha256": "6ea3839eba440777b66b68cc858d257120fe633e31fb7376f32f97e6a229f552",
+      "sequence": "stock_producer_fakie_b_reference",
+      "sample_count": 297,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p28_vert_chain.json",
+      "receipt_sha256": "62534e07c5077940e86ee7ef2b3b120cf92db7e43b1f38f01a6557800ade76eb",
+      "source": "c1eafddb790f8f85b146b3a0ac98763738139ffe",
+      "dll_sha256": "364e36c757028e6f03b436b5b502cee7044c39ce6d5073364d534131b5041c84",
+      "sequence": "vert_revert_manual",
+      "sample_count": 426,
+      "errors": [
+        "ValueError: Invalid bounded phase conditions"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p28_vert_chain2.json",
+      "receipt_sha256": "9dad6595b870e436ae0bcddfb74b42465a3ba05d15e86e932ba83a84c2374b86",
+      "source": "c1eafddb790f8f85b146b3a0ac98763738139ffe",
+      "dll_sha256": "364e36c757028e6f03b436b5b502cee7044c39ce6d5073364d534131b5041c84",
+      "sequence": "vert_revert_manual",
+      "sample_count": 607,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p29_vert_chain.json",
+      "receipt_sha256": "fc51a2145869c5babcb6f8c87fb11caa11c7cd85c94cc225317ef31854bce9ec",
+      "source": "91e52f6718ce2958b981474134020b83e91807a8",
+      "dll_sha256": "5441859c2349d3b8b445803cf8df433c24fe03ca6053b46561e28ea641555a42",
+      "sequence": "vert_revert_manual",
+      "sample_count": 615,
+      "errors": [
+        "AssertionError: Manual missing prior-current rename continuity"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p30_vert_chain.json",
+      "receipt_sha256": "e58602271b84613a34499e917463bb6716fc7bdb062102aca8b7bc1dc6f80363",
+      "source": "c7d88e975487a6c6eb31ff7254da0fc6d96ad73f",
+      "dll_sha256": "6690e607cf8fe203481acbe68febb820f2bfa121c14e4ca5a3c955b1ead370d3",
+      "sequence": "vert_revert_manual",
+      "sample_count": 613,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p31_vert_chain.json",
+      "receipt_sha256": "ec2ef0a4ea3bcbfbd5f4070a75e8974b5d8129007caab52f83f8b4b15f1f98f1",
+      "source": "27b484dd52986d731f1f70c15455d6a2a78165c0",
+      "dll_sha256": "89d9c48bacc9c599e3680c6afa0813d834768e140d029fc46deca2f32aea3d9d",
+      "sequence": "vert_revert_manual",
+      "sample_count": 667,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "10167",
+        "drained": "10132",
+        "dropped": "35",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p32_vert_chain_v3.json",
+      "receipt_sha256": "e44d7259c3e510b8af765531dbc28f5bc73360c5f5ae6c582f8c3412a73a8eae",
+      "source": "86bf61825d8404722bbd91a7939562735cf4374c",
+      "dll_sha256": "a3fdc78589fa1341fae8c3c707d4e2c5fe5eda6a34e2cdf21ac86a03d743cc7c",
+      "sequence": "vert_revert_manual",
+      "sample_count": 660,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "10218",
+        "drained": "10186",
+        "dropped": "32",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p33_vert_chain.json",
+      "receipt_sha256": "fe7a89354897f0b32d3235b944480ac443380a3782eb74e9a4a4399c643e7bb0",
+      "source": "86bf61825d8404722bbd91a7939562735cf4374c",
+      "dll_sha256": "a3fdc78589fa1341fae8c3c707d4e2c5fe5eda6a34e2cdf21ac86a03d743cc7c",
+      "sequence": "vert_revert_manual",
+      "sample_count": 613,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "10152",
+        "drained": "10152",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p34_vert_chain.json",
+      "receipt_sha256": "ca07bba19f58d99fb0df0c49f86097fc8b8f93f746e65e45dfc00563cce74e6c",
+      "source": "ac36c592683916300f160f8378e161792b8b70c2",
+      "dll_sha256": "2bf9d8f78e0b7ef612d0e94303e17ade1dba0c264243ef61ab4ada4a5d234055",
+      "sequence": "vert_revert_manual",
+      "sample_count": 654,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "10185",
+        "drained": "10107",
+        "dropped": "78",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p35_vert_chain.json",
+      "receipt_sha256": "1455f28eddf7fbadfcf63365a35bae35aaea1ba054ae02c76e7b5822f93a70c1",
+      "source": "ac36c592683916300f160f8378e161792b8b70c2",
+      "dll_sha256": "2bf9d8f78e0b7ef612d0e94303e17ade1dba0c264243ef61ab4ada4a5d234055",
+      "sequence": "vert_revert_manual",
+      "sample_count": 433,
+      "errors": [
+        "AssertionError: Manual missing prior-current rename continuity",
+        "AssertionError: Nonmonotonic log-owner physical snapshot"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p36_vert_chain.json",
+      "receipt_sha256": "2eccdedc4b0352103303e8253c2d9296cb3601846819df3ee3054c58fc09aa1d",
+      "source": "ac36c592683916300f160f8378e161792b8b70c2",
+      "dll_sha256": "2bf9d8f78e0b7ef612d0e94303e17ade1dba0c264243ef61ab4ada4a5d234055",
+      "sequence": "vert_revert_manual",
+      "sample_count": 761,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "10176",
+        "drained": "10176",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p37_vert_chain.json",
+      "receipt_sha256": "c634daa943020bb02fc3e0ea86e18f5b7275ab4c81afe9f4d482a84e5409d421",
+      "source": "cd9c7873f362654dc4630cf604c97dfa1f7a5a9b",
+      "dll_sha256": "79c7f0d4cfa5da019fd062857741716af5bb5928f38d8a6049987ade0946f882",
+      "sequence": "vert_revert_manual",
+      "sample_count": 856,
+      "errors": [
+        "AssertionError: Manual balance Linux arrival stale"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": 0,
+      "last_retained_capture_footer": {
+        "expected": "7896",
+        "drained": "7831",
+        "dropped": "65",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p39_vert_chain.json",
+      "receipt_sha256": "fcf4982ea3d8d644bb354766e9ce72c8d1470f510ff3d74a80d7a63fecb41c36",
+      "source": "cd9c7873f362654dc4630cf604c97dfa1f7a5a9b",
+      "dll_sha256": "79c7f0d4cfa5da019fd062857741716af5bb5928f38d8a6049987ade0946f882",
+      "sequence": "vert_revert_manual",
+      "sample_count": 661,
+      "errors": [
+        "AssertionError: Manual missing prior-current rename continuity",
+        "AssertionError: Observed both-truck support during claimed Manual"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p40_vert_chain.json",
+      "receipt_sha256": "370f46630fda37ac188759855e128d3d93c8825719bbee1fd1498fc0b670bc4f",
+      "source": "1b6f502641987d3883c3b05633fc1755a4ac5183",
+      "dll_sha256": "6bedc4cf7632e2624244b07b3bf671d5d3a520687a1e5a3fd37c299335e97314",
+      "sequence": "vert_revert_manual",
+      "sample_count": 407,
+      "errors": [
+        "AssertionError: Manual current log unavailable"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p41b_vert_chain.json",
+      "receipt_sha256": "e68594f532092af21a02df88d5fbbb926bc755ba789d0948419f774bf4d7e77f",
+      "source": "1b6f502641987d3883c3b05633fc1755a4ac5183",
+      "dll_sha256": "6bedc4cf7632e2624244b07b3bf671d5d3a520687a1e5a3fd37c299335e97314",
+      "sequence": "vert_revert_manual",
+      "sample_count": 644,
+      "errors": [
+        "AssertionError: Manual missing prior-current rename continuity",
+        "AssertionError",
+        "AssertionError: Observed both-truck support during claimed Manual"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p42_vert_chain.json",
+      "receipt_sha256": "56e3f68fe6d4c750e5e2b633ddaaef64be915c0d1186369ffb88591e49e59691",
+      "source": "fa088ae3079097c9bb0814dc08d1074c88826ea1",
+      "dll_sha256": "e740cb8ea8d236254a956d1fea505252f69fd8ffc8c4fbef0a1e511cf4e8223f",
+      "sequence": "vert_revert_manual",
+      "sample_count": 956,
+      "errors": [
+        "AssertionError: Manual missing prior-current rename continuity"
+      ],
+      "assessment": "Full physical sequence; incomplete capture and bank first observed after OFF.",
+      "reported_manual_seconds": 3.480326383,
+      "last_retained_capture_footer": {
+        "expected": "11158",
+        "drained": "11123",
+        "dropped": "35",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p43_vert_chain.json",
+      "receipt_sha256": "69edff3d2467718781ac6d57db16a55f2705748157f1a51f0cdc7f7249445d2d",
+      "source": "12409147d3301352cf2af7fc4dc68054f4ebdede",
+      "dll_sha256": "818813bf9f50aa302564b4b7c02b6d9bee525b6acbac5ef5367039c3643f8144",
+      "sequence": "vert_revert_manual",
+      "sample_count": 699,
+      "errors": [
+        "AssertionError: A physical input gate timed out; later operations were withheld (see delivery_timing.conditions)"
+      ],
+      "assessment": "Complete capture; demonstrated missed-publication routing defect, fixed in7c2.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "3278",
+        "drained": "3278",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p44_vert_chain.json",
+      "receipt_sha256": "c9ebb6c782b98015d47cd035c87b8336f6d61859d8e4bea2322f4d8357e2af88",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "vert_revert_manual",
+      "sample_count": 1028,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Complete physical/scoring/capture evidence; later diagnostic cleanup failure.",
+      "reported_manual_seconds": 3.46808794,
+      "last_retained_capture_footer": {
+        "expected": "4799",
+        "drained": "4799",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p45_vert_chain.json",
+      "receipt_sha256": "dcbf57c1d5f82372d661ae7554be4371f4e064d7286a1d0c2c68280428f802dc",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "vert_revert_manual",
+      "sample_count": 739,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "3046",
+        "drained": "3046",
+        "dropped": "0",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46_levelout.json",
+      "receipt_sha256": "54d29f2aa65b46c06acbeffc8c62e3c37d74cdd9eb49cfe9f69e92b74dce7647",
+      "source": "46f15083b52ef93f10262e6f4ec6a4cc6c7cfa1d",
+      "dll_sha256": "8760c50d12c915c1f7f2b594261c28259d84a56bab83375cd3965aebd91efcbe",
+      "sequence": "p46_levelout",
+      "sample_count": 46,
+      "errors": [
+        "RuntimeError: Readiness check failed; test stopped"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46_levelout2.json",
+      "receipt_sha256": "19d87a3a21747d9056f58c97ff569f71abc3f760c1fc6129e58d5e70fcb5b7b4",
+      "source": "46f15083b52ef93f10262e6f4ec6a4cc6c7cfa1d",
+      "dll_sha256": "8760c50d12c915c1f7f2b594261c28259d84a56bab83375cd3965aebd91efcbe",
+      "sequence": "p46_levelout2",
+      "sample_count": 432,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46_native.json",
+      "receipt_sha256": "0c8b284d98a2f2d6d090c33c7b482f729eb8191be5f457e1c361a8b63f704a0b",
+      "source": "46f15083b52ef93f10262e6f4ec6a4cc6c7cfa1d",
+      "dll_sha256": "8760c50d12c915c1f7f2b594261c28259d84a56bab83375cd3965aebd91efcbe",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46_natural.json",
+      "receipt_sha256": "382bd62ad06f5461423523790243252659d97b983619714a36e7512d2103e517",
+      "source": "46f15083b52ef93f10262e6f4ec6a4cc6c7cfa1d",
+      "dll_sha256": "8760c50d12c915c1f7f2b594261c28259d84a56bab83375cd3965aebd91efcbe",
+      "sequence": "p46_natural",
+      "sample_count": 461,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46_ramp60.json",
+      "receipt_sha256": "b915213bfe870dbc4abc1472fb29ed72c0fd2a17479d16f19adda2a63db3f925",
+      "source": "46f15083b52ef93f10262e6f4ec6a4cc6c7cfa1d",
+      "dll_sha256": "8760c50d12c915c1f7f2b594261c28259d84a56bab83375cd3965aebd91efcbe",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46s_stock_flat_manual.json",
+      "receipt_sha256": "4c563de4e9dadff68ea42f405120706d329690c5fc0ed7015768852e92864826",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "stock_native_output_replay",
+      "sample_count": 276,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "2401",
+        "drained": "2401",
+        "dropped": "0",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46s_stock_manual_steering.json",
+      "receipt_sha256": "ace7234278e5f31d57ec84dab32e6dff6a5a704b673b6c19dffe7a04d072934c",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "stock_native_output_replay",
+      "sample_count": 275,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "2401",
+        "drained": "2401",
+        "dropped": "0",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46s_stock_reference.json",
+      "receipt_sha256": "414e9ace0b0291c74d90116ffca2ef75271a02a52518d40cd697580ae8fa0489",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "stock_native_output_replay",
+      "sample_count": 3,
+      "errors": [
+        "AssertionError",
+        "AssertionError: Diagnostic drain requires stopped physical collector"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "892",
+        "drained": "892",
+        "dropped": "0",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p46s_stock_reference2.json",
+      "receipt_sha256": "390ad78b558ce18326a5a13afeb4060517d9fb676af8f196db1b2629c2dc4823",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "stock_native_output_replay",
+      "sample_count": 305,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "2401",
+        "drained": "2401",
+        "dropped": "0",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p47c_vert_chain.json",
+      "receipt_sha256": "9e781505ea19ec91903d57c3fbc5475d564312f31959ef514b6d0ca1cfe12e5e",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "vert_revert_manual",
+      "sample_count": 1038,
+      "errors": [],
+      "assessment": "Accepted complete native transaction and cleanup.",
+      "reported_manual_seconds": 3.409305421,
+      "last_retained_capture_footer": {
+        "expected": "4771",
+        "drained": "4771",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p48_vert_chain.json",
+      "receipt_sha256": "b21116e5b882d6030996c486ceff8afb133c87381570e7d82c62bb9c50386dbe",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "vert_revert_manual",
+      "sample_count": 688,
+      "errors": [
+        "AssertionError",
+        "AssertionError: Observed both-truck support during claimed Manual"
+      ],
+      "assessment": "Failed contact gate; cause and natural duration/recovery unresolved.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "2787",
+        "drained": "2787",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p49_stock_control.json",
+      "receipt_sha256": "21ddcbfb378e4dff6f4d3cf51706db727a3c1d39bf63d02ec643369dea101827",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "stock_native_output_replay",
+      "sample_count": 264,
+      "errors": [],
+      "assessment": "Stock diagnostic control; unmatched speed/direction and incomplete sources.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": "2402",
+        "drained": "2402",
+        "dropped": "0",
+        "complete": "false"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p50_vert_chain.json",
+      "receipt_sha256": "d1795449de73a1cc447bb688545f71861c18fb96fe2b2ec80d57f456b8ca75f3",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "vert_revert_manual",
+      "sample_count": 1038,
+      "errors": [],
+      "assessment": "Accepted additional same-DLL repeat; preserve baseline.",
+      "reported_manual_seconds": 3.409887971,
+      "last_retained_capture_footer": {
+        "expected": "4718",
+        "drained": "4718",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p51_vert_chain.json",
+      "receipt_sha256": "3aa25db3a342aeb7fd907dbe2d45e153431e83f37074c6cdd7b63a385f729af4",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "vert_revert_manual",
+      "sample_count": 1040,
+      "errors": [],
+      "assessment": "Accepted second additional repeat,25cm offset; preserve baseline.",
+      "reported_manual_seconds": 3.407963586,
+      "last_retained_capture_footer": {
+        "expected": "4796",
+        "drained": "4796",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p52_nose_chain.json",
+      "receipt_sha256": "e598a94ee5088814fadf073eb341c78dd8db388c6bb3e9fc720e34dde83f65ff",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "sequence": "nose_manual_lifetime",
+      "sample_count": 923,
+      "errors": [],
+      "assessment": "Accepted separate3.302s Nose Manual and native336-point pre-OFF bank.",
+      "reported_manual_seconds": 3.302419184,
+      "last_retained_capture_footer": {
+        "expected": "4783",
+        "drained": "4783",
+        "dropped": "0",
+        "complete": "true"
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p6d_off.json",
+      "receipt_sha256": "f08904a7f78424c316a418198a56aea700839a2b2d850ab5aecb82056c7f43a8",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": "candidate_camera_binding_correction",
+      "sample_count": 819,
+      "errors": [
+        "AssertionError: Manual missing prior-current rename continuity"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p6d_probe.json",
+      "receipt_sha256": "2fe8383bae3aad686b8c1eecb4d7b401ff16ae08740b9564933db8455621a85f",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p6d_vert_chain.json",
+      "receipt_sha256": "e5b10ea6097a59bec8f562cc42bdf5a10ee1f241045fa5df1b4d7dcddb2887bd",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": "vert_revert_manual",
+      "sample_count": 545,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p7_off.json",
+      "receipt_sha256": "2b6a510d78ba07fb1586b420bd96b89e8e8a2e56df3b0d86866dfa7b4d30d0ae",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": "candidate_camera_binding_correction",
+      "sample_count": 850,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p7_probe.json",
+      "receipt_sha256": "7e40e56a966c909dc9a0bebe1e47a58ed5b0748cf67e53fddc433762bbd5bbcf",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p7_vert_chain.json",
+      "receipt_sha256": "81e94e8a16da9ef044f9e110104c32af05b63702b131811250b3dc6bc76d74f3",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": "vert_revert_manual",
+      "sample_count": 386,
+      "errors": [
+        "ValueError: Invalid bounded phase conditions"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p7b_vert_chain.json",
+      "receipt_sha256": "89994914476813b810de00a5ad3242d668bc1849f4e3c8a5e07f363b01be43b0",
+      "source": "6d77be83cc323a9c016e0eceb885b4b4ef036bbc",
+      "dll_sha256": "4d3fd516c4f7cd89c14cdf2dee8517fd1c3eea9e50d6947e93e33973b0852c83",
+      "sequence": "vert_revert_manual",
+      "sample_count": 554,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p8_probe.json",
+      "receipt_sha256": "c128b9e66c527a2b1518a25bd846f3e0fde8ef43414ccfde5e224c65e7ba54e6",
+      "source": "627f8b153eaeb250ad90186712bfe16b15ebd139",
+      "dll_sha256": "b07462accc0a47217828bcca22e09f1293df457f269af1b274c850dfb346bb4d",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p8_ramp.json",
+      "receipt_sha256": "1283749effe9c79249b122d24f6faac878686cdbda9db67c24d57137d47f30ee",
+      "source": "627f8b153eaeb250ad90186712bfe16b15ebd139",
+      "dll_sha256": "b07462accc0a47217828bcca22e09f1293df457f269af1b274c850dfb346bb4d",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p8_switch.json",
+      "receipt_sha256": "2e626acd45f87628cc9877eed291bfaf5085aada8c4bc959e370861d872ffc60",
+      "source": "627f8b153eaeb250ad90186712bfe16b15ebd139",
+      "dll_sha256": "b07462accc0a47217828bcca22e09f1293df457f269af1b274c850dfb346bb4d",
+      "sequence": "ground_rt_coast_there_and_back",
+      "sample_count": 455,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p8_vert_chain.json",
+      "receipt_sha256": "32d16f348118ae37db01d66dc9a510998a32d9f62102c9766931f91a8fa6bfe3",
+      "source": "627f8b153eaeb250ad90186712bfe16b15ebd139",
+      "dll_sha256": "b07462accc0a47217828bcca22e09f1293df457f269af1b274c850dfb346bb4d",
+      "sequence": "vert_revert_manual",
+      "sample_count": 559,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p99_levelout.json",
+      "receipt_sha256": "20c226b735af46c863866939517a701b3fa65ca9959c550b8914151aeb8d83e0",
+      "source": "9971834a2079609de8d95ccd0e012fac128e2851",
+      "dll_sha256": "7f83bb5e3870a363d6f5f9f98213aea2cb4e3437f073b1ae3245ac47afd52287",
+      "sequence": "p99_levelout",
+      "sample_count": 423,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p99_native_probe.json",
+      "receipt_sha256": "9e32d6f8fcd65e405ac864f879eb89cf7db68499e890c082d00222fddf54f43d",
+      "source": "9971834a2079609de8d95ccd0e012fac128e2851",
+      "dll_sha256": "7f83bb5e3870a363d6f5f9f98213aea2cb4e3437f073b1ae3245ac47afd52287",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p99_natural.json",
+      "receipt_sha256": "a90ed2649c9a9c5c1c1a3667475d17673df10d9fd396146e8c5d799efa850210",
+      "source": "9971834a2079609de8d95ccd0e012fac128e2851",
+      "dll_sha256": "7f83bb5e3870a363d6f5f9f98213aea2cb4e3437f073b1ae3245ac47afd52287",
+      "sequence": "p99_natural",
+      "sample_count": 436,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p99_ramp60.json",
+      "receipt_sha256": "3fe84e227d9264ab1ab6483d5b5cad7abbfd05988c3aa033df7d4680c8164d90",
+      "source": "9971834a2079609de8d95ccd0e012fac128e2851",
+      "dll_sha256": "7f83bb5e3870a363d6f5f9f98213aea2cb4e3437f073b1ae3245ac47afd52287",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p99_switch.json",
+      "receipt_sha256": "c3d9ad73ddf238ac2fa79283292743454a4f79242ade8181f7df441d4f8428e9",
+      "source": "9971834a2079609de8d95ccd0e012fac128e2851",
+      "dll_sha256": "7f83bb5e3870a363d6f5f9f98213aea2cb4e3437f073b1ae3245ac47afd52287",
+      "sequence": "ground_rt_coast_there_and_back",
+      "sample_count": 410,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p9_off_paired.json",
+      "receipt_sha256": "4f181421bdcb484b7a015939090e618ad047c821af853386ecd6513960192f65",
+      "source": "70e31bb6691b29e6a786bec083e04140c160bb85",
+      "dll_sha256": "98d4b800de16697710f267119c336cab51737ef4e2d9a9d3fd819aed2058d93b",
+      "sequence": "candidate_camera_binding_correction",
+      "sample_count": 1043,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p9_probe.json",
+      "receipt_sha256": "d188de31c6eea61f62ceb198573dd3e158baded8fc635d24a8795b0251e3d6c8",
+      "source": "70e31bb6691b29e6a786bec083e04140c160bb85",
+      "dll_sha256": "98d4b800de16697710f267119c336cab51737ef4e2d9a9d3fd819aed2058d93b",
+      "sequence": null,
+      "sample_count": 5,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p9_ramp.json",
+      "receipt_sha256": "3cbe8c81384a8ed821446ec2904e4dacb3f3b2ac323e41a0d8e18262f86b07f0",
+      "source": "70e31bb6691b29e6a786bec083e04140c160bb85",
+      "dll_sha256": "98d4b800de16697710f267119c336cab51737ef4e2d9a9d3fd819aed2058d93b",
+      "sequence": null,
+      "sample_count": 12,
+      "errors": [],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p9_vert_chain.json",
+      "receipt_sha256": "1afa3962339aeb463c9df3b82867ca08fc14466b9ae828626989d966eb4c870b",
+      "source": "70e31bb6691b29e6a786bec083e04140c160bb85",
+      "dll_sha256": "98d4b800de16697710f267119c336cab51737ef4e2d9a9d3fd819aed2058d93b",
+      "sequence": "vert_revert_manual",
+      "sample_count": 553,
+      "errors": [
+        "AssertionError"
+      ],
+      "assessment": "Historical diagnostic/probe or incomplete acceptance; empty errors do not imply gameplay acceptance.",
+      "reported_manual_seconds": null,
+      "last_retained_capture_footer": {
+        "expected": null,
+        "drained": null,
+        "dropped": null,
+        "complete": null
+      },
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "s03_reference.json",
+      "receipt_sha256": "c923859046a23ced00f14ad579d2af0394220fd8d5ff9a3cbab571eea5f966b3",
+      "source": "16939da7846e79d7ae737767a85f5e7269654739",
+      "dll_sha256": "b469de42161193bab77711ed987a1291db6ea1cb2931c3072a36b377c8c57d70",
+      "assessment": "Completed bounded stock-reference diagnostic; no bidirectional forward Switch accepted. Core restored.",
+      "sample_count": 301,
+      "errors": [],
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "s04_reference.json",
+      "receipt_sha256": "619fa6e9794fab1a864a55a347594cea14c57f552aa82de36afe47eb08f0a179",
+      "source": "89da8c388b600e9f247c0eccfe8ed9ad4d9905dc",
+      "dll_sha256": "6d1bbdfdce9ef8aefa4468affe6810bfbd607898a522a3bd5ff059700f17426e",
+      "assessment": "Completed bounded stock-reference diagnostic; no bidirectional forward Switch accepted. Core restored.",
+      "sample_count": 340,
+      "errors": [],
+      "identity_evidence": "retained receipt loaded DLL identity"
+    },
+    {
+      "receipt": "p38_vert_chain-uncertain.json",
+      "receipt_sha256": "606a3b7b65bab84efe0db2379b55e83145da619f3c499852ae6b75ca406bf026",
+      "source": "cd9c7873f362654dc4630cf604c97dfa1f7a5a9b",
+      "dll_sha256": "79c7f0d4cfa5da019fd062857741716af5bb5928f38d8a6049987ade0946f882",
+      "assessment": "Transport timed out after55s; no complete trial receipt or partial stdout available. Not accepted.",
+      "errors": [
+        "Transport timeout; execution evidence incomplete."
+      ],
+      "identity_evidence": "pinned worker target; complete runtime receipt unavailable"
+    }
+  ],
+  "exports": [
+    {
+      "receipt": "s05_assets.json",
+      "receipt_sha256": "e5851b3ef506d445ef06ace6a84635e854945fd7afe288c5fd9bb2554c189779",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "bytes": 47133,
+      "records": 8,
+      "installation_unchanged": true,
+      "rollback_count": 188,
+      "all_rollbacks_preserved": true,
+      "assessment": "Successful private read-only export; not a gameplay trial."
+    },
+    {
+      "receipt": "s06_bindings.json",
+      "receipt_sha256": "74c4491d431b4c0180b6ad81a3e97adc4361abe6731aaf22b338182e61eec478",
+      "source": "7c2cd2576b468baa6110f87058108fcf71fe6a6a",
+      "dll_sha256": "02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6",
+      "bytes": 2186,
+      "records": 3,
+      "installation_unchanged": true,
+      "rollback_count": 188,
+      "all_rollbacks_preserved": true,
+      "assessment": "Successful private read-only export; not a gameplay trial."
+    }
+  ]
+}

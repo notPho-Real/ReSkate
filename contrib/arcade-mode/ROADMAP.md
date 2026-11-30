@@ -1,5 +1,10 @@
 # Arcade gameplay roadmap
 
+Current acceptance and blockers: [ENGINEERING_STATUS.md](ENGINEERING_STATUS.md),
+with the [complete campaign receipt index](NATIVE_TRIALS.json). Update these at
+meaningful checkpoints, including evidence-only commits. Earlier checkpoints
+below retain their historical results; they do not supersede the current status.
+
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
