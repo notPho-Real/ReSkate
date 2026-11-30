@@ -60,6 +60,28 @@ int select_rail_target(lua_State* L) {
     if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TBOOLEAN);
     return result(L, game_of(p).select_rail_target(p.id(), type, lua_toboolean(L, 2) != 0));
 }
+int control_state(lua_State* L) {
+    auto& p = permitted(L, "skater.read", "reskate.skater.control_state");
+    const auto state = game_of(p).control_state();
+    if (!state) { lua_pushnil(L); return 1; }
+    lua_createtable(L, 0, 17);
+    // Decimal strings retain exact 64-bit identities in Luau's number model.
+    const auto identity = [&](const char* name, std::uint64_t value) {
+        const auto text = std::to_string(value);
+        lua_pushlstring(L, text.data(), text.size()); lua_setfield(L, -2, name);
+    };
+    identity("owner_episode", state->owner_episode); identity("contact_revision", state->contact_revision);
+    identity("action_revision", state->action_revision); identity("step", state->step);
+    identity("airborne_episode", state->airborne_episode); identity("air_departure", state->air_departure);
+    identity("mode_revision", state->mode_revision); identity("flip_wait_revision", state->flip_wait_revision);
+    field_number(L, "sampled_at", static_cast<double>(state->sampled_at));
+    field_number(L, "physics_seconds", state->physics_seconds);
+    field_number(L, "state", state->state); field_number(L, "mode", state->mode);
+    field_number(L, "wheel_contacts", state->wheel_contacts); field_bool(L, "airborne", state->airborne);
+    if (state->fakie) field_bool(L, "fakie", *state->fakie);
+    if (state->flip_selection) field_number(L, "flip_selection", *state->flip_selection);
+    return 1;
+}
 int skater_frame(lua_State* L) {
     auto& p = permitted(L, "skater.read", "reskate.skater.frame");
     const auto frame = game_of(p).skater_frame();
@@ -653,7 +675,7 @@ int strings_hash(lua_State* L) {
 
 void install_services_api(Plugin&, lua_State* L) {
     add_functions(L, "settings", {{"gameplay", gameplay_option}, {"hold_gameplay", hold_gameplay}});
-    add_functions(L, "skater", {{"rail_target", rail_target}, {"select_rail_target", select_rail_target}, {"frame", skater_frame}, {"animation_values", animation_values}, {"flip_state", flip_state}, {"set_animation_value", set_animation_value}, {"telemetry", telemetry}, {"movement", movement}, {"goofy", goofy}, {"bone_cam", bone_cam}});
+    add_functions(L, "skater", {{"rail_target", rail_target}, {"select_rail_target", select_rail_target}, {"frame", skater_frame}, {"control_state", control_state}, {"animation_values", animation_values}, {"flip_state", flip_state}, {"set_animation_value", set_animation_value}, {"telemetry", telemetry}, {"movement", movement}, {"goofy", goofy}, {"bone_cam", bone_cam}});
     add_functions(L, "input", {{"pad_bits", pad_bits}, {"key", key}, {"wheel", wheel}, {"mouse", mouse}, {"game_buttons", game_buttons}, {"game_keys", game_keys}, {"allowed", input_allowed}, {"focus", focus}});
     add_functions(L, "session", {{"spectate", spectate}, {"world", world}});
     add_functions(L, "camera", {{"free", free_camera}, {"pad_flight", pad_flight}});

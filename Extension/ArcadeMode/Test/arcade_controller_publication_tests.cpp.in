@@ -150,7 +150,7 @@ void run(){
 }
 // Nonactuating native bridge boundary; these tests verify controller ownership.
 namespace dingosdk::arcade_mode::native_flip {
-void arm(const NoBailSkater&, bool) noexcept {}
+std::uint64_t arm(const NoBailSkater&, bool) noexcept { return 0; }
 void cancel() noexcept {}
 }
 namespace dingosdk::arcade_mode::native_grab {void cancel() noexcept {}}

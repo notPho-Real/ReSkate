@@ -1315,6 +1315,17 @@ public:
     virtual std::string select_rail_target(std::string_view, std::optional<int>, bool) { return unavailable; }
     struct SkaterFrame { Vec3 position{}, forward{}; bool backwards{}, mirrored{}, fakie{}, basis{}; std::uint64_t serial{}; };
     virtual std::optional<SkaterFrame> skater_frame() { return std::nullopt; }
+    // Original physics evidence only. No pointers or action authority leave the runtime.
+    struct ControlState {
+        std::uint64_t owner_episode{}, contact_revision{}, action_revision{}, step{}, sampled_at{};
+        std::uint64_t airborne_episode{}, air_departure{}, mode_revision{}, flip_wait_revision{};
+        std::uint32_t state{}, mode{}, wheel_contacts{};
+        float physics_seconds{};
+        bool airborne{};
+        std::optional<bool> fakie;
+        std::optional<std::int32_t> flip_selection;
+    };
+    virtual std::optional<ControlState> control_state() { return std::nullopt; }
     // A read-only snapshot. Missing flags are unknown, not false; the trick remains the base flip.
     struct FlipState {
         std::uint32_t trick{};

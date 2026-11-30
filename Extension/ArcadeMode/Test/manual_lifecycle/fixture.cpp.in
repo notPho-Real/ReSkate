@@ -62,7 +62,8 @@ namespace dingosdk::arcade_mode::wallplant_runtime {
 bool preserves_combo(const NativeInputFrame&,std::uint64_t) noexcept {return false;}
 }
 namespace dingosdk::arcade_mode::native_flip {void cancel()noexcept;}
-NativeInputState native_input_state,motion_cleanup_state;@@INPUT_STATE@@
+NativeInputView native_input_state;
+NativeInputState observation_producer,motion_cleanup_state;@@INPUT_STATE@@
 NativeInputOwner input_owner(const NoBailSkater& o)noexcept{return{o.base,o.entity,o.core,o.context,o.rig};}
 struct ControllerInput{bool available=true;std::uint16_t buttons{};short left_x{},left_y{},right_x{},right_y{};};
 bool native_score_active=true;
@@ -176,6 +177,7 @@ void observe(float seconds,unsigned contacts,unsigned state=100,bool valid=true,
 #endif
  raw.valid=valid;raw.state=state;raw.crouch_mode=state==103?0:1;raw.words[1]=contacts;
  const auto now=clock_ms;const auto sample=raw;const NativeFlipSelection flip{idle_known,flip_id};const bool wipeout=false;
+ struct { NativeInputFrame frame; } observation{observation_producer.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation)};
  // Legacy handoff fixtures supply no physical board/pelvis observations.
  std::lock_guard lock(ollie_mutex);
 @@OBSERVER@@latest=frame;arcade_input.publish_authority(now,frame.owner_generation,1,true);
@@ -237,7 +239,7 @@ template<class T,class... Args>void reconstruct(T& object,Args&&... args){
 void reset_case(){
  trial_hz=0;native_score_active=true;orientation={true,false};
  controller_route.reset();playback_packets={};corrupt_manual_delivery=false;
- active=true;fixture_watch=true;owner={1,2,3,4,5};reconstruct(arcade_input,true);arcade_input.enable(true);native_input_state={};motion_cleanup_state={};reset_physical_manual=false;
+ active=true;fixture_watch=true;owner={1,2,3,4,5};reconstruct(arcade_input,true);arcade_input.enable(true);native_input_state={};observation_producer={};motion_cleanup_state={};reset_physical_manual=false;
  physical_manual=ManualPhysics{};reconstruct(physical_manual_steps);native_readiness={};
  combo_session=ComboSession(native_combo_tuning());manual_identity={};ground_manual_balance={};manual_episode.reset();manual_hud_episode=0;manual_acquisition={};manual_release={};balance_control={};
  had_combo_owner=false;combo_tick_at=0;clock_ms=1000;presenters={};labels={};rows.clear();manual_balance_admitted=false;
@@ -408,9 +410,9 @@ bool client_authority_phase(NativeRequestSample native,bool permitted=true){
 void camera_client_phase(){
  camera_adapter_ready=true;camera_input={};camera_publish_input=false;camera_override_input=false;
  set_enabled(false,false);on_camera_tick(1,6,true,true);set_enabled(true,false);
- controller_route.reset();native_input_state={};owner={1,2,3,4,5};clock_ms=1000;
+ controller_route.reset();native_input_state={};observation_producer={};owner={1,2,3,4,5};clock_ms=1000;
  NativeRequestSample original{};original.valid=true;original.state=100;original.crouch_mode=1;original.words[1]=0xc000;
- auto frame=native_input_state.observe(clock_ms,input_owner(owner),original,{true,1,16});
+ auto frame=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),original,{true,1,16}));
  arcade_input.publish_native_context(frame);arcade_input.publish_authority(clock_ms,frame.owner_generation,1,true);
  controller_route.observe(0,{true,clock_ms,0,0,0,0,0,0,0});controller_route.select(clock_ms,1,true,frame);
  on_camera_tick(1,6,true,true);check(camera_lease_requested,"phase fixture acquires existing camera adapter once");
@@ -422,7 +424,7 @@ void camera_client_phase(){
   check(camera_lease_requested&&camera_events.size()==events+1&&camera_events.back()=='A',
         "a fresh client-ahead takeoff phase must not retire the current camera lease");
   check(gameplay_valid_until.load()==deadline,"deferred client phase cannot renew existing gameplay time");
-  clock_ms+=25;frame=native_input_state.observe(clock_ms,input_owner(owner),next,{true,1,16});
+  clock_ms+=25;frame=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),next,{true,1,16}));
   arcade_input.publish_native_context(frame);controller_route.observe(0,{true,clock_ms,0,0,0,0,0,0,0});
   check(!client_authority_phase(next),"only matching original physics restores full client publication");
   on_camera_tick(1,6,true,true);check(camera_lease_requested,"matching physical phase preserves the same camera owner");
@@ -1480,7 +1482,7 @@ void manual_observation_continuity(){
    // The real producer advances independently of the client. One missing
    // dynamics row still has a native observer frame with unchanged identity.
    clock_ms+=dt;
-   if(i==30){latest=native_input_state.observe(clock_ms,input_owner(owner),raw,{true,-1});}
+   if(i==30){latest=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),raw,{true,-1}));}
    else observe(dt/1000.f,wanted);
    if(i>=50 && i<50+200/dt)continue; // queued original physics rows, no invented dt
    client(dt/1000.f,history());

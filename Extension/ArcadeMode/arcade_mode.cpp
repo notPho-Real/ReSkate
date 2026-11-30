@@ -1,5 +1,6 @@
 #include "Extension/World/local_population_controls.h"
 #include "arcade_mode.h"
+#include "Extension/Skater/control_observer.h"
 #include "arcade_custom_flatland_runtime.h"
 #include "arcade_custom_score_display.h"
 #include "Extension/UI/score_line_hud.h"
@@ -449,7 +450,7 @@ std::once_flag authored_started;
 std::atomic<std::shared_ptr<const std::vector<AuthoredGesture>>> authored_catalog;
 std::atomic<std::shared_ptr<const std::vector<PreparedGesture>>> prepared_catalog;
 std::atomic<std::uint64_t> input_game_tick{}, input_step_serial{}, input_step_at{}, input_owner_epoch{1};
-NativeInputState native_input_state; // Protected by ollie_mutex; native physics is the sole producer.
+NativeInputView native_input_state; // Protected by ollie_mutex; native physics is the sole producer.
 // Private physical continuity for verified-write cleanup only. Mode toggles
 // revoke command proof above; they do not pretend the physical rider changed.
 NativeInputState motion_cleanup_state; // Same mutex and sole physics producer.
@@ -1275,16 +1276,14 @@ bool start_input_telemetry() noexcept {
 }
 
 // Read-only physics-step evidence retains short transitions between client ticks.
-void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) noexcept {
-    // One original physics-observation clock joins optional native fields to
-    // the contact/action generations produced below. Client polls cannot rebind it.
-    const auto now = GetTickCount64();
+void observe_combo_step(const control_observer::Observation& observation) noexcept {
+    const auto& owner = observation.owner;
+    const auto seconds = observation.seconds;
+    const auto wipeout = observation.wipeout;
+    const auto now = observation.at;
     const auto lip_observation = observe_grind_step(owner,now);
-    using namespace game::build::v20260929::arcade_native_probe;
-    NativeRequestSample sample{};
-    if (!memory::peek(owner.context + request_words, sample.words) ||
-        !memory::peek(owner.context + selected_state, sample.state) ||
-        !memory::peek(owner.rig + crouch_mode, sample.crouch_mode)) {
+    const auto& sample = observation.sample;
+    if (!sample.valid) {
         std::lock_guard lock(ollie_mutex);
         capture_manual_pivot_motion={};manual_episode.observe_pivot({}, {}, 0);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -1297,9 +1296,7 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
         input_clock_valid.store(false,std::memory_order_release);
         return;
     }
-    const auto flip = read_flip_selection([](auto address, auto& value) { return memory::peek(address, value); }, owner.core);
-    const auto orientation=read_native_orientation([](auto address,auto& value) { return memory::peek(address,value); },
-                                                   owner.core,owner.context);
+    const auto& flip = observation.flip;
     const bool offboard = sample.state == game::build::v20260929::no_bail::offboard_physics_state;
     bool read_pivot_motion{};
     {
@@ -1328,14 +1325,13 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
         input_clock_valid.store(false,std::memory_order_release);
         return;
     }
-    sample.valid = true;
     // The existing validated local physics listener is the update authority.
     // Client callbacks and repeated XInput polls never advance authored time.
     const bool clock_valid = std::isfinite(seconds) && seconds >= .001f && seconds <= .1f;
     {
         std::lock_guard lock(ollie_mutex);
         if (clock_valid) {
-            const auto frame = native_input_state.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation);
+            const auto frame = native_input_state.publish(observation.frame);
             wallplant_runtime::observe_physics(frame);
             (void)motion_cleanup_state.observe(now,input_owner(owner),sample,flip,wipeout);
             capture_native_frame=frame;capture_native_words=sample.words;capture_physics_dt=seconds;
@@ -1422,28 +1418,8 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
     input_telemetry.combo({sample, now, flip});
 }
 
-bool validate_request_probe(std::uintptr_t base) noexcept {
-    using namespace game::build::v20260929::arcade_native_probe;
-    for (const auto& contract : {crouch_predicate, crouch_producer}) {
-        decltype(contract.bytes) actual{};
-        if (!memory::read(base + contract.rva, actual) || actual != contract.bytes) return false;
-    }
-    return true;
-}
-
 NativeRequestSample native_request_sample(NoBailSkater& validated_owner) noexcept {
-    using namespace game::build::v20260929::arcade_native_probe;
-    NoBailSkater owner{}, after{};
-    NativeRequestSample result;
-    if (!request_probe_ready || !no_bail_skater(owner) ||
-        !memory::peek(owner.context + request_words, result.words) ||
-        !memory::peek(owner.context + selected_state, result.state) ||
-        !memory::peek(owner.rig + crouch_mode, result.crouch_mode) ||
-        !no_bail_skater(after) || owner.base != after.base || owner.core != after.core || owner.context != after.context ||
-        owner.rig != after.rig || owner.entity != after.entity) return {};
-    result.valid = true;
-    validated_owner = after;
-    return result; // Independent guarded reads, NOT an atomic physics snapshot.
+    return control_observer::sample(validated_owner);
 }
 
 // Reuse the board-root layout and owner/vtable checks used by Grind Exit and
@@ -2183,11 +2159,11 @@ bool start(std::uintptr_t image_base) noexcept {
         "ARCADE NATIVE GRAB BRIDGE: available={} gameplay_acceptance=unverified.",native_flip_bridge && native_grab::start(image_base));
     logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE NATIVE GRIND LIFETIME: available={}.",native_grind::start(image_base));
-    request_probe_ready = validate_request_probe(image_base);
+    request_probe_ready = control_observer::start(image_base);
     const bool telemetry_ready = start_input_telemetry();
     logging::log(logging::Level::info, logging::Channel::skater,
         "ARCADE INPUT TELEMETRY: available={} queue_limit=64 background=true.", telemetry_ready);
-    const bool combo_observer = request_probe_ready && add_no_bail_step_listener(observe_combo_step);
+    const bool combo_observer = request_probe_ready && control_observer::add_listener(observe_combo_step);
     logging::log(logging::Level::info, logging::Channel::skater,
         "ARCADE COMBO OBSERVER: available={} read_only=true queue_limit=64.", combo_observer);
     logging::log(logging::Level::info, logging::Channel::skater,

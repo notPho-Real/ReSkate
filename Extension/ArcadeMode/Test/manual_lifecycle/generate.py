@@ -68,7 +68,7 @@ def generated(root):
         "HUD_PENDING": function(hud, "bool balance_hud_pending("),
         "HUD_DRAW": function(hud, "void draw_balance_hud("),
         "SET_ENABLED": function(mode, "void set_enabled("),
-        "OBSERVER": between(mode, "            const auto frame = native_input_state.observe(",
+        "OBSERVER": between(mode, "            const auto frame = native_input_state.publish(",
                             "            if(frame.valid)capture_event"),
         "POLL": between(mode, "        result = arcade_input.poll(", "        const auto capture_proof="),
         "DELIVERY": between(mode, "        const auto& action = result.action;",

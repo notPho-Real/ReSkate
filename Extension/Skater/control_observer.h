@@ -1,0 +1,26 @@
+#pragma once
+#include "Engine/Game/Skater/native_control_state.h"
+#include "no_bail.h"
+
+// Original local physics observations for deterministic input/action services.
+// This internal C++ interface supplies no command and exposes no plugin memory.
+namespace dingosdk::control_observer {
+struct Observation {
+    NoBailSkater owner{};
+    skater_control::Sample sample{};
+    skater_control::Selection flip{};
+    skater_control::Frame frame{};
+    std::uint64_t at{};
+    float seconds{};
+    bool wipeout{};
+};
+using Listener = void (*)(const Observation&) noexcept;
+// Process-lifetime native consumers only. No Luau executes in this callback.
+bool start(std::uintptr_t image_base) noexcept;
+bool add_listener(Listener listener) noexcept;
+void before_level_transition(unsigned next) noexcept;
+// Independent guarded reads, not an atomic physics snapshot or a new frame.
+skater_control::Sample sample(NoBailSkater& validated_owner) noexcept;
+skater_control::Frame correlate(std::uint64_t now, const NoBailSkater& owner,
+    skater_control::Sample current, skater_control::Correlation* diagnostic = nullptr) noexcept;
+}

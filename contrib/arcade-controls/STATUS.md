@@ -371,8 +371,8 @@ The SDK headers also compile and execute independently with strict warnings and
 without Arcade headers. These are internal C++ building blocks: no new script
 permission, public native action API, native gameplay acceptance or owner-ready
 candidate is claimed. Published extraction 8bbb2427afccccf44fda57890236e121989b42da is
-running [CI 46532878995](https://github.com/notPho-Real/ReSkate/actions/runs/46532878995);
-its Windows targeted suite passed. Full integration is still pending.
+green in [CI 46532878995](https://github.com/notPho-Real/ReSkate/actions/runs/46532878995),
+including Windows tests, full runtime integration and installer packaging.
 
 Next implementation boundary: one plugin-owned session using these existing
 route and observation primitives, original-event claims and supported native
@@ -404,3 +404,31 @@ Next: move the sole native observation producer behind the shared SDK boundary,
 preserving the original callback and per-session cancellation; then connect
 owner-bound plugin requests to the existing actuator. Do not use the cleanup-only
 OFF observation as input authority or add a competing physics tracker.
+
+## Shared physics producer and Luau observation
+
+The sole input/action observation producer now lives in Extension/Skater/control_observer.
+It retains the authenticated local physics callback, original sample clock,
+native owner revalidation and the existing generation state. The legacy gameplay
+controller consumes a session-local view; Arcade OFF cannot invalidate the
+shared source needed by a separate plugin. A cancelled view cannot replay the
+same native step. The cleanup-only motion observer remains cleanup-only.
+
+The new read-only reskate.skater.control_state() uses skater.read and exposes
+pointer-free original evidence with exact string identities. It neither creates
+an input edge nor grants execution authority. Native addresses and fingerprints
+are in generic supported-build headers, with compatibility aliases for the
+preserved implementation.
+
+All 35 selected offline regressions passed, including the exact producer,
+consumer isolation, controller publication and production-composed Manual,
+Pivot, HUD, camera, native score handoff and cancellation checks. The new view
+and exact producer also passed 198/18 strict ASan/UBSan checks. Changed Luau API
+and host-test translation units compile locally; the actual host now includes
+permission denial and exact 64-bit identity tests. Windows runtime compilation,
+host execution and native acceptance remain gates for this source batch.
+
+Next: connect one plugin-owned action session to original journal claims and the
+existing native adapters, then wire the already ported Luau setup, trick-selection
+and push policies. The plugin is not yet a gameplay replacement; no new native
+acceptance or owner-ready package is claimed.

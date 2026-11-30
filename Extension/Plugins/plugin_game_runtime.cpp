@@ -23,6 +23,7 @@
 #include "Extension/Plugins/plugin_joystick.h"
 #include "plugin_sound.h"
 #include "Extension/Skater/skater_events.h"
+#include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/outfit_overlay.h"
 #include "Extension/Skater/board_pose.h"
 #include "Extension/Customization/board_material.h"
@@ -1364,6 +1365,25 @@ public:
         if (type && !input_allowed()) return "gameplay input is unavailable";
         if (type) if (auto why = boost_refusal(); !why.empty()) return why;
         return grind_target::request(plugin, type, negative);
+    }
+    std::optional<ControlState> control_state() override {
+        if (!input_allowed() || !control_observer::start(base_)) return std::nullopt;
+        NoBailSkater owner{};
+        const auto current = control_observer::sample(owner);
+        const auto original = control_observer::correlate(GetTickCount64(), owner, current);
+        if (!original.valid) return std::nullopt;
+        ControlState result;
+        result.owner_episode=original.owner_generation;
+        result.contact_revision=original.contact_generation;
+        result.action_revision=original.action_generation;
+        result.step=original.physics_step; result.sampled_at=original.sampled_at;
+        result.airborne_episode=original.airborne_episode; result.air_departure=original.air_departure;
+        result.mode_revision=original.mode_generation; result.flip_wait_revision=original.flip_wait_generation;
+        result.state=original.state; result.mode=original.mode; result.wheel_contacts=original.contacts;
+        result.physics_seconds=original.physics_seconds; result.airborne=original.airborne;
+        if (original.orientation.valid) result.fakie=original.orientation.fakie;
+        if (original.flip_known) result.flip_selection=original.flip_id;
+        return result;
     }
     std::optional<SkaterFrame> skater_frame() override {
         namespace layout = addr::animation_values;

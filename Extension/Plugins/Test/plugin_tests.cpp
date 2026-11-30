@@ -1209,6 +1209,9 @@ struct FakeGame final : Game {
     std::optional<FlipState> flip_state_result;
     unsigned flip_state_reads{};
     std::optional<FlipState> flip_state() override { ++flip_state_reads; return flip_state_result; }
+    std::optional<ControlState> control_state_result;
+    unsigned control_state_reads{};
+    std::optional<ControlState> control_state() override { ++control_state_reads; return control_state_result; }
     std::optional<SkaterFrame> skater_frame() override { return SkaterFrame{{1, 2, 3}, {0, 0, 1}, false, true, false, false, 42}; }
     std::vector<AnimationValue> animation_values() override { return {{"Animation/Dingo/Bool.Anim.DoingTrick", 1, true, false}, {"Animation/Dingo/Float.Physics.Example", 0.5, false, true}}; }
     // By name: the two the graph lists, and two it does not (the player pumping, the manual asked for).
@@ -7020,6 +7023,47 @@ void plugins_read_flip_state() {
     check(environment.fake.flip_state_reads == reads, "permission denial happens before reading native state");
 }
 
+void plugins_read_original_control_state() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    host.apply({script("unavailable_control", R"(
+        assert(reskate.skater.control_state() == nil)
+    )", R"("skater.read")")});
+    running(host, "unavailable_control", environment);
+    Game::ControlState observed;
+    observed.owner_episode=9007199254740993ULL;
+    observed.contact_revision=4; observed.action_revision=5; observed.step=UINT64_MAX;
+    observed.sampled_at=1234; observed.airborne_episode=6; observed.air_departure=7;
+    observed.mode_revision=8; observed.flip_wait_revision=9;
+    observed.state=201; observed.mode=2; observed.physics_seconds=1.f/60; observed.airborne=true;
+    environment.fake.control_state_result=observed;
+    host.apply({script("original_control", R"(
+        local s = reskate.skater.control_state()
+        assert(s.owner_episode == "9007199254740993" and s.step == "18446744073709551615")
+        assert(s.contact_revision == "4" and s.action_revision == "5")
+        assert(s.airborne_episode == "6" and s.air_departure == "7")
+        assert(s.mode_revision == "8" and s.flip_wait_revision == "9")
+        assert(s.sampled_at == 1234 and math.abs(s.physics_seconds - 1/60) < 0.000001)
+        assert(s.state == 201 and s.mode == 2 and s.wheel_contacts == 0 and s.airborne)
+        assert(s.fakie == nil and s.flip_selection == nil)
+        assert(s.owner == nil and s.context == nil and s.selection_object == nil)
+    )", R"("skater.read")")});
+    running(host, "original_control", environment);
+    observed.fakie=false; observed.flip_selection=-1;
+    environment.fake.control_state_result=observed;
+    host.apply({script("known_control", R"(
+        local s = reskate.skater.control_state()
+        assert(s.fakie == false and s.flip_selection == -1)
+    )", R"("skater.read")")});
+    running(host, "known_control", environment);
+    const auto reads=environment.fake.control_state_reads;
+    host.apply({script("denied_control", R"(
+        assert(not pcall(reskate.skater.control_state), "skater.read is required")
+    )")});
+    running(host, "denied_control", environment);
+    check(environment.fake.control_state_reads==reads, "control observation permission is checked before the native service");
+}
+
 void plugins_read_frames_and_hold_gameplay_options() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -10073,6 +10117,7 @@ int main() {
         run(plugins_write_normalized_controllers);
         run(controller_reports_preserve_non_controls);
         run(plugins_read_flip_state);
+        run(plugins_read_original_control_state);
         run(plugins_read_frames_and_hold_gameplay_options);
 #ifdef _WIN32
         run(animation_values_require_occupied_typed_local_pages);

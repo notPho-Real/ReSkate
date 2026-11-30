@@ -1,0 +1,108 @@
+// Compile the complete production observer with only OS/native reads controlled.
+#include "Extension/Skater/control_observer.h"
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <vector>
+namespace test_io {
+std::map<std::uintptr_t,std::vector<unsigned char>> memory;
+std::uint64_t clock=1000;
+dingosdk::NoBailSkater owner{0x100000,0x200000,0x300000,0x400000,0x500000};
+dingosdk::NoBailStepObserver callback{};
+bool listener_available=true,owner_available=true;
+unsigned registrations{};
+std::function<void()> read_hook;
+template<class T> void put(std::uintptr_t address, const T& value) {
+    auto& bytes=memory[address];bytes.resize(sizeof(T));std::memcpy(bytes.data(),&value,sizeof(T));
+}
+}
+namespace dingosdk::memory {
+template<class T> bool read(std::uintptr_t address,T& value) noexcept {
+    const auto found=test_io::memory.find(address);
+    if(found==test_io::memory.end() || found->second.size()!=sizeof(T))return false;
+    std::memcpy(&value,found->second.data(),sizeof(T));
+    if(test_io::read_hook){auto hook=std::move(test_io::read_hook);test_io::read_hook={};hook();}
+    return true;
+}
+template<class T> bool peek(std::uintptr_t address,T& value) noexcept{return read(address,value);}
+}
+std::uint64_t GetTickCount64() noexcept{return test_io::clock;}
+namespace dingosdk {
+bool no_bail_skater(NoBailSkater& out) noexcept{out=test_io::owner;return test_io::owner_available;}
+bool add_no_bail_step_listener(NoBailStepObserver observer) noexcept{
+    ++test_io::registrations;if(!test_io::listener_available)return false;test_io::callback=observer;return true;
+}
+}
+@control_observer_source@
+namespace {
+unsigned checks{},deliveries{};
+dingosdk::control_observer::Observation last;
+void check(bool value,const char* why) {
+    ++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}
+}
+void received(const dingosdk::control_observer::Observation& value) noexcept {
+    ++deliveries;last=value;
+    // Reentrant read must not deadlock behind the producer's publication lock.
+    const auto proof=dingosdk::control_observer::correlate(value.at,value.owner,value.sample);
+    if(value.frame.valid && proof.physics_step!=value.frame.physics_step)std::abort();
+}
+}
+int main(){
+    using namespace dingosdk;
+    namespace service=control_observer;
+    namespace contract=game::build::v20260929::control_observation;
+    check(!service::start(0) && !service::start(test_io::owner.base),"unauthenticated executable cannot register observer");
+    check(test_io::registrations==0,"fingerprints checked before native listener registration");
+    for(const auto& pin:{contract::crouch_predicate,contract::crouch_producer})
+        test_io::put(test_io::owner.base+pin.rva,pin.bytes);
+    test_io::listener_available=false;
+    check(!service::start(test_io::owner.base),"full native listener registry refuses start");
+    test_io::listener_available=true;
+    check(service::start(test_io::owner.base),"authenticated source registers once");
+    check(service::start(test_io::owner.base) && !service::start(test_io::owner.base+1) &&
+        test_io::registrations==2,"repeated starts preserve the single exact native producer");
+    check(!service::add_listener(nullptr) && service::add_listener(received) && service::add_listener(received),
+        "consumer registration is bounded and idempotent");
+    const auto original_owner=test_io::owner;
+    skater_control::Sample native{true,100,1,{}};native.words[1]=0xc000;
+    test_io::put(original_owner.context+contract::request_words,native.words);
+    test_io::put(original_owner.context+contract::selected_state,native.state);
+    test_io::put(original_owner.rig+contract::crouch_mode,native.crouch_mode);
+    NoBailSkater sampled{};
+    check(service::sample(sampled).valid && sampled==original_owner,"client sample validates both owner reads");
+    test_io::callback(original_owner,1.f/60,false);
+    check(deliveries==1 && last.frame.valid && last.frame.sampled_at==1000 &&
+        last.frame.physics_seconds==1.f/60 && !last.frame.flip_known && !last.frame.orientation.valid,
+        "missing optional selection/orientation does not fabricate values or discard authenticated contact");
+    const auto first=last.frame;
+    test_io::clock=1016;test_io::callback(original_owner,0,false);
+    check(!last.frame.valid && !service::correlate(1016,original_owner,native).valid,"invalid native timestep withdraws source");
+    test_io::clock=1032;test_io::callback(original_owner,1.f/60,false);
+    check(last.frame.valid && last.frame.owner_generation>first.owner_generation,"clock withdrawal cannot bridge an owner episode");
+    test_io::read_hook=[] {++test_io::owner.entity;};
+    test_io::clock=1048;test_io::callback(original_owner,1.f/60,false);
+    check(!last.sample.valid && !last.frame.valid,"owner replacement during native read is rejected before publication");
+    test_io::owner=original_owner;
+    test_io::owner_available=false;
+    check(!service::sample(sampled).valid,"missing client owner refuses sample");
+    test_io::owner_available=true;
+    test_io::read_hook=[] { service::before_level_transition(3); };
+    test_io::clock=1064;test_io::callback(original_owner,1.f/60,false);
+    check(!last.frame.valid && !last.sample.valid,"scene teardown between read and publish rejects the old observation");
+    const auto stopped=deliveries;
+    test_io::callback(original_owner,1.f/60,false);
+    check(deliveries==stopped,"closed scene cannot publish new physical frames");
+    service::before_level_transition(13);
+    test_io::clock=1080;test_io::callback(original_owner,1.f/60,false);
+    check(last.frame.valid,"authenticated callback resumes in the next available scene");
+    const auto resumed=last.frame;
+    test_io::clock=1096;test_io::callback(original_owner,1.f/60,true);
+    check(last.wipeout && last.frame.owner_generation>resumed.owner_generation,"wipeout preserves the existing ownership boundary");
+    check(!service::correlate(1247,original_owner,native).valid,"later readers cannot renew the physical observation");
+    test_io::memory.erase(original_owner.rig+contract::crouch_mode);
+    test_io::clock=1112;test_io::callback(original_owner,1.f/60,false);
+    check(!last.frame.valid && !last.sample.valid,"incomplete required native reads invalidate publication");
+    std::cout<<checks<<" production observer checks passed\n";
+}

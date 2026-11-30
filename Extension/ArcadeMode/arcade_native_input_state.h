@@ -18,7 +18,8 @@ struct MotionCleanupProof {
 };
 // Retain the existing gameplay continuation policy around the shared observer.
 // This adapter cannot publish a new native phase or renew its original evidence.
-class NativeInputState : public skater_control::State {
+template<class Source>
+class NativeInputSession : public Source {
 public:
     // A client read can lead the original callback by one native phase. Keep
     // an already admitted session in that gap, without publishing this newer
@@ -26,7 +27,7 @@ public:
     bool defer_client_phase(std::uint64_t now, NativeInputOwner owner,
             NativeRequestSample sample, const NativeInputFrame& admitted, bool permitted,
             bool released_rail=false) const noexcept {
-        const auto original = binding_owner_proof(now,owner,sample);
+        const auto original = this->binding_owner_proof(now,owner,sample);
         const auto ordinary=[](unsigned state,unsigned mode) {
             return (state==101 && mode<=1) ||
                 (mode<=2 && (state==100 || state==103 || state==200 || state==201));
@@ -45,7 +46,9 @@ public:
         return permitted && original.valid && admitted.valid && admitted.owner == original.owner &&
             ((ordinary(original.state,original.mode) && ordinary(sample.state,sample.crouch_mode)) || same_rail || rail_exit) &&
             admitted.owner_generation == original.owner_generation && now >= admitted.sampled_at &&
-            now-admitted.sampled_at <= 150 && !correlate(now,owner,sample).valid;
+            now-admitted.sampled_at <= 150 && !this->correlate(now,owner,sample).valid;
     }
 };
+using NativeInputState = NativeInputSession<skater_control::State>;
+using NativeInputView = NativeInputSession<skater_control::View>;
 }

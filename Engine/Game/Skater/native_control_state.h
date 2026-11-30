@@ -52,9 +52,64 @@ struct Correlation {
     Frame observed{};
     std::uint32_t mismatches{};
 };
+// Consumers share these read-only checks; they cannot advance native history.
+class FrameReader {
+public:
+    Frame correlate(std::uint64_t now, Owner owner, Sample sample,
+            Correlation* diagnostic=nullptr) const noexcept {
+        if(diagnostic) {
+            *diagnostic={frame_,0};
+            using D=Correlation;
+            diagnostic->mismatches=(!frame_.valid?D::invalid_frame:0u)|(!sample.valid?D::invalid_sample:0u)|
+                (owner!=frame_.owner?D::owner_changed:0u)|(now<frame_.sampled_at?D::future_frame:0u)|
+                (now>=frame_.sampled_at&&now-frame_.sampled_at>150?D::expired_frame:0u)|
+                (sample.state!=frame_.state?D::state_changed:0u)|(sample.crouch_mode!=frame_.mode?D::mode_changed:0u)|
+                ((sample.words[1]&0xc000u)!=frame_.contacts?D::contacts_changed:0u)|
+                ((sample.words[0]&0x60u)!=frame_.stance_and_push?D::stance_changed:0u);
+        }
+        if (!frame_.valid || !sample.valid || owner != frame_.owner || now < frame_.sampled_at ||
+            now-frame_.sampled_at > 150 || sample.state != frame_.state || sample.crouch_mode != frame_.mode ||
+            (sample.words[1] & 0xc000u) != frame_.contacts ||
+            (sample.words[0] & 0x60u) != frame_.stance_and_push) return {};
+        return frame_;
+    }
+    // Controller transport is bound to an original-physics owner episode. A
+    // client read may already show the next native phase before that callback
+    // observes it; this cannot grant gameplay authority for the newer phase.
+    // Return the unchanged original frame only while its actual owner remains
+    // current and fresh. Gameplay continues to use full correlate() above.
+    Frame binding_owner_proof(std::uint64_t now, Owner owner,
+            Sample sample) const noexcept {
+        if (!frame_.valid || !sample.valid || !sample.state || !owner.valid() || owner != frame_.owner ||
+            now < frame_.sampled_at || now-frame_.sampled_at > 150) return {};
+        return frame_;
+    }
+
+protected:
+    Frame frame_{};
+};
+// A session sees copies of the sole producer's frames. Cancellation does not
+// invalidate other consumers; the same physical step cannot revive a session.
+class View : public FrameReader {
+public:
+    void invalidate() noexcept { frame_.valid = false; }
+    Frame publish(const Frame& original) noexcept {
+        if (!original.valid || !original.owner.valid() || !original.owner_generation ||
+            !original.contact_generation || !original.action_generation ||
+            !original.physics_step || original.physics_step <= seen_step_) {
+            invalidate();
+            return {};
+        }
+        seen_step_ = original.physics_step;
+        frame_ = original;
+        return frame_;
+    }
+private:
+    std::uint64_t seen_step_{};
+};
 // The caller serializes access. Only a validated native physics step produces
 // frames; client ticks and input polls can only consume them.
-class State {
+class State : public FrameReader {
 public:
     void invalidate() noexcept { frame_.valid = false; continuity_ = false; }
     Frame observe(std::uint64_t now, Owner owner,
@@ -105,42 +160,12 @@ public:
         continuity_ = true;
         return frame_;
     }
-    Frame correlate(std::uint64_t now, Owner owner, Sample sample,
-            Correlation* diagnostic=nullptr) const noexcept {
-        if(diagnostic) {
-            *diagnostic={frame_,0};
-            using D=Correlation;
-            diagnostic->mismatches=(!frame_.valid?D::invalid_frame:0u)|(!sample.valid?D::invalid_sample:0u)|
-                (owner!=frame_.owner?D::owner_changed:0u)|(now<frame_.sampled_at?D::future_frame:0u)|
-                (now>=frame_.sampled_at&&now-frame_.sampled_at>150?D::expired_frame:0u)|
-                (sample.state!=frame_.state?D::state_changed:0u)|(sample.crouch_mode!=frame_.mode?D::mode_changed:0u)|
-                ((sample.words[1]&0xc000u)!=frame_.contacts?D::contacts_changed:0u)|
-                ((sample.words[0]&0x60u)!=frame_.stance_and_push?D::stance_changed:0u);
-        }
-        if (!frame_.valid || !sample.valid || owner != frame_.owner || now < frame_.sampled_at ||
-            now-frame_.sampled_at > 150 || sample.state != frame_.state || sample.crouch_mode != frame_.mode ||
-            (sample.words[1] & 0xc000u) != frame_.contacts ||
-            (sample.words[0] & 0x60u) != frame_.stance_and_push) return {};
-        return frame_;
-    }
-    // Controller transport is bound to an original-physics owner episode. A
-    // client read may already show the next native phase before that callback
-    // observes it; this cannot grant gameplay authority for the newer phase.
-    // Return the unchanged original frame only while its actual owner remains
-    // current and fresh. Gameplay continues to use full correlate() above.
-    Frame binding_owner_proof(std::uint64_t now, Owner owner,
-            Sample sample) const noexcept {
-        if (!frame_.valid || !sample.valid || !sample.state || !owner.valid() || owner != frame_.owner ||
-            now < frame_.sampled_at || now-frame_.sampled_at > 150) return {};
-        return frame_;
-    }
 
 private:
     bool increment(std::uint64_t& value) noexcept {
         if (exhausted_ || value == UINT64_MAX) { exhausted_ = true; invalidate(); return false; }
         ++value; return true;
     }
-    Frame frame_{};
     std::uint64_t owner_generation_{}, contact_generation_{}, action_generation_{}, step_{}, airborne_episode_{}, air_departure_{},airborne_started_at_{};
     std::uint64_t mode_generation_{}, flip_wait_generation_{};
     bool continuity_{}, exhausted_{};

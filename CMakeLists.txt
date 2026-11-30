@@ -522,6 +522,23 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
     add_executable(dingosdk_action_delivery_tests Engine/Game/Skater/Test/action_delivery_tests.cpp)
     target_include_directories(dingosdk_action_delivery_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME action_delivery COMMAND dingosdk_action_delivery_tests)
+    add_executable(dingosdk_control_view_tests Engine/Game/Skater/Test/control_view_tests.cpp)
+    target_include_directories(dingosdk_control_view_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME control_view COMMAND dingosdk_control_view_tests)
+    # Retain the complete producer; substitute only process reads and the OS clock.
+    set(control_observer_file "${PROJECT_SOURCE_DIR}/Extension/Skater/control_observer.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${control_observer_file}")
+    file(READ "${control_observer_file}" control_observer_source)
+    string(REPLACE [=[#include "Engine/Core/Platform/memory.h"
+]=] "" control_observer_source "${control_observer_source}")
+    string(REPLACE [=[#include <Windows.h>
+]=] "" control_observer_source "${control_observer_source}")
+    configure_file(Extension/Skater/Test/control_observer_tests.cpp.in
+        "${CMAKE_CURRENT_BINARY_DIR}/control_observer_tests.cpp" @ONLY)
+    add_executable(dingosdk_control_observer_tests "${CMAKE_CURRENT_BINARY_DIR}/control_observer_tests.cpp")
+    target_include_directories(dingosdk_control_observer_tests PRIVATE "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/Extension/Skater")
+    add_test(NAME control_observer COMMAND dingosdk_control_observer_tests)
+    set_tests_properties(control_observer PROPERTIES TIMEOUT 30)
     enable_testing()
     # The owned-body contracts behind reskate.world.physics (Engine/Game/World): definitions, the
     # command mailbox, ray batches and their budget, hit identity, measured contact and shape
