@@ -5,6 +5,7 @@
 #include <span>
 #include "arcade_input_policy.h"
 #include "Engine/Game/Input/event_journal.h"
+#include "Engine/Game/Input/event_sequence.h"
 
 namespace dingosdk::arcade_mode {
 enum class InputContext : std::uint8_t { unknown, ground, air, balance, rail, foot, lip };
@@ -48,26 +49,8 @@ struct InputEvent {
     std::int16_t physical_direction{};
     bool operator==(const InputEvent&) const = default;
 };
-struct InputPattern {
-    std::span<const InputToken> steps;
-    std::uint64_t window_ms{};
-    std::uint32_t reject_owners{~std::uint32_t{0}};
-    bool allow_intervening{true};
-    bool simultaneous{};
-    bool inclusive_boundary{};
-};
-struct InputMatch {
-    std::array<std::uint64_t, 100> events{};
-    std::uint64_t first_at{}, last_at{};
-    std::size_t count{};
-    std::uint64_t held_reuse{};
-    bool operator==(const InputMatch&) const = default;
-    static InputMatch single(const InputEvent& event) noexcept {
-        InputMatch result{}; result.events[0] = event.sequence; result.count = 1;
-        result.first_at = result.last_at = event.at; return result;
-    }
-    explicit operator bool() const noexcept { return count != 0; }
-};
+using InputPattern = input::EventPattern<InputToken>;
+using InputMatch = input::EventMatch<100>;
 // Allocation-free event journal. Timestamps and sequence identities survive ring
 // rotation; consumption is transactional and never represented by held state.
 class InputHistory : private input::EventJournal<InputEvent> {
@@ -99,32 +82,7 @@ public:
         }
     }
     InputMatch match(const InputPattern& pattern, std::uint64_t now) const noexcept {
-        InputMatch result{};
-        if (pattern.steps.empty() || pattern.steps.size() > 6) return {};
-        // Latest complete match wins. Recognition age starts at the first
-        // required event and is measured at query time, including delayed polls.
-        for (std::size_t end = size_; end > 0; --end) {
-            const auto& last = at(end - 1);
-            if (last.at > now || (pattern.inclusive_boundary ? now - last.at > pattern.window_ms : now - last.at >= pattern.window_ms) ||
-                last.token != pattern.steps.back() || (last.owners & pattern.reject_owners)) continue;
-            result = {}; result.count = pattern.steps.size(); result.last_at = last.at;
-            result.events[result.count - 1] = last.sequence;
-            std::size_t wanted = result.count - 1;
-            for (std::size_t i = end - 1; i > 0 && wanted; ) {
-                const auto& event = at(--i);
-                if (pattern.inclusive_boundary ? now - event.at > pattern.window_ms : now - event.at >= pattern.window_ms) break;
-                if (pattern.simultaneous && event.at != last.at) break;
-                if (event.token == pattern.steps[wanted - 1] && !(event.owners & pattern.reject_owners)) {
-                    result.events[--wanted] = event.sequence;
-                    result.first_at = event.at;
-                } else if (!pattern.allow_intervening) break;
-            }
-            if (!wanted) {
-                if (result.count == 1) result.first_at = last.at;
-                return result;
-            }
-        }
-        return {};
+        return input::match_sequence<capacity>(events(), pattern, now);
     }
     InputMatch release_after_presses(InputToken prefix, InputToken terminal, unsigned presses,
                                      std::uint64_t window, std::uint64_t now,

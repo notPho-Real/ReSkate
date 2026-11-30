@@ -95,7 +95,7 @@ sequence identity, clock continuity and atomic consumption. Recognition and
 native dispatch retain their existing owners and cadence. No plugin control API
 or second input engine has been introduced.
 
-Offline checks pass: generic journal/cursor 24,033; existing event architecture 1,951;
+Offline checks pass: generic journal/cursor/sequence 24,109; existing event architecture 1,951;
 production session 14,255 plus 648 takeoff and 326 jump-idle cases; source input
 contract 2,981,393; trigger dispatch/input 96/66; digital Manual 3,605; rail handoff
 166. The new generic test is registered in CMake and the active Windows preflight.
@@ -112,6 +112,12 @@ candidate. Native acceptance remains attached only to the preserved Core DLL.
 The copy-out cursor additionally preserves between-tick edge timestamps, reports
 overwritten events, and rejects continuation after cancellation or clock rollback.
 The existing event and production-session suites pass again with these epochs.
+The runtime also uses the generic bounded sequence matcher. Its caller retains
+token meaning, priorities and recognition windows; the extracted code preserves
+newest-complete selection, physical order, exact expiry boundaries and consumption
+masks. Existing production input suites pass unchanged. This introduces no script
+callback or new native authority.
+
 Script permissions and owner-scoped session delivery remain the next boundary.
 
 ## Latest independent diagnostic handoff

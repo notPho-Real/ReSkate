@@ -150,3 +150,11 @@ future-cursor rejection and cancellation epochs. A delayed callback cannot borro
 mutable ring storage or silently continue across a reset. This cursor is local
 to one journal instance; the future plugin session must additionally bind it to
 controller/rider ownership. No script-facing API or permission is claimed yet.
+
+The accepted ordered sequence matcher and pattern/footprint types are now in
+Engine/Game/Input/event_sequence.h, reused by the runtime adapter. The six-step
+bound, latest-complete selection, ownership masks and exact time-boundary behavior
+are unchanged. Tokens remain caller-defined; this SDK code contains no controller
+layout, native action choice or gameplay context. Generic token/time invariants
+and the existing production input suites pass. Specialized balance and held-input
+recognition remain in their original owner pending a suitable bounded rule contract.

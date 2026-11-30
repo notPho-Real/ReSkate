@@ -1,4 +1,5 @@
 #include "Engine/Game/Input/event_journal.h"
+#include "Engine/Game/Input/event_sequence.h"
 #include <array>
 #include <cstdlib>
 #include <deque>
@@ -17,6 +18,65 @@ struct Event {
     int payload{};
     bool operator==(const Event&) const = default;
 };
+
+struct TokenEvent {
+    unsigned token{};
+    std::uint64_t at{}, sequence{};
+    std::uint32_t owners{};
+};
+void sequence_tests() {
+    using dingosdk::input::EventPattern;
+    using dingosdk::input::match_sequence;
+    // Token identity and absolute clock origin carry no gameplay meaning.
+    for (const unsigned offset : {0u, 1000u, 64000u}) {
+        for (const std::uint64_t origin : {0ull, 123456789ull}) {
+            EventJournal<TokenEvent, 8> journal;
+            const std::array<unsigned, 2> steps{offset + 11, offset + 22};
+            EventPattern<unsigned> pattern{steps, 50};
+            journal.record({steps[0]}, origin);
+            journal.record({offset + 33}, origin + 10);
+            journal.record({steps[1]}, origin + 20);
+            auto found = match_sequence(journal.events(), pattern, origin + 49);
+            check(found.count == 2 && found.events[0] == 1 && found.events[1] == 3 &&
+                  found.first_at == origin && found.last_at == origin + 20,
+                  "matcher retains physical footprint regardless of token labels or clock origin");
+            check(journal.events()[0].owners == 0, "matching grants no authority and consumes nothing");
+            check(!match_sequence(journal.events(), pattern, origin + 50), "strict first-edge expiry");
+            pattern.inclusive_boundary = true;
+            check(bool(match_sequence(journal.events(), pattern, origin + 50)), "inclusive boundary is explicit");
+            pattern.allow_intervening = false;
+            check(!match_sequence(journal.events(), pattern, origin + 20), "adjacency rejects unrelated observations");
+            pattern.allow_intervening = true; pattern.simultaneous = true;
+            check(!match_sequence(journal.events(), pattern, origin + 20), "simultaneous policy requires original equal times");
+            pattern.simultaneous = false;
+            journal.record({steps[0]}, origin + 30);
+            journal.record({steps[1]}, origin + 30);
+            found = match_sequence(journal.events(), pattern, origin + 30);
+            check(found.events[0] == 4 && found.events[1] == 5, "newest complete footprint wins");
+            check(!match_sequence(journal.events(), pattern, origin - (origin != 0)),
+                  "future observations cannot be recognized early");
+            check(journal.consume(std::span(found.events).first(found.count), 1), "recognized footprint is atomically claimable");
+            found = match_sequence(journal.events(), pattern, origin + 30);
+            check(found.events[0] == 1 && found.events[1] == 3, "claimed latest match leaves earlier eligible match");
+            pattern.reject_owners = ~std::uint32_t{1};
+            found = match_sequence(journal.events(), pattern, origin + 30);
+            check(found.events[0] == 4 && found.events[1] == 5, "explicit sharing mask preserves existing ownership rules");
+            check(!match_sequence<1>(journal.events(), pattern, origin + 30), "undersized output rejects without truncating a footprint");
+        }
+    }
+    EventJournal<TokenEvent> journal;
+    const std::array<unsigned, 7> steps{1, 2, 3, 4, 5, 6, 7};
+    for (const auto token : steps) journal.record({token}, 5);
+    check(!match_sequence(journal.events(), EventPattern<unsigned>{{}, 1}, 5), "empty pattern is rejected");
+    check(!match_sequence(journal.events(), EventPattern<unsigned>{steps, 1}, 5), "pattern work remains bounded to six steps");
+    const auto six = match_sequence(journal.events(), EventPattern<unsigned>{std::span(steps).first(6), 1}, 5);
+    check(six.count == 6 && six.events[0] == 1 && six.events[5] == 6, "maximum pattern retains ordered equal-time sequence IDs");
+    journal.clear_intent();
+    for (auto i = steps.rbegin(); i != steps.rend(); ++i) journal.record({*i}, 5);
+    check(!match_sequence(journal.events(), EventPattern<unsigned>{std::span(steps).first(6), 1}, 5),
+          "equal timestamps never erase physical ordering");
+}
+
 void transaction_tests() {
     EventJournal<Event, 3> journal;
     journal.record({0, 999, 255, 11}, 10);
@@ -153,6 +213,7 @@ void model_test(std::uint64_t interval) {
 }
 }
 int main() {
+    sequence_tests();
     transaction_tests();
     cursor_tests();
     delayed_reader_tests();
