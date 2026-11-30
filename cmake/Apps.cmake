@@ -1,7 +1,7 @@
 if(WIN32)
     add_executable(dingosdk_launcher WIN32 Launcher/main.cpp Launcher/launch.cpp
         Launcher/gui.cpp Launcher/gui_launcher.cpp Launcher/gui_renderer.cpp Launcher/gui_home.cpp
-        Launcher/gui_settings.cpp Launcher/gui_sign_in.cpp Launcher/gui_mods.cpp Launcher/gui_mods_browse.cpp Launcher/gui_mods_profiles.cpp
+        Launcher/gui_settings.cpp Launcher/gui_sign_in.cpp Launcher/gui_mods.cpp Launcher/gui_mods_browse.cpp Launcher/gui_mods_profiles.cpp Launcher/gui_mods_items.cpp Launcher/gui_mods_vram.cpp Launcher/gui_mods_downloads.cpp
         Launcher/gui_gamepad.cpp Launcher/gamepad_input.cpp Launcher/gui_changelog.cpp Launcher/gui_legal.cpp Launcher/game_settings.cpp
         Launcher/updater.cpp Launcher/mod_manager.cpp Launcher/mod_profiles.cpp Launcher/thunderstore.cpp
         Launcher/start_maps.cpp Launcher/problem.h)
@@ -71,6 +71,9 @@ if(DINGOSDK_BUILD_LAUNCHER_TESTS AND WIN32)
     add_executable(dingosdk_item_thumbnails_tests Engine/Vfs/Test/item_thumbnails_tests.cpp)
     target_link_libraries(dingosdk_item_thumbnails_tests PRIVATE dingosdk_game_archives)
     add_test(NAME item_thumbnails COMMAND dingosdk_item_thumbnails_tests "${DINGOSDK_TEST_GAME_ROOT}")
+    add_executable(dingosdk_game_map_tests Engine/Vfs/Test/game_map_tests.cpp)
+    target_link_libraries(dingosdk_game_map_tests PRIVATE dingosdk_game_archives)
+    add_test(NAME game_map COMMAND dingosdk_game_map_tests "${DINGOSDK_TEST_GAME_ROOT}")
     add_executable(dingosdk_world_layer_scan_tests Engine/Vfs/Test/world_layer_scan_tests.cpp)
     target_link_libraries(dingosdk_world_layer_scan_tests PRIVATE dingosdk_world_layer_scan)
     add_test(NAME world_layer_scan COMMAND dingosdk_world_layer_scan_tests "${DINGOSDK_TEST_GAME_ROOT}")
@@ -103,6 +106,11 @@ if(DINGOSDK_BUILD_LAUNCHER_TESTS AND WIN32)
     target_link_libraries(dingosdk_shader_lookup_tests PRIVATE dingosdk_mods)
     target_include_directories(dingosdk_shader_lookup_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME shader_lookup COMMAND dingosdk_shader_lookup_tests)
+    # Material block depots: read, written in the game's form, two mods' rows put together.
+    add_executable(dingosdk_shader_block_depot_tests Engine/Resource/Test/shader_block_depot_tests.cpp)
+    target_link_libraries(dingosdk_shader_block_depot_tests PRIVATE dingosdk_frostbite dingosdk_game_archives)
+    target_include_directories(dingosdk_shader_block_depot_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME shader_block_depot COMMAND dingosdk_shader_block_depot_tests "${DINGOSDK_TEST_GAME_ROOT}")
     # A type reference on another fixup's slot taken out of an EBX (Master Chief / TASM2 costume crash).
     add_executable(dingosdk_ebx_fixup_repair_tests Engine/Resource/Test/ebx_fixup_repair_tests.cpp)
     target_link_libraries(dingosdk_ebx_fixup_repair_tests PRIVATE dingosdk_mods)
@@ -156,14 +164,33 @@ if(DINGOSDK_BUILD_LAUNCHER_TESTS AND WIN32)
     target_link_libraries(dingosdk_ebx_merge_tests PRIVATE dingosdk_mods)
     target_include_directories(dingosdk_ebx_merge_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME ebx_merge COMMAND dingosdk_ebx_merge_tests)
+    # Boxed values in the game's own documents read, merged and written (needs the game).
+    add_executable(dingosdk_ebx_boxed_game_tests Engine/Vfs/Test/ebx_boxed_game_tests.cpp)
+    target_link_libraries(dingosdk_ebx_boxed_game_tests PRIVATE dingosdk_frostbite dingosdk_game_archives)
+    target_include_directories(dingosdk_ebx_boxed_game_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME ebx_boxed_game COMMAND dingosdk_ebx_boxed_game_tests "${DINGOSDK_TEST_GAME_ROOT}")
     add_executable(dingosdk_mod_merge_audit_tests Engine/Vfs/Test/mod_merge_audit_tests.cpp)
     target_link_libraries(dingosdk_mod_merge_audit_tests PRIVATE dingosdk_mods)
     target_include_directories(dingosdk_mod_merge_audit_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME mod_merge_audit COMMAND dingosdk_mod_merge_audit_tests "${DINGOSDK_TEST_GAME_ROOT}")
+    # The format check of the merged patch, its rules held to assets made here and to the game's own.
+    add_executable(dingosdk_mod_merge_verify_tests Engine/Vfs/Test/mod_merge_verify_tests.cpp)
+    target_link_libraries(dingosdk_mod_merge_verify_tests PRIVATE dingosdk_mods dingosdk_frostbite dingosdk_game_archives)
+    target_include_directories(dingosdk_mod_merge_verify_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME mod_merge_verify COMMAND dingosdk_mod_merge_verify_tests "${DINGOSDK_TEST_GAME_ROOT}")
     add_executable(dingosdk_store_copies_tests Engine/Vfs/Test/store_copies_tests.cpp)
     target_link_libraries(dingosdk_store_copies_tests PRIVATE dingosdk_mods dingosdk_content_cache)
     target_include_directories(dingosdk_store_copies_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME store_copies COMMAND dingosdk_store_copies_tests "${DINGOSDK_TEST_GAME_ROOT}")
+    add_executable(dingosdk_mod_item_choice_tests Engine/Vfs/Test/mod_item_choice_tests.cpp)
+    target_link_libraries(dingosdk_mod_item_choice_tests PRIVATE dingosdk_mods dingosdk_game_archives)
+    target_include_directories(dingosdk_mod_item_choice_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME mod_item_choice COMMAND dingosdk_mod_item_choice_tests "${DINGOSDK_TEST_GAME_ROOT}")
+    # What a mod costs in video memory, as the launcher's mod manager says it (Engine/Vfs/mod_vram.h).
+    add_executable(dingosdk_mod_vram_tests Engine/Vfs/Test/mod_vram_tests.cpp)
+    target_link_libraries(dingosdk_mod_vram_tests PRIVATE dingosdk_mods)
+    target_include_directories(dingosdk_mod_vram_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME mod_vram COMMAND dingosdk_mod_vram_tests)
     # A tool, not a test: checks a mod's meshes as the GPU reads them (Engine/Vfs/Test/mod_mesh_check.cpp).
     add_executable(dingosdk_mod_mesh_check Engine/Vfs/Test/mod_mesh_check.cpp)
     target_link_libraries(dingosdk_mod_mesh_check PRIVATE dingosdk_mods dingosdk_frostbite dingosdk_game_archives)
