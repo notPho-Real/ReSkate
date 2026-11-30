@@ -19,7 +19,7 @@ inline constexpr std::uintptr_t actor_mirrored=0x91,asset_content_flags=0x78;
 // Asset constructor 127d330 installs the factory interface at +28. Its +18
 // slot is 1272550. The factory can select a native clip controller without
 // calling ActorController initialization or evaluation. Observe both paths.
-inline constexpr std::uintptr_t factory=0x1272550,factory_interface=0x28;
+inline constexpr std::uintptr_t factory=0x1272550,factory_interface=0x28,factory_slot=0x18;
 inline constexpr std::uintptr_t factory_interface_type=0x61ba8d8;
 inline constexpr std::uintptr_t construction_parameters=0x18,construction_view=0x20;
 inline constexpr std::uintptr_t asset_loop_point=0x70;
@@ -71,4 +71,29 @@ inline constexpr std::uintptr_t bool_tag_type=0x6189e38;
 inline constexpr std::uintptr_t controller_tag_bundle=0x48;
 inline constexpr std::uintptr_t tag_bundle_begin=0,tag_bundle_end=8,tag_bundle_queue=0x88;
 inline constexpr std::uintptr_t view_parent=0x8,view_pages=0x18;
+// Factory 1272550 transfers one atomic +8 reference through its output slot.
+// Both returned types evaluate through +58 and destroy through +20 after the
+// last reference. 487d430 releases a different interface through +8; it must
+// not be used to release these controller references.
+inline constexpr std::uintptr_t ordinary_evaluate=0x1278770,optimized_evaluate=0x11404e0;
+inline constexpr std::array<unsigned char,16> ordinary_evaluate_prefix{
+    0x48,0x89,0x5c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57,0x48,0x81,0xec,0x80,0x00};
+inline constexpr std::array<unsigned char,16> optimized_evaluate_prefix{
+    0x48,0x8b,0xc4,0x48,0x89,0x58,0x20,0x57,0x41,0x56,0x41,0x57,0x48,0x81,0xec,0xd0};
+inline constexpr std::uintptr_t destroy=0x12c77e0;
+inline constexpr std::array<unsigned char,16> destroy_prefix{
+    0x48,0x85,0xc9,0x74,0x0c,0x48,0x8b,0x01,0xba,0x01,0x00,0x00,0x00,0x48,0xff,0x60};
+inline constexpr std::uintptr_t references=8,controller_owner=0x30,controller_rig=0x38;
+inline constexpr std::uintptr_t destroy_slot=0x20,evaluate_slot=0x58;
+inline constexpr std::uintptr_t construction_owner=0,construction_rig=8;
+inline constexpr std::uintptr_t evaluation_builder=0,evaluation_view=8,null_pose=0x72bd0b0;
+// 11f6d00 appends +48 links to queue 0/8. 11f6930 transfers dispatched
+// collections to +58 links at queue 10/18; a later non-advanced pass calls
+// 11f5ac0. That exit may itself keep kind2 tags active. Never clear these lists.
+inline constexpr std::uintptr_t tag_queued_next=0x48,tag_active_next=0x58;
+inline constexpr std::uintptr_t tag_advanced=0x71,tag_previous_flags=0xb0;
+inline constexpr std::uintptr_t tag_queue_queued=0,tag_queue_queued_tail=8;
+inline constexpr std::uintptr_t tag_queue_active=0x10,tag_queue_active_tail=0x18;
+inline constexpr std::uintptr_t tag_bundle_alternative_queue=0x90;
+
 }

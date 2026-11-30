@@ -404,3 +404,49 @@ Targeted Windows validation is required for that fixture. Use the existing
 `[windows-test-diagnostic]` CI policy to compile and run it without a DLL build;
 no new hardware session or deployment is part of this validation. Native ground
 RT acceptance remains absent for both preferred-stance round trips.
+
+
+### Owned native controller execution
+
+Continued from `a081e077` (whose targeted Windows suite passed 55/55). The
+supported factory transfers one atomic controller reference through its output
+slot. Ordinary and optimized returned types have different evaluators but the
+same output-slot/delta/context ABI. Evaluation produces an opaque job result;
+its availability does not prove delivery to physical support. The optimized
+factory can substitute a rig provider, so its retained provider must not be
+assumed equal to the input provider.
+
+The new general controller execution interface invokes that factory and the
+returned type's evaluator, preserves typed initialization parameters, binds the
+source asset GUID, construction owner, retained rig and model view, and refuses
+duplicate original steps. Entry bytes and virtual targets are checked. It holds
+the native reference until explicit retirement on the owning animation job;
+there is no arbitrary-thread native destructor. Source asset/model lifetime and
+the native job context are caller preconditions, not facts inferred from memory
+readability. The Arcade port remains unavailable until those preconditions can
+be supplied by the physical animation path.
+
+Cancellation now has a concrete tag boundary: stop evaluation, allow original
+native dispatch/leave processing, and observe the owned collections absent from
+both queued and active lists with their phase arrays cleared. Foreign active
+events do not need to finish. Native leave can re-arm kind2 tags, so a single
+elapsed frame is insufficient. Unknown collection types, alternative queues,
+cycles, changed identities or incomplete reads cannot authorize release. The
+reference decrement follows the native atomic +8/+20 destruction contract.
+The superficially similar rig-provider release at `487d430` calls a different
+virtual interface and is deliberately not reused. Retiring a reference or its
+tags does not establish physical cancellation or stance completion.
+
+The focused suite passes 3,986 assertions with warnings as errors, including
+both evaluator types, typed mirroring/ND inputs, duplicate steps, 30/60/120-style
+native deltas, owner loss, missing output, failed invocation and pending/retired
+native events. The same checks pass address/undefined sanitizers. These are
+production-path tests with simulated native calls, not execution in the game.
+The Windows-only invocation adapter still requires the targeted MSVC gate.
+
+Next connection: native pose delivery through the local riding graph, followed
+by supported entry/exit composition around the existing board-fixed foot-crossing
+clip. No factory-context reconstruction, render-pose override, direct stance
+write or board manipulation is enabled. Genuine forward-riding acceptance
+remains outstanding; the owned-controller implementation is a component of the
+selected coordinator route, not an accepted Switch actuator.

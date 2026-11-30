@@ -1,0 +1,182 @@
+#pragma once
+#include "Engine/Game/Skater/native_animation_transaction_observation.h"
+#include "Engine/Game/Skater/native_animation_tag_binding.h"
+#include "Engine/Game/Skater/native_actor_tag_retirement.h"
+#if defined(_WIN32)
+#include <intrin.h>
+#endif
+
+namespace dingosdk {
+namespace native_actor_execution_detail {
+namespace a=game::build::v20260929::native_actor;
+namespace c=game::build::v20260929::arcade_held_flip;
+using native_tag_binding_detail::pointer;
+template<class Reader,std::size_t N>
+bool code(Reader& read,std::uintptr_t at,const std::array<unsigned char,N>& expected) noexcept {
+    auto actual=expected;return read(at,actual) && actual==expected;
+}
+inline std::uintptr_t evaluator(std::uintptr_t base,std::uintptr_t type) noexcept {
+    if(type==base+a::actor_runtime_types[0])return base+a::ordinary_evaluate;
+    if(type==base+a::actor_runtime_types[2])return base+a::optimized_evaluate;
+    return 0;
+}
+}
+// Call only on the native animation job that owns the supplied asset/context.
+// A readable pointer, or a cached observation of that job, does not grant this
+// lifetime. Retain the source asset and model until release, not just until the
+// factory returns. Image authentication belongs to the caller in addition to these
+// entry checks. No function here changes an existing graph's controller slots.
+class NativeActorFunctions {
+    std::uintptr_t base_{};
+public:
+    template<class Reader>
+    bool bind(Reader&& read,std::uintptr_t base) noexcept {
+        using namespace native_actor_execution_detail;
+        base_=0;
+        if(!pointer(base) || !code(read,base+a::factory,a::factory_prefix) ||
+           !code(read,base+a::ordinary_evaluate,a::ordinary_evaluate_prefix) ||
+           !code(read,base+a::optimized_evaluate,a::optimized_evaluate_prefix) ||
+           !code(read,base+a::destroy,a::destroy_prefix))return false;
+        base_=base;return true;
+    }
+    bool bound(std::uintptr_t base) const noexcept {return base_ && base_==base;}
+
+private:
+    friend class NativeActorExecution;
+#if defined(_WIN32)
+    bool create(std::uintptr_t asset,std::uintptr_t context,std::uintptr_t& output) const noexcept {
+        using namespace native_actor_execution_detail;
+        if(!base_)return false;
+        using Factory=std::uintptr_t*(*)(std::uintptr_t,std::uintptr_t*,std::uintptr_t);
+        return reinterpret_cast<Factory>(base_+a::factory)(asset+a::factory_interface,&output,context)==&output;
+    }
+    bool evaluate(std::uintptr_t function,std::uintptr_t actor,std::uintptr_t context,float delta,
+                  std::uintptr_t& output) const noexcept {
+        using namespace native_actor_execution_detail;
+        if(!base_ || (function!=base_+a::ordinary_evaluate && function!=base_+a::optimized_evaluate))return false;
+        using Evaluate=std::uintptr_t*(*)(std::uintptr_t,std::uintptr_t*,float,std::uintptr_t);
+        return reinterpret_cast<Evaluate>(function)(actor,&output,delta,context)==&output;
+    }
+    void release(std::uintptr_t actor) const noexcept {
+        using namespace native_actor_execution_detail;
+        // This is the same atomic reference transfer used by native parent
+        // controllers. The caller still holds one reference; never decrement
+        // a borrowed actor or substitute the rig-provider release function.
+        static_assert(sizeof(long)==sizeof(std::int32_t));
+        if(_InterlockedExchangeAdd(reinterpret_cast<volatile long*>(actor+a::references),-1)==1) {
+            using Destroy=void(*)(std::uintptr_t);
+            reinterpret_cast<Destroy>(base_+a::destroy)(actor);
+        }
+    }
+#else
+    bool create(std::uintptr_t,std::uintptr_t,std::uintptr_t&) const=delete;
+    bool evaluate(std::uintptr_t,std::uintptr_t,std::uintptr_t,float,std::uintptr_t&) const=delete;
+    void release(std::uintptr_t) const=delete;
+#endif
+};
+
+enum class NativeActorExecutionState { empty,ready,stopped,fault };
+struct NativeActorPoseResult {
+    std::uintptr_t pose{};
+    float before_tick{},after_tick{};
+    bool advanced{};
+};
+// Owns the factory's one reference. Explicit close is required on the owning
+// animation job; an arbitrary-thread destructor must not call native code.
+// Stop prevents further evaluation. It does not cancel queued animation tags,
+// blend a pose back to riding, or report a gameplay transition complete.
+class NativeActorExecution {
+    std::uintptr_t base_{},actor_{},asset_{},type_{},view_{},owner_{},rig_{};
+    std::uint64_t last_step_{};
+    std::array<std::uint32_t,4> guid_{};
+    NativeActorExecutionState state_{NativeActorExecutionState::empty};
+    template<class Reader>
+    bool current(Reader& read) const noexcept {
+        using namespace native_actor_execution_detail;
+        std::uintptr_t value{};std::int32_t count{};std::array<std::uint32_t,4> guid{};
+        return actor_ && evaluator(base_,type_) &&
+            read(actor_,value) && value==type_ &&
+            read(actor_+a::references,count) && count>0 &&
+            read(actor_+c::actor_asset,value) && value==asset_ &&
+            read(asset_,value) && value==base_+c::actor_type &&
+            read(asset_-c::asset_guid_prefix,guid) && guid==guid_ &&
+            read(actor_+a::controller_owner,value) && value==owner_ &&
+            read(actor_+a::controller_rig,value) && value==rig_ &&
+            read(type_+a::evaluate_slot,value) && value==evaluator(base_,type_) &&
+            read(type_+a::destroy_slot,value) && value==base_+a::destroy;
+    }
+public:
+    NativeActorExecution()=default;
+    NativeActorExecution(const NativeActorExecution&)=delete;
+    NativeActorExecution& operator=(const NativeActorExecution&)=delete;
+    NativeActorExecutionState state() const noexcept {return state_;}
+    std::uintptr_t controller() const noexcept {return actor_;}
+    std::uintptr_t view() const noexcept {return view_;}
+    template<class Reader,class Calls>
+    bool create(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t asset,
+                std::uintptr_t context,std::uintptr_t expected_view) noexcept {
+        using namespace native_actor_execution_detail;
+        if(state_!=NativeActorExecutionState::empty || !calls.bound(base) ||
+           !pointer(base) || !pointer(asset) || !pointer(context) || !pointer(expected_view))return false;
+        std::uintptr_t type{},secondary{},function{},owner{},rig{},view{},parameters{},after{};
+        if(!read(asset,type) || type!=base+c::actor_type ||
+           !read(asset-c::asset_guid_prefix,guid_) ||
+           !read(asset+a::factory_interface,secondary) || secondary!=base+a::factory_interface_type ||
+           !read(secondary+a::factory_slot,function) || function!=base+a::factory ||
+           !read(context+a::construction_owner,owner) || !pointer(owner) ||
+           !read(context+a::construction_rig,rig) || !pointer(rig) ||
+           !read(context+a::construction_view,view) || view!=expected_view ||
+           !read(context+a::construction_parameters,parameters))return false;
+        if(parameters) {
+            const auto actor_parameters=read_native_actor_parameters(read,base,parameters);
+            const auto clip_parameters=read_native_clip_parameters(read,base,parameters);
+            if(actor_parameters.status!=NativeActorParameterStatus::valid &&
+               clip_parameters.status!=NativeActorParameterStatus::valid)return false;
+        }
+        if(!read(asset,after) || after!=type || !read(context+a::construction_view,after) || after!=view)return false;
+        base_=base;asset_=asset;view_=view;owner_=owner;
+        const bool returned=calls.create(asset,context,actor_);
+        if(!actor_) {base_=asset_=view_=owner_=0;return false;}
+        // Keep an unexpected result quarantined instead of destroying through
+        // an unrecognized table. This is a contract failure, never readiness.
+        state_=NativeActorExecutionState::fault;
+        if(!returned || !pointer(actor_) || !read(actor_,type_) || !evaluator(base_,type_) ||
+           !read(actor_+a::controller_rig,rig_) || !pointer(rig_) || !current(read))return false;
+        state_=NativeActorExecutionState::ready;return true;
+    }
+    template<class Reader,class Calls>
+    std::optional<NativeActorPoseResult> evaluate(Reader&& read,Calls& calls,std::uintptr_t context,
+                                                  float native_delta,std::uint64_t step) noexcept {
+        using namespace native_actor_execution_detail;
+        if(state_!=NativeActorExecutionState::ready || !calls.bound(base_) || !pointer(context) ||
+           !step || step<=last_step_ || !std::isfinite(native_delta) || native_delta<0 || native_delta>8)return std::nullopt;
+        std::uintptr_t builder{},view{},empty_pose{},after{};
+        NativeActorPoseResult result;
+        if(!current(read) || !read(context+a::evaluation_builder,builder) || !pointer(builder) ||
+           !read(context+a::evaluation_view,view) || view!=view_ ||
+           !read(base_+a::null_pose,empty_pose) ||
+           !read(actor_+c::actor_time,result.before_tick) || !std::isfinite(result.before_tick))return std::nullopt;
+        last_step_=step; // A failed invocation must not be retried in this step.
+        if(!calls.evaluate(evaluator(base_,type_),actor_,context,native_delta,result.pose) ||
+           !current(read) || !read(context+a::evaluation_builder,after) || after!=builder ||
+           !read(context+a::evaluation_view,after) || after!=view_ ||
+           !read(actor_+c::actor_time,result.after_tick) || !std::isfinite(result.after_tick)) {
+            state_=NativeActorExecutionState::fault;return std::nullopt;
+        }
+        result.advanced=result.after_tick>result.before_tick;
+        if(!result.pose || result.pose==empty_pose)return std::nullopt;
+        // The pose is an opaque native job result, valid only in this job.
+        // It is neither a render skeleton nor a persistent reference to cache.
+        return result;
+    }
+    void stop() noexcept {if(state_==NativeActorExecutionState::ready)state_=NativeActorExecutionState::stopped;}
+    template<class Reader,class Calls>
+    bool release_reference(Reader&& read,Calls& calls) noexcept {
+        if((state_!=NativeActorExecutionState::stopped && state_!=NativeActorExecutionState::fault) ||
+           !calls.bound(base_) || !current(read) ||
+           native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
+        const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
+        calls.release(actor);base_=asset_=type_=view_=owner_=rig_=0;last_step_=0;return true;
+    }
+};
+}

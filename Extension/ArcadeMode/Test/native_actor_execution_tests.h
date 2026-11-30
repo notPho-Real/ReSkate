@@ -1,0 +1,238 @@
+#pragma once
+#include "Engine/Game/Skater/native_actor_execution.h"
+#include <map>
+#include <limits>
+#include <cstdio>
+#include <cstdlib>
+
+namespace dingosdk::arcade_mode::native_actor_execution_test {
+namespace a=game::build::v20260929::native_actor;
+namespace c=game::build::v20260929::arcade_held_flip;
+inline constexpr std::uintptr_t base=0x10000000,asset=0x20000000,context=0x21000000,
+    view=0x22000000,owner=0x23000000,rig=0x24000000,actor=0x25000000,
+    evaluation=0x26000000,builder=0x27000000,pose=0x28000000,empty_pose=0x29000000,
+    bundle=0x30000000,entries=0x31000000,collection=0x32000000,tag_asset=0x33000000,
+    flags=0x34000001,previous=0x34000000,queue=0x35000000,foreign=0x36000000,parameters=0x37000000;
+struct Memory {
+    std::map<std::uintptr_t,unsigned char> bytes;
+    template<class T> void put(std::uintptr_t at,const T& value) {
+        const auto* data=reinterpret_cast<const unsigned char*>(&value);
+        for(std::size_t i=0;i<sizeof(T);++i)bytes[at+i]=data[i];
+    }
+    template<class T> bool read(std::uintptr_t at,T& value) const {
+        auto* data=reinterpret_cast<unsigned char*>(&value);
+        for(std::size_t i=0;i<sizeof(T);++i) {
+            auto found=bytes.find(at+i);if(found==bytes.end())return false;data[i]=found->second;
+        }
+        return true;
+    }
+};
+inline Memory fixture(bool optimized=false) {
+    Memory m;
+    m.put(base+a::factory,a::factory_prefix);m.put(base+a::ordinary_evaluate,a::ordinary_evaluate_prefix);
+    m.put(base+a::optimized_evaluate,a::optimized_evaluate_prefix);m.put(base+a::destroy,a::destroy_prefix);
+    m.put(asset,base+c::actor_type);m.put(asset-c::asset_guid_prefix,std::array<std::uint32_t,4>{1,2,3,4});
+    m.put(asset+a::factory_interface,base+a::factory_interface_type);
+    m.put(base+a::factory_interface_type+a::factory_slot,base+a::factory);
+    m.put(context+a::construction_owner,owner);m.put(context+a::construction_rig,rig);
+    m.put(context+a::construction_view,view);m.put(context+a::construction_parameters,std::uintptr_t{});
+    m.put(evaluation+a::evaluation_view,view);m.put(evaluation+a::evaluation_builder,builder);
+    m.put(base+a::null_pose,empty_pose);
+    const auto type=base+a::actor_runtime_types[optimized?2:0];
+    m.put(actor,type);m.put(actor+a::references,std::int32_t{1});m.put(actor+c::actor_asset,asset);
+    m.put(actor+a::controller_owner,owner);m.put(actor+a::controller_rig,rig);
+    m.put(actor+c::actor_time,0.f);m.put(actor+a::controller_tag_bundle,std::uintptr_t{});
+    m.put(type+a::evaluate_slot,base+(optimized?a::optimized_evaluate:a::ordinary_evaluate));
+    m.put(type+a::destroy_slot,base+a::destroy);return m;
+}
+inline void tags(Memory& m) {
+    m.put(actor+a::controller_tag_bundle,bundle);m.put(bundle+a::tag_bundle_begin,entries);
+    m.put(bundle+a::tag_bundle_end,entries+sizeof(std::uintptr_t));m.put(entries,collection);
+    m.put(bundle+a::tag_bundle_queue,queue);m.put(bundle+a::tag_bundle_alternative_queue,std::uintptr_t{});
+    m.put(collection,base+a::tag_collection_type);m.put(collection+a::tag_collection_asset,tag_asset);
+    m.put(tag_asset,base+a::tag_collection_asset_type);m.put(collection+a::tag_collection_queue,queue);
+    m.put(collection+a::tag_collection_count,std::uint32_t{1});m.put(collection+a::tag_previous_flags,previous);
+    m.put(collection+a::tag_collection_flags,flags);m.put(previous,std::uint8_t{});m.put(flags,std::uint8_t{});
+    m.put(collection+a::tag_advanced,std::uint8_t{});m.put(collection+a::tag_queued_next,std::uintptr_t{});
+    m.put(collection+a::tag_active_next,std::uintptr_t{});
+    for(auto offset:{a::tag_queue_queued,a::tag_queue_queued_tail,a::tag_queue_active,a::tag_queue_active_tail})
+        m.put(queue+offset,std::uintptr_t{});
+}
+struct Calls {
+    Memory& memory;
+    unsigned creates{},evaluates{},releases{};
+    bool fail_create{},fail_evaluate{},no_advance{};
+    std::uintptr_t produced_pose{pose},called_function{};
+    bool arguments_valid{true};
+    bool bound(std::uintptr_t value) const {return value==base;}
+    bool create(std::uintptr_t input,std::uintptr_t input_context,std::uintptr_t& output) {
+        ++creates;arguments_valid&=input==asset && input_context==context;
+        output=fail_create?0:actor;return true;
+    }
+    bool evaluate(std::uintptr_t function,std::uintptr_t instance,std::uintptr_t input_context,float delta,std::uintptr_t& output) {
+        ++evaluates;arguments_valid&=instance==actor && input_context==evaluation;called_function=function;
+        float tick{};memory.read(actor+c::actor_time,tick);
+        if(!no_advance)memory.put(actor+c::actor_time,tick+delta);
+        output=produced_pose;return !fail_evaluate;
+    }
+    void release(std::uintptr_t instance) {++releases;arguments_valid&=instance==actor;}
+};
+inline unsigned run() {
+    unsigned checks{};
+    const auto check=[&](bool valid,const char* message) {
+        ++checks;if(!valid){std::fprintf(stderr,"FAIL native actor execution: %s\n",message);std::exit(1);}
+    };
+    for(bool optimized:{false,true})for(float delta:{0.5f,1.f,2.f}) {
+        auto m=fixture(optimized);Calls calls{m};NativeActorExecution execution;
+        auto read=[&](auto at,auto& value){return m.read(at,value);};NativeActorFunctions functions;
+        check(functions.bind(read,base) && functions.bound(base),"supported entry bytes bind native calls");
+        check(execution.create(read,calls,base,asset,context,view),"factory transfers one owned instance");
+        check(!execution.create(read,calls,base,asset,context,view) && calls.creates==1,"an owned instance cannot be overwritten");
+        for(std::uint64_t step=1;step<=4;++step) {
+            const auto result=execution.evaluate(read,calls,evaluation,delta,step);
+            check(result && result->pose==pose && result->advanced && result->after_tick==delta*static_cast<float>(step),
+                "native tick and opaque pose propagate at 30/60/120 cadence");
+            check(!execution.evaluate(read,calls,evaluation,delta,step) && calls.evaluates==step,"duplicate original step cannot double advance");
+        }
+        check(calls.called_function==base+(optimized?a::optimized_evaluate:a::ordinary_evaluate),"actual returned runtime selects evaluator");
+        check(!execution.release_reference(read,calls),"active execution cannot release");
+        execution.stop();check(!execution.evaluate(read,calls,evaluation,delta,5),"stop prevents further native evaluation");
+        check(execution.release_reference(read,calls) && calls.releases==1 && !execution.controller(),"stopped tagless instance releases its own reference");
+        check(!execution.release_reference(read,calls) && calls.releases==1 && calls.arguments_valid,"release is exactly once and uses native arguments");
+        check(execution.create(read,calls,base,asset,context,view),"new transaction can own a fresh factory result");
+        execution.stop();check(execution.release_reference(read,calls),"repeated transaction closes");
+    }
+    for(unsigned kind=0;kind<3;++kind) {
+        auto m=fixture();Calls calls{m};NativeActorExecution execution;
+        m.put(context+a::construction_parameters,parameters);
+        if(kind<2) {
+            m.put(parameters,base+a::parameters_type);m.put(parameters+a::parameters_interface,base+a::parameters_interface_type);
+            m.put(parameters+a::orientation,std::array<float,4>{0,0,0,1});m.put(parameters+a::position,std::array<float,3>{});
+            m.put(parameters+a::scale,1.f);m.put(parameters+a::start_tick,0.f);m.put(parameters+a::facing,0.f);
+            m.put(parameters+a::mirrored,static_cast<std::uint8_t>(kind));m.put(parameters+a::orientation_valid,std::uint8_t{});
+        } else {
+            m.put(parameters,base+a::nd_parameters_type);m.put(parameters+a::parameters_interface,base+a::nd_parameters_interface_type);
+            m.put(parameters+a::nd_start,0.f);m.put(parameters+a::nd_count,std::uint32_t{});
+        }
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        check(execution.create(read,calls,base,asset,context,view),"authenticated native source parameters pass unchanged");
+        execution.stop();check(execution.release_reference(read,calls),"typed-parameter instance closes");
+    }
+    for(unsigned fault=0;fault<13;++fault) {
+        auto m=fixture();Calls calls{m};NativeActorExecution execution;
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        if(fault==0)m.put(asset,std::uintptr_t{});
+        if(fault==1)m.put(asset+a::factory_interface,base+a::parameters_type);
+        if(fault==2)m.put(base+a::factory_interface_type+a::factory_slot,base+a::factory+1);
+        if(fault==3)m.put(context+a::construction_owner,std::uintptr_t{});
+        if(fault==4)m.put(context+a::construction_rig,std::uintptr_t{});
+        if(fault==5)m.put(context+a::construction_view,view+8);
+        if(fault==6)m.bytes.erase(context+a::construction_parameters);
+        if(fault==7)m.put(context+a::construction_parameters,parameters);
+        if(fault==8)m.bytes.erase(asset-c::asset_guid_prefix);
+        if(fault==9)m.put(context+a::construction_owner,owner+1);
+        if(fault==10)m.put(context+a::construction_rig,rig+1);
+        if(fault==11)m.put(context+a::construction_parameters,parameters+1);
+        if(fault==12)m.bytes.erase(context+a::construction_view);
+        check(!execution.create(read,calls,base,asset,context,view) && !calls.creates,"invalid factory context never invokes native code");
+    }
+    for(unsigned fault=0;fault<12;++fault) {
+        auto m=fixture();Calls calls{m};NativeActorExecution execution;
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        check(execution.create(read,calls,base,asset,context,view),"evaluation negative owns factory reference");
+        if(fault==0)m.put(evaluation+a::evaluation_view,view+8);
+        if(fault==1)m.put(evaluation+a::evaluation_builder,std::uintptr_t{});
+        if(fault==2)m.put(actor,base+a::actor_runtime_types[2]);
+        if(fault==3)m.put(actor+c::actor_asset,asset+8);
+        if(fault==4)m.put(actor+a::controller_owner,owner+8);
+        if(fault==5)m.put(actor+a::controller_rig,rig+8);
+        if(fault==6)m.put(actor+a::references,std::int32_t{});
+        if(fault==7)m.put(asset-c::asset_guid_prefix,std::array<std::uint32_t,4>{1,2,3,5});
+        if(fault==8)m.put(base+a::actor_runtime_types[0]+a::evaluate_slot,base+a::ordinary_evaluate+1);
+        if(fault==9)m.put(base+a::actor_runtime_types[0]+a::destroy_slot,base+a::destroy+1);
+        if(fault==10)m.put(actor+c::actor_time,std::numeric_limits<float>::quiet_NaN());
+        if(fault==11)m.bytes.erase(base+a::null_pose);
+        check(!execution.evaluate(read,calls,evaluation,1.f,1) && !calls.evaluates,"foreign or stale owner cannot advance native pose");
+    }
+    for(auto offset:{a::factory,a::ordinary_evaluate,a::optimized_evaluate,a::destroy}) {
+        auto m=fixture();m.put(base+offset,std::uint8_t{});NativeActorFunctions functions;
+        check(!functions.bind([&](auto at,auto& value){return m.read(at,value);},base),"changed entry prefix refuses invocation binding");
+    }
+    {
+        auto m=fixture();Calls calls{m};NativeActorExecution execution;
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        calls.fail_create=true;check(!execution.create(read,calls,base,asset,context,view) && !execution.controller(),"allocation failure leaves no invented instance");
+        calls.fail_create=false;check(execution.create(read,calls,base,asset,context,view),"retry can construct after allocation failure");
+        calls.no_advance=true;
+        auto result=execution.evaluate(read,calls,evaluation,1.f,1);
+        check(result && !result->advanced,"pose availability does not fabricate animation advancement");
+        calls.produced_pose=empty_pose;check(!execution.evaluate(read,calls,evaluation,1.f,2),"native empty pose is unavailable");
+        calls.fail_evaluate=true;check(!execution.evaluate(read,calls,evaluation,1.f,3),"bad native return quarantines instance");
+        check(execution.state()==NativeActorExecutionState::fault,"failed evaluation never reports readiness");
+        check(execution.release_reference(read,calls) && calls.releases==1,"a known intact reference can retire after failed evaluation");
+    }
+    for(unsigned scenario=0;scenario<9;++scenario) {
+        auto m=fixture();tags(m);Calls calls{m};NativeActorExecution execution;
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        check(execution.create(read,calls,base,asset,context,view),"tagged actor owns lifetime");execution.stop();
+        if(scenario==0)m.put(flags,std::uint8_t{2});
+        if(scenario==1)m.put(previous,std::uint8_t{2});
+        if(scenario==2)m.put(collection+a::tag_advanced,std::uint8_t{1});
+        if(scenario==3 || scenario==4) {
+            m.put(queue+(scenario==3?a::tag_queue_queued:a::tag_queue_active),collection);
+            m.put(queue+(scenario==3?a::tag_queue_queued_tail:a::tag_queue_active_tail),collection);
+        }
+        if(scenario==5)m.put(collection+a::tag_queued_next,foreign);
+        if(scenario==6)m.put(collection+a::tag_active_next,foreign);
+        if(scenario==7)m.put(flags,std::uint8_t{3}); // Native exit can re-arm kind2 tags.
+        if(scenario==8)m.put(flags,std::uint8_t{4});
+        check(native_actor_tag_retirement(read,base,actor)==NativeTagRetirement::pending,"native tag work remains pending after stop");
+        check(!execution.release_reference(read,calls) && !calls.releases,"pending tag work retains actor for commitment attribution");
+        tags(m);check(execution.release_reference(read,calls) && calls.releases==1,"native retirement allows release without flag writes");
+    }
+    {
+        auto m=fixture();tags(m);m.put(queue+a::tag_queue_active,foreign);m.put(queue+a::tag_queue_active_tail,foreign);
+        m.put(foreign+a::tag_active_next,std::uintptr_t{});
+        check(native_actor_tag_retirement([&](auto at,auto& value){return m.read(at,value);},base,actor)==NativeTagRetirement::retired,
+            "unrelated active events do not require draining another actor");
+        m.put(foreign+a::tag_active_next,foreign);
+        check(native_actor_tag_retirement([&](auto at,auto& value){return m.read(at,value);},base,actor)==NativeTagRetirement::unknown,"cyclic queue cannot prove retirement");
+    }
+    {
+        auto m=fixture();tags(m);std::size_t reads{};
+        check(native_actor_tag_retirement([&](auto at,auto& value){++reads;return m.read(at,value);},base,actor)==NativeTagRetirement::retired,"empty owned queues are retired");
+        for(std::size_t failure=1;failure<=reads;++failure) {
+            std::size_t call{};
+            check(native_actor_tag_retirement([&](auto at,auto& value){return ++call!=failure && m.read(at,value);},base,actor)==NativeTagRetirement::unknown,
+                "every interrupted retirement read remains unknown");
+        }
+    }
+    for(unsigned fault=0;fault<9;++fault) {
+        auto m=fixture();tags(m);
+        if(fault==0)m.put(bundle+a::tag_bundle_alternative_queue,foreign);
+        if(fault==1)m.put(bundle+a::tag_bundle_end,entries+65*sizeof(std::uintptr_t));
+        if(fault==2)m.put(bundle+a::tag_bundle_end,entries+1);
+        if(fault==3)m.put(collection+a::tag_collection_queue,foreign);
+        if(fault==4)m.put(collection+a::tag_collection_count,std::uint32_t{65});
+        if(fault==5)m.put(flags,std::uint8_t{8});
+        if(fault==6)m.put(collection+a::tag_advanced,std::uint8_t{2});
+        if(fault==7)m.put(queue+a::tag_queue_queued_tail,collection);
+        if(fault==8){m.put(bundle+a::tag_bundle_end,entries+2*sizeof(std::uintptr_t));m.put(entries+sizeof(std::uintptr_t),collection);}
+        check(native_actor_tag_retirement([&](auto at,auto& value){return m.read(at,value);},base,actor)==NativeTagRetirement::unknown,
+            "unsupported queues, malformed lists and phases cannot prove retirement");
+    }
+    {
+        auto m=fixture();tags(m);std::map<std::uintptr_t,unsigned> reads;
+        native_actor_tag_retirement([&](auto at,auto& value){++reads[at];return m.read(at,value);},base,actor);
+        for(const auto& entry:reads)if(entry.second>1) {
+            const auto target=entry.first;unsigned count{};
+            check(native_actor_tag_retirement([&](auto at,auto& value){
+                const bool valid=m.read(at,value);
+                if(valid && at==target && ++count==2)*reinterpret_cast<unsigned char*>(&value)^=1;
+                return valid;
+            },base,actor)==NativeTagRetirement::unknown,"changed repeated retirement identity stays unknown");
+        }
+    }
+    return checks;
+}
+}
