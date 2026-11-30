@@ -39,8 +39,10 @@ checks with C++20 and warnings as errors. The Windows production capture fixture
 also checks initialization values, identity, model, epoch and loss. The previous
 actor-observation commit `8bcb3399` passed Windows targeted tests (55/55),
 preflight (149/149), and runtime/launcher builds in run `46318242032`.
-The initialization decoding extension still requires its Windows run.
-No DLL was installed and no hardware input or preference was changed.
+The initialization decoding extension `16939da7` also passed targeted Windows
+tests (55/55), preflight (149/149), policy, Linux, macOS and runtime/launcher
+builds in run `46327690993`. Full integration and native acceptance remain
+unrun. No DLL was installed and no hardware input or preference was changed.
 
 Further supported-build tracing:
 
@@ -65,10 +67,23 @@ Further supported-build tracing:
   standalone node factory supplies no parent graph. Substituting that factory
   would bypass the very ownership contract under investigation.
 
+A coordinated read-only export now authenticates the normal clip's compressed
+resource, channel map and skeleton against retained manifests. The export left
+the installation and rollback history unchanged; its hardware slot is returned.
+All extracted data remains private. Offline decoding gives 97 channels. The
+body trajectory changes about 180 degrees, while composed board orientation
+varies less than 0.005 degrees in the clip Reference frame across 0.1-frame
+samples. This does not establish native world-space travel or momentum.
+The named deck-relative ankle targets retain the same longitudinal ordering at
+both endpoints. Targets alone cannot establish actual skeletal or physical foot
+exchange; the native mirror wrapper, IK and physics have not been exercised.
+
 Critical remaining evidence:
 
-- Physical shuffle clip endpoints and their rig/channel mapping. Metadata is
-  retained, but the normal clip's compressed resource has not been exported.
+- Complete skeletal endpoints: the cached rig lacks the SkaterStaticRigDS name
+  mapping for its rest translations. The critical compressed dependency is
+  5,163 bytes; two small arm sets would complete remaining clip channel names.
+  Neither decoded nor compressed local cache scans found these dependencies.
 - Original actor initialization, positive advancement, source snapshot, event
   commitment and exit for one continuous owner. The new observation is prepared
   for that boundary, not another predicate-injection trial.
