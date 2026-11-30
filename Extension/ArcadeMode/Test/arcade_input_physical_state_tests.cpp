@@ -8,9 +8,9 @@ struct Sink{unsigned manual{},nose{},other{};InputRequest last{};
  static InputDisposition receive(void*p,const InputRequest&r)noexcept{auto&s=*static_cast<Sink*>(p);s.last=r;if(r.action==InputAction::manual)++s.manual;else if(r.action==InputAction::nose_manual)++s.nose;else ++s.other;return InputDisposition::unsupported;}
  InputAdapter adapter(){return{this,receive};}};
 void normalized_publication(){
- for(short y:{short{13056},short{13057},short{-12799},short{-12800}}){
+ for(short y:{short{12799},short{12800},short{-13056},short{-13057}}){
   const auto state=InputEvents::normalize({0,0,y},77);
-  const auto expected=y>=13057?8:y<=-12800?2:0;
+  const auto expected=y>=12800?8:y<=-13057?2:0;
   check(state.direction==expected && state.sampled_at==77 && state.available,"reference axis boundary is shared by published held state and command normalization");
  }
  for(unsigned bits=0;bits<16;++bits){
@@ -54,7 +54,10 @@ void manual_false_pairs_and_ownership(){
  for(auto policy:{InputPolicy::production(),InputPolicy::compatibility(),InputPolicy::strict()}){
   UnifiedInput input;Sink sink;InputEnvironment env{InputContext::ground,true};env.policy=policy;
   input.poll(0,{},env,sink.adapter());input.poll(100,{0,20000,25000},env,sink.adapter());input.poll(200,{0,0,-25000},env,sink.adapter());
-  check(!sink.manual && !sink.nose,"diagonal-first cannot fabricate a cardinal Manual prefix under any supported profile");
+  // Production explicitly admits physical diagonal throws in the Manual cone.
+  // Compatibility and strict fixtures retain their original cardinal rule.
+  check(sink.manual==(policy.manual_axis_projection?1u:0u) && !sink.nose,
+   "production diagonal Manual projection is distinct from cardinal-only legacy fixtures");
   UnifiedInput consumed;Sink other;consumed.poll(0,{},env,other.adapter());consumed.poll(10,{0,0,-25000},env,other.adapter());consumed.poll(20,{},env,other.adapter());
   consumed.poll(30,{0,0,-25000},env,other.adapter());consumed.poll(40,{0x200,0,-25000},env,other.adapter());consumed.poll(50,{},env,other.adapter());consumed.poll(100,{0,0,25000},env,other.adapter());
   check(other.other==1 && !other.nose,"unsupported ordinary actor still cannot donate its consumed physical prefix to another Manual request");
@@ -70,16 +73,18 @@ void manual_false_pairs_and_ownership(){
 }
 void pair_windows_and_sampling(){
  struct Window{InputPolicy policy;InputContext context;unsigned limit;bool inclusive;};
- const Window windows[]{{InputPolicy::production(),InputContext::ground,275,true},
-  {InputPolicy::strict(),InputContext::ground,220,false},{InputPolicy::production(),InputContext::air,400,false}};
+ const Window windows[]{{InputPolicy::production(),InputContext::ground,450,true},
+  {InputPolicy::strict(),InputContext::ground,220,false},{InputPolicy::production(),InputContext::air,450,false},
+  {InputPolicy::compatibility(),InputContext::ground,275,true},{InputPolicy::compatibility(),InputContext::air,400,false},
+  {InputPolicy::strict(),InputContext::air,400,false}};
  for(const auto&w:windows)for(unsigned age:{w.limit-1,w.limit,w.limit+1})for(bool pad:{false,true}){
   UnifiedInput input;Sink sink;InputEnvironment env{w.context,true};env.policy=w.policy;
   input.poll(0,{},env,sink.adapter());input.poll(10,{static_cast<std::uint16_t>(pad?1:0),0,static_cast<std::int16_t>(pad?0:25000)},env,sink.adapter());
   input.poll(10+age,{static_cast<std::uint16_t>(pad?2:0),0,static_cast<std::int16_t>(pad?0:-25000)},env,sink.adapter());
   const bool expected=w.inclusive?age<=w.limit:age<w.limit;
-  check(sink.manual==(expected?1u:0u),"220/400 reference queries and separately declared55ms ground allowance preserve exact boundaries");
+  check(sink.manual==(expected?1u:0u),"production450ms throw window and strict220ms fixture preserve exact inclusive/exclusive boundaries");
  }
- for(std::uint64_t cadence:{17u,34u})for(std::uint64_t phase=0;phase<cadence;++phase)for(bool pad:{false,true})for(bool gap_held:{false,true}){
+ for(std::uint64_t cadence:{8u,17u,34u})for(std::uint64_t phase=0;phase<cadence;++phase)for(bool pad:{false,true})for(bool gap_held:{false,true}){
   UnifiedInput input;Sink sink;InputEnvironment env{InputContext::ground,true};
   for(std::uint64_t now=0;now<700;now+=cadence){
    const auto first=100+phase,second=first+250;
@@ -92,7 +97,7 @@ void pair_windows_and_sampling(){
    input.poll(now,sample,env,sink.adapter());input.poll(now,sample,env,sink.adapter());
   }
   if(sink.manual!=(gap_held?0u:1u))std::cerr<<"cadence="<<cadence<<" phase="<<phase<<" pad="<<pad<<" gap="<<gap_held<<" manual="<<sink.manual<<"\n";
-  check(sink.manual==(gap_held?0u:1u),"source cardinal first edge survives B release and intermediate diagonal travel at30/60Hz; held-through-gap does not become a press");
+  check(sink.manual==(gap_held?0u:1u),"source cardinal first edge survives B release and intermediate diagonal travel at30/60/120Hz; held-through-gap does not become a press");
  }
 }
 void transaction_queue_regressions(){

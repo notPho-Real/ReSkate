@@ -53,7 +53,9 @@ hook, lease, persistent mutation or unload work.
 **Verification:** the integrated source passes 268 offline native-orientation
 checks. The merged plugin fixture adds a globally discovered/unbound negative
 case and retains active-graph true/false and wrong-getter cases. Windows plugin
-test and DLL results must be attached after integration CI finishes. Existing
+tests and DLL build passed in integration CI 46483583661, source
+5ac2f6a302c92888c68d30c3aac96e8fc56f7f04 (149 preflight, 140 integration tests).
+The isolated proposed patch has not had its own Windows build. Existing
 native captures are inherited observations on the earlier DLL; they are not
 native acceptance of this patch.
 

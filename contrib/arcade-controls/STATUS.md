@@ -60,8 +60,16 @@ Supported executable remains build 20260929.
   exact source `d89d1ab17ca5d8c427f33d4d31d72de72c828ab6`: 149 preflight and
   140 integration tests; accepted-channel publication skipped.
 - Published POC corrections: `5ac2f6a302c92888c68d30c3aac96e8fc56f7f04`;
-  [candidate CI 46483583661](https://github.com/notPho-Real/ReSkate/actions/runs/46483583661) is running.
-- Exact integrated DLL native regressions: pending build; no inherited claim.
+  [candidate CI 46483583661](https://github.com/notPho-Real/ReSkate/actions/runs/46483583661) passed all required gates:
+  149 preflight and 140 integration tests. DLL and installer archive identities
+  were independently verified against source and GitHub artifact receipts.
+  DLL SHA-256: 65975482c0877b7acd1a845aa5bc1bd22146403cfd930759d1e5a414e107e3bf
+  (47,122,432 bytes). Installer artifact: 15410714328; archive SHA-256:
+  ea31d76eeae87a101dcb61e82d9fd9ca1a2cb98937b009287b00251e76793d10.
+- Published input extraction: 53ea48d939306de0a23e3a5e8ed7c33a3b143268;
+  [consolidated CI 46491248996](https://github.com/notPho-Real/ReSkate/actions/runs/46491248996)
+  is running. No additional full build is requested for status or fixture-only edits.
+- Exact integrated DLL native regressions: pending; no inherited claim.
 - [Capability audit and proposed boundary](CAPABILITIES.md): complete initial inventory
   of 823 changed paths; [reviewable PR groups](PR_SERIES.md) prepared, not submitted.
   Owner approved staged deterministic-session extraction on 2026-11-30;
@@ -78,11 +86,11 @@ Supported executable remains build 20260929.
   candidate metadata to identify current upstream. Historical metadata remains at
   the immutable published Core reference. Installer receipt names, backup paths and the accepted channel URL remain unchanged.
   The 15 focused installer/update/rollback tests pass.
-  These edits await their compiled candidate.
+  These edits are compiled and package-verified in the 5ac2f6a3 candidate.
 - Native stance interpretation after ordinary rotations, landings and Reverts,
   controller restoration and plugin lifecycle remain POC gates.
 
-First build the integrated baseline. Then reuse existing permission-gated APIs,
+The integrated baseline is built and package-verified. Reuse existing permission-gated APIs,
 identify narrow deterministic native gaps, and prepare the plugin migration
 proposal before any substantial new subsystem. Historical SDK-bound gameplay
 is preserved here for integration comparison, not proposed wholesale upstream.
@@ -100,14 +108,17 @@ production session 14,255 plus 648 takeoff and 326 jump-idle cases; source input
 contract 2,981,393; trigger dispatch/input 96/66; digital Manual 3,605; rail handoff
 166. The new generic test is registered in CMake and the active Windows preflight.
 
-An additional physical-state fixture fails its old Y-axis normalization expectation
-on both the unchanged 5ac2f6a3 headers and the extraction. It is outside the existing
-149-test preflight selection. This is a reproduced pre-existing fixture mismatch,
-not evidence of a new gameplay regression; neither source thresholds nor acceptance
-gates were weakened. Its baseline and extracted results are retained.
+The additional physical-state fixture's pre-existing mismatch is corrected without
+production edits: native positive-up boundary values, production diagonal Manual
+qualification, and the existing 450 ms throw window are now explicit. Compatibility
+and strict fixture boundaries remain covered, and sampling covers 30/60/120 Hz.
+All 666 checks pass offline. Its old failures on unchanged and extracted source
+remain retained; they were stale expectations, not a demonstrated gameplay defect.
+This fixture is still outside the existing CI preflight selection; no Windows result
+is claimed for this test-only correction.
 
-This extraction still needs Windows compilation in the next consolidated source
-candidate. Native acceptance remains attached only to the preserved Core DLL.
+The extraction needs the running consolidated Windows build. Native acceptance
+remains attached only to the preserved Core DLL.
 
 The copy-out cursor additionally preserves between-tick edge timestamps, reports
 overwritten events, and rejects continuation after cancellation or clock rollback.
