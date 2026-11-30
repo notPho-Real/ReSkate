@@ -67,23 +67,35 @@ Further supported-build tracing:
   standalone node factory supplies no parent graph. Substituting that factory
   would bypass the very ownership contract under investigation.
 
-A coordinated read-only export now authenticates the normal clip's compressed
-resource, channel map and skeleton against retained manifests. The export left
-the installation and rollback history unchanged; its hardware slot is returned.
-All extracted data remains private. Offline decoding gives 97 channels. The
-body trajectory changes about 180 degrees, while composed board orientation
-varies less than 0.005 degrees in the clip Reference frame across 0.1-frame
-samples. This does not establish native world-space travel or momentum.
-The named deck-relative ankle targets retain the same longitudinal ordering at
-both endpoints. Targets alone cannot establish actual skeletal or physical foot
-exchange; the native mirror wrapper, IK and physics have not been exercised.
+Two coordinated read-only exports authenticate the normal clip's compressed
+resource, all 97 channel names, the native skeleton and its rest transforms.
+Both slots are returned; installation and rollback history were unchanged.
+All extracted data remains private. Forward kinematics of the named skeletal
+feet preserves their longitudinal order along the board: right minus left is
+about +0.343 m at the start and +0.318 m at the end. The root-frame half turn is
+compensated by the body pose. Composed board orientation varies less than
+0.005 degrees in the clip Reference frame across 0.1-frame samples. This agrees
+with the retained stock recovery observation; it does not establish native
+world-space travel, momentum, support or a usable forward-riding actuator.
+The native mirror wrapper, blending, IK and physics still require correlation.
+
+The sequence container and its exported native actor have different identities.
+The capture must match ActorControllerAsset
+`f1db78ce-c66b-4ac5-f1db-78cec66b4ac5`, not container
+`d8dff324-1d72-6f86-d8df-f3241d726f86`. Its authored default initialization
+has identity orientation with OrientationValid false, facing approximately
+minus pi/2, scale one and Mirrored false. Live branch initialization may replace
+these defaults; no source/destination stance is inferred from them alone.
+
+The native physics input publisher separately reads animation mirroring,
+board-backward animation state and preferred stance. Its exported frame flags
+include board-backward XOR mirroring, mirroring itself, and mirroring with the
+preferred-stance polarity applied. These are derived publications, not three
+independent confirmations. A nearby container-copy call receives a leftover
+mirroring argument but does not consume it; it is not a physical mirror API.
 
 Critical remaining evidence:
 
-- Complete skeletal endpoints: the cached rig lacks the SkaterStaticRigDS name
-  mapping for its rest translations. The critical compressed dependency is
-  5,163 bytes; two small arm sets would complete remaining clip channel names.
-  Neither decoded nor compressed local cache scans found these dependencies.
 - Original actor initialization, positive advancement, source snapshot, event
   commitment and exit for one continuous owner. The new observation is prepared
   for that boundary, not another predicate-injection trial.
