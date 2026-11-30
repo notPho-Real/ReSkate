@@ -62,6 +62,48 @@ void native_actor_reads() {
             result->tick==20.0f && result->duration==108.0f,"actor observation retains native identity and times");
     }
 }
+void native_actor_parameter_reads() {
+    namespace a=dingosdk::game::build::v20260929::native_actor;
+    using dingosdk::NativeActorParameterStatus;
+    constexpr std::uintptr_t image=0x140000000,parameters=0x50000;
+    for(unsigned mirrored=0;mirrored<2;++mirrored)for(unsigned valid=0;valid<2;++valid)
+    for(unsigned fault=0;fault<15;++fault) {
+        ScopeMemory m;
+        m.put(parameters,image+a::parameters_type);
+        m.put(parameters+a::parameters_interface,image+a::parameters_interface_type);
+        const std::array<float,4> orientation{0.1f,0.2f,0.3f,0.9f};
+        const std::array<float,3> position{-1.0f,2.0f,3.0f};
+        m.put(parameters+a::orientation,orientation);m.put(parameters+a::position,position);
+        m.put(parameters+a::scale,1.0f);m.put(parameters+a::start_tick,12.0f);
+        m.put(parameters+a::facing,-1.5f);
+        m.put(parameters+a::mirrored,static_cast<std::uint8_t>(mirrored));
+        m.put(parameters+a::orientation_valid,static_cast<std::uint8_t>(valid));
+        if(fault==1)m.put(parameters,image+a::parameters_type+8);
+        if(fault==2)m.put(parameters+a::parameters_interface,image+a::parameters_interface_type+8);
+        if(fault==3)m.bytes.erase(parameters+a::position);
+        if(fault==4)m.put(parameters+a::orientation,std::numeric_limits<float>::quiet_NaN());
+        if(fault==5)m.put(parameters+a::position,std::numeric_limits<float>::infinity());
+        if(fault==6)m.put(parameters+a::scale,std::numeric_limits<float>::quiet_NaN());
+        if(fault==7)m.put(parameters+a::start_tick,std::numeric_limits<float>::infinity());
+        if(fault==8)m.put(parameters+a::facing,std::numeric_limits<float>::quiet_NaN());
+        if(fault==9)m.put(parameters+a::mirrored,std::uint8_t{2});
+        if(fault==10)m.put(parameters+a::orientation_valid,std::uint8_t{2});
+        unsigned reads{},interface_reads{};
+        const auto result=dingosdk::read_native_actor_parameters([&](auto at,auto& value){
+            if(at==parameters && ++reads==2 && fault==11)return false;
+            if(at==parameters+a::parameters_interface && ++interface_reads==2 && fault==12)return false;
+            return m.read(at,value);
+        },image,fault==13?0:(fault==14?parameters+1:parameters));
+        const auto expected=fault==0?NativeActorParameterStatus::valid:
+            (fault==1 || fault==2)?NativeActorParameterStatus::unsupported:
+            fault==13?NativeActorParameterStatus::absent:NativeActorParameterStatus::unreadable;
+        check(result.status==expected,"initialization preserves unknown types and rejects corrupt or unstable fields");
+        if(fault==0)check(result.orientation==orientation && result.position==position &&
+            result.scale==1.0f && result.start_tick==12.0f && result.facing==-1.5f &&
+            result.mirrored==mirrored && result.orientation_valid==valid,
+            "typed initialization retains both mirroring and orientation-valid values without inferring stance");
+    }
+}
 void native_transition_scope() {
     namespace c=dingosdk::game::build::v20260929::arcade_stance;
     namespace e=dingosdk::game::build::v20260929::arcade_fingerflip;
@@ -488,4 +530,4 @@ void awaiting_acknowledgement_reserves_neutral() {
 }
 
 }
-int main(){native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}
+int main(){native_actor_parameter_reads();native_actor_reads();native_transition_scope();awaiting_acknowledgement_reserves_neutral();exported_asset_identity();original_edge_and_delivery();interruptions();native_stance_preparation();denied_sources();finite_double_tap();packet_and_phase_guards();completion_requires_release();lifecycle_and_journal();transient_acknowledgement();std::printf("stance input: %u checks passed\n",checks);}

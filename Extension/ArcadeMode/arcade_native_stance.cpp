@@ -55,6 +55,10 @@ struct ActorRow {
     std::uintptr_t parameters{};
     float before_tick{},delta{},start_tick{};
     bool initialized{};
+    NativeActorParameters initialization{};
+    std::uint32_t content_flags{};
+    int actor_mirrored{-1};
+    bool content_flags_known{};
 };
 struct ProducerCapture {
     std::mutex mutex;
@@ -195,6 +199,15 @@ void drain_producers() noexcept {
             "ARCADE STANCE ACTOR: epoch={} ms={} before_ms={} initialized={} actor={} asset={} guid_words_le={:08x},{:08x},{:08x},{:08x} parameters={} start_tick={} before_tick={} tick={} duration={} delta={} physical_completion=unverified.",
             epoch,row.ms,row.before_ms,row.initialized,a.actor,a.asset,g[0],g[1],g[2],g[3],
             row.parameters,row.start_tick,row.before_tick,a.tick,a.duration,row.delta);
+        if(row.initialized) {
+            const auto& p=row.initialization;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE ACTOR INIT: epoch={} ms={} actor={} parameter_status={} orientation={},{},{},{} position={},{},{} scale={} parameter_start={} facing={} parameter_mirrored={} orientation_valid={} actor_mirrored={} content_flags_known={} content_flags={} physical_completion=unverified.",
+                epoch,row.ms,a.actor,static_cast<unsigned>(p.status),
+                p.orientation[0],p.orientation[1],p.orientation[2],p.orientation[3],
+                p.position[0],p.position[1],p.position[2],p.scale,p.start_tick,p.facing,
+                p.mirrored,p.orientation_valid,row.actor_mirrored,row.content_flags_known,row.content_flags);
+        }
     }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
@@ -413,7 +426,14 @@ void observed_actor_initialized(std::uintptr_t actor,float start_tick,
     if(!producer.pending || now>=producer.until.load(std::memory_order_acquire))return;
     const auto sample=actor_sample(actor,view);if(!sample)return;
     if(!std::isfinite(start_tick)){++producer.actor_rejected;return;}
-    append_actor({*sample,now,now,parameters,sample->tick,0,start_tick,true});
+    ActorRow row{*sample,now,now,parameters,sample->tick,0,start_tick,true};
+    row.initialization=read_native_actor_parameters([](auto at,auto& v){return memory::peek(at,v);},
+        producer.owner.base,parameters);
+    namespace layout=game::build::v20260929::native_actor;
+    std::uint8_t mirrored{};
+    if(memory::peek(actor+layout::actor_mirrored,mirrored) && mirrored<=1)row.actor_mirrored=mirrored;
+    row.content_flags_known=memory::peek(sample->asset+layout::asset_content_flags,row.content_flags);
+    append_actor(row);
 }
 ActorProbeTicket before_actor_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept {
     if(!producer.until.load(std::memory_order_acquire))return {};

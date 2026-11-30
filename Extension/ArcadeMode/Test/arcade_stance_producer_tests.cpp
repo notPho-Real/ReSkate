@@ -69,7 +69,7 @@ int main() {
     invoke(0);check(producer.dropped.load()==dropped+1,"full buffer reports loss and still forwards the setter");
     // Exercise the real finite actor capture using the same local model view.
     namespace actor_layout=dingosdk::game::build::v20260929::arcade_held_flip;
-    alignas(8) std::array<std::uint8_t,0x80> actor{},actor_asset{};
+    alignas(8) std::array<std::uint8_t,0x100> actor{},actor_asset{},parameters{};
     alignas(8) std::array<std::uint8_t,0x20> evaluation{};
     const auto asset=address(actor_asset)+16;
     put(actor,actor_layout::actor_asset,asset);
@@ -77,12 +77,23 @@ int main() {
     put(actor_asset,16,fixture::owner.base+actor_layout::actor_type);
     put(actor_asset,0,std::array<std::uint32_t,4>{1,2,3,4});
     put(evaluation,actor_layout::evaluation_view,fixture::expected_model);
+    namespace initialization=dingosdk::game::build::v20260929::native_actor;
+    put(parameters,0,fixture::owner.base+initialization::parameters_type);
+    put(parameters,initialization::parameters_interface,fixture::owner.base+initialization::parameters_interface_type);
+    put(parameters,initialization::scale,1.0f);
+    put(parameters,initialization::mirrored,std::uint8_t{1});
+    put(actor,initialization::actor_mirrored,std::uint8_t{1});
+    put(actor_asset,16+initialization::asset_content_flags,std::uint32_t{2114});
     producer.epoch=1;producer.until=GetTickCount64()+5000;
     SetLastError(123);
-    observed_actor_initialized(address(actor),0.0f,fixture::expected_model,0x50000);
+    observed_actor_initialized(address(actor),0.0f,fixture::expected_model,address(parameters));
     check(producer.actor_count==1 && producer.actors[0].initialized &&
-          producer.actors[0].parameters==0x50000 && GetLastError()==123,
+          producer.actors[0].parameters==address(parameters) && GetLastError()==123,
           "native actor initialization is observed with original parameters and last-error");
+    check(producer.actors[0].initialization.status==dingosdk::NativeActorParameterStatus::valid &&
+          producer.actors[0].initialization.mirrored==1 && producer.actors[0].actor_mirrored==1 &&
+          producer.actors[0].content_flags_known && producer.actors[0].content_flags==2114,
+          "native initialization fields are decoded separately from persistent stance");
     const auto ticket=before_actor_evaluate(address(actor),address(evaluation),1.0f);
     check(ticket.epoch==1 && ticket.before.tick==0,"evaluation ticket retains the actual before tick");
     put(actor,actor_layout::actor_time,1.0f);

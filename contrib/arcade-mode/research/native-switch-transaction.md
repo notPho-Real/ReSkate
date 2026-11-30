@@ -22,17 +22,48 @@ hooks. It records asset identity, native start tick, initialization-parameter
 identity, before/after ticks and duration under the captured local animation
 model. It introduces no hook, input handler or native write. Initialization may
 itself evaluate the actor, so an evaluation row before its initialization row
-must not be treated as an independent completed action. Parameters are identities,
-not decoded source/destination stance values. Actor rows do not prove physical
+must not be treated as an independent completed action. The concrete ActorControllerInitParams type is decoded read-only after native
+initialization returns: orientation, position, scale, start tick, facing,
+Mirrored and OrientationValid. Unknown or derived parameter types are not
+queried or guessed. Parameter status is 0 absent, 1 unsupported, 2 unreadable or
+invalid, 3 valid; numeric fields are meaningful only for status 3. Asset content
+flags and actor-local mirroring have separate known/unknown indicators. None of
+these values alone supplies an authoritative source/destination riding stance. Actor rows do not prove physical
 feet, support, mirroring, or completion. The footer includes actor rows, rejected
 observations, unpaired evaluations and combined capacity/contention loss; all-producer coverage remains
 false. OFF observation is intentional. Runtime input and trigger priorities are
 unchanged.
 
-Offline: the production actor reader and existing stance/lease tests pass 2,557
+Offline: the production readers and existing stance/lease tests pass 2,621
 checks with C++20 and warnings as errors. The Windows production capture fixture
-adds identity, model, epoch and loss checks; Windows execution is pending.
+also checks initialization values, identity, model, epoch and loss. The previous
+actor-observation commit `8bcb3399` passed Windows targeted tests (55/55),
+preflight (149/149), and runtime/launcher builds in run `46318242032`.
+The initialization decoding extension still requires its Windows run.
 No DLL was installed and no hardware input or preference was changed.
+
+Further supported-build tracing:
+
+- Actor initialization queries typed parameters, combines their Mirrored value
+  with asset content flag bit 9 into actor-local mirroring, and applies transform
+  parameters to child controllers according to content flags. It clears the
+  child copy's Mirrored field. Calling the actor without its native ownership
+  context is therefore not equivalent to invoking the authored transaction.
+- The retained mirrorable controller has phase offset zero. Its ordinary native
+  wrapper temporarily scopes mirroring while constructing and evaluating its
+  child, then restores that scope. Native pose kernels use rig-provided paired
+  channel maps. This scopes animation execution; it neither independently
+  commits persistent stance nor establishes physical board support.
+- The on-board StateFlow graph owns node selection, child construction, blending
+  and initialization. Its retained asset has UsesGateNodes false. A separate
+  external request path exists, but is guarded by a registry initialized only
+  for the corresponding asset flag. It is not an authenticated direct Switch
+  request API for this graph. Enabling that flag or fabricating a registry is
+  not justified.
+- The native branch constructor supplies the parent graph, construction context,
+  inherited mirroring, transition tags and initialization overrides. The public
+  standalone node factory supplies no parent graph. Substituting that factory
+  would bypass the very ownership contract under investigation.
 
 Critical remaining evidence:
 

@@ -1,0 +1,18 @@
+#pragma once
+#include <cstdint>
+
+namespace dingosdk::game::build::v20260929::native_actor {
+// ActorControllerInitParams constructor 0x127d510 installs these two tables.
+// Query 0x257cd87d through the interface at +0x20 returns the complete object.
+// ActorController initialization 0x127b090 consumes the fields below. The
+// observer accepts only this concrete type; it never calls an unknown query.
+inline constexpr std::uintptr_t parameters_type=0x61ba798;
+inline constexpr std::uintptr_t parameters_interface_type=0x61ba800;
+inline constexpr std::uintptr_t parameters_interface=0x20;
+inline constexpr std::uintptr_t orientation=0x30,position=0x40;
+inline constexpr std::uintptr_t scale=0x4c,start_tick=0x50,facing=0x54;
+inline constexpr std::uintptr_t mirrored=0x58,orientation_valid=0x59;
+// Initialization combines asset flag bit9 with the typed parameter's Mirrored
+// value into this actor-local byte. This is not persistent animation stance.
+inline constexpr std::uintptr_t actor_mirrored=0x91,asset_content_flags=0x78;
+}
