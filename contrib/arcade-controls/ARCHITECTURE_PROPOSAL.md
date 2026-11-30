@@ -1,0 +1,93 @@
+# Alternative controls through reusable SDK capabilities
+
+Draft for maintainer feedback; not submitted.
+
+Arcade Controls is an alternative control and gameplay plugin. Its bindings,
+trick vocabulary, automatic-push policy, contextual choices and presentation belong
+in Luau. The historical native implementation is an integration reference, not a
+proposed built-in mode or one large upstream PR.
+
+## Existing APIs and the remaining gap
+
+We can reuse controller replacement leases, native clips, launch shaping, camera
+ownership, physics observations, world queries, menu pages and native trick/score
+observation. Presentation already has a separate ordinary Luau preview using only
+the menu permission.
+
+The input snapshot API does not retain physical transitions between client ticks.
+Physics events are delivered later; their callback is not a synchronous actuation
+boundary. The existing replacement-pad lease also does not identify native action
+initialization, completion or supported balance handoff. A delayed callback cannot
+safely infer that its original controller input still owns the current rider.
+
+The working implementation has a timestamped journal and native-rate admission.
+The proposed migration preserves those semantics while removing gameplay policy
+from the native layer.
+
+## Proposed boundary
+
+A controller session would belong to one plugin VM, one real controller route and
+one rider generation. Its read side provides bounded history pages, original
+timestamps and sequence identities, explicit lost-event counts, and cancellation.
+A new session establishes held state without inventing press edges.
+
+The plugin installs a bounded immutable description of matching rules and requested
+supported actions. Tokens, recognition windows, priority and contextual choices
+are plugin policy. Native code validates the description, evaluates it at existing
+controller/native boundaries, and atomically claims complete event footprints.
+It never runs Luau inside input, contact or physics hooks.
+
+Execution remains a separate admission step. A typed request carries the original
+input footprint, owner/episode, deadline and bounded parameters. A queued request
+does not imply actor initialization. Receipts distinguish rejection, initialization,
+completion, cancellation and expiry. Native IDs, function addresses and game memory
+remain private; there is no arbitrary invocation or unrestricted state-write API.
+
+Controller replacement, focus loss, unload, reload, script failure, map change,
+rider replacement and bail revoke pending authority. A competing plugin receives
+a refusal. Cleanup restores only state still owned by the departing session.
+No held trigger becomes a fresh action after a transition.
+
+Read and execution permissions should be separate, following the existing manifest,
+validation and sandbox conventions. Denial, stale/foreign ownership, overflow,
+interrupted delivery and unload require tests before a script API is accepted.
+
+## Small contributions before a larger interface
+
+Two internal patches are isolated against official main
+086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa:
+
+1. Read authenticated Boolean defaults only from descriptors listed by the active
+   animation graph. Unlisted or unoccupied values remain unknown; defaults are
+   never writable.
+2. Reuse the existing bounded event journal and ordered sequence matcher without
+   gameplay tokens or actions. The runtime adapter uses the same implementation;
+   this is not a second recognition system.
+
+These patches do not expose a new scripting permission. They are independently
+reviewable foundations, not a claim that the proposed controller-session API exists.
+
+## Feedback requested before a substantial subsystem
+
+- Is a bounded native matching/admission kernel, configured by immutable plugin
+  rules, the appropriate boundary for deterministic alternative controls?
+- Should supported action requests and receipts extend an existing skater service,
+  or have a separate owner-scoped service?
+- Which read/control permission separation and lifetime conventions should this
+  interface follow?
+
+The alternative must preserve physical-edge order and native ownership without
+requiring synchronous Luau callbacks in engine hooks. We would validate the smallest
+supported action and its cancellation first, before migrating the whole catalog.
+
+## Verification and distribution
+
+The upstream-integrated baseline compiled and passed 149 preflight and 140 integration
+tests at 5ac2f6a3. The journal/matcher extraction and its strict-warning correction
+are in a separate consolidated build; exact-candidate native validation is pending.
+Historical native combo acceptance belongs to the preserved earlier DLL and is
+not claimed for the new integration.
+
+Gameplay remains a separately distributed ordinary Luau mod. SDK patches exclude
+the historical gameplay branch, research runners, private captures, extracted
+assets and public-updater changes. No upstream PR or discussion has been submitted.

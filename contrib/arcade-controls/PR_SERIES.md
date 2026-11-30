@@ -77,7 +77,7 @@ Do not open six placeholder PRs or claim their tests have already been written.
 A four-file patch against official main contains only EventJournal, EventPattern /
 EventMatch / match_sequence, their independent regression test and CMake registration.
 It applies cleanly without the Arcade adapter, development history or gameplay policy.
-Patch SHA-256: 23f855e5b92e0568f1f97dc9a3fd5f921c0b73157ca9b961babdf162c87c014b.
+Patch SHA-256: 96ffc603ddf19ae6477f74c300cb317d3777309cdc85be705abf6ab51564740a.
 Its generic regression compiles independently and passes 24,109 offline checks.
 
 This is an internal dependency of the proposed controller-session API, not a

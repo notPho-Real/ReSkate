@@ -73,13 +73,23 @@ Supported executable remains build 20260929.
   The release gate correctly failed and installer packaging did not run.
   The parameter is now renamed without behavior changes. The generated ground-writer
   fixture passes 2,741 checks under the strict warning policy, alongside journal,
-  input-session and physical-state tests. A corrected integrated build is required.
+  input-session and physical-state tests. Corrected source:
+  840c245bd6c2986e2d4c6478b5df3462064fedcf; [CI 46499845729](https://github.com/notPho-Real/ReSkate/actions/runs/46499845729)
+  is running. No native session has started for this candidate.
 - Exact integrated DLL native regressions: pending; no inherited claim.
 - [Capability audit and proposed boundary](CAPABILITIES.md): complete initial inventory
   of 823 changed paths; [reviewable PR groups](PR_SERIES.md) prepared, not submitted.
   Owner approved staged deterministic-session extraction on 2026-11-30;
   specific API contracts remain subject to validation and maintainer feedback.
-- Separate installable Arcade Controls plugin: not yet implemented.
+- Separate Luau presentation preview: implemented and independently packaged.
+  Plugin source: 82c9ef5b4f2d9d384960952c11ce02914261ee7f.
+  ZIP SHA-256: 9c137a8100a633cc250c81f98d89777b0ee912e36b1c76122ae2ebdb22aa0d0d.
+  It contains searchable Trickpedia entries and the fixed control guide (116 existing
+  entries / 178 recipes), requests only menu permission, and passes 18,278 checks
+  in the pinned Luau VM with bounded menu fixtures. Those fixtures are not native
+  UI acceptance or a substitute for host permission-denial tests.
+  It does not enable C++ gameplay, claim input, or constitute the completed gameplay plugin.
+- [Maintainer-facing architecture draft](ARCHITECTURE_PROPOSAL.md): prepared, not submitted.
 - Ground RT Switch: deferred from initial POC; independent engineer owns it.
   POC preparation disables the unverified native predicate actuator, so it cannot
   install its hook or reserve neutral controls. Original ground RT is consumed;
