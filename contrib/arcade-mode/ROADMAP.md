@@ -3,23 +3,48 @@
 Current work: `arcade-stage-rc51-core-20261122`, based on integrated
 `6d8dda8f9431aef21268c74455a5f1ec930df8d8` (official upstream `8515e164`).
 Supported game: **20260929**. Experimental only; the accepted channel is unchanged.
-Latest checkpoint: `12409147`, full green CI46319431810 and verified experimental
-installer/DLL. P43 retains3,278/3,278 compact controller records with zero drops.
-It stops before Revert: a busy body reader misses the AIR→ground pair, then the
-contact-gap rejection discards landing history before RT. Native source packets
-prove AIR5135/5136, ground5137, and ground/live contact mismatch5138; RT5139 is
-misclassified as ground Switch. Later gameplay inputs are withheld.
+Latest compiled checkpoint: `7c2cd2576b468baa6110f87058108fcf71fe6a6a`,
+full green [CI46325044244](https://github.com/notPho-Real/ReSkate/actions/runs/46325044244),
+149 Windows preflight and137 integration tests, verified experimental installer.
+The accepted updater is unchanged. **Not owner-ready:** independent native Switch
+implementation and its integrated acceptance are still outstanding.
 
-The correction authenticates that original-ground publication with exact native
-successor generations and real static support, reusing the existing landing
-window. It grants no motion until a newer correlated frame confirms support and
-both trucks permit Revert. The old source fails the recorded replay;10,696 focused
-vert checks pass with LT/RT parity at30/60/120Hz, expiry and invalid-lineage/geometry
-rejection. Generic gap limits and physical thresholds are unchanged. Exact-candidate
-native verification and repeatable whole-line banking remain pending. All185
-rollback snapshots survive normal close; the Deck lease is revoked.
+Core/Vert native acceptance now has two complete transactions on that exact DLL:
 
-Current completion work (November29): `fa088ae3` passes full CI46313114672,
+| Evidence | Physical landing Revert (board/hips) | Continuous Manual | Native pre-OFF whole-line bank | Controller capture |
+| --- | --- | --- | --- | --- |
+| P44 |171.62° /160.56° |3.468s |426points,40 observations |4,799/4,799; zero drops |
+| P47c |171.85° /159.12° |3.409s |421points,40 observations |4,771/4,771; zero drops |
+
+Both establish genuine vert/AIR, seamless native101→100 balance, an ascending
+native Kickflip actor2, supported landing and native whole-line banking before
+cleanup OFF. P47c retains43 handoff observations, with one unavailable physical
+read inside the unchanged freshness bound. Fakie changes from true at landing
+to false after the physical Revert. The returned controller packet is neutral LS
+with partial RS at native return despite the still-held physical entry diagonal,
+confirming `fa088ae3` steering ownership. The landing trigger has one Revert
+consumer; it is not replayed as ground Switch.
+
+P45 remains a retained failure: a brief front-wheel contact after native return.
+Its input gate sampled101, then blocked70.26ms on a diagnostic score-tree read
+before sending Manual preparation (P44:1.98ms). The private runner now keeps
+that read in the observer and sends gated input immediately;18 focused checks
+preserve every input event and physical predicate. P47c measures2.61ms and passes
+the original contact, rotation and balance thresholds. No contact tolerance was
+relaxed. The separate diagnostic storage correction permits the bounded bank
+tail and cleanup; P47c completes OFF with synthetic reset, released explicit
+controller binding, the same native owner and supported state100.
+
+Private SSD evidence: `ps2-controls-source/rc51-candidate-a235-hil/`, including
+`p44-native-summary.json`, `p47c-native-summary.json`,
+`p47-handoff-verifier/causal-comparison.json` and the exact workers/receipts.
+All186 rollback snapshots and the score pack survive normal close; the hardware
+lease is revoked. The new7c2 missed-callback publication path retains its10,696
+offline checks but was not exercised by a diagnostic publication in these native
+passes. Next: integrate the independently validated Switch change, then repeat
+the affected integrated acceptance. Do not rebuild for this evidence update.
+
+Earlier checkpoint (November29, retained evidence): `fa088ae3` passes full CI46313114672,
 including149 Windows preflight and137 integration tests. P42 completes genuine
 vert, physical Revert (171.7° board/162.5° hips), seamless native101→100 Manual,
 3.480seconds of balance, ascending native Kickflip and supported landing.
