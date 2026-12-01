@@ -89,9 +89,26 @@ public:
                 if(!result.asset_readable)return false;
                 result.asset_type=type;result.actual_guid=guid;
                 result.asset_compartment=compartment;result.asset_tags=tags;
-                return type==base+a::clip_asset_type && guid==request.guid &&
-                    game::build::v20260929::native_asset_scope::clip_owner(request.lookup_compartment,compartment) &&
-                    !(tags&~std::uintptr_t{4});
+                if(type!=base+a::clip_asset_type || guid!=request.guid ||
+                   !game::build::v20260929::native_asset_scope::clip_owner(request.lookup_compartment,compartment) ||
+                   (tags&~std::uintptr_t{4}))return false;
+                // The native factory assumes primary animation data exists.
+                // A loaded asset record alone does not establish this. These
+                // are borrowed only under the caller's native lifetime locks.
+                std::uintptr_t data{},resource{},mapping{},runtime{},table{};
+                if(!read(result.asset+a::clip_primary_data,data))return false;
+                data&=~std::uintptr_t{4};
+                if(!native_tag_binding_detail::pointer(data) ||
+                   !read(data,table) || !native_tag_binding_detail::pointer(table) ||
+                   !read(data+a::clip_data_resource,resource) ||
+                   !read(data+a::clip_data_mapping,mapping))return false;
+                resource&=~std::uintptr_t{4};mapping&=~std::uintptr_t{4};
+                return native_tag_binding_detail::pointer(mapping) && read(mapping,table) &&
+                    native_tag_binding_detail::pointer(table) &&
+                    native_tag_binding_detail::pointer(resource) &&
+                    read(resource+a::clip_resource_runtime,runtime) &&
+                    native_tag_binding_detail::pointer(runtime) && read(runtime,table) &&
+                    native_tag_binding_detail::pointer(table);
             };
             if(!current_asset())return std::nullopt;
             result.stage=2;

@@ -971,3 +971,25 @@ The next bounded native trial must establish positive clip advancement and its
 physical effect in explicit travel, board, body and foot frames, with occupied
 support-control observations. Native physical support and persistent stance
 commitment remain unverified; no RT actuator or success publication is enabled.
+
+### Resident clip constructor preconditions
+
+BEC1E273 passed the Windows runtime build,57 targeted tests and149 preflight
+tests. The candidate was downloaded and verified but not installed. A final
+constructor audit found that a resident ClipControllerAsset alone is
+insufficient:10E46D0 decodes its primary data at+40 and unconditionally calls
+that data's virtual interface, even after its missing-resource branch.
+120AC90 also consumes the mapping at data+30 and the resource's retained
+runtime at+28;517730 is the same retained-runtime getter.
+
+The scoped sampler now refuses absent or unreadable primary data, mapping or
+retained runtime before native construction. These are availability checks
+under the previously authenticated lifetime locks, not independent asset
+ownership evidence. Native code retains responsibility for its data semantics.
+Ten negative dependency cases preserve the original submission exactly once
+without constructing an actor or retaining a pose. Strict and sanitizer runs
+pass6,367 checks. The corrected candidate still requires Windows validation.
+
+The bounded physical trial remains pending; the previous DLL is held. This
+change supplies a native invocation precondition, not a stance actuator or
+evidence of physical acceptance.

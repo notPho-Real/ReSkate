@@ -45,6 +45,13 @@ inline constexpr std::uintptr_t asset_tag_collection=0x30;
 // consumes ActorController Mirrored parameters or commits persistent stance.
 inline constexpr std::uintptr_t clip_asset_type=0x6197be8,clip_factory_interface_type=0x6197c70;
 inline constexpr std::uintptr_t clip_factory=0x10e7e40;
+// Constructor10e46d0 decodes the primary AnimationClipData from asset+40,
+// reads its resource at+28, then calls data's virtual+68 even on the null
+// resource branch. Residency locks protect lifetime, not load completeness.
+inline constexpr std::uintptr_t clip_primary_data=0x40,clip_data_resource=0x28,clip_data_mapping=0x30;
+// 120ac90 uses mapping+38 and the resource's retained runtime at+28;
+// 517730 is the same resource+28 getter consumed by the clip controller.
+inline constexpr std::uintptr_t clip_resource_runtime=0x28;
 inline constexpr std::array<std::uintptr_t,2> clip_runtime_types{0x618c138,0x618c2d8};
 inline constexpr std::uintptr_t clip_evaluate=0x10ecd40,extended_clip_evaluate=0x10ed240;
 inline constexpr std::array<unsigned char,16> clip_factory_prefix{

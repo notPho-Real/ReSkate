@@ -119,10 +119,18 @@ inline unsigned run() {
         closer.join();check(!guarded || !lifetime.open(),"unload return cannot reopen admission");
     }
     constexpr std::uintptr_t profile=0x47000000,output=0x48000000,original_job=0x39000000;
+    constexpr std::uintptr_t clip_data=0x51000000,clip_resource=0x52000000,clip_mapping=0x53000000,clip_runtime=0x54000000;
     const auto seed=[&](bool extended=false) {
         auto memory=clip_fixture(extended);physical_pose(memory);
         memory.put(0x41000000+p::provider,definition);
         memory.put(asset+a::asset_tag_collection,std::uintptr_t{});
+        memory.put(asset+a::clip_primary_data,clip_data|4);
+        memory.put(clip_data,base+0x1000);
+        memory.put(clip_data+a::clip_data_resource,clip_resource|4);
+        memory.put(clip_data+a::clip_data_mapping,clip_mapping|4);
+        memory.put(clip_mapping,base+0x2000);
+        memory.put(clip_resource+a::clip_resource_runtime,clip_runtime);
+        memory.put(clip_runtime,base+0x3000);
         memory.put(asset+e::asset_compartment,e::resident_compartment);
         memory.put(base+p::submit,p::submit_prefix);
         for(std::size_t i=0;i<p::submit_call_sites.size();++i)
@@ -160,7 +168,7 @@ inline unsigned run() {
             phase=result.after;
         }
     }
-    for(unsigned fault=0;fault<18;++fault) {
+    for(unsigned fault=0;fault<28;++fault) {
         auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission binds");
         Calls calls(memory);NativeClipPoseSampler sampler;NativeClipPoseRequest request{{1,2,3,4},10,.5f,false};
@@ -181,6 +189,16 @@ inline unsigned run() {
         if(fault==15)request.lookup_compartment=1507;
         if(fault==16){request.lookup_compartment=6;memory.put(asset+e::asset_compartment,std::uint16_t{7});}
         if(fault==17){request.lookup_compartment=6;memory.put(asset+e::asset_compartment,std::uint16_t{1});}
+        if(fault==18)memory.put(asset+a::clip_primary_data,std::uintptr_t{4});
+        if(fault==19)memory.put(asset+a::clip_primary_data,foreign);
+        if(fault==20)memory.put(clip_data+a::clip_data_resource,std::uintptr_t{4});
+        if(fault==21)memory.put(clip_data+a::clip_data_resource,foreign);
+        if(fault==22)memory.put(clip_data,std::uintptr_t{});
+        if(fault==23)memory.put(clip_runtime,std::uintptr_t{});
+        if(fault==24)memory.put(clip_data+a::clip_data_mapping,std::uintptr_t{4});
+        if(fault==25)memory.put(clip_data+a::clip_data_mapping,foreign);
+        if(fault==26)memory.put(clip_resource+a::clip_resource_runtime,std::uintptr_t{});
+        if(fault==27)memory.put(clip_resource+a::clip_resource_runtime,foreign);
         unsigned originals{};
         auto original=[&](auto o,auto,auto job,auto,auto,auto) {
             ++originals;check(job==original_job,"unavailable clip operation preserves the original physical pose");return o;
@@ -191,6 +209,8 @@ inline unsigned run() {
         const auto result=sampler.sample(read,calls,base,view,fault==13?0.f:1.f,1,request,continuation,[]{return asset;});
         check(!result.submission.composed && originals==1 && result.retired && sampler.empty(),
               "invalid input, streamed/tagged/stale asset and failed advancement cannot become a pose transaction");
+        if(fault>=18)check(!calls.actor.creates && !calls.actor.evaluates &&
+              !calls.construction.retains,"incomplete clip dependencies never enter native construction");
         check(calls.parameters.constructs==calls.parameters.destroys &&
               calls.construction.retains==calls.construction.pose_releases &&
               calls.construction.derives==calls.construction.pair_releases,
