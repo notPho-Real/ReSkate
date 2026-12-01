@@ -99,8 +99,8 @@ inline unsigned run() {
               "return from nested callback restores the exact outer scope");
         check(!scope.claim(read,binding,base,base+p::submit_call_sites[route]+5,view),
               "one model submission is claimed only once per native callback");
-        Calls calls{m};BlendCalls blend{m};NativeActorExecution actor;
-        check(actor.create(read,calls,base,asset,context,view),"native factory owns the controller reference");
+        Calls calls{m};BlendCalls blend{m};NativeActorExecution execution;
+        check(execution.create(read,calls,base,asset,context,view),"native factory owns the controller reference");
         unsigned originals{},compositions{};std::uintptr_t submitted{};
         auto original=[&](auto o,auto b,auto j,auto d,auto v,auto f) {
             ++originals;submitted=j;
@@ -114,9 +114,9 @@ inline unsigned run() {
                 base+p::submit_call_sites[route]+5,view,NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
             auto compose=[&](const auto& input,const auto&)->std::optional<std::uintptr_t> {
                 ++compositions;
-                const auto result=actor.evaluate(read,calls,evaluation,job->delta,scope.serial());
+                const auto result=execution.evaluate(read,calls,evaluation,job->delta,scope.serial());
                 check(result && result->advanced && result->after_tick==delta,"actor uses the exact native evaluation delta");
-                return actor.blend_original(read,blend,evaluation,scope.serial(),input.job,.5f);
+                return execution.blend_original(read,blend,evaluation,scope.serial(),input.job,.5f);
             };
             auto result=continuation.finish(compose);
             check(result.composed && result.source_current_after_return && submitted==composed,
@@ -125,7 +125,7 @@ inline unsigned run() {
                   "duplicate finish does not evaluate, blend or submit twice");
         }
         check(originals==1,"scope destruction does not submit a finished job again");
-        actor.stop();check(actor.release_reference(read,calls),"tagless controller retires on its owning job");
+        execution.stop();check(execution.release_reference(read,calls),"tagless controller retires on its owning job");
     }
     for(unsigned fault=0;fault<5;++fault) {
         auto m=seed();auto read=[&](auto at,auto& value){return m.read(at,value);};
