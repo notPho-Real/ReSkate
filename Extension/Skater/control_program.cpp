@@ -2,6 +2,7 @@
 #include "control_observer.h"
 #include "native_flip.h"
 #include "trick_gestures.h"
+#include "skater_physics.h"
 #include "Engine/Game/Skater/jump_continuity.h"
 #include "Engine/Game/Skater/push_contact.h"
 #include "Engine/Game/Settings/simulation_time.h"
@@ -220,6 +221,21 @@ bool start_recipe(Action action,const skater_control::Frame& current) noexcept {
     }
     return false;
 }
+skater_control::BalanceEpisode::PivotMotion balance_motion(const control_observer::Observation& observation) noexcept {
+    // Only the original local physics callback calls this reader. Reuse the
+    // native board-reference and rig-hips sources; rendered poses are unrelated.
+    if(!balance || !balance->needs_motion() || !observation.frame.valid || !skater_physics::available())return {};
+    const auto& frame=observation.frame;
+    const auto foot=skater_physics::read_step(observation.owner,observation.seconds,observation.wipeout);
+    NoBailSkater after{};
+    const auto& hips=foot.poses[skater_body::index(skater_body::Bone::hips)];
+    if(!no_bail_skater(after) || observation.owner!=after || !foot.state || *foot.state!=frame.state ||
+       foot.wipeout || !foot.board_reference || !hips)return {};
+    const auto& board=foot.board_reference->transform;
+    const auto& body=hips->transform;
+    return {true,frame.owner,frame.owner_generation,frame.physics_step,frame.sampled_at,
+        {board[8],board[9],board[10]},{body[8],body[9],body[10]}};
+}
 void physics_step(const control_observer::Observation& observation) noexcept {
     if(selected.load()==no_controller)return;
     std::lock_guard lock(mutex);
@@ -233,7 +249,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
-    if(balance)balance->observe(current);
+    if(balance)balance->observe(current,balance_motion(observation));
     PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
     if(balance)interval.balance=balance->receipt(current.sampled_at);
     interval.input=captured;

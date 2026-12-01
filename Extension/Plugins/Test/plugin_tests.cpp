@@ -7152,6 +7152,10 @@ void plugins_read_original_program_intervals() {
     row.frame.valid=true;row.frame.owner_generation=12;row.frame.physics_step=42;
     row.frame.contacts=0x4000;row.frame.stance_and_push=0x20;
     row.balance={false,true,true,false,false,-1,9007199254740993ULL,1000,9007199254740995ULL,42};
+    row.balance.turn.status=dingosdk::skater_control::BalanceEpisode::PivotStatus::observed;
+    row.balance.turn.transition=9007199254740997ULL;row.balance.turn.episode=9007199254740995ULL;
+    row.balance.turn.started_at=1000;row.balance.turn.completed_at=1017;row.balance.turn.completed_step=42;
+    row.balance.turn.board_radians=3.1f;row.balance.turn.body_radians=3.0f;
     row.input.known=true;row.input.at=1001;row.input.pad.left_y=-23456;
     row.input.controls.available=true;row.input.controls.buttons=2;row.input.controls.direction=2;
     environment.fake.input_step_result=page;
@@ -7168,6 +7172,11 @@ void plugins_read_original_program_intervals() {
         assert(row.balance.input_sequence=="9007199254740993" and row.balance.episode=="9007199254740995")
         assert(row.balance.integration_step=="42" and row.balance.recognized_at==1000)
         assert(row.balance.owner==nil and row.balance.context==nil)
+        local turn=row.balance.turn
+        assert(turn.status=="observed" and turn.rejection=="none" and turn.transition=="9007199254740997")
+        assert(turn.episode=="9007199254740995" and turn.completed_step=="42" and turn.completed_at==1017)
+        assert(turn.board_radians>3 and turn.body_radians==3 and turn.owner==nil and turn.rig==nil)
+        assert(turn.score==nil and turn.banked==nil)
         assert(row.input.known and row.input.at==1001 and row.input.left_y==-23456)
         assert(row.input.controls.available and row.input.controls.buttons==2 and row.input.controls.direction==2)
         for _,field in {"session","epoch","after"} do

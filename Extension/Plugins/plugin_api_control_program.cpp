@@ -185,6 +185,34 @@ void balance_receipt(lua_State* L,const skater_control::BalanceReceipt& value) {
     field_number(L,"direction",value.direction);field_number(L,"recognized_at",static_cast<double>(value.recognized_at));
     identity(L,"input_sequence",value.input_sequence);identity(L,"episode",value.episode);
     identity(L,"integration_step",value.integration_step);
+    const auto& turn=value.turn;
+    using Episode=skater_control::BalanceEpisode;
+    const char* state="inactive";
+    switch(turn.status) {
+    case Episode::PivotStatus::tracking:state="tracking";break;
+    case Episode::PivotStatus::rejected:state="rejected";break;
+    case Episode::PivotStatus::observed:state="observed";break;
+    default:break;
+    }
+    const char* rejection="none";
+    switch(turn.rejection) {
+    case Episode::PivotRejection::identity:rejection="identity";break;
+    case Episode::PivotRejection::motion:rejection="motion";break;
+    case Episode::PivotRejection::support:rejection="support";break;
+    case Episode::PivotRejection::sampling:rejection="sampling";break;
+    case Episode::PivotRejection::rotation:rejection="rotation";break;
+    case Episode::PivotRejection::successor:rejection="successor";break;
+    default:break;
+    }
+    lua_createtable(L,0,9);
+    lua_pushstring(L,state);lua_setfield(L,-2,"status");
+    lua_pushstring(L,rejection);lua_setfield(L,-2,"rejection");
+    identity(L,"transition",turn.transition);identity(L,"episode",turn.episode);
+    identity(L,"completed_step",turn.completed_step);
+    field_number(L,"started_at",static_cast<double>(turn.started_at));
+    field_number(L,"completed_at",static_cast<double>(turn.completed_at));
+    field_number(L,"board_radians",turn.board_radians);field_number(L,"body_radians",turn.body_radians);
+    lua_setfield(L,-2,"turn");
 }
 void native_frame(lua_State* L,const skater_control::Frame& frame) {
     lua_createtable(L,0,12);

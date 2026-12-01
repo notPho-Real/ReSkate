@@ -90,12 +90,20 @@ do
     assert(game:balance().supported and game:balance().active)
     assert(holds[1][1]=="balance" and holds[1][2] and holds[1][3].input_sequence=="42")
     assert(holds[2][1]=="push" and not holds[2][2])
+    local draws=0
+    local draw={size=function() return vector.create(1280,800,0) end}
+    for _,kind in {"rect","text","line","circle"} do
+        draw[kind]=function() draws+=1 end
+    end
+    assert(game:draw(draw) and draws>0,"the live native episode supplies the Luau meter")
     local elapsed=game:balance().elapsed
     assert(game:poll()=="normal" and game:balance().elapsed==elapsed)
     live.balance=table.clone(balance);live.balance.holding=false;live.balance.releasing=true
     assert(game:poll()=="normal" and game:balance()==nil)
+    local previous_draws=draws
+    assert(not game:draw(draw) and draws==previous_draws,"released balance cannot leave a lingering meter")
     assert(holds[#holds][1]=="push" and not holds[#holds][2],
         "physical putdown ownership prevents an automatic push restart")
-    assert(game:stop() and game:balance()==nil)
+    assert(game:stop() and game:balance()==nil and not game:draw(draw))
 end
 print("Composed setup, physics, balance and push poll checks passed")

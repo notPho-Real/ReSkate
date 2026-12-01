@@ -5,6 +5,7 @@ local LaunchInput = require("launch_input")
 local PushInput = require("push_input")
 local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
+local BalanceHud = require("balance_hud")
 local Program = {}
 Program.__index = Program
 
@@ -130,6 +131,10 @@ end
 function Program:balance()
     local status=self:status()
     return if self.balance_input then self.balance_input:snapshot(status) else nil
+end
+
+function Program:draw(draw)
+    return BalanceHud.draw(draw,self:balance())
 end
 
 function Program:stop()

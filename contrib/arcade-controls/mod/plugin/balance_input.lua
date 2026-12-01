@@ -87,6 +87,7 @@ function Input:snapshot(current)
     local value=table.clone(self.view)
     value.supported=receipt.supported
     value.nose=receipt.direction>0
+    value.limit=self.model:display_limit()
     return value
 end
 

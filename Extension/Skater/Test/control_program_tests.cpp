@@ -2,6 +2,7 @@
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/native_flip.h"
 #include "Extension/Skater/trick_gestures.h"
+#include "Extension/Skater/skater_physics.h"
 #include <cstdlib>
 #include <iostream>
 namespace fixture {
@@ -14,6 +15,8 @@ unsigned requests{},bail_calls{},bail_cancellations{};
 NativeBailStatus bail_status{};
 bool bail_permitted=true;
 int selection{};
+float body_angle{},board_angle{};
+bool motion_available=true,motion_missing=false;
 control_observer::Listener listener{};
 bool catalog_ready=true,gesture_permitted=true;
 std::shared_ptr<skater_actions::NativeGestureCatalog> catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
@@ -31,6 +34,7 @@ void reset_frame(){
 }
 }
 namespace dingosdk {
+bool no_bail_skater(NoBailSkater& owner) noexcept {owner=fixture::rider;return true;}
 NativeBailStatus balance_bail_status() noexcept {return fixture::bail_status;}
 void cancel_balance_bail() noexcept {++fixture::bail_cancellations;fixture::bail_status={};}
 void cancel_balance_bail(std::uint64_t serial) noexcept {
@@ -40,6 +44,17 @@ std::uint64_t request_balance_bail(const NoBailSkater& owner) noexcept {
     ++fixture::bail_calls;
     if(!fixture::bail_permitted || owner!=fixture::rider)return 0;
     fixture::bail_status.serial=fixture::bail_calls;return fixture::bail_status.serial;
+}
+}
+namespace dingosdk::skater_physics {
+bool available() noexcept {return fixture::motion_available;}
+Step read_step(const NoBailSkater&,float seconds,bool wipeout) noexcept {
+    Step result;result.seconds=seconds;result.wipeout=wipeout;result.state=fixture::observed.state;
+    if(fixture::motion_missing)return result;
+    Step::Pose board,body;
+    board.transform[8]=std::sin(fixture::board_angle);board.transform[10]=std::cos(fixture::board_angle);
+    body.transform[8]=std::sin(fixture::body_angle);body.transform[10]=std::cos(fixture::body_angle);
+    result.board_reference=board;result.poses[skater_body::index(skater_body::Bone::hips)]=body;return result;
 }
 }
 namespace dingosdk::tricks {
@@ -727,7 +742,7 @@ int main(){
         program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
         skater_control::State native;
         const auto base=600000u+rate*1000u+(nose?200000u:0u);
-        bool fakie{};
+        bool fakie{};fixture::body_angle=fixture::board_angle=0;
         const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts,int id=-1) {
             skater_control::Sample sample{true,state,state>=200?2u:1u};sample.words[1]=contacts;sample.words[0]=leading?0x20:0;
             fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.f/static_cast<float>(rate),{true,fakie});
@@ -744,7 +759,7 @@ int main(){
         auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
         follow.pattern.window_ms=300;controlled.rules.push_back(follow);
         controlled.capture_triggers=3;
-        for(const std::int16_t code:{0,1,2,3,4,6,7,8,9}) {
+        for(const auto code:std::array<std::int16_t,9>{0,1,2,3,4,6,7,8,9}) {
             program::Rule turn;
             turn.action=(code==1 || code==4 || code==7)?program::Action::balance_turn_backside:
                 program::Action::balance_turn_frontside;
@@ -801,6 +816,12 @@ int main(){
             for(unsigned i=1;i<=rate;++i) {
                 at=started+static_cast<std::uint64_t>(i)*1000/rate;
                 if(i==rate/2)fakie=!fakie;
+                constexpr float pi=3.14159265358979323846f;
+                const float initial=backside?pi:0;
+                fixture::board_angle=initial+pi*std::min(1.f,static_cast<float>(i)*2/static_cast<float>(rate));
+                // Hips converge later than the independently observed board;
+                // do not reject or claim completion at the first wheel return.
+                fixture::body_angle=initial+pi*std::min(1.f,static_cast<float>(i)*1.5f/static_cast<float>(rate));
                 publish(at,i<rate/2?101:100,nose?0x8000:0x4000);
                 // Held RT and changed LS cannot create another command or
                 // change the direction already chosen by its original edge.
@@ -817,6 +838,31 @@ int main(){
             }
             check(program::status("test")->balance.supported && program::status("test")->requests==requests+1,
                 "two original successor contacts restore support without replaying held RT");
+            const auto evidence=program::status("test")->balance.turn;
+            check(evidence.status==skater_control::BalanceEpisode::PivotStatus::observed &&
+                evidence.completed_step && std::abs(evidence.board_radians)>2.6f && std::abs(evidence.body_radians)>2.6f,
+                "only independent board and hips motion plus successor support complete turn observation");
+            program::observe(0,up,at,true);masked=up;program::mask(0,masked);
+        }
+        if(!leading && !nose && rate==60) {
+            const auto started=at+1;
+            program::observe(0,rt,started,true);masked=rt;program::mask(0,masked);
+            for(unsigned i=1;i<=60;++i) {
+                at=started+static_cast<std::uint64_t>(i)*1000/60;
+                fixture::motion_missing=i==5;
+                if(i==30)fakie=!fakie;
+                publish(at,i<30?101:100,0x4000);
+                program::observe(0,rt,at,true);
+                check(program::hold("test",program::Hold::balance,true,at,balance_identity.input_sequence).empty(),
+                    "missing motion evidence does not revoke independently supported balance input");
+                masked=rt;program::mask(0,masked);
+            }
+            const auto native_balance=program::status("test")->balance;
+            check(native_balance.supported && native_balance.holding &&
+                native_balance.turn.status==skater_control::BalanceEpisode::PivotStatus::rejected &&
+                native_balance.turn.rejection==skater_control::BalanceEpisode::PivotRejection::motion,
+                "missing native body observation rejects only the evidence, never fabricates rotation or an actuator defect");
+            fixture::motion_missing=false;
             program::observe(0,up,at,true);masked=up;program::mask(0,masked);
         }
         check(!program::hold("other",program::Hold::balance,true,at).empty(),"foreign plugin cannot renew balance");

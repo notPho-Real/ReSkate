@@ -86,6 +86,31 @@ directions and all four permission-denial cases. These are delivery and
 ownership tests, not new native physical Pivot acceptance. Board/body rotation,
 native score and complete migrated gameplay remain exact-candidate native gates.
 
+### Physical turn evidence and Luau meter
+
+Published Pivot connection: 005f2b4e8e06297900260fd7d6fdb09a01d18f97,
+[CI 46745581173](https://github.com/notPho-Real/ReSkate/actions/runs/46745581173).
+Windows preflight rejected an implicit int-to-int16 conversion in the new test
+direction list under warnings-as-errors. The fixture now uses an explicitly
+typed array. Other preflight gates passed; this is a test-compilation correction.
+
+The next source batch connects the retained physical Pivot verifier to the
+original physics callback's native board-reference and hips observations.
+Pointer-free receipts distinguish tracking, rejected evidence and observed
+physical turn, retaining the unchanged board/body thresholds and successor gate.
+Missing body data rejects evidence while preserving independently valid input
+and balance ownership. No score or bank is inferred. The composed production
+fixture passes 15,025 checks, including delayed hips convergence and missing
+motion; strict warnings and ASan/UBSan pass. API and host-test units compile;
+host tests retain exact 64-bit identities and permission denial.
+
+The Manual meter now lives in the development Luau module using the existing
+overlay API. It retains the previous layout, physical lean direction, distinct
+bail/putdown endpoints and stable position while native turn support is pending.
+The real Luau runner covers valid/invalid sources, endpoint direction, scaling
+and support suspension. Public gameplay activation and native visual acceptance
+remain pending; this is not a replacement presentation-only owner candidate.
+
 ## Latest migration checkpoint
 
 Latest downloaded and identity-verified migration build:

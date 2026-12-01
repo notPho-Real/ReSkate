@@ -396,3 +396,15 @@ Luau pauses dynamics while support is unavailable and retains the meter; it
 does not reset balance duration at the successor. Cancellation, owner replacement,
 native interlock loss, expired renewal and unload stop playback. Rejected and
 held triggers cannot become delayed turns when support returns.
+
+
+Balance receipts also include turn evidence: status (inactive, tracking, rejected
+or observed), rejection reason, exact transition/episode/completed_step identities,
+original started_at/completed_at, and independent board_radians/body_radians.
+The existing physical verifier requires same-owner original board-reference and
+hips observations, supported rotation and a settled successor. Delayed hips
+convergence retains the original bounded window and unchanged tolerances.
+Missing or invalid physical observation rejects the evidence without cancelling
+an otherwise independently admitted native action. An observed turn is not
+native trick scoring or a bank receipt. No pose pointer or arbitrary state access
+is exposed; the same interval observation permissions apply.

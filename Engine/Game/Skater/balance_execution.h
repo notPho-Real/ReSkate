@@ -25,6 +25,7 @@ struct BalanceReceipt {
     int direction{};
     std::uint64_t input_sequence{},recognized_at{},episode{},integration_step{};
     bool releasing{};
+    BalanceEpisode::PivotEvidence turn{}; // Independent original board/body evidence, not native score.
 };
 class BalanceExecution {
 public:
@@ -54,6 +55,7 @@ public:
         turn_link_={direction_,now,0,frame.owner_generation,frame.stance_and_push&0x20u,
             sequence,frame.physics_step,frame.contact_generation,false};
         turn_link_.orientation=frame.orientation;
+        (void)episode_.begin_pivot(now,frame,motion_,now);
         return true;
     }
     // Native phase admission only. Physical board/body rotation remains the
@@ -64,6 +66,7 @@ public:
     RevertPlayback::Output turn_output(const Frame& frame,std::uint64_t now,bool permitted) noexcept {
         return turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
     }
+    bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
@@ -71,15 +74,18 @@ public:
     void stop() noexcept {
         neutral_pending_=neutral_pending_ || delivered_;
         pending_=false;input_.cancel();turn_.cancel();turn_link_={};
+        episode_.observe_pivot({}, {}, 0);
     }
     void putdown(const Frame& frame,std::uint64_t now) noexcept {
         stop();
         (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),true,frame.physics_step);
     }
-    void observe(const Frame& frame) noexcept {
+    void observe(const Frame& frame,const BalanceEpisode::PivotMotion& motion={}) noexcept {
+        motion_=motion;
         release_.retire_observed(frame.sampled_at,frame);
         turn_link_.observe(BalanceTurnLink::Observation::from_frame(frame));
         (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300);
+        episode_.observe_pivot(frame,motion,pending_turn(frame,frame.sampled_at));
         if(episode_.ended())stop();
         const auto admitted=admission_.sample(frame.sampled_at,frame,frame.valid,input_.busy());
         episode_.admit(frame,admitted);
@@ -149,7 +155,7 @@ public:
     }
     BalanceReceipt receipt(std::uint64_t now) const noexcept {
         return {pending_,input_.busy(),episode_.actuatable(now),episode_.airborne(),episode_.ended(),
-            direction_,sequence_,at_,episode_.serial(),episode_.integration_step(),release_.pending()};
+            direction_,sequence_,at_,episode_.serial(),episode_.integration_step(),release_.pending(),episode_.pivot_evidence()};
     }
 private:
     static bool fresh(const Frame& frame,std::uint64_t now) noexcept {
@@ -185,6 +191,7 @@ private:
     BalanceEpisode episode_;
     BalanceRelease release_;
     BalanceTurnLink turn_link_;
+    BalanceEpisode::PivotMotion motion_{};
     RevertPlayback turn_;
     Frame origin_{};
     int direction_{};
