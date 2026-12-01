@@ -505,5 +505,37 @@ int main(){
         }
     }
     program::cancel_all();
+    setup_ground();launch.rules.resize(1);launch.rules[0].action=program::Action::nollie;
+    check(program::configure("test",launch,210000).empty(),"held publication-gap fixture configures");
+    program::observe(0,up,210000,true);program::observe(0,a_down,210001,true);
+    masked=a_down;program::mask(0,masked);
+    fixture::step(210017);fixture::action_published=false;
+    program::observe(0,a_down,210018,true);masked=a_down;program::mask(0,masked);
+    check(masked.right_y==32767 && program::status("test")->gesture.phase==program::GestureDelivery::Phase::holding,
+        "a publication gap retains an already admitted hold under the authenticated transport owner");
+    program::observe(0,up,210019,true);masked=up;program::mask(0,masked);
+    check(masked.right_y==32767,"missing current action authority cannot release the held native recipe");
+    const auto gap_release=program::press("test",12,0,false,210019);
+    check(gap_release && gap_release->released && !gap_release->release_origin.valid,
+        "a missing release publication stays missing in the original receipt");
+    fixture::action_published=true;program::observe(0,up,210020,true);masked=up;program::mask(0,masked);
+    check(masked.right_y==-32767 && program::status("test")->gesture.released_at==210019,
+        "restored current authority releases only the original owned hold without rewriting its physical timestamp");
+    program::cancel_all();setup_ground();
+    check(program::configure("test",selected,211000).empty(),"pending decision publication gap configures");
+    program::observe(0,up,211000,true);program::observe(0,a_down,211001,true);
+    held=program::status("test")->gesture;
+    choice={held.press_sequence,0,held.press_sequence,0,program::Action::nollie};
+    fixture::action_published=false;
+    check(program::decide("test",choice,211002)=="native action publication pending" &&
+        program::status("test")->gesture.phase==program::GestureDelivery::Phase::awaiting,
+        "missing publication defers a valid pending choice without granting new action authority");
+    fixture::action_published=true;
+    check(program::decide("test",choice,211003).empty(),"the same exact pending choice can use restored current authority");
+    fixture::action_published=false;fixture::gesture_permitted=false;
+    program::observe(0,a_down,211004,true);
+    check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::cancelled,
+        "a publication gap cannot conceal an independent native action interlock");
+    fixture::gesture_permitted=true;program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

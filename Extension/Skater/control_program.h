@@ -40,10 +40,17 @@ struct Status {
     skater_control::ActionDelivery::Snapshot delivery{};
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
 };
+struct Capture {
+    bool known{};
+    std::uint64_t at{};
+    input::PadOutput pad{};
+    skater_control::Frame origin{};
+};
 struct Press {
     input::ControlToken control{};
     std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{},tail{};
     skater_control::Frame origin{},current{},release_origin{};
+    Capture capture{};
     bool released{},claimed{},lost{};
 };
 // Read latest, read next after a cursor, or atomically claim an exact original

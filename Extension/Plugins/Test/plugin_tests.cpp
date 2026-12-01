@@ -7072,12 +7072,16 @@ void plugins_claim_original_program_presses() {
     observed.origin.physics_step=10;observed.origin.sampled_at=999;
     observed.release_origin=observed.origin;observed.release_origin.sampled_at=1009;
     observed.origin.owner={1,2,3,4,5};observed.origin.state=100;observed.origin.mode=1;
+    observed.capture={true,1019,{0x1000,31,255,-32768,32767,123,-456},observed.origin};
     environment.fake.input_press_result=observed;
     host.apply({script("press_owner", R"(
         local p=reskate.input.program_press(16)
         assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
         assert(p.cursor=="9007199254740993" and p.tail=="18446744073709551615" and not p.lost)
         assert(p.released and p.release_sequence=="18446744073709551615" and p.release_at==1010)
+        assert(p.capture.known and p.capture.at==1019 and p.capture.buttons==0x1000)
+        assert(p.capture.left_x==-32768 and p.capture.left_y==32767 and p.capture.right_x==123 and p.capture.right_y==-456)
+        assert(p.capture.left_trigger==31 and p.capture.right_trigger==255 and p.capture.context.owner_episode=="7")
         assert(p.origin.valid and p.origin.owner_episode=="7" and p.origin.contact_revision=="8")
         assert(p.origin.action_revision=="9" and p.origin.step=="10" and p.origin.sampled_at==999)
         assert(p.release_origin.valid and p.release_origin.sampled_at==1009 and p.release_origin.owner==nil)

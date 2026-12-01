@@ -58,7 +58,10 @@ timestamps, ordering, whole-footprint consumption and expiry remain intact.
 Startup-held input establishes a baseline without presses. Missing original
 context cannot be repaired by attributing a later observation to an old edge.
 A publication gap may retain authenticated transport ownership but grants no
-native action authority.
+new native action authority. An already admitted held setup is retained while
+that owner proof remains fresh; selecting or releasing a new action waits for
+current correlation. Physics observations and independent native interlocks can
+still cancel the hold. A missing original observation remains explicitly missing.
 
 ## Native held launch gestures
 
@@ -136,8 +139,11 @@ delivered, retargeting is refused.
 
 Status returns activation_cursor and decision_dependency as exact strings.
 Subscribe at activation_cursor, not a later tail that could lose a quick first
-press. On an evidence-change refusal, reread the current receipt; do not
-reinstall the program or manufacture an edge. Plugin unload and the normal
+press. On an evidence-change or native-publication-pending refusal, reread the current
+receipt; do not reinstall the program or manufacture an edge. Ending an
+already-owned hold may freeze its selection from earlier authenticated evidence
+within the native lease; it cannot repair a missing release observation or admit
+a new LT setup. Native execution still requires current correlated authority. Plugin unload and the normal
 native cancellation paths revoke pending decisions too.
 
 The Arcade Controls Luau adapter merges A/LT records through one common journal
@@ -189,6 +195,16 @@ meaningful only when released; it is the original release observation. Those obs
 contain valid, owner_episode, contact_revision, action_revision, step,
 airborne_episode, air_departure, sampled_at, state, mode, airborne and rail_family.
 All generation identities are exact decimal strings. No pointers are serialized.
+
+capture contains the latest original packet from this program's capture, read
+atomically with tail: known, at, buttons, left_x, left_y, right_x, right_y,
+left_trigger, right_trigger and context (the original native observation).
+Axes are signed native 16-bit values and triggers are 0–255. known is false
+until the first physical packet; context.valid can independently be false.
+Use capture.at/context to advance input policy through that cutoff, not the
+later client read's observed_at/current. Otherwise a delayed publication can
+appear older than a policy clock incorrectly advanced by the client.
+This is observation only, behind the same four permissions as press reads.
 
 program_press(control, sequence) atomically claims that exact original press and
 its release when present. sequence must be a canonical nonzero decimal string.

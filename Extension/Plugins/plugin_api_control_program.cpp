@@ -184,6 +184,16 @@ int press(lua_State* L) {
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
     native_frame(L,value->release_origin);lua_setfield(L,-2,"release_origin");
+    lua_createtable(L,0,10);
+    field_bool(L,"known",value->capture.known);
+    field_number(L,"at",static_cast<double>(value->capture.at));
+    field_number(L,"buttons",value->capture.pad.buttons);
+    field_number(L,"left_x",value->capture.pad.left_x);field_number(L,"left_y",value->capture.pad.left_y);
+    field_number(L,"right_x",value->capture.pad.right_x);field_number(L,"right_y",value->capture.pad.right_y);
+    field_number(L,"left_trigger",value->capture.pad.left_trigger);
+    field_number(L,"right_trigger",value->capture.pad.right_trigger);
+    native_frame(L,value->capture.origin);lua_setfield(L,-2,"context");
+    lua_setfield(L,-2,"capture");
     return 1;
 }
 std::uint64_t exact_field(lua_State* L,int table,const char* name,bool nonzero=false) {

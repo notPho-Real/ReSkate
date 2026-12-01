@@ -29,8 +29,11 @@ remain preserved. No accepted release or native baseline was overwritten.
 
 Published setup/launch source: 2dc387a594865c455ebf07db25bd0e0077b810fa.
 [CI 46706589441](https://github.com/notPho-Real/ReSkate/actions/runs/46706589441)
-has passed its targeted Windows gate; full Windows/runtime validation is running.
-The next source batch adds owned immediate ground-to-AIR flip admission.
+has passed targeted Windows and Windows preflight; full runtime validation is running.
+Immediate-flip source 081cc226980474051bfcce00fb68589b242016ec is published,
+with [development CI 46710559096](https://github.com/notPho-Real/ReSkate/actions/runs/46710559096).
+The current follow-up preserves owned holds across publication gaps and binds
+Lua policy time to the original controller capture rather than client read time.
 
 ### Implemented migration source
 
@@ -69,13 +72,14 @@ is shared; no new address, state write or authored animation is introduced.
 
 ### Verification and remaining work
 
-The setup/launch handoff and immediate flip follow-up pass 201 production
+The setup/launch handoff and immediate flip follow-up pass 210 production
 input-program checks under strict warnings and ASan/UBSan, plus all thirteen
 affected CTest suites. The accepted-controller session suite retains its 14,255
 checks; its lifecycle suite now passes 1,240 checks. Real Luau
 tests cover original A/LT ordering, complete taps between 30/60/120 Hz callbacks,
 Pressure classification, frozen release identity, exact large sequence IDs,
-history loss and a concurrent capture publication race. The actual plugin API
+history loss, concurrent capture publication, a missing A-release observation
+and delayed original input publication after a client read. The actual plugin API
 and host permission-test translation units compile locally; Windows host-test
 execution is pending for this new change. Native gameplay has not been rerun.
 
@@ -85,6 +89,13 @@ selection releases at native cadence without another script callback. A new LT
 dependency invalidates a stale choice; a physical hold deadline prevents a
 short-press choice from executing as Pressure. Unsupported selection delivers
 no substitute recipe. Original A release freezes the selected identity.
+An authenticated publication gap now retains only an already admitted hold.
+New selection and release wait for current correlation; native ownership loss
+or an independent action interlock still cancels it. Original missing frame
+flags remain missing. The native receipt includes the original packet and its
+capture time/context at the same journal cutoff, so later client read time does
+not invalidate delayed physical events.
+
 The client callback latency and actual native cancellation behavior still need
 exact-candidate measurement; offline delivery tests do not prove a jump.
 

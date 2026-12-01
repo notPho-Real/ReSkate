@@ -34,6 +34,7 @@ function Input:poll(status)
     -- not skip an A edge that arrived after the earlier channel read.
     local snapshot=self.read(12)
     if not snapshot or snapshot.lost then return nil,"original input ownership was lost" end
+    if not snapshot.capture.known then return self.selection end
     local cutoff=snapshot.tail
     local function append(control,receipt)
         local function event(sequence,at,frame,released)
@@ -71,7 +72,20 @@ function Input:poll(status)
     end
     table.sort(events,function(a,b) return later(b.sequence,a.sequence) end)
     for _,event in events do
-        if not event.frame or not event.frame.valid then return nil,"original input context is unavailable" end
+        if not event.frame or not event.frame.valid then
+            -- Ending an already owned A hold creates no new setup choice.
+            -- Use only its earlier authenticated frame, never a later native
+            -- state attributed to the release. Native execution still waits
+            -- for current correlation and may cancel this command.
+            local before=self.last_frame
+            if event.control~=12 or not event.released or self.command~=event.receipt.sequence
+                or status.gesture_press~=self.command or not before or not before.valid
+                or before.owner_episode~=event.receipt.origin.owner_episode
+                or event.at<before.sampled_at or event.at-before.sampled_at>150 then
+                return nil,"original input context is unavailable"
+            end
+            event.frame=before
+        end
         if not self.policy.clocked then self:sample(event.at,event.frame) end
         if event.control == 16 then
             if not event.released then
@@ -88,6 +102,7 @@ function Input:poll(status)
             self.released=false
         end
         self:sample(event.at,event.frame)
+        self.last_frame=event.frame
         if event.control == 12 then
             if event.released and self.command == event.receipt.sequence then
                 self.selection,self.deadline=self.policy:decision(true)
@@ -99,7 +114,10 @@ function Input:poll(status)
     end
     -- A completed command keeps the choice at its physical release, even if
     -- LT changed later in this callback. A held command follows the policy clock.
-    self:sample(snapshot.observed_at,snapshot.current)
+    if snapshot.capture.context.valid then
+        self:sample(snapshot.capture.at,snapshot.capture.context)
+        self.last_frame=snapshot.capture.context
+    end
     if not self.released then self.selection,self.deadline=self.policy:decision(self.command ~= nil) end
     if not self.command or status.gesture_press ~= self.command
         or (status.gesture_delivery ~= "awaiting" and status.gesture_delivery ~= "holding"
@@ -116,7 +134,8 @@ function Input:poll(status)
     if not ok then
         -- Capture may publish a release after status was read. Retry from its
         -- new receipt; never reinstall the program or fabricate a fresh edge.
-        if why == "physical selection evidence changed" or why == "native release is already delivered" then
+        if why == "physical selection evidence changed" or why == "native release is already delivered"
+            or why == "native action publication pending" then
             return self.selection,why
         end
         return nil,why

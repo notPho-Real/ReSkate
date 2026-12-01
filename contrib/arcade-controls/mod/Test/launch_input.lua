@@ -21,6 +21,9 @@ local function harness(cursor)
         if not row and query then return nil end
         local copy=if row then table.clone(row) else {sequence="0",cursor=cursor or "0",released=false}
         copy.tail=self.tail;copy.observed_at=self.now;copy.current=frame(self.now,self.air,self.owner)
+        local captured_at=self.capture_at or self.now
+        copy.capture={known=true,at=captured_at,context=frame(captured_at,self.air,self.owner)}
+        if self.unpublished then copy.current.valid=false;copy.capture.context.valid=false end
         return copy
     end
     function h:edge(control,sequence,at,released)
@@ -132,4 +135,19 @@ h:edge(12,"1",1001,false);h:poll(1002)
 h:edge(12,"2",1003,true);h:poll(1004)
 h:edge(12,"3",1005,false);h:poll(1006)
 assert(#h.calls==2 and h.calls[2].press=="3","a fresh launch owns a new decision")
+h=harness()
+h:edge(16,"1",1001,false);h:edge(16,"2",1002,true)
+h:edge(12,"3",1003,false);h:poll(1004)
+h:edge(12,"4",1005,true);h.rows[12][1].release_origin.valid=false
+h.unpublished=true
+assert(h:poll(1006)=="nollie" and #h.calls==1 and not h.rows[12][1].release_origin.valid,
+    "an owned A release freezes from earlier evidence without repairing the missing original observation")
+h=harness()
+h:edge(16,"1",1001,false);h.rows[16][1].origin.valid=false
+local missing=h:poll(1002)
+assert(missing==nil and #h.calls==0,"an unobserved new LT cannot borrow a later ground frame")
+h=harness()
+h.capture_at=1000;h:poll(1002)
+h:edge(16,"1",1001,false);h:edge(16,"2",1002,true);h.capture_at=1002
+assert(h:poll(1003)=="nollie","client read time must not advance policy past a later-published original input")
 print("Original A/LT merge, native decision lifetime and 30/60/120 Hz launch policy checks passed")

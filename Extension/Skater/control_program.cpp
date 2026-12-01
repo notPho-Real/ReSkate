@@ -54,10 +54,11 @@ input::PhysicalControls previous{};
 std::int16_t direction{};
 bool baselined{};
 Status progress{};
+Capture captured{};
 skater_actions::StickTickClock gesture_clock;
 skater_actions::StickPlayback gesture_playback;
 std::uint64_t gesture_tick{},gesture_step{},gesture_setup_tick{},physical_at{};
-bool gesture_setup_delivered{};
+bool gesture_setup_delivered{},gesture_observation_current{};
 struct PendingDecision {
     bool active{},acknowledged{},release_delivered{};
     std::uint32_t controls{};
@@ -118,9 +119,9 @@ void clear_locked() noexcept {
     actor::release_session(session);
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
-    journal.reset();presses.reset();previous={};direction=0;baselined=false;progress={};
+    journal.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
-    gesture_setup_delivered=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
+    gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;
 }
 bool current_locked() noexcept {
@@ -272,9 +273,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     }
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;
+    journal.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
-    gesture_setup_delivered=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
+    gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;
     progress.activation_cursor=journal.tail_cursor().after;
 
@@ -311,7 +312,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now))return std::nullopt;
     const auto baseline=[&](bool lost=false) {
-        Press value;value.observed_at=now;value.current=observed.action;
+        Press value;value.capture=captured;value.observed_at=now;value.current=observed.action;
         value.cursor=journal.tail_cursor().after;value.tail=value.cursor;value.lost=lost;return value;
     };
     const auto events=journal.events();
@@ -361,7 +362,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     result.control=retained.press.token;result.sequence=retained.press.sequence;result.at=retained.press.at;
     result.release_sequence=retained.release.sequence;result.release_at=retained.release.at;result.observed_at=now;
     result.cursor=retained.press.sequence;result.tail=journal.tail_cursor().after;result.origin=retained.press.origin;result.current=observed.action;
-    result.release_origin=retained.release.origin;
+    result.release_origin=retained.release.origin;result.capture=captured;
     result.released=retained.released;result.claimed=retained.owner==1;return result;
 }
 std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
@@ -382,6 +383,8 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
        (decision.valid_until>now && decision.valid_until-now>input::SequenceProgram::maximum_window_ms)))
         return "selection validity is outside its original input window";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    if(same_rider(observed.binding,current_owner) && !observed.action.valid && actor::permits_gesture(session,rider))
+        return "native action publication pending";
     if(!same_rider(observed.binding,current_owner) || !ground_setup(observed.action) ||
        observed.action.stance_and_push!=gesture_origin.stance_and_push ||
        !actor::permits_gesture(session,rider)){cancel_gesture();return "native held action ownership changed";}
@@ -407,6 +410,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!permitted || !physical || !current_locked()){clear_locked();return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now)){clear_locked();return;}
+    gesture_observation_current=observed.action.valid;
+    captured={true,now,*physical,observed.action};physical_at=now;
     const input::PhysicalControls raw{physical->buttons,physical->left_x,physical->left_y,
         physical->left_trigger,physical->right_trigger};
     const auto digital=input::normalize_controls(raw,now,true,program->definition.gates);
@@ -439,8 +444,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(pending_decision.active && !pending_decision.acknowledged &&
        now-progress.gesture.pressed_at>150)cancel_gesture();
     if(gesture_playback.busy() || pending_decision.active) {
-        if(!observed.action.valid || !actor::permits_gesture(session,rider) ||
-           observed.action.stance_and_push!=gesture_origin.stance_and_push)
+        // A valid transport owner may outlive a phase-publication gap. Keep
+        // its already admitted hold, but neither select nor release a new
+        // native action until correlation returns. Physics can still revoke it.
+        if(!actor::permits_gesture(session,rider) ||
+           (observed.action.valid && observed.action.stance_and_push!=gesture_origin.stance_and_push))
             cancel_gesture();
         else if(!progress.gesture.release_sequence) {
             for(const auto& event:journal.events()) {
@@ -549,7 +557,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(gesture_playback.busy()) {
         // Even a tap completed between native deliveries must deliver setup on
         // a prior physics step. Input polls cannot advance the native clock.
-        if(progress.gesture.release_sequence && gesture_setup_delivered && gesture_tick>gesture_setup_tick &&
+        if(gesture_observation_current && progress.gesture.release_sequence && gesture_setup_delivered && gesture_tick>gesture_setup_tick &&
            decision_current(physical_at)) {
             gesture_playback.release(gesture_tick);launch_release_sent=true;
             if(pending_decision.active)pending_decision.release_delivered=true;
