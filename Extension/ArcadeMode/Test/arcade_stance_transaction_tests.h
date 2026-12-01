@@ -93,6 +93,40 @@ inline unsigned run() {
             ++f.sequence;f.edge();
         }
     }
+    // The selected sampler releases its real clip controller within each native
+    // job. Address reuse or replacement is not a persistent actor lifetime.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance}) {
+        Fixture f(preferred,relative);require(f.start(),"scoped native clip fixture admits original RT");
+        const auto sample=[&](float tick,std::uint64_t serial,std::uintptr_t instance,bool commit=false,bool exit=false) {
+            f.sample(16,tick,true,commit,exit);f.port.observation.clip_asset=0x70000;
+            f.port.observation.job_serial=serial;f.port.observation.instance_retired=true;
+            f.port.observation.actor=instance;f.poll();
+        };
+        sample(10,20,0x60000);sample(11,22,0x61000);
+        f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        sample(12,24,0x60000,true);f.pose(f.transaction.plan().target.leading());sample(13,26,0x62000,false,true);
+        require(f.transaction.phase()==StanceTransactionPhase::settling,"retired native instances keep one clip transaction without inventing a persistent actor");
+        for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,13,false);
+        require(f.transaction.phase()==StanceTransactionPhase::completed,"scoped execution still requires persistent physical and consumer proof");
+    }
+    for(unsigned fault=0;fault<8;++fault) {
+        Fixture f;require(f.start(),"scoped identity negative admits original RT");
+        f.sample(16,10);f.port.observation.clip_asset=0x70000;f.port.observation.job_serial=20;
+        f.port.observation.instance_retired=true;f.poll();
+        f.sample(16,11);f.port.observation.clip_asset=0x70000;f.port.observation.job_serial=21;
+        f.port.observation.instance_retired=true;
+        if(fault==0)f.port.observation.instance_retired=false;
+        if(fault==1)f.port.observation.clip_asset=0x71000;
+        if(fault==2)f.port.observation.job_serial=19;
+        if(fault==3)f.port.observation.job_serial=20;
+        if(fault==4)f.port.observation.graph=0x51000;
+        if(fault==5)f.port.observation.job_serial=0;
+        if(fault==6)f.port.observation.animation_tick=9;
+        if(fault==7){f.port.observation.animation_active=false;f.port.observation.animation_exited=true;}
+        f.poll();require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1,
+                        "unretired, foreign, rewound, duplicate-advanced or forged exit receipts cannot continue a scoped clip transaction");
+    }
     for(unsigned unavailable=0;unavailable<9;++unavailable) {
         Fixture f;
         if(unavailable==0)f.port.capabilities.request=false;

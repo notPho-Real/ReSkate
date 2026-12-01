@@ -110,6 +110,12 @@ struct StanceNativeObservation {
     float animation_tick{};
     RidingStance source_snapshot{},committed_stance{};
     bool animation_active{},commit_event{},animation_exited{},cancelled{};
+    // For scoped clip sampling these are historical native job receipts, not a
+    // persistent controller. A different instance is admissible only after the
+    // preceding one retired, within the same graph and exact source asset.
+    std::uintptr_t clip_asset{};
+    std::uint64_t job_serial{};
+    bool instance_retired{};
 };
 enum class StanceCleanup { pending,restored,native_owner_released,unavailable };
 enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
@@ -133,7 +139,7 @@ public:
         if(!port.request(plan_)){plan_={};return false;}
         capabilities_=capabilities;phase_=StanceTransactionPhase::requested;
         last_poll_=now;last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
-        graph_=actor_=0;advanced_=committed_=exited_=false;native_tick_=0;
+        graph_=actor_=clip_asset_=0;job_serial_=0;instance_retired_=false;advanced_=committed_=exited_=false;native_tick_=0;
         commit_step_=exit_step_=settled_at_=settled_step_=stable_steps_=0;
         cleanup_completion_=false;return true;
     }
@@ -169,12 +175,27 @@ public:
            !std::isfinite(observation.animation_tick)){cancel(StanceStop::invalid_native_evidence,now,port);return;}
         if(observation.cancelled){cancel(StanceStop::native_cancelled,now,port);return;}
         if(observation.animation_active) {
-            if(!observation.graph || !observation.actor ||
-               (actor_ && (actor_!=observation.actor || graph_!=observation.graph)) ||
-               (actor_ && observation.animation_tick<native_tick_)){cancel(StanceStop::invalid_native_evidence,now,port);return;}
+            const bool scoped=observation.job_serial!=0;
+            const bool scoped_valid=scoped && observation.clip_asset && observation.instance_retired &&
+                (!actor_ || (job_serial_ && instance_retired_ && clip_asset_==observation.clip_asset &&
+                    observation.job_serial>=job_serial_ &&
+                    (observation.job_serial!=job_serial_ ||
+                     (observation.actor==actor_ && observation.animation_tick==native_tick_))));
+            const bool persistent_valid=!scoped && !observation.clip_asset && !observation.instance_retired && !job_serial_ &&
+                (!actor_ || actor_==observation.actor);
+            if(!observation.graph || !observation.actor || (!scoped_valid && !persistent_valid) ||
+               (actor_ && graph_!=observation.graph) || (actor_ && observation.animation_tick<native_tick_)) {
+                cancel(StanceStop::invalid_native_evidence,now,port);return;
+            }
             if(actor_ && observation.animation_tick>native_tick_)advanced_=true;
             graph_=observation.graph;actor_=observation.actor;native_tick_=observation.animation_tick;
+            clip_asset_=observation.clip_asset;job_serial_=observation.job_serial;instance_retired_=observation.instance_retired;
             if(phase_==StanceTransactionPhase::requested)phase_=StanceTransactionPhase::animating;
+        }
+        if((observation.commit_event || observation.animation_exited) &&
+           (observation.clip_asset!=clip_asset_ || observation.job_serial!=job_serial_ ||
+            observation.instance_retired!=instance_retired_)) {
+            cancel(StanceStop::invalid_native_evidence,now,port);return;
         }
         if(observation.commit_event) {
             if(!advanced_ || !actor_ || observation.actor!=actor_ || observation.graph!=graph_ ||
@@ -261,7 +282,9 @@ private:
     StanceStop stop_{};
     std::uint64_t serial_{},retired_sequence_{},last_poll_{},last_step_{},last_sample_{},commit_step_{},exit_step_{};
     std::uint64_t settled_at_{},settled_step_{},stable_steps_{},cleanup_started_{},cleanup_polled_{};
-    std::uintptr_t graph_{},actor_{};
+    std::uintptr_t graph_{},actor_{},clip_asset_{};
+    std::uint64_t job_serial_{};
+    bool instance_retired_{};
     float native_tick_{};
     bool advanced_{},committed_{},exited_{},cleanup_completion_{};
 };

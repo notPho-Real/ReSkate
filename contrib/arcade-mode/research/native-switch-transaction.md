@@ -828,3 +828,12 @@ client invokes it yet. Physical crossing/support, appropriate commitment timing
 and persistent downstream interpretation still gate RT availability. Focused
 strict and sanitizer tests pass5,584 checks, including both Boolean directions,
 local/inherited/default sources, duplicates and failed publication.
+
+The original-RT coordinator now accepts scoped native clip receipts alongside
+persistent native actors. Scoped observations retain the exact clip asset and
+monotonic job serial, and require retirement of each real controller. An address
+change or reuse does not pretend that a native actor stayed alive across jobs.
+Changed graphs/assets, unretired instances, rewound jobs, clock advancement on a
+duplicate job and mismatched commit/exit receipts cancel. Physical support,
+commitment, downstream interpretation and persistent target stance remain
+independent gates. Strict and sanitizer coordinator tests pass5,676 checks.
