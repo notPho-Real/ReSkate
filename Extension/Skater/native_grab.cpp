@@ -609,15 +609,15 @@ static void maintain(bool gameplay) noexcept {
     const bool missing_assets=!assets_ready.load() ||
         !native_assets_current(std::span{assets}.subspan<8>(),guid_is);
     if (missing_assets && GetTickCount64()>=retry_at) {
-        retry_at=GetTickCount64()+1000;const auto find=game::native_data().find_asset;
-        if (find) {
+        retry_at=GetTickCount64()+1000;const auto find_asset=game::native_data().find_asset;
+        if (find_asset) {
             bool complete=true;
             for (auto& a:assets) {
                 if (guid_is(a.object,a.guid)) continue;
                 a.object=0;
                 for (std::uint16_t domain=0;domain<contract::domain_count;++domain) {
                     if (!pointer(image+contract::domain_owners+contract::pointer_stride*domain)) continue;
-                    const auto object=find(domain,a.name);
+                    const auto object=find_asset(domain,a.name);
                     if (guid_is(object,a.guid)) {a.object=object;break;}
                 }
                 if (&a<&assets[8]) complete=complete && a.object;

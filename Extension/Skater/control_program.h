@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab };
 constexpr const skater_actions::flips::Identity* flip_identity(Action action) noexcept {
     switch(action) {
     case Action::kickflip:return skater_actions::flips::find("kickflip");
@@ -34,6 +34,8 @@ struct Rule {
     bool after_release{}; // Retain a ground command only for this program's owned pop.
     std::uint32_t decision_controls{}; // Physical channels that invalidate a script selection.
     std::optional<std::int16_t> direction; // Normalized direction at the original terminal edge; zero is neutral.
+    std::string grab; // Closed native profile name; never an animation address or ID.
+    std::uint32_t cancel_controls{}; // Caller policy for conflicting original controls.
 };
 struct Definition {
     unsigned controller{};

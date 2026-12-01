@@ -42,10 +42,11 @@ Named and rail-dependent trick selection now belongs to the plugin modules
 invalid-input checks pass in the pinned Luau VM. The bindings contain semantic
 trick keys only, with no native actor IDs or game assets. No catalog expansion.
 
-The runtime connection remains incomplete. The new input-program interface can
-claim original physical presses and request its limited native flip actions.
-Owner testing still requires complete launch/balance/vert wiring, lifecycle
-cleanup and exact-candidate gameplay regression on the migrated implementation.
+The runtime connection remains incomplete. The development input program connects
+original launch/setup input, automatic pushing, directional single flips, basic
+and directional grabs, Manual/Nose and physical Pivot requests. Owner testing
+still requires the remaining supported actions, vert, complete combo/lifecycle
+wiring and exact-candidate gameplay regression on the migrated implementation.
 
 Automatic-push selection is also ported to `push.lua`, with 1,874 comparisons
 against the retained C++ policy: analog cone boundaries, 30/60/120 Hz sample
@@ -92,14 +93,15 @@ The native-program development module now connects automatic pushing through
 program_hold("push", ...) and the existing board.motion observation. It shares
 the original controller journal and single output owner with setup, launch and
 immediate flips. This remains incomplete gameplay wiring, not an owner-test
-package; balance/Pivot, vert, camera and the remaining supported actions still
-need their plugin execution paths and exact-candidate native regression.
+package; vert, camera, compound combo handoffs and the remaining supported actions
+still need their plugin execution paths and exact-candidate native regression.
 
 manual_balance.lua holds the migrated balance dynamics independently of scoring
 and contact admission. Tests replay the retained policy through original physics
 intervals with exact binary32 state comparisons, including successor transfer
-and no three-second gameplay timeout. It is not yet connected to native balance
-ownership; simulated continuity is not physical gameplay acceptance.
+and no three-second gameplay timeout. The development program connects it to
+native balance ownership and the Lua meter; simulated continuity is not physical
+gameplay acceptance.
 
 Existing single-press directional flip selection is connected in the development
 program: neutral/left Kickflip, right Heelflip, up Impossible, down Pop Shove-It,
@@ -107,3 +109,10 @@ and the existing diagonal Hardflip/Inward/Varial identities. Both ordinary and
 Nollie actors use the shared native catalog. Original input direction is captured
 at X, including immediate released-pop follow-ups. This is offline routing
 evidence, not native acceptance of the migrated gameplay package.
+
+
+The development program connects the existing basic BS, Melon, Nosegrab, FS Grab,
+Tailgrab, Japan, Benihana and Airwalk bindings to the shared native grab service.
+Original B holds/releases and native catch ownership survive quick taps and the
+program's own Ollie/Nollie handoff. Unsupported Madonna remains unavailable.
+The package entrypoint still does not activate this development program.

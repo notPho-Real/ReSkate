@@ -4,7 +4,35 @@ Updated 2026-12-01 (Pacific). Alternative control and gameplay system for ReSkat
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
-## Latest checkpoint
+## Current development connection
+
+Shared native-grab source ca648e3430b9c75207c9370649935d11c8e2c4ed is published
+in [46758212953](https://github.com/notPho-Real/ReSkate/actions/runs/46758212953).
+Policy, Linux tests/integration, targeted checks and the Mac lab pass.
+Windows preflight and full runtime/integration remain in progress.
+
+The next source batch connects eight existing single-press grab bindings in the
+development Lua program. Its closed native profile names, cancellation policy,
+original B edge/release and delivered Ollie/Nollie handoff use the same journal
+and output reservation. Unsupported Madonna is refused, never substituted.
+Native initialization/catch stays in the shared actor service; no physical
+animation or score completion is inferred from dispatch.
+
+All 17 focused input, real Lua, lifecycle and retained Revert suites pass.
+The actual production controller matrix passes 16,292 checks under strict
+warnings and ASan/UBSan, including quick release before AIR, ordinary/Nollie
+handoff, both stance mirrors at 30/60/120 Hz, held setup-trigger provenance,
+publication gaps, landing, conflicting input, focus loss and owner replacement.
+Actual API and host-test translation units compile locally; host tests include
+both permission-denial cases and unsupported-name/raw-ID rejection.
+Exact Windows execution and native gameplay remain pending.
+
+The public package still activates only presentation. Repeated actions, rail,
+vert, complete combo handoffs, camera/rotation and complete lifecycle/packaging
+remain owner-candidate gates; direct ground Switch remains separately deferred.
+The preserved native acceptance baseline has not been modified or retested.
+
+## Previous integration checkpoint
 
 The Pivot/HUD source aabd3f5aaa7e222a8da1662a4c3fe1d37985c081 passed all gates in
 [46748052230](https://github.com/notPho-Real/ReSkate/actions/runs/46748052230),

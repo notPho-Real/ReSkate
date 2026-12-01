@@ -15,7 +15,7 @@ function Program.definition(controller)
         and controller >= 0 and controller <= 3, "an original controller is required")
     local definition = {
         controller = controller,
-        capture_buttons = 0x5000, capture_triggers = 3,
+        capture_buttons = 0x7000, capture_triggers = 3,
         gates = {positive_x=13057, negative_x=12800,
             positive_y=12800, negative_y=13057, trigger=31},
         control_order = {13,14,15,12,8,16,6,9,17,7},
@@ -60,6 +60,20 @@ function Program.definition(controller)
             context="grounded",direction=direction,priority=2,window_ms=150,
             steps={{source="trigger",code=1,edge="press"}},
         })
+    end
+    -- These are the existing supported single-press profiles. Up-right's
+    -- unsupported Madonna binding stays unavailable; it never becomes another grab.
+    for _,direction in {0,1,2,3,4,6,7,8} do
+        local profile=Selection.named("grab",directions[direction],1)
+        assert(profile,"missing existing grab binding")
+        for _,context in {"airborne","grounded"} do
+            table.insert(definition.rules,{
+                action="grab",grab=profile,cancel_controls=0x39030,
+                context=context,direction=direction,priority=3,window_ms=300,
+                after_release=context=="grounded",
+                steps={{source="button",code=13,edge="press"}},
+            })
+        end
     end
     return definition
 end

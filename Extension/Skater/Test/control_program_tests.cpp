@@ -1,6 +1,7 @@
 #include "Extension/Skater/control_program.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/native_flip.h"
+#include "Extension/Skater/native_grab.h"
 #include "Extension/Skater/trick_gestures.h"
 #include "Extension/Skater/skater_physics.h"
 #include <cstdlib>
@@ -90,6 +91,34 @@ bool request(const NoBailSkater&,std::uint64_t ticket,std::int32_t id) noexcept 
 }
 void cancel(std::uint64_t ticket) noexcept {(void)fixture::delivery.cancel(ticket,102);}
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater&,std::uint64_t ticket) noexcept {return fixture::delivery.snapshot(ticket);}
+}
+namespace dingosdk::skater_actions::grabs {
+namespace {
+std::uint64_t owned{},next{};
+bool ready=true,permitted{},holding{};
+unsigned requests{},cancellations{},refreshes{};
+const Profile* selected{};
+Request last_request{};
+}
+std::uint64_t acquire_session() noexcept {if(owned)return 0;return owned=++next;}
+void release_session(std::uint64_t value) noexcept {
+    if(value && value==owned){owned=0;permitted=holding=false;selected=nullptr;}
+}
+void tick(std::uint64_t value,bool allowed) noexcept {if(value && value==owned)permitted=allowed;}
+bool available(std::uint64_t value) noexcept {return value && value==owned && permitted && ready;}
+void cancel(std::uint64_t value) noexcept {
+    if(value && value==owned){++cancellations;holding=false;selected=nullptr;}
+}
+void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,bool allowed) noexcept {
+    if(value && value==owned){++refreshes;holding=holding && held && allowed;}
+}
+bool request(std::uint64_t value,const NoBailSkater&,std::uint64_t,const Request& physical,const Profile* profile,bool held) noexcept {
+    if(!available(value) || !profile)return false;
+    ++requests;selected=profile;last_request=physical;holding=held;return true;
+}
+Control controls(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept {
+    return available(value) && holding && selected?selected->control():Control{};
+}
 }
 namespace {
 unsigned checks{};
@@ -1067,5 +1096,141 @@ int main(){
         program::release("test");masked=pressed;
         check(!program::mask(0,masked) && masked==pressed,"directional mappings restore original stock input on unload");
     }
+    namespace grab=skater_actions::grabs;
+    const auto grab_definition=[](std::string name) {
+        auto value=definition();value.capture_buttons=0x7000;value.capture_triggers=3;
+        value.control_order={13,14,16,17};
+        auto& rule=value.rules[0];rule.action=program::Action::grab;rule.grab=std::move(name);
+        rule.cancel_controls=0x39030;
+        rule.pattern.steps[0].code=13;
+        return value;
+    };
+    for(const auto name:{"basic_bs_grab","melon","nosegrab","indy","tailgrab","japan","benihana","airwalk"})
+    for(bool mirror:{false,true})for(unsigned rate:{30u,60u,120u}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        fixture::observed.stance_and_push=mirror?0u:0x20u;
+        const auto before=grab::requests;
+        check(program::configure("test",grab_definition(name),100).empty(),"declared grab acquires native service and output");
+        program::observe(0,up,100,true);
+        const input::PadOutput grab_button{0x2000};
+        program::observe(0,grab_button,101,true);
+        check(grab::requests==before+1 && grab::selected==grab::find(name),"original grab edge selects exact closed profile");
+        check(grab::last_request.physical_pressed_at==101 && grab::last_request.input_sequence &&
+            grab::last_request.air_episode.number==fixture::observed.airborne_episode,
+            "native request retains physical timestamp, sequence and flight");
+        auto delivered=grab_button;check(program::mask(0,delivered),"grab uses existing reserved output");
+        const auto expected=grab::physical_control(grab::find(name)->control(),mirror);
+        check(delivered.left_trigger==((expected.hands&1u)?255:0) &&
+            delivered.right_trigger==((expected.hands&2u)?255:0) && !(delivered.buttons&0x2000),
+            "native hand producer uses qualified leading-foot convention without passing original B");
+        check(delivered.right_x==expected.x && delivered.right_y==expected.y,
+            "native selector preserves vertical sign and horizontal stance interpretation");
+        std::uint64_t now=101;
+        for(unsigned frame=0;frame<rate;++frame) {
+            now+=(1000u+rate-1)/rate;fixture::step(now,rate);
+            program::observe(0,grab_button,now,true);delivered=grab_button;program::mask(0,delivered);
+        }
+        check(grab::requests==before+1 && grab::holding,"held original input renews the same request instead of replaying it");
+        fixture::action_published=false;program::observe(0,grab_button,now+1,true);
+        delivered=grab_button;program::mask(0,delivered);
+        check(grab::holding && !delivered.left_trigger && !delivered.right_trigger,
+            "publication gap retains bounded lease but supplies no uncorrelated native hand output");
+        fixture::action_published=true;program::observe(0,grab_button,now+2,true);
+        delivered=grab_button;program::mask(0,delivered);
+        check(grab::requests==before+1 && (delivered.left_trigger || delivered.right_trigger),
+            "correlation recovery never recreates the physical press");
+        program::observe(0,up,now+3,true);delivered=up;program::mask(0,delivered);
+        check(!grab::holding && !delivered.left_trigger && !delivered.right_trigger,
+            "physical release is forwarded to the existing native catch lease");
+        program::observe(0,grab_button,now+4,true);
+        check(grab::requests==before+2,"a second genuine press can request again");
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::step(now+5,rate);
+        check(!grab::holding && !grab::selected,"original landing withdraws grab ownership");
+        program::observe(0,grab_button,now+5,true);
+        fixture::observed.airborne=true;fixture::observed.state=201;fixture::observed.contacts=0;
+        ++fixture::observed.airborne_episode;fixture::step(now+6,rate);
+        program::observe(0,grab_button,now+6,true);
+        check(grab::requests==before+2,"held B never replays in a later flight");
+        program::release("test");delivered=grab_button;
+        check(!grab::owned && !program::mask(0,delivered) && delivered==grab_button,"unload releases service and original controller output");
+    }
+    for(const int pop_id:{1,16})for(bool tap_released:{false,true}) {
+        program::cancel_all();fixture::gesture_permitted=true;fixture::action_published=true;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,int id) {
+            skater_control::Sample sample{true,state,state>=200?2u:1u};
+            sample.words[1]=state>=200?0u:0xc000u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.0f/60.0f);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/60.0f,false});
+        };
+        publish(10000,100,-1);
+        auto combined=launch;combined.rules.resize(1);combined.capture_buttons|=0x2000;
+        combined.capture_triggers=3;combined.control_order={12,13,14,16,17};
+        combined.rules[0].action=pop_id==16?program::Action::nollie:program::Action::ollie;
+        auto follow=grab_definition("nosegrab").rules[0];
+        follow.pattern.required_tags=2;follow.after_release=true;follow.pattern.window_ms=300;
+        combined.rules.push_back(follow);
+        check(program::configure("test",combined,10000).empty(),"original pop plus immediate grab configures");
+        program::observe(0,up,10000,true);program::observe(0,a_down,10001,true);
+        masked=a_down;program::mask(0,masked);
+        publish(10017,103,pop_id);program::observe(0,a_down,10017,true);
+        program::observe(0,up,10019,true);masked=up;program::mask(0,masked);
+        const auto before=grab::requests;
+        program::observe(0,input::PadOutput{0x2000},10020,true);
+        if(tap_released)program::observe(0,up,10021,true);
+        check(grab::requests==before,"ground-origin B cannot manufacture AIR admission");
+        publish(10051,200,pop_id);publish(10068,201,-1);
+        program::observe(0,tap_released?up:input::PadOutput{0x2000},10068,true);
+        check(grab::requests==before+1 && grab::last_request.physical_pressed_at==10020 &&
+            grab::last_request.physical_released_at==(tap_released?10021u:0u) && grab::holding==!tap_released,
+            "quick original B follows only its own delivered pop, preserving pre-admission release");
+        program::observe(0,tap_released?up:input::PadOutput{0x2000},10069,true);
+        check(grab::requests==before+1,"completed quick tap cannot replay on the next AIR sample");
+    }
+    program::cancel_all();fixture::reset_frame();
+    fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.contacts=0xc000;
+    check(program::configure("test",grab_definition("melon"),100).empty(),"claimed ground-trigger fixture configures");
+    program::observe(0,up,100,true);
+    input::PadOutput setup{};setup.left_trigger=255;program::observe(0,setup,101,true);
+    const auto press=program::press("test",16,0,false,101);
+    const auto claimed=press?program::press("test",16,press->sequence,true,101):std::nullopt;
+    check(claimed && claimed->claimed,"Lua claims original ground setup trigger");
+    fixture::observed.airborne=true;fixture::observed.state=201;fixture::observed.contacts=0;
+    ++fixture::observed.airborne_episode;fixture::step(102);
+    setup.buttons=0x2000;const auto before_claimed=grab::requests;
+    program::observe(0,setup,102,true);
+    check(grab::requests==before_claimed+1,"held claimed setup trigger is not a new competing flight command");
+    program::cancel_all();
+    for(unsigned fault=0;fault<7;++fault) {
+        program::cancel_all();fixture::reset_frame();auto value=grab_definition("melon");
+        if(fault==0)value.rules[0].grab="madonna";
+        if(fault==1)value.capture_triggers=1;
+        if(fault==2)value.capture_buttons=0x4000;
+        if(fault==3)value.rules[0].cancel_controls|=0x2000;
+        if(fault==4)value.rules[0].pattern.steps[0].edge=input::ControlEdge::release;
+        if(fault==5)value.rules[0].cancel_controls=0x40000;
+        if(fault==6)value.rules[0].action=program::Action::kickflip;
+        check(!program::configure("test",value,100).empty(),"unsupported identity or unsafe held channel declaration is refused");
+        check(!grab::owned,"invalid declaration never acquires native grab ownership");
+    }
+    for(unsigned fault=0;fault<5;++fault) {
+        program::cancel_all();fixture::reset_frame();const auto before=grab::requests;
+        check(program::configure("test",grab_definition("nosegrab"),100).empty(),"cancellation fixture owns native grab service");
+        program::observe(0,up,100,true);program::observe(0,input::PadOutput{0x2000},101,true);
+        if(fault==0)program::observe(0,input::PadOutput{0x3000},102,true);
+        if(fault==1) {auto pad=input::PadOutput{0x2000};pad.right_trigger=255;program::observe(0,pad,102,true);}
+        if(fault==2)program::observe(0,std::nullopt,102,true);
+        if(fault==3)program::observe(0,input::PadOutput{0x2000},102,false);
+        if(fault==4) {++fixture::observed.owner_generation;program::observe(0,input::PadOutput{0x2000},102,true);}
+        check(!grab::holding && grab::requests==before+1,"conflicting input, missing controller, focus loss or owner replacement cancels without replay");
+        program::cancel_all();
+    }
+    program::cancel_all();fixture::reset_frame();
+    const auto foreign_grab=grab::acquire_session();grab::tick(foreign_grab,true);
+    check(!program::configure("test",grab_definition("melon"),100).empty() && grab::available(foreign_grab),
+        "program cannot override an unrelated native grab owner");
+    check(!fixture::session,"failed combined acquisition releases its new flip session");
+    grab::release_session(foreign_grab);
     std::cout<<checks<<" production control program checks passed\n";
 }

@@ -1,6 +1,7 @@
 #include "plugin_api.h"
 #include "plugin_game.h"
 #include "Engine/Game/Input/control_edges.h"
+#include "Engine/Game/Skater/grab_catalog.h"
 #include "lua.h"
 #include "lualib.h"
 #include <cmath>
@@ -138,6 +139,12 @@ int configure(lua_State* L) {
         else if(action=="inward_heelflip")rule.action=control_program::Action::inward_heelflip;
         else if(action=="varial_kickflip")rule.action=control_program::Action::varial_kickflip;
         else if(action=="varial_heelflip")rule.action=control_program::Action::varial_heelflip;
+        else if(action=="grab") {
+            rule.action=control_program::Action::grab;
+            rule.grab=text_field(L,row,"grab");
+            if(!skater_actions::grabs::find(rule.grab))luaL_error(L,"unsupported native grab");
+            rule.cancel_controls=number_field(L,row,"cancel_controls",0x3ffffu);
+        }
         else if(action=="ollie")rule.action=control_program::Action::ollie;
         else if(action=="nollie")rule.action=control_program::Action::nollie;
         else if(action=="select_held")rule.action=control_program::Action::select_held;

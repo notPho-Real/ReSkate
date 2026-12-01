@@ -59,7 +59,7 @@ native request consumes the command rather than replaying it after a transition.
   command whose typed action is selected later by the owning plugin.
 - decision_controls: optional 18-bit physical dependency mask for select_held.
   Dependencies must be observed in control_order and captured by the program.
-- after_release: optional boolean for grounded flip rules only. It retains an
+- after_release: optional boolean for grounded flip or grab rules. It retains an
   original ground command for this program's own released native pop.
 - context: airborne, grounded or rail, evaluated from the original terminal edge.
   Recognition is separate from native authority. The initial flip actuator
@@ -420,3 +420,35 @@ The ground follow-up path preserves the identity of its own released pop even
 after the native jump selector retires. Later stick changes cannot rewrite an
 already consumed X press. Repeated/held variants require their separate existing
 native execution contract; this change does not simulate them as single flips.
+
+
+## Held native grabs
+
+A rule with action="grab" declares a closed native grab name in grab and an
+optional 18-bit cancel_controls mask. For example, grab="nosegrab" selects the
+existing native Nose family, selector and actor profile. Raw actor IDs and
+unknown names are refused. The rule must end in a captured button press; both
+trigger channels must be captured for native hand input. Its own terminal button
+cannot be a cancellation control. Permissions remain input.write and skater.control.
+
+The plugin supplies bindings, directional selection and conflict policy. The SDK
+uses the original journal edge, timestamp, release and native flight identity.
+It forwards quick releases to the existing native lease: native actor advancement
+and pose acknowledgment determine initialization/catch, not an invented pulse.
+Only the existing hand/selector/foot controls are delivered. Stance mirroring
+uses the same qualified native leading-foot convention as the retained adapter.
+
+Grounded after_release requests can follow only this program's delivered native
+Ollie/Nollie. A pre-admission release stays released. A held trigger already
+claimed on the ground cannot become a new flight command merely through takeoff.
+Uncorrelated observations grant no hand output; original landing, conflicting
+controls, controller loss, focus loss or owner replacement cancel the lease.
+Native service and controller reservations are acquired together, with rollback
+on failure. A stale caller cannot cancel another session.
+
+The development plugin now declares the existing basic BS and seven supported
+single-press directional grabs. The unavailable Madonna binding is not mapped
+to another trick. Repeated-grab/fingerflip bindings and complete grab-to-balance
+combo acceptance are still migration work. Existing retained native playback is
+preserved independently. Program request counts prove input admission only;
+they do not prove native actor execution, animation completion or score banking.

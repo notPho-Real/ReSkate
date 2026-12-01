@@ -21,7 +21,7 @@ assert(not ok and why == "another native action session is active" and not insta
 accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
-assert(definition.controller == 2 and definition.capture_buttons == 0x5000)
+assert(definition.controller == 2 and definition.capture_buttons == 0x7000)
 assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
 assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigger==31)
 local expected={[0]="kickflip",[1]="varial_kickflip",[2]="pop_shove_it",
@@ -39,7 +39,7 @@ end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==32 and definition.balance.acquisition_ms==1200)
+assert(#definition.rules==48 and definition.balance.acquisition_ms==1200)
 assert(definition.rules[20].action=="balance_rear" and definition.rules[20].context=="grounded")
 assert(definition.rules[21].action=="balance_front" and definition.rules[22].context=="airborne")
 assert(definition.rules[20].opposed_axis and definition.rules[20].inclusive_boundary)
@@ -49,6 +49,17 @@ for index,direction in {0,1,2,3,4,6,7,8,9} do
     assert(rule.action==(if direction==1 or direction==4 or direction==7 then
         "balance_turn_backside" else "balance_turn_frontside"))
     assert(rule.steps[1].source=="trigger" and rule.steps[1].code==1)
+end
+local grabs={[0]="basic_bs_grab",[1]="benihana",[2]="tailgrab",[3]="airwalk",
+    [4]="melon",[6]="indy",[7]="japan",[8]="nosegrab"}
+at=33
+for _,direction in {0,1,2,3,4,6,7,8} do
+    for _,context in {"airborne","grounded"} do
+        local rule=definition.rules[at];at+=1
+        assert(rule.action=="grab" and rule.grab==grabs[direction] and rule.cancel_controls==0x39030)
+        assert(rule.context==context and rule.direction==direction and rule.steps[1].code==13)
+        assert(rule.after_release==(context=="grounded"))
+    end
 end
 assert(definition.control_order[1] == 13 and definition.control_order[2] == 14)
 local count = #calls

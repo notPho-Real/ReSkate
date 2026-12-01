@@ -7402,6 +7402,42 @@ void plugins_compile_bounded_input_programs() {
             "semantic flip names retain their typed native action");
     }
     }
+    {
+        TestEnvironment grab_environment;
+        Host grab_host(grab_environment,Side::client);
+        const auto grab_source=definition+R"(
+            local d=definition()
+            d.capture_buttons=0x2000;d.capture_triggers=3;d.control_order={13,16,17}
+            d.rules[1].action="grab";d.rules[1].grab="nosegrab"
+            d.rules[1].cancel_controls=0x39030;d.rules[1].steps[1].code=13
+            assert(reskate.input.program(d))
+        )";
+        grab_host.apply({script("native_grab",grab_source,R"("input.write","skater.control")")});
+        running(grab_host,"native_grab",grab_environment);
+        check(grab_environment.fake.input_program &&
+            grab_environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::grab &&
+            grab_environment.fake.input_program->rules[0].grab=="nosegrab" &&
+            grab_environment.fake.input_program->rules[0].cancel_controls==0x39030,
+            "grab API preserves the closed native identity and caller conflict policy");
+        for(const auto permissions:{R"("input.write")",R"("skater.control")",""}) {
+            TestEnvironment denied_environment;Host denied(denied_environment,Side::client);
+            denied.apply({script("denied_grab",definition+R"(
+                local d=definition();d.rules[1].action="grab";d.rules[1].grab="melon"
+                assert(not pcall(reskate.input.program,d))
+            )",permissions)});
+            running(denied,"denied_grab",denied_environment);
+            check(!denied_environment.fake.input_program_writes,"missing control permission never reaches grab backend");
+        }
+        TestEnvironment invalid_environment;Host invalid(invalid_environment,Side::client);
+        invalid.apply({script("invalid_grab",definition+R"(
+            for _,name in {"madonna","unknown","2"} do
+                local d=definition();d.rules[1].action="grab";d.rules[1].grab=name
+                assert(not pcall(reskate.input.program,d))
+            end
+        )",R"("input.write","skater.control")")});
+        running(invalid,"invalid_grab",invalid_environment);
+        check(!invalid_environment.fake.input_program_writes,"unsupported names and raw native IDs are refused");
+    }
     host.apply({script("native_program", definition + R"(
         assert(reskate.input.program(definition()))
         local s = reskate.input.program_status()
