@@ -86,3 +86,11 @@ DINGOSDK_BUILD_PLUGIN_TESTS enabled, CTest runs the actual Lua modules and compa
 setup, push and selection against the preserved C++ reference policies.
 SOURCE.json records the independently preserved package import. Subsequent
 contribution edits belong here; this is not a generated runtime dependency.
+
+
+The native-program development module now connects automatic pushing through
+program_hold("push", ...) and the existing board.motion observation. It shares
+the original controller journal and single output owner with setup, launch and
+immediate flips. This remains incomplete gameplay wiring, not an owner-test
+package; balance/Pivot, vert, camera and the remaining supported actions still
+need their plugin execution paths and exact-candidate native regression.

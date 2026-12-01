@@ -252,3 +252,32 @@ other gameplay paths still need connection. Native flip-service startup still us
 preserved runtime composition; removing that legacy dependency remains migration
 work. Measure native callback cadence and end-to-end latency on the representative
 migrated candidate before owner testing.
+
+
+## Bounded native push hold
+
+program_hold("push", active) requires input.write, skater.control, input and
+skater.read. It renews stock native push input in the caller's already reserved
+program output; it does not create another controller writer or accept a
+velocity. It is an O(1) renewal, like input.write, outside the configuration
+rate budget. A renewal lasts at most 100ms and requires fresh original capture.
+A false request is idempotent and cannot cancel another plugin's hold.
+
+The capture receipt includes push_permitted from authenticated native riding
+support. This is advisory: current ownership, contact and action interlocks are
+checked again before renewal and delivery. Physical buttons/triggers, right-stick
+preparation, stale observations, owner changes and cancellation revoke delivery.
+Native one-truck push recovery uses the same bounded support contract as the
+preserved controller. It is not proof of a sustained Manual.
+
+A launch recognized during this program's own delivered push can retain that
+specific recovery. Only the interrupted push request may clear during the
+transition; leading-foot changes or a restarted push invalidate it. The original
+receipt is never rewritten. Generic pop continuity remains strict for callers
+without this owned-push proof.
+
+The standalone plugin uses its existing automatic-push policy, original raw
+axes/capture time and reskate.board.motion().velocity. Native acceleration owns
+cadence and top speed. The module is wired to the development native program;
+the public entrypoint remains gated until the remaining gameplay systems are
+migrated and the exact package is verified in game.

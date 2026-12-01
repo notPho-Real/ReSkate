@@ -537,5 +537,94 @@ int main(){
     check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::cancelled,
         "a publication gap cannot conceal an independent native action interlock");
     fixture::gesture_permitted=true;program::cancel_all();
+    setup_ground();
+    check(program::configure("test",launch,220000).empty(),"native push uses the same existing output reservation");
+    program::observe(0,up,220000,true);
+    check(program::hold("test",program::Hold::push,true,220001).empty(),"supported ground admits a bounded native push");
+    masked=up;program::mask(0,masked);
+    check(masked.buttons==0x4000 && !masked.right_y,"native push supplies stock X without changing sticks or velocity");
+    check(!program::hold("other",program::Hold::push,true,220001).empty(),"foreign plugin cannot renew the push");
+    check(program::hold("other",program::Hold::push,false,220001).empty(),"foreign release remains harmless");
+    masked=up;program::mask(0,masked);check(masked.buttons==0x4000,"foreign release cannot cancel the owner");
+    fixture::observed.stance_and_push=0x40;fixture::observed.contacts=0x4000;fixture::step(220017);
+    program::observe(0,up,220017,true);masked=up;program::mask(0,masked);
+    check(masked.buttons==0x4000,"native pushing retains its measured one-truck recovery");
+    program::observe(0,a_down,220018,true);masked=a_down;program::mask(0,masked);
+    check(!masked.buttons && masked.right_y==32767,"original A interrupts this owned native push into a real Nollie setup");
+    fixture::observed.stance_and_push=0;fixture::step(220034);
+    program::observe(0,a_down,220034,true);masked=a_down;program::mask(0,masked);
+    check(masked.right_y==32767,"ending the owned native push does not cancel its crouch");
+    fixture::observed.contacts=0xc000;fixture::step(220051);
+    program::observe(0,up,220052,true);masked=up;program::mask(0,masked);
+    check(masked.right_y==-32767,"normal two-truck recovery releases the original owned Nollie");
+    program::cancel_all();setup_ground();
+    check(program::configure("test",launch,221000).empty(),"expiry fixture configures");
+    program::observe(0,up,221000,true);
+    check(program::hold("test",program::Hold::push,true,221001).empty(),"expiry fixture renews");
+    program::observe(0,up,221101,true);masked=up;program::mask(0,masked);
+    check(!masked.buttons,"stalled Lua cannot hold native push beyond its 100ms output lease");
+    check(!program::hold("test",program::Hold::push,true,221201).empty(),"stale physical capture cannot renew a native hold");
+    for(unsigned conflict=0;conflict<5;++conflict) {
+        program::cancel_all();setup_ground();
+        check(program::configure("test",launch,222000).empty(),"conflict fixture configures");
+        program::observe(0,up,222000,true);program::hold("test",program::Hold::push,true,222001);
+        masked=up;program::mask(0,masked);
+        auto other=up;
+        if(conflict==0)other.right_y=10000;
+        if(conflict==1)other.left_trigger=1;
+        if(conflict==2)other.buttons=0x2000;
+        if(conflict==3)fixture::action_published=false;
+        if(conflict==4)fixture::gesture_permitted=false;
+        program::observe(0,other,222002,true);masked=other;program::mask(0,masked);
+        check(!(masked.buttons&0x4000),"balance preparation, physical conflicts, missing observation or native interlock revoke push");
+        check(!program::hold("test",program::Hold::push,true,222003).empty(),"conflicting capture cannot renew native push");
+        fixture::gesture_permitted=true;
+    }
+    program::cancel_all();setup_ground();fixture::observed.contacts=0x4000;
+    check(program::configure("test",launch,223000).empty(),"unrelated one-truck fixture configures");
+    program::observe(0,up,223000,true);program::observe(0,a_down,223001,true);
+    check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::unavailable,
+        "an unrelated one-truck state cannot inherit push-to-launch permission");
+    program::release("test");masked=a_down;
+    check(!program::mask(0,masked) && masked==a_down,"program release restores the original physical packet");
+    for(const int pop_id:{1,16})for(unsigned scenario=0;scenario<5;++scenario) {
+        program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto base=230000u+scenario*1000u+static_cast<unsigned>(pop_id)*10000u;
+        const auto publish=[&](std::uint64_t at,unsigned state,int id,unsigned stance,unsigned contacts) {
+            skater_control::Sample sample{true,state,state>=200?2u:1u};
+            sample.words[0]=stance;sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.0f/60.0f);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/60.0f,false});
+        };
+        publish(base,100,-1,0,0xc000);
+        auto combined=launch;combined.rules[0].action=pop_id==16?program::Action::nollie:program::Action::ollie;
+        auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
+        follow.pattern.window_ms=300;combined.rules.push_back(follow);
+        check(program::configure("test",combined,base).empty(),"native push-to-pop producer fixture configures");
+        program::observe(0,up,base,true);
+        check(program::hold("test",program::Hold::push,true,base+1).empty(),"same owner renews its stock push");
+        masked=up;program::mask(0,masked);
+        publish(base+17,100,-1,0x40,0x4000);
+        program::observe(0,up,base+17,true);masked=up;program::mask(0,masked);
+        program::observe(0,a_down,base+18,true);masked=a_down;program::mask(0,masked);
+        check(masked.right_y==(pop_id==16?32767:-32767),"an owned native kick admits the requested physical crouch");
+        const unsigned stance=scenario==0?0x40u:scenario==2?0x20u:0u;
+        publish(base+34,103,pop_id,stance,scenario==4?0x4000u:0xc000u);
+        program::observe(0,a_down,base+34,true);
+        if(scenario==3)publish(base+35,103,pop_id,0x40,0xc000); // Another push cannot borrow the hold.
+        if(scenario==4)publish(base+235,103,pop_id,0,0x4000); // Recovery is not indefinite balance support.
+        const auto at=base+(scenario==4?236u:36u);
+        const auto before=fixture::requests;
+        program::observe(0,up,at,true);masked=up;program::mask(0,masked);
+        program::observe(0,down,at+1,true);
+        publish(at+17,200,pop_id,scenario==2?0x20u:0u,0);
+        program::observe(0,down,at+17,true);
+        check(fixture::requests==before+(scenario<2?1u:0u),
+            "only the same push ending once can hand its pop and original X to the native airborne flip");
+        if(scenario<2)check(fixture::selection==(pop_id==16?17:2),
+            "owned push recovery preserves the real normal or Nollie flip identity");
+    }
+    program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

@@ -1515,6 +1515,13 @@ public:
         if(auto why=boost_refusal();!why.empty())return why;
         return control_program::decide(plugin,decision,GetTickCount64());
     }
+    std::string hold_input_program(std::string_view plugin,control_program::Hold action,bool active) override {
+        if(active) {
+            if(!input_allowed())return "the game does not have gameplay input";
+            if(auto why=boost_refusal();!why.empty())return why;
+        }
+        return control_program::hold(plugin,action,active,GetTickCount64());
+    }
     void tick_control_program() {
         control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
     }

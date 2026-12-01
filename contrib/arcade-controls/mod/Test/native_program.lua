@@ -9,8 +9,9 @@ local api = {
     program_status = function() reads += 1; return receipt end,
     program_press = function() return nil end,
     program_decide = function() error("no physical command") end,
+    program_hold = function() return true end,
 }
-local instance = Program.new(api)
+local instance = Program.new(api,{motion=function() return nil end})
 assert(instance:status() == nil and reads == 0)
 accepted = false
 local ok, why = instance:start(0)

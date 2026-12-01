@@ -6,7 +6,7 @@ The validated 840c245b integration remains preserved independently.
 
 ## Latest migration checkpoint
 
-Latest fully green migration source:
+Previously downloaded and identity-verified migration build:
 74ac6c98d6584b0617f77bc3f899a53c8e8bc1c5,
 [CI 46608816498](https://github.com/notPho-Real/ReSkate/actions/runs/46608816498).
 Windows preflight, full integration (156 tests), runtime, installer, Linux and
@@ -29,11 +29,26 @@ remain preserved. No accepted release or native baseline was overwritten.
 
 Published setup/launch source: 2dc387a594865c455ebf07db25bd0e0077b810fa.
 [CI 46706589441](https://github.com/notPho-Real/ReSkate/actions/runs/46706589441)
-has passed targeted Windows and Windows preflight; full runtime validation is running.
+is fully green, including Windows preflight, full integration, runtime and installer.
+Its runtime artifact is 15523663174 and installer artifact is 15523348528;
+those archives have not yet received a local DLL-identity receipt.
 Immediate-flip source 081cc226980474051bfcce00fb68589b242016ec is published,
 with [development CI 46710559096](https://github.com/notPho-Real/ReSkate/actions/runs/46710559096).
-The current follow-up preserves owned holds across publication gaps and binds
-Lua policy time to the original controller capture rather than client read time.
+Source ef5f75e2 preserves owned holds across publication gaps and binds Lua policy
+time to original controller capture rather than client read time.
+
+The next integrated source batch connects the actual Lua automatic-push policy
+to a generic native push hold in the same exclusive input program. It uses the
+existing stock button and upstream board-motion observation, never a velocity
+write. The 100ms renewal lease stops on stale capture, physical conflicts,
+native ownership/interlock loss or unload. The existing measured 200ms push
+contact-recovery rule is shared unchanged with the accepted controller.
+
+An original launch can interrupt its own delivered push through one-truck
+recovery. Only that owned transition may accept the native push bit clearing;
+leading-foot changes, a restarted push and unrelated one-truck support still
+refuse. The original X retains its own pop through native AIR. Luau owns neutral
+arming and movement intent; native code owns bounded input delivery/admission.
 
 ### Implemented migration source
 
@@ -72,14 +87,17 @@ is shared; no new address, state write or authored animation is introduced.
 
 ### Verification and remaining work
 
-The setup/launch handoff and immediate flip follow-up pass 210 production
+The setup/launch handoff and immediate flip follow-up pass 286 production
 input-program checks under strict warnings and ASan/UBSan, plus all thirteen
 affected CTest suites. The accepted-controller session suite retains its 14,255
 checks; its lifecycle suite now passes 1,240 checks. Real Luau
 tests cover original A/LT ordering, complete taps between 30/60/120 Hz callbacks,
 Pressure classification, frozen release identity, exact large sequence IDs,
 history loss, concurrent capture publication, a missing A-release observation
-and delayed original input publication after a client read. The actual plugin API
+and delayed original input publication after a client read. The push wiring is
+exercised in the real VM at 30/60/120Hz. Real native-state producer fixtures cover
+normal/Nollie push-to-pop-to-flip, push-bit retirement before/after release,
+leading-foot changes, a restarted push and expired support. The actual plugin API
 and host permission-test translation units compile locally; Windows host-test
 execution is pending for this new change. Native gameplay has not been rerun.
 

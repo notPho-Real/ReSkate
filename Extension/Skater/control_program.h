@@ -42,6 +42,7 @@ struct Status {
 };
 struct Capture {
     bool known{};
+    bool push_permitted{}; // Native support observation, not proof of execution.
     std::uint64_t at{};
     input::PadOutput pad{};
     skater_control::Frame origin{};
@@ -66,6 +67,10 @@ struct Decision {
 // Select only an already recognized held command. Original physical identity,
 // dependency edges and native owner are revalidated under the program lock.
 std::string decide(std::string_view owner,Decision decision,std::uint64_t now);
+enum class Hold : std::uint8_t { push };
+// Bounded renewal in the existing reserved output stream. Native admission is
+// rechecked on original input/physics observations; Lua supplies policy only.
+std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now);
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

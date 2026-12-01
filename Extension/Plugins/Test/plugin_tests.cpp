@@ -1205,6 +1205,13 @@ struct FakeGame final : Game {
     std::optional<dingosdk::control_program::Definition> input_program;
     std::string input_program_owner;
     unsigned input_program_writes{}, input_program_reads{};
+    unsigned input_hold_calls{};
+    bool input_hold_active{};
+    std::string input_hold_owner;
+    std::string hold_input_program(std::string_view owner,dingosdk::control_program::Hold action,bool active) override {
+        check(action==dingosdk::control_program::Hold::push,"host forwards only the typed native push");
+        ++input_hold_calls;input_hold_active=active;input_hold_owner=owner;return {};
+    }
     unsigned input_decision_calls{};
     dingosdk::control_program::Decision input_decision{};
     std::string input_decision_owner;
@@ -7072,14 +7079,14 @@ void plugins_claim_original_program_presses() {
     observed.origin.physics_step=10;observed.origin.sampled_at=999;
     observed.release_origin=observed.origin;observed.release_origin.sampled_at=1009;
     observed.origin.owner={1,2,3,4,5};observed.origin.state=100;observed.origin.mode=1;
-    observed.capture={true,1019,{0x1000,31,255,-32768,32767,123,-456},observed.origin};
+    observed.capture={true,false,1019,{0x1000,31,255,-32768,32767,123,-456},observed.origin};
     environment.fake.input_press_result=observed;
     host.apply({script("press_owner", R"(
         local p=reskate.input.program_press(16)
         assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
         assert(p.cursor=="9007199254740993" and p.tail=="18446744073709551615" and not p.lost)
         assert(p.released and p.release_sequence=="18446744073709551615" and p.release_at==1010)
-        assert(p.capture.known and p.capture.at==1019 and p.capture.buttons==0x1000)
+        assert(p.capture.known and not p.capture.push_permitted and p.capture.at==1019 and p.capture.buttons==0x1000)
         assert(p.capture.left_x==-32768 and p.capture.left_y==32767 and p.capture.right_x==123 and p.capture.right_y==-456)
         assert(p.capture.left_trigger==31 and p.capture.right_trigger==255 and p.capture.context.owner_episode=="7")
         assert(p.origin.valid and p.origin.owner_episode=="7" and p.origin.contact_revision=="8")
@@ -7117,6 +7124,30 @@ void plugins_claim_original_program_presses() {
     check(environment.fake.input_press_calls==3,"read and claim require all four declared permissions before the native service");
 }
 
+void plugins_renew_owned_native_holds() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    host.apply({script("push_owner",R"(
+        for i=1,120 do assert(reskate.input.program_hold("push",true)) end
+        assert(reskate.input.program_hold("push",false))
+        for _,args in {{"push",1},{"push"},{"push",{}},{"push\0",true},{"revert",true},{1,true}} do
+            assert(not pcall(reskate.input.program_hold,unpack(args)))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"push_owner",environment);
+    check(environment.fake.input_hold_calls==121 && !environment.fake.input_hold_active &&
+        environment.fake.input_hold_owner=="push_owner","bounded hold renewals retain their authenticated plugin owner");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_hold",R"(
+            assert(not pcall(reskate.input.program_hold,"push",true))
+            assert(not pcall(reskate.input.program_hold,"push",false))
+        )",permissions)});
+        running(host,"denied_hold",environment);
+    }
+    check(environment.fake.input_hold_calls==121,"every native hold permission is checked before execution");
+}
 void plugins_select_owned_held_actions() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -10407,6 +10438,7 @@ int main() {
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
         run(plugins_compile_bounded_input_programs);
+        run(plugins_renew_owned_native_holds);
         run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);

@@ -13,21 +13,26 @@ struct JumpObservation {
     std::uintptr_t selection{};
     std::uint64_t mode_generation{};
 };
-inline bool released_jump_continues(const JumpObservation& before,const JumpObservation& current) noexcept {
+inline bool released_jump_continues(const JumpObservation& before,const JumpObservation& current,bool owned_push_release=false) noexcept {
     const auto phase=[](unsigned state){return state==100?0:state==103?1:state==200?2:state==201?3:-1;};
     const auto jump=[](int id){return id==1 || id==16;};
     const bool awaiting=!before.airborne && before.id==-1 &&
         (jump(current.id) || (!current.airborne && current.id==-1));
     const bool observed=jump(before.id) && (current.id==before.id || (current.airborne && current.id==-1));
     const bool retired=before.airborne && current.airborne && before.id==-1 && current.id==-1;
+    // Only the caller that delivered the interrupted native push may permit
+    // its request bit to clear. Leading-foot identity and all other producers
+    // remain unchanged; an unrelated or restarted push still breaks continuity.
+    const bool push_ended=owned_push_release && (before.stance&0x40u) &&
+        current.stance==(before.stance&~0x40u);
     if(!before.known || !current.known || current.owner!=before.owner ||
-       !before.selection || current.selection!=before.selection || current.stance!=before.stance ||
+       !before.selection || current.selection!=before.selection || (current.stance!=before.stance && !push_ended) ||
        (!awaiting && !observed && !retired) || phase(before.state)<0 ||
        phase(current.state)<phase(before.state) || current.mode>2 || before.mode>2 ||
        !current.mode_generation || !before.mode_generation ||
        current.action<before.action || current.contact<before.contact ||
        current.mode_generation<before.mode_generation)return false;
-    const unsigned action_change=current.state!=before.state || current.id!=before.id;
+    const unsigned action_change=current.state!=before.state || current.id!=before.id || push_ended;
     const unsigned mode_change=current.mode!=before.mode;
     return current.action-before.action==action_change &&
         current.mode_generation-before.mode_generation==mode_change &&

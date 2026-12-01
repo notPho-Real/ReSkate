@@ -186,6 +186,7 @@ int press(lua_State* L) {
     native_frame(L,value->release_origin);lua_setfield(L,-2,"release_origin");
     lua_createtable(L,0,10);
     field_bool(L,"known",value->capture.known);
+    field_bool(L,"push_permitted",value->capture.push_permitted);
     field_number(L,"at",static_cast<double>(value->capture.at));
     field_number(L,"buttons",value->capture.pad.buttons);
     field_number(L,"left_x",value->capture.pad.left_x);field_number(L,"left_y",value->capture.pad.left_y);
@@ -230,6 +231,19 @@ int decide(lua_State* L) {
     else if(action!="unsupported")luaL_error(L,"held selection is ollie, nollie or unsupported");
     return result(L,game_of(plugin).decide_input_program(plugin.id(),decision));
 }
+int hold(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_hold");
+    need(L,plugin,"skater.control","reskate.input.program_hold");
+    need(L,plugin,"input","reskate.input.program_hold");
+    need(L,plugin,"skater.read","reskate.input.program_hold");
+    luaL_checktype(L,1,LUA_TSTRING);std::size_t size{};
+    const auto* name=lua_tolstring(L,1,&size);
+    if(std::string_view(name,size)!="push")luaL_argerror(L,1,"the supported native hold is push");
+    luaL_checktype(L,2,LUA_TBOOLEAN);
+    // Like input.write, renewal is a bounded O(1) lease operation. The native
+    // service expires it after 100ms and rechecks each original controller poll.
+    return result(L,game_of(plugin).hold_input_program(plugin.id(),control_program::Hold::push,lua_toboolean(L,2)!=0));
+}
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");
     need(L,plugin,"skater.control","reskate.input.program_status");
@@ -257,6 +271,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold}});
 }
 }
