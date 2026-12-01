@@ -29,7 +29,7 @@ protected:
 // Callback functions must have process lifetime. interested must be lock-free;
 // visit must hold its transaction lock through finish to serialize OFF/release.
 // All owned native clip/controller references must be retired before visit
-// returns. Borrowed Game-compartment assets may not escape this callback.
+// returns. Borrowed resident-compartment assets may not escape this callback.
 // Do not request level transitions or reenter the service from visit.
 struct Client {
     bool (*interested)() noexcept{};
@@ -52,7 +52,7 @@ NativeBoolCommitReceipt commit_bool(NativeBoolCommit&,const Job&,const char* nam
 void before_level_transition(unsigned next) noexcept;
 bool level_available() noexcept;
 // The name is resolved within the current job's resident-asset lease. This
-// accepts only a matching tagless clip owned by Game, never a streamed asset.
+// accepts only a matching tagless clip owned by Static or Game, never a streamed asset.
 // It neither caches a native asset pointer nor commits the player's stance.
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,
                                 const char* name,const NativeClipPoseRequest&) noexcept;

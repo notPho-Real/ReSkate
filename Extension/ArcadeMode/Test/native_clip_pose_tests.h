@@ -97,7 +97,7 @@ inline unsigned run() {
             lifetime.before_level_transition(13);
         }
     }
-    for(std::uint16_t compartment:{0,1,2,3,4,5,6,1507,3006,3007,65535}) {
+    for(auto compartment:std::array<std::uint16_t,11>{0,1,2,3,4,5,6,1507,3006,3007,65535}) {
         NativePoseLifetime lifetime;lifetime.before_level_transition(13);
         const bool guarded=p::resident_compartment(compartment);
         std::thread closer;std::promise<void> returned;auto finished=returned.get_future();
@@ -131,7 +131,7 @@ inline unsigned run() {
         memory.put(profile,base+p::submit_profile_type);
         memory.put(0x46000000,std::uint32_t{1});memory.put(0x49000000,std::uint32_t{1});return memory;
     };
-    for(std::uint16_t compartment:{1,5})for(bool extended:{false,true})for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f}) {
+    for(auto compartment:std::array<std::uint16_t,2>{1,5})for(bool extended:{false,true})for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f}) {
         auto memory=seed(extended);memory.put(asset+e::asset_compartment,compartment);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"physical submission authenticates");
         Calls calls(memory);NativeClipPoseSampler sampler;

@@ -84,7 +84,7 @@ inline unsigned run() {
         NativeBoolCommitFunctions binding;
         check(!binding.bind([&](auto at,auto& value){return memory.read(at,value);},image),"unsupported function bytes refuse native publication");
     }
-    for(std::uint16_t compartment:{1,5})for(unsigned fault=0;fault<9;++fault) {
+    for(auto compartment:std::array<std::uint16_t,2>{1,5})for(unsigned fault=0;fault<9;++fault) {
         auto memory=fixture(0,false);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         namespace e=game::build::v20260929::effects;
         namespace c=game::build::v20260929::arcade_held_flip;
