@@ -1,5 +1,5 @@
 local calls, reads, accepted = {}, 0, true
-local receipt={enabled=true,activation_cursor="0"}
+local receipt={enabled=true,activation_cursor="0",physics_cursor={session="1",epoch="1",after="0"}}
 local api = {
     program = function(definition)
         table.insert(calls, {definition=definition})
@@ -10,6 +10,7 @@ local api = {
     program_press = function() return nil end,
     program_decide = function() error("no physical command") end,
     program_hold = function() return true end,
+    program_steps = function() return nil end,
 }
 local instance = Program.new(api,{motion=function() return nil end})
 assert(instance:status() == nil and reads == 0)

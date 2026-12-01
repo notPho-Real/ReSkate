@@ -148,7 +148,28 @@ void native_frame(lua_State* L,const skater_control::Frame& frame) {
     identity(L,"air_departure",frame.air_departure);
     field_number(L,"sampled_at",static_cast<double>(frame.sampled_at));
     field_number(L,"state",frame.state);field_number(L,"mode",frame.mode);
+    field_number(L,"contacts",frame.contacts);field_number(L,"request_flags",frame.stance_and_push);
     field_bool(L,"airborne",frame.airborne);field_bool(L,"rail_family",frame.rail_family);
+}
+void captured_input(lua_State* L,const control_program::Capture& value) {
+    lua_createtable(L,0,10);
+    field_bool(L,"known",value.known);
+    field_bool(L,"push_permitted",value.push_permitted);
+    field_number(L,"at",static_cast<double>(value.at));
+    field_number(L,"buttons",value.pad.buttons);
+    field_number(L,"left_x",value.pad.left_x);field_number(L,"left_y",value.pad.left_y);
+    field_number(L,"right_x",value.pad.right_x);field_number(L,"right_y",value.pad.right_y);
+    field_number(L,"left_trigger",value.pad.left_trigger);
+    field_number(L,"right_trigger",value.pad.right_trigger);
+    native_frame(L,value.origin);lua_setfield(L,-2,"context");
+    lua_createtable(L,0,6);
+    field_bool(L,"available",value.controls.available);
+    field_number(L,"buttons",value.controls.buttons);
+    field_number(L,"stick_buttons",value.controls.stick_buttons);
+    field_number(L,"pad_buttons",value.controls.pad_buttons);
+    field_number(L,"triggers",value.controls.triggers);
+    field_number(L,"direction",value.controls.direction);
+    lua_setfield(L,-2,"controls");
 }
 int press(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_press");
@@ -184,16 +205,7 @@ int press(lua_State* L) {
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
     native_frame(L,value->release_origin);lua_setfield(L,-2,"release_origin");
-    lua_createtable(L,0,10);
-    field_bool(L,"known",value->capture.known);
-    field_bool(L,"push_permitted",value->capture.push_permitted);
-    field_number(L,"at",static_cast<double>(value->capture.at));
-    field_number(L,"buttons",value->capture.pad.buttons);
-    field_number(L,"left_x",value->capture.pad.left_x);field_number(L,"left_y",value->capture.pad.left_y);
-    field_number(L,"right_x",value->capture.pad.right_x);field_number(L,"right_y",value->capture.pad.right_y);
-    field_number(L,"left_trigger",value->capture.pad.left_trigger);
-    field_number(L,"right_trigger",value->capture.pad.right_trigger);
-    native_frame(L,value->capture.origin);lua_setfield(L,-2,"context");
+    captured_input(L,value->capture);
     lua_setfield(L,-2,"capture");
     return 1;
 }
@@ -231,6 +243,40 @@ int decide(lua_State* L) {
     else if(action!="unsupported")luaL_error(L,"held selection is ollie, nollie or unsupported");
     return result(L,game_of(plugin).decide_input_program(plugin.id(),decision));
 }
+void step_cursor(lua_State* L,const control_program::StepCursor& value) {
+    lua_createtable(L,0,3);
+    identity(L,"session",value.session);identity(L,"epoch",value.epoch);identity(L,"after",value.after);
+}
+int steps(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_steps");
+    need(L,plugin,"skater.control","reskate.input.program_steps");
+    need(L,plugin,"input","reskate.input.program_steps");
+    need(L,plugin,"skater.read","reskate.input.program_steps");
+    std::optional<control_program::StepCursor> cursor;
+    if(!lua_isnoneornil(L,1)) {
+        luaL_checktype(L,1,LUA_TTABLE);
+        cursor=control_program::StepCursor{exact_field(L,1,"session",true),exact_field(L,1,"epoch",true),
+            exact_field(L,1,"after")};
+    }
+    const auto value=game_of(plugin).input_program_steps(plugin.id(),cursor);
+    if(!value){lua_pushnil(L);return 1;}
+    lua_createtable(L,0,4);
+    constexpr const char* states[]{"baseline","ready","reset","ahead"};
+    lua_pushstring(L,states[static_cast<unsigned>(value->state)]);lua_setfield(L,-2,"status");
+    step_cursor(L,value->cursor);lua_setfield(L,-2,"cursor");
+    identity(L,"lost",value->lost);
+    lua_createtable(L,static_cast<int>(value->count),0);
+    for(std::size_t index=0;index<value->count;++index) {
+        const auto& row=value->rows[index];
+        lua_createtable(L,0,5);
+        identity(L,"sequence",row.sequence);field_number(L,"at",static_cast<double>(row.at));
+        field_number(L,"seconds",row.seconds);
+        native_frame(L,row.frame);lua_setfield(L,-2,"context");
+        captured_input(L,row.input);lua_setfield(L,-2,"input");
+        lua_rawseti(L,-2,static_cast<int>(index+1));
+    }
+    lua_setfield(L,-2,"rows");return 1;
+}
 int hold(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_hold");
     need(L,plugin,"skater.control","reskate.input.program_hold");
@@ -257,6 +303,7 @@ int status(lua_State* L) {
     const auto phase=static_cast<unsigned>(value->delivery.phase);
     lua_pushstring(L,phase<std::size(phases)?phases[phase]:"unavailable");lua_setfield(L,-2,"delivery");
     identity(L,"action_ticket",value->delivery.ticket);
+    step_cursor(L,value->physics_cursor);lua_setfield(L,-2,"physics_cursor");
     identity(L,"activation_cursor",value->activation_cursor);identity(L,"decision_dependency",value->decision_dependency);
     constexpr const char* gesture_phases[]{"unavailable","holding","releasing","delivered","cancelled","awaiting","unsupported"};
     const auto gesture_phase=static_cast<unsigned>(value->gesture.phase);
@@ -271,6 +318,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_steps",steps}});
 }
 }

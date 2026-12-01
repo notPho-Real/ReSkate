@@ -281,3 +281,35 @@ axes/capture time and reskate.board.motion().velocity. Native acceleration owns
 cadence and top speed. The module is wired to the development native program;
 the public entrypoint remains gated until the remaining gameplay systems are
 migrated and the exact package is verified in game.
+
+
+## Original physics intervals
+
+program_steps(cursor?) requires input.write, skater.control, input and
+skater.read. It observes only the calling plugin's active input-program session;
+it does not create or authorize a native action. Each cursor has exact decimal
+string fields session, epoch and after. program_status().physics_cursor is the
+original activation boundary. Omitting a cursor subscribes at the current tail
+without replaying earlier intervals.
+
+The returned page has status (baseline, ready, reset or ahead), cursor, lost
+(an exact decimal count) and up to 32 rows. Missing ownership returns nil.
+At most 256 intervals are retained in the existing bounded journal. Overflow,
+same-owner reconfiguration and foreign sessions are explicit; readers must not
+manufacture missing dt or silently attach to another episode.
+
+Each row contains sequence, original at/seconds, pointer-free native context,
+and the original input capture. Input includes raw axes/buttons/triggers plus
+controls from the same native normalization: available, buttons, stick_buttons,
+pad_buttons, triggers and direction. The input timestamp is not renewed by a
+client read. A capture from after the interval is unavailable for that interval.
+Consumers still check input freshness before applying a balance correction.
+
+Native context exposes contact bits and request_flags as observations only.
+They are not interpreted as a relative Switch stance or confirmed balance.
+No owner pointer, selector pointer or native function is exposed.
+
+The Lua physics consumer drains at most eight pages per call, rejects stale
+ownership/history, and never replays a cached interval to match client FPS.
+The balance model consumes each original admitted interval once. Native physical
+support and action ownership remain separate prerequisites.

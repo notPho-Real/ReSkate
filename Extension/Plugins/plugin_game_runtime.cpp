@@ -1522,6 +1522,10 @@ public:
         }
         return control_program::hold(plugin,action,active,GetTickCount64());
     }
+    std::optional<control_program::StepPage> input_program_steps(std::string_view plugin,std::optional<control_program::StepCursor> cursor) override {
+        if(!input_allowed())return std::nullopt;
+        return control_program::steps(plugin,cursor,GetTickCount64());
+    }
     void tick_control_program() {
         control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
     }

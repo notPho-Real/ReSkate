@@ -1205,6 +1205,14 @@ struct FakeGame final : Game {
     std::optional<dingosdk::control_program::Definition> input_program;
     std::string input_program_owner;
     unsigned input_program_writes{}, input_program_reads{};
+    unsigned input_step_calls{};
+    std::string input_step_owner;
+    std::optional<dingosdk::control_program::StepCursor> input_step_cursor;
+    std::optional<dingosdk::control_program::StepPage> input_step_result;
+    std::optional<dingosdk::control_program::StepPage> input_program_steps(std::string_view owner,
+            std::optional<dingosdk::control_program::StepCursor> cursor) override {
+        ++input_step_calls;input_step_owner=owner;input_step_cursor=cursor;return input_step_result;
+    }
     unsigned input_hold_calls{};
     bool input_hold_active{};
     std::string input_hold_owner;
@@ -7124,6 +7132,55 @@ void plugins_claim_original_program_presses() {
     check(environment.fake.input_press_calls==3,"read and claim require all four declared permissions before the native service");
 }
 
+void plugins_read_original_program_intervals() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    dingosdk::control_program::StepPage page;
+    page.state=dingosdk::control_program::StepPage::State::ready;
+    page.cursor={9007199254740993ULL,7,9007199254740995ULL};page.lost=2;page.count=1;
+    auto& row=page.rows[0];row.sequence=9007199254740995ULL;row.at=1017;row.seconds=1.0f/60;
+    row.frame.valid=true;row.frame.owner_generation=12;row.frame.physics_step=42;
+    row.frame.contacts=0x4000;row.frame.stance_and_push=0x20;
+    row.input.known=true;row.input.at=1001;row.input.pad.left_y=-23456;
+    row.input.controls.available=true;row.input.controls.buttons=2;row.input.controls.direction=2;
+    environment.fake.input_step_result=page;
+    host.apply({script("step_owner",R"(
+        local cursor={session="9007199254740993",epoch="7",after="9007199254740992"}
+        local page=reskate.input.program_steps(cursor)
+        assert(page.status=="ready" and page.lost=="2" and page.cursor.after=="9007199254740995")
+        assert(#page.rows==1)
+        local row=page.rows[1]
+        assert(row.sequence=="9007199254740995" and row.at==1017 and row.seconds>0)
+        assert(row.context.step=="42" and row.context.contacts==0x4000 and row.context.request_flags==0x20)
+        assert(row.context.owner==nil and row.context.selection_object==nil)
+        assert(row.input.known and row.input.at==1001 and row.input.left_y==-23456)
+        assert(row.input.controls.available and row.input.controls.buttons==2 and row.input.controls.direction==2)
+        for _,field in {"session","epoch","after"} do
+            local copy=table.clone(cursor);copy[field]=1
+            assert(not pcall(reskate.input.program_steps,copy))
+        end
+        assert(not pcall(reskate.input.program_steps,{}))
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"step_owner",environment);
+    check(environment.fake.input_step_calls==1 && environment.fake.input_step_owner=="step_owner" &&
+        environment.fake.input_step_cursor==dingosdk::control_program::StepCursor{9007199254740993ULL,7,9007199254740992ULL},
+        "physics interval host keeps exact cursor identity and authenticated caller");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_steps",R"(
+            assert(not pcall(reskate.input.program_steps))
+            assert(not pcall(reskate.input.program_steps,{session="1",epoch="1",after="0"}))
+        )",permissions)});
+        running(host,"denied_steps",environment);
+    }
+    check(environment.fake.input_step_calls==1,"all original physics read permissions precede native access");
+    environment.fake.input_step_result.reset();
+    host.apply({script("missing_steps","assert(reskate.input.program_steps()==nil)",
+        R"("input.write","skater.control","input","skater.read")")});
+    running(host,"missing_steps",environment);
+    check(!environment.fake.input_step_cursor,"missing cursor means an explicit new subscription");
+}
 void plugins_renew_owned_native_holds() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -10438,6 +10495,7 @@ int main() {
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
         run(plugins_compile_bounded_input_programs);
+        run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);
         run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);

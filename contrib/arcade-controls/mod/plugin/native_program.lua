@@ -3,6 +3,7 @@
 -- It never enables the old C++ gameplay mode or fabricates native completion.
 local LaunchInput = require("launch_input")
 local PushInput = require("push_input")
+local PhysicsInput = require("physics_input")
 local Program = {}
 Program.__index = Program
 
@@ -32,7 +33,7 @@ end
 
 function Program.new(input,board)
     assert(type(input) == "table" and type(input.program) == "function"
-        and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function", "native input programs are unavailable")
+        and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function", "native input programs are unavailable")
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
     return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil},Program)
 end
@@ -44,6 +45,7 @@ function Program:start(controller)
     if self.active then
         local status=self:status()
         if not status then self.input.program(nil); return false,"native input ownership was lost" end
+        self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
         self.launch_input=LaunchInput.new(self.input.program_press,self.input.program_decide,status.activation_cursor)
     end
@@ -57,7 +59,7 @@ function Program:status()
         -- Focus, map or owner changes require explicit reacquisition. Never
         -- synthesize a fresh edge by reinstalling a held controller every frame.
         self.active = false
-        self.launch_input=nil;self.push_input=nil
+        self.launch_input=nil;self.push_input=nil;self.physics_input=nil
         return nil
     end
     return receipt
@@ -74,6 +76,13 @@ function Program:setup()
     return selection
 end
 
+function Program:physics()
+    if not self:status() or not self.physics_input then return nil,"native input ownership was lost" end
+    local rows,why,more=self.physics_input:poll()
+    if not rows then self:stop() end
+    return rows,why,more
+end
+
 function Program:poll()
     local selection,why=self:setup()
     if not self.active then return selection,why end
@@ -84,7 +93,7 @@ end
 function Program:stop()
     -- Releasing is always idempotent and scoped to this plugin by the host.
     local ok, why = self.input.program(nil)
-    if ok then self.active = false; self.launch_input=nil;self.push_input=nil end
+    if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil end
     return ok, why
 end
 

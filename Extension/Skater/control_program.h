@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Input/physical_controls.h"
+#include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/sequence_program.h"
 #include "Engine/Game/Skater/action_delivery.h"
 #include "Engine/Game/Skater/native_control_state.h"
@@ -33,11 +34,16 @@ struct GestureDelivery {
     std::uint64_t press_sequence{},release_sequence{},pressed_at{},released_at{};
     int native_id{};
 };
+struct StepCursor {
+    std::uint64_t session{},epoch{},after{};
+    bool operator==(const StepCursor&) const = default;
+};
 struct Status {
     bool enabled{};
     std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
     std::uint64_t activation_cursor{},decision_dependency{};
     skater_control::ActionDelivery::Snapshot delivery{};
+    StepCursor physics_cursor{}; // Original activation boundary, never advanced by reads.
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
 };
 struct Capture {
@@ -46,7 +52,26 @@ struct Capture {
     std::uint64_t at{};
     input::PadOutput pad{};
     skater_control::Frame origin{};
+    input::DigitalState controls{}; // Same normalization already used by this journal.
 };
+struct PhysicsStep {
+    std::uint64_t at{},sequence{};
+    std::uint32_t owners{};
+    skater_control::Frame frame{};
+    float seconds{};
+    Capture input{};
+};
+struct StepPage {
+    enum class State { baseline,ready,reset,ahead };
+    State state{};
+    StepCursor cursor{};
+    std::uint64_t lost{};
+    std::array<PhysicsStep,32> rows{};
+    std::size_t count{};
+};
+// Read-only original physics intervals and their original captured controls.
+// It grants neither native support nor authority to replay an action.
+std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> cursor,std::uint64_t now) noexcept;
 struct Press {
     input::ControlToken control{};
     std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{},tail{};

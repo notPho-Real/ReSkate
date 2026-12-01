@@ -175,3 +175,19 @@ contact/action generations separately, plus native monotonic press/release time.
 Native actions still require independent admission. Four permissions gate this
 combined read/claim boundary; program compilation shares the existing control
 budget, while cancellation remains unthrottled.
+
+
+## Balance migration boundary
+
+The original native balance input hold and subsequent truck-contact admission
+now reside in Engine/Game/Skater, reused by the preserved controller's adapters.
+Button-conflict policy stays outside these capabilities. They retain their
+native owner/contact/flight proof and initial-acquisition versus established-
+continuation distinction. There is no new animation or Revert implementation.
+
+The standalone Luau module now contains Manual dynamics and digital correction
+policy. program_steps supplies original intervals and normalized controls from
+the existing bounded journal, with exact ownership and loss reporting. The
+policy does not advance on client elapsed time. Connecting the public balance
+action and supported Pivot/landing handoff remains work; an observational row
+is not an admission or scoring receipt.

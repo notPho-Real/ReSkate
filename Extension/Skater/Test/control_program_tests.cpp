@@ -626,5 +626,52 @@ int main(){
             "owned push recovery preserves the real normal or Nollie flip identity");
     }
     program::cancel_all();
+    setup_ground();
+    check(program::configure("test",launch,300000).empty(),"physics interval fixture configures");
+    const auto initial_cursor=program::status("test")->physics_cursor;
+    auto page=program::steps("test",std::nullopt,300000);
+    check(page && page->state==program::StepPage::State::baseline && page->cursor==initial_cursor && !page->count,
+        "new physics readers subscribe without implicit history replay");
+    check(!program::steps("other",initial_cursor,300000),"foreign plugins cannot read the owned interval stream");
+    input::PadOutput interval_pad=up;interval_pad.left_y=-23456;interval_pad.right_trigger=17;
+    program::observe(0,interval_pad,300001,true);
+    fixture::step(300017,60);
+    page=program::steps("test",initial_cursor,300018);
+    check(page && page->state==program::StepPage::State::ready && page->count==1 && !page->lost &&
+        page->rows[0].frame.physics_step==fixture::observed.physics_step && page->rows[0].seconds==1.0f/60 &&
+        page->rows[0].input.known && page->rows[0].input.at==300001 && page->rows[0].input.pad==interval_pad &&
+        page->rows[0].input.controls.available && page->rows[0].input.controls.buttons==2 &&
+        page->rows[0].input.controls.direction==2,
+        "original physics dt and earlier physical input travel together without synthetic replacements");
+    const auto first_cursor=page->cursor;
+    fixture::listener({fixture::rider,{}, {},fixture::observed,300017,1.0f/60,false});
+    check(program::steps("test",first_cursor,300018)->count==0,"duplicate publication never creates another dynamics interval");
+    interval_pad.left_y=12345;program::observe(0,interval_pad,300050,true);
+    fixture::step(300034,60);
+    page=program::steps("test",first_cursor,300051);
+    check(page && page->count==1 && !page->rows[0].input.known,
+        "a controller capture newer than a delayed physics dispatch cannot be attributed to that interval");
+    auto foreign=initial_cursor;foreign.session++;
+    check(program::steps("test",foreign,300051)->state==program::StepPage::State::reset,
+        "a cursor cannot borrow a different native action session");
+    auto ahead=first_cursor;ahead.after+=10000;
+    check(program::steps("test",ahead,300051)->state==program::StepPage::State::ahead,
+        "future physics cursors are explicit rather than silently baselined");
+    for(unsigned i=0;i<300;++i)fixture::step(300060+i*17,60);
+    page=program::steps("test",initial_cursor,305143);
+    check(page && page->state==program::StepPage::State::ready && page->count==32 && page->lost==46,
+        "bounded physics history reports exact overflow instead of inventing missing balance time");
+    auto cursor=page->cursor;
+    std::uint64_t last=page->rows[page->count-1].sequence;unsigned retained=32;
+    while((page=program::steps("test",cursor,305143)) && page->count) {
+        check(page->lost==0 && page->rows[0].sequence==last+1,"paged physics reads preserve original order and identity");
+        retained+=static_cast<unsigned>(page->count);last=page->rows[page->count-1].sequence;cursor=page->cursor;
+    }
+    check(retained==256,"all and only retained physics intervals can be drained");
+    check(program::configure("test",launch,305144).empty(),"same plugin can deliberately replace its program");
+    check(program::steps("test",cursor,305144)->state==program::StepPage::State::reset,
+        "same-owner replacement invalidates old physics history even when the actor session is retained");
+    program::cancel_all();
+    check(!program::steps("test",cursor,305145),"unload exposes no stale balance intervals");
     std::cout<<checks<<" production control program checks passed\n";
 }

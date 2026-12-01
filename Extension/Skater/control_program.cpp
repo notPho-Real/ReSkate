@@ -52,6 +52,7 @@ std::uint64_t reservation{},session{},ticket{};
 NoBailSkater rider{};
 std::uint64_t rider_generation{};
 input::EventJournal<Event> journal;
+input::EventJournal<PhysicsStep,256> physics_history;
 input::PhysicalControls previous{};
 std::int16_t direction{};
 bool baselined{};
@@ -150,7 +151,7 @@ void clear_locked() noexcept {
     actor::release_session(session);
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
-    journal.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;
@@ -193,6 +194,12 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
+    PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
+    interval.input=captured;
+    // A controller read can race publication/dispatch. Never attach an input
+    // from the future to an earlier physics interval or manufacture its age.
+    if(!captured.known || captured.at>current.sampled_at)interval.input={};
+    physics_history.record(interval,current.sampled_at);
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
     if(!push_support(current)) {push_until=0;push_delivered=false;}
@@ -306,11 +313,13 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     }
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};reset_push();
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;
     progress.activation_cursor=journal.tail_cursor().after;
+    const auto physics=physics_history.tail_cursor();
+    progress.physics_cursor={session,physics.epoch,physics.after};
 
     selected.store(program->definition.controller);
     return {};
@@ -337,6 +346,23 @@ std::optional<Status> status(std::string_view owner) noexcept {
     result.decision_dependency=pending_decision.dependency;
     result.delivery=actor::delivery(rider,ticket);
     return result;
+}
+std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> cursor,std::uint64_t now) noexcept {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !current_locked())return std::nullopt;
+    NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    if(!same_rider(observed.binding,current_owner))return std::nullopt;
+    StepPage page;
+    const auto tail=physics_history.tail_cursor();
+    page.cursor={session,tail.epoch,tail.after};
+    if(!cursor)return page; // Subscribe at the current tail, without implicit replay.
+    if(cursor->session!=session){page.state=StepPage::State::reset;return page;}
+    const auto read=physics_history.read({cursor->epoch,cursor->after},page.rows);
+    using State=decltype(physics_history)::ReadStatus;
+    if(read.status==State::invalidated){page.state=StepPage::State::reset;return page;}
+    if(read.status==State::ahead){page.state=StepPage::State::ahead;return page;}
+    page.state=StepPage::State::ready;page.cursor={session,read.next.epoch,read.next.after};
+    page.count=read.count;page.lost=read.lost;return page;
 }
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
         bool claim,std::uint64_t now,bool next) noexcept {
@@ -471,6 +497,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const input::PhysicalControls raw{physical->buttons,physical->left_x,physical->left_y,
         physical->left_trigger,physical->right_trigger};
     const auto digital=input::normalize_controls(raw,now,true,program->definition.gates);
+    captured.controls=digital;
     ++progress.samples;
     const bool continuous=journal.advance(now);
     if(!continuous){clear_locked();return;}

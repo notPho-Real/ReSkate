@@ -94,3 +94,9 @@ the original controller journal and single output owner with setup, launch and
 immediate flips. This remains incomplete gameplay wiring, not an owner-test
 package; balance/Pivot, vert, camera and the remaining supported actions still
 need their plugin execution paths and exact-candidate native regression.
+
+manual_balance.lua holds the migrated balance dynamics independently of scoring
+and contact admission. Tests replay the retained policy through original physics
+intervals with exact binary32 state comparisons, including successor transfer
+and no three-second gameplay timeout. It is not yet connected to native balance
+ownership; simulated continuity is not physical gameplay acceptance.

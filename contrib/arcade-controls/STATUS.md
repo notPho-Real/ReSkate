@@ -50,6 +50,46 @@ leading-foot changes, a restarted push and unrelated one-truck support still
 refuse. The original X retains its own pop through native AIR. Luau owns neutral
 arming and movement intent; native code owns bounded input delivery/admission.
 
+Native push and publication-gap batch:
+515ea98c836ba0052ccb93c2e3ab352947fe8455,
+[CI 46716077741](https://github.com/notPho-Real/ReSkate/actions/runs/46716077741)
+is running. No installation or native acceptance is claimed for it.
+
+The Manual balance dynamics are now ported to an independent Luau policy module.
+It consumes original admitted physics intervals rather than client-frame time,
+preserves binary32 scalar updates and the local drift stream, and transfers
+retained dynamics to a verified successor without restarting the balance clock.
+Exact replay against the preserved C++ policy passes normal/Nose episodes at
+30/60/120Hz, six-second simulations, neutral/held input, first-second protection,
+successor transfer, reset/re-entry, invalid samples and both endpoints.
+This is policy equivalence only. Native support/admission and Pivot handoff are
+not yet connected to this module; no physical Manual acceptance is inferred.
+
+The SDK now retains 256 original physics intervals for the active input owner
+and exposes bounded 32-row pages. Cursor session/epoch/sequence identities are
+exact strings. Input carries the same normalized digital state used by the
+journal; Lua does not create another normalizer. A capture newer than an interval
+is explicitly unavailable for that interval. Duplicate dispatch, overflow,
+replacement and unload are covered. The Luau consumer stops on lost history
+instead of filling missing time with a cached frame.
+
+The accepted native balance hold and contact-admission classes are now reusable
+SDK capabilities. Existing Arcade wrappers retain their input-conflict policy,
+700ms unbound-air request and 1200ms initial acquisition limits. Original
+confirmed-contact continuation, transition-link proof and no gameplay duration
+timeout are preserved. Existing balance-entry/join and controller session/
+lifecycle suites pass against the shared classes. Public balance action delivery
+and Pivot handoff are still to connect; these internal classes do not grant
+plugins a way to manufacture a delivery or completion receipt.
+
+The interval adapter passes 306 checks (also strict ASan/UBSan); all fourteen
+affected input/plugin/core suites passed before the balance extraction, and the
+four affected native balance/core suites passed after it. The preserved balance-entry
+suite also passes 6,700 checks under strict ASan/UBSan. The final normalized
+input metadata and composed Manual-control replay pass their focused rerun.
+Actual host API and permission-test translation units compile locally. Windows
+validation and native gameplay remain required for this unpublished batch.
+
 ### Implemented migration source
 
 The permission-gated immutable input program reuses the existing journal,
