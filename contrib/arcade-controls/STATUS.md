@@ -27,8 +27,10 @@ The earlier 04c0b66d Windows test-fixture narrowing failure was corrected by
 74ac6c98. Its failed CI receipt and the previously verified 32059fdd artifacts
 remain preserved. No accepted release or native baseline was overwritten.
 
-This source update connects Luau setup policy to native held launch decisions;
-its exact Windows build remains pending until the new source is published.
+Published setup/launch source: 2dc387a594865c455ebf07db25bd0e0077b810fa.
+[CI 46706589441](https://github.com/notPho-Real/ReSkate/actions/runs/46706589441)
+has passed its targeted Windows gate; full Windows/runtime validation is running.
+The next source batch adds owned immediate ground-to-AIR flip admission.
 
 ### Implemented migration source
 
@@ -67,8 +69,10 @@ is shared; no new address, state write or authored animation is introduced.
 
 ### Verification and remaining work
 
-The setup/launch handoff passes 141 production input-program checks under
-strict warnings and ASan/UBSan, plus all eleven affected CTest suites. Real Luau
+The setup/launch handoff and immediate flip follow-up pass 201 production
+input-program checks under strict warnings and ASan/UBSan, plus all thirteen
+affected CTest suites. The accepted-controller session suite retains its 14,255
+checks; its lifecycle suite now passes 1,240 checks. Real Luau
 tests cover original A/LT ordering, complete taps between 30/60/120 Hz callbacks,
 Pressure classification, frozen release identity, exact large sequence IDs,
 history loss and a concurrent capture publication race. The actual plugin API
@@ -84,15 +88,31 @@ no substitute recipe. Original A release freezes the selected identity.
 The client callback latency and actual native cancellation behavior still need
 exact-candidate measurement; offline delivery tests do not prove a jump.
 
+Ground X at or after the owned A release now waits for that native pop's
+observed forward AIR transition. It keeps original ground provenance and the
+same physical timestamp, including a shared A-release/X packet or a sequence
+completed before Lua's first decision. The accepted released-jump continuity
+predicate is shared with the preserved controller. Native selection retirement
+retains ordinary/Nollie identity; reversed phases, unrelated tricks and selector
+replacement cannot lend a later flight. The actual native rising check remains.
+
+A pre-existing lifecycle fixture failed identically against the published
+pre-extraction source. Its negative Manual pair was 408 ms, inside the current
+450 ms window; it also expected obsolete ground Revert/regular consumption and
+confused enabled button capture with OFF restoration. Test-only corrections now
+use the existing threshold, Switch trigger ownership, and explicit exact OFF
+restoration. No runtime Manual timing, physical threshold or ground RT actuator
+was changed.
+
 Initial program launch admission covers ordinary two-truck ground only.
-Manual/rail launches and ground-edge follow-up admission remain to connect.
+Manual/rail launches remain to connect.
 Balance/Pivot, vert, camera, pushing and remaining native actions are not fully
 driven by the plugin yet. Pressure has no supported native actuator.
 The native flip startup composition retains its existing grab interlock.
 
-Next: preserve immediate flip admission across the owned pop-to-AIR handoff,
-then connect the remaining plugin action bindings and run focused native
-regressions. The presentation-only entrypoint remains disabled for gameplay.
+Next: connect native pushing and remaining balance/action ownership through
+the generic service, then run focused native regressions on a representative
+migrated package. The presentation-only entrypoint remains disabled for gameplay.
 The accepted controller is independently recoverable. Ground Switch remains
 deferred to its independent engineer.
 

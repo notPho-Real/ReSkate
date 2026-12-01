@@ -444,5 +444,66 @@ int main(){
         program::status("test")->gesture.phase==program::GestureDelivery::Phase::cancelled,
         "a stalled script cannot initiate a stale native launch");
     program::cancel_all();
+    auto invalid_follow=selected;invalid_follow.rules[0].after_release=true;
+    check(!program::configure("test",invalid_follow,14000).empty(),"held commands cannot request their own follow-up admission");
+    invalid_follow=definition();invalid_follow.rules[0].after_release=true;
+    check(!program::configure("test",invalid_follow,14000).empty(),"released-pop admission cannot replace original AIR provenance");
+    // Use the actual native publication producer: hand-edited endpoint
+    // generations cannot establish continuity across missed intermediate states.
+    for(const int pop_id:{1,16})for(unsigned scenario=0;scenario<8;++scenario) {
+        program::cancel_all();fixture::gesture_permitted=true;fixture::action_published=true;
+        skater_control::State native;
+        const auto base=14000u+scenario*1000u+static_cast<unsigned>(pop_id)*10000u;
+        const auto publish=[&](std::uint64_t at,unsigned state,int id,std::uintptr_t object=6) {
+            skater_control::Sample sample{true,state,state>=200?2u:1u};
+            sample.words[1]=state>=200?0u:0xc000u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,object},false,1.0f/60.0f);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/60.0f,false});
+        };
+        publish(base,100,-1);
+        auto combined=launch;combined.rules.resize(1);
+        combined.rules[0].action=scenario==7?program::Action::select_held:pop_id==16?program::Action::nollie:program::Action::ollie;
+        auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
+        follow.pattern.window_ms=300;combined.rules.push_back(follow);
+        check(program::configure("test",combined,base).empty(),"owned ground-to-AIR follow-up configures");
+        program::observe(0,up,base,true);program::observe(0,a_down,base+1,true);
+        masked=a_down;program::mask(0,masked);
+        publish(base+17,scenario==7?100u:103u,scenario==7?-1:pop_id);
+        program::observe(0,a_down,base+17,true);
+        input::PadOutput a_x=a_down;a_x.buttons|=0x4000;
+        const auto before=fixture::requests;
+        if(scenario==5)program::observe(0,a_x,base+18,true);
+        program::observe(0,(scenario==5 || scenario==6)?down:up,base+19,true);
+        masked=up;program::mask(0,masked);
+        if(scenario!=5 && scenario!=6)program::observe(0,down,base+20,true);
+        check(fixture::requests==before,"ground follow-up cannot execute before authentic native AIR");
+        if(scenario==7) {
+            const auto pending=program::status("test");
+            check(program::decide("test",{pending->gesture.press_sequence,pending->gesture.release_sequence,
+                pending->gesture.release_sequence,0,pop_id==16?program::Action::nollie:program::Action::ollie},base+21).empty(),
+                "a quick released A/X retains intent while its exact Lua decision arrives");
+            masked=down;program::mask(0,masked);
+            publish(base+34,103,pop_id);
+            program::observe(0,down,base+34,true);masked=down;program::mask(0,masked);
+        }
+        if(scenario==2)publish(base+34,100,pop_id); // Backward native phase, then matching AIR endpoint.
+        else if(scenario==3)publish(base+34,103,15); // Unrelated native trick cannot lend its flight.
+        else if(scenario==4)publish(base+34,103,pop_id,7); // A different selector is a different transaction.
+        publish(base+51,200,pop_id);
+        if(scenario==1)publish(base+68,201,-1); // Native jump selection retires before the body animation.
+        const auto at=base+(scenario==1?68u:51u);
+        program::observe(0,down,at,true);
+        if(scenario<2 || scenario>=6) {
+            check(fixture::requests==before+1 && fixture::selection==(pop_id==16?17:2) &&
+                program::status("test")->last_input_at==base+(scenario==6?19u:20u),
+                "the original ground X follows only its released native pop through ascent and selection retirement");
+            program::observe(0,down,at+1,true);
+            check(fixture::requests==before+1,"held follow-up cannot replay after native admission");
+        } else {
+            check(fixture::requests==before,
+                "phase reversal, unrelated selection or a pre-release X cannot borrow a later AIR endpoint");
+        }
+    }
+    program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

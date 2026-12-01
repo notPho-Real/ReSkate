@@ -19,6 +19,9 @@ function Program.definition(controller)
             action="kickflip", context="airborne", priority=0, window_ms=300,
             steps={{source="button", code=14, edge="press"}},
         },{
+            action="kickflip",context="grounded",priority=0,window_ms=300,
+            after_release=true,steps={{source="button",code=14,edge="press"}},
+        },{
             action="select_held",context="grounded",priority=1,window_ms=150,
             decision_controls=0x10000,
             steps={{source="button",code=12,edge="press"}},

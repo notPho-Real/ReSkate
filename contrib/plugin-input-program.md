@@ -44,6 +44,8 @@ native request consumes the command rather than replaying it after a transition.
   command whose typed action is selected later by the owning plugin.
 - decision_controls: optional 18-bit physical dependency mask for select_held.
   Dependencies must be observed in control_order and captured by the program.
+- after_release: optional boolean for grounded flip rules only. It retains an
+  original ground command for this program's own released native pop.
 - context: airborne, grounded or rail, evaluated from the original terminal edge.
   Recognition is separate from native authority. The initial flip actuator
   independently requires an authenticated AIR episode.
@@ -80,9 +82,21 @@ The current native stance flag only supplies the existing gesture mirroring;
 this API does not change or reinterpret stance.
 
 An original AIR flip can wait for its own delivered pop endpoint using the same
-journal and expiry. A ground press is never relabeled AIR. Ground-edge follow-up
-admission remains migration work, so this
-capability is not enabled in the owner plugin entrypoint yet.
+journal and expiry. A grounded flip rule with after_release=true can also retain
+an edge at or after this program's physical release, including A release and X
+in the same controller packet. The event keeps its original ground provenance.
+It cannot execute until the native pop endpoint was delivered and the original
+physics producer has observed its jump and uninterrupted forward AIR transition.
+The native flip service still independently requires rising motion.
+
+Every physics publication checks the shared released-jump continuity contract:
+native owner, selector, stance, phase progression, action/contact/mode generations
+and flight/departure episode. Selection retirement preserves that pop's identity;
+intervening tricks, reversed phases, new selectors, landing or unrelated flights
+cancel eligibility. A pre-release press cannot be borrowed. The rule's existing
+window bounds both initial recognition and waiting. No new delay or fabricated
+AIR timestamp is introduced. This is not native gameplay acceptance; the owner
+plugin entrypoint still awaits the remaining core paths.
 
 Status additionally returns gesture_delivery (unavailable, awaiting, holding, releasing,
 delivered, cancelled, unsupported), exact-string gesture_press/gesture_release, numeric
@@ -217,7 +231,7 @@ missing-permission cases. Windows results are recorded in the integration
 status. These fixtures do not establish native gameplay.
 
 Ordinary held launch/setup is connected in the development module. Manual/rail
-launches, ground-edge follow-ups, repeated actions, balance, vert, camera and
+launches, repeated actions, balance, vert, camera and
 other gameplay paths still need connection. Native flip-service startup still uses the
 preserved runtime composition; removing that legacy dependency remains migration
 work. Measure native callback cadence and end-to-end latency on the representative

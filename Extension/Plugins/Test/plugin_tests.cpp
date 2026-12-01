@@ -7243,6 +7243,18 @@ void plugins_compile_bounded_input_programs() {
     check(compiled.rules.size() == 1 && compiled.rules[0].pattern.required_tags == 1 &&
           compiled.rules[0].pattern.steps[0].code == 14 && compiled.rules[0].pattern.command == 1,
           "the declarative rule preserves its original context and physical token");
+    {
+    TestEnvironment follow_environment;
+    Host follow_host(follow_environment,Side::client);
+    follow_host.apply({script("released_pop_rule",definition+R"(
+        local d=definition();d.rules[1].context="grounded";d.rules[1].after_release=true
+        assert(reskate.input.program(d))
+    )",R"("input.write","skater.control")")});
+    running(follow_host,"released_pop_rule",follow_environment);
+    check(follow_environment.fake.input_program && follow_environment.fake.input_program->rules[0].after_release &&
+        follow_environment.fake.input_program->rules[0].pattern.required_tags==2,
+        "owned pop follow-ups retain their original grounded context");
+    }
     const auto reads = environment.fake.input_program_reads;
     for (const auto permission : {R"("input.write")", R"("skater.control")", ""}) {
         host.apply({script("denied_program", definition + R"(

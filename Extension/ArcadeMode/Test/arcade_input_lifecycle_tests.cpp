@@ -99,7 +99,9 @@ void thumb_travel_and_authority() {
         for(unsigned now=phase;now<800;now+=cadence) {
             const auto generations=owner_gap && now>=200?InputGenerations{2,2,2}:InputGenerations{1,1,1};
             environment.native_context=frame(now,generations);
-            const unsigned opposite=late?500u:300u;
+            // The projected-axis policy admits a 450 ms throw pair. Keep
+            // the stale control outside that existing production window.
+            const unsigned opposite=late?100u+static_cast<unsigned>(InputTiming::manual_throw_pair_ms)+100u:300u;
             const bool forward=now>=100 && now<170;
             const bool arc=diagonal && now>=170 && now<220;
             if(!first && forward)first=now;if(!second && now>=opposite)second=now;
@@ -110,8 +112,9 @@ void thumb_travel_and_authority() {
         check(receiver.calls==(!late && !owner_gap?1u:0u),
             "B release with the first direction survives normal neutral/diagonal thumb travel; stale timing and owner-gap negatives remain rejected");
         const auto expected_first=phase+((100+cadence-1-phase)/cadence)*cadence;
-        const auto expected_second=phase+(((late?500u:300u)+cadence-1-phase)/cadence)*cadence;
-        check(first==expected_first && second==expected_second && ((second-first<=275)==!late),
+        const auto opposite=late?100u+static_cast<unsigned>(InputTiming::manual_throw_pair_ms)+100u:300u;
+        const auto expected_second=phase+((opposite+cadence-1-phase)/cadence)*cadence;
+        check(first==expected_first && second==expected_second && ((second-first<=InputTiming::manual_throw_pair_ms)==!late),
             "thumb trace expectations use sampled physical edge times rather than a widened recognition deadline");
     }
 }
@@ -139,7 +142,7 @@ void parent_table_generation() {
         diagnostic.dispatch[0].disposition==InputDisposition::cancelled && diagnostic.dispatch[0].request.generations.action==1,
         "a stale parent extra table cancels its repeated request rather than dispatching a simpler native action");
 }
-void manual_landing_and_revert() {
+void manual_landing_and_ground_trigger() {
     InputSession session;InputAdmission admission{};admission.gameplay=admission.manual_prepare=true;
     admission.pose=SkatePose::air;admission.native_context=frame(0);session.poll(0,{},0,0,admission);
     admission.native_context=frame(10);session.poll(10,{0,0,25000},0,0,admission);
@@ -154,20 +157,24 @@ void manual_landing_and_revert() {
     admission.native_context=frame(140,{1,4,4});admission.native_context.rail_family=true;
     check(!session.poll(140,{0,0,-25000},0,0,admission).manual.owns,"verified rail contact cancels the native Manual owner independently of HUD pose");
     UnifiedInput input;Receiver receiver;InputEnvironment environment{InputContext::ground,true};
-    environment.native_context=frame(0);input.poll(0,{},environment,receiver.adapter());
-    environment.native_context=frame(10);input.poll(10,{0,0,0,0,255},environment,receiver.adapter());
-    check(receiver.calls==1 && receiver.last.action==InputAction::revert && receiver.last.generation_mask==7,
-        "the existing Revert path binds owner, contact and action freshness");
-    receiver.result=InputDisposition::started;environment.native_context=frame(20,{1,2,1});
+    const auto ground=[](std::uint64_t at,InputGenerations generations=InputGenerations{1,1,1}) {
+        auto value=frame(at,generations);value.airborne=false;value.airborne_episode=0;
+        value.flip={true,-1,6,100,1,0,at+1,1,1};return value;
+    };
+    environment.native_context=ground(0);input.poll(0,{},environment,receiver.adapter());
+    environment.native_context=ground(10);input.poll(10,{0,0,0,0,255},environment,receiver.adapter());
+    check(receiver.calls==1 && receiver.last.action==InputAction::switch_stance && receiver.last.generation_mask==7,
+        "ordinary ground RT requests Switch with owner, contact and action freshness, never Revert");
+    receiver.result=InputDisposition::started;environment.native_context=ground(20,{1,2,1});
     input.poll(20,{0,0,0,0,255},environment,receiver.adapter());
     check(receiver.calls==1 && input.diagnostic().dispatch[0].disposition==InputDisposition::cancelled,
-        "contact loss cancels a waiting Revert before callback readiness can actuate it");
-    environment.native_context=frame(30,{1,2,1});input.poll(30,{},environment,receiver.adapter());
-    environment.native_context=frame(40,{1,2,1});input.poll(40,{0,0,0,0,255},environment,receiver.adapter());
-    check(receiver.calls==2 && receiver.last.recognized_at==40,"only a genuinely new Revert press rearms after contact changes");
+        "contact loss cancels a waiting ground stance command before callback readiness can actuate it");
+    environment.native_context=ground(30,{1,2,1});input.poll(30,{},environment,receiver.adapter());
+    environment.native_context=ground(40,{1,2,1});input.poll(40,{0,0,0,0,255},environment,receiver.adapter());
+    check(receiver.calls==2 && receiver.last.recognized_at==40,"only a genuinely new ground RT press rearms after contact changes");
     bool consumed{};for(const auto& event:input.history().events())if(event.token.source==InputSource::triggers)
-        consumed=consumed || (event.owners&InputConsumption::regular);
-    check(consumed,"Revert uses the same regular consumption category as ordinary actions");
+        consumed=consumed || (event.owners&InputConsumption::trigger);
+    check(consumed,"ground stance requests consume the shared exclusive trigger category");
 }
 void observed_branch_transitions() {
     InputSession session;Receiver receiver;receiver.result=InputDisposition::started;
@@ -238,7 +245,12 @@ void session_authority() {
         const auto out=session.poll(now,{0x2000},123,456,admission);
         check(!out.action.owned && !session.busy(),"owner loss, invalid/stale/absent frames and frame retimestamping clear native owners");
         check(session.diagnostic().dispatched==0,"authority loss cannot leave an earlier successful dispatch published as a current input result");
-        if(loss!=0)check(out.buttons==0x2000 && out.right_x==123 && out.right_y==456,"untrusted native context restores exact physical channels");
+        if(loss!=0)check(out.buttons==0 && out.right_x==123 && out.right_y==456,
+            "native action cancellation restores sticks while the enabled controller still captures its mapped button");
+        auto disabled=admission;disabled.gameplay=false;
+        const auto stock=session.poll(now+1,{0x2000},123,456,disabled);
+        check(stock.buttons==0x2000 && stock.right_x==123 && stock.right_y==456,
+            "OFF restores exact physical buttons and sticks independently of native observation validity");
         admission.native_context=frame(180,{2,2,2});
         check(!session.poll(180,{0x2000},0,0,admission).action.owned,"held-through-authority-gap input cannot become a fresh press");
         admission.native_context=frame(190,{2,2,2});session.poll(190,{},0,0,admission);
@@ -251,4 +263,4 @@ void session_authority() {
     check(!(out.buttons&0x4000u) && !out.authored_playback,"verified physical rail family blocks stale ground actuation without inventing named rail identities");
 }
 }
-int main(){producer_contract();generation_bound_queue();recognition_and_consumption();thumb_travel_and_authority();jump_contact_continuity();manual_landing_and_revert();parent_table_generation();observed_branch_transitions();typed_controls_and_rail_requests();session_authority();std::cout<<checks<<" input lifecycle checks passed\n";}
+int main(){producer_contract();generation_bound_queue();recognition_and_consumption();thumb_travel_and_authority();jump_contact_continuity();manual_landing_and_ground_trigger();parent_table_generation();observed_branch_transitions();typed_controls_and_rail_requests();session_authority();std::cout<<checks<<" input lifecycle checks passed\n";}

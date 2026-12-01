@@ -22,7 +22,7 @@ assert(definition.controller == 2 and definition.capture_buttons == 0x5000)
 assert(definition.capture_triggers == 1 and definition.rules[1].action == "kickflip")
 assert(definition.rules[1].context == "airborne" and definition.rules[1].window_ms == 300)
 assert(definition.rules[1].steps[1].code == 14 and definition.gates.trigger == 31)
-assert(definition.rules[2].action=="select_held" and definition.rules[2].decision_controls==0x10000)
+assert(definition.rules[2].after_release and definition.rules[3].action=="select_held" and definition.rules[3].decision_controls==0x10000)
 assert(definition.control_order[1] == 13 and definition.control_order[2] == 14)
 local count = #calls
 assert(not instance:start(2) and #calls == count)

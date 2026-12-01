@@ -2,6 +2,7 @@
 #include "control_observer.h"
 #include "native_flip.h"
 #include "trick_gestures.h"
+#include "Engine/Game/Skater/jump_continuity.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "Engine/Game/Input/control_edges.h"
 #include "Engine/Game/Input/event_journal.h"
@@ -77,7 +78,8 @@ bool decision_current(std::uint64_t now) noexcept {
         (!pending_decision.valid_until || at<pending_decision.valid_until);
 }
 input::ControlToken gesture_control{};
-skater_control::Frame gesture_origin{};
+skater_control::Frame gesture_origin{},launch_frame{};
+bool launch_live{},launch_release_sent{},launch_jump_observed{};
 bool launch_action(Action action) noexcept {return action==Action::ollie || action==Action::nollie;}
 bool ground_setup(const skater_control::Frame& value) noexcept {
     return value.valid && !value.airborne && !value.rail_family &&
@@ -94,7 +96,7 @@ bool same_air_action(const skater_control::Frame& origin,const skater_control::F
         (current.flip_id==1 || current.flip_id==16);
 }
 void cancel_gesture() noexcept {
-    gesture_playback.cancel();pending_decision={};
+    gesture_playback.cancel();pending_decision={};launch_live=launch_release_sent=launch_jump_observed=false;
     if(progress.gesture.phase==GestureDelivery::Phase::holding ||
        progress.gesture.phase==GestureDelivery::Phase::releasing ||
        progress.gesture.phase==GestureDelivery::Phase::awaiting ||
@@ -119,6 +121,7 @@ void clear_locked() noexcept {
     journal.reset();presses.reset();previous={};direction=0;baselined=false;progress={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
+    launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;
 }
 bool current_locked() noexcept {
     return program && input::pad_outputs().owns(plugin,program->definition.controller,reservation);
@@ -137,6 +140,8 @@ bool start_recipe(Action action,const skater_control::Frame& current) noexcept {
         if(!replacement.start(recipe.steps,gesture_tick,true,
             !(current.stance_and_push&game::build::v20260929::launches::stance_switch_mask)))continue;
         gesture_playback=replacement;gesture_setup_delivered=false;
+        launch_frame=current;launch_live=true;launch_release_sent=false;
+        launch_jump_observed=current.flip_known && current.flip_id==id;
         progress.gesture.native_id=id;
         progress.gesture.phase=progress.gesture.release_sequence?GestureDelivery::Phase::releasing:GestureDelivery::Phase::holding;
         ++progress.requests;return true;
@@ -158,17 +163,26 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(rate<10 || rate>1000) {clear_locked();return;}
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
-    if(!gesture_playback.busy() && !pending_decision.active)return;
+    if(!gesture_playback.busy() && !pending_decision.active && !launch_live)return;
     if(!actor::permits_gesture(session,rider)){cancel_gesture();return;}
+    if(launch_live) {
+        if(launch_release_sent && (!launch_frame.valid || current.sampled_at<launch_frame.sampled_at ||
+           current.sampled_at-launch_frame.sampled_at>150 ||
+           !skater_control::released_jump_continues(skater_control::jump_observation(launch_frame),
+               skater_control::jump_observation(current)))) {cancel_gesture();return;}
+        launch_frame=current;
+        launch_jump_observed=launch_jump_observed || (current.flip_known && current.flip_id==progress.gesture.native_id);
+    }
     // A held setup cannot follow the rider into an unrelated flight. Once its
     // physical release is retained, native AIR may consume the delivered pop.
-    const bool released=progress.gesture.release_sequence &&
-        (!pending_decision.active || pending_decision.release_delivered);
+    const bool released=progress.gesture.release_sequence && launch_release_sent;
     const bool own_air=released && current.airborne &&
         current.airborne_episode==gesture_origin.airborne_episode+1 &&
         current.air_departure==gesture_origin.air_departure;
+    const bool own_ground_pop=launch_live && launch_release_sent && !current.airborne &&
+        (current.state==100 || current.state==103);
     if(current.stance_and_push!=gesture_origin.stance_and_push ||
-       (!ground_setup(current) && !own_air))cancel_gesture();
+       (!ground_setup(current) && !own_air && !own_ground_pop))cancel_gesture();
 }
 }
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {
@@ -184,6 +198,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         const auto& rule=definition.rules[index];
         if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action))
             return "unsupported native action";
+        if(rule.after_release && (held_action(rule.action) || rule.pattern.required_tags!=2))
+            return "a released-pop follow-up requires an original ground action";
         if(rule.decision_controls&~0x3ffffu || (rule.decision_controls && !selected_launch(rule.action)))
             return "invalid decision dependency controls";
         if(held_action(rule.action)) {
@@ -259,6 +275,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     journal.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
+    launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;
     progress.activation_cursor=journal.tail_cursor().after;
 
     selected.store(program->definition.controller);
@@ -374,7 +391,8 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
         if((!gesture_playback.busy() || gesture.native_id!=id) && !start_recipe(*decision.action,observed.action))
             return "installed native gesture unavailable";
     } else {
-        gesture_playback.cancel();progress.gesture.native_id=0;
+        gesture_playback.cancel();launch_live=launch_release_sent=launch_jump_observed=false;
+        progress.gesture.native_id=0;
         progress.gesture.phase=GestureDelivery::Phase::unsupported;
     }
     pending.acknowledged=true;pending.through=decision.through;pending.valid_until=decision.valid_until;
@@ -456,9 +474,28 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     progress.last_sequence=terminal;progress.last_input_at=original->at;
     const auto& origin=original->origin;
     const auto& current=observed.action;
-    const auto action=program->definition.rules[match.rule].action;
-    if(!held_action(action) && gesture_playback.busy() && same_air_action(origin,current)) {
-        const bool own_pop=progress.gesture.release_sequence && current.flip_id==progress.gesture.native_id &&
+    const auto& rule=program->definition.rules[match.rule];
+    const auto action=rule.action;
+    const bool follows_release=rule.after_release && (launch_live || pending_decision.active) && progress.gesture.release_sequence &&
+        original->sequence>progress.gesture.press_sequence && original->at>=progress.gesture.released_at &&
+        original->at-progress.gesture.released_at<=rule.pattern.window_ms &&
+        !origin.airborne && !origin.rail_family && (origin.state==100 || origin.state==103) &&
+        origin.owner==gesture_origin.owner && origin.owner_generation==gesture_origin.owner_generation &&
+        origin.stance_and_push==gesture_origin.stance_and_push &&
+        origin.airborne_episode==gesture_origin.airborne_episode && origin.air_departure==gesture_origin.air_departure;
+    const bool release_air=follows_release && launch_release_sent && launch_jump_observed &&
+        current.valid && current.airborne && current.owner==gesture_origin.owner &&
+        current.owner_generation==gesture_origin.owner_generation && current.physics_step==launch_frame.physics_step &&
+        current.action_generation==launch_frame.action_generation &&
+        current.mode_generation==launch_frame.mode_generation && current.selection_object==launch_frame.selection_object &&
+        current.flip_known && (current.flip_id==progress.gesture.native_id || current.flip_id==-1) &&
+        current.airborne_episode==gesture_origin.airborne_episode+1 &&
+        current.air_departure==gesture_origin.air_departure;
+    if(follows_release && current.valid && !current.airborne &&
+       (current.state==100 || current.state==103))return;
+    if(!held_action(action) && gesture_playback.busy() && (same_air_action(origin,current) || release_air)) {
+        const bool own_pop=launch_release_sent && progress.gesture.release_sequence &&
+            (current.flip_id==progress.gesture.native_id || (release_air && current.flip_id==-1)) &&
             current.owner==gesture_origin.owner && current.owner_generation==gesture_origin.owner_generation &&
             current.airborne_episode==gesture_origin.airborne_episode+1 &&
             current.air_departure==gesture_origin.air_departure;
@@ -487,9 +524,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         } else if(!start_recipe(action,current))cancel_gesture();
         return;
     }
-    if(!same_air_action(origin,current) || gesture_playback.busy())return;
-    // Exact native identities already used by the supported actor registry.
-    const auto id=action==Action::kickflip?(current.flip_id==16?17:2):(current.flip_id==16?18:3);
+    if((rule.after_release?!release_air:!same_air_action(origin,current)) || gesture_playback.busy())return;
+    // A ground-origin command retains its own pop identity after native
+    // selection retirement. It never borrows a later flight or stance.
+    const auto pop_id=release_air?progress.gesture.native_id:current.flip_id;
+    const auto id=action==Action::kickflip?(pop_id==16?17:2):(pop_id==16?18:3);
     if(ticket) {
         const auto state=actor::delivery(rider,ticket);
         using Phase=skater_control::ActionDelivery::Phase;
@@ -512,7 +551,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         // a prior physics step. Input polls cannot advance the native clock.
         if(progress.gesture.release_sequence && gesture_setup_delivered && gesture_tick>gesture_setup_tick &&
            decision_current(physical_at)) {
-            gesture_playback.release(gesture_tick);
+            gesture_playback.release(gesture_tick);launch_release_sent=true;
             if(pending_decision.active)pending_decision.release_delivered=true;
         }
         const auto value=gesture_playback.sample(gesture_tick,physical_at);

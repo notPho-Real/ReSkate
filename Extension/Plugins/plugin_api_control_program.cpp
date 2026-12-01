@@ -111,6 +111,7 @@ int configure(lua_State* L) {
         else if(context=="grounded")rule.pattern.required_tags=2;
         else if(context=="rail")rule.pattern.required_tags=4;
         else luaL_error(L,"context is airborne, grounded or rail");
+        rule.after_release=boolean_field(L,row,"after_release");
         rule.decision_controls=number_field(L,row,"decision_controls",0x3ffffu);
         rule.pattern.priority=static_cast<std::uint16_t>(number_field(L,row,"priority",65535));
         rule.pattern.window_ms=number_field(L,row,"window_ms",input::SequenceProgram::maximum_window_ms,0,true);

@@ -62,6 +62,12 @@ both controls through a common journal cutoff, retains rapid taps between
 callbacks, and freezes selection at the original A release. Held Pressure is
 explicitly unsupported; it never selects a substitute launch.
 
+An immediate ground X is now bound to that same released Ollie/Nollie and
+retains its original timestamp while waiting for authenticated native ascent.
+The SDK reuses the accepted native continuity checks; the backend independently
+refuses non-rising execution. Pre-release and unrelated-flight negative controls
+remain rejected. This is source/replay verification, not a native result.
+
 Native code owns gesture timing and input cancellation. An unchanged release
 does not wait for another script callback. A changed LT dependency or expired
 tap decision cannot release the old recipe. Source tests cover 30/60/120 Hz
@@ -69,7 +75,7 @@ callbacks, exact large identities, native-decision races and history loss.
 This remains offline evidence, not native launch or latency acceptance.
 
 The preview entrypoint still does not enable gameplay. Manual/rail launches,
-ground-edge flip follow-ups, balance, vert and other core execution paths remain
+balance, vert and other core execution paths remain
 to connect before a representative owner candidate. Loss of native ownership
 requires explicit reacquisition; the plugin never reinstalls held input on its
 own. Ground Switch and native Pressure execution remain unavailable.
