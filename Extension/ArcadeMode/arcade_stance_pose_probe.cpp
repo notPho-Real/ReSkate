@@ -1,0 +1,167 @@
+#include "arcade_stance_pose_probe.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "arcade_mode.h"
+#include "Extension/Skater/native_animation_jobs.h"
+#include "Extension/Skater/skater_physics.h"
+#include "Engine/Game/Skater/native_riding_pose.h"
+#include "Engine/Game/Build/20260929/arcade_stance.h"
+#include "Engine/Core/Platform/memory.h"
+#include "Engine/Core/Log/logging.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+
+namespace dingosdk::arcade_mode::stance_pose_probe {
+namespace {
+namespace c=game::build::v20260929::arcade_stance;
+constexpr char clip_name[]="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01";
+constexpr std::array<std::uint32_t,4> clip_guid{0x9a95b21f,0xfead8bd0,0x1fb2959a,0xadfed08b};
+struct Physical {
+    std::array<float,3> left{},right{},velocity{},axis{},center{},hips_forward{};
+    NoBailSkater owner{};
+    std::uint64_t at{},sequence{};
+    std::uint32_t state{};
+    bool known{};
+};
+struct Observation {std::mutex mutex;Physical latest{};std::uint64_t sequence{};};
+Observation& observation(){static auto* value=new Observation;return *value;}
+Physical snapshot() noexcept {
+    auto& source=observation();std::lock_guard lock(source.mutex);return source.latest;
+}
+Physical physical(const NoBailSkater& owner) noexcept {
+    Physical result;
+    const auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
+                                          owner.base,owner.core,owner.rig);
+    if(!pose)return result;
+    result.known=true;result.velocity=pose->travel_velocity;
+    for(unsigned i=0;i<3;++i) {
+        result.left[i]=pose->left_foot[12+i];result.right[i]=pose->right_foot[12+i];
+        result.axis[i]=pose->board_reference[8+i];result.center[i]=pose->board_reference[12+i];
+        result.hips_forward[i]=pose->hips[8+i];
+    }
+    return result;
+}
+bool riding(const NoBailSkater& owner,const Physical& pose,std::uint64_t now) noexcept {
+    if(!pose.known || pose.owner!=owner || !pose.sequence || now<pose.at || now-pose.at>100 || pose.state!=100)return false;
+    float speed2{},along{};
+    for(unsigned i=0;i<3;++i){speed2+=pose.velocity[i]*pose.velocity[i];along+=pose.velocity[i]*pose.axis[i];}
+    return speed2>=.25f && speed2<=64.f && std::abs(along)>=.85f*std::sqrt(speed2);
+}
+struct Row {
+    std::uint64_t at{},serial{},level{};
+    float elapsed{},delta{},weight{};
+    NativeClipPoseResult sample{};
+    Physical before{},after{};
+    bool attempted{},restoring{};
+};
+struct Probe {
+    std::mutex mutex;
+    NoBailSkater owner{};
+    std::atomic<std::uint64_t> until{};
+    std::uint64_t started{},epoch{},level{};
+    float elapsed{},strength{};
+    bool mirrored{},pending{},failed{},restore_only{};
+    unsigned dropped{};
+    NativeClipPoseSampler sampler;
+    std::array<Row,256> rows{};
+    std::size_t count{},drained{};
+};
+Probe& probe(){static auto* value=new Probe;return *value;}
+bool interested() noexcept {return probe().until.load(std::memory_order_acquire)!=0;}
+void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission) noexcept {
+    auto& p=probe();std::lock_guard lock(p.mutex);
+    const auto now=GetTickCount64(),until=p.until.load(std::memory_order_acquire);
+    if(!until || now>until)return;
+    Row row;row.at=now;row.serial=job.serial;row.level=job.level_epoch;row.delta=job.native.delta;
+    row.before=snapshot();row.elapsed=p.elapsed;
+    if(enabled() || job.owner!=p.owner || (p.level && p.level!=job.level_epoch) || !riding(job.owner,row.before,now) ||
+       !std::isfinite(job.native.delta) || job.native.delta<0 || job.native.delta>2.5f) {
+        p.failed=true;p.restore_only=true;
+    }
+    if(!p.level)p.level=job.level_epoch;
+    const auto next=p.elapsed+job.native.delta;
+    if(!p.restore_only && job.native.delta>0 && next<24.f) {
+        row.weight=p.strength*std::clamp(std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
+        row.attempted=true;
+        const NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored};
+        row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request);
+        if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
+           row.sample.constructed && row.sample.tagless && row.sample.advanced && row.sample.retired) {
+            p.elapsed=row.sample.after-10.f;
+        } else {p.failed=true;p.restore_only=true;}
+    } else if(next>=24.f)p.restore_only=true;
+    // These snapshots retain their original physics-step identity. Returning
+    // from an animation job does not itself produce another physics observation.
+    if(!row.attempted)row.sample.submission=submission.finish();
+    row.after=snapshot();row.restoring=p.restore_only;
+    if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
+}
+}
+void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexcept {
+    // Called only by the existing original local physics listener. Its separate
+    // publication lock is never held through a native animation submission.
+    Physical value;value.owner=owner;value.at=GetTickCount64();
+    if(skater_physics::available() && !wipeout && std::isfinite(seconds) && seconds>=.001f && seconds<=.1f) {
+        value=physical(owner);value.owner=owner;value.at=GetTickCount64();
+        NoBailSkater after{};
+        if(!memory::peek(owner.context+c::physics_state,value.state) || !no_bail_skater(after) || after!=owner)
+            value.known=false;
+    }
+    auto& source=observation();std::lock_guard lock(source.mutex);
+    value.sequence=++source.sequence;source.latest=value;
+}
+bool begin(unsigned strength,bool mirrored) noexcept {
+    if(!strength){cancel();return true;}
+    if((strength!=25 && strength!=50 && strength!=100) || enabled() ||
+       !native_animation_jobs::level_available())return false;
+    NoBailSkater owner{};if(!no_bail_skater(owner) || !riding(owner,snapshot(),GetTickCount64()))return false;
+    auto& p=probe();std::lock_guard lock(p.mutex);
+    if(p.pending || !p.sampler.empty() ||
+       !native_animation_jobs::start(owner.base,{interested,visit}))return false;
+    p.owner=owner;p.started=GetTickCount64();++p.epoch;p.level=0;
+    p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;
+    p.count=p.drained=0;p.dropped=0;p.failed=p.restore_only=false;p.pending=true;
+    p.until.store(p.started+1500,std::memory_order_release);
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} authored_start=10 authored_span=24 wall_limit_ms=1500 persistent_commit=false.",
+        p.epoch,strength,mirrored);
+    return true;
+}
+void cancel() noexcept {
+    auto& p=probe();p.until.store(0,std::memory_order_release);
+    // Waiting here pairs OFF with any in-flight native submission and release.
+    std::lock_guard lock(p.mutex);p.restore_only=true;
+}
+void tick() noexcept {
+    auto& p=probe();std::array<Row,256> rows{};std::size_t count{};
+    std::uint64_t epoch{};unsigned dropped{};bool ended{},failed{},retired{};
+    {
+        std::lock_guard lock(p.mutex);
+        if(!p.pending)return;
+        const auto until=p.until.load(std::memory_order_acquire);
+        ended=!until || GetTickCount64()>until || !native_animation_jobs::level_available();
+        if(ended)p.until.store(0,std::memory_order_release);
+        epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty();
+        while(p.drained<p.count)rows[count++]=p.rows[p.drained++];
+        if(ended)p.pending=false;
+    }
+    for(std::size_t i=0;i<count;++i) {
+        const auto& row=rows[i];const auto& b=row.before;const auto& a=row.after;const auto& s=row.sample;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_forward={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
+            epoch,row.at,row.serial,row.level,row.elapsed,row.delta,row.weight,row.attempted,row.restoring,
+            s.asset,s.controller,s.stage,s.asset_readable,s.asset_type,s.asset_compartment,s.asset_tags,
+            s.actual_guid[0],s.actual_guid[1],s.actual_guid[2],s.actual_guid[3],s.constructed,s.tagless,s.advanced,s.before,s.after,s.submission.composed,
+            s.submission.source_current_after_return,s.retired,b.at,b.sequence,b.state,b.known,b.left[0],b.left[1],b.left[2],
+            b.right[0],b.right[1],b.right[2],b.velocity[0],b.velocity[1],b.velocity[2],
+            b.axis[0],b.axis[1],b.axis[2],b.center[0],b.center[1],b.center[2],
+            b.hips_forward[0],b.hips_forward[1],b.hips_forward[2],a.at,a.sequence,a.known,
+            a.left[0],a.left[1],a.left[2],a.right[0],a.right[1],a.right[2]);
+    }
+    if(ended)logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE POSE END: epoch={} failed={} retired={} dropped={} physical_acceptance=unverified persistent_commit=false.",
+        epoch,failed,retired,dropped);
+}
+}
+#endif

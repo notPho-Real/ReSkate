@@ -5,6 +5,7 @@
 #include <iostream>
 #include <vector>
 
+namespace dingosdk::arcade_mode::stance_pose_probe {void tick() noexcept{} void cancel() noexcept{}}
 namespace fixture {
 unsigned checks{},calls{};
 bool owner_available=true;

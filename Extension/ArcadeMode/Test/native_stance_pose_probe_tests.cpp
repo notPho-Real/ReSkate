@@ -1,0 +1,146 @@
+// Test the actual bounded pose-test controller with native job results supplied
+// by a fixture. This does not execute a game clip or establish physical success.
+#include "Extension/ArcadeMode/arcade_stance_pose_probe.cpp"
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <limits>
+namespace pose_fixture {
+using namespace dingosdk;
+using namespace dingosdk::arcade_mode::stance_pose_probe;
+unsigned checks{},samples{},fault{};
+bool mode_on{},owner_available=true,level_active=true;
+NoBailSkater local_owner;
+native_animation_jobs::Client client;
+NativeClipPoseRequest last_request;
+void check(bool value,const char* message) {
+    ++checks;if(!value){std::fprintf(stderr,"FAIL pose probe: %s\n",message);std::exit(1);}
+}
+struct Original final:native_animation_jobs::Submission {
+    unsigned calls{};
+    NativePoseSubmissionResult finish(void*,native_animation_jobs::Compose) noexcept override {
+        ++calls;return {0x90000,false,false};
+    }
+};
+}
+namespace dingosdk {
+bool no_bail_skater(NoBailSkater& owner) noexcept {owner=pose_fixture::local_owner;return pose_fixture::owner_available;}
+}
+namespace dingosdk::skater_physics {bool available() noexcept {return true;}}
+namespace dingosdk::arcade_mode {bool enabled() noexcept {return pose_fixture::mode_on;}}
+namespace dingosdk::native_animation_jobs {
+bool level_available() noexcept {return pose_fixture::level_active;}
+bool start(std::uintptr_t base,Client input) noexcept {
+    pose_fixture::client=input;return base==pose_fixture::local_owner.base;
+}
+NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submission& submission,
+                                const char* name,const NativeClipPoseRequest& request) noexcept {
+    using namespace pose_fixture;
+    ++samples;last_request=request;
+    check(std::string_view(name)=="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01",
+          "only the selected existing clip is requested");
+    check(job.owner==local_owner && request.weight>0 && request.weight<=1 && request.start>=10 && request.start<34,
+          "pose operation remains bound to the selected owner and authored range");
+    NativeClipPoseResult result;
+    result.submission=submission.finish();result.submission.composed=fault!=1;
+    result.submission.source_current_after_return=fault!=2;
+    result.constructed=result.tagless=true;result.advanced=fault!=3;result.retired=fault!=4;
+    result.before=request.start;result.after=request.start+job.native.delta;
+    return result;
+}
+}
+namespace dingosdk::logging {
+bool enabled(Level) noexcept{return false;}
+void write(Level,Context,Channel,std::string_view) noexcept{}
+void write(Level,Channel,std::string_view) noexcept{}
+}
+int main() {
+    using namespace pose_fixture;
+    namespace state=dingosdk::game::build::v20260929::skater_state;
+    namespace body=dingosdk::game::build::v20260929::skater_body;
+    namespace stance=dingosdk::game::build::v20260929::arcade_stance;
+    std::vector<unsigned char> core(0x650),context(0x1500),rig(0x3000),rig_physics(0x30),
+        rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
+    const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
+    const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
+    local_owner={0x140000000,0x20000,address(core),address(context),address(rig)};
+    put(context,stance::physics_state,std::uint32_t{100});
+    put(rig,state::rig_physics_offset,address(rig_physics));put(rig_physics,0,local_owner.base+state::rig_physics_vtable);
+    put(rig_physics,state::physics_bodies_offset,address(rig_bodies));put(rig_bodies,0,state::rig_body_count);
+    put(core,state::board_holder_offset,address(holder));put(holder,state::board_physics_offset,address(board_physics));
+    put(board_physics,0,local_owner.base+state::board_physics_vtable);
+    put(board_physics,state::physics_bodies_offset,address(board_bodies));put(board_bodies,0,state::board_body_count);
+    const auto pose=[&](auto& pool,std::uintptr_t physical_owner,unsigned index,float z) {
+        NativeRidingPose::Transform transform{};transform[0]=transform[5]=transform[10]=transform[15]=1;transform[14]=z;
+        put(pool,index*state::physics_body_size+state::body_owner_offset,physical_owner);
+        put(pool,index*state::physics_body_size+body::body_transform_offset,transform);
+    };
+    pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
+    pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
+    put(board_bodies,state::body_owner_offset,address(board_physics));
+    put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true}) {
+        samples=0;fault=0;
+        observe_physics(local_owner,1.f/60.f,false);
+        check(begin(100,mirrored) && client.interested(),"explicit valid diagnostic acquires one bounded request");
+        check(!begin(25,false),"pending pose work cannot be replaced or extended");
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,delta},1,1};
+        {
+            Original original;job.native.delta=0;client.visit(job,original);job.native.delta=delta;
+            check(!samples && !probe().restore_only && original.calls==1,
+                  "zero native delta preserves the request without animation advancement");
+        }
+        for(unsigned frame=0;frame<64;++frame) {
+            Original original;client.visit(job,original);++job.serial;
+            check(original.calls==1,"every diagnostic frame forwards one original native submission");
+            if(probe().restore_only)break;
+        }
+        check(samples && probe().restore_only && !probe().failed && last_request.mirrored==mirrored,
+              "native phase reaches the original-graph restoration tail for either mirrored direction");
+        const auto count=samples;
+        for(unsigned i=0;i<3;++i) {Original original;client.visit(job,original);++job.serial;}
+        check(samples==count,"passive tail never constructs another clip");
+        cancel();tick();check(!client.interested() && !probe().pending,"explicit stop drains and permits a later request");
+    }
+    for(unsigned variant=0;variant<10;++variant) {
+        samples=0;fault=0;mode_on=false;level_active=true;owner_available=true;
+        put(context,stance::physics_state,std::uint32_t{100});
+        observe_physics(local_owner,1.f/60.f,false);
+        check(begin(25,false),"negative begins one bounded request");
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
+        if(variant<4)fault=variant+1;
+        if(variant==4)++job.owner.entity;
+        if(variant==5)put(context,stance::physics_state,std::uint32_t{602});
+        if(variant==6)mode_on=true;
+        if(variant==7)job.native.delta=3.f;
+        if(variant==8)job.native.delta=std::numeric_limits<float>::quiet_NaN();
+        if(variant==9)probe().level=2;
+        observe_physics(local_owner,1.f/60.f,false);
+        Original original;client.visit(job,original);
+        check(probe().failed && probe().restore_only && original.calls==1,
+              "uncommitted, unretired, stale, changed-owner, bail, conflict and invalid-delta results restore the native path");
+        const auto count=samples;Original later;client.visit(job,later);
+        check(samples==count,"failure cannot retry native animation on a later poll");
+        mode_on=false;cancel();tick();
+    }
+    put(context,stance::physics_state,std::uint32_t{100});
+    for(unsigned strength:{1u,24u,26u,49u,51u,99u,101u})
+        check(!begin(strength,false),"unknown strengths cannot create an arbitrary animation experiment");
+    observe_physics(local_owner,1.f/60.f,false);
+    observation().latest.at=GetTickCount64()-101;
+    check(!begin(25,false),"stale physics cannot admit a native pose request");
+    observe_physics(local_owner,1.f/60.f,true);
+    check(!begin(25,false),"wipeout observation invalidates admission");
+    observe_physics(local_owner,0.f,false);
+    check(!begin(25,false),"invalid original physics clock invalidates admission");
+    observe_physics(local_owner,1.f/60.f,false);
+    check(begin(25,false),"fresh original physics permits admission");
+    observation().latest.at=GetTickCount64()-101;
+    native_animation_jobs::Job stale{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
+    Original original;client.visit(stale,original);
+    check(probe().failed && probe().restore_only && original.calls==1,"stale physics during playback restores the original graph");
+    cancel();tick();
+    mode_on=true;check(!begin(25,false),"production Arcade input ownership excludes the diagnostic");
+    mode_on=false;level_active=false;check(!begin(25,false),"closed resident lifetime excludes the diagnostic");
+    std::printf("native pose probe: %u checks passed\n",checks);
+}

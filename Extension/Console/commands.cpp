@@ -1,3 +1,6 @@
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Extension/ArcadeMode/arcade_stance_pose_probe.h"
+#endif
 #include "commands.h"
 #include "Extension/ArcadeMode/arcade_mode.h"
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -54,6 +57,15 @@ void register_console_commands(Commands &registry) {
         else out("Producer observation requested; require its end record. This does not execute or verify Switch.");
     };
     registry.add(std::move(stance_capture));
+    auto stance_pose=action("arcadestancepose", "Bounded native crossing-clip pose test, Arcade OFF; strength25/50/100, zero stops; no persistent stance commit",Group::gameplay,
+        {argument("strength",Type::unsigned_integer,false),argument("mirrored",Type::boolean,false)});
+    stance_pose.run=[](const Model&,const Values& values,const Output& out) {
+        const auto strength=std::get<std::uint64_t>(values[0]);
+        if(strength>100 || !arcade_mode::stance_pose_probe::begin(static_cast<unsigned>(strength),std::get<bool>(values[1])))
+            out("Pose test unavailable: require Arcade OFF, active ordinary grounded riding, native lifetime and no pending test.");
+        else out("Bounded native pose test requested; retain its END record and physical observations. This does not verify Switch.");
+    };
+    registry.add(std::move(stance_pose));
     auto flatland = action("arcadeflatland", "Unsaved flatland diagnostic override; ON by default with Arcade Mode",
         Group::gameplay, {argument("on|off", Type::boolean, true)});
     flatland.run = [](const Model&, const Values& values, const Output& out) {

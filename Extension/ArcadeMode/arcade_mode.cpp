@@ -32,6 +32,7 @@
 #include "arcade_native_footplant.h"
 #include "arcade_native_ground_grab.h"
 #include "arcade_native_stance.h"
+#include "arcade_stance_pose_probe.h"
 #include "arcade_native_grab_transition.h"
 #include "arcade_native_grind_transition.h"
 #include "arcade_wallplant_runtime.h"
@@ -1276,6 +1277,9 @@ bool start_input_telemetry() noexcept {
 
 // Read-only physics-step evidence retains short transitions between client ticks.
 void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    stance_pose_probe::observe_physics(owner,seconds,wipeout);
+#endif
     // One original physics-observation clock joins optional native fields to
     // the contact/action generations produced below. Client polls cannot rebind it.
     const auto now = GetTickCount64();

@@ -2,6 +2,7 @@
 #include "arcade_input_dispatch.h"
 #include "arcade_stance_transaction.h"
 #include "arcade_stance_physics.h"
+#include "arcade_stance_pose_probe.h"
 #include "Extension/Progression/local_entitlement_trigger_runtime.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Game/Build/image_identity.h"
@@ -585,6 +586,7 @@ void drain_producers() noexcept {
 void tick(std::uintptr_t base,bool gameplay) noexcept {
 #if defined(DINGOSDK_DEV_TOOLS)
     drain_producers();
+    stance_pose_probe::tick();
 #endif
     std::lock_guard lock(mutex);
     permitted=gameplay && base && (!image || image==base);
@@ -630,6 +632,9 @@ void delivered(const NoBailSkater& skater,const InputNativeContext& native,Stanc
        control.phase!=5 || control.buttons || final_buttons))transaction.cancel(StanceStop::publication_mismatch,now,native_port);
 }
 void cancel() noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    stance_pose_probe::cancel();
+#endif
     std::lock_guard lock(mutex);physical_source.clear();
     transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
 }

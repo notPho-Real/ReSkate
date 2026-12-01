@@ -789,3 +789,24 @@ The focused transaction tests pass5,510 checks under address and undefined
 behavior sanitizers, including both runtime clip variants, native deltas0.5/1/2,
 repeated jobs, physical-source/reference pairing and a threaded teardown barrier.
 These checks establish software contracts, not a physical riding transition.
+
+### Bounded physical composition trial
+
+The development-only arcadestancepose command exercises the selected existing
+crossing clip through that sampler, with Arcade OFF, one authenticated local
+owner, a fixed authored interval and a1,500ms wall limit. Its blend returns to
+the original graph before the passive observation tail. Unsupported construction,
+missing positive advancement, source turnover, cancellation and failed retirement
+end further composition. No persistent stance value is written.
+
+Physical observations come only from the existing original physics listener
+after body-layout authentication. Each copied observation keeps its physics
+sequence and time; a native animation return is not labeled a new physics step.
+Admission and continued composition refuse stale, changed-owner or non-riding
+observations. The command cannot replace or extend a pending request.
+
+The next native question is whether this authored crossing path actually changes
+foot placement in the physical riding pose under native support and blending,
+and restores coherently. Route C remains preferred. A passing pose trial alone
+would still leave persistent mirroring/relative stance, support continuity and
+downstream input interpretation to implement and accept before enabling RT.
