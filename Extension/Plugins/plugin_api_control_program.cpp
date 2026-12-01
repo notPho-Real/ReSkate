@@ -151,20 +151,26 @@ int press(lua_State* L) {
     need(L,plugin,"input","reskate.input.program_press");
     need(L,plugin,"skater.read","reskate.input.program_press");
     const auto control=integer(L,1,17,"physical control");
-    const bool claim=!lua_isnoneornil(L,2);
+    const bool next=lua_type(L,2)==LUA_TTABLE;
+    const bool claim=!next && !lua_isnoneornil(L,2);
     std::uint64_t sequence{};
-    if(claim) {
-        luaL_checktype(L,2,LUA_TSTRING);
-        std::size_t size{};const auto* text=lua_tolstring(L,2,&size);
-        if(!size || size>20 || text[0]=='0')luaL_argerror(L,2,"an exact nonzero press sequence string");
+    if(claim || next) {
+        if(next)lua_getfield(L,2,"after");
+        const int index=next?lua_gettop(L):2;
+        luaL_checktype(L,index,LUA_TSTRING);
+        std::size_t size{};const auto* text=lua_tolstring(L,index,&size);
+        if(!size || size>20 || (text[0]=='0' && (claim || size!=1)))
+            luaL_argerror(L,2,"an exact decimal press identity");
         const auto parsed=std::from_chars(text,text+size,sequence);
-        if(parsed.ec!=std::errc{} || parsed.ptr!=text+size || !sequence)
-            luaL_argerror(L,2,"an exact nonzero press sequence string");
+        if(parsed.ec!=std::errc{} || parsed.ptr!=text+size || (claim && !sequence))
+            luaL_argerror(L,2,"an exact decimal press identity");
+        if(next)lua_pop(L,1);
     }
-    const auto value=game_of(plugin).input_program_press(plugin.id(),control,sequence,claim);
+    const auto value=game_of(plugin).input_program_press(plugin.id(),control,sequence,claim,next);
     if(!value){lua_pushnil(L);return 1;}
     lua_createtable(L,0,9);
     identity(L,"sequence",value->sequence);identity(L,"release_sequence",value->release_sequence);
+    identity(L,"cursor",value->cursor);field_bool(L,"lost",value->lost);
     field_number(L,"at",static_cast<double>(value->at));
     field_number(L,"release_at",static_cast<double>(value->release_at));
     field_number(L,"observed_at",static_cast<double>(value->observed_at));

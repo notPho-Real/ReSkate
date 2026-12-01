@@ -32,15 +32,16 @@ struct Status {
 };
 struct Press {
     input::ControlToken control{};
-    std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{};
+    std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{};
     skater_control::Frame origin{},current{};
-    bool released{},claimed{};
+    bool released{},claimed{},lost{};
 };
-// Read or atomically claim the latest original physical press. A sequence is
-// required for claiming, so an intervening press cannot inherit a script's claim.
+// Read latest, read next after a cursor, or atomically claim an exact original
+// press. Completed older presses remain claimable while the journal retains
+// their whole footprint. A different press can never inherit the claim.
 // This grants input ownership only, never native actor admission.
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
-    bool claim,std::uint64_t now) noexcept;
+    bool claim,std::uint64_t now,bool next=false) noexcept;
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

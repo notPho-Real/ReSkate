@@ -1346,7 +1346,7 @@ public:
     virtual input::PadHistory::Page input_history(unsigned, std::optional<input::PadHistory::Cursor>) { return {}; }
     virtual std::string configure_input_program(std::string_view, std::optional<control_program::Definition>) { return unavailable; }
     virtual std::optional<control_program::Status> input_program_status(std::string_view) { return std::nullopt; }
-    virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool) { return std::nullopt; }
+    virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool,bool) { return std::nullopt; }
     virtual std::string write_pad(std::string_view /*plugin*/, unsigned /*controller*/, std::optional<PadInput>) { return unavailable; }
     // The first controller (a radio first), or with device >= 0 that one (StickDevice::device).
     // Neither ever waits on Windows: a thread of ReSkate's reads the controllers.

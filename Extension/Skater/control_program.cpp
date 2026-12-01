@@ -130,31 +130,63 @@ std::optional<Status> status(std::string_view owner) noexcept {
     return result;
 }
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
-        bool claim,std::uint64_t now) noexcept {
+        bool claim,std::uint64_t now,bool next) noexcept {
     std::lock_guard lock(mutex);
-    if(!program || plugin!=owner || control>=18 || !current_locked())return std::nullopt;
+    if(!program || plugin!=owner || control>=18 || !current_locked() || (next && claim))return std::nullopt;
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now))return std::nullopt;
-    const auto& retained=presses.get(control);
-    if(!retained.press.sequence) {
-        if(claim || sequence)return std::nullopt;
-        Press baseline;baseline.observed_at=now;baseline.current=observed.action;
-        return baseline; // A current observation, never a startup-held edge.
+    const auto baseline=[&](bool lost=false) {
+        Press value;value.observed_at=now;value.current=observed.action;
+        value.cursor=journal.tail_cursor().after;value.lost=lost;return value;
+    };
+    const auto events=journal.events();
+    if(next && !events.empty() && sequence<events[0].sequence-1)return baseline(true);
+    if(next && sequence>journal.tail_cursor().after)return baseline(true);
+    const auto& latest=presses.get(control);
+    PressRecord retained{};
+    if(!next && (!sequence || sequence==latest.press.sequence))retained=latest;
+    else {
+        const auto channel=press_channels()[control];
+        for(const auto& event:events) {
+            if(event.token.source!=channel.source || event.token.code!=channel.code)continue;
+            if(!retained.press.sequence) {
+                if(event.token.edge!=input::ControlEdge::press ||
+                   (next?event.sequence<=sequence:event.sequence!=sequence))continue;
+                retained.press=event;retained.owner=event.owners;
+            } else if(event.token.edge==input::ControlEdge::release) {
+                retained.release=event;retained.released=true;break;
+            } else break;
+        }
+        if(retained.press.sequence==latest.press.sequence)retained=latest;
     }
-    if((sequence && sequence!=retained.press.sequence) || (claim && !sequence) ||
-       !retained.press.origin.valid || now<retained.press.at ||
-       retained.press.origin.owner!=observed.binding.owner ||
-       retained.press.origin.owner_generation!=observed.binding.owner_generation)return std::nullopt;
+    if(!retained.press.sequence) {
+        if(claim || sequence || next)return std::nullopt;
+        return baseline(); // Current observation, never a startup-held edge.
+    }
+    if((claim && (!sequence || !retained.press.origin.valid)) || now<retained.press.at)return std::nullopt;
+    if(retained.press.origin.valid && (retained.press.origin.owner!=observed.binding.owner ||
+       retained.press.origin.owner_generation!=observed.binding.owner_generation))return std::nullopt;
+    // An uncorrelated edge remains readable so ordered consumers can advance.
+    // It can never be claimed or gain authority from the current observation.
     if(claim && retained.owner!=1) {
         if(now-retained.press.at>input::SequenceProgram::maximum_window_ms)return std::nullopt;
-        if(!presses.claim(control,1,retained.press.at,now,[&](std::span<const std::uint64_t> footprint){
-            return journal.consume(footprint,1);
-        }))return std::nullopt;
+        const auto consume=[&](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);};
+        if(retained.press.sequence==latest.press.sequence) {
+            if(!presses.claim(control,1,retained.press.at,now,consume))return std::nullopt;
+        } else {
+            // A completed older press remains claimable in the same journal.
+            // Never create a second held owner or reconstruct a missing release.
+            if(!retained.released)return std::nullopt;
+            const std::array footprint{retained.press.sequence,retained.release.sequence};
+            if(!consume(footprint))return std::nullopt;
+        }
+        retained.owner=1;
     }
-    const auto& value=presses.get(control);
-    return Press{value.press.token,value.press.sequence,value.press.at,
-        value.release.sequence,value.release.at,now,value.press.origin,observed.action,
-        value.released,value.owner==1};
+    Press result;
+    result.control=retained.press.token;result.sequence=retained.press.sequence;result.at=retained.press.at;
+    result.release_sequence=retained.release.sequence;result.release_at=retained.release.at;result.observed_at=now;
+    result.cursor=retained.press.sequence;result.origin=retained.press.origin;result.current=observed.action;
+    result.released=retained.released;result.claimed=retained.owner==1;return result;
 }
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
@@ -193,7 +225,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     ++progress.matches;
     // Claim once even if native execution refuses. The same physical command
     // must not replay after landing or after a conflicting action ends.
-    if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),1))return;
+    if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
     const auto terminal=match.footprint.events[match.footprint.count-1];
     const Event* original{};
     for(const auto& event:journal.events())if(event.sequence==terminal)original=&event;

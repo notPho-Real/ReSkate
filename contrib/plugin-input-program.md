@@ -96,7 +96,9 @@ All generation identities are exact decimal strings. No pointers are serialized.
 
 program_press(control, sequence) atomically claims that exact original press and
 its release when present. sequence must be a canonical nonzero decimal string.
-A replaced, expired, missing or already consumed press cannot acquire ownership.
+An expired, missing or already consumed press cannot acquire ownership.
+A completed older press remains claimable while its whole footprint is retained;
+claiming it cannot transfer ownership to a newer press.
 Initial claims expire after the existing bounded 2000 ms journal window; an
 already owned hold does not expire merely because the player keeps holding it.
 Its later physical release is automatically consumed in the same journal.
@@ -109,6 +111,16 @@ reinterpret an airborne edge as a later ground command. Missing original
 publication remains missing; current cannot repair it. A claim performs no
 jump, stance change, transfer or balance action. Reads and claims are bounded
 frame operations and do not spend the configuration budget.
+
+program_press(control, {after=cursor}) returns the next retained physical press
+for that control, in original order, or nil when caught up. Every receipt has a
+decimal-string cursor. Keep the default read's cursor when subscribing, then
+drain ordered reads before updating the held press. This preserves multiple
+complete taps between script callbacks. A history overrun or ahead-of-tail
+cursor returns lost=true with sequence="0" and a new tail cursor: discard
+pending policy state and baseline, without replaying retained fragments.
+Script and compiled-action claims have distinct owner bits in the same journal.
+No second recorder, synthetic event or scripting callback is added to input capture.
 
 ## Verification and remaining work
 

@@ -1208,13 +1208,14 @@ struct FakeGame final : Game {
     std::optional<dingosdk::control_program::Status> input_program_result;
     std::optional<dingosdk::control_program::Press> input_press_result;
     unsigned input_press_calls{},input_press_control{};
-    std::uint64_t input_press_sequence{};
-    bool input_press_claim{};
+    std::uint64_t input_press_sequence{},input_claim_sequence{};
+    bool input_press_claim{},input_press_next{};
     std::string input_press_owner;
     std::optional<dingosdk::control_program::Press> input_program_press(std::string_view plugin,unsigned control,
-            std::uint64_t sequence,bool claim) override {
+            std::uint64_t sequence,bool claim,bool next) override {
         ++input_press_calls;input_press_control=control;input_press_sequence=sequence;
-        input_press_claim=claim;input_press_owner=plugin;
+        input_press_claim=claim;input_press_next=next;input_press_owner=plugin;
+        if(claim)input_claim_sequence=sequence;
         auto result=input_press_result;
         if(result && claim)result->claimed=true;
         return result;
@@ -7058,7 +7059,7 @@ void plugins_claim_original_program_presses() {
     TestEnvironment environment;
     Host host(environment, Side::client);
     dingosdk::control_program::Press observed;
-    observed.sequence=9007199254740993ULL;observed.at=1000;observed.observed_at=1020;
+    observed.cursor=9007199254740993ULL;observed.sequence=9007199254740993ULL;observed.at=1000;observed.observed_at=1020;
     observed.released=true;observed.release_sequence=UINT64_MAX;observed.release_at=1010;
     observed.origin.valid=true;observed.origin.owner_generation=7;
     observed.origin.contact_generation=8;observed.origin.action_generation=9;
@@ -7068,6 +7069,7 @@ void plugins_claim_original_program_presses() {
     host.apply({script("press_owner", R"(
         local p=reskate.input.program_press(16)
         assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
+        assert(p.cursor=="9007199254740993" and not p.lost)
         assert(p.released and p.release_sequence=="18446744073709551615" and p.release_at==1010)
         assert(p.origin.valid and p.origin.owner_episode=="7" and p.origin.contact_revision=="8")
         assert(p.origin.action_revision=="9" and p.origin.step=="10" and p.origin.sampled_at==999)
@@ -7079,21 +7081,28 @@ void plugins_claim_original_program_presses() {
         end
         assert(not pcall(reskate.input.program_press,18))
         assert(not pcall(reskate.input.program_press,1.5))
+        assert(reskate.input.program_press(16,{after="0"}).sequence=="9007199254740993")
+        assert(not pcall(reskate.input.program_press,16,{after="01"}))
+        assert(not pcall(reskate.input.program_press,16,{after=0}))
+        assert(not pcall(reskate.input.program_press,16,{}))
+
     )", R"("input.write","skater.control","input","skater.read")")});
     running(host,"press_owner",environment);
-    check(environment.fake.input_press_calls==2 && environment.fake.input_press_owner=="press_owner" &&
-          environment.fake.input_press_control==16 && environment.fake.input_press_sequence==9007199254740993ULL &&
-          environment.fake.input_press_claim,"exact original press identity and caller reach native claims without numeric rounding");
+    check(environment.fake.input_press_calls==3 && environment.fake.input_press_owner=="press_owner" &&
+          environment.fake.input_press_control==16 && environment.fake.input_press_sequence==0 &&
+          !environment.fake.input_press_claim && environment.fake.input_press_next &&
+          environment.fake.input_claim_sequence==9007199254740993ULL,"exact original press identity and caller reach native claims without numeric rounding");
     for(const auto permissions : {R"("skater.control","input","skater.read")",
             R"("input.write","input","skater.read")", R"("input.write","skater.control","skater.read")",
             R"("input.write","skater.control","input")"}) {
         host.apply({script("denied_press",R"(
             assert(not pcall(reskate.input.program_press,16))
             assert(not pcall(reskate.input.program_press,16,"9007199254740993"))
+            assert(not pcall(reskate.input.program_press,16,{after="0"}))
         )",permissions)});
         running(host,"denied_press",environment);
     }
-    check(environment.fake.input_press_calls==2,"read and claim require all four declared permissions before the native service");
+    check(environment.fake.input_press_calls==3,"read and claim require all four declared permissions before the native service");
 }
 
 void plugins_compile_bounded_input_programs() {

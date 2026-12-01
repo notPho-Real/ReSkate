@@ -89,6 +89,20 @@ Its VM tests cover quick sequences, original timestamps, held setup, ownership
 changes and airborne-edge refusal. This selects setup; it does not yet execute
 a native launch or unsupported Pressure action. No native acceptance is claimed.
 
+Original press claims were published as
+1a1accd98f9b1daa51a43dc353caa4df9165eded in
+[CI 46597090021](https://github.com/notPho-Real/ReSkate/actions/runs/46597090021).
+The previous ec0b0b07 runtime and packaging completed successfully; its overall
+failure was the corrected preflight warning, not a runtime build failure.
+
+The next source correction preserves multiple LT taps between Luau callbacks.
+Ordered reads and exact historical claims reuse the same bounded journal;
+overflow is explicit and cannot manufacture a partial tap. The Lua consumer
+drains original presses in order before updating the retained hold. Startup
+subscription does not consume an existing press. All 49 production checks pass under strict warnings and ASan/UBSan. The actual
+Lua quick-tap/loss fixtures pass at 30/60/120 Hz callback cadence; exact Windows validation of
+this follow-up remains pending. No native gameplay claim is added.
+
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while
 this separate branch is under development.

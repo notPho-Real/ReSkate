@@ -143,7 +143,9 @@ int main(){
     check(released && released->released && released->release_at==574 && released->claimed &&
         released->release_sequence>released->sequence,"release of an owned press is retained and consumed once");
     program::observe(0,lt,576,true);
-    check(!program::press("test",16,original->sequence,true,577),"a fresh press cannot inherit the prior receipt");
+    const auto prior=program::press("test",16,original->sequence,true,577);
+    check(prior && prior->at==571 && prior->sequence!=program::press("test",16,0,false,577)->sequence,
+        "a historical claim keeps its original receipt and cannot claim the fresh press");
     const auto fresh=program::press("test",16,0,false,577);
     check(fresh && !fresh->claimed && !program::press("test",16,fresh->sequence,true,2577),
         "unclaimed inputs expire without invalidating original observation");
@@ -152,10 +154,54 @@ int main(){
     check(flip_press && !program::press("test",14,flip_press->sequence,true,2579),
         "script claims cannot steal a compiled native rule's consumed edge");
     program::cancel_all();
+
+    fixture::reset_frame();
+    check(program::configure("test",definition(),2600).empty(),"ordered reads acquire the same native owner");
+    program::observe(0,up,2600,true);
+    const auto begin=program::press("test",16,0,false,2600)->cursor;
+    program::observe(0,lt,2601,true);program::observe(0,up,2602,true);
+    program::observe(0,lt,2603,true);program::observe(0,up,2604,true);
+    const auto first_tap=program::press("test",16,begin,false,2605,true);
+    check(first_tap && first_tap->at==2601 && first_tap->release_at==2602 && !first_tap->lost,
+        "two taps before a script callback retain the first original press and release");
+    const auto old_claim=program::press("test",16,first_tap->sequence,true,2605);
+    check(old_claim && old_claim->claimed && old_claim->at==2601,
+        "a completed older press can be claimed without creating another held owner");
+    check(program::press("test",16,first_tap->sequence,true,2605)->claimed,
+        "historical same-owner claims remain idempotent");
+    const auto second_tap=program::press("test",16,first_tap->cursor,false,2605,true);
+    check(second_tap && second_tap->at==2603 && second_tap->release_at==2604,
+        "ordered reads do not merge quick trigger taps");
+    check(!program::press("test",16,second_tap->cursor,false,2605,true),
+        "caught-up cursor never repeats the latest physical press");
+    for(unsigned index=0;index<102;++index)program::observe(0,index%2?up:lt,2610+index,true);
+    const auto lost=program::press("test",16,begin,false,2720,true);
+    check(lost && lost->lost && !lost->sequence && !lost->claimed && lost->cursor>second_tap->cursor,
+        "journal overflow is explicit and supplies a fresh baseline without fabricated input");
+    check(!program::press("test",16,first_tap->sequence,true,2720),
+        "an evicted original press cannot be reconstructed for a claim");
+    program::cancel_all();
+
+    fixture::reset_frame();
+    check(program::configure("test",definition(),2800).empty(),"publication-gap history starts with its own program");
+    program::observe(0,up,2800,true);
+    const auto gap_cursor=program::press("test",16,0,false,2800)->cursor;
+    fixture::action_published=false;
+    program::observe(0,lt,2801,true);program::observe(0,up,2802,true);
+    fixture::action_published=true;
+    program::observe(0,lt,2803,true);program::observe(0,up,2804,true);
+    const auto uncorrelated=program::press("test",16,gap_cursor,false,2805,true);
+    check(uncorrelated && !uncorrelated->origin.valid && uncorrelated->current.valid &&
+        !program::press("test",16,uncorrelated->sequence,true,2805),
+        "uncorrelated original input is readable for cursor progress but never claimable");
+    const auto after_gap=program::press("test",16,uncorrelated->cursor,false,2805,true);
+    check(after_gap && after_gap->at==2803 && after_gap->origin.valid,
+        "a missing original publication cannot hide a subsequent authenticated press");
+    program::cancel_all();
     fixture::session=++fixture::next_session;
-    check(!program::configure("test",definition(),2600).empty(),"existing native action owner refuses program admission");
+    check(!program::configure("test",definition(),2900).empty(),"existing native action owner refuses program admission");
     fixture::session=0;
-    check(input::pad_outputs().write("other",0,down,2600).empty(),"failed admission leaves ordinary output available");
+    check(input::pad_outputs().write("other",0,down,2900).empty(),"failed admission leaves ordinary output available");
     input::pad_outputs().release("other");
     std::cout<<checks<<" production control program checks passed\n";
 }
