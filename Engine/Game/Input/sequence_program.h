@@ -13,6 +13,9 @@ namespace dingosdk::input {
 // A match carries its whole footprint but never grants a native action.
 class SequenceProgram {
 public:
+    // An empty value has no rules or controller actions. Public construction
+    // also keeps optional<T> instantiation portable across the supported compilers.
+    SequenceProgram()=default;
     static constexpr std::size_t maximum_rules=128, maximum_steps=6;
     static constexpr std::uint64_t maximum_window_ms=2000;
     struct Rule {
@@ -67,7 +70,6 @@ public:
     }
     std::size_t size() const noexcept{return size_;}
 private:
-    SequenceProgram()=default;
     static bool valid_token(ControlToken token) noexcept {
         if(token.edge!=ControlEdge::press && token.edge!=ControlEdge::release)return false;
         switch(token.source) {

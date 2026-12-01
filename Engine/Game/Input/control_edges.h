@@ -11,6 +11,9 @@ namespace dingosdk::input {
 // changes into that journal. They never poll a device or run plugin code.
 class ControlEdges {
 public:
+    // An empty value has no rules or controller actions. Public construction
+    // also keeps optional<T> instantiation portable across the supported compilers.
+    constexpr ControlEdges()=default;
     static constexpr std::size_t maximum_controls=18;
     static constexpr std::size_t direction_count=8;
     static constexpr std::optional<ControlEdges> make(
@@ -66,7 +69,6 @@ public:
         }
     }
 private:
-    constexpr ControlEdges()=default;
     static constexpr bool valid_direction(std::int16_t value) noexcept {
         return value>=0 && value<=9 && value!=5;
     }

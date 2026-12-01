@@ -39,6 +39,19 @@ actions still require connection. No migrated DLL has been installed or given
 new native acceptance. The presentation package is not an owner-test candidate.
 Dedicated ground Switch remains independently developed and deferred.
 
+Publication 75f3f5f1965c032822cd75177783089867e884d1 started
+[CI 46590763049](https://github.com/notPho-Real/ReSkate/actions/runs/46590763049).
+Windows rejected private default constructors in the inline optional factories.
+This checkpoint makes the empty bounded value constructors public; native
+admission still requires a validated definition. No input behavior changed.
+
+The native stick scheduler, held setup/release and delivered-neutral proof now
+live in a shared SDK header. Legacy names alias the exact same implementation;
+no timing constants, ownership or native thresholds changed. Existing playback,
+model, session and readiness regressions pass. The standalone Luau binding
+module uses the real new API and passes its VM cancellation checks. It remains
+excluded from the preview entrypoint until the full gameplay connection is ready.
+
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while
 this separate branch is under development.
