@@ -119,7 +119,19 @@ def generated(root):
         "point(view.cursor_x, 0)")
     outputs["hud_clear.cpp"] = replace_once(source,
         "    publish_balance_hud({}, 0, {});", "    // HUD clear removed by this control.")
-    episode = (root / "Extension/ArcadeMode/arcade_manual_episode.h").read_text(encoding="utf-8")
+    episode_adapter = (root / "Extension/ArcadeMode/arcade_manual_episode.h").read_text(encoding="utf-8")
+    episode = (root / "Engine/Game/Skater/balance_episode.h").read_text(encoding="utf-8")
+
+    def episode_control(native, suffix):
+        # Mutate the actual shared lifetime owner, then retain the exact current
+        # compatibility adapter. A renamed wrapper alone no longer exercises
+        # the native bail/contact predicates after SDK extraction.
+        native = native.replace("BalanceEpisode", "BalanceEpisode" + suffix)
+        native = re.sub(r'#include "([^"/]+\.h)"', r'#include "Engine/Game/Skater/\1"', native)
+        adapter = episode_adapter.replace("ManualEpisode", "ManualEpisode" + suffix)
+        adapter = adapter.replace("skater_control::BalanceEpisode", "skater_control::BalanceEpisode" + suffix)
+        adapter = re.sub(r'#include "(arcade_[^"/]+\.h)"', r'#include "Extension/ArcadeMode/\1"', adapter)
+        return native + "\n" + adapter
     outputs["bail.cpp"] = replace_once(source,
         '#include "Extension/ArcadeMode/arcade_manual_episode.h"',
         '#include "Extension/ArcadeMode/arcade_manual_episode.h"\n#include "acquisition_without_bail.h"')
@@ -128,17 +140,13 @@ def generated(root):
     # Unknown300 must not be rescued by the generic incompatible-owner branch.
     rollback = replace_once(rollback,"if(f.state!=100 || f.mode!=1 || (f.stance_and_push&0x40u)){end", "if((f.state!=100 && f.state!=300) || f.mode!=1 || (f.stance_and_push&0x40u)){end")
     rollback = rollback.replace("if(f.state!=100 && f.state!=300 ||", "if((f.state!=100 && f.state!=300) ||")
-    rollback = rollback.replace("ManualEpisode", "ManualEpisodeWithoutBail")
-    rollback = re.sub(r'#include "(arcade_[^"/]+\.h)"', r'#include "Extension/ArcadeMode/\1"', rollback)
-    outputs["acquisition_without_bail.h"] = rollback
+    outputs["acquisition_without_bail.h"] = episode_control(rollback, "WithoutBail")
     outputs["contact_putdown.cpp"] = replace_once(source,
         '#include "Extension/ArcadeMode/arcade_manual_episode.h"',
         '#include "Extension/ArcadeMode/arcade_manual_episode.h"\n#include "episode_without_held_pressure.h"')
     outputs["contact_putdown.cpp"] = outputs["contact_putdown.cpp"].replace("ManualEpisode", "ManualEpisodeWithoutHeldPressure")
     rollback = replace_once(episode,"if(owned_ || uncertain_)","if(uncertain_)")
-    rollback = rollback.replace("ManualEpisode", "ManualEpisodeWithoutHeldPressure")
-    rollback = re.sub(r'#include "(arcade_[^"/]+\.h)"', r'#include "Extension/ArcadeMode/\1"', rollback)
-    outputs["episode_without_held_pressure.h"] = rollback
+    outputs["episode_without_held_pressure.h"] = episode_control(rollback, "WithoutHeldPressure")
     score_body = between(mode, "        // Keep score continuity through",
                          "        const auto failure_status =")
     score_template = (folder / "score_fixture.cpp.in").read_text(encoding="utf-8")
@@ -151,6 +159,8 @@ def generated(root):
         "source_chunks_sha256": {name: hashlib.sha256(body.encode()).hexdigest()
                                  for name, body in parts.items()},
         "acquisition_header_sha256": hashlib.sha256(acquisition.encode()).hexdigest(),
+        "episode_header_sha256": hashlib.sha256(episode.encode()).hexdigest(),
+        "episode_adapter_sha256": hashlib.sha256(episode_adapter.encode()).hexdigest(),
         "generated_sha256": {name: hashlib.sha256(body.encode()).hexdigest()
                              for name, body in outputs.items()},
     }

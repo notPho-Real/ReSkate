@@ -24,6 +24,7 @@ foreach(variant current rollback-no-reservation rollback-admitted-only rollback-
             "${reservation_root}/Extension/ArcadeMode/arcade_balance_hud.cpp"
             "${reservation_root}/Extension/ArcadeMode/arcade_manual_acquisition.h"
             "${reservation_root}/Extension/ArcadeMode/arcade_manual_episode.h"
+        "${reservation_root}/Engine/Game/Skater/balance_episode.h"
             "${reservation_root}/Extension/ArcadeMode/arcade_ground_motion_step.h"
             "${reservation_root}/Extension/Skater/client_noclip.cpp"
         VERBATIM)
