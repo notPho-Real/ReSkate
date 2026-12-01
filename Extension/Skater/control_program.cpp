@@ -111,7 +111,11 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(!program)return;
     const auto& current=observation.frame;
     if(observation.wipeout || !same_rider(current,observation.owner) ||
-       !current.physics_step || current.physics_step<=gesture_step) {clear_locked();return;}
+       !current.physics_step || current.physics_step<gesture_step) {clear_locked();return;}
+    // Configuration may bind the frame after the observer publishes it but
+    // before its listener dispatch completes. That same frame neither revokes
+    // a new owner nor advances playback for a second time.
+    if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
     gesture_step=current.physics_step;

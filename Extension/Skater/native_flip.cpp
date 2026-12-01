@@ -9,6 +9,7 @@
 #include "Engine/Game/Build/image_identity.h"
 #include "Engine/Game/Build/20260929/flip_transition.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
+#include "Engine/Game/Build/20260929/action_properties.h"
 #include <atomic>
 #include <mutex>
 #include <type_traits>
@@ -48,11 +49,12 @@ skater_control::ActionDelivery delivery_state;
 NoBailSkater delivery_owner{};
 std::uint64_t next_serial{}, retry_at{};
 struct StateAsset { const char* name; Guid guid; std::uintptr_t object{}; };
-std::array<StateAsset,4> assets{{
+std::array<StateAsset,5> assets{{
     {"Animation/Dingo/EnumGS.Anim.CurrentFlipTrick",contract::current},
     {"Animation/Dingo/EnumGS.Intent.FlipTrick",contract::intent},
     {"Animation/Dingo/Bool.Anim.Stateflow.IsFlipTrickChanged",contract::changed},
-    {"Animation/Dingo/Bool.Intent.AllowFlipTrickReselection",contract::allow}
+    {"Animation/Dingo/Bool.Intent.AllowFlipTrickReselection",contract::allow},
+    {"Animation/Dingo/Bool.Anim.IsGrabbing",addr::action_properties::grabbing}
 }};
 template<class T> bool read(std::uintptr_t at,T& value) noexcept { return memory::peek(at,value); }
 std::uintptr_t pointer(std::uintptr_t at) noexcept { std::uintptr_t p{};return read(at,p)?p:0; }
@@ -296,8 +298,16 @@ bool available(std::uint64_t session) noexcept {
 }
 bool permits_gesture(std::uint64_t session,const NoBailSkater& owner) noexcept {
     if(!available(session) || interlock.blocks_flip(owner))return false;
-    NoBailSkater current{};
-    return no_bail_skater(current) && current==owner && !snapshot().serial;
+    NoBailSkater current{},after{};
+    if(!no_bail_skater(current) || current!=owner || snapshot().serial)return false;
+    const auto block=state_block(owner);
+    bool grabbing{};
+    // The compatibility grab interlock observes its own action lease. Its
+    // OFF path does not read stock grabbing, so independently authenticate the
+    // existing native property for this generic input execution service.
+    const Lease observation{owner,block};
+    return block && state(observation,4,grabbing) && !grabbing &&
+        no_bail_skater(after) && after==owner;
 }
 std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail) noexcept {
     if (!available(session)) return 0;

@@ -6,151 +6,85 @@ The validated 840c245b integration remains preserved independently.
 
 ## Latest migration checkpoint
 
-The latest fully green published migration source is
-1a1accd98f9b1daa51a43dc353caa4df9165eded,
-[CI 46597090021](https://github.com/notPho-Real/ReSkate/actions/runs/46597090021).
-Windows preflight, full integration (151 tests), runtime and packaging passed.
-The downloaded x64 DLL and the installer's embedded DLL match exactly:
-2985f7c26426ad8fbae339f75991c892cf941f54a664744353517bfd7ab498a6
-(47,217,152 bytes). Runtime artifact: 15463576670.
-Installer artifact: 15462474559; archive SHA-256:
-06235cca86a44ec2516b77b819703facb952e65b5214044a8886b60bf370881a.
-Installer file SHA-256:
-9ea05c5f005b974de3955b0c3417cecea4af0c70032af302a92534f86b4df463.
-No installation or native acceptance was performed on this migration DLL.
-The packaged branch label was inherited from the earlier integration template;
-source, DLL and CI identities are correct. This checkpoint corrects that label.
-
-The ordered-journal follow-up 54eb2380 and standalone-mod import b265cbc7
-are published in 32059fdddee9ec536734d6f302ceedbbc6a14532,
+Latest fully green migration source:
+32059fdddee9ec536734d6f302ceedbbc6a14532,
 [CI 46601520440](https://github.com/notPho-Real/ReSkate/actions/runs/46601520440).
-Windows preflight, targeted, Linux integration and lab checks passed; the full
-runtime build is still running.
+Windows preflight, full integration (156 tests), runtime, installer, Linux and
+lab gates passed. The SSD artifact receipt verifies source/run provenance, x64
+PE identity and exact equality between runtime and installer DLLs.
 
-Current source connects a bounded immutable Luau input program to the existing
-native flip service. Bindings, priorities, physical gates and capture masks come
-from the plugin; recognition runs at original controller capture, without
-scripting on the input thread. It reuses the event journal/matcher, shared edge
-ordering, original native owner proof and exclusive action tickets. Legacy
-trigger retention now uses the same general press-claim primitive while keeping
-its contextual policy and expiry.
+- DLL SHA-256: 09fa14a38cd254dc72cdde8335ad3107eea7694c94e673e1f82721f6b351d1e5
+  (47,218,688 bytes).
+- Runtime artifact: 15466360497.
+- Installer artifact: 15465269160.
+- Installer archive SHA-256:
+  78910002d17034bb62ad3f2ba31b39250d0107b24f76fde992e594a9bd6229f4.
+- Installer file SHA-256:
+  4ccdca6cffbfd7eec06a8a2ff81d7a88a1e6b5688da4582376b9d1d5918c7ca7.
+- Installed: no. Native verified: no. Owner-ready: no.
 
-[The API contract](../plugin-input-program.md) documents both required permissions,
-bounds, original-context semantics and cancellation. Focus loss, disconnect,
-owner replacement, conflicting output, scene teardown and unload restore input.
-Missing phase publication cannot give an old input new action authority.
-Host tests cover schema and permission denial; production-adapter fixtures cover
-requests and lifecycle, including Nollie-specific identity. All 15 focused
-regression suites and 28 strict ASan/UBSan production-adapter checks pass locally.
-The real host test translation units compile; full host execution and Windows
-runtime validation are pending for this source.
+Newer published source 04c0b66d040b48ef51be3246c612554e1616e452 adds
+transactional controller reconfiguration and owned native launch gestures.
+[CI 46606743837](https://github.com/notPho-Real/ReSkate/actions/runs/46606743837)
+is running. Its preceding ownership commit is
+a622bdbc20b468f65c16d4331161a212741e6c05.
 
-This is the first limited native execution path, **not the completed gameplay
-migration**. Launch/setup, balance/Pivot, vert, camera and remaining existing
-actions still require connection. No migrated DLL has been installed or given
-new native acceptance. The presentation package is not an owner-test candidate.
-Dedicated ground Switch remains independently developed and deferred.
+### Implemented migration source
 
-Publication 75f3f5f1965c032822cd75177783089867e884d1 started
-[CI 46590763049](https://github.com/notPho-Real/ReSkate/actions/runs/46590763049).
-Windows rejected private default constructors in the inline optional factories.
-This checkpoint makes the empty bounded value constructors public; native
-admission still requires a validated definition. No input behavior changed.
+The permission-gated immutable input program reuses the existing journal,
+sequence matcher, physical edge ordering and exclusive native action session.
+Bindings, priorities, gates and capture masks come from Luau. Recognition and
+gesture delivery run at original controller capture; no script runs there.
 
-The native stick scheduler, held setup/release and delivered-neutral proof now
-live in a shared SDK header. Legacy names alias the exact same implementation;
-no timing constants, ownership or native thresholds changed. Existing playback,
-model, session and readiness regressions pass. The standalone Luau binding
-module uses the real new API and passes its VM cancellation checks. It remains
-excluded from the preview entrypoint until the full gameplay connection is ready.
+Original press/release claims retain physical timestamps, native provenance,
+exact string identities, exclusive consumption and ordered history. Overflow
+is explicit. Multiple quick LT taps survive a client callback. The standalone
+Luau setup, push, selection and presentation modules are in mod/; their real VM
+and parity tests are part of CTest. The entrypoint still exposes presentation
+only, so it cannot be mistaken for a completed gameplay package.
 
-The follow-up ba88fc4b188508996e738179f2440ca64f209973 passed Windows
-targeted, Linux integration and lab checks in
-[CI 46591503860](https://github.com/notPho-Real/ReSkate/actions/runs/46591503860).
-Windows preflight then identified missing declarations in the extracted
-controller-capture fixture. This checkpoint fixes that fixture and checks actual
-outer-hook delivery: original pad/time before replacement, synthetic-input
-refusal, external ownership conflicts, disconnect, menu and overlay exclusion.
-The complete rebuilt fixture and five related regression suites pass locally.
+The shared installed-gesture catalog and native stick scheduler are reused.
+Explicit Ollie/Nollie rules deliver held setup and its exact physical release,
+using only original physics steps as the playback clock. A quick tap delivers
+setup before the flick. An original AIR flip waits for its own delivered pop
+endpoint without losing its timestamp. Delivery receipts never claim native
+trick execution, physical support, landing or scoring.
 
-Installed native gesture definitions and recipe compilation now live in the
-shared skater layer. The upstream asynchronous gesture loader prepares the
-immutable execution catalog as well as its display diagrams. The preserved
-controller aliases that catalog; its duplicate worker and recipe compilation
-are removed. The strict decoder and scheduler are unchanged after type/namespace
-renaming, and the decoder compiles under strict host warnings. Production-function
-tests establish loading/failure distinction, one-time publication and retained
-catalog lifetime. No extracted game data is included in source or packaging.
+Occupied destination controllers leave the old program, journal and request
+intact. Valid moves preserve the native session and baseline held input.
+Focus, disconnect, owner/scene changes, native service loss and unload restore
+input. Configuration attempts are budgeted before parsing; cancellation is
+never throttled.
 
-The next publication ec0b0b074bff6a1ac3fcd44f2a43914f5af5ed31 passed targeted,
-Linux integration and lab checks in
-[CI 46593535207](https://github.com/notPho-Real/ReSkate/actions/runs/46593535207).
-Windows preflight found an MSVC name-shadow warning in the shared edge helper
-when included by the controller-route fixture. The local variable is renamed
-without changing edge behavior; the rebuilt route regression passes locally.
+This follow-up corrects a publication race: configuring from a newly published
+native frame can precede dispatch of that same frame. Its late dispatch now
+neither cancels the new owner nor advances playback twice. Stock grabbing is
+also read independently from its authenticated native property: the legacy
+grab interlock alone stops reading that property when its mode is OFF.
+Unknown native grabbing refuses gesture execution. The existing property GUID
+is shared; no new address, state write or authored animation is introduced.
 
-Current source adds original physical press/release claims to the same input
-program journal, including immutable native provenance, exact string identities,
-exclusive consumption and no-edge startup observations. Reads require input
-and skater.read in addition to both execution permissions. Host tests exercise
-all four permission denials, malformed identities and configuration rate limits;
-release remains available after the control budget is exhausted. The production
-adapter passes 38 focused checks. The standalone Luau module now uses these
-claims for LT tap/hold setup and masks the claimed trigger from stock input.
-Its VM tests cover quick sequences, original timestamps, held setup, ownership
-changes and airborne-edge refusal. This selects setup; it does not yet execute
-a native launch or unsupported Pressure action. No native acceptance is claimed.
+### Verification and remaining work
 
-Original press claims were published as
-1a1accd98f9b1daa51a43dc353caa4df9165eded in
-[CI 46597090021](https://github.com/notPho-Real/ReSkate/actions/runs/46597090021).
-The previous ec0b0b07 runtime and packaging completed successfully; its overall
-failure was the corrected preflight warning, not a runtime build failure.
+The follow-up passes 116 production input-program and 38 native actor/interlock
+checks under strict warnings and ASan/UBSan. The preceding launch batch passed
+all eleven affected CTest suites and compiled the real plugin API/host-test
+translation units locally. Exact Windows validation of this follow-up remains
+pending. Existing native gameplay receipts below are preserved, not reassigned.
 
-The next source correction preserves multiple LT taps between Luau callbacks.
-Ordered reads and exact historical claims reuse the same bounded journal;
-overflow is explicit and cannot manufacture a partial tap. The Lua consumer
-drains original presses in order before updating the retained hold. Startup
-subscription does not consume an existing press. All 49 production checks pass under strict warnings and ASan/UBSan. The actual
-Lua quick-tap/loss fixtures pass at 30/60/120 Hz callback cadence; exact Windows validation of
-this follow-up remains pending. No native gameplay claim is added.
+Initial program launch admission covers ordinary two-truck ground only.
+Atomic LT setup/A execution, Manual/rail launches and ground-edge follow-up
+admission remain to connect. Balance/Pivot, vert, camera, pushing and remaining
+native actions are not fully driven by the plugin yet. Pressure has no supported
+native actuator and must never substitute an ordinary launch or unrelated flip.
+The native flip startup composition still retains its existing grab interlock.
 
-The standalone mod source now lives in mod/ within this single contribution,
-with its independent import receipt preserved. Its real Lua modules, cancellation
-and ordered-input tests and the existing setup/push/selection parity fixtures
-are integrated into CTest using the already vendored Luau VM. The six integrated suites pass locally, including 2,490 setup, 1,874 push
-and 756 selection parity checks. The install manifest still exposes presentation only: this is reviewable migration source,
-not an enabled owner gameplay package.
+Next: finish the setup/launch connection and remaining plugin action bindings,
+then run focused exact-candidate native regressions. The accepted gameplay
+controller remains independently recoverable. Ground Switch remains deferred
+to its independent engineer.
 
-A further ownership correction keeps a working input program and its native
-request intact when a proposed destination controller is already occupied.
-Successful moves retain the exclusive native session and baseline held input.
-Native-service loss restores original controller output. Configuration attempts
-are budgeted before schema traversal; cancellation remains unthrottled.
-All 57 production-adapter checks pass, including ASan/UBSan; all ten focused
-CTest suites pass. Both changed plugin translation units compile locally.
-These follow-up ownership corrections still need exact Windows validation.
-
-The next native capability accepts explicit Ollie/Nollie held-gesture rules from
-the plugin program. It uses installed recipes, original physical press/release
-timestamps, the existing stick scheduler and original physics cadence. A quick
-tap delivers setup before release; repeated input polls cannot advance it.
-The shared native actor/grab interlock prevents competing delivery. A valid
-original AIR flip waits for its own delivered pop endpoint without losing its
-timestamp or becoming a ground-command replay.
-
-All 110 production program checks and 36 native actor/interlock checks pass
-under strict warnings and ASan/UBSan; all eleven affected CTest suites pass.
-The real plugin API and host-test translation units compile locally.
-These are source/delivery claims only. This path initially admits ordinary
-two-truck ground launches; Manual/rail launch admission and atomic LT setup
-selection still need connection before enabling A in the gameplay plugin.
-The existing accepted gameplay controller is unchanged. No new native acceptance
-or owner-ready package is claimed.
-
-Next: complete launch/setup and plugin action bindings, then run the essential
-exact-candidate native regressions. Preserve the accepted native baseline while
-this separate branch is under development.
+[API contract](../plugin-input-program.md) · [Architecture](ARCHITECTURE_PROPOSAL.md)
 
 ## Preserved native baseline
 

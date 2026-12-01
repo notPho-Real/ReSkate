@@ -265,6 +265,9 @@ int main(){
         fixture::observed.mode=1;fixture::observed.contacts=0xc000;
         launch.rules[0].action=action;
         check(program::configure("test",launch,4000).empty(),"held native action configures with the installed catalog");
+        fixture::listener({fixture::rider,{}, {},fixture::observed,4000,1.0f/static_cast<float>(rate),false});
+        check(program::status("test").has_value(),
+            "late dispatch of the frame used to configure cannot revoke the new owner");
         program::observe(0,up,4000,true);program::observe(0,a_down,4001,true);
         const auto started=program::status("test")->gesture;
         const auto id=action==program::Action::nollie?16:1;

@@ -23,6 +23,7 @@ NoBailSkater delivery_owner{};
 std::function<void()> during_block_read;
 skater_control::ActionDelivery delivery_state;
 bool available_now=true, owner_valid=true, airborne=true, ascending=true, grab_owned=false;
+bool grabbing_known=true,stock_grabbing=false;
 std::function<void()> during_validation;
 std::uint64_t fixture_clock=100;
 unsigned retired{};
@@ -32,6 +33,9 @@ Lease snapshot() noexcept {return lease;}
 bool valid(const Lease&) noexcept {
     if(during_validation){auto callback=std::move(during_validation);during_validation={};callback();}
     return owner_valid;
+}
+bool state(const Lease&,unsigned index,bool& value) noexcept {
+    value=stock_grabbing;return grabbing_known && index==4;
 }
 bool in_air(const Lease&) noexcept{return airborne;}
 bool rising(const Lease&) noexcept{return ascending;}
@@ -117,7 +121,11 @@ int main(){
         "gesture admission observes the exact permitted native session");
     grab_owned=true;
     check(!permits_gesture(first,rider),"the shared native grab interlock also protects gesture delivery");
-    grab_owned=false;owner_valid=false;
+    grab_owned=false;stock_grabbing=true;
+    check(!permits_gesture(first,rider),"stock native grabbing blocks delivery even without a legacy grab lease");
+    stock_grabbing=false;grabbing_known=false;
+    check(!permits_gesture(first,rider),"an unknown native grab property is not permission to launch");
+    grabbing_known=true;owner_valid=false;
     check(!permits_gesture(first,rider),"missing native owner refuses gesture delivery");
     owner_valid=true;
     check(!permits_gesture(first,other),"a different native rider cannot borrow gesture admission");
