@@ -810,3 +810,21 @@ foot placement in the physical riding pose under native support and blending,
 and restores coherently. Route C remains preferred. A passing pose trial alone
 would still leave persistent mirroring/relative stance, support continuity and
 downstream input interpretation to implement and accept before enabling RT.
+
+### Guarded native property commitment
+
+Supported setter11DD7A0 returns the local cell allocated by11DCFF0. That
+allocator may copy an inherited/default value during initialization, but the
+setter writes the requested Boolean to the target view's own occupied cell.
+The SDK interface authenticates both function prefixes and the descriptor's
+secondary setter slot, compares the source value, invokes once per transaction
+serial, and verifies the returned local cell/key/page/value under the same
+owning-job predicate. A lost owner after invocation is explicitly unverified;
+it never causes a stale-model read, retry or copied-bit rollback.
+
+This supplies the selected coordinator's native publication operation without
+pretending that a property write is the full stance transaction. No runtime
+client invokes it yet. Physical crossing/support, appropriate commitment timing
+and persistent downstream interpretation still gate RT availability. Focused
+strict and sanitizer tests pass5,584 checks, including both Boolean directions,
+local/inherited/default sources, duplicates and failed publication.

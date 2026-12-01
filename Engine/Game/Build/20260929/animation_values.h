@@ -26,7 +26,12 @@ inline constexpr std::uintptr_t bool_default_slot = 0xa0, bool_default = 0x78;
 inline constexpr std::uintptr_t bool_default_getter = 0x10ffbd0;
 inline constexpr std::array<unsigned char,5> bool_default_getter_prefix{0x48,0x8d,0x41,0x78,0xc3};
 // Bool secondary vtable +20: (descriptor+60, model+48, byte) allocates the
-// per-model cell through 11dcff0 and writes that byte. Observation only.
+// per-model cell through 11dcff0 and writes that byte. The return is the local
+// cell, even when its initial value was inherited. Call only on the owning job.
+inline constexpr std::uintptr_t bool_setter_slot = 0x20;
+inline constexpr std::uintptr_t bool_cell = 0x11dcff0;
+inline constexpr std::array<unsigned char,19> bool_cell_prefix{
+    0x48,0x89,0x6c,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xec,0x20};
 inline constexpr std::uintptr_t bool_setter = 0x11dd7a0, model_state = 0x48;
 inline constexpr std::array<unsigned char,17> bool_setter_prefix{
     0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xc2,0x41,0x0f,0xb6,0xd8,0x48,0x8d,0x51,0xa0};
