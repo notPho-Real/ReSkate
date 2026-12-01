@@ -40,7 +40,7 @@ struct NoBailSkater {
     bool operator==(const NoBailSkater&) const = default;
 };
 bool no_bail_skater(NoBailSkater& skater) noexcept;
-// One native impact request for a measured Arcade balance failure. The complete
+// One native impact request for an owned balance failure. The complete
 // local owner is revalidated at queue and selector delivery; No Bail wins.
 std::uint64_t request_balance_bail(const NoBailSkater& observed) noexcept;
 void cancel_balance_bail() noexcept;

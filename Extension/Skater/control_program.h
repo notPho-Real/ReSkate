@@ -4,6 +4,7 @@
 #include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/sequence_program.h"
 #include "Engine/Game/Skater/action_delivery.h"
+#include "Engine/Game/Skater/balance_execution.h"
 #include "Engine/Game/Skater/native_control_state.h"
 #include <array>
 #include <optional>
@@ -12,7 +13,7 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front };
 struct Rule {
     input::SequenceProgram::Rule pattern{};
     Action action{};
@@ -23,6 +24,7 @@ struct Definition {
     unsigned controller{};
     input::AxisGates gates{};
     std::optional<input::AxisProjection> axis_projection;
+    std::optional<skater_control::BalancePolicy> balance;
     std::vector<unsigned> control_order;
     std::array<std::int16_t,8> direction_order{};
     std::uint16_t capture_buttons{};
@@ -45,6 +47,7 @@ struct Status {
     std::uint64_t activation_cursor{},decision_dependency{};
     skater_control::ActionDelivery::Snapshot delivery{};
     StepCursor physics_cursor{}; // Original activation boundary, never advanced by reads.
+    skater_control::BalanceReceipt balance{};
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
 };
 struct Capture {
@@ -61,6 +64,7 @@ struct PhysicsStep {
     skater_control::Frame frame{};
     float seconds{};
     Capture input{};
+    skater_control::BalanceReceipt balance{};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };
@@ -93,10 +97,13 @@ struct Decision {
 // Select only an already recognized held command. Original physical identity,
 // dependency edges and native owner are revalidated under the program lock.
 std::string decide(std::string_view owner,Decision decision,std::uint64_t now);
-enum class Hold : std::uint8_t { push };
+// Ends only an exact currently supported owned balance input. Bail reuses the
+// native owner-bound impact request; it grants no completion or scoring receipt.
+std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,std::uint64_t now);
+enum class Hold : std::uint8_t { push, balance };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
-std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now);
+std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

@@ -10,7 +10,9 @@ NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
 bool actor_permitted{},request_allowed=true,action_published=true,native_ready=true;
 std::uint64_t session{},next_session{},next_ticket{};
-unsigned requests{};
+unsigned requests{},bail_calls{},bail_cancellations{};
+NativeBailStatus bail_status{};
+bool bail_permitted=true;
 int selection{};
 control_observer::Listener listener{};
 bool catalog_ready=true,gesture_permitted=true;
@@ -26,6 +28,15 @@ void reset_frame(){
     observed.owner={1,2,3,4,5};observed.owner_generation=observed.contact_generation=observed.action_generation=1;
     observed.physics_step=1;observed.sampled_at=100;observed.state=201;observed.mode=2;
     observed.flip_id=1;observed.airborne_episode=1;observed.mode_generation=1;observed.selection_object=6;
+}
+}
+namespace dingosdk {
+NativeBailStatus balance_bail_status() noexcept {return fixture::bail_status;}
+void cancel_balance_bail() noexcept {++fixture::bail_cancellations;fixture::bail_status={};}
+std::uint64_t request_balance_bail(const NoBailSkater& owner) noexcept {
+    ++fixture::bail_calls;
+    if(!fixture::bail_permitted || owner!=fixture::rider)return 0;
+    fixture::bail_status.serial=fixture::bail_calls;return fixture::bail_status.serial;
 }
 }
 namespace dingosdk::tricks {
@@ -709,5 +720,131 @@ int main(){
     program::cancel_all();fixture::reset_frame();
     auto wrong_axis=projected;wrong_axis.axis_projection->horizontal=true;
     check(!program::configure("test",wrong_axis,500000).empty(),"a rule cannot reinterpret an unrelated projection axis");
+    for(bool nose:{false,true})for(unsigned rate:{30u,60u,120u}) {
+        program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto base=600000u+rate*1000u+(nose?200000u:0u);
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts,int id=-1) {
+            skater_control::Sample sample{true,state,state>=200?2u:1u};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.f/static_cast<float>(rate));
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/static_cast<float>(rate),false});
+        };
+        publish(base,100,0xc000);
+        auto controlled=launch;controlled.rules.resize(1);controlled.rules[0].action=program::Action::ollie;
+        controlled.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        auto balance_rule=projected.rules[0];balance_rule.action=nose?program::Action::balance_front:program::Action::balance_rear;
+        balance_rule.pattern.required_tags=2;balance_rule.pattern.priority=5;
+        if(nose)std::swap(balance_rule.pattern.steps[0],balance_rule.pattern.steps[1]);
+        controlled.rules.push_back(balance_rule);
+        auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
+        follow.pattern.window_ms=300;controlled.rules.push_back(follow);
+        check(program::configure("test",controlled,base).empty(),"Lua-declared balance and launch share one native input owner");
+        program::observe(0,up,base,true);
+        auto first=up;first.left_y=nose?-20000:20000;
+        auto terminal_pad=up;terminal_pad.left_x=15000;terminal_pad.left_y=nose?20000:-20000;
+        program::observe(0,first,base+1,true);program::observe(0,terminal_pad,base+2,true);
+        check(program::status("test")->balance.pending && !program::status("test")->balance.supported,
+            "recognition alone cannot report physical balance");
+        masked=terminal_pad;program::mask(0,masked);
+        check(masked.right_y==(nose?20000:-20000) && !masked.left_y && !masked.left_x,
+            "owned entry pressure reserves the original entry diagonal without steering it");
+        check(!program::status("test")->balance.supported,"delivered native pressure is not physical support");
+        std::uint64_t at=base+2;
+        for(unsigned i=1;i<=rate*6;++i) {
+            at=base+2+static_cast<std::uint64_t>(i)*1000/rate;
+            publish(at,100,nose?0x8000:0x4000);
+            program::observe(0,up,at,true);
+            check(program::hold("test",program::Hold::balance,true,at,program::status("test")->balance.input_sequence).empty(),"same owner renews its existing balance input");
+            masked=up;program::mask(0,masked);
+            const auto receipt=program::status("test")->balance;
+            check(receipt.supported && receipt.holding && receipt.episode && masked.right_y==(nose?20000:-20000),
+                "original attributed truck contact sustains input beyond the three-second minimum");
+        }
+        check(!program::hold("other",program::Hold::balance,true,at).empty(),"foreign plugin cannot renew balance");
+        program::hold("other",program::Hold::balance,false,at);
+        check(program::status("test")->balance.holding,"foreign cancellation cannot terminate balance");
+        program::observe(0,a_down,at+1,true);masked=a_down;program::mask(0,masked);
+        check(program::status("test")->gesture.native_id==1 && masked.right_y==-32767 &&
+            !program::status("test")->balance.holding,"supported balance hands the same native stick to the owned Ollie");
+        // Publish every original physics interval at the declared cadence.
+        // A 120Hz fixture cannot advance a 60Hz recipe with one fake 17ms row.
+        for(unsigned step=1;step<=2;++step) {
+            const auto next=at+static_cast<std::uint64_t>(step)*1000/rate;
+            publish(next,103,0xc000,1);program::observe(0,a_down,next,true);masked=a_down;program::mask(0,masked);
+        }
+        const auto released_at=at+2000/rate+1;
+        program::observe(0,up,released_at,true);masked=up;program::mask(0,masked);
+        const auto before=fixture::requests;
+        program::observe(0,down,released_at+1,true);
+        for(unsigned step=3;step<=6 && fixture::requests==before;++step) {
+            const auto next=at+static_cast<std::uint64_t>(step)*1000/rate;
+            publish(next,200,0,1);program::observe(0,down,next,true);masked=down;program::mask(0,masked);
+        }
+        check(fixture::requests==before+1 && fixture::selection==2,
+            "Manual-to-Ollie preserves the original immediate flip through native takeoff");
+        program::release("test");masked=terminal_pad;
+        check(!program::mask(0,masked) && masked==terminal_pad,"OFF restores the exact original axes after balance");
+    }
+    for(unsigned scenario=0;scenario<7;++scenario) {
+        program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
+        fixture::bail_permitted=true;
+        skater_control::State native;
+        const auto base=1000000u+scenario*10000u;
+        const auto publish=[&](std::uint64_t at,unsigned contacts) {
+            skater_control::Sample sample{true,100,1};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/60);
+            fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/60,false});
+        };
+        publish(base,0xc000);
+        auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        check(program::configure("test",controlled,base).empty(),"endpoint fixture configures");
+        program::observe(0,up,base,true);
+        auto first=up,terminal_pad=up;first.left_y=20000;terminal_pad.left_y=-20000;
+        program::observe(0,first,base+1,true);program::observe(0,terminal_pad,base+2,true);
+        const auto sequence=program::status("test")->balance.input_sequence;
+        check(!program::end_balance("test",sequence,true,base+2).empty(),
+            "requested pressure alone cannot invoke a native balance endpoint");
+        masked=terminal_pad;program::mask(0,masked);
+        publish(base+18,0x4000);program::observe(0,up,base+18,true);masked=up;program::mask(0,masked);
+        check(program::status("test")->balance.supported,"endpoint requires independent original physical support");
+        const auto before=fixture::bail_calls,cancelled=fixture::bail_cancellations;
+        check(!program::end_balance("other",sequence,true,base+18).empty() &&
+            !program::end_balance("test",sequence+1,true,base+18).empty() &&
+            !program::hold("test",program::Hold::balance,false,base+18,sequence+1).empty(),
+            "foreign or superseded balance identities cannot cancel or bail the active episode");
+        check(fixture::bail_calls==before && program::status("test")->balance.holding,
+            "rejected endpoints leave current support pressure alone");
+        if(scenario==0 || scenario==1 || scenario==2) {
+            fixture::bail_permitted=scenario!=2;
+            const bool bail=scenario!=0;
+            const auto why=program::end_balance("test",sequence,bail,base+18);
+            check(why.empty()==(scenario!=2),"No Bail/native refusal is preserved");
+            check(program::status("test")->balance.holding==(scenario==2),
+                "only accepted native endpoints retire their own delivered hold");
+            if(scenario!=2) {
+                masked=up;program::mask(0,masked);
+                check(masked.right_y==0,"accepted endpoints deliver neutral exactly through the owned stream");
+                check(!program::end_balance("test",sequence,bail,base+18).empty(),
+                    "a completed endpoint cannot enqueue a second native impact");
+            }
+            program::release("test");
+            check(fixture::bail_cancellations==cancelled+(scenario==1?1u:0u),
+                "unload cancels only its own queued native impact");
+        } else {
+            if(scenario==3)fixture::gesture_permitted=false;
+            if(scenario==4)publish(base+35,0xc000);
+            if(scenario==5)fixture::observed.owner_generation+=1;
+            if(scenario==6)program::observe(0,up,base+103,true);
+            check(!program::end_balance("test",sequence,true,base+(scenario==4?35u:scenario==6?200u:18u)).empty(),
+                "interlock, unsupported contact, owner replacement and stale support refuse endpoints");
+            program::observe(0,up,base+200,true);masked=up;program::mask(0,masked);
+            const auto stopped=program::status("test");
+            check(!stopped || !stopped->balance.holding,
+                "expired renewal or native interlock releases balance without renewing recognition");
+        }
+    }
     std::cout<<checks<<" production control program checks passed\n";
 }

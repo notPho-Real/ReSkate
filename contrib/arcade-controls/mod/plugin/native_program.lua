@@ -4,13 +4,14 @@
 local LaunchInput = require("launch_input")
 local PushInput = require("push_input")
 local PhysicsInput = require("physics_input")
+local BalanceInput = require("balance_input")
 local Program = {}
 Program.__index = Program
 
 function Program.definition(controller)
     assert(type(controller) == "number" and controller % 1 == 0
         and controller >= 0 and controller <= 3, "an original controller is required")
-    return {
+    local definition = {
         controller = controller,
         capture_buttons = 0x5000, capture_triggers = 1,
         gates = {positive_x=13057, negative_x=12800,
@@ -18,6 +19,9 @@ function Program.definition(controller)
         control_order = {13,14,15,12,8,16,6,9,17,7},
         direction_order = {8,2,4,6,7,9,1,3},
         axis_projection = {axis="y",positive=12800,negative=13057,axis_multiplier=3,cross_multiplier=2},
+        balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
+            entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
+            entry_cancel_triggers=3,cancel_triggers=0},
         rules = {{
             action="kickflip", context="airborne", priority=0, window_ms=300,
             steps={{source="button", code=14, edge="press"}},
@@ -30,11 +34,22 @@ function Program.definition(controller)
             steps={{source="button",code=12,edge="press"}},
         }},
     }
+    for _,context in {"grounded","airborne"} do
+        for _,nose in {false,true} do
+            table.insert(definition.rules,{
+                action=if nose then "balance_front" else "balance_rear",
+                context=context,priority=5,window_ms=450,opposed_axis=true,inclusive_boundary=true,
+                steps={{source="direction",code=if nose then 2 else 8,edge="press"},
+                    {source="direction",code=if nose then 8 else 2,edge="press"}},
+            })
+        end
+    end
+    return definition
 end
 
 function Program.new(input,board)
     assert(type(input) == "table" and type(input.program) == "function"
-        and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function", "native input programs are unavailable")
+        and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function" and type(input.program_end_balance) == "function", "native input programs are unavailable")
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
     return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil},Program)
 end
@@ -47,6 +62,7 @@ function Program:start(controller)
         local status=self:status()
         if not status then self.input.program(nil); return false,"native input ownership was lost" end
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
+        self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
         self.launch_input=LaunchInput.new(self.input.program_press,self.input.program_decide,status.activation_cursor)
     end
@@ -60,7 +76,7 @@ function Program:status()
         -- Focus, map or owner changes require explicit reacquisition. Never
         -- synthesize a fresh edge by reinstalling a held controller every frame.
         self.active = false
-        self.launch_input=nil;self.push_input=nil;self.physics_input=nil
+        self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil
         return nil
     end
     return receipt
@@ -87,14 +103,31 @@ end
 function Program:poll()
     local selection,why=self:setup()
     if not self.active then return selection,why end
-    if self.push_input then self.push_input:poll() end
+    local rows,physics_why=self:physics()
+    if not rows then return "unknown",physics_why end
+    local status=self:status()
+    if not status then return "unknown","native input ownership was lost" end
+    if self.balance_input then
+        local ok,balance_why=self.balance_input:poll(rows,status)
+        if not ok then self:stop();return "unknown",balance_why end
+    end
+    if self.push_input then
+        local balance=status.balance
+        if balance and (balance.pending or balance.holding) then self.push_input:stop()
+        else self.push_input:poll() end
+    end
     return selection,why
+end
+
+function Program:balance()
+    local status=self:status()
+    return if self.balance_input then self.balance_input:snapshot(status) else nil
 end
 
 function Program:stop()
     -- Releasing is always idempotent and scoped to this plugin by the host.
     local ok, why = self.input.program(nil)
-    if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil end
+    if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil end
     return ok, why
 end
 

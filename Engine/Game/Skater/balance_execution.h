@@ -1,0 +1,138 @@
+#pragma once
+#include "balance_admission.h"
+#include "balance_episode.h"
+#include "balance_input.h"
+
+namespace dingosdk::skater_control {
+// One native output owner composed from the existing delivery, admission and
+// episode contracts. The caller supplies recognized original input, policy
+// windows and conflicts; neither a script label nor elapsed time admits support.
+struct BalancePolicy {
+    std::uint64_t acquisition_ms{},air_request_ms{},airborne_retention_ms{};
+    std::uint16_t entry_cancel_buttons{},cancel_buttons{};
+    std::uint8_t entry_cancel_triggers{},cancel_triggers{};
+    bool valid() const noexcept {
+        return acquisition_ms>0 && acquisition_ms<=2000 && air_request_ms>0 && air_request_ms<=2000 &&
+            airborne_retention_ms>0 && airborne_retention_ms<=2000 &&
+            entry_cancel_triggers<=3 && cancel_triggers<=3;
+    }
+};
+struct BalanceReceipt {
+    bool pending{},holding{},supported{},airborne{},ended{};
+    int direction{};
+    std::uint64_t input_sequence{},recognized_at{},episode{},integration_step{};
+};
+class BalanceExecution {
+public:
+    explicit BalanceExecution(BalancePolicy policy) noexcept : policy_(policy),
+        input_(policy.acquisition_ms,policy.air_request_ms),
+        admission_(policy.acquisition_ms,policy.air_request_ms),
+        episode_(policy.airborne_retention_ms) {}
+    bool request(const Frame& frame,int direction,std::uint64_t at,std::uint64_t sequence,
+                 std::uint64_t now) noexcept {
+        if(!policy_.valid() || busy() || episode_.established() || !sequence ||
+           (direction!=-1 && direction!=1) || at>now || now-at>policy_.air_request_ms ||
+           !fresh(frame,now) || !eligible(frame))return false;
+        origin_=frame;direction_=direction;at_=at;sequence_=sequence;pending_=true;
+        admission_.reset();episode_.reset();input_.cancel();
+        return true;
+    }
+    bool busy() const noexcept {return pending_ || input_.busy();}
+    bool established() const noexcept {return episode_.established();}
+    bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
+    bool reserve_vertical() const noexcept {return busy() || neutral_pending_;}
+    void stop() noexcept {
+        neutral_pending_=neutral_pending_ || delivered_;
+        pending_=false;input_.cancel();
+    }
+    void observe(const Frame& frame) noexcept {
+        (void)episode_.observe(frame,0,frame.state==300);
+        if(episode_.ended())stop();
+        const auto admitted=admission_.sample(frame.sampled_at,frame,frame.valid,input_.busy());
+        episode_.admit(frame,admitted);
+    }
+    BalanceInput::Output output(const Frame& frame,std::uint64_t now,bool permitted,
+                               bool conflict,bool held_direction) noexcept {
+        if(!permitted || conflict || (frame.valid && !same_owner(frame)))stop();
+        if(pending_) {
+            if(now<at_ || now-at_>policy_.air_request_ms ||
+               (frame.valid && !eligible(frame)))stop();
+            else if(fresh(frame,now) && frame.state!=101 && !(frame.stance_and_push&0x40u)) {
+                const bool air=origin_.airborne;
+                const bool flight=air && frame.airborne && same_flight(frame);
+                // Ground preparation cannot borrow a later flight; AIR
+                // preparation cannot borrow a different landing/flight.
+                if((!air && frame.airborne) || (air && !flight))stop();
+                else if(input_.request(now,direction_,frame.airborne,true,air,at_,sequence_,
+                    air && held_direction,flight))pending_=false;
+            }
+        }
+        auto support=contact(frame);
+        // Original episode ownership retains pressure through native contact
+        // rebound. Only its independent support predicate permits integration.
+        if(episode_.established() && episode_.owned() && frame.valid &&
+           frame.state==100 && frame.mode==1 && !frame.airborne)
+            support=episode_.pose();
+        const bool was=input_.busy();
+        auto value=input_.sample(now,support,false,false,episode_.established(),false,
+            held_direction,same_flight(frame),false);
+        if(was && !input_.busy())neutral_pending_=neutral_pending_ || delivered_;
+        if(!value.owns_stick && neutral_pending_)return {true,false,0,false};
+        return value;
+    }
+    // Called only after this exact output won the final controller packet.
+    // Sampling or requesting a hold never counts as native delivery.
+    void delivered(const Frame& frame,std::uint64_t now,const BalanceInput::Output& output) noexcept {
+        if(!output.owns_stick)return;
+        if(!output.y) {
+            episode_.release_delivery(frame,true);neutral_pending_=delivered_=false;return;
+        }
+        if(!input_.busy() || output.y!=input_.requested()*20000 || !fresh(frame,now))return;
+        delivered_=true;
+        const BalanceAdmission::Delivery delivery{true,true,input_.from_air(),input_.held_air(),
+            input_.air_episode_owned(),input_.requested(),input_.requested_at(),input_.recognized_at(),{}};
+        admission_.observe(now,frame,delivery,true);
+        (void)episode_.delivery(frame,{true,true,input_.requested(),input_.requested_at(),{}},true);
+    }
+    BalanceReceipt receipt(std::uint64_t now) const noexcept {
+        return {pending_,input_.busy(),episode_.actuatable(now),episode_.airborne(),episode_.ended(),
+            direction_,sequence_,at_,episode_.serial(),episode_.integration_step()};
+    }
+private:
+    static bool fresh(const Frame& frame,std::uint64_t now) noexcept {
+        return frame.valid && frame.owner.valid() && frame.owner_generation && frame.contact_generation &&
+            frame.action_generation && frame.physics_step && now>=frame.sampled_at && now-frame.sampled_at<=150;
+    }
+    static bool eligible(const Frame& frame) noexcept {
+        return !frame.rail_family && (frame.airborne?
+            ((frame.state==200 || frame.state==201) && (frame.mode==1 || frame.mode==2) &&
+             !frame.contacts && frame.airborne_episode && frame.flip_known):
+            ((frame.state==100 || frame.state==101) && frame.mode==1));
+    }
+    bool same_owner(const Frame& frame) const noexcept {
+        return frame.owner==origin_.owner && frame.owner_generation==origin_.owner_generation;
+    }
+    bool same_flight(const Frame& frame) const noexcept {
+        return frame.valid && same_owner(frame) && origin_.airborne && frame.airborne &&
+            frame.airborne_episode==origin_.airborne_episode && frame.air_departure==origin_.air_departure;
+    }
+    static BalanceInput::Support contact(const Frame& frame) noexcept {
+        using Support=BalanceInput::Support;
+        if(!frame.valid)return Support::unknown;
+        if(frame.state==300)return Support::bail;
+        if(frame.rail_family || frame.state==701)return Support::rail;
+        if(frame.airborne)return Support::air;
+        if(frame.state!=100 || frame.mode!=1)return Support::unknown;
+        return frame.contacts==0x4000u?Support::rear_truck:frame.contacts==0x8000u?Support::front_truck:
+            frame.contacts==0xc000u?Support::riding:Support::unknown;
+    }
+    BalancePolicy policy_;
+    BalanceInput input_;
+    BalanceAdmission admission_;
+    BalanceEpisode episode_;
+    Frame origin_{};
+    int direction_{};
+    std::uint64_t at_{},sequence_{};
+    bool pending_{},delivered_{},neutral_pending_{};
+};
+}

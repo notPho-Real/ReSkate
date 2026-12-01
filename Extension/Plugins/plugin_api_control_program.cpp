@@ -90,6 +90,22 @@ int configure(lua_State* L) {
         if(!definition.axis_projection->valid())luaL_error(L,"projection gates must be nonzero");
     }
     lua_pop(L,1);
+    lua_getfield(L,1,"balance");
+    if(!lua_isnil(L,-1)) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        luaL_checktype(L,-1,LUA_TTABLE);const int balance=lua_gettop(L);
+        definition.balance=skater_control::BalancePolicy{
+            number_field(L,balance,"acquisition_ms",2000,0,true),
+            number_field(L,balance,"air_request_ms",2000,0,true),
+            number_field(L,balance,"airborne_retention_ms",2000,0,true),
+            static_cast<std::uint16_t>(number_field(L,balance,"entry_cancel_buttons",65535)),
+            static_cast<std::uint16_t>(number_field(L,balance,"cancel_buttons",65535)),
+            static_cast<std::uint8_t>(number_field(L,balance,"entry_cancel_triggers",3)),
+            static_cast<std::uint8_t>(number_field(L,balance,"cancel_triggers",3))};
+        if(!definition.balance->valid())luaL_error(L,"balance time bounds must be nonzero");
+    }
+    lua_pop(L,1);
     lua_getfield(L,1,"control_order");
     const auto controls=array_size(L,-1,1,18,"control_order");
     for(std::size_t index=1;index<=controls;++index) {
@@ -119,6 +135,8 @@ int configure(lua_State* L) {
         else if(action=="ollie")rule.action=control_program::Action::ollie;
         else if(action=="nollie")rule.action=control_program::Action::nollie;
         else if(action=="select_held")rule.action=control_program::Action::select_held;
+        else if(action=="balance_rear")rule.action=control_program::Action::balance_rear;
+        else if(action=="balance_front")rule.action=control_program::Action::balance_front;
         else luaL_error(L,"unsupported native action");
         if(context=="airborne")rule.pattern.required_tags=1;
         else if(context=="grounded")rule.pattern.required_tags=2;
@@ -150,6 +168,14 @@ int configure(lua_State* L) {
 }
 void identity(lua_State* L,const char* name,std::uint64_t value) {
     const auto text=std::to_string(value);lua_pushlstring(L,text.data(),text.size());lua_setfield(L,-2,name);
+}
+void balance_receipt(lua_State* L,const skater_control::BalanceReceipt& value) {
+    lua_createtable(L,0,10);
+    field_bool(L,"pending",value.pending);field_bool(L,"holding",value.holding);
+    field_bool(L,"supported",value.supported);field_bool(L,"airborne",value.airborne);field_bool(L,"ended",value.ended);
+    field_number(L,"direction",value.direction);field_number(L,"recognized_at",static_cast<double>(value.recognized_at));
+    identity(L,"input_sequence",value.input_sequence);identity(L,"episode",value.episode);
+    identity(L,"integration_step",value.integration_step);
 }
 void native_frame(lua_State* L,const skater_control::Frame& frame) {
     lua_createtable(L,0,12);
@@ -287,9 +313,23 @@ int steps(lua_State* L) {
         field_number(L,"seconds",row.seconds);
         native_frame(L,row.frame);lua_setfield(L,-2,"context");
         captured_input(L,row.input);lua_setfield(L,-2,"input");
+        balance_receipt(L,row.balance);lua_setfield(L,-2,"balance");
         lua_rawseti(L,-2,static_cast<int>(index+1));
     }
     lua_setfield(L,-2,"rows");return 1;
+}
+int end_balance(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_end_balance");
+    need(L,plugin,"skater.control","reskate.input.program_end_balance");
+    need(L,plugin,"input","reskate.input.program_end_balance");
+    need(L,plugin,"skater.read","reskate.input.program_end_balance");
+    std::size_t length{};
+    const char* text=luaL_checklstring(L,1,&length);
+    const std::string_view outcome{text,length};
+    if(outcome!="putdown" && outcome!="bail")luaL_argerror(L,1,"the endpoint is putdown or bail");
+    luaL_checktype(L,2,LUA_TTABLE);
+    const auto sequence=exact_field(L,2,"input_sequence",true);
+    return result(L,game_of(plugin).end_input_balance(plugin.id(),sequence,outcome=="bail"));
 }
 int hold(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_hold");
@@ -298,11 +338,14 @@ int hold(lua_State* L) {
     need(L,plugin,"skater.read","reskate.input.program_hold");
     luaL_checktype(L,1,LUA_TSTRING);std::size_t size{};
     const auto* name=lua_tolstring(L,1,&size);
-    if(std::string_view(name,size)!="push")luaL_argerror(L,1,"the supported native hold is push");
+    const auto action=std::string_view(name,size);
+    if(action!="push" && action!="balance")luaL_argerror(L,1,"the supported native hold is push or balance");
     luaL_checktype(L,2,LUA_TBOOLEAN);
+    std::uint64_t sequence{};
+    if(action=="balance") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
     // Like input.write, renewal is a bounded O(1) lease operation. The native
     // service expires it after 100ms and rechecks each original controller poll.
-    return result(L,game_of(plugin).hold_input_program(plugin.id(),control_program::Hold::push,lua_toboolean(L,2)!=0));
+    return result(L,game_of(plugin).hold_input_program(plugin.id(),(action=="push"?control_program::Hold::push:control_program::Hold::balance),lua_toboolean(L,2)!=0,sequence));
 }
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");
@@ -318,6 +361,7 @@ int status(lua_State* L) {
     lua_pushstring(L,phase<std::size(phases)?phases[phase]:"unavailable");lua_setfield(L,-2,"delivery");
     identity(L,"action_ticket",value->delivery.ticket);
     step_cursor(L,value->physics_cursor);lua_setfield(L,-2,"physics_cursor");
+    balance_receipt(L,value->balance);lua_setfield(L,-2,"balance");
     identity(L,"activation_cursor",value->activation_cursor);identity(L,"decision_dependency",value->decision_dependency);
     constexpr const char* gesture_phases[]{"unavailable","holding","releasing","delivered","cancelled","awaiting","unsupported"};
     const auto gesture_phase=static_cast<unsigned>(value->gesture.phase);
@@ -332,6 +376,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_steps",steps}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_steps",steps}});
 }
 }

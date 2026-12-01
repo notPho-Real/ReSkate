@@ -327,3 +327,44 @@ The Lua physics consumer drains at most eight pages per call, rejects stale
 ownership/history, and never replays a cached interval to match client FPS.
 The balance model consumes each original admitted interval once. Native physical
 support and action ownership remain separate prerequisites.
+
+
+## Owned balance delivery
+
+A program may declare balance={acquisition_ms,air_request_ms,
+airborne_retention_ms,entry_cancel_buttons,cancel_buttons,
+entry_cancel_triggers,cancel_triggers}. Each time bound is an integer from 1
+through 2000ms. Button masks are 16 bits and trigger masks are two bits.
+This configuration additionally requires input and skater.read, alongside
+the existing input.write and skater.control permissions.
+
+The balance_rear and balance_front actions require an original
+opposed_axis pair and a ground or airborne context. Recognition reserves the
+same native output stream used by the program. It delivers the existing stock
+balance pressure; it cannot set contact or manufacture native support.
+Subsequent original truck contacts must independently admit the balance episode.
+
+reskate.input.program_hold("balance",active,{input_sequence="..."}) renews
+or releases only that exact gesture, with the existing 100ms native input lease.
+All four permissions are required, including for cancellation. Late callbacks
+cannot cancel a replacement input. No gameplay duration limit is imposed.
+
+Program status and each original physics row include balance:
+pending, holding, supported, airborne, ended, direction,
+recognized_at, and exact string identities input_sequence, episode,
+integration_step. A hold receipt is not physical support. Integration requires
+an original supported physics interval; a client callback is not a new interval.
+These observations do not acknowledge animation, a trick or score banking.
+
+reskate.input.program_end_balance("putdown"|"bail",{input_sequence="..."})
+requires the same four permissions and current independently supported ownership.
+Putdown releases owned pressure. Bail queues the existing owner-bound native
+impact request, preserving No Bail and selector-delivery revalidation. Acceptance
+means queued, never that the native bail happened. Repeated, stale, foreign and
+unsupported requests refuse. Unload/replacement cancels only this program's
+pending impact, and releases its reserved controller output.
+
+The standalone development module combines this delivery with its Luau Manual
+balance policy. Pivot, vert handoff and authoritative native banking integration
+are separate remaining migration work; the public entrypoint still does not
+enable an incomplete gameplay implementation.

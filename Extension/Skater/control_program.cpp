@@ -70,6 +70,24 @@ std::int16_t direction{};
 bool baselined{};
 Status progress{};
 Capture captured{};
+std::optional<skater_control::BalanceExecution> balance;
+std::uint64_t balance_until{},balance_bail_serial{};
+void cancel_owned_balance_bail() noexcept {
+    if(balance_bail_serial && balance_bail_status().serial==balance_bail_serial)cancel_balance_bail();
+    balance_bail_serial=0;
+}
+std::int16_t balance_entry_direction{};
+bool balance_handoff{};
+bool balance_action(Action action) noexcept {return action==Action::balance_rear || action==Action::balance_front;}
+bool balance_conflict() noexcept {
+    if(!balance || !program->definition.balance)return false;
+    const auto& policy=*program->definition.balance;
+    const auto buttons=balance->established()?policy.cancel_buttons:policy.entry_cancel_buttons;
+    const auto triggers=balance->established()?policy.cancel_triggers:policy.entry_cancel_triggers;
+    return (captured.pad.buttons&buttons) || (captured.controls.triggers&triggers) ||
+        std::abs(static_cast<int>(captured.pad.right_x))>=9000 ||
+        std::abs(static_cast<int>(captured.pad.right_y))>=9000;
+}
 skater_control::NativePushContact push_contact;
 std::uint64_t push_until{},push_delivered_at{},push_handoff_at{};
 bool push_delivered{},push_handoff{},push_cleared{};
@@ -125,6 +143,9 @@ bool held_stance(const skater_control::Frame& value,bool historical=false) noexc
 }
 bool held_ground(const skater_control::Frame& value) noexcept {
     if(ground_setup(value))return true;
+    if(balance_handoff && value.valid && !value.airborne && !value.rail_family &&
+       (value.state==100 || value.state==103) && value.mode<=1 && !(value.stance_and_push&0x40u) &&
+       value.contacts==gesture_origin.contacts)return true;
     return push_handoff && value.valid && !value.airborne && !value.rail_family &&
         (value.state==100 || value.state==103) && value.mode<=1 &&
         value.sampled_at>=push_handoff_at && value.sampled_at-push_handoff_at<=skater_control::NativePushContact::recovery_ms &&
@@ -140,7 +161,7 @@ bool same_air_action(const skater_control::Frame& origin,const skater_control::F
         (current.flip_id==1 || current.flip_id==16);
 }
 void cancel_gesture() noexcept {
-    push_handoff=push_cleared=false;
+    push_handoff=push_cleared=balance_handoff=false;
     gesture_playback.cancel();pending_decision={};launch_live=launch_release_sent=launch_jump_observed=false;
     if(progress.gesture.phase==GestureDelivery::Phase::holding ||
        progress.gesture.phase==GestureDelivery::Phase::releasing ||
@@ -162,6 +183,8 @@ void clear_locked() noexcept {
     selected.store(no_controller);
     actor::release_session(session);
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
+    cancel_owned_balance_bail();
+    balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -206,7 +229,9 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
+    if(balance)balance->observe(current);
     PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
+    if(balance)interval.balance=balance->receipt(current.sampled_at);
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
     // from the future to an earlier physics interval or manufacture its age.
@@ -240,6 +265,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
 }
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {
     if(owner.empty() || owner.size()>128 || definition.controller>3)return "invalid input program owner or controller";
+    if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
     if(!definition.gates.valid() || definition.capture_triggers>3)return "invalid physical input gates or capture mask";
     if(definition.axis_projection && !definition.axis_projection->valid())return "invalid physical axis projection";
     const auto edges=input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger);
@@ -255,9 +281,12 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             if(code!=definition.axis_projection->positive_code() && code!=definition.axis_projection->negative_code())
                 return "opposed throws must use the configured projection axis";
         }
-        if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action))
+        if(balance_action(rule.action) && (!definition.balance || !rule.pattern.opposed_axis ||
+           (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=2)))
+            return "balance requires a declared policy and original opposing throws";
+        if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action) && !balance_action(rule.action))
             return "unsupported native action";
-        if(rule.after_release && (held_action(rule.action) || rule.pattern.required_tags!=2))
+        if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || rule.pattern.required_tags!=2))
             return "a released-pop follow-up requires an original ground action";
         if(rule.decision_controls&~0x3ffffu || (rule.decision_controls && !selected_launch(rule.action)))
             return "invalid decision dependency controls";
@@ -330,6 +359,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     }
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
+    cancel_owned_balance_bail();
+    balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;
+    if(program->definition.balance)balance.emplace(*program->definition.balance);
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
@@ -363,6 +395,7 @@ std::optional<Status> status(std::string_view owner) noexcept {
     auto result=progress;
     result.decision_dependency=pending_decision.dependency;
     result.delivery=actor::delivery(rider,ticket);
+    if(balance)result.balance=balance->receipt(physical_at);
     return result;
 }
 std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> cursor,std::uint64_t now) noexcept {
@@ -479,9 +512,39 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
     if(!decision.action && gesture.release_sequence)pending.active=false;
     return {};
 }
-std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now) {
+std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,std::uint64_t now) {
     std::lock_guard lock(mutex);
-    if(action!=Hold::push)return "unsupported native hold";
+    if(!program || plugin!=owner || !current_locked() || !balance || !sequence ||
+       balance->receipt(now).input_sequence!=sequence || !balance->busy() || !balance->supported(now))
+        return "no matching supported balance input";
+    NoBailSkater current_owner{};
+    const auto observed=frame(now,current_owner);
+    if(!same_rider(observed.binding,current_owner) || !observed.action.valid ||
+       observed.action.owner!=observed.binding.owner || observed.action.state!=100 ||
+       observed.action.mode!=1 || (observed.action.contacts!=0x4000u && observed.action.contacts!=0x8000u) ||
+       !actor::permits_gesture(session,rider))return "native balance ownership changed";
+    if(bail) {
+        const auto serial=request_balance_bail(current_owner);
+        if(!serial)return "native balance impact was refused";
+        balance_bail_serial=serial;
+    }
+    balance_until=0;balance->stop();
+    return {};
+}
+std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence) {
+    std::lock_guard lock(mutex);
+    if(action!=Hold::push && action!=Hold::balance)return "unsupported native hold";
+    if(action==Hold::balance) {
+        if(program && plugin==owner && balance &&
+           (!sequence || sequence!=balance->receipt(now).input_sequence))return "balance input identity changed";
+        if(!active) {if(program && plugin==owner && balance){balance_until=0;balance->stop();}return {};}
+        if(!program || plugin!=owner || !current_locked() || !balance)return "no owned balance program";
+        NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+        if(!same_rider(observed.binding,current_owner) || !balance->busy() || !captured.known ||
+           now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
+           !actor::permits_gesture(session,rider))return "owned balance input is unavailable";
+        balance_until=now+input::PadOutputs::lifetime_ms;return {};
+    }
     if(!active) {if(program && plugin==owner)push_until=0;return {};}
     if(!program || plugin!=owner || !current_locked())return "no owned input program";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
@@ -620,15 +683,36 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // Claim once even if native execution refuses. The same physical command
     // must not replay after landing or after a conflicting action ends.
     if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
+    if(balance_action(action)) {
+        if(!balance || balance_conflict() || gesture_playback.busy() || pending_decision.active ||
+           !actor::permits_gesture(session,rider) || !current.valid || !origin.valid)return;
+        for(std::size_t i=0;i<match.footprint.count;++i) {
+            const Event* source{};
+            for(const auto& event:journal.events())if(event.sequence==match.footprint.events[i])source=&event;
+            if(!source || !source->origin.valid || source->origin.owner!=current.owner ||
+               source->origin.owner_generation!=current.owner_generation)return;
+        }
+        if(origin.airborne!=current.airborne || origin.airborne_episode!=current.airborne_episode ||
+           origin.air_departure!=current.air_departure || origin.stance_and_push!=current.stance_and_push)return;
+        if(balance->request(current,action==Action::balance_rear?-1:1,original->at,terminal,now)) {
+            push_until=0;push_delivered=false;balance_until=now+input::PadOutputs::lifetime_ms;
+            balance_entry_direction=captured.controls.direction;++progress.requests;
+        }
+        return;
+    }
     if(held_action(action)) {
+        const bool from_balance=balance && balance->busy() && balance->supported(now) &&
+            origin.physics_step==current.physics_step && origin.contacts==current.contacts;
         const bool from_push=push_delivered && now>=push_delivered_at &&
             now-push_delivered_at<input::PadOutputs::lifetime_ms && supported && current.valid &&
             origin.physics_step==current.physics_step;
         if(gesture_playback.busy() || pending_decision.active || !actor::permits_gesture(session,rider) || !program->gestures ||
-           ((!ground_setup(origin) || !ground_setup(current)) && !from_push) ||
+           ((!ground_setup(origin) || !ground_setup(current)) && !from_push && !from_balance) ||
            origin.owner!=current.owner || origin.owner_generation!=current.owner_generation ||
            origin.contact_generation!=current.contact_generation || origin.action_generation!=current.action_generation ||
            origin.stance_and_push!=current.stance_and_push || current.state!=100)return;
+        balance_handoff=from_balance;
+        if(balance){balance->stop();balance_until=0;}
         push_until=0;push_handoff=from_push;push_cleared=false;push_handoff_at=current.sampled_at;
         push_delivered=false;
         gesture_control=original->token;gesture_origin=current;gesture_setup_delivered=false;
@@ -665,9 +749,28 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_triggers&1u)output.left_trigger=0;
     if(program->definition.capture_triggers&2u)output.right_trigger=0;
     if(push_until && physical_at<push_until && captured.push_permitted &&
-       !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
+       (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
         output.buttons|=0x4000;
         push_delivered=true;push_delivered_at=physical_at;
+    }
+    if(balance && !gesture_playback.busy() && !pending_decision.active) {
+        if(!balance_until || physical_at>=balance_until)balance->stop();
+        const auto receipt=balance->receipt(physical_at);
+        const bool held=captured.controls.direction &&
+            program->definition.axis_projection &&
+            program->definition.axis_projection->sample({captured.pad.buttons,captured.pad.left_x,
+                captured.pad.left_y,captured.pad.left_trigger,captured.pad.right_trigger})==receipt.direction;
+        const auto value=balance->output(captured.origin,physical_at,
+            actor::permits_gesture(session,rider),balance_conflict(),held);
+        if(balance->reserve_vertical()) {
+            output.left_y=0;
+            if(balance_entry_direction && captured.controls.direction==balance_entry_direction)output.left_x=0;
+            else balance_entry_direction=0;
+        }
+        if(value.owns_stick) {
+            output.right_x=0;output.right_y=value.y;
+            balance->delivered(captured.origin,physical_at,value);
+        }
     }
     if(gesture_playback.busy()) {
         // Even a tap completed between native deliveries must deliver setup on

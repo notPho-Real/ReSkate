@@ -10,6 +10,7 @@ local api = {
     program_press = function() return nil end,
     program_decide = function() error("no physical command") end,
     program_hold = function() return true end,
+    program_end_balance = function() error("no endpoint") end,
     program_steps = function() return nil end,
 }
 local instance = Program.new(api,{motion=function() return nil end})
@@ -28,6 +29,10 @@ assert(definition.rules[2].after_release and definition.rules[3].action=="select
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
+assert(#definition.rules==7 and definition.balance.acquisition_ms==1200)
+assert(definition.rules[4].action=="balance_rear" and definition.rules[4].context=="grounded")
+assert(definition.rules[5].action=="balance_front" and definition.rules[6].context=="airborne")
+assert(definition.rules[4].opposed_axis and definition.rules[4].inclusive_boundary)
 assert(definition.control_order[1] == 13 and definition.control_order[2] == 14)
 local count = #calls
 assert(not instance:start(2) and #calls == count)

@@ -1515,12 +1515,17 @@ public:
         if(auto why=boost_refusal();!why.empty())return why;
         return control_program::decide(plugin,decision,GetTickCount64());
     }
-    std::string hold_input_program(std::string_view plugin,control_program::Hold action,bool active) override {
+    std::string end_input_balance(std::string_view owner,std::uint64_t sequence,bool bail) override {
+        if(!input_allowed())return "the game does not have gameplay input";
+        if(auto why=boost_refusal();!why.empty())return why;
+        return control_program::end_balance(owner,sequence,bail,GetTickCount64());
+    }
+    std::string hold_input_program(std::string_view plugin,control_program::Hold action,bool active,std::uint64_t sequence) override {
         if(active) {
             if(!input_allowed())return "the game does not have gameplay input";
             if(auto why=boost_refusal();!why.empty())return why;
         }
-        return control_program::hold(plugin,action,active,GetTickCount64());
+        return control_program::hold(plugin,action,active,GetTickCount64(),sequence);
     }
     std::optional<control_program::StepPage> input_program_steps(std::string_view plugin,std::optional<control_program::StepCursor> cursor) override {
         if(!input_allowed())return std::nullopt;

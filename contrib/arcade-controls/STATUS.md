@@ -4,6 +4,37 @@ Updated 2026-12-01 (Pacific). Alternative control and gameplay system for ReSkat
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
+## Current implementation work
+
+The 280af192 full integration run
+[46727108775](https://github.com/notPho-Real/ReSkate/actions/runs/46727108775)
+built the runtime and installer but failed Windows preflight. The failure was
+the retained Manual rollback generator searching the old adapter for a predicate
+now owned by the shared native episode class. The generator now mutates that
+actual class and wraps it with the current adapter; its build dependencies also
+track the new source. All 31 affected lifecycle, reservation and score-phase
+tests pass locally. This was a test-generation defect, not native gameplay evidence.
+
+The development Luau program now declares original opposing-throw Manual/Nose
+Manual entry. Native execution composes the existing pressure, contact admission
+and sole episode owner, and exposes original support receipts. The Luau balance
+policy consumes original physics intervals, suspends integration during contact
+rebound, renews only its exact input, and rejects stale endpoint results. Putdown
+and bail use native owned endpoints; No Bail and owner replacement checks remain.
+Supported balance can hand its same stick owner to Ollie and an immediate flip.
+
+Focused production tests cover six-second normal/Nose holds at 30/60/120Hz,
+original delivery versus physical admission, Ollie/flip continuity, exact endpoint
+ownership and OFF restoration. Real Luau VM tests cover the policy connection,
+six-second corrected episodes, contact suspension and delayed endpoints.
+Host tests add schema, exact identities and all four permission-denial cases.
+All 14 focused input/plugin/core suites pass. The 5,474 production checks also
+pass strict warnings and ASan/UBSan; actual plugin API and host-test translation
+units compile locally. Full Windows validation is pending the next CI run.
+This source is not native-verified. Pivot, vert-to-balance handoff, native combo
+bank integration and activation of the complete gameplay plugin remain migration
+work. No owner-ready candidate or new physical acceptance is claimed.
+
 ## Latest migration checkpoint
 
 Latest downloaded and identity-verified migration build:
@@ -64,8 +95,8 @@ retained dynamics to a verified successor without restarting the balance clock.
 Exact replay against the preserved C++ policy passes normal/Nose episodes at
 30/60/120Hz, six-second simulations, neutral/held input, first-second protection,
 successor transfer, reset/re-entry, invalid samples and both endpoints.
-This is policy equivalence only. Native support/admission and Pivot handoff are
-not yet connected to this module; no physical Manual acceptance is inferred.
+This is policy equivalence only. Native support/admission is connected in the current development batch above;
+Pivot handoff remains outstanding. No physical Manual acceptance is inferred.
 
 The SDK now retains 256 original physics intervals for the active input owner
 and exposes bounded 32-row pages. Cursor session/epoch/sequence identities are
@@ -80,8 +111,8 @@ SDK capabilities. Existing Arcade wrappers retain their input-conflict policy,
 700ms unbound-air request and 1200ms initial acquisition limits. Original
 confirmed-contact continuation, transition-link proof and no gameplay duration
 timeout are preserved. Existing balance-entry/join and controller session/
-lifecycle suites pass against the shared classes. Public balance action delivery
-and Pivot handoff are still to connect; these internal classes do not grant
+lifecycle suites pass against the shared classes. Public balance action delivery is connected in the current batch; Pivot handoff
+is still to connect. These internal classes do not grant
 plugins a way to manufacture a delivery or completion receipt.
 
 The interval adapter passes 306 checks (also strict ASan/UBSan); all fourteen
@@ -91,7 +122,7 @@ suite also passes 6,700 checks under strict ASan/UBSan. The final normalized
 input metadata and composed Manual-control replay pass their focused rerun.
 Actual host API and permission-test translation units compile locally. Windows
 preflight passed for published c661b156eafebff86374a72dd974973d7eae4b21;
-its runtime build is finishing in
+its runtime build also passed in
 [CI 46722506846](https://github.com/notPho-Real/ReSkate/actions/runs/46722506846).
 Native gameplay remains unverified for this migration batch.
 
@@ -101,8 +132,8 @@ native capture annotates existing edges without introducing a second input
 stream. Diagonal jitter cannot renew the first throw, and late cone entry keeps
 the original command timestamp. Original context and whole-pair consumption
 remain mandatory. The accepted controller uses the same helper; no gameplay
-threshold or physical support rule changes. Native Manual action wiring remains
-outstanding, so this does not claim migrated physical balance acceptance.
+threshold or physical support rule changes. Native Manual action wiring is now in the current batch above; this matcher
+checkpoint alone does not claim migrated physical balance acceptance.
 All fourteen affected input/plugin/core suites and the original physical-event
 suite pass. Strict ASan/UBSan passes for the shared matcher and all 324 production
 input-program checks; actual plugin API/permission-test translation units compile.

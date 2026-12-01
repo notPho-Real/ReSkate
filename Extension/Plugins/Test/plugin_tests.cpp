@@ -1215,9 +1215,19 @@ struct FakeGame final : Game {
     }
     unsigned input_hold_calls{};
     bool input_hold_active{};
+    dingosdk::control_program::Hold input_hold_action{};
+    std::uint64_t input_hold_sequence{};
     std::string input_hold_owner;
-    std::string hold_input_program(std::string_view owner,dingosdk::control_program::Hold action,bool active) override {
-        check(action==dingosdk::control_program::Hold::push,"host forwards only the typed native push");
+    unsigned input_endpoint_calls{};
+    std::string input_endpoint_owner;
+    std::uint64_t input_endpoint_sequence{};
+    bool input_endpoint_bail{};
+    std::string end_input_balance(std::string_view owner,std::uint64_t sequence,bool bail) override {
+        ++input_endpoint_calls;input_endpoint_owner=owner;input_endpoint_sequence=sequence;input_endpoint_bail=bail;
+        return {};
+    }
+    std::string hold_input_program(std::string_view owner,dingosdk::control_program::Hold action,bool active,std::uint64_t sequence) override {
+        input_hold_action=action;input_hold_sequence=sequence;
         ++input_hold_calls;input_hold_active=active;input_hold_owner=owner;return {};
     }
     unsigned input_decision_calls{};
@@ -7141,6 +7151,7 @@ void plugins_read_original_program_intervals() {
     auto& row=page.rows[0];row.sequence=9007199254740995ULL;row.at=1017;row.seconds=1.0f/60;
     row.frame.valid=true;row.frame.owner_generation=12;row.frame.physics_step=42;
     row.frame.contacts=0x4000;row.frame.stance_and_push=0x20;
+    row.balance={false,true,true,false,false,-1,9007199254740993ULL,1000,9007199254740995ULL,42};
     row.input.known=true;row.input.at=1001;row.input.pad.left_y=-23456;
     row.input.controls.available=true;row.input.controls.buttons=2;row.input.controls.direction=2;
     environment.fake.input_step_result=page;
@@ -7153,6 +7164,10 @@ void plugins_read_original_program_intervals() {
         assert(row.sequence=="9007199254740995" and row.at==1017 and row.seconds>0)
         assert(row.context.step=="42" and row.context.contacts==0x4000 and row.context.request_flags==0x20)
         assert(row.context.owner==nil and row.context.selection_object==nil)
+        assert(row.balance.holding and row.balance.supported and row.balance.direction==-1)
+        assert(row.balance.input_sequence=="9007199254740993" and row.balance.episode=="9007199254740995")
+        assert(row.balance.integration_step=="42" and row.balance.recognized_at==1000)
+        assert(row.balance.owner==nil and row.balance.context==nil)
         assert(row.input.known and row.input.at==1001 and row.input.left_y==-23456)
         assert(row.input.controls.available and row.input.controls.buttons==2 and row.input.controls.direction==2)
         for _,field in {"session","epoch","after"} do
@@ -7204,6 +7219,40 @@ void plugins_renew_owned_native_holds() {
         running(host,"denied_hold",environment);
     }
     check(environment.fake.input_hold_calls==121,"every native hold permission is checked before execution");
+    host.apply({script("balance_owner",R"(
+        assert(reskate.input.program_hold("balance",true,{input_sequence="9007199254740993"}))
+        assert(reskate.input.program_hold("balance",false,{input_sequence="9007199254740993"}))
+        assert(reskate.input.program_end_balance("putdown",{input_sequence="9007199254740993"}))
+        assert(reskate.input.program_end_balance("bail",{input_sequence="18446744073709551615"}))
+        for _,id in {0,"0","01","-1","18446744073709551616","1x","1\0"} do
+            assert(not pcall(reskate.input.program_hold,"balance",true,{input_sequence=id}))
+            assert(not pcall(reskate.input.program_end_balance,"bail",{input_sequence=id}))
+        end
+        assert(not pcall(reskate.input.program_hold,"balance",true))
+        assert(not pcall(reskate.input.program_end_balance,"bail",{}))
+        assert(not pcall(reskate.input.program_end_balance,"jump",{input_sequence="1"}))
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"balance_owner",environment);
+    check(environment.fake.input_hold_calls==123 && environment.fake.input_hold_action==dingosdk::control_program::Hold::balance &&
+        environment.fake.input_hold_sequence==9007199254740993ULL && !environment.fake.input_hold_active,
+        "balance hold identity crosses the sandbox without numeric rounding");
+    check(environment.fake.input_endpoint_calls==2 && environment.fake.input_endpoint_owner=="balance_owner" &&
+        environment.fake.input_endpoint_sequence==UINT64_MAX && environment.fake.input_endpoint_bail,
+        "balance endpoint identity and authenticated plugin owner reach the native service");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_balance",R"(
+            assert(not pcall(reskate.input.program_hold,"balance",true,{input_sequence="1"}))
+            assert(not pcall(reskate.input.program_hold,"balance",false,{input_sequence="1"}))
+            assert(not pcall(reskate.input.program_end_balance,"putdown",{input_sequence="1"}))
+            assert(not pcall(reskate.input.program_end_balance,"bail",{input_sequence="1"}))
+        )",permissions)});
+        running(host,"denied_balance",environment);
+    }
+    check(environment.fake.input_hold_calls==123 && environment.fake.input_endpoint_calls==2,
+        "all four balance permissions precede hold, cancellation and endpoint execution");
+
 }
 void plugins_select_owned_held_actions() {
     TestEnvironment environment;
@@ -7380,6 +7429,48 @@ void plugins_compile_bounded_input_programs() {
         running(projection_host,"denied_projection",projection_environment);
     }
     check(projection_environment.fake.input_program_writes==1,"projection never bypasses either control permission");
+    }
+
+    {
+    TestEnvironment balance_environment;
+    Host balance_host(balance_environment,Side::client);
+    const auto balanced=definition+R"(
+        local function balanced()
+            local d=definition()
+            d.balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
+                entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
+                entry_cancel_triggers=3,cancel_triggers=0}
+            d.axis_projection={axis="y",positive=12800,negative=13057,axis_multiplier=3,cross_multiplier=2}
+            d.rules[1].action="balance_rear";d.rules[1].context="grounded"
+            d.rules[1].opposed_axis=true
+            d.rules[1].steps={{source="direction",code=8,edge="press"},{source="direction",code=2,edge="press"}}
+            return d
+        end
+    )";
+    balance_host.apply({script("balance_program",balanced+R"(
+        assert(reskate.input.program(balanced()))
+        for _,field in {"acquisition_ms","air_request_ms","airborne_retention_ms"} do
+            for _,value in {0,-1,2001,1.5,0/0,math.huge} do
+                local d=balanced();d.balance[field]=value
+                assert(not pcall(reskate.input.program,d))
+            end
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(balance_host,"balance_program",balance_environment);
+    check(balance_environment.fake.input_program_writes==1 && balance_environment.fake.input_program->balance &&
+        balance_environment.fake.input_program->balance->acquisition_ms==1200 &&
+        balance_environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::balance_rear,
+        "bounded native balance execution policy survives host parsing");
+    for(const auto permissions:{R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        balance_host.apply({script("denied_balance_program",balanced+R"(
+            assert(not pcall(reskate.input.program,balanced()))
+        )",permissions)});
+        running(balance_host,"denied_balance_program",balance_environment);
+    }
+    check(balance_environment.fake.input_program_writes==1,
+        "balance observation and input permissions precede native configuration");
     }
     const auto reads = environment.fake.input_program_reads;
     for (const auto permission : {R"("input.write")", R"("skater.control")", ""}) {
