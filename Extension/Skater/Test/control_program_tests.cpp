@@ -673,5 +673,41 @@ int main(){
         "same-owner replacement invalidates old physics history even when the actor session is retained");
     program::cancel_all();
     check(!program::steps("test",cursor,305145),"unload exposes no stale balance intervals");
+    auto projected=definition();
+    projected.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+    auto& pair=projected.rules[0].pattern;
+    pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;
+    pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+        input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+    for(unsigned scenario=0;scenario<5;++scenario) {
+        program::cancel_all();fixture::reset_frame();
+        const auto base=400000u+scenario*1000u;
+        check(program::configure("test",projected,base).empty(),"projected physical rule configures");
+        program::observe(0,up,base,true);
+        auto positive=up;positive.left_x=18000;positive.left_y=18000;
+        auto negative=up;negative.left_x=30000;negative.left_y=-14000;
+        const auto before=fixture::requests;
+        program::observe(0,positive,base+10,true);
+        positive.left_x=0;program::observe(0,positive,base+20,true);
+        const auto terminal=base+(scenario==1?470u:30u);
+        if(scenario==4)program::observe(0,up,terminal-1,true);
+        program::observe(0,negative,terminal,true);
+        check(fixture::requests==before,"shallow diagonal records a direction without a projected action");
+        if(scenario==2)program::observe(0,up,terminal+1,true);
+        if(scenario==3) {fixture::observed.valid=false;fixture::action_published=false;}
+        negative.left_x=18000;
+        program::observe(0,negative,terminal+2,true);
+        check(fixture::requests==before+((scenario==0 || scenario==2 || scenario==4)?1u:0u),
+            "original cone qualification preserves expiry, neutral re-entry and unknown native refusal");
+        if(scenario==0) {
+            check(program::status("test")->last_input_at==terminal,
+                "native delivery retains the original direction timestamp, not later cone qualification time");
+            program::observe(0,negative,terminal+3,true);
+            check(fixture::requests==before+1,"held projected input cannot repeat the consumed native request");
+        }
+    }
+    program::cancel_all();fixture::reset_frame();
+    auto wrong_axis=projected;wrong_axis.axis_projection->horizontal=true;
+    check(!program::configure("test",wrong_axis,500000).empty(),"a rule cannot reinterpret an unrelated projection axis");
     std::cout<<checks<<" production control program checks passed\n";
 }

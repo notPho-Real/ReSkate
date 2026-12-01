@@ -1,6 +1,7 @@
 #pragma once
 #include "event_sequence.h"
 #include "physical_controls.h"
+#include "direction_projection.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -25,6 +26,7 @@ public:
         std::uint8_t count{};
         std::uint64_t window_ms{};
         bool allow_intervening{true},simultaneous{},inclusive_boundary{};
+        bool opposed_axis{}; // Two original throws; qualification cannot mint edges.
     };
     template<std::size_t Capacity>
     struct Match {
@@ -41,6 +43,14 @@ public:
                !rule.window_ms || rule.window_ms>maximum_window_ms ||
                (rule.required_tags&rule.forbidden_tags))return std::nullopt;
             for(std::size_t i=0;i<rule.count;++i)if(!valid_token(rule.steps[i]))return std::nullopt;
+            if(rule.opposed_axis) {
+                const auto first=rule.steps[0],last=rule.steps[1];
+                if(rule.count!=2 || !rule.allow_intervening || rule.simultaneous ||
+                   first.source!=ControlSource::direction || last.source!=ControlSource::direction ||
+                   first.edge!=ControlEdge::press || last.edge!=ControlEdge::press ||
+                   !((first.code==8 && last.code==2) || (first.code==2 && last.code==8) ||
+                     (first.code==6 && last.code==4) || (first.code==4 && last.code==6)))return std::nullopt;
+            }
             program.order_[program.size_]=program.size_;
             program.rules_[program.size_++]=rule;
         }
@@ -53,14 +63,26 @@ public:
     // origin_tags returns optional tags retained with the original terminal
     // physical edge. Current context must not retag an airborne trigger after
     // landing. Unknown/lost origin evidence is a refusal, not a ground default.
-    template<std::size_t Capacity=100,class Events,class OriginTags>
-    Match<Capacity> recognize(const Events& events,std::uint64_t now,OriginTags&& origin_tags) const noexcept {
+    struct NoQualification {
+        template<class Event>
+        DirectionQualification operator()(const Event&) const noexcept {return {};}
+    };
+    template<std::size_t Capacity=100,class Events,class OriginTags,class Qualification=NoQualification>
+    Match<Capacity> recognize(const Events& events,std::uint64_t now,OriginTags&& origin_tags,
+                              Qualification qualification={}) const noexcept {
         for(std::size_t index=0;index<size_;++index) {
             const auto rule_index=order_[index];
             const auto& rule=rules_[rule_index];
             const EventPattern<ControlToken> pattern{std::span(rule.steps).first(rule.count),
                 rule.window_ms,~std::uint32_t{0},rule.allow_intervening,rule.simultaneous,rule.inclusive_boundary};
-            const auto footprint=match_sequence<Capacity>(events,pattern,now);
+            auto footprint=match_sequence<Capacity>(events,pattern,now);
+            if(rule.opposed_axis) {
+                const bool horizontal=rule.steps[0].code==4 || rule.steps[0].code==6;
+                const auto throws=direction_throws(events,0,now,horizontal?6:8,horizontal?4:2,true,qualification);
+                footprint=throws.template match<Capacity>(now,rule.window_ms,rule.inclusive_boundary);
+                const int expected=rule.steps[0].code==(horizontal?6:8)?1:-1;
+                if(throws.prior_sign!=expected)continue;
+            }
             if(!footprint)continue;
             const auto tags=origin_tags(footprint.events[footprint.count-1]);
             if(!tags || (*tags&rule.required_tags)!=rule.required_tags || (*tags&rule.forbidden_tags))continue;

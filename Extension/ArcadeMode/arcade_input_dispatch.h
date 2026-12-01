@@ -1947,41 +1947,18 @@ private:
         const auto reject = ~std::uint32_t{0};
         diagnostic_.stick_first = diagnostic_.pad_first = 0;
         diagnostic_.stick_at = diagnostic_.pad_at = 0;
-        const InputEvent* latest{}; const InputEvent* prior{};
-        const auto sign=[&](const InputEvent* event){
-            if(!event)return 0;
-            if(event->token.code==8)return 1;
-            if(event->token.code==2)return -1;
-            return environment.policy.manual_axis_projection?static_cast<int>(event->manual_vertical):0;
-        };
-        bool separate_throw=true;
-        for (const auto& event : events_.history().events()) {
-            if(event.sequence<=manual_after_ || event.token.source!=InputSource::direction)continue;
-            if(!event.manual_vertical)separate_throw=true;
-            if (event.token.edge == InputEdge::press && !(event.owners & reject) && sign(&event)) {
-                // Crossing an eight-way boundary within the same vertical
-                // throw must not restart its clock or impersonate a new flick.
-                if(!environment.policy.manual_axis_projection || separate_throw || sign(&event)!=sign(latest)){
-                    prior=latest;latest=&event;
-                }
-                separate_throw=false;
-            }
-        }
-        const bool fresh = latest && (inclusive ? now-latest->at<=window : now-latest->at<window);
+        const auto throws=input::direction_throws(events_.history().events(),manual_after_,now,8,2,
+            environment.policy.manual_axis_projection,[](const InputEvent& event) {
+                return input::DirectionQualification{event.manual_vertical,event.manual_qualified_at};
+            },reject);
+        const bool fresh=throws.fresh(now,window,inclusive);
         auto& first=pad?diagnostic_.pad_first:diagnostic_.stick_first;
         auto& at=pad?diagnostic_.pad_at:diagnostic_.stick_at;
-        first=fresh?sign(latest):0;at=latest?latest->at:0;
-        const bool newly_qualified=latest && (latest->at==now ||
-            (environment.policy.manual_axis_projection && latest->manual_qualified_at==now));
-        if(fresh && newly_qualified && prior && sign(prior)==-sign(latest) &&
-            (inclusive?now-prior->at<=window:now-prior->at<window)) {
-            // Consume the selected physical edges themselves. Searching their
-            // token names again would select later sideways jitter and backdate
-            // the pair's recognition to a different throw.
-            auto match=InputMatch::single(*prior);
-            match.events[match.count++]=latest->sequence;match.last_at=latest->at;
-            const auto selected=manual_pair_trick(sign(prior),sign(latest));
-            if(selected!=ArcadeTrick::none && match && events_.history().consume(match,manual_owner,reject))
+        first=fresh?throws.latest_sign:0;at=throws.latest?throws.latest->at:0;
+        auto match=throws.match(now,window,inclusive);
+        if(match) {
+            const auto selected=manual_pair_trick(throws.prior_sign,throws.latest_sign);
+            if(selected!=ArcadeTrick::none && events_.history().consume(match,manual_owner,reject))
                 enqueue(selected==ArcadeTrick::nose_manual?InputAction::nose_manual:InputAction::manual,now,
                     environment.context==InputContext::air?InputTiming::air_request_ms:0,environment,1,0,0,0,{},&match);
         }

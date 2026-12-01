@@ -22,6 +22,7 @@ struct Rule {
 struct Definition {
     unsigned controller{};
     input::AxisGates gates{};
+    std::optional<input::AxisProjection> axis_projection;
     std::vector<unsigned> control_order;
     std::array<std::int16_t,8> direction_order{};
     std::uint16_t capture_buttons{};

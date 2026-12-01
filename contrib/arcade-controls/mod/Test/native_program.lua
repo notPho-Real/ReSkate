@@ -25,6 +25,9 @@ assert(definition.capture_triggers == 1 and definition.rules[1].action == "kickf
 assert(definition.rules[1].context == "airborne" and definition.rules[1].window_ms == 300)
 assert(definition.rules[1].steps[1].code == 14 and definition.gates.trigger == 31)
 assert(definition.rules[2].after_release and definition.rules[3].action=="select_held" and definition.rules[3].decision_controls==0x10000)
+assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
+    and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
+    and definition.axis_projection.cross_multiplier==2)
 assert(definition.control_order[1] == 13 and definition.control_order[2] == 14)
 local count = #calls
 assert(not instance:start(2) and #calls == count)

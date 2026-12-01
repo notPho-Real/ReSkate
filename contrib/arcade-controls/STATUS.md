@@ -6,26 +6,27 @@ The validated 840c245b integration remains preserved independently.
 
 ## Latest migration checkpoint
 
-Previously downloaded and identity-verified migration build:
-74ac6c98d6584b0617f77bc3f899a53c8e8bc1c5,
-[CI 46608816498](https://github.com/notPho-Real/ReSkate/actions/runs/46608816498).
+Latest downloaded and identity-verified migration build:
+515ea98c836ba0052ccb93c2e3ab352947fe8455,
+[CI 46716077741](https://github.com/notPho-Real/ReSkate/actions/runs/46716077741).
 Windows preflight, full integration (156 tests), runtime, installer, Linux and
 lab gates passed. The retained artifact receipt verifies source/run provenance,
 x64 PE identity and exact equality between runtime and installer DLLs.
 
-- DLL SHA-256: e7fc6de0eebb8baf02ac09ac0bcaa42baf66921d2a8488d3614bbc8985fb6bd8
-  (47,229,952 bytes).
-- Runtime artifact: 15468459068.
-- Installer artifact: 15467933355.
+- DLL SHA-256: cab778b759054f0be0306124ba19773773d092cf7aaa6af2d412f5644fdc5542
+  (47,245,824 bytes).
+- Runtime artifact: 15529405744.
+- Installer artifact: 15529625015.
 - Installer archive SHA-256:
-  d4c0d91be901800dc9ff5701363bf8a2eaf95d01d5879fe69f34a5ab204433ba.
+  10fc855422ad706d3c732a1e8b6957c85ce7c1287550505c5b271563dd22e04e.
 - Installer file SHA-256:
-  79d76d7406d25d8a79bafa8a5a7d20da622282d6346b2eeeefad15234040b577.
+  ca00b0ea87279afde805e631b0110deff2ff5aaebae8e08c1bdc122fba28fe41.
 - Installed: no. Native verified: no. Owner-ready: no.
 
 The earlier 04c0b66d Windows test-fixture narrowing failure was corrected by
 74ac6c98. Its failed CI receipt and the previously verified 32059fdd artifacts
-remain preserved. No accepted release or native baseline was overwritten.
+remain preserved, including the identity-verified 74ac6c98 build. No accepted
+release or native baseline was overwritten.
 
 Published setup/launch source: 2dc387a594865c455ebf07db25bd0e0077b810fa.
 [CI 46706589441](https://github.com/notPho-Real/ReSkate/actions/runs/46706589441)
@@ -53,7 +54,8 @@ arming and movement intent; native code owns bounded input delivery/admission.
 Native push and publication-gap batch:
 515ea98c836ba0052ccb93c2e3ab352947fe8455,
 [CI 46716077741](https://github.com/notPho-Real/ReSkate/actions/runs/46716077741)
-is running. No installation or native acceptance is claimed for it.
+is green; runtime and installer identities are verified above. No installation
+or native acceptance is claimed for it.
 
 The Manual balance dynamics are now ported to an independent Luau policy module.
 It consumes original admitted physics intervals rather than client-frame time,
@@ -88,7 +90,21 @@ four affected native balance/core suites passed after it. The preserved balance-
 suite also passes 6,700 checks under strict ASan/UBSan. The final normalized
 input metadata and composed Manual-control replay pass their focused rerun.
 Actual host API and permission-test translation units compile locally. Windows
-validation and native gameplay remain required for this unpublished batch.
+validation is running for published c661b156eafebff86374a72dd974973d7eae4b21
+in [CI 46722506846](https://github.com/notPho-Real/ReSkate/actions/runs/46722506846).
+Native gameplay remains unverified for this migration batch.
+
+The directional throw matcher now shares the accepted Manual recognition
+contract with the generic input program. Lua declares the cone and pair window;
+native capture annotates existing edges without introducing a second input
+stream. Diagonal jitter cannot renew the first throw, and late cone entry keeps
+the original command timestamp. Original context and whole-pair consumption
+remain mandatory. The accepted controller uses the same helper; no gameplay
+threshold or physical support rule changes. Native Manual action wiring remains
+outstanding, so this does not claim migrated physical balance acceptance.
+All fourteen affected input/plugin/core suites and the original physical-event
+suite pass. Strict ASan/UBSan passes for the shared matcher and all 324 production
+input-program checks; actual plugin API/permission-test translation units compile.
 
 ### Implemented migration source
 

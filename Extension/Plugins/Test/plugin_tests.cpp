@@ -7347,6 +7347,40 @@ void plugins_compile_bounded_input_programs() {
         follow_environment.fake.input_program->rules[0].pattern.required_tags==2,
         "owned pop follow-ups retain their original grounded context");
     }
+    {
+    TestEnvironment projection_environment;
+    Host projection_host(projection_environment,Side::client);
+    projection_host.apply({script("projected_program",definition+R"(
+        local d=definition()
+        d.axis_projection={axis="y",positive=12800,negative=13057,axis_multiplier=3,cross_multiplier=2}
+        d.rules[1].opposed_axis=true
+        d.rules[1].steps={{source="direction",code=8,edge="press"},{source="direction",code=2,edge="press"}}
+        assert(reskate.input.program(d))
+        d.axis_projection.positive=0
+        assert(not pcall(reskate.input.program,d))
+        d.axis_projection.positive=12800;d.axis_projection.axis_multiplier=17
+        assert(not pcall(reskate.input.program,d))
+        d.axis_projection.axis_multiplier=3;d.axis_projection.axis="z"
+        assert(not pcall(reskate.input.program,d))
+        d.axis_projection.axis="y";d.rules[1].steps[2].code=8
+        assert(not pcall(reskate.input.program,d))
+    )",R"("input.write","skater.control")")});
+    running(projection_host,"projected_program",projection_environment);
+    check(projection_environment.fake.input_program_writes==1 &&
+        projection_environment.fake.input_program->axis_projection &&
+        projection_environment.fake.input_program->axis_projection->negative==13057 &&
+        projection_environment.fake.input_program->rules[0].pattern.opposed_axis,
+        "bounded projection and original throw matching survive permission-gated compilation");
+    for(const auto permission:{R"("input.write")",R"("skater.control")",""}) {
+        projection_host.apply({script("denied_projection",definition+R"(
+            local d=definition()
+            d.axis_projection={axis="y",positive=12800,negative=13057,axis_multiplier=3,cross_multiplier=2}
+            assert(not pcall(reskate.input.program,d))
+        )",permission)});
+        running(projection_host,"denied_projection",projection_environment);
+    }
+    check(projection_environment.fake.input_program_writes==1,"projection never bypasses either control permission");
+    }
     const auto reads = environment.fake.input_program_reads;
     for (const auto permission : {R"("input.write")", R"("skater.control")", ""}) {
         host.apply({script("denied_program", definition + R"(

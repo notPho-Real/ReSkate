@@ -29,6 +29,7 @@ struct Event {
     std::uint64_t at{},sequence{};
     std::uint32_t owners{};
     skater_control::Frame origin{};
+    input::DirectionQualification projection{};
 };
 struct PressRecord {
     Event press{},release{};
@@ -51,7 +52,18 @@ std::string plugin;
 std::uint64_t reservation{},session{},ticket{};
 NoBailSkater rider{};
 std::uint64_t rider_generation{};
-input::EventJournal<Event> journal;
+class PhysicalHistory : public input::EventJournal<Event> {
+public:
+    void qualify(std::int16_t code,std::int16_t sign,std::uint64_t now) noexcept {
+        if(!code || !sign)return;
+        for(std::size_t i=size_;i>0;--i) {
+            auto& event=at(i-1);
+            if(event.token.source!=input::ControlSource::direction || event.token.code!=code)continue;
+            (void)input::qualify_direction(event,event.projection,sign,now);return;
+        }
+    }
+};
+PhysicalHistory journal;
 input::EventJournal<PhysicsStep,256> physics_history;
 input::PhysicalControls previous{};
 std::int16_t direction{};
@@ -229,6 +241,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {
     if(owner.empty() || owner.size()>128 || definition.controller>3)return "invalid input program owner or controller";
     if(!definition.gates.valid() || definition.capture_triggers>3)return "invalid physical input gates or capture mask";
+    if(definition.axis_projection && !definition.axis_projection->valid())return "invalid physical axis projection";
     const auto edges=input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger);
     if(!edges)return "invalid physical edge ordering";
     for(auto control:definition.control_order)if(control<4)return "direction input uses the canonical direction channel";
@@ -237,6 +250,11 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     bool needs_gestures{};
     for(std::size_t index=0;index<definition.rules.size();++index) {
         const auto& rule=definition.rules[index];
+        if(rule.pattern.opposed_axis && definition.axis_projection) {
+            const auto code=rule.pattern.steps[0].code;
+            if(code!=definition.axis_projection->positive_code() && code!=definition.axis_projection->negative_code())
+                return "opposed throws must use the configured projection axis";
+        }
         if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action))
             return "unsupported native action";
         if(rule.after_release && (held_action(rule.action) || rule.pattern.required_tags!=2))
@@ -504,8 +522,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!baselined) {
         previous=raw;direction=digital.direction;baselined=true;return;
     }
+    const auto projection=program->definition.axis_projection?program->definition.axis_projection->sample(raw):std::int16_t{0};
     const auto emit=[&](input::ControlToken token) noexcept {
-        journal.record({token,0,0,0,observed.action},now);
+        const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
+        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0}},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
@@ -522,6 +542,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
     };
     (void)program->edges.direction(direction,digital.direction,emit);
+    journal.qualify(digital.direction,projection,now);
     program->edges.buttons(previous,raw,emit);
     previous=raw;direction=digital.direction;physical_at=now;
     if(pending_decision.active && !pending_decision.acknowledged &&
@@ -555,7 +576,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             return event.origin.rail_family?4u:event.origin.airborne?1u:2u;
         }
         return std::nullopt;
-    });
+    },[](const Event& event){return event.projection;});
     if(!match)return;
     ++progress.matches;
     const auto terminal=match.footprint.events[match.footprint.count-1];

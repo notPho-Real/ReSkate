@@ -17,6 +17,7 @@ function Program.definition(controller)
             positive_y=12800, negative_y=13057, trigger=31},
         control_order = {13,14,15,12,8,16,6,9,17,7},
         direction_order = {8,2,4,6,7,9,1,3},
+        axis_projection = {axis="y",positive=12800,negative=13057,axis_multiplier=3,cross_multiplier=2},
         rules = {{
             action="kickflip", context="airborne", priority=0, window_ms=300,
             steps={{source="button", code=14, edge="press"}},

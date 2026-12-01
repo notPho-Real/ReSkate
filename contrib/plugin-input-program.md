@@ -29,6 +29,12 @@ native request consumes the command rather than replaying it after a transition.
 
 - gates: required nonzero raw axis magnitudes (positive ≤32767, negative ≤32768)
   and trigger threshold ≤255. D-pad wins over analog direction.
+- axis_projection: optional interpretation of original direction edges. axis is
+  x or y; positive/negative are nonzero magnitudes bounded like gates;
+  axis_multiplier/cross_multiplier are integers 1–16. Qualification requires
+  abs(axis)*axis_multiplier >= abs(cross)*cross_multiplier and the signed
+  magnitude gate. Exact D-pad cardinal overrides the stick; D-pad diagonals
+  are not projected. There is one immutable projection per program.
 - control_order: unique physical controls, button bits 4–15 and triggers 16/17.
   D-pad buttons use the canonical direction channel.
 - direction_order: all eight distinct direction codes, 1–9 excluding 5. Order
@@ -38,6 +44,14 @@ native request consumes the command rather than replaying it after a transition.
 - rules: 1–128 entries, each with 1–6 steps. Step source is button, trigger or
   direction; edge is press or release. Codes are physical button bits 0–15,
   trigger channels 0/1, or canonical directions.
+- opposed_axis: optional boolean for exactly two opposing cardinal direction
+  presses on the configured projection axis. Requires allow_intervening=true
+  and simultaneous=false. Recognition coalesces sideways jitter within the
+  same throw, preserving both original sequence identities and timestamps.
+  Entering the cone inside an unchanged direction annotates that original
+  unconsumed press; it creates no edge and cannot refresh its original expiry.
+  Only a newly pressed or newly qualified terminal throw can match. These
+  rules do not grant a new native action or bypass original context admission.
 - action: kickflip or heelflip selects authenticated airborne identities, including
   Nollie equivalents. ollie or nollie delivers the corresponding installed native
   held gesture; neither is a Pressure substitute. select_held recognizes a held

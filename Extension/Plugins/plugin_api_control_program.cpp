@@ -77,6 +77,19 @@ int configure(lua_State* L) {
         number_field(L,gates,"trigger",255,0,true)};
     lua_pop(L,1);
     if(!definition.gates.valid())luaL_error(L,"physical gates must be nonzero");
+    lua_getfield(L,1,"axis_projection");
+    if(!lua_isnil(L,-1)) {
+        luaL_checktype(L,-1,LUA_TTABLE);const int projection=lua_gettop(L);
+        const auto axis=text_field(L,projection,"axis");
+        if(axis!="x" && axis!="y")luaL_error(L,"projection axis is x or y");
+        definition.axis_projection=input::AxisProjection{
+            number_field(L,projection,"positive",32767,0,true),
+            number_field(L,projection,"negative",32768,0,true),
+            number_field(L,projection,"axis_multiplier",16,0,true),
+            number_field(L,projection,"cross_multiplier",16,0,true),axis=="x"};
+        if(!definition.axis_projection->valid())luaL_error(L,"projection gates must be nonzero");
+    }
+    lua_pop(L,1);
     lua_getfield(L,1,"control_order");
     const auto controls=array_size(L,-1,1,18,"control_order");
     for(std::size_t index=1;index<=controls;++index) {
@@ -118,6 +131,7 @@ int configure(lua_State* L) {
         rule.pattern.allow_intervening=boolean_field(L,row,"allow_intervening",true);
         rule.pattern.simultaneous=boolean_field(L,row,"simultaneous");
         rule.pattern.inclusive_boundary=boolean_field(L,row,"inclusive_boundary");
+        rule.pattern.opposed_axis=boolean_field(L,row,"opposed_axis");
         lua_getfield(L,row,"steps");
         const auto count=array_size(L,-1,1,input::SequenceProgram::maximum_steps,"steps");
         rule.pattern.count=static_cast<std::uint8_t>(count);
