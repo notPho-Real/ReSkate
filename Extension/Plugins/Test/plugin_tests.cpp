@@ -1205,6 +1205,12 @@ struct FakeGame final : Game {
     std::optional<dingosdk::control_program::Definition> input_program;
     std::string input_program_owner;
     unsigned input_program_writes{}, input_program_reads{};
+    unsigned input_decision_calls{};
+    dingosdk::control_program::Decision input_decision{};
+    std::string input_decision_owner;
+    std::string decide_input_program(std::string_view plugin,dingosdk::control_program::Decision value) override {
+        ++input_decision_calls;input_decision=value;input_decision_owner=plugin;return {};
+    }
     std::optional<dingosdk::control_program::Status> input_program_result;
     std::optional<dingosdk::control_program::Press> input_press_result;
     unsigned input_press_calls{},input_press_control{};
@@ -7059,20 +7065,22 @@ void plugins_claim_original_program_presses() {
     TestEnvironment environment;
     Host host(environment, Side::client);
     dingosdk::control_program::Press observed;
-    observed.cursor=9007199254740993ULL;observed.sequence=9007199254740993ULL;observed.at=1000;observed.observed_at=1020;
+    observed.tail=UINT64_MAX;observed.cursor=9007199254740993ULL;observed.sequence=9007199254740993ULL;observed.at=1000;observed.observed_at=1020;
     observed.released=true;observed.release_sequence=UINT64_MAX;observed.release_at=1010;
     observed.origin.valid=true;observed.origin.owner_generation=7;
     observed.origin.contact_generation=8;observed.origin.action_generation=9;
     observed.origin.physics_step=10;observed.origin.sampled_at=999;
+    observed.release_origin=observed.origin;observed.release_origin.sampled_at=1009;
     observed.origin.owner={1,2,3,4,5};observed.origin.state=100;observed.origin.mode=1;
     environment.fake.input_press_result=observed;
     host.apply({script("press_owner", R"(
         local p=reskate.input.program_press(16)
         assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
-        assert(p.cursor=="9007199254740993" and not p.lost)
+        assert(p.cursor=="9007199254740993" and p.tail=="18446744073709551615" and not p.lost)
         assert(p.released and p.release_sequence=="18446744073709551615" and p.release_at==1010)
         assert(p.origin.valid and p.origin.owner_episode=="7" and p.origin.contact_revision=="8")
         assert(p.origin.action_revision=="9" and p.origin.step=="10" and p.origin.sampled_at==999)
+        assert(p.release_origin.valid and p.release_origin.sampled_at==1009 and p.release_origin.owner==nil)
         assert(p.origin.state==100 and p.origin.mode==1 and not p.current.valid)
         assert(p.origin.owner==nil and p.origin.context==nil and p.origin.selection_object==nil)
         assert(reskate.input.program_press(16,p.sequence).claimed)
@@ -7105,6 +7113,66 @@ void plugins_claim_original_program_presses() {
     check(environment.fake.input_press_calls==3,"read and claim require all four declared permissions before the native service");
 }
 
+void plugins_select_owned_held_actions() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    const std::string definition=R"(
+        local function decision()
+            return {press="9007199254740993",release="18446744073709551615",
+                through="18446744073709551615",action="nollie",valid_until=1234}
+        end
+    )";
+    host.apply({script("select_owner",definition+R"(
+        assert(reskate.input.program_decide(decision()))
+        for _,change in {
+            function(d) d.press=1 end,
+            function(d) d.press="0" end,
+            function(d) d.press="01" end,
+            function(d) d.release="-1" end,
+            function(d) d.through="18446744073709551616" end,
+            function(d) d.through="1\0" end,
+            function(d) d.action="kickflip" end,
+            function(d) d.valid_until=0/0 end,
+            function(d) d.valid_until=1.5 end,
+            function(d) d.valid_until=-1 end,
+        } do
+            local d=decision();change(d)
+            assert(not pcall(reskate.input.program_decide,d))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"select_owner",environment);
+    check(environment.fake.input_decision_calls==1 && environment.fake.input_decision_owner=="select_owner" &&
+        environment.fake.input_decision.press==9007199254740993ULL &&
+        environment.fake.input_decision.release==UINT64_MAX && environment.fake.input_decision.through==UINT64_MAX &&
+        environment.fake.input_decision.valid_until==1234 &&
+        environment.fake.input_decision.action==dingosdk::control_program::Action::nollie,
+        "typed held decisions retain exact identity, caller and physical deadline");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_decision",definition+R"(
+            assert(not pcall(reskate.input.program_decide,decision()))
+        )",permissions)});
+        running(host,"denied_decision",environment);
+    }
+    check(environment.fake.input_decision_calls==1,"all four permissions precede held action decisions");
+    host.apply({script("unsupported_decision",definition+R"(
+        local d=decision();d.action="unsupported";d.release="0";d.valid_until=0
+        assert(reskate.input.program_decide(d))
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"unsupported_decision",environment);
+    check(environment.fake.input_decision_calls==2 && !environment.fake.input_decision.action &&
+        environment.fake.input_decision.release==0,"unsupported requests carry no substitute native action");
+    host.apply({script("decision_budget",definition+R"(
+        for i=1,20 do assert(reskate.input.program_decide(decision())) end
+        local parsed,ok,why=pcall(reskate.input.program_decide,{})
+        assert(parsed and not ok and string.find(why,"20 times",1,true))
+        assert(reskate.input.program(nil))
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"decision_budget",environment);
+    check(environment.fake.input_decision_calls==22,"held decisions are budgeted before schema traversal");
+}
+
 void plugins_compile_bounded_input_programs() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -7112,7 +7180,7 @@ void plugins_compile_bounded_input_programs() {
     receipt.enabled = true;
     receipt.session = 9007199254740993ULL;
     receipt.last_sequence = UINT64_MAX;
-    receipt.last_input_at = 1234;
+    receipt.last_input_at = 1234;receipt.activation_cursor=9007199254740991ULL;receipt.decision_dependency=UINT64_MAX;
     receipt.delivery.phase = dingosdk::skater_control::ActionDelivery::Phase::requested;
     receipt.delivery.ticket = 9007199254740995ULL;
     receipt.gesture={dingosdk::control_program::GestureDelivery::Phase::releasing,
@@ -7132,6 +7200,7 @@ void plugins_compile_bounded_input_programs() {
     host.apply({script("native_program", definition + R"(
         assert(reskate.input.program(definition()))
         local s = reskate.input.program_status()
+        assert(s.activation_cursor=="9007199254740991" and s.decision_dependency=="18446744073709551615")
         assert(s.enabled and s.session == "9007199254740993")
         assert(s.input_sequence == "18446744073709551615" and s.input_at == 1234)
         assert(s.action_ticket == "9007199254740995" and s.delivery == "requested")
@@ -7207,10 +7276,11 @@ void plugins_compile_bounded_input_programs() {
     check(environment.fake.input_program_writes == before_budget + 21 && !environment.fake.input_program,
           "program configuration shares the native control budget and always permits release");
     host.apply({script("launch_rules",definition+R"(
-        for _, name in {"ollie","nollie"} do
+        for _, name in {"ollie","nollie","select_held"} do
             local d=definition()
             d.capture_buttons=0x1000
-            d.control_order={12}
+            d.control_order={12,16}
+            d.rules[1].decision_controls=if name=="select_held" then 0x10000 else 0
             d.rules[1].action=name
             d.rules[1].context="grounded"
             d.rules[1].steps[1].code=12
@@ -7219,7 +7289,8 @@ void plugins_compile_bounded_input_programs() {
     )",R"("input.write","skater.control")")});
     running(host,"launch_rules",environment);
     check(environment.fake.input_program &&
-        environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::nollie,
+        environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::select_held &&
+        environment.fake.input_program->rules[0].decision_controls==0x10000,
         "held native action identities reach the same permission-gated input program");
 
 }
@@ -10320,6 +10391,7 @@ int main() {
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
         run(plugins_compile_bounded_input_programs);
+        run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);
 #ifdef _WIN32

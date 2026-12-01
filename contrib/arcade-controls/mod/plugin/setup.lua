@@ -120,6 +120,13 @@ function Setup:desired(a_held)
     if self.launch ~= "unknown" then return self.launch end
     return self:desired_setup(a_held)
 end
+function Setup:decision(a_held)
+    local deadline=0
+    if self.launch == "unknown" and self.down and self.now-self.pressed_at < pressure_hold_ms then
+        deadline=self.pressed_at+pressure_hold_ms
+    end
+    return self:desired(a_held),deadline
+end
 function Setup:freeze_launch(released_at, selected)
     if not self.ready or released_at ~= self.now or self.launch ~= "unknown"
         or not setup_context(self.context) then return false end

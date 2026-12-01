@@ -79,4 +79,5 @@ function Input:poll(a_held)
     self:sample(latest)
     return self.policy:desired(a_held)
 end
+Input.context,Input.native=context,native
 return Input

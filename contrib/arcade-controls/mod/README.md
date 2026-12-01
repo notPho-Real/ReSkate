@@ -34,7 +34,7 @@ GPL-3.0; see LICENSE.
 
 This branch adds the input-history consumer and LT setup policy in Luau. The setup
 policy passes 2,490 comparisons against the retained C++ implementation. The
-full launch/balance paths are not connected to native action admission yet; this is not an owner-test
+full balance and compound gameplay paths are not connected yet; this is not an owner-test
 package. The owner candidate must include the actual gameplay migration proposed
 for the single Arcade Controls contribution.
 
@@ -55,26 +55,24 @@ cancellation. It requests a held native push without imposing a cruise-speed cap
 Native support and exclusive controller admission remain outside the policy.
 Like the setup and selection modules, it is not connected to runtime execution yet.
 
-The native connection module now compiles the fixed X binding through the
-permission-gated input-program service and preserves exact request receipts.
-It stops on native cancellation and never automatically reinstalls a program
-after focus/owner loss. This first connection requires a native jump already
-in flight; it does not yet implement the full A/setup, direction, balance or
-vert paths. The preview entrypoint and distribution remain disabled for gameplay
-until those paths are connected and tested together.
+The development native connection compiles A and X bindings through the
+permission-gated input program. The actual Luau setup policy selects native
+Ollie/Nollie held recipes from original A/LT press and release records. It merges
+both controls through a common journal cutoff, retains rapid taps between
+callbacks, and freezes selection at the original A release. Held Pressure is
+explicitly unsupported; it never selects a substitute launch.
 
+Native code owns gesture timing and input cancellation. An unchanged release
+does not wait for another script callback. A changed LT dependency or expired
+tap decision cannot release the old recipe. Source tests cover 30/60/120 Hz
+callbacks, exact large identities, native-decision races and history loss.
+This remains offline evidence, not native launch or latency acceptance.
 
-LT setup is connected to the program's original press-claim interface under
-input, input.write, skater.read and skater.control. Tap/hold decisions use native
-press/release timestamps, exact identities and original/current context; an
-airborne edge cannot become delayed ground setup. Input ownership loss resets
-the policy. This connection selects Nollie/Pressure setup only; native launch
-execution remains unfinished and Pressure is not replaced by another trick.
-
-Ordered original-journal reads preserve multiple complete LT taps between Lua
-callbacks. History loss resets setup explicitly; startup subscription never
-claims an existing press. This uses the SDK's one journal rather than rebuilding
-physical edges from a later controller sample.
+The preview entrypoint still does not enable gameplay. Manual/rail launches,
+ground-edge flip follow-ups, balance, vert and other core execution paths remain
+to connect before a representative owner candidate. Loss of native ownership
+requires explicit reacquisition; the plugin never reinstalls held input on its
+own. Ground Switch and native Pressure execution remain unavailable.
 
 This directory is the standalone mod source within the single Arcade Controls
 contribution. It is not built into the SDK runtime. With

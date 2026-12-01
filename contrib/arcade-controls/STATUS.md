@@ -7,30 +7,28 @@ The validated 840c245b integration remains preserved independently.
 ## Latest migration checkpoint
 
 Latest fully green migration source:
-32059fdddee9ec536734d6f302ceedbbc6a14532,
-[CI 46601520440](https://github.com/notPho-Real/ReSkate/actions/runs/46601520440).
+74ac6c98d6584b0617f77bc3f899a53c8e8bc1c5,
+[CI 46608816498](https://github.com/notPho-Real/ReSkate/actions/runs/46608816498).
 Windows preflight, full integration (156 tests), runtime, installer, Linux and
-lab gates passed. The SSD artifact receipt verifies source/run provenance, x64
-PE identity and exact equality between runtime and installer DLLs.
+lab gates passed. The retained artifact receipt verifies source/run provenance,
+x64 PE identity and exact equality between runtime and installer DLLs.
 
-- DLL SHA-256: 09fa14a38cd254dc72cdde8335ad3107eea7694c94e673e1f82721f6b351d1e5
-  (47,218,688 bytes).
-- Runtime artifact: 15466360497.
-- Installer artifact: 15465269160.
+- DLL SHA-256: e7fc6de0eebb8baf02ac09ac0bcaa42baf66921d2a8488d3614bbc8985fb6bd8
+  (47,229,952 bytes).
+- Runtime artifact: 15468459068.
+- Installer artifact: 15467933355.
 - Installer archive SHA-256:
-  78910002d17034bb62ad3f2ba31b39250d0107b24f76fde992e594a9bd6229f4.
+  d4c0d91be901800dc9ff5701363bf8a2eaf95d01d5879fe69f34a5ab204433ba.
 - Installer file SHA-256:
-  4ccdca6cffbfd7eec06a8a2ff81d7a88a1e6b5688da4582376b9d1d5918c7ca7.
+  79d76d7406d25d8a79bafa8a5a7d20da622282d6346b2eeeefad15234040b577.
 - Installed: no. Native verified: no. Owner-ready: no.
 
-Newer published source 04c0b66d040b48ef51be3246c612554e1616e452 adds
-transactional controller reconfiguration and owned native launch gestures.
-[CI 46606743837](https://github.com/notPho-Real/ReSkate/actions/runs/46606743837)
-failed Windows preflight on an implicit int-to-byte conversion in the synthetic
-launch fixture (MSVC C4244 under warnings-as-errors). The fixture now passes
-explicit byte identities; no production timing or action selection changed.
-Its preceding ownership commit is
-a622bdbc20b468f65c16d4331161a212741e6c05.
+The earlier 04c0b66d Windows test-fixture narrowing failure was corrected by
+74ac6c98. Its failed CI receipt and the previously verified 32059fdd artifacts
+remain preserved. No accepted release or native baseline was overwritten.
+
+This source update connects Luau setup policy to native held launch decisions;
+its exact Windows build remains pending until the new source is published.
 
 ### Implemented migration source
 
@@ -69,23 +67,34 @@ is shared; no new address, state write or authored animation is introduced.
 
 ### Verification and remaining work
 
-The follow-up passes 116 production input-program and 38 native actor/interlock
-checks under strict warnings and ASan/UBSan. The preceding launch batch passed
-all eleven affected CTest suites and compiled the real plugin API/host-test
-translation units locally. Exact Windows validation of this follow-up remains
-pending. Existing native gameplay receipts below are preserved, not reassigned.
+The setup/launch handoff passes 141 production input-program checks under
+strict warnings and ASan/UBSan, plus all eleven affected CTest suites. Real Luau
+tests cover original A/LT ordering, complete taps between 30/60/120 Hz callbacks,
+Pressure classification, frozen release identity, exact large sequence IDs,
+history loss and a concurrent capture publication race. The actual plugin API
+and host permission-test translation units compile locally; Windows host-test
+execution is pending for this new change. Native gameplay has not been rerun.
+
+Luau selects the installed Ollie/Nollie identity from the same original journal.
+A native held command awaits its initial decision for at most 150 ms; unchanged
+selection releases at native cadence without another script callback. A new LT
+dependency invalidates a stale choice; a physical hold deadline prevents a
+short-press choice from executing as Pressure. Unsupported selection delivers
+no substitute recipe. Original A release freezes the selected identity.
+The client callback latency and actual native cancellation behavior still need
+exact-candidate measurement; offline delivery tests do not prove a jump.
 
 Initial program launch admission covers ordinary two-truck ground only.
-Atomic LT setup/A execution, Manual/rail launches and ground-edge follow-up
-admission remain to connect. Balance/Pivot, vert, camera, pushing and remaining
-native actions are not fully driven by the plugin yet. Pressure has no supported
-native actuator and must never substitute an ordinary launch or unrelated flip.
-The native flip startup composition still retains its existing grab interlock.
+Manual/rail launches and ground-edge follow-up admission remain to connect.
+Balance/Pivot, vert, camera, pushing and remaining native actions are not fully
+driven by the plugin yet. Pressure has no supported native actuator.
+The native flip startup composition retains its existing grab interlock.
 
-Next: finish the setup/launch connection and remaining plugin action bindings,
-then run focused exact-candidate native regressions. The accepted gameplay
-controller remains independently recoverable. Ground Switch remains deferred
-to its independent engineer.
+Next: preserve immediate flip admission across the owned pop-to-AIR handoff,
+then connect the remaining plugin action bindings and run focused native
+regressions. The presentation-only entrypoint remains disabled for gameplay.
+The accepted controller is independently recoverable. Ground Switch remains
+deferred to its independent engineer.
 
 [API contract](../plugin-input-program.md) · [Architecture](ARCHITECTURE_PROPOSAL.md)
 

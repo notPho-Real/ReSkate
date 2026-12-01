@@ -105,11 +105,13 @@ int configure(lua_State* L) {
         else if(action=="heelflip")rule.action=control_program::Action::heelflip;
         else if(action=="ollie")rule.action=control_program::Action::ollie;
         else if(action=="nollie")rule.action=control_program::Action::nollie;
+        else if(action=="select_held")rule.action=control_program::Action::select_held;
         else luaL_error(L,"unsupported native action");
         if(context=="airborne")rule.pattern.required_tags=1;
         else if(context=="grounded")rule.pattern.required_tags=2;
         else if(context=="rail")rule.pattern.required_tags=4;
         else luaL_error(L,"context is airborne, grounded or rail");
+        rule.decision_controls=number_field(L,row,"decision_controls",0x3ffffu);
         rule.pattern.priority=static_cast<std::uint16_t>(number_field(L,row,"priority",65535));
         rule.pattern.window_ms=number_field(L,row,"window_ms",input::SequenceProgram::maximum_window_ms,0,true);
         rule.pattern.allow_intervening=boolean_field(L,row,"allow_intervening",true);
@@ -172,7 +174,7 @@ int press(lua_State* L) {
     if(!value){lua_pushnil(L);return 1;}
     lua_createtable(L,0,9);
     identity(L,"sequence",value->sequence);identity(L,"release_sequence",value->release_sequence);
-    identity(L,"cursor",value->cursor);field_bool(L,"lost",value->lost);
+    identity(L,"cursor",value->cursor);identity(L,"tail",value->tail);field_bool(L,"lost",value->lost);
     field_number(L,"at",static_cast<double>(value->at));
     field_number(L,"release_at",static_cast<double>(value->release_at));
     field_number(L,"observed_at",static_cast<double>(value->observed_at));
@@ -180,7 +182,42 @@ int press(lua_State* L) {
     field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
+    native_frame(L,value->release_origin);lua_setfield(L,-2,"release_origin");
     return 1;
+}
+std::uint64_t exact_field(lua_State* L,int table,const char* name,bool nonzero=false) {
+    lua_getfield(L,table,name);luaL_checktype(L,-1,LUA_TSTRING);
+    std::size_t size{};const auto* text=lua_tolstring(L,-1,&size);
+    std::uint64_t value{};
+    if(!size || size>20 || (text[0]=='0' && size!=1))luaL_error(L,"%s must be an exact decimal identity",name);
+    const auto parsed=std::from_chars(text,text+size,value);
+    if(parsed.ec!=std::errc{} || parsed.ptr!=text+size || (nonzero && !value))
+        luaL_error(L,"%s must be an exact decimal identity",name);
+    lua_pop(L,1);return value;
+}
+int decide(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_decide");
+    need(L,plugin,"skater.control","reskate.input.program_decide");
+    need(L,plugin,"input","reskate.input.program_decide");
+    need(L,plugin,"skater.read","reskate.input.program_decide");
+    if(!ControlProgramApi::configure_allowed(plugin))return result(L,"asked more than 20 times in a second");
+    luaL_checktype(L,1,LUA_TTABLE);
+    control_program::Decision decision;
+    decision.press=exact_field(L,1,"press",true);decision.release=exact_field(L,1,"release");
+    decision.through=exact_field(L,1,"through",true);
+    lua_getfield(L,1,"valid_until");
+    if(!lua_isnil(L,-1)) {
+        luaL_checktype(L,-1,LUA_TNUMBER);const auto at=lua_tonumber(L,-1);
+        if(!std::isfinite(at) || at<0 || at>9007199254740991.0 || at!=std::floor(at))
+            luaL_error(L,"valid_until must be an exact nonnegative millisecond timestamp");
+        decision.valid_until=static_cast<std::uint64_t>(at);
+    }
+    lua_pop(L,1);
+    const auto action=text_field(L,1,"action");
+    if(action=="ollie")decision.action=control_program::Action::ollie;
+    else if(action=="nollie")decision.action=control_program::Action::nollie;
+    else if(action!="unsupported")luaL_error(L,"held selection is ollie, nollie or unsupported");
+    return result(L,game_of(plugin).decide_input_program(plugin.id(),decision));
 }
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");
@@ -195,7 +232,8 @@ int status(lua_State* L) {
     const auto phase=static_cast<unsigned>(value->delivery.phase);
     lua_pushstring(L,phase<std::size(phases)?phases[phase]:"unavailable");lua_setfield(L,-2,"delivery");
     identity(L,"action_ticket",value->delivery.ticket);
-    constexpr const char* gesture_phases[]{"unavailable","holding","releasing","delivered","cancelled"};
+    identity(L,"activation_cursor",value->activation_cursor);identity(L,"decision_dependency",value->decision_dependency);
+    constexpr const char* gesture_phases[]{"unavailable","holding","releasing","delivered","cancelled","awaiting","unsupported"};
     const auto gesture_phase=static_cast<unsigned>(value->gesture.phase);
     lua_pushstring(L,gesture_phase<std::size(gesture_phases)?gesture_phases[gesture_phase]:"unavailable");
     lua_setfield(L,-2,"gesture_delivery");
@@ -208,6 +246,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide}});
 }
 }

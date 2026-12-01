@@ -357,5 +357,92 @@ int main(){
     program::observe(0,down,9035,true);
     check(fixture::requests==requests_before+1,"held follow-up cannot replay the claimed physical command");
     program::cancel_all();
+    const auto setup_ground=[] {
+        fixture::reset_frame();fixture::observed.airborne=false;fixture::observed.state=100;
+        fixture::observed.mode=1;fixture::observed.contacts=0xc000;
+    };
+    setup_ground();
+    auto selected=definition();selected.capture_buttons=0x5000;selected.capture_triggers=1;
+    selected.control_order={16,12,14,17};
+    selected.rules[0].action=program::Action::select_held;
+    selected.rules[0].decision_controls=1u<<16;
+    selected.rules[0].pattern.required_tags=2;selected.rules[0].pattern.steps[0].code=12;
+    check(program::configure("test",selected,10000).empty(),"script-selected native holds configure in the original program");
+    const auto activation=program::status("test")->activation_cursor;
+    program::observe(0,up,10000,true);program::observe(0,a_down,10001,true);
+    auto held=program::status("test")->gesture;
+    check(held.phase==program::GestureDelivery::Phase::awaiting && held.press_sequence>activation && !held.native_id,
+        "a recognized deferred command does not guess an action before Lua selects");
+    masked=a_down;program::mask(0,masked);
+    check(!masked.buttons && !masked.right_y,"awaiting selection masks the command without initiating a jump");
+    program::Decision choice{held.press_sequence,0,held.press_sequence,0,program::Action::nollie};
+    check(!program::decide("other",choice,10002).empty(),"another plugin cannot select this native command");
+    check(program::decide("test",choice,10002).empty(),"Lua can select the exact owned Nollie identity");
+    masked=a_down;program::mask(0,masked);check(masked.right_y==32767,"selected Nollie delivers its actual native setup recipe");
+    // No new setup dependency: native release needs no later Lua callback.
+    program::observe(0,up,10003,true);fixture::step(10017);program::observe(0,up,10017,true);
+    masked=up;program::mask(0,masked);
+    check(masked.right_y==-32767 && program::status("test")->gesture.released_at==10003,
+        "unchanged selection releases at native cadence with the original physical timestamp");
+    choice.release=program::status("test")->gesture.release_sequence;
+    choice.through=choice.release;choice.action=program::Action::ollie;
+    check(!program::decide("test",choice,10018).empty() && program::status("test")->gesture.native_id==16,
+        "a late Lua response cannot change an already delivered launch release");
+    program::cancel_all();setup_ground();
+    check(program::configure("test",selected,11000).empty(),"dependent selection configures");
+    program::observe(0,up,11000,true);program::observe(0,a_down,11001,true);
+    held=program::status("test")->gesture;
+    choice={held.press_sequence,0,held.press_sequence,0,program::Action::ollie};
+    check(program::decide("test",choice,11002).empty(),"ordinary setup begins from the original command");
+    masked=a_down;program::mask(0,masked);
+    input::PadOutput a_lt=a_down;a_lt.left_trigger=255;
+    program::observe(0,a_lt,11003,true);
+    lt={};lt.left_trigger=255;
+    program::observe(0,lt,11004,true);fixture::step(11017);program::observe(0,lt,11017,true);
+    masked=lt;program::mask(0,masked);
+    check(masked.right_y==-32767,"an unprocessed setup dependency cannot release the old ordinary action");
+    check(!program::decide("test",choice,11018).empty(),"a stale held receipt cannot borrow a later trigger or A release");
+    auto current=program::status("test");held=current->gesture;
+    choice={held.press_sequence,held.release_sequence,current->decision_dependency,11203,program::Action::nollie};
+    check(program::decide("test",choice,11018).empty(),"current dependency receipt can retarget the still-owned setup before release");
+    masked=lt;program::mask(0,masked);check(masked.right_y==32767,"retargeting preserves genuine Nollie identity");
+    fixture::step(11034);program::observe(0,lt,11034,true);masked=lt;program::mask(0,masked);
+    check(masked.right_y==-32767,"retargeted setup delivers before its original pending release");
+    program::cancel_all();setup_ground();
+    check(program::configure("test",selected,12000).empty(),"unsupported held selection configures");
+    program::observe(0,up,12000,true);program::observe(0,a_lt,12001,true);
+    current=program::status("test");held=current->gesture;
+    choice={held.press_sequence,0,current->decision_dependency,12201,program::Action::nollie};
+    check(program::decide("test",choice,12002).empty(),"a short held-trigger decision has an explicit physical deadline");
+    masked=a_lt;program::mask(0,masked);
+    fixture::step(12201);program::observe(0,lt,12201,true);masked=lt;program::mask(0,masked);
+    check(masked.right_y==32767,"releasing at the hold deadline cannot silently execute the earlier short-press setup");
+    current=program::status("test");held=current->gesture;
+    choice={held.press_sequence,held.release_sequence,current->decision_dependency,0,std::nullopt};
+    check(program::decide("test",choice,12202).empty() &&
+        program::status("test")->gesture.phase==program::GestureDelivery::Phase::unsupported,
+        "unsupported Pressure classification acknowledges the command without a substitute actor");
+    masked=lt;program::mask(0,masked);
+    check(!masked.right_y && !program::status("test")->gesture.native_id,
+        "unsupported selection withdraws setup without delivering a flick");
+    program::cancel_all();setup_ground();
+    check(program::configure("test",selected,12500).empty(),"held unsupported decision configures");
+    program::observe(0,up,12500,true);program::observe(0,a_down,12501,true);
+    current=program::status("test");held=current->gesture;
+    choice={held.press_sequence,0,current->decision_dependency,0,std::nullopt};
+    check(program::decide("test",choice,12502).empty(),"unsupported hold is explicit");
+    program::observe(0,up,12503,true);program::observe(0,a_down,12504,true);
+    check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::awaiting &&
+        program::status("test")->gesture.press_sequence!=held.press_sequence,
+        "unsupported release retires its pending owner without another script callback");
+    program::cancel_all();setup_ground();
+    check(program::configure("test",selected,13000).empty(),"expired decision negative control configures");
+    program::observe(0,up,13000,true);program::observe(0,a_down,13001,true);
+    held=program::status("test")->gesture;
+    choice={held.press_sequence,0,held.press_sequence,0,program::Action::ollie};
+    check(!program::decide("test",choice,13152).empty() &&
+        program::status("test")->gesture.phase==program::GestureDelivery::Phase::cancelled,
+        "a stalled script cannot initiate a stale native launch");
+    program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

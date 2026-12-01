@@ -40,7 +40,10 @@ native request consumes the command rather than replaying it after a transition.
   trigger channels 0/1, or canonical directions.
 - action: kickflip or heelflip selects authenticated airborne identities, including
   Nollie equivalents. ollie or nollie delivers the corresponding installed native
-  held gesture; neither is a Pressure substitute.
+  held gesture; neither is a Pressure substitute. select_held recognizes a held
+  command whose typed action is selected later by the owning plugin.
+- decision_controls: optional 18-bit physical dependency mask for select_held.
+  Dependencies must be observed in control_order and captured by the program.
 - context: airborne, grounded or rail, evaluated from the original terminal edge.
   Recognition is separate from native authority. The initial flip actuator
   independently requires an authenticated AIR episode.
@@ -78,15 +81,56 @@ this API does not change or reinterpret stance.
 
 An original AIR flip can wait for its own delivered pop endpoint using the same
 journal and expiry. A ground press is never relabeled AIR. Ground-edge follow-up
-admission and atomic LT setup/launch selection remain migration work, so this
+admission remains migration work, so this
 capability is not enabled in the owner plugin entrypoint yet.
 
-Status additionally returns gesture_delivery (unavailable, holding, releasing,
-delivered, cancelled), exact-string gesture_press/gesture_release, numeric
+Status additionally returns gesture_delivery (unavailable, awaiting, holding, releasing,
+delivered, cancelled, unsupported), exact-string gesture_press/gesture_release, numeric
 gesture_pressed_at/gesture_released_at and gesture_id. These report controller
 delivery, not native execution, airtime, physical support or scoring.
 These launch rules use the same input.write + skater.control permissions and
 cancellation path as other native programs.
+
+## Script-selected held commands
+
+A select_held rule has the same captured terminal-button and native admission
+requirements. It masks the physical command but delivers no guessed recipe.
+The owning plugin reads original events and calls:
+
+    local ok, why = reskate.input.program_decide({
+        press = original_press, release = original_release_or_zero,
+        through = processed_sequence, action = "nollie", valid_until = 0,
+    })
+
+This requires input.write, skater.control, input and skater.read, before native
+access. Decisions share the 20-per-second configuration/control budget, checked
+before parsing. press, release and through are canonical decimal identity
+strings (release may be "0"). action is ollie, nollie or unsupported; the latter
+withdraws setup with no substitute recipe. valid_until is zero or an exact
+nonnegative millisecond deadline on the original input clock.
+
+The initial decision expires 150 ms after the original press. Native owner,
+ground support, current stance, native interlocks and exact press/release are
+revalidated atomically. through must cover the latest dependency edge and cannot
+exceed the journal tail. Future validity is bounded by the 2000 ms input window.
+A dependency edge invalidates the old choice; an unchanged physical release
+uses native cadence without requiring another script callback. At a nonzero
+deadline the old selection cannot release. Policy must acknowledge a new choice
+or unsupported status. The physical release freezes dependency tracking and
+deadline evaluation; later input cannot reinterpret it. Once release is
+delivered, retargeting is refused.
+
+Status returns activation_cursor and decision_dependency as exact strings.
+Subscribe at activation_cursor, not a later tail that could lose a quick first
+press. On an evidence-change refusal, reread the current receipt; do not
+reinstall the program or manufacture an edge. Plugin unload and the normal
+native cancellation paths revoke pending decisions too.
+
+The Arcade Controls Luau adapter merges A/LT records through one common journal
+cutoff and applies its existing setup policy. Tap/hold classification and the
+Pressure threshold remain plugin policy, not SDK rules. These tests establish
+ordering and delivery only. Actual callback latency, physical crouch/launch and
+unsupported setup withdrawal require native validation.
 
 ## Ownership and lifecycle
 
@@ -126,7 +170,8 @@ baseline never manufactures an edge from a held input.
 
 The receipt contains decimal-string sequence/release_sequence, numeric at,
 release_at and observed_at in the native monotonic millisecond domain, released,
-claimed, and separate origin/current native observations. Those observations
+claimed, and separate origin/current/release_origin native observations. release_origin is
+meaningful only when released; it is the original release observation. Those observations
 contain valid, owner_episode, contact_revision, action_revision, step,
 airborne_episode, air_departure, sampled_at, state, mode, airborne and rail_family.
 All generation identities are exact decimal strings. No pointers are serialized.
@@ -151,8 +196,12 @@ frame operations and do not spend the configuration budget.
 
 program_press(control, {after=cursor}) returns the next retained physical press
 for that control, in original order, or nil when caught up. Every receipt has a
-decimal-string cursor. Keep the default read's cursor when subscribing, then
-drain ordered reads before updating the held press. This preserves multiple
+decimal-string cursor and tail. cursor identifies that press; tail is the
+journal's current global sequence at the read. Subscribe from the program's
+activation_cursor. For multiple controls, capture one tail before reading them,
+process only that common prefix and advance idle cursors through that prefix.
+This prevents later channel reads from skipping concurrent earlier events.
+Drain ordered reads before updating the held press. This preserves multiple
 complete taps between script callbacks. A history overrun or ahead-of-tail
 cursor returns lost=true with sequence="0" and a new tail cursor: discard
 pending policy state and baseline, without replaying retained fragments.
@@ -167,8 +216,9 @@ publication gaps and clock reversal. Host tests cover schema and both
 missing-permission cases. Windows results are recorded in the integration
 status. These fixtures do not establish native gameplay.
 
-Launch/setup, held/repeated actions, balance, vert, camera and other gameplay
-policies are not yet connected. Native flip-service startup still uses the
+Ordinary held launch/setup is connected in the development module. Manual/rail
+launches, ground-edge follow-ups, repeated actions, balance, vert, camera and
+other gameplay paths still need connection. Native flip-service startup still uses the
 preserved runtime composition; removing that legacy dependency remains migration
 work. Measure native callback cadence and end-to-end latency on the representative
 migrated candidate before owner testing.

@@ -11,10 +11,11 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held };
 struct Rule {
     input::SequenceProgram::Rule pattern{};
     Action action{};
+    std::uint32_t decision_controls{}; // Physical channels that invalidate a script selection.
 };
 struct Definition {
     unsigned controller{};
@@ -26,7 +27,7 @@ struct Definition {
     std::vector<Rule> rules;
 };
 struct GestureDelivery {
-    enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled };
+    enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };
     Phase phase{};
     std::uint64_t press_sequence{},release_sequence{},pressed_at{},released_at{};
     int native_id{};
@@ -34,13 +35,14 @@ struct GestureDelivery {
 struct Status {
     bool enabled{};
     std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
+    std::uint64_t activation_cursor{},decision_dependency{};
     skater_control::ActionDelivery::Snapshot delivery{};
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
 };
 struct Press {
     input::ControlToken control{};
-    std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{};
-    skater_control::Frame origin{},current{};
+    std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{},tail{};
+    skater_control::Frame origin{},current{},release_origin{};
     bool released{},claimed{},lost{};
 };
 // Read latest, read next after a cursor, or atomically claim an exact original
@@ -49,6 +51,13 @@ struct Press {
 // This grants input ownership only, never native actor admission.
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
     bool claim,std::uint64_t now,bool next=false) noexcept;
+struct Decision {
+    std::uint64_t press{},release{},through{},valid_until{};
+    std::optional<Action> action; // No supported action: acknowledge without substitution.
+};
+// Select only an already recognized held command. Original physical identity,
+// dependency edges and native owner are revalidated under the program lock.
+std::string decide(std::string_view owner,Decision decision,std::uint64_t now);
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

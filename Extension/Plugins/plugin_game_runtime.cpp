@@ -1510,6 +1510,11 @@ public:
         if(!input_allowed())return std::nullopt;
         return control_program::press(plugin,control,sequence,claim,GetTickCount64(),next);
     }
+    std::string decide_input_program(std::string_view plugin,control_program::Decision decision) override {
+        if(!input_allowed())return "the game does not have gameplay input";
+        if(auto why=boost_refusal();!why.empty())return why;
+        return control_program::decide(plugin,decision,GetTickCount64());
+    }
     void tick_control_program() {
         control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
     }
