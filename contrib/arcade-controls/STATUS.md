@@ -6,16 +6,35 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Published source 89b44c3a06321ccfe6d01a2b9b6484004ce0e0cd contains the
-Lua held-grab connection and orbit-policy migration. Its integration run
-[46763412430](https://github.com/notPho-Real/ReSkate/actions/runs/46763412430)
-is in progress.
+Published source cc5638eeaa7d04949b33c90f7f8584762dd09e9d connects the
+Lua camera/input lifetime and corrects the shared-grab runtime compile.
+Its integration run [46767343856](https://github.com/notPho-Real/ReSkate/actions/runs/46767343856)
+has passed policy, targeted, Mac and Linux jobs; Windows preflight/runtime builds
+are still running. It is not yet an installable or native-accepted candidate.
+
+The current repeat-input batch connects Lua-declared double/triple Kickflip and
+Heelflip rules to the retained native held gesture. Two original extra presses
+can queue while the first actor is pending. Native Prepare history remains
+visible during that wait; the held actor uses the original count-based catch,
+timing limits and measured neutral fast path. No second base actor is submitted.
+The shared read-only observer has exclusive caller cleanup, so legacy OFF cannot
+disable plugin observation. Its native reads and actor callbacks were compared
+exactly against cc5638ee after namespace/service-boundary relocation.
+
+This batch also fixes camera-axis delivery: generic axis capture reserves RS for
+the plugin while preserving pre-mask input for Lua and leaving ground steering
+unchanged. OFF releases all axes. The production input tests pass 16,478 strict
+ASan/UBSan checks, including queued input, catch, wrong/missing/future observations,
+Prepare-window retirement, owner/stance/contact interruption and axis restoration.
+All 11 focused suites pass; the new observer boundary and retained held-flip
+tests are included. Real API and permission-test units compile locally.
+Windows runtime and exact-candidate native verification remain required.
 
 The preceding shared-grab run
 [46758212953](https://github.com/notPho-Real/ReSkate/actions/runs/46758212953)
 passed all 159 integration tests, Windows preflight, Linux and Mac checks, but
 **failed the runtime compile**: native_grab.cpp retained one obsolete Pilot type
-in family_entry_index. The current batch corrects it to the shared Profile type.
+in family_entry_index. Commit e621a558 corrects it to the shared Profile type.
 That error is also present in 89b44c3a; neither commit is an installable candidate.
 
 Eight existing single-press grab bindings use the original B edge/release,
@@ -51,7 +70,7 @@ Switch acceptance is claimed. Exact DLL/settings/receipt/launcher, all 194
 rollbacks, score pack and semantic preferences matched after normal close.
 Private capture and closure receipts remain on the SSD; none are packaged.
 
-The public package still activates only presentation. Repeated actions, rail,
+The public package still activates only presentation. Repeated-grab/rail,
 vert, complete combo handoffs, rotation and complete lifecycle/packaging
 remain owner-candidate gates; direct ground Switch remains separately deferred.
 The preserved gameplay acceptance baseline has not been modified or retested.
@@ -69,8 +88,8 @@ compiled its runtime in [46751442810](https://github.com/notPho-Real/ReSkate/act
 157 of 158 integration tests passed. The plugin-host fixture incorrectly reused
 one package ID and unchanged fingerprint while expecting each new flip script
 to load. The fixture now creates a fresh host for each existing identity.
-Production reload behavior is unchanged. Windows execution of that correction
-remains pending. The initially cancelled Mac job had no execution steps; only
+Production reload behavior is unchanged. Its Windows host fixture passed in
+the later 159-test shared-grab run. The initially cancelled Mac job had no execution steps; only
 that job was retried.
 
 The native grab actor service now lives in Extension/Skater with an exclusive

@@ -7411,6 +7411,29 @@ void plugins_compile_bounded_input_programs() {
     }
     }
     {
+        TestEnvironment repeat_environment;
+        Host repeat_host(repeat_environment,Side::client);
+        repeat_host.apply({script("repeat_policy",definition+R"(
+            local d=definition();d.capture_axes=12
+            d.rules[1].repeat_limit=3;d.rules[1].repeat_ms=300;d.rules[1].cancel_controls=0x3b030
+            assert(reskate.input.program(d))
+            for _,fault in {"action","limit","window","axes"} do
+                local bad=definition();bad.rules[1].repeat_limit=3;bad.rules[1].repeat_ms=300
+                if fault=="action" then bad.rules[1].action="hardflip" end
+                if fault=="limit" then bad.rules[1].repeat_limit=4 end
+                if fault=="window" then bad.rules[1].repeat_ms=0 end
+                if fault=="axes" then bad.capture_axes=16 end
+                assert(not pcall(reskate.input.program,bad))
+            end
+        )",R"("input.write","skater.control")")});
+        running(repeat_host,"repeat_policy",repeat_environment);
+        check(repeat_environment.fake.input_program && repeat_environment.fake.input_program->capture_axes==12 &&
+            repeat_environment.fake.input_program->rules[0].repeat_limit==3 &&
+            repeat_environment.fake.input_program->rules[0].repeat_ms==300 &&
+            repeat_environment.fake.input_program->rules[0].cancel_controls==0x3b030,
+            "bounded native repeats and original axis capture retain caller policy");
+    }
+    {
         TestEnvironment grab_environment;
         Host grab_host(grab_environment,Side::client);
         const auto grab_source=definition+R"(

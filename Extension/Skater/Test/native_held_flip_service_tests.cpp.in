@@ -1,0 +1,69 @@
+// Compile the actual service boundary and legacy adapter with native reads controlled.
+#include "Extension/Skater/native_held_flip.h"
+#include "Extension/ArcadeMode/arcade_native_held_flip.h"
+#include <atomic>
+#include <mutex>
+#include <cstdlib>
+#include <iostream>
+namespace dingosdk::skater_actions::held_flips {
+using skater_control::HeldFlipObservation;
+namespace {
+std::mutex session_mutex;
+std::uint64_t active_session{},next_session{};
+bool permitted{};
+unsigned ticks{},reads{},callbacks{};
+void maintain(std::uintptr_t,bool allowed) noexcept {++ticks;permitted=allowed;}
+HeldFlipObservation observe_impl(const NoBailSkater&,std::uint64_t now) noexcept {
+    ++reads;return {permitted,permitted,false,false,false,2,0,now};
+}
+}
+@held_flip_session_source@
+namespace dingosdk::skater_actions::held_flips {
+void initialized(std::uintptr_t,std::uintptr_t) noexcept {++callbacks;}
+Evaluation before_evaluate(std::uintptr_t actor,std::uintptr_t,float) noexcept {++callbacks;return {actor,3,4};}
+void after_evaluate(Evaluation,std::uintptr_t,float) noexcept {++callbacks;}
+}
+@held_flip_adapter_source@
+namespace {
+unsigned checks{};
+void check(bool pass,const char* why) {++checks;if(!pass){std::cerr<<why<<'\n';std::exit(1);}}
+}
+int main() {
+    using namespace dingosdk;
+    namespace service=skater_actions::held_flips;
+    namespace legacy=arcade_mode::native_held_flip;
+    const NoBailSkater owner{1,2,3,4,5};
+    const auto first=service::acquire_session();
+    check(first && !service::acquire_session(),"only one observer owner");
+    service::tick(first,1,true);
+    check(service::observe(first,owner,100).fresh(100),"own native sample");
+    auto reads=service::reads;auto ticks=service::ticks;
+    legacy::tick(1,true);legacy::tick(1,false);
+    check(service::ticks==ticks,"legacy OFF cannot disable plugin observer");
+    check(!legacy::observe(owner,100).available && service::reads==reads,"legacy cannot borrow plugin observation");
+    service::tick(0,1,false);service::tick(first+1,1,false);service::release_session(first+1);
+    check(service::ticks==ticks && service::observe(first,owner,101).fresh(101),"foreign cleanup does not revoke owner");
+    reads=service::reads;
+    check(!service::observe(0,owner,101).available && !service::observe(first+1,owner,101).available &&
+        service::reads==reads,"foreign reads never touch native data");
+    service::release_session(first);
+    check(!service::permitted && !service::observe(first,owner,102).available,"release retires native observation");
+    const auto second=service::acquire_session();
+    check(second>first && !service::observe(second,owner,102).available,"new owner inherits no permission");
+    service::tick(second,1,true);ticks=service::ticks;
+    service::release_session(first);service::tick(first,1,false);
+    check(service::ticks==ticks && service::observe(second,owner,103).fresh(103),"late owner cannot retire successor");
+    service::release_session(second);
+    legacy::tick(1,true);
+    check(!service::acquire_session() && legacy::observe(owner,104).fresh(104),"retained client can own free observer");
+    legacy::initialized(1,2);
+    const auto token=legacy::before_evaluate(5,2,1);
+    check(token.actor==5 && token.before==3 && token.serial==4,"original actor callback receipt");
+    legacy::after_evaluate(token,2,1);
+    check(service::callbacks==3,"single existing observer callback chain");
+    legacy::tick(1,false);
+    check(!legacy::observe(owner,105).available,"retained OFF retires own observations");
+    service::next_session=UINT64_MAX;
+    check(!service::acquire_session(),"identity exhaustion fails closed");
+    std::cout<<checks<<" shared held-flip observer checks passed\n";
+}

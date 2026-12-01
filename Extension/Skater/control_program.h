@@ -36,6 +36,8 @@ struct Rule {
     std::optional<std::int16_t> direction; // Normalized direction at the original terminal edge; zero is neutral.
     std::string grab; // Closed native profile name; never an animation address or ID.
     std::uint32_t cancel_controls{}; // Caller policy for conflicting original controls.
+    unsigned repeat_limit{1}; // Caller-declared native rotation target, at most three.
+    std::uint64_t repeat_ms{}; // Original extra-press interval; never an actor timeout.
 };
 struct Definition {
     unsigned controller{};
@@ -46,6 +48,7 @@ struct Definition {
     std::array<std::int16_t,8> direction_order{};
     std::uint16_t capture_buttons{};
     std::uint8_t capture_triggers{};
+    std::uint8_t capture_axes{}; // Left X/Y, right X/Y; original observations remain intact.
     std::vector<Rule> rules;
 };
 struct GestureDelivery {

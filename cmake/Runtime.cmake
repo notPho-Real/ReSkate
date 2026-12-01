@@ -220,6 +220,7 @@ add_library(dingosdk_runtime SHARED
     Extension/ArcadeMode/arcade_native_flip_transition.cpp
     Extension/ArcadeMode/arcade_native_grab_transition.cpp
     Extension/ArcadeMode/arcade_native_held_flip.cpp
+    Extension/Skater/native_held_flip.cpp
     Extension/ArcadeMode/arcade_native_manual_pose.cpp
     Extension/ArcadeMode/arcade_native_ground_input.cpp
     Extension/ArcadeMode/arcade_native_stance.cpp

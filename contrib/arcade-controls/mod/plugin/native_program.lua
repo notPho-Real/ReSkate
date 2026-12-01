@@ -16,7 +16,7 @@ function Program.definition(controller)
         and controller >= 0 and controller <= 3, "an original controller is required")
     local definition = {
         controller = controller,
-        capture_buttons = 0x7000, capture_triggers = 3,
+        capture_buttons = 0x7000, capture_triggers = 3, capture_axes = 12,
         gates = {positive_x=13057, negative_x=12800,
             positive_y=12800, negative_y=13057, trigger=31},
         control_order = {13,14,15,12,8,16,6,9,17,7},
@@ -39,6 +39,9 @@ function Program.definition(controller)
         for _,context in {"airborne","grounded"} do
             table.insert(definition.rules,{
                 action=action,context=context,direction=direction,priority=0,window_ms=300,
+                repeat_limit=if direction==0 or direction==4 or direction==6 then 3 else 1,
+                repeat_ms=if direction==0 or direction==4 or direction==6 then 300 else 0,
+                cancel_controls=if direction==0 or direction==4 or direction==6 then 0x3b030 else 0,
                 after_release=context=="grounded",
                 steps={{source="button",code=14,edge="press"}},
             })

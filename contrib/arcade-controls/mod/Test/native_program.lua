@@ -21,7 +21,7 @@ assert(not ok and why == "another native action session is active" and not insta
 accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
-assert(definition.controller == 2 and definition.capture_buttons == 0x7000)
+assert(definition.controller == 2 and definition.capture_buttons == 0x7000 and definition.capture_axes==12)
 assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
 assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigger==31)
 local expected={[0]="kickflip",[1]="varial_kickflip",[2]="pop_shove_it",
@@ -34,6 +34,9 @@ for _,direction in {0,1,2,3,4,6,7,8,9} do
         assert(rule.action==expected[direction] and rule.direction==direction)
         assert(rule.context==context and rule.after_release==(context=="grounded"))
         assert(rule.window_ms==300 and rule.steps[1].code==14)
+        local repeated=direction==0 or direction==4 or direction==6
+        assert(rule.repeat_limit==(if repeated then 3 else 1) and rule.repeat_ms==(if repeated then 300 else 0))
+        assert(rule.cancel_controls==(if repeated then 0x3b030 else 0))
     end
 end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800

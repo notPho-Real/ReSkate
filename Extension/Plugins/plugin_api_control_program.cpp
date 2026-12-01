@@ -71,6 +71,7 @@ int configure(lua_State* L) {
     definition.controller=number_field(L,1,"controller",3);
     definition.capture_buttons=static_cast<std::uint16_t>(number_field(L,1,"capture_buttons",65535));
     definition.capture_triggers=static_cast<std::uint8_t>(number_field(L,1,"capture_triggers",3));
+    definition.capture_axes=static_cast<std::uint8_t>(number_field(L,1,"capture_axes",15));
     lua_getfield(L,1,"gates");luaL_checktype(L,-1,LUA_TTABLE);
     const int gates=lua_gettop(L);
     definition.gates={number_field(L,gates,"positive_x",32767,0,true),number_field(L,gates,"negative_x",32768,0,true),
@@ -143,7 +144,6 @@ int configure(lua_State* L) {
             rule.action=control_program::Action::grab;
             rule.grab=text_field(L,row,"grab");
             if(!skater_actions::grabs::find(rule.grab))luaL_error(L,"unsupported native grab");
-            rule.cancel_controls=number_field(L,row,"cancel_controls",0x3ffffu);
         }
         else if(action=="ollie")rule.action=control_program::Action::ollie;
         else if(action=="nollie")rule.action=control_program::Action::nollie;
@@ -165,6 +165,12 @@ int configure(lua_State* L) {
         }
         lua_pop(L,1);
         rule.after_release=boolean_field(L,row,"after_release");
+        rule.cancel_controls=number_field(L,row,"cancel_controls",0x3ffffu);
+        rule.repeat_limit=number_field(L,row,"repeat_limit",3,1);
+        rule.repeat_ms=number_field(L,row,"repeat_ms",input::SequenceProgram::maximum_window_ms);
+        if(!rule.repeat_limit || (rule.repeat_limit>1 &&
+           ((rule.action!=control_program::Action::kickflip && rule.action!=control_program::Action::heelflip) || !rule.repeat_ms)) ||
+           (rule.repeat_limit==1 && rule.repeat_ms))luaL_error(L,"invalid native repeat policy");
         rule.decision_controls=number_field(L,row,"decision_controls",0x3ffffu);
         rule.pattern.priority=static_cast<std::uint16_t>(number_field(L,row,"priority",65535));
         rule.pattern.window_ms=number_field(L,row,"window_ms",input::SequenceProgram::maximum_window_ms,0,true);

@@ -39,8 +39,10 @@ native request consumes the command rather than replaying it after a transition.
   D-pad buttons use the canonical direction channel.
 - direction_order: all eight distinct direction codes, 1–9 excluding 5. Order
   controls simultaneous direction-edge ordering; neutral is not an edge.
-- capture_buttons: uint16 mask; capture_triggers: bits 1/2. Defaults zero.
-  Other original controls pass through.
+- capture_buttons: uint16 mask; capture_triggers: bits 1/2; capture_axes:
+  bits 1/2/4/8 for left X/Y and right X/Y. Defaults zero. Replacement affects
+  delivered controls only; original journal/camera observations stay intact.
+  Other original controls pass through. OFF/unload releases every mask.
 - rules: 1–128 entries, each with 1–6 steps. Step source is button, trigger or
   direction; edge is press or release. Codes are physical button bits 0–15,
   trigger channels 0/1, or canonical directions.
@@ -57,6 +59,18 @@ native request consumes the command rather than replaying it after a transition.
   authenticated airborne identity, including its actual Nollie equivalent. ollie or nollie delivers the corresponding installed native
   held gesture; neither is a Pressure substitute. select_held recognizes a held
   command whose typed action is selected later by the owning plugin.
+- repeat_limit: optional 1 (default), 2 or 3, supported only by ordinary native
+  Kickflip/Heelflip. repeat_ms is an explicit original-edge interval, 1–2000 ms,
+  required for a limit above one and zero otherwise. The terminal press must be
+  captured and observed by control_order. cancel_controls may declare competing
+  original controls. Nollie variants retain their single native identity.
+  Extra edges use the original journal and a bounded two-entry FIFO while the
+  parent actor is pending. They extend one held native gesture; they never
+  submit another base actor. Original Prepare history, native extra-rotation
+  count and actor observations govern admission and withdrawal. Late, wrong,
+  stale or caught observations cannot restart the action. The original native
+  entry/lifetime limits and delivered-neutral timing are unchanged. Request
+  totals are delivery evidence, never physical rotations or native score proof.
 - decision_controls: optional 18-bit physical dependency mask for select_held.
   Dependencies must be observed in control_order and captured by the program.
 - after_release: optional boolean for grounded flip or grab rules. It retains an

@@ -2,6 +2,7 @@
 #include "control_observer.h"
 #include "native_flip.h"
 #include "native_grab.h"
+#include "native_held_flip.h"
 #include "trick_gestures.h"
 #include "skater_physics.h"
 #include "Engine/Game/Skater/jump_continuity.h"
@@ -20,6 +21,7 @@ namespace dingosdk::control_program {
 namespace {
 namespace actor=skater_actions::flip;
 namespace grabs=skater_actions::grabs;
+namespace held=skater_actions::held_flips;
 constexpr unsigned no_controller=~0u;
 struct Compiled {
     Definition definition;
@@ -53,7 +55,7 @@ std::mutex mutex;
 std::atomic<unsigned> selected{no_controller};
 std::shared_ptr<const Compiled> program;
 std::string plugin;
-std::uint64_t reservation{},session{},ticket{},grab_service{};
+std::uint64_t reservation{},session{},ticket{},grab_service{},held_service{};
 NoBailSkater rider{};
 std::uint64_t rider_generation{};
 class PhysicalHistory : public input::EventJournal<Event> {
@@ -108,6 +110,100 @@ bool grab_conflict(std::uint32_t mask) noexcept {
 }
 void cancel_grab() noexcept {
     grabs::cancel(grab_service);grab_input={};
+}
+skater_actions::NeutralStickDelivery neutral_delivery;
+struct RepeatInput {
+    skater_control::Frame lineage{},origin{};
+    input::ControlToken control{};
+    skater_control::HeldFlipInput hold;
+    skater_actions::StickPlayback playback;
+    std::array<Event,2> pending{};
+    std::size_t queued{};
+    std::uint64_t sequence{},pressed_at{},window{};
+    std::uint32_t cancel_controls{};
+    unsigned count{1},recognized{1},limit{1};
+    int id{};
+    bool live{},used{},prepare_seen{},prepare_retired{};
+} repeat_input;
+void cancel_repeat() noexcept {repeat_input={};}
+void observe_repeat(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    if(!repeat_input.live)return;
+    if(!skater_control::held_flip_continues(repeat_input.lineage,current,now,repeat_input.id)) {
+        cancel_repeat();return;
+    }
+    repeat_input.lineage=current;
+}
+void capture_repeat(const skater_control::Frame& current,std::uint64_t now,std::uint64_t tick) noexcept {
+    if(!repeat_input.live)return;
+    observe_repeat(current,now);
+    if(!repeat_input.live)return;
+    if(grab_conflict(repeat_input.cancel_controls)) {
+        cancel_repeat();return;
+    }
+    auto& repeat=repeat_input;
+    // Claim extra original edges immediately, even while native selection is
+    // pending. A two-entry FIFO retains fast double/triple input; it never
+    // reuses the consumed parent edge or asks for a second base actor.
+    for(const auto& event:journal.events()) {
+        if(event.sequence<=repeat.sequence || event.token!=repeat.control)continue;
+        if(event.at<=repeat.pressed_at || event.at>now || event.at-repeat.pressed_at>repeat.window)continue;
+        const auto& from=event.origin;
+        const bool airborne=same_grab_flight(from,current);
+        const bool queued_ground=!from.airborne && !repeat.origin.airborne && from.valid && repeat.origin.valid &&
+            from.owner==repeat.origin.owner && from.owner_generation==repeat.origin.owner_generation &&
+            from.airborne_episode==repeat.origin.airborne_episode && from.air_departure==repeat.origin.air_departure &&
+            from.stance_and_push==repeat.origin.stance_and_push && from.state==repeat.origin.state &&
+            from.action_generation==repeat.origin.action_generation;
+        if(!airborne && !queued_ground)continue;
+        const std::array footprint{event.sequence};
+        if(!journal.consume(footprint,2))continue;
+        repeat.sequence=event.sequence;repeat.pressed_at=event.at;
+        if(repeat.recognized<repeat.limit && repeat.queued<repeat.pending.size())
+            {repeat.pending[repeat.queued++]=event;++repeat.recognized;}
+    }
+    const auto native=held::observe(held_service,rider,now);
+    if(!repeat.used && native.fresh(now) && native.id==repeat.id) {
+        if(native.prepare)repeat.prepare_seen=true;
+        else if(repeat.prepare_seen)repeat.prepare_retired=true;
+    }
+    if(!actor::permits_gesture(session,rider)) {
+        const auto receipt=actor::delivery(rider,ticket);
+        using Phase=skater_control::ActionDelivery::Phase;
+        // Only this submitted parent may wait through its own actor lease.
+        // It grants no stick output and cannot borrow a foreign actor.
+        if(repeat.count==1 && receipt.ticket==ticket && receipt.selection==repeat.id &&
+           (receipt.phase==Phase::requested || receipt.phase==Phase::intent || receipt.phase==Phase::committed))return;
+        cancel_repeat();return;
+    }
+    if(repeat.hold.active() && !repeat.hold.hold(now,native,true))
+        repeat.playback.release(tick); // Original native catch, no flag writes.
+    while(repeat.queued) {
+        const auto original=repeat.pending[0];
+        if(now<original.at || now-original.at>repeat.window) {
+            repeat.queued=0;repeat.used=true;return;
+        }
+        bool accepted{};
+        if(repeat.count==1) {
+            if(repeat.used || repeat.prepare_seen || repeat.prepare_retired) {repeat.queued=0;return;}
+            if(!native.fresh(now) || native.id!=repeat.id)return;
+            if(native.holding || native.extra_rotations!=0) {repeat.queued=0;repeat.used=true;return;}
+            for(const auto& recipe:program->gestures->prepared) {
+                if(recipe.native_id!=repeat.id || recipe.nollie ||
+                   recipe.context!=skater_actions::NativeGestureContext::ground || recipe.held_air_steps.empty())continue;
+                if(!repeat.hold.start(now,repeat.id,native))break;
+                const auto& steps=neutral_delivery.ready(now)?recipe.ready_air_steps:recipe.held_air_steps;
+                accepted=repeat.playback.start_endpoint_hold(steps,tick,
+                    !(current.stance_and_push&game::build::v20260929::launches::stance_switch_mask));
+                if(!accepted)repeat.hold.cancel();
+                break;
+            }
+            repeat.used=true;
+        } else if(repeat.count==2)accepted=repeat.hold.extend(now,repeat.id,native,true);
+        for(std::size_t i=1;i<repeat.queued;++i)repeat.pending[i-1]=repeat.pending[i];
+        --repeat.queued;
+        if(!accepted){repeat.queued=0;return;}
+        ++repeat.count;++progress.requests;
+    }
 }
 std::int16_t balance_entry_direction{};
 bool balance_handoff{};
@@ -219,6 +315,7 @@ void clear_locked() noexcept {
     selected.store(no_controller);
     actor::release_session(session);
     grabs::release_session(grab_service);grab_service=0;grab_input={};
+    held::release_session(held_service);held_service=0;cancel_repeat();neutral_delivery={};
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;
@@ -281,6 +378,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
+    observe_repeat(current,current.sampled_at);
     if(grab_input.active && !same_grab_flight(grab_input.origin,current))cancel_grab();
     if(balance)balance->observe(current,balance_motion(observation));
     PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
@@ -319,14 +417,14 @@ void physics_step(const control_observer::Observation& observation) noexcept {
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {
     if(owner.empty() || owner.size()>128 || definition.controller>3)return "invalid input program owner or controller";
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
-    if(!definition.gates.valid() || definition.capture_triggers>3)return "invalid physical input gates or capture mask";
+    if(!definition.gates.valid() || definition.capture_triggers>3 || definition.capture_axes>15)return "invalid physical input gates or capture mask";
     if(definition.axis_projection && !definition.axis_projection->valid())return "invalid physical axis projection";
     const auto edges=input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger);
     if(!edges)return "invalid physical edge ordering";
     for(auto control:definition.control_order)if(control<4)return "direction input uses the canonical direction channel";
     if(definition.rules.empty() || definition.rules.size()>input::SequenceProgram::maximum_rules)return "invalid input rule count";
     std::array<input::SequenceProgram::Rule,input::SequenceProgram::maximum_rules> rules{};
-    bool needs_gestures{},needs_grab{};
+    bool needs_gestures{},needs_grab{},needs_repeats{};
     for(std::size_t index=0;index<definition.rules.size();++index) {
         const auto& rule=definition.rules[index];
         if(rule.pattern.opposed_axis && definition.axis_projection) {
@@ -347,7 +445,21 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
                (rule.cancel_controls&(1u<<terminal.code)) || definition.capture_triggers!=3)
                 return "a grab requires a captured terminal press and both native hand channels";
             needs_grab=true;
-        } else if(!rule.grab.empty() || rule.cancel_controls)return "grab policy requires a native grab action";
+        } else if(!rule.grab.empty() || (rule.cancel_controls && rule.repeat_limit==1))return "grab policy requires a native grab action";
+        if(!rule.repeat_limit || rule.repeat_limit>3 || rule.cancel_controls&~0x3ffffu ||
+           (rule.repeat_limit==1 && rule.repeat_ms))return "invalid native repeat policy";
+        if(rule.repeat_limit>1) {
+            if((rule.action!=Action::kickflip && rule.action!=Action::heelflip) || !rule.repeat_ms ||
+               rule.repeat_ms>input::SequenceProgram::maximum_window_ms || rule.pattern.count!=1 ||
+               rule.pattern.steps[0].edge!=input::ControlEdge::press || channel(rule.pattern.steps[0])>=18 ||
+               (rule.pattern.required_tags!=1 && !rule.after_release))return "unsupported native repeat policy";
+            const auto control=channel(rule.pattern.steps[0]);
+            if((control<16?!(definition.capture_buttons&(1u<<control)):!(definition.capture_triggers&(1u<<(control-16)))) ||
+               (rule.cancel_controls&(1u<<control)) ||
+               std::find(definition.control_order.begin(),definition.control_order.end(),control)==definition.control_order.end())
+                return "native repeat needs its captured original control";
+            needs_repeats=needs_gestures=true;
+        }
         if(balance_turn(rule.action)) {
             if(!definition.balance || rule.pattern.required_tags!=2 || !rule.pattern.count ||
                rule.pattern.count>input::SequenceProgram::maximum_steps || rule.pattern.opposed_axis)
@@ -407,6 +519,17 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             }
         }
     }
+    if(needs_repeats)for(const auto& rule:definition.rules) {
+        if(rule.repeat_limit==1)continue;
+        const auto id=flip_identity(rule.action)->ordinary;
+        bool found{};
+        for(const auto& recipe:catalog->prepared) {
+            if(recipe.native_id!=id || recipe.nollie || recipe.context!=skater_actions::NativeGestureContext::ground)continue;
+            skater_actions::StickPlayback validation;
+            if(validation.start_endpoint_hold(recipe.held_air_steps,0)){found=true;break;}
+        }
+        if(!found)return "the requested installed held gesture is unavailable";
+    }
     if(!control_observer::add_listener(physics_step))return "native physics observation unavailable";
     auto next=std::make_shared<Compiled>(Compiled{std::move(definition),*edges,*compiled,std::move(catalog)});
     NoBailSkater owner_now{};
@@ -435,8 +558,15 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             return "native grab service is unavailable or owned";
         }
     }
+    const auto acquired_held=needs_repeats?(held_service?held_service:held::acquire_session()):0;
+    if(needs_repeats && !acquired_held) {
+        if(acquired_grab!=grab_service)grabs::release_session(acquired_grab);
+        if(!replacing)actor::release_session(acquired);
+        return "native held-flip observation is owned";
+    }
     auto [output_owner,error]=input::pad_outputs().reserve(owner,next->definition.controller,now);
     if(!output_owner) {
+        if(acquired_held!=held_service)held::release_session(acquired_held);
         if(acquired_grab!=grab_service)grabs::release_session(acquired_grab);
         if(!replacing)actor::release_session(acquired);
         return error;
@@ -449,6 +579,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     cancel_grab();
     if(grab_service!=acquired_grab)grabs::release_session(grab_service);
     grab_service=acquired_grab;
+    if(held_service!=acquired_held)held::release_session(held_service);
+    held_service=acquired_held;cancel_repeat();neutral_delivery={};
+    if(held_service)held::tick(held_service,owner_now.base,true);
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;
@@ -479,6 +612,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     if(!same_rider(observed.binding,owner_now)){clear_locked();return;}
     actor::tick(session,true); // Asset discovery stays on the client thread.
     if(grab_service)grabs::tick(grab_service,true);
+    if(held_service)held::tick(held_service,rider.base,true);
     if(!actor::available(session) || (grab_service && !grabs::available(grab_service)))clear_locked();
 }
 std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept {
@@ -747,6 +881,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             }
         }
     }
+    capture_repeat(observed.action,now,gesture_tick);
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
@@ -802,6 +937,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // Claim once even if native execution refuses. The same physical command
     // must not replay after landing or after a conflicting action ends.
     if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
+    if(repeat_input.playback.busy())return;
     if(action==Action::grab) {
         if(!grab_service || !grabs::available(grab_service) || gesture_playback.busy() || pending_decision.active ||
            grab_conflict(rule.cancel_controls) ||
@@ -827,7 +963,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         grabs::Request request{{current.owner_generation,current.contact_generation,current.action_generation},
             {episode,current.air_departure},original->at,released_at,original->at,terminal,original->direction,1};
         if(!grabs::request(grab_service,rider,episode,request,grabs::find(rule.grab),!released))return;
-        actor::cancel(ticket);ticket=0;
+        actor::cancel(ticket);ticket=0;cancel_repeat();
         if(balance)balance->stop();
         grab_input={current,original->token,terminal,original->at,released_at,rule.cancel_controls,true,released};
         ++progress.requests;return;
@@ -860,7 +996,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         if(origin.airborne!=current.airborne || origin.airborne_episode!=current.airborne_episode ||
            origin.air_departure!=current.air_departure || origin.stance_and_push!=current.stance_and_push)return;
         if(balance->request(current,action==Action::balance_rear?-1:1,original->at,terminal,now)) {
-            push_until=0;push_delivered=false;balance_until=now+input::PadOutputs::lifetime_ms;
+            cancel_repeat();push_until=0;push_delivered=false;balance_until=now+input::PadOutputs::lifetime_ms;
             balance_entry_direction=captured.controls.direction;++progress.requests;
         }
         return;
@@ -905,7 +1041,16 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
            state.phase!=Phase::cancelled && state.phase!=Phase::expired)return;
     }
     ticket=actor::arm(session,rider);
-    if(ticket && actor::request(rider,ticket,id))++progress.requests;
+    if(ticket && actor::request(rider,ticket,id)) {
+        ++progress.requests;cancel_repeat();
+        if(rule.repeat_limit>1 && pop_id==1 && (id==2 || id==3)) {
+            repeat_input.lineage=current;repeat_input.origin=origin;repeat_input.control=original->token;
+            repeat_input.sequence=terminal;repeat_input.pressed_at=original->at;repeat_input.window=rule.repeat_ms;
+            repeat_input.cancel_controls=rule.cancel_controls;repeat_input.limit=rule.repeat_limit;
+            repeat_input.id=id;repeat_input.live=true;
+            (void)held::observe(held_service,rider,now);
+        }
+    }
     else {actor::cancel(ticket);ticket=0;}
 }
 bool mask(unsigned controller,input::PadOutput& output) noexcept {
@@ -915,6 +1060,10 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     output.buttons=static_cast<std::uint16_t>(output.buttons&~program->definition.capture_buttons);
     if(program->definition.capture_triggers&1u)output.left_trigger=0;
     if(program->definition.capture_triggers&2u)output.right_trigger=0;
+    if(program->definition.capture_axes&1u)output.left_x=0;
+    if(program->definition.capture_axes&2u)output.left_y=0;
+    if(program->definition.capture_axes&4u)output.right_x=0;
+    if(program->definition.capture_axes&8u)output.right_y=0;
     if(push_until && physical_at<push_until && captured.push_permitted &&
        (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
         output.buttons|=0x4000;
@@ -961,6 +1110,10 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             progress.gesture.phase=GestureDelivery::Phase::delivered;pending_decision={};
         }
     }
+    if(repeat_input.live && repeat_input.playback.busy()) {
+        const auto value=repeat_input.playback.sample(gesture_tick,physical_at);
+        if(value.owns_stick) {output.right_x=value.x;output.right_y=value.y;}
+    }
     if(grab_input.active && !gesture_playback.busy() && !pending_decision.active &&
        same_grab_flight(grab_input.origin,captured.origin) && !grab_conflict(grab_input.cancel_controls)) {
         const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
@@ -976,6 +1129,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             }
         }
     }
+    neutral_delivery.observe(physical_at,gesture_tick,captured.known && captured.origin.valid,
+        output.right_x,output.right_y);
     return true;
 }
 }

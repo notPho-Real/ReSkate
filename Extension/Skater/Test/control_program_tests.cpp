@@ -3,6 +3,7 @@
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/native_flip.h"
 #include "Extension/Skater/native_grab.h"
+#include "Extension/Skater/native_held_flip.h"
 #include "Extension/Skater/trick_gestures.h"
 #include "Extension/Skater/skater_physics.h"
 #include <cstdlib>
@@ -92,6 +93,19 @@ bool request(const NoBailSkater&,std::uint64_t ticket,std::int32_t id) noexcept 
 }
 void cancel(std::uint64_t ticket) noexcept {(void)fixture::delivery.cancel(ticket,102);}
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater&,std::uint64_t ticket) noexcept {return fixture::delivery.snapshot(ticket);}
+}
+namespace dingosdk::skater_actions::held_flips {
+namespace {
+std::uint64_t owned{},next{};
+bool permitted{};
+skater_control::HeldFlipObservation observed{};
+}
+std::uint64_t acquire_session() noexcept {if(owned)return 0;return owned=++next;}
+void release_session(std::uint64_t token) noexcept {if(token && token==owned){owned=0;permitted=false;observed={};}}
+void tick(std::uint64_t token,std::uintptr_t,bool value) noexcept {if(token && token==owned)permitted=value;}
+skater_control::HeldFlipObservation observe(std::uint64_t token,const NoBailSkater&,std::uint64_t) noexcept {
+    return token && token==owned && permitted?observed:skater_control::HeldFlipObservation{};
+}
 }
 namespace dingosdk::skater_actions::grabs {
 namespace {
@@ -1267,5 +1281,139 @@ int main(){
         "program cannot override an unrelated native grab owner");
     check(!fixture::session,"failed combined acquisition releases its new flip session");
     grab::release_session(foreign_grab);
+    for(unsigned axes=0;axes<16;++axes) {
+        program::cancel_all();fixture::reset_frame();
+        auto axes_definition=definition();axes_definition.capture_axes=static_cast<std::uint8_t>(axes);
+        check(program::configure("test",axes_definition,100).empty(),"generic physical axis capture accepted");
+        const input::PadOutput raw_axes{0,0,0,12000,-13000,14000,-15000};
+        program::observe(0,raw_axes,100,true);auto output=raw_axes;
+        check(program::mask(0,output),"owned axis replacement");
+        check(output.left_x==((axes&1u)?0:raw_axes.left_x) && output.left_y==((axes&2u)?0:raw_axes.left_y) &&
+              output.right_x==((axes&4u)?0:raw_axes.right_x) && output.right_y==((axes&8u)?0:raw_axes.right_y),
+              "only declared axes are masked; steering stays original");
+        const auto axes_original=program::press("test",0,0,false,100);
+        check(axes_original && axes_original->capture.pad==raw_axes,"camera and recognition retain original pre-mask axes");
+        program::release("test");output=raw_axes;
+        check(!program::mask(0,output) && output==raw_axes,"OFF restores every original axis");
+    }
+    // Real program extra-edge FIFO, native counter withdrawal and cancellation.
+    namespace repeat_service=skater_actions::held_flips;
+    const auto repeats=[&](int id=2) {
+        auto value=definition();value.rules[0].action=id==2?program::Action::kickflip:program::Action::heelflip;
+        value.rules[0].repeat_limit=3;value.rules[0].repeat_ms=300;value.rules[0].cancel_controls=0x3b030;
+        fixture::catalog->prepared.clear();
+        fixture::catalog->prepared.emplace_back(static_cast<std::uint8_t>(id),false,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}});
+        fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+        return value;
+    };
+    for(const int id:{2,3})for(const unsigned rate:{30u,60u,120u}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        check(program::configure("test",repeats(id),100).empty(),"repeat catalog and original caller policy accepted");
+        const auto native_before=fixture::requests;
+        program::observe(0,up,100,true);program::observe(0,down,101,true);
+        fixture::gesture_permitted=false; // Exact own request still awaiting native initialization.
+        program::observe(0,up,110,true);program::observe(0,down,111,true);
+        program::observe(0,up,120,true);program::observe(0,down,121,true);
+        check(fixture::requests==native_before+1 && program::status("test")->requests==1,
+            "rapid double/triple retains exactly one base native actor while it is pending");
+        fixture::gesture_permitted=true;
+        repeat_service::observed={true,true,false,false,false,id,0,122};
+        fixture::step(122,rate);program::observe(0,down,122,true);
+        check(fixture::requests==native_before+1 && program::status("test")->requests==3,
+            "both queued physical extra edges prepare and extend one native held gesture");
+        auto output=up;program::mask(0,output);
+        bool delivered{};
+        for(std::uint64_t now=130;now<=230;now+=10) {
+            repeat_service::observed={true,true,false,true,true,id,0,now};
+            fixture::step(now,rate);program::observe(0,down,now,true);
+            output=up;program::mask(0,output);delivered=delivered || output.right_x || output.right_y;
+        }
+        check(delivered,"extra-edge input delivers the existing native right-stick gesture");
+        repeat_service::observed={true,true,false,true,true,id,1,240};
+        fixture::step(240,rate);program::observe(0,up,240,true);output=up;program::mask(0,output);
+        check(output.right_x || output.right_y,"triple owns the native hold after one extra rotation");
+        repeat_service::observed={true,true,false,true,true,id,2,250};
+        fixture::step(250,rate);program::observe(0,up,250,true);output=up;program::mask(0,output);
+        check(!output.right_x && !output.right_y,"native second extra rotation withdraws input for the native catch");
+        check(fixture::requests==native_before+1,"count observations never manufacture another native actor");
+    }
+    for(unsigned fault=0;fault<8;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        check(program::configure("test",repeats(),100).empty(),"repeat cancellation setup");
+        program::observe(0,up,100,true);program::observe(0,down,101,true);
+        repeat_service::observed={true,true,false,false,false,2,0,110};
+        program::observe(0,up,110,true);program::observe(0,down,111,true);
+        check(program::status("test")->requests==2,"second physical press starts original held input");
+        if(fault==0)++fixture::observed.owner_generation;
+        if(fault==1)++fixture::observed.airborne_episode;
+        if(fault==2)++fixture::observed.action_generation;
+        if(fault==3)fixture::observed.stance_and_push^=0x20u;
+        if(fault==4){fixture::observed.airborne=false;fixture::observed.state=100;}
+        if(fault==5)repeat_service::observed.valid=false;
+        auto interrupted=up;if(fault==6)interrupted.buttons=0x1000;
+        fixture::step(120);
+        program::observe(0,interrupted,120,fault!=7);
+        auto output=up;program::mask(0,output);
+        check(!output.right_x && !output.right_y,"native ownership/contact/stance loss, missing evidence, input conflict and OFF withdraw held output");
+    }
+    for(unsigned fault=0;fault<6;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        check(program::configure("test",repeats(),100).empty(),"late/preparation rejection setup");
+        const auto before=fixture::requests;
+        program::observe(0,up,100,true);program::observe(0,down,101,true);
+        repeat_service::observed={true,true,false,false,false,2,0,110};
+        if(fault==0)repeat_service::observed.prepare=true;
+        if(fault==1)repeat_service::observed.extra_rotations=1;
+        if(fault==2)repeat_service::observed.holding=true;
+        if(fault==3)repeat_service::observed.id=3;
+        if(fault==4)repeat_service::observed.valid=false;
+        if(fault==5)repeat_service::observed.sampled_at=1000;
+        program::observe(0,up,110,true);program::observe(0,down,111,true);
+        check(program::status("test")->requests==1 && fixture::requests==before+1,
+            "prepare window, caught/held native action, wrong identity, missing and future observations never admit a second gesture");
+        for(std::uint64_t now=120;now<450;now+=10) {
+            fixture::step(now);program::observe(0,up,now,true);
+        }
+        repeat_service::observed={true,true,false,false,false,2,0,450};
+        fixture::step(450);program::observe(0,up,450,true);
+        auto output=up;program::mask(0,output);
+        check(program::status("test")->requests==1 && !output.right_x && !output.right_y,
+            "expired or refused extra input cannot execute after native evidence arrives");
+    }
+    program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+    check(program::configure("test",repeats(),100).empty(),"pending actor preparation history setup");
+    program::observe(0,up,100,true);program::observe(0,down,101,true);
+    fixture::gesture_permitted=false;
+    repeat_service::observed={true,true,true,false,false,2,0,110};
+    program::observe(0,up,110,true);program::observe(0,down,111,true);
+    repeat_service::observed={true,true,false,false,false,2,0,120};
+    fixture::gesture_permitted=true;fixture::step(120);program::observe(0,up,120,true);
+    check(program::status("test")->requests==1,
+        "own pending actor cannot hide an already passed native preparation window");
+    program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+    check(program::configure("test",repeats(),100).empty(),"double counter setup");
+    program::observe(0,up,100,true);program::observe(0,down,101,true);
+    repeat_service::observed={true,true,false,false,false,2,0,110};
+    program::observe(0,up,110,true);program::observe(0,down,111,true);
+    repeat_service::observed={true,true,false,true,true,2,1,120};
+    fixture::step(120);program::observe(0,up,120,true);
+    auto caught=up;program::mask(0,caught);
+    check(!caught.right_x && !caught.right_y && program::status("test")->requests==2,
+        "double withdraws at exactly one native extra rotation");
+    program::observe(0,down,121,true);
+    check(program::status("test")->requests==2,"third edge cannot restart a caught double");
+    program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+    auto invalid_repeat=repeats();invalid_repeat.rules[0].action=program::Action::hardflip;
+    check(!program::configure("test",invalid_repeat,100).empty(),"unsupported repeat never substitutes an unrelated native actor");
+    invalid_repeat=repeats();invalid_repeat.rules[0].repeat_ms=0;
+    check(!program::configure("test",invalid_repeat,100).empty(),"repeat needs an explicit physical input interval");
+    invalid_repeat=repeats();invalid_repeat.capture_buttons=0;
+    check(!program::configure("test",invalid_repeat,100).empty(),"repeat cannot duplicate a control still delivered to stock gameplay");
+    const auto foreign_held=repeat_service::acquire_session();repeat_service::tick(foreign_held,1,true);
+    check(!program::configure("test",repeats(),100).empty() && !fixture::session,
+        "held observer conflict refuses configuration and releases new base actor session");
+    repeat_service::release_session(foreign_held);
+    program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

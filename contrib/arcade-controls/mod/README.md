@@ -43,9 +43,14 @@ invalid-input checks pass in the pinned Luau VM. The bindings contain semantic
 trick keys only, with no native actor IDs or game assets. No catalog expansion.
 
 The runtime connection remains incomplete. The development input program connects
-original launch/setup input, automatic pushing, directional single flips, basic
+original launch/setup input, automatic pushing, directional single flips,
+ordinary double/triple Kickflip and Heelflip input, basic
 and directional grabs, Manual/Nose, physical Pivot requests and input-bound
-follow/orbit camera policy. Owner testing
+follow/orbit camera policy. The plugin captures both original right-stick axes
+for the camera, preventing orbit input from leaking into stock flick controls.
+Repeated input retains one base actor and uses the existing native held gesture
+and catch observation; these are offline-tested connections awaiting exact native
+acceptance. Owner testing
 still requires the remaining supported actions, vert, complete combo/lifecycle
 wiring and exact-candidate gameplay regression on the migrated implementation.
 
