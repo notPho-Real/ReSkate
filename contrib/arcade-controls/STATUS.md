@@ -111,6 +111,23 @@ The real Luau runner covers valid/invalid sources, endpoint direction, scaling
 and support suspension. Public gameplay activation and native visual acceptance
 remain pending; this is not a replacement presentation-only owner candidate.
 
+### Native score observation boundary
+
+Physical evidence and Luau meter batch: aabd3f5aaa7e222a8da1662a4c3fe1d37985c081,
+[CI 46748052230](https://github.com/notPho-Real/ReSkate/actions/runs/46748052230).
+Linux, policy, lab and targeted gates passed; Windows gates were still running
+at this update.
+
+The next batch exposes a read-only, pointer-free projection of the existing
+authenticated native scoring records under `events.tricks`. It preserves native
+values and observation/owner provenance without claiming a bank callback.
+Repeated reads share an original client-tick sample; missing data, replacement
+owners and observation gaps establish a new baseline. Old score records cannot
+be presented as fresh completion evidence. The standalone projection test passes;
+the actual API and host-test translation units compile locally. Host tests cover
+permission denial, unavailable data and exact identities above the Luau integer
+precision boundary. No migrated native combo banking is claimed.
+
 ## Latest migration checkpoint
 
 Latest downloaded and identity-verified migration build:

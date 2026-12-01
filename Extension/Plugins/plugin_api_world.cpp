@@ -3413,6 +3413,34 @@ struct WorldApi {
         lua_setfield(L, -2, "score_level");
         return 1;
     }
+    static int native_score_sequences(lua_State* L) {
+        auto& plugin=permitted(L,"events.tricks","reskate.score.native_sequences");
+        const auto value=game_of(plugin).native_score_sequences();
+        if(!value) {lua_pushnil(L);return 1;}
+        const auto identity=[&](const char* name,std::uint64_t id) {
+            const auto text=std::to_string(id);
+            lua_pushlstring(L,text.data(),text.size());lua_setfield(L,-2,name);
+        };
+        const auto sequence=[&](const tricks::ScoreSequenceView& row) {
+            lua_createtable(L,0,5);
+            field_number(L,"points",row.points);field_number(L,"index",row.index);
+            field_number(L,"kind",row.kind);field_number(L,"actions",row.actions);
+            field_bool(L,"action_selected",row.action_selected);
+        };
+        lua_createtable(L,0,8);
+        identity("owner_epoch",value->owner_epoch);identity("revision",value->revision);
+        identity("previous_line_revision",value->previous_line_revision);
+        field_number(L,"sampled_at",static_cast<double>(value->sampled_at));
+        sequence(value->current);lua_setfield(L,-2,"current");
+        sequence(value->previous);lua_setfield(L,-2,"previous");
+        const auto line=[&](const auto& rows,const char* name) {
+            lua_createtable(L,static_cast<int>(rows.size()),0);
+            for(std::size_t i=0;i<rows.size();++i) {sequence(rows[i]);lua_rawseti(L,-2,static_cast<int>(i+1));}
+            lua_setfield(L,-2,name);
+        };
+        line(value->current_line,"current_line");line(value->previous_line,"previous_line");
+        return 1;
+    }
     static int setting(lua_State* L) {
         auto& plugin = plugin_of(L);
         need(L, plugin, "settings.read", "reskate.settings.game");
@@ -4194,6 +4222,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                     {"mode", throwdown_mode}, {"remove_mode", throwdown_remove_mode}});
     add_functions(L, "music", {{"current", current}, {"play", play}, {"pause", pause}, {"next", next}, {"previous", previous},
                                {"game", game_current}, {"game_next", game_next}});
+    add_functions(L, "score", {{"native_sequences", native_score_sequences}});
     add_functions(L, "progression", {{"get", progress}});
     add_functions(L, "settings", {{"game", setting}, {"names", setting_names}, {"set", setting_set}});
     add_functions(L, "input", {{"bind", bind}, {"flight", input_flight}, {"gamepad", input_gamepad}, {"history", input_history}, {"joystick", input_joystick}, {"joysticks", input_joysticks}, {"capture", input_capture},

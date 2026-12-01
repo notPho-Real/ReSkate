@@ -12,6 +12,7 @@
 #include "Engine/Game/World/body_query.h"
 #include "Engine/Game/Input/pad_history.h"
 #include "Extension/Skater/control_program.h"
+#include "Extension/Skater/native_score_view.h"
 #include "Extension/AnimationStudio/anim_core.h"
 #include "Extension/Skater/pose_place.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -1219,6 +1220,8 @@ public:
     // a multiplayer session, a throwdown or match, a challenge or activity, the replay editor or a
     // menu, and it yields to skate.'s own line and to a hidden corner (Extension/UI/score_line_hud.h).
     virtual std::string score_line(std::string_view /*plugin*/, const std::optional<ScoreLine>&) { return unavailable; }
+    // Original native scoring sequences, read-only and pointer-free; never a computed bank event.
+    virtual std::optional<tricks::NativeScoreView> native_score_sequences() { return std::nullopt; }
     // The game run at `speed` (0.05 to 1; 1 drops the ask) while it is the slowest asked; never in a
     // multiplayer session. And the speed it runs at for plugins now.
     virtual std::string game_speed(std::string_view /*plugin*/, float) { return unavailable; }

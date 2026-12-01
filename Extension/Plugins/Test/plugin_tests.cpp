@@ -644,6 +644,11 @@ struct FakeGame final : Game {
     }
     // A plugin's score line: refused as told (score_refusal), else one plugin's line at a time on its
     // 500 ms lease, as Extension/UI/score_line_hud.cpp keeps it (by `clock`, the test's time).
+    unsigned native_score_reads{};
+    std::optional<dingosdk::tricks::NativeScoreView> native_score_value;
+    std::optional<dingosdk::tricks::NativeScoreView> native_score_sequences() override {
+        ++native_score_reads;return native_score_value;
+    }
     std::string score_line(std::string_view plugin, const std::optional<ScoreLine>& line) override {
         if (!line) calls.push_back(std::format("score_line {} clear", plugin));
         else {
@@ -7142,6 +7147,38 @@ void plugins_claim_original_program_presses() {
     check(environment.fake.input_press_calls==3,"read and claim require all four declared permissions before the native service");
 }
 
+void plugins_read_native_score_sequences() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    dingosdk::tricks::NativeScoreView value;
+    value.owner_epoch=9007199254740993ULL;value.revision=9007199254740995ULL;
+    value.previous_line_revision=7;value.sampled_at=1234;
+    value.current={42,2,3,1,true};value.previous_line.push_back({418,4,5,3,false});
+    environment.fake.native_score_value=value;
+    host.apply({script("native_score_reader",R"(
+        local score=reskate.score.native_sequences()
+        assert(score.owner_epoch=="9007199254740993" and score.revision=="9007199254740995")
+        assert(score.previous_line_revision=="7" and score.sampled_at==1234)
+        assert(score.current.points==42 and score.current.action_selected and score.current.actions==1)
+        assert(#score.current_line==0 and #score.previous_line==1 and score.previous_line[1].points==418)
+        assert(score.manager==nil and score.hud==nil and score.scoring==nil and score.banked==nil)
+        assert(score.current.current_action==nil and score.current.action_objects==nil)
+    )",R"("events.tricks")")});
+    running(host,"native_score_reader",environment);
+    check(environment.fake.native_score_reads==1,"native sequences use the existing permitted read-only service");
+    host.apply({script("denied_native_score",R"(
+        assert(not pcall(reskate.score.native_sequences))
+    )","")});
+    running(host,"denied_native_score",environment);
+    check(environment.fake.native_score_reads==1,"score permission is checked before native observation");
+    environment.fake.native_score_value.reset();
+    host.apply({script("missing_native_score",R"(
+        assert(reskate.score.native_sequences()==nil)
+    )",R"("events.tricks")")});
+    running(host,"missing_native_score",environment);
+    check(environment.fake.native_score_reads==2,"unavailable native data remains nil");
+}
+
 void plugins_read_original_program_intervals() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -10664,6 +10701,7 @@ int main() {
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
         run(plugins_compile_bounded_input_programs);
+        run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);
         run(plugins_select_owned_held_actions);

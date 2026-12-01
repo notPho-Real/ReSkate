@@ -24,6 +24,7 @@
 #include "plugin_sound.h"
 #include "Extension/Skater/skater_events.h"
 #include "Extension/Skater/control_observer.h"
+#include "Extension/Skater/score_hud.h"
 #include "Extension/Skater/outfit_overlay.h"
 #include "Extension/Skater/board_pose.h"
 #include "Extension/Customization/board_material.h"
@@ -860,6 +861,11 @@ public:
     std::string hud_corner(std::string_view plugin, bool hidden) override {
         hud_corner::ask(plugin, hidden);
         return {};
+    }
+    std::optional<tricks::NativeScoreView> native_score_sequences() override {
+        if(native_score_reader_.queried())return native_score_reader_.cached();
+        const auto hud=tricks::read_score_hud(base_,true);
+        return native_score_reader_.observe(hud?hud->native_scoring:std::nullopt,GetTickCount64());
     }
     std::string score_line(std::string_view plugin, const std::optional<ScoreLine>& line) override {
         if (line) {
@@ -1924,6 +1930,7 @@ public:
     }
     std::string current_trick() override { return skater_animation::current_trick(); }
     void tick_animation(std::uintptr_t base, std::uintptr_t client) {
+        native_score_reader_.next_tick();
         xray::tick();
         hud_corner::tick();
         if (score_line::wanted()) score_line::tick(base, score_line_refusal());
@@ -2768,6 +2775,7 @@ private:
     }
 
     std::uintptr_t base_;
+    tricks::NativeScoreViewReader native_score_reader_;
     std::string capture_owner_, capture_file_; // the plugin whose capture it is, and where it saved to
     std::string camera_holder_, follower_, camera_status_;
     std::array<float, 16> camera_pose_{};
