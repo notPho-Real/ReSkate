@@ -6,14 +6,23 @@ The validated 840c245b integration remains preserved independently.
 
 ## Latest migration checkpoint
 
-The last fully green published migration source is
-29efb16413771b0545474c2dbbe90956969b50bb,
-[CI 46540830731](https://github.com/notPho-Real/ReSkate/actions/runs/46540830731).
-Its runtime, Windows preflight, full integration and packaging completed.
-The following session-isolation source b92283d63fd9130290dbfbcd66e9fd47bb61b5dc
-compiled its runtime in [CI 46543696688](https://github.com/notPho-Real/ReSkate/actions/runs/46543696688),
-but Windows preflight found a fixture-only clock-name shadow. That fixture is
-corrected in this checkpoint; no production timing change was needed.
+The latest fully green published migration source is
+1a1accd98f9b1daa51a43dc353caa4df9165eded,
+[CI 46597090021](https://github.com/notPho-Real/ReSkate/actions/runs/46597090021).
+Windows preflight, full integration (151 tests), runtime and packaging passed.
+The downloaded x64 DLL and the installer's embedded DLL match exactly:
+2985f7c26426ad8fbae339f75991c892cf941f54a664744353517bfd7ab498a6
+(47,217,152 bytes). Runtime artifact: 15463576670.
+Installer artifact: 15462474559; archive SHA-256:
+06235cca86a44ec2516b77b819703facb952e65b5214044a8886b60bf370881a.
+Installer file SHA-256:
+9ea05c5f005b974de3955b0c3417cecea4af0c70032af302a92534f86b4df463.
+No installation or native acceptance was performed on this migration DLL.
+The packaged branch label was inherited from the earlier integration template;
+source, DLL and CI identities are correct. This checkpoint corrects that label.
+
+The ordered-journal follow-up 54eb2380 and standalone-mod import b265cbc7
+are locally verified and awaiting their combined Windows validation.
 
 Current source connects a bounded immutable Luau input program to the existing
 native flip service. Bindings, priorities, physical gates and capture masks come

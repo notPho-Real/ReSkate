@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "branch": "arcade-controls-integration",
+  "branch": "arcade-controls-luau",
   "milestone": "Experimental upstream integration baseline; plugin migration and exact-candidate native regression pending",
   "game_build": 20260929,
   "accepted": false,
