@@ -16,7 +16,7 @@ function Program.definition(controller)
         and controller >= 0 and controller <= 3, "an original controller is required")
     local definition = {
         controller = controller,
-        capture_buttons = 0x7000, capture_triggers = 3, capture_axes = 12,
+        capture_buttons = 0xf000, capture_triggers = 3, capture_axes = 12,
         gates = {positive_x=13057, negative_x=12800,
             positive_y=12800, negative_y=13057, trigger=31},
         control_order = {13,14,15,12,8,16,6,9,17,7},
@@ -76,6 +76,17 @@ function Program.definition(controller)
                 context=context,direction=direction,priority=3,window_ms=300,
                 after_release=context=="grounded",
                 steps={{source="button",code=13,edge="press"}},
+            })
+        end
+    end
+    -- Native pressure/alignment methods; these do not claim a named grind.
+    for _,direction in {0,8,2} do
+        for _,context in {"airborne","rail","grounded"} do
+            table.insert(definition.rules,{
+                action=if direction==8 then "rail_nose" elseif direction==2 then "rail_tail" else "rail_align",
+                context=context,direction=direction,priority=4,window_ms=300,
+                after_release=context=="grounded",cancel_controls=0x37030,
+                steps={{source="button",code=15,edge="press"}},
             })
         end
     end

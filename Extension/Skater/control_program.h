@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail };
 constexpr const skater_actions::flips::Identity* flip_identity(Action action) noexcept {
     switch(action) {
     case Action::kickflip:return skater_actions::flips::find("kickflip");

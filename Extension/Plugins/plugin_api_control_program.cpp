@@ -140,6 +140,9 @@ int configure(lua_State* L) {
         else if(action=="inward_heelflip")rule.action=control_program::Action::inward_heelflip;
         else if(action=="varial_kickflip")rule.action=control_program::Action::varial_kickflip;
         else if(action=="varial_heelflip")rule.action=control_program::Action::varial_heelflip;
+        else if(action=="rail_align")rule.action=control_program::Action::rail_align;
+        else if(action=="rail_nose")rule.action=control_program::Action::rail_nose;
+        else if(action=="rail_tail")rule.action=control_program::Action::rail_tail;
         else if(action=="grab") {
             rule.action=control_program::Action::grab;
             rule.grab=text_field(L,row,"grab");

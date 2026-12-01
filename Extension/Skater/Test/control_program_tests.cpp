@@ -1340,6 +1340,75 @@ int main(){
         check(result && result->requests==(grab_released?2u:1u),
             "only an originally released grab can hand its pending Manual through the native catch");
     }
+    const auto rail_definition=[](program::Action action) {
+        auto value=definition();value.capture_buttons=0x8000;value.capture_axes=12;
+        value.control_order={15};
+        auto& rail_rule=value.rules[0];rail_rule.action=action;rail_rule.pattern.steps[0].code=15;
+        rail_rule.cancel_controls=0x37030;
+        auto on_rail=rail_rule;on_rail.pattern.required_tags=4;value.rules.push_back(on_rail);
+        return value;
+    };
+    for(const auto action:{program::Action::rail_align,program::Action::rail_nose,program::Action::rail_tail})
+    for(unsigned rate:{30u,60u,120u}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        check(program::configure("test",rail_definition(action),100).empty(),"native rail input methods configure");
+        const input::PadOutput grind_button{0x8000};
+        program::observe(0,up,100,true);program::observe(0,grind_button,101,true);
+        const int expected=action==program::Action::rail_nose?20000:action==program::Action::rail_tail?-20000:0;
+        auto output=grind_button;program::mask(0,output);
+        check(program::status("test")->requests==1 && !output.buttons && !output.right_x && output.right_y==expected,
+            "original AIR Y selects only the declared native rail pressure method");
+        fixture::observed.airborne=false;fixture::observed.rail_family=true;fixture::observed.state=401;
+        ++fixture::observed.action_generation;++fixture::observed.contact_generation;fixture::step(110,rate);
+        program::observe(0,grind_button,110,true);output=grind_button;program::mask(0,output);
+        check(output.right_y==expected && program::status("test")->requests==1,
+            "continuous original AIR-to-rail physics retains the held method without inventing another request");
+        fixture::observed.state=403;++fixture::observed.action_generation;fixture::step(120,rate);
+        program::observe(0,grind_button,120,true);output=grind_button;program::mask(0,output);
+        check(output.right_y==expected,"native rail class changes preserve original pressure ownership");
+        program::observe(0,up,121,true);output=up;program::mask(0,output);
+        check(!output.right_x && !output.right_y,"original Y release withdraws rail pressure");
+        program::observe(0,grind_button,122,true);
+        check(program::status("test")->requests==2,"new physical Y can select pressure on an established rail");
+        fixture::observed.rail_family=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::step(130,rate);
+        program::observe(0,grind_button,130,true);output=grind_button;program::mask(0,output);
+        check(!output.right_y && program::status("test")->requests==2,"physical ground contact retires pressure and never replays held Y");
+        program::release("test");output=grind_button;
+        check(!program::mask(0,output) && output==grind_button,"rail OFF restores original stock controller");
+    }
+    program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+    fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;fixture::observed.contacts=0xc000;
+    check(program::configure("test",rail_definition(program::Action::rail_tail),100).empty(),"rail publication-order setup");
+    program::observe(0,up,100,true);
+    // The shared producer has published AIR but the control listener has not run.
+    fixture::observed.airborne=true;fixture::observed.state=200;fixture::observed.mode=2;
+    fixture::observed.contacts=0;++fixture::observed.physics_step;fixture::observed.sampled_at=110;
+    ++fixture::observed.airborne_episode;++fixture::observed.action_generation;++fixture::observed.contact_generation;
+    program::observe(0,input::PadOutput{0x8000},110,true);
+    auto published_rail=up;program::mask(0,published_rail);
+    check(program::status("test")->requests==1 && published_rail.right_y==-20000,
+        "published original AIR admits rail input without requiring a second physical edge");
+    fixture::listener({fixture::rider,{}, {},fixture::observed,110,1.f/60.f,false});
+    published_rail=up;program::mask(0,published_rail);
+    check(published_rail.right_y==-20000,"identical later physics listener cannot cancel the admitted rail owner");
+    for(unsigned fault=0;fault<7;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        check(program::configure("test",rail_definition(program::Action::rail_tail),100).empty(),"rail cancellation setup");
+        const input::PadOutput grind_button{0x8000};
+        program::observe(0,up,100,true);program::observe(0,grind_button,101,true);
+        if(fault==0)++fixture::observed.owner_generation;
+        if(fault==1)++fixture::observed.physics_step; // Observer must reject a missing intermediate physical callback.
+        if(fault==2)fixture::observed.valid=false;
+        if(fault==3)fixture::gesture_permitted=false;
+        if(fault==4)fixture::observed.sampled_at=1;
+        if(fault!=4)fixture::step(110);
+        auto conflict=grind_button;if(fault==5)conflict.buttons|=0x4000;
+        program::observe(0,conflict,fault==4?251:110,fault!=6);
+        auto output=up;program::mask(0,output);
+        check(!output.right_x && !output.right_y,"owner loss, skipped physics, missing/stale proof, competing actor/input and OFF retire rail pressure");
+    }
+    program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
     for(unsigned axes=0;axes<16;++axes) {
         program::cancel_all();fixture::reset_frame();
         auto axes_definition=definition();axes_definition.capture_axes=static_cast<std::uint8_t>(axes);

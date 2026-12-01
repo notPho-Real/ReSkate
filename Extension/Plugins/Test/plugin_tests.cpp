@@ -7410,6 +7410,18 @@ void plugins_compile_bounded_input_programs() {
             "semantic flip names retain their typed native action");
     }
     }
+    for(const auto action:{"rail_align","rail_nose","rail_tail"}) {
+        TestEnvironment rail_environment;
+        Host rail_host(rail_environment,Side::client);
+        rail_host.apply({script("rail_input",definition+"local d=definition(); d.capture_buttons=0x8000; d.capture_axes=12; d.control_order={15}; "+
+            "d.rules[1].action=\""+action+"\"; d.rules[1].steps[1].code=15; d.rules[1].context=\"rail\"; "+
+            "d.rules[1].cancel_controls=0x37030; assert(reskate.input.program(d))",
+            R"("input.write","skater.control")")});
+        running(rail_host,"rail_input",rail_environment);
+        check(rail_environment.fake.input_program && rail_environment.fake.input_program->rules[0].pattern.required_tags==4 &&
+            rail_environment.fake.input_program->rules[0].cancel_controls==0x37030,
+            "closed rail methods preserve original context and cancellation policy");
+    }
     {
         TestEnvironment repeat_environment;
         Host repeat_host(repeat_environment,Side::client);

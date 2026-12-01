@@ -17,6 +17,7 @@ struct Owner {
     bool valid() const noexcept { return base && entity && core && context && rig; }
 };
 struct Frame {
+    bool operator==(const Frame&) const = default;
     bool valid{}, rail_family{}, flip_known{};
     Owner owner{};
     std::uint64_t owner_generation{}, contact_generation{}, action_generation{}, physics_step{}, sampled_at{};

@@ -508,3 +508,21 @@ third constructor argument. Its Lua follow/orbit policy uses these general
 interfaces and original program_press capture; replacement stick output never
 feeds camera input. These APIs do not establish frame presentation or native
 restoration acceptance; that remains an exact-candidate gameplay check.
+
+
+## Native rail input methods
+
+The closed rail_align, rail_nose and rail_tail actions select the retained
+native right-stick alignment or pressure method. A rule must use one originally
+captured button press, declared in control_order, and an airborne/rail context.
+A grounded after_release rule can only follow its own released launch; it does
+not admit ground skating to a rail. The plugin chooses bindings and priorities.
+
+The native adapter retains the same original held button across continuous AIR
+and rail-family physics observations. Release, conflicting controls, another
+stick/action owner, missing or stale physics, owner replacement and OFF cancel
+it. A published physics frame may precede listener dispatch; consuming its
+unchanged original evidence is safe and the identical callback is idempotent.
+No polling refreshes a native timestamp. These methods supply no geometry,
+named grind, native actor completion or score authority. Named grind and lip
+methods remain unsupported; no unrelated pressure action substitutes for them.

@@ -6,6 +6,25 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The rail-input migration reuses the retained native pressure/alignment adapter
+through a generic SDK primitive; Lua owns the Y bindings and directional policy.
+Original Y releases, competing commands, native owner changes, missing physical
+steps, stale evidence and OFF retire the same exclusive stick owner. An input
+poll can consume an already published physics frame before listener dispatch;
+the identical delayed callback cannot cancel it or advance playback twice.
+No named grind, native contact or score success is inferred from pressure output.
+
+Six focused suites pass, including the production controller, actual Lua module
+and four retained rail suites. The production controller passes 16,590 strict
+ASan/UBSan checks; actual API and host-test translation units compile. Rail pop,
+follow-up action handoff and exact-candidate native regression remain unfinished.
+This change does not activate the public presentation-only package.
+
+Manual handoff source cd4cb1f3187bc81f654f4f4f1061e897c29bf683 is published.
+CI [46772246508](https://github.com/notPho-Real/ReSkate/actions/runs/46772246508)
+has passed policy, targeted, Mac and Linux checks; Windows tests/build are running.
+
+
 Repeated-input/axis source 28b0b30c0c8f0a1524f24c433d7c0177bd51a90b is
 published; integration run [46770811850](https://github.com/notPho-Real/ReSkate/actions/runs/46770811850)
 is running. The following combo-handoff correction is offline-verified:
@@ -22,8 +41,9 @@ request/ownership evidence; native combo banking is not inferred.
 Published source cc5638eeaa7d04949b33c90f7f8584762dd09e9d connects the
 Lua camera/input lifetime and corrects the shared-grab runtime compile.
 Its integration run [46767343856](https://github.com/notPho-Real/ReSkate/actions/runs/46767343856)
-has passed policy, targeted, Mac, Linux and Windows preflight jobs; the Windows
-runtime build is still running. It is not yet an installable or native-accepted candidate.
+has passed all required jobs, including the Windows runtime and packaging gates.
+That build does not establish migrated gameplay acceptance; the public package
+is not yet a representative owner-playtest candidate.
 
 The current repeat-input batch connects Lua-declared double/triple Kickflip and
 Heelflip rules to the retained native held gesture. Two original extra presses

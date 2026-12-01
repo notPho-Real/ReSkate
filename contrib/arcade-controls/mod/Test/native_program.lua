@@ -21,7 +21,7 @@ assert(not ok and why == "another native action session is active" and not insta
 accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
-assert(definition.controller == 2 and definition.capture_buttons == 0x7000 and definition.capture_axes==12)
+assert(definition.controller == 2 and definition.capture_buttons == 0xf000 and definition.capture_axes==12)
 assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
 assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigger==31)
 local expected={[0]="kickflip",[1]="varial_kickflip",[2]="pop_shove_it",
@@ -42,7 +42,16 @@ end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==48 and definition.balance.acquisition_ms==1200)
+assert(#definition.rules==57 and definition.balance.acquisition_ms==1200)
+local rail_at=49
+for _,direction in {0,8,2} do
+    for _,context in {"airborne","rail","grounded"} do
+        local rule=definition.rules[rail_at];rail_at+=1
+        assert(rule.direction==direction and rule.context==context and rule.after_release==(context=="grounded"))
+        assert(rule.action==(if direction==8 then "rail_nose" elseif direction==2 then "rail_tail" else "rail_align"))
+        assert(rule.steps[1].code==15 and rule.cancel_controls==0x37030)
+    end
+end
 assert(definition.rules[20].action=="balance_rear" and definition.rules[20].context=="grounded")
 assert(definition.rules[21].action=="balance_front" and definition.rules[22].context=="airborne")
 assert(definition.rules[20].opposed_axis and definition.rules[20].inclusive_boundary)

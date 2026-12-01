@@ -7,6 +7,8 @@
 #include "skater_physics.h"
 #include "Engine/Game/Skater/jump_continuity.h"
 #include "Engine/Game/Skater/push_contact.h"
+#include "Engine/Game/Skater/rail_input.h"
+#include "Engine/Game/Skater/rail_observation.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "Engine/Game/Input/control_edges.h"
 #include "Engine/Game/Input/event_journal.h"
@@ -115,6 +117,27 @@ bool grab_conflict(std::uint32_t mask) noexcept {
 }
 void cancel_grab() noexcept {
     grabs::cancel(grab_service);grab_input={};
+}
+skater_control::RailInput<skater_control::RailObservation> rail;
+struct RailInputOwner {
+    input::ControlToken control{};
+    std::uint64_t sequence{};
+    std::uint32_t cancel_controls{};
+    bool active{};
+} rail_input;
+bool rail_action(Action value) noexcept {
+    return value==Action::rail_align || value==Action::rail_nose || value==Action::rail_tail;
+}
+void cancel_rail() noexcept {rail.cancel();rail_input={};}
+void capture_rail(const skater_control::Frame& current) noexcept {
+    if(!rail_input.active)return;
+    for(const auto& event:journal.events()) {
+        if(event.sequence<=rail_input.sequence || event.token.source!=rail_input.control.source ||
+           event.token.code!=rail_input.control.code || event.token.edge!=input::ControlEdge::release)continue;
+        const std::array footprint{event.sequence};(void)journal.consume(footprint,2);
+        cancel_rail();return;
+    }
+    if(!current.valid || !rail.active() || grab_conflict(rail_input.cancel_controls))cancel_rail();
 }
 skater_actions::NeutralStickDelivery neutral_delivery;
 struct RepeatInput {
@@ -320,7 +343,7 @@ void clear_locked() noexcept {
     selected.store(no_controller);
     actor::release_session(session);
     grabs::release_session(grab_service);grab_service=0;grab_input={};
-    held::release_session(held_service);held_service=0;cancel_repeat();neutral_delivery={};
+    held::release_session(held_service);held_service=0;cancel_repeat();cancel_rail();rail.reset();neutral_delivery={};
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
@@ -384,6 +407,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
     if(pending_balance.match && !same_grab_flight(pending_balance.origin,current))pending_balance={};
+    rail.observe(current);
+    if(rail_input.active && !rail.active())cancel_rail();
     observe_repeat(current,current.sampled_at);
     if(grab_input.active && !same_grab_flight(grab_input.origin,current))cancel_grab();
     if(balance)balance->observe(current,balance_motion(observation));
@@ -451,7 +476,19 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
                (rule.cancel_controls&(1u<<terminal.code)) || definition.capture_triggers!=3)
                 return "a grab requires a captured terminal press and both native hand channels";
             needs_grab=true;
-        } else if(!rule.grab.empty() || (rule.cancel_controls && rule.repeat_limit==1))return "grab policy requires a native grab action";
+        } else if(!rule.grab.empty() || (rule.cancel_controls && rule.repeat_limit==1 && !rail_action(rule.action)))
+            return "cancel controls require a native grab, repeat or rail action";
+        if(rail_action(rule.action)) {
+            if(rule.pattern.count!=1 || rule.pattern.steps[0].source!=input::ControlSource::buttons ||
+               rule.pattern.steps[0].edge!=input::ControlEdge::press || rule.pattern.steps[0].code<4 ||
+               rule.pattern.steps[0].code>15 || !(definition.capture_buttons&(1u<<rule.pattern.steps[0].code)) ||
+               (rule.cancel_controls&(1u<<rule.pattern.steps[0].code)) ||
+               (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=4 && !rule.after_release))
+                return "rail input requires its captured original press";
+            const auto control=channel(rule.pattern.steps[0]);
+            if(std::find(definition.control_order.begin(),definition.control_order.end(),control)==definition.control_order.end())
+                return "rail input requires an observed original control";
+        }
         if(!rule.repeat_limit || rule.repeat_limit>3 || rule.cancel_controls&~0x3ffffu ||
            (rule.repeat_limit==1 && rule.repeat_ms))return "invalid native repeat policy";
         if(rule.repeat_limit>1) {
@@ -479,7 +516,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         if(balance_action(rule.action) && (!definition.balance || !rule.pattern.opposed_axis ||
            (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=2)))
             return "balance requires a declared policy and original opposing throws";
-        if(rule.action!=Action::grab && !flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
+        if(rule.action!=Action::grab && !rail_action(rule.action) && !flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
             return "unsupported native action";
         if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || balance_turn(rule.action) || rule.pattern.required_tags!=2))
             return "a released-pop follow-up requires an original ground action";
@@ -586,7 +623,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(grab_service!=acquired_grab)grabs::release_session(grab_service);
     grab_service=acquired_grab;
     if(held_service!=acquired_held)held::release_session(held_service);
-    held_service=acquired_held;cancel_repeat();neutral_delivery={};
+    held_service=acquired_held;cancel_repeat();cancel_rail();rail.reset();
+    rail.observe(observed.binding);neutral_delivery={};
     if(held_service)held::tick(held_service,owner_now.base,true);
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
@@ -887,6 +925,12 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             }
         }
     }
+    // The sole observer can publish a frame just before its listener acquires
+    // this mutex. Consume that original frame here without advancing its time;
+    // the later identical listener delivery is harmless. Skipped frames still
+    // revoke the rail actuator through the same continuity check.
+    if(observed.action.valid)rail.observe(observed.action);
+    capture_rail(observed.action);
     capture_repeat(observed.action,now,gesture_tick);
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
@@ -944,7 +988,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         current.air_departure==gesture_origin.air_departure;
     if(follows_release && current.valid && !current.airborne &&
        (current.state==100 || current.state==103))return;
-    if(!held_action(action) && gesture_playback.busy() && (same_air_action(origin,current) || release_air || (action==Action::grab && same_grab_flight(origin,current)))) {
+    if(!held_action(action) && gesture_playback.busy() && (same_air_action(origin,current) || release_air || ((action==Action::grab || rail_action(action)) && same_grab_flight(origin,current)))) {
         const bool own_pop=launch_release_sent && progress.gesture.release_sequence &&
             (current.flip_id==progress.gesture.native_id || (release_air && current.flip_id==-1)) &&
             current.owner==gesture_origin.owner && current.owner_generation==gesture_origin.owner_generation &&
@@ -955,6 +999,13 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         // checks apply on the next poll; never retag a ground press as AIR.
         if(own_pop && !gesture_playback.handoff_delivered_pop(gesture_tick,now))return;
         if(own_pop){progress.gesture.phase=GestureDelivery::Phase::delivered;pending_decision={};}
+    }
+    if(rail_action(action) && ticket && !actor::permits_gesture(session,rider) &&
+       (rule.after_release?release_air:same_grab_flight(origin,current))) {
+        const auto parent=actor::delivery(rider,ticket);
+        using Phase=skater_control::ActionDelivery::Phase;
+        if(parent.ticket==ticket && (parent.phase==Phase::requested || parent.phase==Phase::intent || parent.phase==Phase::committed))
+            return; // Original press expiry remains the rule's existing journal window.
     }
     if(balance_action(action) && balance && !balance_conflict() &&
        !pending_decision.active && !gesture_playback.busy() && same_grab_flight(origin,current)) {
@@ -979,6 +1030,23 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(balance_retry)pending_balance={};
     else if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
     if(repeat_input.playback.busy())return;
+    if(rail.active() && !rail_action(action) && !held_action(action))return;
+    if(rail_action(action)) {
+        const auto control=static_cast<unsigned>(original->token.code);
+        const bool held_button=(captured.pad.buttons&(1u<<control))!=0;
+        const bool same_rail=origin.valid && current.valid && origin.rail_family && current.rail_family &&
+            !origin.airborne && !current.airborne && origin.owner==current.owner &&
+            origin.owner_generation==current.owner_generation && origin.physics_step==current.physics_step &&
+            origin.action_generation==current.action_generation && origin.contact_generation==current.contact_generation;
+        if(!held_button || grab_conflict(rule.cancel_controls) || gesture_playback.busy() || pending_decision.active ||
+           (balance && balance->busy()) || !actor::permits_gesture(session,rider) ||
+           (rule.after_release?!release_air:(!same_grab_flight(origin,current) && !same_rail)))return;
+        const auto method=action==Action::rail_nose?skater_control::RailInputMethod::nose_pressure:
+            action==Action::rail_tail?skater_control::RailInputMethod::tail_pressure:skater_control::RailInputMethod::align;
+        if(rail.request(method,now,UINT64_MAX,true,true,false)!=skater_control::RailInputResult::started)return;
+        cancel_repeat();cancel_grab();
+        rail_input={original->token,terminal,rule.cancel_controls,true};++progress.requests;return;
+    }
     if(action==Action::grab) {
         if(!grab_service || !grabs::available(grab_service) || gesture_playback.busy() || pending_decision.active ||
            grab_conflict(rule.cancel_controls) ||
@@ -1169,6 +1237,13 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
                 output.right_x=controls.x;output.right_y=controls.y;
             }
         }
+    }
+    if(rail_input.active) {
+        const auto value=rail.sample(physical_at,true,true,captured.origin.valid &&
+            actor::permits_gesture(session,rider),gesture_playback.busy() || pending_decision.active ||
+            repeat_input.playback.busy() || (balance && balance->busy()) || grab_conflict(rail_input.cancel_controls));
+        if(value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
+        if(!rail.active())cancel_rail();
     }
     neutral_delivery.observe(physical_at,gesture_tick,captured.known && captured.origin.valid,
         output.right_x,output.right_y);
