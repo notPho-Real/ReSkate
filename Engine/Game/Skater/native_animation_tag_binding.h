@@ -75,6 +75,9 @@ bool native_controller_owns_tag_dispatch(Reader&& read,std::uintptr_t base,std::
     std::uintptr_t type{},bundle{},begin{},end{},queue{},after{};
     if(!read(controller,type))return false;
     bool known{};for(auto rva:a::actor_runtime_types)known|=type==base+rva;
+    // Both clip evaluators use the same base controller bundle and deferred
+    // tag path. This binds an event to its owner; it does not prove commitment.
+    for(auto rva:a::clip_runtime_types)known|=type==base+rva;
     if(!known || !read(controller+a::controller_tag_bundle,bundle) || !pointer(bundle) ||
        !read(bundle+a::tag_bundle_begin,begin) || !pointer(begin) ||
        !read(bundle+a::tag_bundle_end,end) || end<begin || end-begin>64*sizeof(std::uintptr_t) ||

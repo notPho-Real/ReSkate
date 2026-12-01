@@ -9,6 +9,7 @@
 #include "arcade_stance_transaction_tests.h"
 #include "arcade_stance_physics_tests.h"
 #include <limits>
+#include <type_traits>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +73,29 @@ void native_tag_binding_reads() {
     for(auto type:a::actor_runtime_types) {
         auto m=seed();m.put(controller,base+type);
         check(owned(m,*bound),"ordinary, alternate, optimized and sequence controllers bind through their native tag bundle");
+    }
+    for(auto type:a::clip_runtime_types) {
+        auto m=seed();m.put(controller,base+type);
+        check(owned(m,*bound),"owned plain and extended clips bind through the native tag bundle");
+        m.put(bundle+a::tag_bundle_queue,queue+8);
+        check(!owned(m,*bound),"clip events from a foreign queue remain unattributed");
+        m.put(bundle+a::tag_bundle_queue,queue);
+        m.put(list+sizeof(std::uintptr_t),other);
+        check(!owned(m,*bound),"a clip cannot claim another controller's collection");
+        m.put(list+sizeof(std::uintptr_t),collection);m.put(list,collection);
+        check(!owned(m,*bound),"duplicate clip collection membership is ambiguous");
+        m.put(list,other);m.put(controller+a::controller_tag_bundle,std::uintptr_t{});
+        check(!owned(m,*bound),"a tagless clip cannot claim a deferred event");
+        m.put(controller+a::controller_tag_bundle,bundle);
+        unsigned seen{};
+        check(!dingosdk::native_controller_owns_tag_dispatch([&](auto at,auto& v){
+            if(!m.read(at,v))return false;
+            if(at==controller && ++seen==2)
+                v=static_cast<std::remove_reference_t<decltype(v)>>(base+a::actor_runtime_types[0]);
+            return true;
+        },base,controller,*bound),"replacement by another known controller type invalidates clip attribution");
+        m.put(controller,base+type+8);
+        check(!owned(m,*bound),"an adjacent unknown clip type stays unavailable");
     }
     for(unsigned fault=0;fault<16;++fault) {
         auto m=seed();

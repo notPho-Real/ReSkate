@@ -704,3 +704,14 @@ a matching pointer or a passing callback cannot provide it. Focused sanitizer
 checks pass 4,748, including actual production factory-path integration and source
 turnover during the callback. Runtime invocation and native gameplay acceptance
 remain unavailable until the complete transition and lifetime contracts are met.
+
+### Clip event ownership
+
+The standalone clip constructor `0x10E46D0` calls base `0x11F3FE0`, which
+constructs the tag bundle at controller `+0x48`. Both clip evaluators
+(`0x10ECD40`, `0x10ED240`) enter `0x11F4640` and `0x11F7B10`, matching the
+existing deferred event path. The ownership reader now accepts both authenticated
+clip runtime types with the same collection, queue, membership and repeated
+identity checks. Tagless clips, foreign queues and replaced controllers remain
+unattributed. This enables source attribution for authored clip events; it does
+not supply an event, invoke a mirroring setter or establish stance completion.
