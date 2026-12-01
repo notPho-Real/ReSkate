@@ -15,7 +15,10 @@ inline constexpr std::uintptr_t input = 0x28, output = 0x38, graph_bytes = 0x500
 inline constexpr std::uintptr_t type = 0x20, secondary_type = 0x60, key = 0x28;
 inline constexpr std::uintptr_t bool_type = 0x61ab030, bool_secondary = 0x61ab080;
 inline constexpr std::uintptr_t enum_type = 0x61926d8, enum_secondary = 0x6192728;
-inline constexpr std::uintptr_t float_type = 0x61ab550;
+// Float interface 1182000 maps hash67745308 to asset+60; its +18
+// getter11dd500 reads the occupied/inherited cell through11dcdd0.
+// Physics IK1012fc0 uses this interface for left/right foot-to-deck reach.
+inline constexpr std::uintptr_t float_type = 0x61ab550, float_secondary = 0x61ab5a0;
 inline constexpr std::uintptr_t bool_name = 0x88, float_name = 0x78;
 inline constexpr std::uintptr_t pages = 0x60, occupied = 0x71c, last_value = 0x718;
 // Bool value getter 11dd4c0 first tries the per-model page through 11dcdd0.

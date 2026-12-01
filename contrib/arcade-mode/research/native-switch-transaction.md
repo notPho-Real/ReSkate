@@ -888,3 +888,39 @@ dependency is corrected read-only Game selection and clip residency, followed
 by physical crossing/support under the bounded existing clip transaction.
 Source/target riding configuration, coherent travel, persistent commitment and
 downstream native interpretation still require native acceptance.
+
+### Physical foot targets and support-control inputs
+
+The retained physics IK configuration identifies LeftFootEffector and
+RightFootEffector at+50/+58. InitializationFE56B0 resolves their skeleton
+indices into core+698/+69C. FEBE60 queries those joints from the current
+FeatureGameState pose through488D1A0 and places their positions in packet+320/
++330;47D7AC0 copies them to physics context+8A0/+8B0. The transform query walks
+the skeleton parent chain. These are composed animation/IK targets; they are
+not independently verified post-solver sole positions or board contacts.
+
+The same IK configuration's LeftFootOnBoard/RightFootOnBoard fields+c0/+c8
+refer to Float.IK.Physics.FootToDeck.Left.Reach and
+Float.IK.Physics.FootToDeck.Right.Reach, with GUIDs
+41b56c2b-f8a4-38e0-41b5-6c2bf8a438e0 and
+ffdff150-8a22-bbb5-ffdf-f1508a22bbb5. Physics IK1012FC0 consumes their Float
+interface67745308 from the current model view. Interface1182000 resolves
+asset+60; getter11DD500 uses the existing occupied/inherited property lookup.
+This establishes support-control inputs, not a contact or stance verdict.
+
+The owning animation-job service now exposes a read-only occupied Float
+observation with its supplying view. It authenticates GUID, Static/Game
+residency, both descriptor types, the exact current job and bounded view
+inheritance. Missing/default-only, cyclic, nonfinite and changing observations
+remain unavailable. The existing bounded pose trial records these two controls
+before and after submission, explicitly without claiming verified contact.
+No support value is written and the ground RT actuator remains unavailable.
+
+Strict and address/undefined-behavior sanitizer runs pass6,047 checks, including
+foreign assets, inherited source attribution, owner expiry, recycled pages,
+occupation loss and changed parent chains. The actual pose-controller fixture
+also checks the exact two property identities; Windows validation of this new
+observation is pending. Parent4ACFF1F5 has passed targeted Windows tests and
+Windows preflight; its full runtime build is still running. The S12 read-only
+worker remains frozen and queued with Core. Route C and its physical native
+acceptance dependencies remain unchanged.

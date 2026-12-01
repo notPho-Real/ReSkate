@@ -9,7 +9,7 @@ namespace pose_fixture {
 using namespace dingosdk;
 using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
-bool mode_on{},owner_available=true,level_active=true;
+bool mode_on{},owner_available=true,level_active=true,reach_available{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
 NativeClipPoseRequest last_request;
@@ -32,6 +32,17 @@ namespace dingosdk::native_animation_jobs {
 bool level_available() noexcept {return pose_fixture::level_active;}
 bool start(std::uintptr_t base,Client input) noexcept {
     pose_fixture::client=input;return base==pose_fixture::local_owner.base;
+}
+std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
+    using namespace pose_fixture;
+    const bool left=std::string_view(name)=="Animation/Dingo/Float.IK.Physics.FootToDeck.Left.Reach";
+    check(left || std::string_view(name)=="Animation/Dingo/Float.IK.Physics.FootToDeck.Right.Reach",
+          "only the authenticated foot-to-deck control pair is observed");
+    check(guid==(left?NativePropertyGuid{0x41b56c2b,0x38e0f8a4,0x2b6cb541,0xe038a4f8}:
+                       NativePropertyGuid{0xffdff150,0xbbb58a22,0x50f1dfff,0xb5bb228a}),
+          "support control names retain exact asset identities");
+    if(!reach_available)return std::nullopt;
+    return NativeFloatObservation{left?.75f:.25f,job.native.view};
 }
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submission& submission,
                                 const char* name,const NativeClipPoseRequest& request) noexcept {
@@ -79,6 +90,14 @@ int main() {
     pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    native_animation_jobs::Job reach_job;reach_job.native.view=0x80000;
+    check(!reach(reach_job).left && !reach(reach_job).right,"absent support controls remain explicitly unknown");
+    reach_available=true;
+    const auto known_reach=reach(reach_job);
+    check(known_reach.left && known_reach.right && known_reach.left->value==.75f &&
+          known_reach.right->value==.25f && known_reach.left->view==reach_job.native.view,
+          "support observations preserve values and their supplying view");
+    reach_available=false;
     for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true}) {
         samples=0;fault=0;
         observe_physics(local_owner,1.f/60.f,false);

@@ -2,6 +2,7 @@
 #include "Engine/Game/Skater/native_pose_job.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
 #include "Engine/Game/Skater/native_resident_bool.h"
+#include "Engine/Game/Skater/native_resident_float.h"
 #include "Extension/Skater/no_bail.h"
 
 namespace dingosdk::native_animation_jobs {
@@ -45,6 +46,9 @@ bool start(std::uintptr_t base,Client client) noexcept;
 // The caller serializes its commit object and supplies the original transaction
 // serial. A publication receipt is evidence of one native property only.
 std::optional<bool> read_bool(const Job&,const char* name,const NativePropertyGuid&) noexcept;
+// Read-only occupied graph control with its supplying view. An inherited
+// value is identified explicitly; neither absence nor an asset default is zero.
+std::optional<NativeFloatObservation> read_occupied_float(const Job&,const char* name,const NativePropertyGuid&) noexcept;
 NativeBoolCommitReceipt commit_bool(NativeBoolCommit&,const Job&,const char* name,
     const NativePropertyGuid&,std::uint64_t serial,bool source,bool target) noexcept;
 // Connected to the existing authenticated client transition hook. Closing

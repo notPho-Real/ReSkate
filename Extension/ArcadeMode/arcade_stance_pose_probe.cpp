@@ -48,11 +48,24 @@ bool riding(const NoBailSkater& owner,const Physical& pose,std::uint64_t now) no
     for(unsigned i=0;i<3;++i){speed2+=pose.velocity[i]*pose.velocity[i];along+=pose.velocity[i]*pose.axis[i];}
     return speed2>=.25f && speed2<=64.f && std::abs(along)>=.85f*std::sqrt(speed2);
 }
+struct Reach {
+    std::optional<NativeFloatObservation> left{},right{};
+};
+Reach reach(const native_animation_jobs::Job& job) noexcept {
+    // IK config+ c0/c8 names these exact Float assets;1012fc0 reads them
+    // from the owning model view. They control foot-to-deck reach, not contact.
+    return {
+        native_animation_jobs::read_occupied_float(job,"Animation/Dingo/Float.IK.Physics.FootToDeck.Left.Reach",
+            {0x41b56c2b,0x38e0f8a4,0x2b6cb541,0xe038a4f8}),
+        native_animation_jobs::read_occupied_float(job,"Animation/Dingo/Float.IK.Physics.FootToDeck.Right.Reach",
+            {0xffdff150,0xbbb58a22,0x50f1dfff,0xb5bb228a})};
+}
 struct Row {
     std::uint64_t at{},serial{},level{};
     float elapsed{},delta{},weight{};
     NativeClipPoseResult sample{};
     Physical before{},after{};
+    Reach reach_before{},reach_after{};
     bool attempted{},restoring{};
 };
 struct Probe {
@@ -74,7 +87,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     const auto now=GetTickCount64(),until=p.until.load(std::memory_order_acquire);
     if(!until || now>until)return;
     Row row;row.at=now;row.serial=job.serial;row.level=job.level_epoch;row.delta=job.native.delta;
-    row.before=snapshot();row.elapsed=p.elapsed;
+    row.before=snapshot();row.elapsed=p.elapsed;row.reach_before=reach(job);
     if(enabled() || job.owner!=p.owner || (p.level && p.level!=job.level_epoch) || !riding(job.owner,row.before,now) ||
        !std::isfinite(job.native.delta) || job.native.delta<0 || job.native.delta>2.5f) {
         p.failed=true;p.restore_only=true;
@@ -94,7 +107,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     // These snapshots retain their original physics-step identity. Returning
     // from an animation job does not itself produce another physics observation.
     if(!row.attempted)row.sample.submission=submission.finish();
-    row.after=snapshot();row.restoring=p.restore_only;
+    row.after=snapshot();row.reach_after=reach(job);row.restoring=p.restore_only;
     if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
 }
 }
@@ -148,6 +161,13 @@ void tick() noexcept {
     }
     for(std::size_t i=0;i<count;++i) {
         const auto& row=rows[i];const auto& b=row.before;const auto& a=row.after;const auto& s=row.sample;
+        const auto log_reach=[&](const char* phase,const Reach& value) {
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE REACH: epoch={} job={} phase={} left_known={} left={} left_view=0x{:x} right_known={} right={} right_view=0x{:x} contact_verified=false.",
+                epoch,row.serial,phase,value.left.has_value(),value.left?value.left->value:0.f,value.left?value.left->view:0,
+                value.right.has_value(),value.right?value.right->value:0.f,value.right?value.right->view:0);
+        };
+        log_reach("before",row.reach_before);log_reach("after",row.reach_after);
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_forward={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
             epoch,row.at,row.serial,row.level,row.elapsed,row.delta,row.weight,row.attempted,row.restoring,
