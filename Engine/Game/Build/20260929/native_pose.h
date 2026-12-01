@@ -2,6 +2,20 @@
 #include <cstdint>
 #include <array>
 namespace dingosdk::game::build::v20260929::native_pose {
+// 41b9c20 names Static (1) and Game (5). Game lookup41b5800 can return
+// imported Static assets. 41b4870 takes output, u16 compartment, flags and
+// queues native unload through the manager's +50 slot. Guard this BEFORE
+// calling the original, not its asynchronous return. Static teardown4649f60
+// and level teardown464b450 both use it.
+inline constexpr std::uint16_t static_compartment=1,game_compartment=5;
+constexpr bool resident_compartment(std::uint16_t value) noexcept {
+    return value==static_compartment || value==game_compartment;
+}
+inline constexpr std::uintptr_t asset_unload=0x41b4870;
+inline constexpr std::array<unsigned char,19> asset_unload_prefix{
+    0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x45,0x8b,0xc8,
+    0x48,0x8b,0x0d,0xdd,0x94,0x59,0x03};
+
 // 73900 registers FeatureGameState. 41c3a0 reads its occupied view cell;
 // 11fd3f0 publishes the runtime and 11fcd90 destroys/unpublishes it.
 // 11fcc90 constructs the runtime. 11fd840 owns provider +10 and pose +18

@@ -2,10 +2,11 @@
 #include "native_bool_commit.h"
 #include "Engine/Game/Build/20260929/arcade_held_flip.h"
 #include "Engine/Game/Build/20260929/effects.h"
+#include "Engine/Game/Build/20260929/native_pose.h"
 
 namespace dingosdk {
 using NativePropertyGuid=std::array<std::uint32_t,4>;
-// The caller holds the Game-compartment lease and original local animation job.
+// The caller holds the guarded resident-compartment lease and original local animation job.
 // Lookup names alone cannot identify a writable per-player property. Require
 // the exported GUID, own resident compartment and exact Boolean descriptor.
 template<class Reader>
@@ -17,7 +18,7 @@ bool native_resident_bool_identity(Reader&& read,std::uintptr_t base,
     NativePropertyGuid guid{};std::uint16_t compartment{};std::uintptr_t type{},secondary{};
     return native_tag_binding_detail::pointer(base) && native_tag_binding_detail::pointer(descriptor) &&
         expected!=NativePropertyGuid{} && read(descriptor-c::asset_guid_prefix,guid) && guid==expected &&
-        read(descriptor+e::asset_compartment,compartment) && compartment==e::resident_compartment &&
+        read(descriptor+e::asset_compartment,compartment) && game::build::v20260929::native_pose::resident_compartment(compartment) &&
         read(descriptor+a::type,type) && type==base+a::bool_type &&
         read(descriptor+a::secondary_type,secondary) && secondary==base+a::bool_secondary;
 }

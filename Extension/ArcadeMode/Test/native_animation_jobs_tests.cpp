@@ -7,7 +7,7 @@
 namespace fixture {
 using namespace dingosdk;
 using namespace dingosdk::native_animation_jobs;
-unsigned checks{},visits{},submits{},batch_calls{},mode{},route{};
+unsigned checks{},visits{},submits{},batch_calls{},unload_calls{},mode{},route{};
 bool interested=true,owner_available=true;
 NoBailSkater owner;
 std::uintptr_t expected_batch{},expected_view{},expected_pose{},expected_caller{};
@@ -40,6 +40,16 @@ std::uintptr_t submit(std::uintptr_t output,std::uintptr_t builder,std::uintptr_
           "actual adapter preserves all six native arguments when unsupported or cancelled");
     check(GetLastError()==37,"original submit receives its incoming last error");
     SetLastError(91);return output;
+}
+std::uintptr_t unload(std::uintptr_t output,std::uintptr_t compartment,std::uintptr_t flags,std::uintptr_t fourth) {
+    ++unload_calls;
+    check(output==0x80000 && compartment==expected_pose && flags==0x90000 && fourth==0xa0000,
+          "unload hook preserves all four registers");
+    check(GetLastError()==31,"unload original receives the incoming last error");
+    check(level_available()!=game::build::v20260929::native_pose::resident_compartment(
+              static_cast<std::uint16_t>(compartment)),
+          "resident lifetime closes before the original queues native teardown");
+    SetLastError(73);return output;
 }
 std::uintptr_t batch(std::uintptr_t first,std::uintptr_t value,std::uintptr_t third,std::uintptr_t fourth) {
     ++batch_calls;
@@ -108,6 +118,14 @@ int main() {
         check(!executing && executing_owner==NoBailSkater{},"callback exit clears borrowed model and owner");
         check(batch_calls==1 && submits==(mode==3?3u:2u),"each original outer and inner call runs exactly once");
         check(visits==((mode==1 || mode==2 || mode==6 || mode==7)?0u:1u),"OFF and owner replacement prevent client execution");
+    }
+    r.unload=unload;
+    for(std::uintptr_t compartment:{0u,1u,4u,5u,6u,3006u,0x10001u,0x10005u}) {
+        before_level_transition(13);expected_pose=compartment;
+        const auto calls=unload_calls;SetLastError(31);
+        check(unload_hook(0x80000,compartment,0x90000,0xa0000)==0x80000 && GetLastError()==73,
+              "unload returns the original result and last error");
+        check(unload_calls==calls+1,"unload forwards exactly once");
     }
     check(!current_job({}),"no property access outside the original job callback");
     std::printf("native animation worker: %u checks passed\n",checks);

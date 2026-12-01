@@ -1,11 +1,12 @@
 #pragma once
+#include "Engine/Game/Build/20260929/native_pose.h"
 #include <atomic>
 #include <cstdint>
 #include <limits>
 #include <mutex>
 
 namespace dingosdk {
-// The existing before-level-transition hook is the teardown boundary. Close
+// Level departure and native resident-compartment unload are teardown boundaries. Close
 // admission first, then wait for the one local composition to release its
 // native objects. No asset reference or lifetime is inferred from readability.
 class NativePoseLifetime {
@@ -29,6 +30,10 @@ public:
         }
     };
     bool open() const noexcept {return open_.load(std::memory_order_acquire);}
+    void before_asset_unload(std::uint16_t compartment) noexcept {
+        if(game::build::v20260929::native_pose::resident_compartment(compartment))
+            before_level_transition(0);
+    }
     void before_level_transition(unsigned next) noexcept {
         const bool active=next==13 || next==21;
         if(!active)open_.store(false,std::memory_order_release);

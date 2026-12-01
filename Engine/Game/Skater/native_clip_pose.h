@@ -87,7 +87,7 @@ public:
                 result.asset_type=type;result.actual_guid=guid;
                 result.asset_compartment=compartment;result.asset_tags=tags;
                 return type==base+a::clip_asset_type && guid==request.guid &&
-                    compartment==e::resident_compartment && !(tags&~std::uintptr_t{4});
+                    game::build::v20260929::native_pose::resident_compartment(compartment) && !(tags&~std::uintptr_t{4});
             };
             if(!current_asset())return std::nullopt;
             result.stage=2;

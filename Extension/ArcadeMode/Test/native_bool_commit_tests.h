@@ -84,13 +84,13 @@ inline unsigned run() {
         NativeBoolCommitFunctions binding;
         check(!binding.bind([&](auto at,auto& value){return memory.read(at,value);},image),"unsupported function bytes refuse native publication");
     }
-    for(unsigned fault=0;fault<9;++fault) {
+    for(std::uint16_t compartment:{1,5})for(unsigned fault=0;fault<9;++fault) {
         auto memory=fixture(0,false);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         namespace e=game::build::v20260929::effects;
         namespace c=game::build::v20260929::arcade_held_flip;
         const NativePropertyGuid guid{1,2,3,4};
         memory.put(descriptor-c::asset_guid_prefix,fault==1?NativePropertyGuid{1,2,3,5}:guid);
-        memory.put(descriptor+e::asset_compartment,static_cast<std::uint16_t>(fault==2?4:e::resident_compartment));
+        memory.put(descriptor+e::asset_compartment,static_cast<std::uint16_t>(fault==2?4:compartment));
         unsigned lookups{};bool owned=fault!=3;
         auto current=[&]{return owned;};
         auto resolve=[&]{++lookups;if(fault==4)owned=false;return fault==5?std::uintptr_t{}:descriptor;};

@@ -855,3 +855,36 @@ half-turn quaternion with configured child fixups in pose kernel104F650. This is
 not authority to rotate the physical board. The original physics input frame
 separately consumes BoardBackwards XOR Mirrored, Mirrored and the fakie producer;
 those coordinate conventions must stay distinct in the physical trial.
+
+### Resident asset ownership correction after S11
+
+S11 ended before push or pose execution: its observer required a true
+TwoFeetOnBoard value, but the captured value came from a zero-key asset default.
+The old observer searched all compartment registries in reverse order, so that
+selection is not proof of the property used by the local Game graph. Native
+lookup41B5800 searches the Game registry first, then recursively searches its
+imports in forward order through3DB78D0/3DB7F60. The corrected private observer
+keeps other matches explicitly unattributed and never substitutes a later GUID
+match for the first native reference. S11's log baseline also occurred after
+that failed admission; its historical log rows do not establish an S11 action.
+The Core engineer restored the exact prior installation and all194 snapshots.
+
+The original riding input configuration independently identifies Mirrored as a
+Static-compartment1 asset. Game lookup may legitimately import that descriptor.
+Names alone did not establish its lifetime: Static teardown4649F60 and Game
+teardown464B450 both queue compartment unload through41B4870. The animation
+service now authenticates and hooks that wrapper, closes its resident lease
+before the original can queue teardown, and waits for current controller
+retirement. Static and Game assets can then use the same owning-job interfaces;
+streamed and other compartments remain unsupported. No asset pointer persists
+across jobs, and unload return cannot reopen admission. Native arguments,
+return values and LastError are preserved.
+
+Strict and address/undefined-behavior sanitizer runs each pass5,957 focused
+checks, including imported Static properties/clips and concurrent teardown.
+Windows validation remains pending for this change. No persistent stance
+publication is enabled. Route C remains preferred; the immediate native
+dependency is corrected read-only Game selection and clip residency, followed
+by physical crossing/support under the bounded existing clip transaction.
+Source/target riding configuration, coherent travel, persistent commitment and
+downstream native interpretation still require native acceptance.

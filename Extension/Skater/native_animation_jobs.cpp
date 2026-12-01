@@ -27,6 +27,7 @@ struct Runtime {
     NativeBoolCommitFunctions booleans;
     std::array<Batch,3> batch{};
     Submit submit{};
+    Batch unload{};
     std::atomic<bool> ready{};
     std::atomic<std::uint64_t> serial{};
     bool attempted{};
@@ -122,6 +123,16 @@ std::uintptr_t dispatch_submission(std::uintptr_t caller,std::uintptr_t output,s
     const auto result=continuation.finish();
     SetLastError(native_error);return result.native_result;
 }
+std::uintptr_t unload_hook(std::uintptr_t output,std::uintptr_t compartment,
+                           std::uintptr_t flags,std::uintptr_t fourth) {
+    const auto incoming=GetLastError();
+    auto& r=runtime();
+    // The native wrapper consumes DX. Unrelated streamed compartments do not
+    // close the resident lease. Preserve all arguments and the native result.
+    r.lifetime.before_asset_unload(static_cast<std::uint16_t>(compartment));
+    SetLastError(incoming);
+    return r.unload(output,compartment,flags,fourth);
+}
 std::uintptr_t submit_hook(std::uintptr_t output,std::uintptr_t builder,std::uintptr_t pose,
                           std::uintptr_t destination,std::uintptr_t view,std::uintptr_t profile) {
     return dispatch_submission(reinterpret_cast<std::uintptr_t>(_ReturnAddress()),
@@ -163,11 +174,13 @@ bool start(std::uintptr_t base,Client client) noexcept {
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base) ||
        !r.booleans.bind(read,base))return false;
-    const std::array<void*,4> replacements{reinterpret_cast<void*>(&batch_hook<0>),
+    auto unload_bytes=a::asset_unload_prefix;
+    if(!read(base+a::asset_unload,unload_bytes) || unload_bytes!=a::asset_unload_prefix)return false;
+    const std::array<void*,5> replacements{reinterpret_cast<void*>(&batch_hook<0>),
         reinterpret_cast<void*>(&batch_hook<1>),reinterpret_cast<void*>(&batch_hook<2>),
-        reinterpret_cast<void*>(&submit_hook)};
-    const std::array<std::uintptr_t,4> targets{base+a::model_jobs[0],base+a::model_jobs[1],
-                                            base+a::model_jobs[2],base+a::submit};
+        reinterpret_cast<void*>(&submit_hook),reinterpret_cast<void*>(&unload_hook)};
+    const std::array<std::uintptr_t,5> targets{base+a::model_jobs[0],base+a::model_jobs[1],
+                                            base+a::model_jobs[2],base+a::submit,base+a::asset_unload};
     for(std::size_t i=0;i<targets.size();++i) {
         void* original{};
         if(hook_prepare(reinterpret_cast<void*>(targets[i]),replacements[i],&original)!=HookOk) {
@@ -175,7 +188,8 @@ bool start(std::uintptr_t base,Client client) noexcept {
             return false;
         }
         if(i<r.batch.size())r.batch[i]=reinterpret_cast<Batch>(original);
-        else r.submit=reinterpret_cast<Submit>(original);
+        else if(i==r.batch.size())r.submit=reinterpret_cast<Submit>(original);
+        else r.unload=reinterpret_cast<Batch>(original);
     }
     // Apply inside the required batch so readiness reflects the transaction,
     // not just successful queuing. On failure remove our queued preparations.
