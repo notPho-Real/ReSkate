@@ -9,9 +9,9 @@ The validated 840c245b integration remains preserved independently.
 Shared native-grab source ca648e3430b9c75207c9370649935d11c8e2c4ed is published
 in [46758212953](https://github.com/notPho-Real/ReSkate/actions/runs/46758212953).
 Policy, Linux tests/integration, targeted checks and the Mac lab pass.
-Windows preflight and full runtime/integration remain in progress.
+Windows preflight also passes; full runtime/integration remains in progress.
 
-The next source batch connects eight existing single-press grab bindings in the
+Source b61e5d3e1561aa12678117d6c66f236371bbaac7 connects eight existing single-press grab bindings in the
 development Lua program. Its closed native profile names, cancellation policy,
 original B edge/release and delivered Ollie/Nollie handoff use the same journal
 and output reservation. Unsupported Madonna is refused, never substituted.
@@ -26,6 +26,14 @@ publication gaps, landing, conflicting input, focus loss and owner replacement.
 Actual API and host-test translation units compile locally; host tests include
 both permission-denial cases and unsupported-name/raw-ID rejection.
 Exact Windows execution and native gameplay remain pending.
+
+Camera orbit/recenter policy now lives in mod/plugin/camera_orbit.lua.
+A direct comparison against the preserved C++ implementation passes 303,800
+scalar checks at 30/60/120 Hz, including heading/pitch variation, exact neutral,
+reset, deadzones, rejected nonfinite frames, radius bounds and rigid-transform
+invariants. No native camera actuator was changed. Connecting the policy to the
+upstream follow-frame and exclusive camera lifecycle is still outstanding;
+this module alone does not establish a migrated working camera.
 
 The public package still activates only presentation. Repeated actions, rail,
 vert, complete combo handoffs, camera/rotation and complete lifecycle/packaging
