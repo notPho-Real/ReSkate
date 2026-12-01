@@ -3,6 +3,8 @@
 #include "balance_episode.h"
 #include "balance_input.h"
 #include "balance_release.h"
+#include "balance_turn_link.h"
+#include "revert_input.h"
 
 namespace dingosdk::skater_control {
 // One native output owner composed from the existing delivery, admission and
@@ -39,13 +41,36 @@ public:
         admission_.reset();episode_.reset();input_.cancel();
         return true;
     }
+    bool start_turn(const Frame& frame,RevertSide side,std::uint64_t sequence,
+                    std::uint64_t pressed_at,std::uint64_t now) noexcept {
+        if(!sequence || !pressed_at || pressed_at>now || now-pressed_at>150 ||
+           !input_.busy() || !episode_.actuatable(now) || !fresh(frame,now) ||
+           !same_owner(frame) || !frame.orientation.valid || frame.airborne || frame.rail_family ||
+           frame.state!=100 || frame.mode!=1 || (frame.stance_and_push&0x40u) ||
+           turn_.busy() || release_.pending())return false;
+        const bool mirror=!(frame.stance_and_push&game::build::v20260929::launches::stance_switch_mask);
+        if(!turn_.start(now,side,{direction_>0,mirror,false,
+            static_cast<std::int16_t>(direction_*20000),false},true))return false;
+        turn_link_={direction_,now,0,frame.owner_generation,frame.stance_and_push&0x20u,
+            sequence,frame.physics_step,frame.contact_generation,false};
+        turn_link_.orientation=frame.orientation;
+        return true;
+    }
+    // Native phase admission only. Physical board/body rotation remains the
+    // independent BalanceEpisode evidence contract, never this input receipt.
+    std::uint64_t pending_turn(const Frame& frame,std::uint64_t now) const noexcept {
+        return turn_link_.pending(now,BalanceTurnLink::Observation::from_frame(frame));
+    }
+    RevertPlayback::Output turn_output(const Frame& frame,std::uint64_t now,bool permitted) noexcept {
+        return turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
+    }
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
     bool reserve_vertical() const noexcept {return busy() || neutral_pending_ || release_.pending();}
     void stop() noexcept {
         neutral_pending_=neutral_pending_ || delivered_;
-        pending_=false;input_.cancel();
+        pending_=false;input_.cancel();turn_.cancel();turn_link_={};
     }
     void putdown(const Frame& frame,std::uint64_t now) noexcept {
         stop();
@@ -53,7 +78,8 @@ public:
     }
     void observe(const Frame& frame) noexcept {
         release_.retire_observed(frame.sampled_at,frame);
-        (void)episode_.observe(frame,0,frame.state==300);
+        turn_link_.observe(BalanceTurnLink::Observation::from_frame(frame));
+        (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300);
         if(episode_.ended())stop();
         const auto admitted=admission_.sample(frame.sampled_at,frame,frame.valid,input_.busy());
         episode_.admit(frame,admitted);
@@ -66,6 +92,17 @@ public:
         if(release_.pending()) {
             (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),false,frame.physics_step);
             if(release_.pending())return {true,false,0,false};
+        }
+        if(turn_link_.direction) {
+            if(!pending_turn(frame,now)) {turn_link_={};turn_.cancel();}
+            else if(!turn_link_.issued && turn_link_.confirmed_at && frame.state==100 && frame.mode==1) {
+                // Reattribute the same RS pressure only after original native
+                // 101->100 and corroborated fakie change. Successor contact
+                // still requires its independent original observation pair.
+                input_.cancel();
+                if(input_.request(now,direction_,false,true,false,turn_link_.started,sequence_))
+                    turn_link_.issued=true;
+            }
         }
         if(pending_) {
             if(now<at_ || now-at_>policy_.air_request_ms ||
@@ -88,7 +125,7 @@ public:
             support=episode_.pose();
         const bool was=input_.busy();
         auto value=input_.sample(now,support,false,false,episode_.established(),false,
-            held_direction,same_flight(frame),false);
+            held_direction,same_flight(frame),pending_turn(frame,now)!=0);
         if(was && !input_.busy())neutral_pending_=neutral_pending_ || delivered_;
         if(!value.owns_stick && neutral_pending_)return {true,false,0,false};
         return value;
@@ -102,10 +139,13 @@ public:
         }
         if(!input_.busy() || output.y!=input_.requested()*20000 || !fresh(frame,now))return;
         delivered_=true;
+        const BalanceAdmission::Transition successor=turn_link_.issued?
+            BalanceAdmission::Transition{turn_link_.owner,turn_link_.step,turn_link_.contact,turn_link_.confirmed_at}:
+            BalanceAdmission::Transition{};
         const BalanceAdmission::Delivery delivery{true,true,input_.from_air(),input_.held_air(),
-            input_.air_episode_owned(),input_.requested(),input_.requested_at(),input_.recognized_at(),{}};
+            input_.air_episode_owned(),input_.requested(),input_.requested_at(),input_.recognized_at(),successor};
         admission_.observe(now,frame,delivery,true);
-        (void)episode_.delivery(frame,{true,true,input_.requested(),input_.requested_at(),{}},true);
+        (void)episode_.delivery(frame,{true,true,input_.requested(),input_.requested_at(),successor},true);
     }
     BalanceReceipt receipt(std::uint64_t now) const noexcept {
         return {pending_,input_.busy(),episode_.actuatable(now),episode_.airborne(),episode_.ended(),
@@ -144,6 +184,8 @@ private:
     BalanceAdmission admission_;
     BalanceEpisode episode_;
     BalanceRelease release_;
+    BalanceTurnLink turn_link_;
+    RevertPlayback turn_;
     Frame origin_{};
     int direction_{};
     std::uint64_t at_{},sequence_{};

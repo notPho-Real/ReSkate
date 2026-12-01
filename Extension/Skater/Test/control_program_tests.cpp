@@ -723,13 +723,14 @@ int main(){
     program::cancel_all();fixture::reset_frame();
     auto wrong_axis=projected;wrong_axis.axis_projection->horizontal=true;
     check(!program::configure("test",wrong_axis,500000).empty(),"a rule cannot reinterpret an unrelated projection axis");
-    for(bool nose:{false,true})for(unsigned rate:{30u,60u,120u}) {
+    for(bool leading:{false,true})for(bool nose:{false,true})for(unsigned rate:{30u,60u,120u}) {
         program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
         skater_control::State native;
         const auto base=600000u+rate*1000u+(nose?200000u:0u);
+        bool fakie{};
         const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts,int id=-1) {
-            skater_control::Sample sample{true,state,state>=200?2u:1u};sample.words[1]=contacts;
-            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.f/static_cast<float>(rate));
+            skater_control::Sample sample{true,state,state>=200?2u:1u};sample.words[1]=contacts;sample.words[0]=leading?0x20:0;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.f/static_cast<float>(rate),{true,fakie});
             if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/static_cast<float>(rate),false});
         };
         publish(base,100,0xc000);
@@ -742,7 +743,23 @@ int main(){
         controlled.rules.push_back(balance_rule);
         auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
         follow.pattern.window_ms=300;controlled.rules.push_back(follow);
+        controlled.capture_triggers=3;
+        for(const std::int16_t code:{0,1,2,3,4,6,7,8,9}) {
+            program::Rule turn;
+            turn.action=(code==1 || code==4 || code==7)?program::Action::balance_turn_backside:
+                program::Action::balance_turn_frontside;
+            turn.direction=code;turn.pattern.required_tags=2;turn.pattern.priority=2;turn.pattern.window_ms=150;
+            turn.pattern.count=1;turn.pattern.steps[0]={input::ControlSource::triggers,1,input::ControlEdge::press};
+            controlled.rules.push_back(turn);
+        }
         check(program::configure("test",controlled,base).empty(),"Lua-declared balance and launch share one native input owner");
+        program::observe(0,up,base,true);
+        auto rt=up;rt.right_trigger=255;
+        const auto ground_requests=program::status("test")->requests;
+        program::observe(0,rt,base,true);masked=rt;program::mask(0,masked);
+        check(program::status("test")->requests==ground_requests && !masked.left_x && !masked.left_y &&
+            !masked.right_x && !masked.right_y && !masked.right_trigger,
+            "ordinary ground trigger cannot borrow a later balance or execute a ground Revert");
         program::observe(0,up,base,true);
         auto first=up;first.left_y=nose?-20000:20000;
         auto terminal_pad=up;terminal_pad.left_x=15000;terminal_pad.left_y=nose?20000:-20000;
@@ -771,6 +788,36 @@ int main(){
             const auto receipt=program::status("test")->balance;
             check(receipt.supported && receipt.holding && receipt.episode && masked.right_y==(nose?20000:-20000),
                 "original attributed truck contact sustains input beyond the three-second minimum");
+        }
+        const auto balance_identity=program::status("test")->balance;
+        for(bool backside:{false,true}) {
+            const auto started=at+1;
+            auto turn_pad=rt;turn_pad.left_x=backside?-20000:0;
+            const auto requests=program::status("test")->requests;
+            program::observe(0,turn_pad,started,true);masked=turn_pad;program::mask(0,masked);
+            check(program::status("test")->requests==requests+1 && masked.left_x==((backside!=leading)?32767:-32767) &&
+                !masked.left_y && masked.right_y==(nose?20000:-20000) && !masked.right_trigger,
+                "original trigger direction chooses the mirrored native turn while retaining supported RS");
+            for(unsigned i=1;i<=rate;++i) {
+                at=started+static_cast<std::uint64_t>(i)*1000/rate;
+                if(i==rate/2)fakie=!fakie;
+                publish(at,i<rate/2?101:100,nose?0x8000:0x4000);
+                // Held RT and changed LS cannot create another command or
+                // change the direction already chosen by its original edge.
+                program::observe(0,rt,at,true);
+                check(program::hold("test",program::Hold::balance,true,at,balance_identity.input_sequence).empty(),
+                    "same original balance renewal continues through native turn ownership");
+                masked=rt;program::mask(0,masked);
+                const auto turn_balance=program::status("test")->balance;
+                check(turn_balance.holding && turn_balance.episode==balance_identity.episode &&
+                    turn_balance.input_sequence==balance_identity.input_sequence && masked.right_y==(nose?20000:-20000),
+                    "native 101 and successor keep one balance episode and same physical pressure");
+                if(i<rate/2+2)check(!turn_balance.supported,
+                    "turn receipt or first returning contact cannot certify supported successor balance");
+            }
+            check(program::status("test")->balance.supported && program::status("test")->requests==requests+1,
+                "two original successor contacts restore support without replaying held RT");
+            program::observe(0,up,at,true);masked=up;program::mask(0,masked);
         }
         check(!program::hold("other",program::Hold::balance,true,at).empty(),"foreign plugin cannot renew balance");
         program::hold("other",program::Hold::balance,false,at);
@@ -871,6 +918,63 @@ int main(){
             check(!stopped || !stopped->balance.holding,
                 "expired renewal or native interlock releases balance without renewing recognition");
         }
+    }
+
+    for(unsigned scenario=0;scenario<10;++scenario) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        const auto base=1200000u+scenario*10000u;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
+        fixture::observed.orientation={true,false};
+        auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;
+        controlled.capture_triggers=3;
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        program::Rule turn;turn.action=program::Action::balance_turn_frontside;
+        turn.pattern.required_tags=2;turn.pattern.priority=2;turn.pattern.window_ms=150;
+        turn.pattern.count=1;turn.pattern.steps[0]={input::ControlSource::triggers,1,input::ControlEdge::press};
+        controlled.rules.push_back(turn);
+        check(program::configure("test",controlled,base).empty(),"negative turn fixture acquires one input owner");
+        program::observe(0,up,base,true);
+        auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
+        program::observe(0,first,base+1,true);program::observe(0,opposite,base+2,true);
+        masked=opposite;program::mask(0,masked);
+        fixture::observed.contacts=0x4000;++fixture::observed.contact_generation;
+        fixture::step(base+18);program::observe(0,up,base+18,true);masked=up;program::mask(0,masked);
+        check(program::status("test")->balance.supported,"negative fixture first establishes real observed support");
+        const auto before=program::status("test")->requests;
+        auto rt=up;rt.right_trigger=255;
+        auto at=base+19;
+        if(scenario==0)fixture::observed.orientation={};
+        if(scenario==1) {fixture::observed.contacts=0xc000;fixture::step(base+19);}
+        if(scenario==2)++fixture::observed.owner_generation;
+        if(scenario==3)fixture::gesture_permitted=false;
+        if(scenario==4) {fixture::observed.airborne=true;fixture::observed.state=201;fixture::step(base+19);}
+        if(scenario==5) { // An unchanged held trigger is not another original edge.
+            program::observe(0,rt,base+18,true);masked=rt;program::mask(0,masked);
+            check(program::status("test")->requests==before+1,"first valid press is admitted once");
+        }
+        if(scenario==6)at=base+200;
+        if(scenario==7)at=base+103; // Original frame still fresh but Lua hold lease expired.
+        if(scenario==8)fixture::action_published=false;
+        if(scenario==9) {
+            program::hold("test",program::Hold::balance,false,base+18,program::status("test")->balance.input_sequence);
+        }
+        program::observe(0,rt,at,true);masked=rt;program::mask(0,masked);
+        const auto rejected=program::status("test");
+        check((scenario==2 && !rejected) || (rejected && rejected->requests==before+(scenario==5?1u:0u)),
+            "unsupported, interrupted, stale, foreign or held trigger cannot admit a new turn");
+        if(scenario!=5)check(!masked.left_x && !masked.left_y,
+            "a refused turn never emits the native trajectory");
+        fixture::gesture_permitted=fixture::action_published=true;
+        fixture::observed.orientation={true,false};fixture::observed.airborne=false;
+        fixture::observed.state=100;fixture::observed.contacts=0x4000;
+        fixture::step(at+17);program::observe(0,rt,at+17,true);masked=rt;program::mask(0,masked);
+        const auto returned=program::status("test");
+        check((scenario==2 && !returned) || (returned && returned->requests==before+(scenario==5?1u:0u)),
+            "returning support or observation cannot replay the held rejected trigger");
+        program::release("test");masked=rt;
+        check(!program::mask(0,masked) && masked==rt,"unload during a turn restores original controls exactly");
     }
     std::cout<<checks<<" production control program checks passed\n";
 }

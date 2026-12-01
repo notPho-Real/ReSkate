@@ -13,7 +13,7 @@ function Program.definition(controller)
         and controller >= 0 and controller <= 3, "an original controller is required")
     local definition = {
         controller = controller,
-        capture_buttons = 0x5000, capture_triggers = 1,
+        capture_buttons = 0x5000, capture_triggers = 3,
         gates = {positive_x=13057, negative_x=12800,
             positive_y=12800, negative_y=13057, trigger=31},
         control_order = {13,14,15,12,8,16,6,9,17,7},
@@ -43,6 +43,14 @@ function Program.definition(controller)
                     {source="direction",code=if nose then 8 else 2,edge="press"}},
             })
         end
+    end
+    for _,direction in {0,1,2,3,4,6,7,8,9} do
+        table.insert(definition.rules,{
+            action=if direction==1 or direction==4 or direction==7 then
+                "balance_turn_backside" else "balance_turn_frontside",
+            context="grounded",direction=direction,priority=2,window_ms=150,
+            steps={{source="trigger",code=1,edge="press"}},
+        })
     end
     return definition
 end

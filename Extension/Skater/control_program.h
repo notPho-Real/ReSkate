@@ -13,12 +13,13 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside };
 struct Rule {
     input::SequenceProgram::Rule pattern{};
     Action action{};
     bool after_release{}; // Retain a ground command only for this program's owned pop.
     std::uint32_t decision_controls{}; // Physical channels that invalidate a script selection.
+    std::optional<std::int16_t> direction; // Normalized direction at the original terminal edge; zero is neutral.
 };
 struct Definition {
     unsigned controller{};

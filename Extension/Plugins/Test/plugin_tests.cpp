@@ -7471,6 +7471,41 @@ void plugins_compile_bounded_input_programs() {
     }
     check(balance_environment.fake.input_program_writes==1,
         "balance observation and input permissions precede native configuration");
+    const auto turning=balanced+R"(
+        local function turning()
+            local d=balanced()
+            d.capture_triggers=3
+            d.rules={{action="balance_turn_frontside",context="grounded",direction=0,
+                priority=2,window_ms=150,steps={{source="trigger",code=1,edge="press"}}}}
+            return d
+        end
+    )";
+    balance_host.apply({script("balance_turn_program",turning+R"(
+        local d=turning()
+        assert(reskate.input.program(d))
+        d.rules[1].action="balance_turn_backside";d.rules[1].direction=7
+        assert(reskate.input.program(d))
+        for _,value in {-1,5,10,0.5,0/0,math.huge,"0",false} do
+            d.rules[1].direction=value
+            assert(not pcall(reskate.input.program,d))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(balance_host,"balance_turn_program",balance_environment);
+    check(balance_environment.fake.input_program_writes==3 &&
+        balance_environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::balance_turn_backside &&
+        balance_environment.fake.input_program->rules[0].direction==7,
+        "native balance turn and original terminal direction survive host validation");
+    for(const auto permissions:{R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        balance_host.apply({script("denied_balance_turn",turning+R"(
+            assert(not pcall(reskate.input.program,turning()))
+        )",permissions)});
+        running(balance_host,"denied_balance_turn",balance_environment);
+    }
+    check(balance_environment.fake.input_program_writes==3,
+        "a native balance turn never bypasses any observation or control permission");
+
     }
     const auto reads = environment.fake.input_program_reads;
     for (const auto permission : {R"("input.write")", R"("skater.control")", ""}) {

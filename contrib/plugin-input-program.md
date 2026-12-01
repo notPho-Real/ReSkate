@@ -366,6 +366,33 @@ unsupported requests refuse. Unload/replacement cancels only this program's
 pending impact atomically by serial, and releases its reserved controller output.
 
 The standalone development module combines this delivery with its Luau Manual
-balance policy. Pivot, vert handoff and authoritative native banking integration
-are separate remaining migration work; the public entrypoint still does not
+balance policy and original-RT Pivot binding. Vert handoff and authoritative native banking integration
+remain migration work; the public entrypoint still does not
 enable an incomplete gameplay implementation.
+
+
+## Supported balance turns
+
+The balance_turn_frontside and balance_turn_backside actions reuse the existing
+native turn playback and successor-contact history. They require a declared
+balance policy, original grounded context and a captured terminal button/trigger
+press. They cannot initiate an ordinary ground Revert: current independently
+supported balance, the original same-owner physics frame, corroborated native
+orientation and an unexpired balance renewal lease are mandatory.
+
+An optional rule direction selects the normalized direction at the original
+terminal edge (zero for neutral; 1–9 excluding 5 for directions). Later stick
+motion cannot redirect that edge. The plugin owns directional bindings and
+priorities; the native kernel retains exclusive journal consumption.
+
+Native state101 entry retires the request deadline; a contiguous original
+101-to100 return with a corroborated fakie change admits successor pressure.
+The existing balance episode still needs two subsequent consecutive original
+truck-contact observations to restore support. Neither phase admission nor
+the fakie change proves physical board/body rotation or scoring.
+
+The same original balance input and episode retain pressure through the turn.
+Luau pauses dynamics while support is unavailable and retains the meter; it
+does not reset balance duration at the successor. Cancellation, owner replacement,
+native interlock loss, expired renewal and unload stop playback. Rejected and
+held triggers cannot become delayed turns when support returns.

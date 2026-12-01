@@ -22,17 +22,24 @@ accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
 assert(definition.controller == 2 and definition.capture_buttons == 0x5000)
-assert(definition.capture_triggers == 1 and definition.rules[1].action == "kickflip")
+assert(definition.capture_triggers == 3 and definition.rules[1].action == "kickflip")
 assert(definition.rules[1].context == "airborne" and definition.rules[1].window_ms == 300)
 assert(definition.rules[1].steps[1].code == 14 and definition.gates.trigger == 31)
 assert(definition.rules[2].after_release and definition.rules[3].action=="select_held" and definition.rules[3].decision_controls==0x10000)
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==7 and definition.balance.acquisition_ms==1200)
+assert(#definition.rules==16 and definition.balance.acquisition_ms==1200)
 assert(definition.rules[4].action=="balance_rear" and definition.rules[4].context=="grounded")
 assert(definition.rules[5].action=="balance_front" and definition.rules[6].context=="airborne")
 assert(definition.rules[4].opposed_axis and definition.rules[4].inclusive_boundary)
+for index,direction in {0,1,2,3,4,6,7,8,9} do
+    local rule=definition.rules[index+7]
+    assert(rule.direction==direction and rule.context=="grounded" and rule.window_ms==150)
+    assert(rule.action==(if direction==1 or direction==4 or direction==7 then
+        "balance_turn_backside" else "balance_turn_frontside"))
+    assert(rule.steps[1].source=="trigger" and rule.steps[1].code==1)
+end
 assert(definition.control_order[1] == 13 and definition.control_order[2] == 14)
 local count = #calls
 assert(not instance:start(2) and #calls == count)

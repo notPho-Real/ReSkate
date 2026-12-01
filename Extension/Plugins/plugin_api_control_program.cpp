@@ -137,11 +137,20 @@ int configure(lua_State* L) {
         else if(action=="select_held")rule.action=control_program::Action::select_held;
         else if(action=="balance_rear")rule.action=control_program::Action::balance_rear;
         else if(action=="balance_front")rule.action=control_program::Action::balance_front;
+        else if(action=="balance_turn_frontside")rule.action=control_program::Action::balance_turn_frontside;
+        else if(action=="balance_turn_backside")rule.action=control_program::Action::balance_turn_backside;
         else luaL_error(L,"unsupported native action");
         if(context=="airborne")rule.pattern.required_tags=1;
         else if(context=="grounded")rule.pattern.required_tags=2;
         else if(context=="rail")rule.pattern.required_tags=4;
         else luaL_error(L,"context is airborne, grounded or rail");
+        lua_getfield(L,row,"direction");
+        if(!lua_isnil(L,-1)) {
+            const auto direction=integer(L,-1,9,"terminal direction");
+            if(direction==5)luaL_error(L,"terminal direction is zero or a direction code");
+            rule.direction=static_cast<std::int16_t>(direction);
+        }
+        lua_pop(L,1);
         rule.after_release=boolean_field(L,row,"after_release");
         rule.decision_controls=number_field(L,row,"decision_controls",0x3ffffu);
         rule.pattern.priority=static_cast<std::uint16_t>(number_field(L,row,"priority",65535));

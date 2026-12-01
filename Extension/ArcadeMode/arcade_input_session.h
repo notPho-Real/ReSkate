@@ -8,6 +8,7 @@
 #include "arcade_native_grab_lease.h"
 #include "arcade_rail_pop.h"
 #include "arcade_held_flip.h"
+#include "Engine/Game/Skater/balance_turn_link.h"
 
 namespace dingosdk::arcade_mode {
 struct InputAdmission {
@@ -102,35 +103,11 @@ public:
     // 0x20 identifies the leading foot, not rotation into fakie: it need not
     // change during a native180 (see grind_exit.h). No score/FS/BS is inferred.
     void observe_manual_transition(const InputNativeContext& frame) noexcept {
-        auto& link=revert_link_;
-        if(!link.direction || link.confirmed_at)return;
-        if(!frame.required || !frame.valid || frame.generations.owner!=link.owner ||
-            manual_revert_expired(frame.sampled_at) ||
-            frame.airborne || frame.rail_family || frame.flip.mode!=1 ||
-            (frame.flip.stance&0x40u) || (frame.flip.state!=100 && frame.flip.state!=101)) {
-            link.transition_step=0;return;
-        }
-        if(frame.physics_step<=link.step || frame.physics_step<=link.observed_step)return;
-        if(link.observed_step && (frame.physics_step!=link.observed_step+1 ||
-            frame.sampled_at<link.observed_at || frame.sampled_at-link.observed_at>150))link.transition_step=0;
-        link.observed_step=frame.physics_step;link.observed_at=frame.sampled_at;
-        if(frame.flip.state==101){link.native_started=true;link.transition_step=frame.physics_step;return;}
-        if(link.transition_step && frame.physics_step>link.transition_step) {
-            if(!link.returned_at)link.returned_at=frame.sampled_at;
-            if(link.orientation.valid && frame.orientation.valid &&
-                link.orientation.fakie!=frame.orientation.fakie)link.confirmed_at=frame.sampled_at;
-        }
-        else if(link.native_started)
-            link={}; // A return across an observation gap cannot fabricate acknowledgment.
+        revert_link_.observe(turn_observation(frame));
     }
     // This is an admitted transition lease, not a revert success or score event.
     std::uint64_t pending_manual_revert(std::uint64_t now,const InputNativeContext& frame) const noexcept {
-        const bool pending=revert_link_.direction && frame.required && frame.fresh(now) &&
-            frame.generations.owner==revert_link_.owner && !manual_revert_expired(now) && !frame.airborne && !frame.rail_family &&
-            (frame.flip.state==100 || frame.flip.state==101) && frame.flip.mode<=1 && !(frame.flip.stance&0x40u);
-        // The admitted request clock identifies this link. A later RT can
-        // replace a completed link before any native step observes no link.
-        return pending ? revert_link_.started : 0;
+        return revert_link_.pending(now,turn_observation(frame));
     }
     std::int32_t authored_air_followup(std::uint64_t now,const InputNativeContext& frame) const noexcept {
         return air_action_ && frame.required && frame.fresh(now) && frame.airborne &&
@@ -899,17 +876,12 @@ private:
         out.action.pad.owns_right_stick=true;out.action.pad.right_y=control.right_y;
         out.action.owned=true;out.command_busy=true;out.footplant_owned=true;
     }
-    bool manual_revert_expired(std::uint64_t now) const noexcept {
-        const auto& link=revert_link_;
-        if(now<link.started)return true;
-        if(link.confirmed_at)return now<link.confirmed_at || now-link.confirmed_at>1100;
-        if(link.returned_at)return now<link.returned_at || now-link.returned_at>1100;
-        // The request deadline is retired by ORIGINAL native transition entry.
-        // Its ongoing state still needs fresh same-owner observations at every
-        // consumer. A long native revert is not an expired manual. Only the
-        // observed return starts the separate successor-acquisition deadline.
-        return !link.native_started && now-link.started>1500;
+    static skater_control::BalanceTurnLink::Observation turn_observation(const InputNativeContext& f) noexcept {
+        return {f.required && f.valid,f.generations.owner,f.generations.contact,f.generations.action,
+            f.physics_step,f.sampled_at,f.airborne,f.rail_family,f.flip.state,f.flip.mode,
+            f.flip.stance,f.orientation};
     }
+    bool manual_revert_expired(std::uint64_t now) const noexcept {return revert_link_.expired(now);}
     static TrickDirection direction(std::int16_t code) noexcept {
         switch (code) {
         case 1: return TrickDirection::down_left; case 2: return TrickDirection::down; case 3: return TrickDirection::down_right;
@@ -1419,10 +1391,7 @@ private:
         if (!direction || !manual_flight_continues()) return false;
         return manual_direction_held(direction);
     }
-    struct RevertLink {int direction{};std::uint64_t started{},confirmed_at{},owner{};
-        std::uint32_t stance{};std::uint64_t recognition{},step{},contact{};bool issued{};
-        std::uint64_t transition_step{},observed_step{},observed_at{};
-        bool native_started{};NativeOrientation orientation{};std::uint64_t returned_at{};} revert_link_;
+    skater_control::BalanceTurnLink revert_link_;
     bool revert_trigger_owned_{};
     LandingManualPreparation landing_manual_{};
     bool landing_manual_ready_{};

@@ -31,7 +31,7 @@ Host tests add schema, exact identities and all four permission-denial cases.
 All 14 focused input/plugin/core suites pass. The 5,474 production checks also
 pass strict warnings and ASan/UBSan; actual plugin API and host-test translation
 units compile locally. Full Windows validation is pending the next CI run.
-This source is not native-verified. Pivot, vert-to-balance handoff, native combo
+This source is not native-verified. Physical Pivot acceptance, vert-to-balance handoff, native combo
 bank integration and activation of the complete gameplay plugin remain migration
 work. No owner-ready candidate or new physical acceptance is claimed.
 
@@ -39,8 +39,10 @@ work. No owner-ready candidate or new physical acceptance is claimed.
 
 Published Manual connection: 73902f8c8ac15ae76a86fa4f390f62da938e7e27,
 [CI 46739023217](https://github.com/notPho-Real/ReSkate/actions/runs/46739023217).
-Targeted, policy, macOS lab and Linux gates have passed; Windows preflight and
-full runtime/integration were still running at this update.
+All gates passed, including Windows preflight, full runtime/integration and installer.
+The subsequent 601215ddffef0a4866a66da0cf547b275173f7d4 parity/lifecycle batch
+is published in [CI 46741525153](https://github.com/notPho-Real/ReSkate/actions/runs/46741525153);
+its full build was still running at this update.
 
 A retained-source comparison corrected two migration differences: original
 right-stick camera input no longer cancels native balance pressure, and missing,
@@ -59,6 +61,30 @@ The 5,496 production input-program checks pass strict warnings and ASan/UBSan.
 The composed Lua poll covers original interval consumption, support suspension,
 six-second normal/Nose balance, delayed endpoints and push suppression.
 No new native gameplay acceptance is claimed for these follow-ups.
+
+### Native Pivot connection
+
+The development Luau program now declares contextual RT Pivot direction.
+A generic terminal-direction condition retains the original input direction;
+the SDK requires independently supported balance and the same original native
+owner/frame. Ordinary ground RT remains deferred and never executes a Revert.
+
+Both the accepted controller and the new connection now share the exact native
+101-to100 successor-history implementation. The turn retains the original
+balance input/episode and native RS pressure, then requires two consecutive
+original successor contacts before restoring support. Lua suspends dynamics
+during the turn and retains its meter. A new regression identified and fixed
+admission after an expired Lua balance-renewal lease.
+
+The production fixture covers six-second Manual/Nose episodes, both native
+mirroring states, front/back turns, continued balance, Ollie and immediate
+takeoff flip at 30/60/120Hz. It also covers missing orientation/support,
+native conflicts, owner replacement, held triggers, stale observation,
+expired renewal and unload. 14,940 checks pass strict warnings and ASan/UBSan; all 15 affected input, Lua,
+lifecycle and retained Revert handoff suites pass. Actual API/host-test translation units compile; host tests include invalid
+directions and all four permission-denial cases. These are delivery and
+ownership tests, not new native physical Pivot acceptance. Board/body rotation,
+native score and complete migrated gameplay remain exact-candidate native gates.
 
 ## Latest migration checkpoint
 
@@ -121,7 +147,8 @@ Exact replay against the preserved C++ policy passes normal/Nose episodes at
 30/60/120Hz, six-second simulations, neutral/held input, first-second protection,
 successor transfer, reset/re-entry, invalid samples and both endpoints.
 This is policy equivalence only. Native support/admission is connected in the current development batch above;
-Pivot handoff remains outstanding. No physical Manual acceptance is inferred.
+Pivot delivery/handoff is connected in the development batch above; native
+physical acceptance remains outstanding. No physical Manual acceptance is inferred.
 
 The SDK now retains 256 original physics intervals for the active input owner
 and exposes bounded 32-row pages. Cursor session/epoch/sequence identities are
@@ -136,8 +163,8 @@ SDK capabilities. Existing Arcade wrappers retain their input-conflict policy,
 700ms unbound-air request and 1200ms initial acquisition limits. Original
 confirmed-contact continuation, transition-link proof and no gameplay duration
 timeout are preserved. Existing balance-entry/join and controller session/
-lifecycle suites pass against the shared classes. Public balance action delivery is connected in the current batch; Pivot handoff
-is still to connect. These internal classes do not grant
+lifecycle suites pass against the shared classes. Public balance action delivery and Pivot handoff
+are connected in the development batches above. These internal classes do not grant
 plugins a way to manufacture a delivery or completion receipt.
 
 The interval adapter passes 306 checks (also strict ASan/UBSan); all fourteen

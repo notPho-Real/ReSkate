@@ -30,6 +30,7 @@ struct Event {
     std::uint32_t owners{};
     skater_control::Frame origin{};
     input::DirectionQualification projection{};
+    std::int16_t direction{};
 };
 struct PressRecord {
     Event press{},release{};
@@ -79,6 +80,9 @@ void cancel_owned_balance_bail() noexcept {
 std::int16_t balance_entry_direction{};
 bool balance_handoff{};
 bool balance_action(Action action) noexcept {return action==Action::balance_rear || action==Action::balance_front;}
+bool balance_turn(Action action) noexcept {
+    return action==Action::balance_turn_frontside || action==Action::balance_turn_backside;
+}
 bool balance_conflict() noexcept {
     if(!balance || !program->definition.balance)return false;
     const auto& policy=*program->definition.balance;
@@ -281,12 +285,24 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             if(code!=definition.axis_projection->positive_code() && code!=definition.axis_projection->negative_code())
                 return "opposed throws must use the configured projection axis";
         }
+        if(rule.direction && (*rule.direction<0 || *rule.direction>9 || *rule.direction==5))
+            return "invalid terminal direction";
+        if(balance_turn(rule.action)) {
+            if(!definition.balance || rule.pattern.required_tags!=2 || !rule.pattern.count ||
+               rule.pattern.count>input::SequenceProgram::maximum_steps || rule.pattern.opposed_axis)
+                return "a balance turn requires a declared policy and original ground press";
+            const auto terminal=rule.pattern.steps[rule.pattern.count-1];
+            const auto control=channel(terminal);
+            if(terminal.edge!=input::ControlEdge::press || control>=18 ||
+               (control<16?!(definition.capture_buttons&(1u<<control)):!(definition.capture_triggers&(1u<<(control-16)))))
+                return "a balance turn requires a captured terminal press";
+        }
         if(balance_action(rule.action) && (!definition.balance || !rule.pattern.opposed_axis ||
            (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=2)))
             return "balance requires a declared policy and original opposing throws";
-        if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action) && !balance_action(rule.action))
+        if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
             return "unsupported native action";
-        if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || rule.pattern.required_tags!=2))
+        if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || balance_turn(rule.action) || rule.pattern.required_tags!=2))
             return "a released-pop follow-up requires an original ground action";
         if(rule.decision_controls&~0x3ffffu || (rule.decision_controls && !selected_launch(rule.action)))
             return "invalid decision dependency controls";
@@ -306,6 +322,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             needs_gestures=true;
         }
         rules[index]=rule.pattern;rules[index].command=static_cast<std::uint32_t>(index+1);
+        if(rule.direction)rules[index].required_tags|=1u<<(8+*rule.direction);
     }
     const auto compiled=input::SequenceProgram::make(std::span(rules).first(definition.rules.size()));
     if(!compiled)return "invalid input sequence rule";
@@ -589,7 +606,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const auto projection=program->definition.axis_projection?program->definition.axis_projection->sample(raw):std::int16_t{0};
     const auto emit=[&](input::ControlToken token) noexcept {
         const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
-        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0}},now);
+        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
@@ -635,9 +652,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
         for(const auto& event:journal.events())if(event.sequence==sequence) {
             if(!event.origin.valid)return std::nullopt;
-            // Native phase tags only. These are neither named trick nor physical
+            // Original phase/direction tags only. Neither is named-trick or physical
             // balance/landing acceptance; action admission below is independent.
-            return event.origin.rail_family?4u:event.origin.airborne?1u:2u;
+            return (event.origin.rail_family?4u:event.origin.airborne?1u:2u) | (1u<<(8+event.direction));
         }
         return std::nullopt;
     },[](const Event& event){return event.projection;});
@@ -684,6 +701,22 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // Claim once even if native execution refuses. The same physical command
     // must not replay after landing or after a conflicting action ends.
     if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
+    if(balance_turn(action)) {
+        // A ground tag grants no balance authority. Both original press and
+        // current observation must identify this same supported native episode.
+        if(!balance || !balance_until || now>=balance_until || balance_conflict() || gesture_playback.busy() || pending_decision.active ||
+           !actor::permits_gesture(session,rider) || !origin.valid || !current.valid ||
+           origin.airborne || current.airborne || origin.rail_family || current.rail_family ||
+           origin.owner!=current.owner || origin.owner_generation!=current.owner_generation ||
+           origin.physics_step!=current.physics_step || origin.contact_generation!=current.contact_generation ||
+           origin.action_generation!=current.action_generation || origin.orientation!=current.orientation)return;
+        const auto side=action==Action::balance_turn_backside?skater_control::RevertSide::backside:
+            skater_control::RevertSide::frontside;
+        if(balance->start_turn(current,side,terminal,original->at,now)) {
+            push_until=0;push_delivered=false;++progress.requests;
+        }
+        return;
+    }
     if(balance_action(action)) {
         if(!balance || balance_conflict() || gesture_playback.busy() || pending_decision.active ||
            !actor::permits_gesture(session,rider) || !current.valid || !origin.valid)return;
@@ -771,6 +804,12 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         if(value.owns_stick) {
             output.right_x=0;output.right_y=value.y;
             balance->delivered(captured.origin,physical_at,value);
+        }
+        const auto turn=balance->turn_output(captured.origin,physical_at,actor::permits_gesture(session,rider));
+        if(turn.owns_sticks) {
+            output.left_x=turn.left_x;output.left_y=turn.left_y;
+            output.right_x=turn.right_x;output.right_y=turn.right_y;
+            output.left_trigger=turn.left_trigger;output.right_trigger=turn.right_trigger;
         }
     }
     if(gesture_playback.busy()) {
