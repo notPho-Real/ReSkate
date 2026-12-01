@@ -167,3 +167,11 @@ cannot replace it because they omit native identity, context and hold sectors.
 The initial input program supports only its documented flip actions. Launch,
 balance, vert and other policy connections remain migration work, and the
 separate Luau module is not yet the owner-playtest package.
+
+The same program now offers original press claims to Luau policy. This is a
+pointer-free view and atomic whole-footprint claim in the existing journal,
+not a second input recorder. The policy receives original and current owner/
+contact/action generations separately, plus native monotonic press/release time.
+Native actions still require independent admission. Four permissions gate this
+combined read/claim boundary; program compilation shares the existing control
+budget, while cancellation remains unthrottled.

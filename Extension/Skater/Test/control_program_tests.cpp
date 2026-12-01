@@ -122,10 +122,40 @@ int main(){
     check(fixture::requests==requested+1,"a new authenticated edge remains usable after the publication gap");
     program::observe(0,up,554,true);
     check(!program::status("test") && !fixture::session,"clock reversal cancels ownership rather than replaying old input");
+    fixture::reset_frame();
+    check(program::configure("test",definition(),570).empty(),"press-claim owner starts cleanly");
+    const auto baseline=program::press("test",16,0,false,570);
+    check(baseline && !baseline->sequence && !baseline->claimed && baseline->current.valid &&
+        baseline->observed_at==570,"subscription baselines current context without manufacturing a held edge");
+    program::observe(0,up,570,true);
+    input::PadOutput lt{};lt.left_trigger=31;
+    program::observe(0,lt,571,true);
+    const auto original=program::press("test",16,0,false,572);
+    check(original && original->at==571 && !original->claimed && !original->released &&
+        original->origin.owner_generation==1,"press observation retains original native provenance");
+    check(!program::press("other",16,0,false,572) &&
+        !program::press("test",16,original->sequence+1,true,572),"foreign or replaced sequence cannot claim the input");
+    const auto owned=program::press("test",16,original->sequence,true,572);
+    check(owned && owned->claimed && owned->at==571,"claim consumes the original physical press without retiming");
+    check(program::press("test",16,original->sequence,true,573)->claimed,"same-owner claim is idempotent");
+    program::observe(0,up,574,true);
+    const auto released=program::press("test",16,original->sequence,false,575);
+    check(released && released->released && released->release_at==574 && released->claimed &&
+        released->release_sequence>released->sequence,"release of an owned press is retained and consumed once");
+    program::observe(0,lt,576,true);
+    check(!program::press("test",16,original->sequence,true,577),"a fresh press cannot inherit the prior receipt");
+    const auto fresh=program::press("test",16,0,false,577);
+    check(fresh && !fresh->claimed && !program::press("test",16,fresh->sequence,true,2577),
+        "unclaimed inputs expire without invalidating original observation");
+    program::observe(0,down,2578,true);
+    const auto flip_press=program::press("test",14,0,false,2579);
+    check(flip_press && !program::press("test",14,flip_press->sequence,true,2579),
+        "script claims cannot steal a compiled native rule's consumed edge");
+    program::cancel_all();
     fixture::session=++fixture::next_session;
-    check(!program::configure("test",definition(),600).empty(),"existing native action owner refuses program admission");
+    check(!program::configure("test",definition(),2600).empty(),"existing native action owner refuses program admission");
     fixture::session=0;
-    check(input::pad_outputs().write("other",0,down,600).empty(),"failed admission leaves ordinary output available");
+    check(input::pad_outputs().write("other",0,down,2600).empty(),"failed admission leaves ordinary output available");
     input::pad_outputs().release("other");
     std::cout<<checks<<" production control program checks passed\n";
 }

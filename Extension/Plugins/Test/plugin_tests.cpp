@@ -1206,6 +1206,19 @@ struct FakeGame final : Game {
     std::string input_program_owner;
     unsigned input_program_writes{}, input_program_reads{};
     std::optional<dingosdk::control_program::Status> input_program_result;
+    std::optional<dingosdk::control_program::Press> input_press_result;
+    unsigned input_press_calls{},input_press_control{};
+    std::uint64_t input_press_sequence{};
+    bool input_press_claim{};
+    std::string input_press_owner;
+    std::optional<dingosdk::control_program::Press> input_program_press(std::string_view plugin,unsigned control,
+            std::uint64_t sequence,bool claim) override {
+        ++input_press_calls;input_press_control=control;input_press_sequence=sequence;
+        input_press_claim=claim;input_press_owner=plugin;
+        auto result=input_press_result;
+        if(result && claim)result->claimed=true;
+        return result;
+    }
     std::string configure_input_program(std::string_view plugin, std::optional<dingosdk::control_program::Definition> value) override {
         ++input_program_writes;
         input_program_owner = value ? std::string(plugin) : "";
@@ -7041,6 +7054,48 @@ void plugins_read_flip_state() {
     check(environment.fake.flip_state_reads == reads, "permission denial happens before reading native state");
 }
 
+void plugins_claim_original_program_presses() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    dingosdk::control_program::Press observed;
+    observed.sequence=9007199254740993ULL;observed.at=1000;observed.observed_at=1020;
+    observed.released=true;observed.release_sequence=UINT64_MAX;observed.release_at=1010;
+    observed.origin.valid=true;observed.origin.owner_generation=7;
+    observed.origin.contact_generation=8;observed.origin.action_generation=9;
+    observed.origin.physics_step=10;observed.origin.sampled_at=999;
+    observed.origin.owner={1,2,3,4,5};observed.origin.state=100;observed.origin.mode=1;
+    environment.fake.input_press_result=observed;
+    host.apply({script("press_owner", R"(
+        local p=reskate.input.program_press(16)
+        assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
+        assert(p.released and p.release_sequence=="18446744073709551615" and p.release_at==1010)
+        assert(p.origin.valid and p.origin.owner_episode=="7" and p.origin.contact_revision=="8")
+        assert(p.origin.action_revision=="9" and p.origin.step=="10" and p.origin.sampled_at==999)
+        assert(p.origin.state==100 and p.origin.mode==1 and not p.current.valid)
+        assert(p.origin.owner==nil and p.origin.context==nil and p.origin.selection_object==nil)
+        assert(reskate.input.program_press(16,p.sequence).claimed)
+        for _, bad in {0, "0", "01", "-1", "18446744073709551616", "1x", "1\0"} do
+            assert(not pcall(reskate.input.program_press,16,bad))
+        end
+        assert(not pcall(reskate.input.program_press,18))
+        assert(not pcall(reskate.input.program_press,1.5))
+    )", R"("input.write","skater.control","input","skater.read")")});
+    running(host,"press_owner",environment);
+    check(environment.fake.input_press_calls==2 && environment.fake.input_press_owner=="press_owner" &&
+          environment.fake.input_press_control==16 && environment.fake.input_press_sequence==9007199254740993ULL &&
+          environment.fake.input_press_claim,"exact original press identity and caller reach native claims without numeric rounding");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")", R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_press",R"(
+            assert(not pcall(reskate.input.program_press,16))
+            assert(not pcall(reskate.input.program_press,16,"9007199254740993"))
+        )",permissions)});
+        running(host,"denied_press",environment);
+    }
+    check(environment.fake.input_press_calls==2,"read and claim require all four declared permissions before the native service");
+}
+
 void plugins_compile_bounded_input_programs() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -7124,6 +7179,17 @@ void plugins_compile_bounded_input_programs() {
     running(host, "release_program", environment);
     check(environment.fake.input_program_writes == 3 && !environment.fake.input_program,
           "explicit disable uses the same owned native release");
+
+    const auto before_budget = environment.fake.input_program_writes;
+    host.apply({script("program_budget", definition + R"(
+        for i=1,20 do assert(reskate.input.program(definition())) end
+        local ok, why = reskate.input.program(definition())
+        assert(not ok and string.find(why,"20 times",1,true))
+        assert(reskate.input.program(nil)) -- Cancellation is never throttled.
+    )", R"("input.write","skater.control")")});
+    running(host, "program_budget", environment);
+    check(environment.fake.input_program_writes == before_budget + 21 && !environment.fake.input_program,
+          "program configuration shares the native control budget and always permits release");
 }
 
 void plugins_read_original_control_state() {
@@ -10222,6 +10288,7 @@ int main() {
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
         run(plugins_compile_bounded_input_programs);
+        run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);
 #ifdef _WIN32
         run(animation_values_require_occupied_typed_local_pages);

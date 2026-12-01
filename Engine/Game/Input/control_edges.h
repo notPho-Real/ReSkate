@@ -61,10 +61,10 @@ public:
                     emit({ControlSource::buttons,static_cast<std::int16_t>(control),
                         after.buttons&mask?ControlEdge::press:ControlEdge::release});
             } else {
-                const bool held=control==16?after.lt>=trigger_:after.rt>=trigger_;
+                const bool pressed_now=control==16?after.lt>=trigger_:after.rt>=trigger_;
                 const bool was=control==16?before.lt>=trigger_:before.rt>=trigger_;
-                if(held!=was)emit({ControlSource::triggers,static_cast<std::int16_t>(control-16),
-                    held?ControlEdge::press:ControlEdge::release});
+                if(pressed_now!=was)emit({ControlSource::triggers,static_cast<std::int16_t>(control-16),
+                    pressed_now?ControlEdge::press:ControlEdge::release});
             }
         }
     }

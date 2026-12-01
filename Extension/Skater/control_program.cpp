@@ -3,6 +3,7 @@
 #include "native_flip.h"
 #include "Engine/Game/Input/control_edges.h"
 #include "Engine/Game/Input/event_journal.h"
+#include "Engine/Game/Input/press_claims.h"
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -22,6 +23,20 @@ struct Event {
     std::uint32_t owners{};
     skater_control::Frame origin{};
 };
+struct PressRecord {
+    Event press{},release{};
+    std::uint32_t owner{};
+    std::uint64_t deadline{};
+    bool released{};
+};
+constexpr auto press_channels() noexcept {
+    std::array<input::ControlToken,18> channels{};
+    for(unsigned control=0;control<channels.size();++control)
+        channels[control]={control<16?input::ControlSource::buttons:input::ControlSource::triggers,
+            static_cast<std::int16_t>(control<16?control:control-16),input::ControlEdge::press};
+    return channels;
+}
+input::PressClaims<PressRecord,18> presses{press_channels(),0,2};
 std::mutex mutex;
 std::atomic<unsigned> selected{no_controller};
 std::shared_ptr<const Compiled> program;
@@ -48,7 +63,7 @@ void clear_locked() noexcept {
     actor::release_session(session);
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
-    journal.reset();previous={};direction=0;baselined=false;progress={};
+    journal.reset();presses.reset();previous={};direction=0;baselined=false;progress={};
 }
 bool current_locked() noexcept {
     return program && input::pad_outputs().owns(plugin,program->definition.controller,reservation);
@@ -89,7 +104,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(!output_owner) {actor::release_session(acquired);return error;}
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();baselined=false;ticket=0;
+    journal.reset();presses.reset();baselined=false;ticket=0;
     selected.store(program->definition.controller);
     return {};
 }
@@ -114,6 +129,33 @@ std::optional<Status> status(std::string_view owner) noexcept {
     result.delivery=actor::delivery(rider,ticket);
     return result;
 }
+std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
+        bool claim,std::uint64_t now) noexcept {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || control>=18 || !current_locked())return std::nullopt;
+    NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
+    if(!same_rider(observed.binding,owner_now))return std::nullopt;
+    const auto& retained=presses.get(control);
+    if(!retained.press.sequence) {
+        if(claim || sequence)return std::nullopt;
+        Press baseline;baseline.observed_at=now;baseline.current=observed.action;
+        return baseline; // A current observation, never a startup-held edge.
+    }
+    if((sequence && sequence!=retained.press.sequence) || (claim && !sequence) ||
+       !retained.press.origin.valid || now<retained.press.at ||
+       retained.press.origin.owner!=observed.binding.owner ||
+       retained.press.origin.owner_generation!=observed.binding.owner_generation)return std::nullopt;
+    if(claim && retained.owner!=1) {
+        if(now-retained.press.at>input::SequenceProgram::maximum_window_ms)return std::nullopt;
+        if(!presses.claim(control,1,retained.press.at,now,[&](std::span<const std::uint64_t> footprint){
+            return journal.consume(footprint,1);
+        }))return std::nullopt;
+    }
+    const auto& value=presses.get(control);
+    return Press{value.press.token,value.press.sequence,value.press.at,
+        value.release.sequence,value.release.at,now,value.press.origin,observed.action,
+        value.released,value.owner==1};
+}
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
     if(controller!=selected.load())return;
@@ -135,6 +177,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     (void)program->edges.direction(direction,digital.direction,emit);
     program->edges.buttons(previous,raw,emit);
     previous=raw;direction=digital.direction;
+    presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
+        return PressRecord{event,{},owner};
+    },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
     const auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
         for(const auto& event:journal.events())if(event.sequence==sequence) {
             if(!event.origin.valid)return std::nullopt;

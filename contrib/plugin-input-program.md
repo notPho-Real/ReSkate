@@ -6,7 +6,9 @@ This is the first limited native execution path, not the complete gameplay migra
 reskate.input.program(definition) compiles an immutable binding program and reserves
 one original XInput controller (0–3). Recognition runs at the existing original
 controller capture, before replacements. No Luau callback runs on an input thread.
-program(nil) releases only the calling plugin's program.
+program(nil) releases only the calling plugin's program. Valid configuration
+uses the existing shared skater-control budget (20 operations per second).
+Cancellation is always available even after that budget is exhausted.
 
     local ok, why = reskate.input.program({
         controller = 0, capture_buttons = 0x4000, capture_triggers = 0,
@@ -76,6 +78,37 @@ prove physical completion, landing or authoritative score banking.
 No raw pointers, native addresses, arbitrary calls, console execution or
 progression writes are exposed. Both APIs reject callers missing either
 permission before accessing the game, including release and status.
+
+## Original press claims
+
+reskate.input.program_press(control) reads the retained original press for the
+calling program. It additionally requires input and skater.read. control is a
+physical button index 0–15 or trigger 16/17; only observed controls have presses.
+Before the first edge, sequence is "0" and only current is meaningful. This
+baseline never manufactures an edge from a held input.
+
+The receipt contains decimal-string sequence/release_sequence, numeric at,
+release_at and observed_at in the native monotonic millisecond domain, released,
+claimed, and separate origin/current native observations. Those observations
+contain valid, owner_episode, contact_revision, action_revision, step,
+airborne_episode, air_departure, sampled_at, state, mode, airborne and rail_family.
+All generation identities are exact decimal strings. No pointers are serialized.
+
+program_press(control, sequence) atomically claims that exact original press and
+its release when present. sequence must be a canonical nonzero decimal string.
+A replaced, expired, missing or already consumed press cannot acquire ownership.
+Initial claims expire after the existing bounded 2000 ms journal window; an
+already owned hold does not expire merely because the player keeps holding it.
+Its later physical release is automatically consumed in the same journal.
+Repeated claims by that same script owner are idempotent. A compiled action's
+consumed footprint cannot also be claimed by script.
+
+The claim authenticates native/controller ownership, not a gameplay context or
+actor. Plugin policy must inspect origin and current separately. It must never
+reinterpret an airborne edge as a later ground command. Missing original
+publication remains missing; current cannot repair it. A claim performs no
+jump, stance change, transfer or balance action. Reads and claims are bounded
+frame operations and do not spend the configuration budget.
 
 ## Verification and remaining work
 

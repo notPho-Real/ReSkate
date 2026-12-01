@@ -3,6 +3,7 @@
 #include "Engine/Game/Input/physical_controls.h"
 #include "Engine/Game/Input/sequence_program.h"
 #include "Engine/Game/Skater/action_delivery.h"
+#include "Engine/Game/Skater/native_control_state.h"
 #include <array>
 #include <optional>
 #include <string>
@@ -29,6 +30,17 @@ struct Status {
     std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
     skater_control::ActionDelivery::Snapshot delivery{};
 };
+struct Press {
+    input::ControlToken control{};
+    std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{};
+    skater_control::Frame origin{},current{};
+    bool released{},claimed{};
+};
+// Read or atomically claim the latest original physical press. A sequence is
+// required for claiming, so an intervening press cannot inherit a script's claim.
+// This grants input ownership only, never native actor admission.
+std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
+    bool claim,std::uint64_t now) noexcept;
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

@@ -350,6 +350,7 @@ private:
     friend struct UiApi;
     friend struct MoreApi;
     friend struct WorldApi;
+    friend struct ControlProgramApi;
     friend struct VehiclesApi;
     friend struct KitApi;
     friend struct CaptureApi;

@@ -1,6 +1,6 @@
 # Arcade Controls integration status
 
-Updated 2026-11-30. Alternative control and gameplay system for ReSkate.
+Updated 2026-11-30 (Pacific). Alternative control and gameplay system for ReSkate.
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
@@ -69,6 +69,25 @@ are removed. The strict decoder and scheduler are unchanged after type/namespace
 renaming, and the decoder compiles under strict host warnings. Production-function
 tests establish loading/failure distinction, one-time publication and retained
 catalog lifetime. No extracted game data is included in source or packaging.
+
+The next publication ec0b0b074bff6a1ac3fcd44f2a43914f5af5ed31 passed targeted,
+Linux integration and lab checks in
+[CI 46593535207](https://github.com/notPho-Real/ReSkate/actions/runs/46593535207).
+Windows preflight found an MSVC name-shadow warning in the shared edge helper
+when included by the controller-route fixture. The local variable is renamed
+without changing edge behavior; the rebuilt route regression passes locally.
+
+Current source adds original physical press/release claims to the same input
+program journal, including immutable native provenance, exact string identities,
+exclusive consumption and no-edge startup observations. Reads require input
+and skater.read in addition to both execution permissions. Host tests exercise
+all four permission denials, malformed identities and configuration rate limits;
+release remains available after the control budget is exhausted. The production
+adapter passes 38 focused checks. The standalone Luau module now uses these
+claims for LT tap/hold setup and masks the claimed trigger from stock input.
+Its VM tests cover quick sequences, original timestamps, held setup, ownership
+changes and airborne-edge refusal. This selects setup; it does not yet execute
+a native launch or unsupported Pressure action. No native acceptance is claimed.
 
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while

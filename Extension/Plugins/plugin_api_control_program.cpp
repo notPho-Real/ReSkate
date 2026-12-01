@@ -4,8 +4,14 @@
 #include "lua.h"
 #include "lualib.h"
 #include <cmath>
+#include <charconv>
 
 namespace dingosdk::plugins {
+struct ControlProgramApi {
+    static bool configure_allowed(Plugin& plugin) {
+        return within(plugin.services_.now_ms(),plugin.control_second_,plugin.controls_,Plugin::control_budget);
+    }
+};
 namespace {
 unsigned integer(lua_State* L,int index,unsigned maximum,const char* what) {
     if(lua_type(L,index)!=LUA_TNUMBER)luaL_error(L,"%s must be an integer",what);
@@ -119,10 +125,54 @@ int configure(lua_State* L) {
     }
     lua_pop(L,1);
     if(!input::SequenceProgram::make(std::span(patterns).first(rules)))luaL_error(L,"invalid physical input sequence");
+    if(!ControlProgramApi::configure_allowed(plugin))
+        return result(L,"asked more than 20 times in a second");
     return result(L,game_of(plugin).configure_input_program(plugin.id(),std::move(definition)));
 }
 void identity(lua_State* L,const char* name,std::uint64_t value) {
     const auto text=std::to_string(value);lua_pushlstring(L,text.data(),text.size());lua_setfield(L,-2,name);
+}
+void native_frame(lua_State* L,const skater_control::Frame& frame) {
+    lua_createtable(L,0,12);
+    field_bool(L,"valid",frame.valid);
+    identity(L,"owner_episode",frame.owner_generation);
+    identity(L,"contact_revision",frame.contact_generation);
+    identity(L,"action_revision",frame.action_generation);
+    identity(L,"step",frame.physics_step);
+    identity(L,"airborne_episode",frame.airborne_episode);
+    identity(L,"air_departure",frame.air_departure);
+    field_number(L,"sampled_at",static_cast<double>(frame.sampled_at));
+    field_number(L,"state",frame.state);field_number(L,"mode",frame.mode);
+    field_bool(L,"airborne",frame.airborne);field_bool(L,"rail_family",frame.rail_family);
+}
+int press(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_press");
+    need(L,plugin,"skater.control","reskate.input.program_press");
+    need(L,plugin,"input","reskate.input.program_press");
+    need(L,plugin,"skater.read","reskate.input.program_press");
+    const auto control=integer(L,1,17,"physical control");
+    const bool claim=!lua_isnoneornil(L,2);
+    std::uint64_t sequence{};
+    if(claim) {
+        luaL_checktype(L,2,LUA_TSTRING);
+        std::size_t size{};const auto* text=lua_tolstring(L,2,&size);
+        if(!size || size>20 || text[0]=='0')luaL_argerror(L,2,"an exact nonzero press sequence string");
+        const auto parsed=std::from_chars(text,text+size,sequence);
+        if(parsed.ec!=std::errc{} || parsed.ptr!=text+size || !sequence)
+            luaL_argerror(L,2,"an exact nonzero press sequence string");
+    }
+    const auto value=game_of(plugin).input_program_press(plugin.id(),control,sequence,claim);
+    if(!value){lua_pushnil(L);return 1;}
+    lua_createtable(L,0,9);
+    identity(L,"sequence",value->sequence);identity(L,"release_sequence",value->release_sequence);
+    field_number(L,"at",static_cast<double>(value->at));
+    field_number(L,"release_at",static_cast<double>(value->release_at));
+    field_number(L,"observed_at",static_cast<double>(value->observed_at));
+    field_number(L,"control",control);
+    field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
+    native_frame(L,value->origin);lua_setfield(L,-2,"origin");
+    native_frame(L,value->current);lua_setfield(L,-2,"current");
+    return 1;
 }
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");
@@ -141,6 +191,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press}});
 }
 }

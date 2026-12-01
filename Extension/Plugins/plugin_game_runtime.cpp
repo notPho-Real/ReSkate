@@ -1505,6 +1505,11 @@ public:
     std::optional<control_program::Status> input_program_status(std::string_view plugin) override {
         return control_program::status(plugin);
     }
+    std::optional<control_program::Press> input_program_press(std::string_view plugin,unsigned control,
+            std::uint64_t sequence,bool claim) override {
+        if(!input_allowed())return std::nullopt;
+        return control_program::press(plugin,control,sequence,claim,GetTickCount64());
+    }
     void tick_control_program() {
         control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
     }
