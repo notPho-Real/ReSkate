@@ -110,6 +110,15 @@ DWORD native_poll(DWORD,XINPUT_STATE* out){++reads;clock_ms+=2;if(out&&read_resu
 template<class T>T original(int){return native_poll;}
 void filter_pad(bool outer,DWORD,XINPUT_STATE* out){if(outer&&filter_enabled){out->Gamepad.wButtons|=0x4000;out->Gamepad.sThumbLY=-4321;}++clock_ms;}
 namespace input=dingosdk::input;
+std::atomic<bool> program_conflict{};
+std::atomic<bool>& gamepad_filter(){return program_conflict;}
+namespace control_program {
+struct Observation {unsigned controller;std::optional<input::PadOutput> physical;std::uint64_t at;bool permitted;};
+std::vector<Observation> observations;
+void observe(unsigned controller,const std::optional<input::PadOutput>& physical,std::uint64_t at,bool permitted) noexcept {
+    observations.push_back({controller,physical,at,permitted});
+}
+}
 bool game_pad_read(DWORD user,XINPUT_STATE* out) noexcept {
     const auto replacement=input::pad_outputs().read(user,clock_ms,!blocked);
     if(replacement){const auto& p=*replacement;out->Gamepad={p.buttons,p.left_trigger,p.right_trigger,p.left_x,p.left_y,p.right_x,p.right_y};}
@@ -143,6 +152,7 @@ void reset(){
     controller_route.observe(1,{true,1000,0,0,0,0,0,0,0});controller_route.select(1000,2,true);
     hook::blocked=hook::filter_enabled=false;hook::read_result=0;hook::reads=hook::overlay_input_access=0;hook::raw={20,{}};
     hook::fixture_menu=hook::fixture_scripted=false;hook::mode_hidden_buttons=0;
+    hook::program_conflict=false;hook::control_program::observations.clear();
 }
 void begin(unsigned scope=64,unsigned duration=1000){
     check(activate(scope,duration),"finite diagnostic capture begins");
@@ -158,7 +168,41 @@ void hidden_buttons_at_front(){
     check(rows.back().controller.raw.buttons==0x0009 && rows.back().controller.returned.buttons==0x0001,
           "capture records physical input before masking and the actual returned buttons");
 }
+void native_program_observation(){
+    for(unsigned kind=0;kind<3;++kind){
+        const auto poll=[&](hook::XINPUT_STATE& out){
+            return kind==0?hook::captured_front<0>(0,&out):
+                kind==1?hook::captured_xinput<0>(0,&out):hook::captured_xinput<0,true>(0,&out);
+        };
+        reset();mode=false;hook::raw={20,{0x4000,31,42,111,222,333,444}};
+        check(dingosdk::input::pad_outputs().write("replacement",0,dingosdk::input::PadOutput{0x2000},clock_ms).empty(),
+            "replacement fixture owns output");
+        hook::XINPUT_STATE out{};poll(out);
+        const auto& calls=hook::control_program::observations;
+        check(calls.size()==1 && calls[0].controller==0 && calls[0].at==1002 && calls[0].permitted,
+            "native program receives the original outer-read clock and controller");
+        check(calls[0].physical && calls[0].physical->buttons==0x4000 && calls[0].physical->left_trigger==31 &&
+              calls[0].physical->right_x==333 && out.Gamepad.wButtons==0x2000,
+            "native program sees physical input before upstream packet replacement");
+        dingosdk::input::pad_outputs().release("replacement");
+        reset();hook::program_conflict=true;poll(out);
+        check(hook::control_program::observations.size()==1 && !hook::control_program::observations[0].permitted,
+            "an external controller filter refuses native program action authority");
+        reset();hook::blocked=true;poll(out);
+        check(hook::control_program::observations.size()==1 && !hook::control_program::observations[0].permitted,
+            "focus or menu exclusion reaches program cancellation");
+        reset();hook::fixture_scripted=true;poll(out);
+        check(hook::control_program::observations.size()==1 && !hook::control_program::observations[0].physical,
+            "scripted replacement cannot be relabeled physical evidence");
+        reset();hook::read_result=hook::ERROR_DEVICE_NOT_CONNECTED;poll(out);
+        check(hook::control_program::observations.size()==1 && !hook::control_program::observations[0].physical,
+            "disconnection reaches the native program");
+        reset();{hook::OverlayInputAccess overlay;poll(out);}
+        check(hook::control_program::observations.empty(),"overlay polling cannot execute native input actions");
+    }
+}
 void hooks_and_off(){
+    native_program_observation();
     hidden_buttons_at_front();
     for(unsigned kind=0;kind<3;++kind){
         reset();begin();hook::XINPUT_STATE out{};

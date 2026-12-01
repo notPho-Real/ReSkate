@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <memory>
+#include "native_gesture_playback.h"
 #include <string_view>
 #include <vector>
 
@@ -16,4 +18,9 @@ void prepare_trick_gestures() noexcept;
 // The path for one trick as skate. names it ("Kickflip", "Nollie Heelflip", "360 Pop Shove-it");
 // empty for a trick with no flick (grabs, grinds, manuals) or one not known.
 StickPath trick_gesture(std::string_view trick);
+// Uses the same once-only installed-game loader as the display diagrams.
+// Native execution needs the strict IDs/context/hold data the diagrams omit.
+// nullptr while loading or failed; finished distinguishes those states.
+std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catalog() noexcept;
+bool native_gestures_finished() noexcept;
 } // namespace dingosdk::tricks

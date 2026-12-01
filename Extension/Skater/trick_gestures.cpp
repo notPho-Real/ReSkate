@@ -26,6 +26,8 @@ using Gestures = std::map<std::string, StickPath, std::less<>>;
 struct Loader {
     std::once_flag started;
     std::atomic<std::shared_ptr<const Gestures>> gestures;
+    std::atomic<std::shared_ptr<const skater_actions::NativeGestureCatalog>> native;
+    std::atomic<bool> native_finished{};
 };
 Loader &loader() {
     static auto *value = new Loader;
@@ -142,9 +144,23 @@ void prepare_trick_gestures() noexcept {
                 } catch (const std::exception &failure) {
                     logging::log(logging::Level::warning, logging::Channel::runtime, "Trick gestures: none shown: {}.", failure.what());
                 }
+                // One worker owns installed-asset preparation for both readers.
+                // The strict native decoder preserves context variants and hold
+                // sectors; display points alone cannot authorize execution.
+                try {
+                    auto catalog = std::make_shared<skater_actions::NativeGestureCatalog>();
+                    catalog->definitions = skater_actions::read_native_gestures(game_folder(), &catalog->diagnostic);
+                    catalog->prepared = skater_actions::prepare_native_gestures(catalog->definitions);
+                    if (catalog->prepared.empty()) throw std::runtime_error("no playable native gestures");
+                    loader().native.store(std::move(catalog), std::memory_order_release);
+                } catch (const std::exception& failure) {
+                    logging::log(logging::Level::warning, logging::Channel::runtime,
+                        "Native gestures: unavailable: {}.", failure.what());
+                } catch (...) {}
+                loader().native_finished.store(true, std::memory_order_release);
             }).detach();
         });
-    } catch (...) {}
+    } catch (...) { loader().native_finished.store(true, std::memory_order_release); }
 }
 
 StickPath trick_gesture(std::string_view trick) {
@@ -152,5 +168,11 @@ StickPath trick_gesture(std::string_view trick) {
     if (!gestures) return {};
     const auto found = gestures->find(gesture_key(trick));
     return found != gestures->end() ? found->second : StickPath{};
+}
+std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catalog() noexcept {
+    return loader().native.load(std::memory_order_acquire);
+}
+bool native_gestures_finished() noexcept {
+    return loader().native_finished.load(std::memory_order_acquire);
 }
 } // namespace dingosdk::tricks

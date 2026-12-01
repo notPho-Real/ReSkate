@@ -52,6 +52,24 @@ model, session and readiness regressions pass. The standalone Luau binding
 module uses the real new API and passes its VM cancellation checks. It remains
 excluded from the preview entrypoint until the full gameplay connection is ready.
 
+The follow-up ba88fc4b188508996e738179f2440ca64f209973 passed Windows
+targeted, Linux integration and lab checks in
+[CI 46591503860](https://github.com/notPho-Real/ReSkate/actions/runs/46591503860).
+Windows preflight then identified missing declarations in the extracted
+controller-capture fixture. This checkpoint fixes that fixture and checks actual
+outer-hook delivery: original pad/time before replacement, synthetic-input
+refusal, external ownership conflicts, disconnect, menu and overlay exclusion.
+The complete rebuilt fixture and five related regression suites pass locally.
+
+Installed native gesture definitions and recipe compilation now live in the
+shared skater layer. The upstream asynchronous gesture loader prepares the
+immutable execution catalog as well as its display diagrams. The preserved
+controller aliases that catalog; its duplicate worker and recipe compilation
+are removed. The strict decoder and scheduler are unchanged after type/namespace
+renaming, and the decoder compiles under strict host warnings. Production-function
+tests establish loading/failure distinction, one-time publication and retained
+catalog lifetime. No extracted game data is included in source or packaging.
+
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while
 this separate branch is under development.

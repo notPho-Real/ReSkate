@@ -149,3 +149,21 @@ Physical normalization is shared independently of the gameplay layout. Callers
 provide validated signed-axis and byte-trigger gates; the existing controller
 continues using its unchanged fixed values. This conversion does not create
 edges, journal entries, timing windows or native action authority.
+
+## Connected input execution boundary
+
+The experimental input.program API now compiles bounded immutable bindings under
+both input.write and skater.control. The original controller callback performs
+recognition and complete-footprint consumption through the shared journal/matcher,
+then requests the existing native flip service with original owner/episode proof.
+No Lua runs on the input thread. Output reservation shares upstream's controller
+replacement ownership; unload and context loss revoke it. Request receipts are
+separate from physical execution and banking. See the input-program contract.
+
+Native stick scheduling, strict gesture definitions and compiled recipes are now
+shared skater capabilities. Existing gameplay aliases those exact types. The
+upstream gesture loader owns the immutable execution catalog; display diagrams
+cannot replace it because they omit native identity, context and hold sectors.
+The initial input program supports only its documented flip actions. Launch,
+balance, vert and other policy connections remain migration work, and the
+separate Luau module is not yet the owner-playtest package.

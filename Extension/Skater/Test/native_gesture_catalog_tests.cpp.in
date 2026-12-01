@@ -1,0 +1,77 @@
+#include "Extension/ArcadeMode/arcade_classic_input.h"
+#include "Extension/Skater/trick_gestures.h"
+#include <atomic>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+namespace fixture {
+std::shared_ptr<const dingosdk::skater_actions::NativeGestureCatalog> catalog;
+bool finished{};
+unsigned started{},reads{};
+}
+namespace dingosdk::tricks {
+void prepare_trick_gestures() noexcept {++fixture::started;}
+bool native_gestures_finished() noexcept {return fixture::finished;}
+std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catalog() noexcept {
+    ++fixture::reads;return fixture::catalog;
+}
+}
+namespace dingosdk::arcade_mode {
+// Older host libc++ lacks atomic<shared_ptr>. Use its standard atomic shared
+// pointer functions for this fixture; Windows uses the exact production type.
+#if defined(__cpp_lib_atomic_shared_ptr)
+template<class T> using Published=std::atomic<std::shared_ptr<const T>>;
+#else
+template<class T> class Published {
+    std::shared_ptr<const T> value_;
+public:
+    void store(std::shared_ptr<const T> value,std::memory_order order=std::memory_order_seq_cst) {
+        std::atomic_store_explicit(&value_,std::move(value),order);
+    }
+    std::shared_ptr<const T> load(std::memory_order order=std::memory_order_seq_cst) const {
+        return std::atomic_load_explicit(&value_,order);
+    }
+};
+#endif
+std::once_flag authored_started;
+std::atomic<unsigned> authored_status{},authored_stage{},authored_field{},authored_error{},authored_rejected{};
+Published<std::vector<AuthoredGesture>> authored_catalog;
+Published<std::vector<PreparedGesture>> prepared_catalog;
+@native_catalog_publication@
+}
+namespace {
+unsigned checks{};
+void check(bool value,const char* why){++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+}
+int main() {
+    using namespace dingosdk;
+    using namespace arcade_mode;
+    prepare_authored_catalog();prepare_authored_catalog();
+    check(fixture::started==1 && authored_status==1,"one upstream preparation request, no duplicate worker");
+    publish_authored_catalog();
+    check(authored_status==1 && fixture::reads==0 && !prepared_catalog.load(),"loading is not a failed or usable native catalog");
+    fixture::finished=true;
+    publish_authored_catalog();
+    check(authored_status==3 && authored_error==3 && !prepared_catalog.load(),"failed load terminates readiness without a fabricated recipe");
+    authored_status=1;
+    auto catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    AuthoredGesture gesture;gesture.native_id=1;gesture.context=GestureContext::ground;
+    gesture.arcs={{0,0,1,1,0},{180,180,1,1,0}};
+    catalog->definitions.push_back(gesture);
+    catalog->prepared=prepare_gestures(catalog->definitions);
+    catalog->diagnostic={7,2,0,3};
+    fixture::catalog=catalog;
+    publish_authored_catalog();
+    check(authored_status==2 && authored_stage==7 && authored_rejected==3,"successful preparation retains decoder evidence");
+    check(prepared_catalog.load().get()==&catalog->prepared && authored_catalog.load().get()==&catalog->definitions,
+        "legacy reader aliases the single immutable SDK catalog");
+    const auto reads=fixture::reads;
+    std::weak_ptr<const skater_actions::NativeGestureCatalog> lifetime=catalog;
+    fixture::catalog.reset();catalog.reset();
+    check(!lifetime.expired() && prepared_catalog.load()->front().native_id==1,"published recipes retain catalog lifetime");
+    publish_authored_catalog();
+    check(authored_status==2 && fixture::reads==reads,"completed publication cannot replay preparation");
+    prepared_catalog.store(nullptr);authored_catalog.store(nullptr);
+    check(lifetime.expired(),"releasing both views retires the shared catalog");
+    std::cout<<checks<<" native catalog publication checks passed\n";
+}

@@ -1,6 +1,7 @@
 #include "Extension/World/local_population_controls.h"
 #include "arcade_mode.h"
 #include "Extension/Skater/control_observer.h"
+#include "Extension/Skater/trick_gestures.h"
 #include "arcade_custom_flatland_runtime.h"
 #include "arcade_custom_score_display.h"
 #include "Extension/UI/score_line_hud.h"
@@ -475,33 +476,29 @@ void prepare_authored_catalog() noexcept {
     try {
         std::call_once(authored_started, [] {
             authored_status.store(1, std::memory_order_release);
-            std::thread([] {
-                AuthoredLoadDiagnostics diagnostic{};
-                bool loaded{};
-                try {
-                    std::vector<wchar_t> path(32768);
-                    const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-                    if (!length || length >= path.size()) throw std::runtime_error("Game folder unavailable");
-                    const auto root = std::filesystem::path(std::wstring(path.data(), length)).parent_path();
-                    auto catalog = std::make_shared<const std::vector<AuthoredGesture>>(read_authored_gestures(root, &diagnostic));
-                    auto prepared = std::make_shared<const std::vector<PreparedGesture>>(prepare_gestures(*catalog));
-                    if (prepared->empty()) throw std::runtime_error("No playable authored gestures");
-                    prepared_catalog.store(std::move(prepared), std::memory_order_release);
-                    authored_catalog.store(std::move(catalog), std::memory_order_release);
-                    loaded = true;
-                } catch (...) {
-                    if (!diagnostic.error) diagnostic.error = 3;
-                }
-                authored_stage.store(diagnostic.stage, std::memory_order_release);
-                authored_field.store(diagnostic.field, std::memory_order_release);
-                authored_error.store(diagnostic.error, std::memory_order_release);
-                authored_rejected.store(diagnostic.rejected, std::memory_order_release);
-                authored_status.store(loaded ? 2u : 3u, std::memory_order_release);
-            }).detach();
+            tricks::prepare_trick_gestures();
         });
     } catch (...) {
         authored_status.store(3, std::memory_order_release);
     }
+}
+void publish_authored_catalog() noexcept {
+    if(authored_status.load(std::memory_order_acquire)!=1 || !tricks::native_gestures_finished())return;
+    const auto catalog=tricks::native_gesture_catalog();
+    if(!catalog || catalog->prepared.empty()) {
+        authored_error.store(3,std::memory_order_release);
+        authored_status.store(3,std::memory_order_release);
+        return;
+    }
+    // Aliasing pointers retain the sole immutable SDK catalog without copying
+    // assets or compiling a second set of native recipes on the client thread.
+    prepared_catalog.store(std::shared_ptr<const std::vector<PreparedGesture>>(catalog,&catalog->prepared),std::memory_order_release);
+    authored_catalog.store(std::shared_ptr<const std::vector<AuthoredGesture>>(catalog,&catalog->definitions),std::memory_order_release);
+    authored_stage.store(catalog->diagnostic.stage,std::memory_order_release);
+    authored_field.store(catalog->diagnostic.field,std::memory_order_release);
+    authored_error.store(catalog->diagnostic.error,std::memory_order_release);
+    authored_rejected.store(catalog->diagnostic.rejected,std::memory_order_release);
+    authored_status.store(2,std::memory_order_release);
 }
 ComboSession combo_session(native_combo_tuning(), true);
 ManualPhysics physical_manual;
@@ -2179,6 +2176,7 @@ bool start(std::uintptr_t image_base) noexcept {
 void on_client_tick() noexcept {
     if (!ready.load(std::memory_order_acquire)) return;
     try {
+        publish_authored_catalog();
         const float step = skater_physics::step_length();
         const bool valid_clock = std::isfinite(step) && step >= .001f && step <= .1f;
         const auto stepped_at = input_step_at.load(std::memory_order_acquire);

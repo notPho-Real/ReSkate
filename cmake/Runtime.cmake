@@ -225,7 +225,7 @@ add_library(dingosdk_runtime SHARED
     Extension/ArcadeMode/arcade_wallplant_runtime.cpp
     Extension/ArcadeMode/arcade_custom_flatland_runtime.cpp
     Extension/ArcadeMode/arcade_native_grind_transition.cpp
-    Extension/ArcadeMode/arcade_authored_gestures.cpp
+    Extension/Skater/native_gestures.cpp
     Extension/ArcadeMode/arcade_score_probe.cpp
     Extension/ArcadeMode/arcade_native_score.cpp
     Extension/ArcadeMode/arcade_grind_runtime.cpp
