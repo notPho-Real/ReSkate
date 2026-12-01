@@ -4,6 +4,34 @@ Updated 2026-11-30. Alternative control and gameplay system for ReSkate.
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
+## Latest migration checkpoint
+
+The latest published source before this ownership correction is
+`29efb16413771b0545474c2dbbe90956969b50bb`,
+[CI 46540830731](https://github.com/notPho-Real/ReSkate/actions/runs/46540830731).
+Windows preflight, targeted checks, Linux integration and both lab suites passed;
+the full runtime/package job is still running. No DLL from this migration
+has been installed or given new native acceptance.
+
+Native flip execution now has an exclusive internal session. The legacy OFF
+adapter releases only its session; a conflicting or stale caller cannot enable,
+arm, disable or release another session's service. Action tickets remain separate
+from session identities, and retirement still clears only owned native intent.
+The original journal, actor predicates, native fingerprints and physical
+thresholds are unchanged. This corrects a real migration ownership hazard before
+a plugin execution API is exposed; it does not claim that plugin gameplay is wired.
+
+Physical normalization now uses the shared SDK conversion with the existing
+fixed axis/trigger gates. Balance-specific interpretation stays in the caller;
+there is no new selectable layout. All five affected input/session and native
+request suites passed. The actual session, request, cancellation and legacy OFF
+function fixtures passed 31 strict ASan/UBSan checks. Invalid normalization
+parameters fail closed. Windows compilation of this latest correction is pending.
+
+Next: connect permission-gated plugin admission and original journal claims to
+these sessions, then wire the Luau gameplay policy and validate the resulting
+package. The presentation-only plugin is not an owner-playtest candidate.
+
 ## Preserved native baseline
 
 Core source: `7c2cd2576b468baa6110f87058108fcf71fe6a6a`.

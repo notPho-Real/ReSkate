@@ -8,6 +8,17 @@ struct Sink{unsigned manual{},nose{},other{};InputRequest last{};
  static InputDisposition receive(void*p,const InputRequest&r)noexcept{auto&s=*static_cast<Sink*>(p);s.last=r;if(r.action==InputAction::manual)++s.manual;else if(r.action==InputAction::nose_manual)++s.nose;else ++s.other;return InputDisposition::unsupported;}
  InputAdapter adapter(){return{this,receive};}};
 void normalized_publication(){
+ const dingosdk::input::AxisGates full{32767,32768,32767,32768,255};
+ auto native=dingosdk::input::normalize_controls({0,-32768,32767,254,255},42,true,full);
+ check(native.direction==7 && native.triggers==2 && native.sampled_at==42,"full signed axis and byte trigger ranges preserve original time");
+ for(unsigned field=0;field<5;++field)for(unsigned invalid:{0u,65536u}){
+  auto gates=full;
+  switch(field){case 0:gates.positive_x=invalid;break;case 1:gates.negative_x=invalid;break;
+   case 2:gates.positive_y=invalid;break;case 3:gates.negative_y=invalid;break;default:gates.trigger=invalid;break;}
+  native=dingosdk::input::normalize_controls({0xffff,-32768,32767,255,255},43,true,gates);
+  check(!native.available && !native.buttons && !native.triggers,"invalid caller gates fail closed without held controls");
+ }
+
  for(short y:{short{12799},short{12800},short{-13056},short{-13057}}){
   const auto state=InputEvents::normalize({0,0,y},77);
   const auto expected=y>=12800?8:y<=-13057?2:0;

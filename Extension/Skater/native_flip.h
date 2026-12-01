@@ -15,12 +15,16 @@ struct Interlock {
 // The existing native grab observer remains part of the single candidate hook.
 // Interlocks are process-lifetime native functions, never plugin callbacks.
 bool start(std::uintptr_t image_base, Interlock required) noexcept;
-void tick(bool permitted) noexcept;
-bool available() noexcept;
-void cancel() noexcept;
+// Exclusive native execution session. A caller keeps this opaque identity until
+// OFF/unload; conflicting callers cannot acquire, tick or release its service.
+// This is internal C++ admission, not permission to claim a physical input.
+std::uint64_t acquire_session() noexcept;
+void release_session(std::uint64_t session) noexcept;
+void tick(std::uint64_t session, bool permitted) noexcept;
+bool available(std::uint64_t session) noexcept;
 // A delayed caller can retire only the exact lease it acquired.
 void cancel(std::uint64_t ticket) noexcept;
-std::uint64_t arm(const NoBailSkater& owner, bool from_rail=false) noexcept;
+std::uint64_t arm(std::uint64_t session, const NoBailSkater& owner, bool from_rail=false) noexcept;
 bool request(const NoBailSkater& owner, std::uint64_t ticket, std::int32_t selection) noexcept;
 std::optional<int> observed_trick(const NoBailSkater& owner) noexcept;
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& owner, std::uint64_t ticket) noexcept;

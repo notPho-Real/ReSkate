@@ -30,6 +30,11 @@ Candidate original_candidate{}; Evaluate original_evaluate{}; Commit original_co
 std::uintptr_t image{};
 std::atomic<bool> hooks_ready{}, assets_ready{}, gameplay_allowed{};
 std::mutex mutex;
+// Client admission is serialized separately from native actor callbacks. Never
+// take session_mutex while holding mutex: tick/release retire the actor below.
+std::mutex session_mutex;
+std::atomic<std::uint64_t> active_session{};
+std::uint64_t next_session{};
 struct Lease {
     NoBailSkater owner{};
     std::uintptr_t block{};
@@ -204,7 +209,7 @@ void retire_locked() noexcept {
     lease={};
 }
 }
-void cancel() noexcept {
+static void cancel() noexcept {
     std::lock_guard lock(mutex);
     retire_locked();
 }
@@ -224,6 +229,7 @@ std::optional<int> observed_trick(const NoBailSkater& expected) noexcept {
         return std::nullopt;
     return selected;
 }
+static bool available() noexcept;
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& expected,std::uint64_t ticket) noexcept {
     if (!available()) return {};
     std::lock_guard lock(mutex);
@@ -231,8 +237,8 @@ skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& expected,s
     if (!no_bail_skater(current) || current!=expected || current!=delivery_owner) return {};
     return delivery_state.snapshot(ticket);
 }
-bool available() noexcept { return hooks_ready.load() && assets_ready.load() && gameplay_allowed.load(); }
-void tick(bool gameplay) noexcept {
+static bool available() noexcept { return hooks_ready.load() && assets_ready.load() && gameplay_allowed.load(); }
+static void maintain(bool gameplay) noexcept {
     gameplay_allowed.store(gameplay);
     if (!gameplay) { cancel();return; }
     if (!hooks_ready.load()) return;
@@ -263,14 +269,37 @@ void tick(bool gameplay) noexcept {
     const auto l=snapshot();
     if (!l.serial) return;
     const bool air=in_air(l);
-    if (!valid(l) || (l.airborne && !air)) { cancel();return; }
+    if (!valid(l) || (l.airborne && !air)) { cancel(l.serial);return; }
     if (air) { std::lock_guard lock(mutex);if (lease.serial==l.serial) lease.airborne=true; }
 }
-std::uint64_t arm(const NoBailSkater& owner,bool from_rail) noexcept {
-    if (!available()) return 0;
+std::uint64_t acquire_session() noexcept {
+    std::lock_guard lock(session_mutex);
+    if (active_session.load() || next_session==UINT64_MAX) return 0;
+    const auto session=++next_session;
+    active_session.store(session);
+    return session;
+}
+void release_session(std::uint64_t session) noexcept {
+    std::lock_guard lock(session_mutex);
+    if (!session || session!=active_session.load()) return;
+    // Withdraw before publishing a vacant slot. No caller can inherit an armed
+    // actor, owned intent or a permitted service from the previous session.
+    maintain(false);
+    active_session.store(0);
+}
+void tick(std::uint64_t session,bool permitted) noexcept {
+    std::lock_guard lock(session_mutex);
+    if (session && session==active_session.load()) maintain(permitted);
+}
+bool available(std::uint64_t session) noexcept {
+    return session && session==active_session.load() && available();
+}
+std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail) noexcept {
+    if (!available(session)) return 0;
     const auto block=state_block(owner);
     if (!block) return 0;
     std::lock_guard lock(mutex);
+    if (!available(session)) return 0;
     const auto now=GetTickCount64();
     lease={owner,block,++next_serial,now+2500};
     lease.from_rail=from_rail;

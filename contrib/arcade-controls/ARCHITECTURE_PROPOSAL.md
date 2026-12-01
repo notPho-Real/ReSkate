@@ -135,3 +135,17 @@ observations under skater.read. Original controller history and native state are
 separate read capabilities; combining them in Luau does not create a consumed
 input or a native execution lease. The remaining action session must bind these
 inside the existing journal/admission path.
+
+The native flip service now admits one internal execution session at a time.
+Session acquisition alone does not arm an actor or authorize input. Only its
+current identity may update permission or arm the existing actor; stale OFF
+cleanup cannot withdraw a replacement owner. Its action tickets remain the
+independent identity for delivery and cancellation. The legacy adapter exercises
+this same boundary. No plugin receives raw session identities or native actor
+calls in this stage; original journal claims and manifest permissions still
+belong at the remaining plugin admission boundary.
+
+Physical normalization is shared independently of the gameplay layout. Callers
+provide validated signed-axis and byte-trigger gates; the existing controller
+continues using its unchanged fixed values. This conversion does not create
+edges, journal entries, timing windows or native action authority.

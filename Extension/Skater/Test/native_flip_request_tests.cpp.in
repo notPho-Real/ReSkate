@@ -1,15 +1,26 @@
 // Production request/cleanup admission, with native predicates controlled.
 #include "Extension/Skater/native_flip.h"
 #include "Engine/Game/Skater/flip_motion_entry.h"
+#include <atomic>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <mutex>
 namespace dingosdk::skater_actions::flip {
 namespace {
-struct Lease { NoBailSkater owner{}; std::uint64_t serial{}; std::int32_t requested{}; };
+struct Lease {
+    NoBailSkater owner{};
+    std::uintptr_t block{};
+    std::uint64_t serial{}, expires{};
+    std::int32_t requested{};
+    bool from_rail{};
+};
 Lease lease;
-std::mutex mutex;
+std::mutex mutex, session_mutex;
+std::atomic<std::uint64_t> active_session{};
+std::uint64_t next_session{}, next_serial{};
+NoBailSkater delivery_owner{};
+std::function<void()> during_block_read;
 skater_control::ActionDelivery delivery_state;
 bool available_now=true, owner_valid=true, airborne=true, ascending=true, grab_owned=false;
 std::function<void()> during_validation;
@@ -26,10 +37,24 @@ bool in_air(const Lease&) noexcept{return airborne;}
 bool rising(const Lease&) noexcept{return ascending;}
 std::uint64_t GetTickCount64() noexcept{return now;}
 void retire_locked() noexcept{++retired;lease={};}
+void maintain(bool permitted) noexcept{
+    available_now=permitted;
+    if(!permitted){std::lock_guard lock(mutex);retire_locked();}
+}
+std::uintptr_t state_block(const NoBailSkater&) noexcept{
+    if(during_block_read){auto callback=std::move(during_block_read);during_block_read={};callback();}
+    return 5;
+}
 }
 bool available() noexcept{return available_now;}
+@native_flip_session_source@
 @native_flip_request_source@
 @native_flip_cancel_source@
+}
+namespace legacy_adapter {
+namespace actor=dingosdk::skater_actions::flip;
+std::atomic<std::uint64_t> legacy_ticket{},legacy_session{};
+@native_flip_adapter_source@
 }
 namespace {
 unsigned checks{};
@@ -42,7 +67,7 @@ int main(){
     using namespace skater_actions::flip;
     const NoBailSkater rider{1,2,3,4,5};
     const auto reset=[&] {
-        lease={rider,7,0};delivery_state.begin(7,100);now=101;
+        lease={rider,5,7,2600};delivery_state.begin(7,100);now=101;
         available_now=owner_valid=airborne=ascending=true;grab_owned=false;during_validation={};
     };
     reset();
@@ -76,5 +101,41 @@ int main(){
     check(retired==1 && !lease.serial,"exact caller cancellation reaches existing native cleanup once");
     cancel(7);
     check(retired==1,"repeat cancellation cannot affect another transaction");
+    lease={};active_session.store(0);available_now=false;next_session=0;
+    const auto first=acquire_session();
+    check(first!=0 && acquire_session()==0,"exclusive session rejects competing acquisition");
+    check(!available(first) && !arm(first,rider),"acquisition alone does not authorize native execution");
+    tick(0,true);tick(first+1,true);
+    check(!available_now,"foreign tick cannot authorize the service");
+    tick(first,true);
+    const auto first_ticket=arm(first,rider);
+    check(first_ticket && available(first) && lease.owner==rider,"current permitted session arms the existing native actor");
+    release_session(first+1);release_session(0);tick(first+1,false);
+    check(available(first) && lease.serial==first_ticket,"foreign OFF and stale cleanup cannot revoke the current action");
+    release_session(first);
+    check(!available_now && !active_session.load() && !lease.serial,"release retires native intent before making the session available");
+    const auto second=acquire_session();tick(second,true);
+    const auto second_ticket=arm(second,rider,true);
+    check(second>first && second_ticket>first_ticket && lease.from_rail,"replacement session uses fresh identities and preserves rail admission");
+    tick(first,false);release_session(first);cancel(first_ticket);
+    check(available(second) && lease.serial==second_ticket,"old OFF, release and ticket cancellation cannot affect the new owner");
+    check(!arm(first,rider) && lease.serial==second_ticket,"old session cannot arm through the new owner's permission");
+    during_block_read=[&] {release_session(second);const auto replacement=acquire_session();tick(replacement,true);};
+    check(!arm(second,rider) && !lease.serial,"replacement during native block lookup refuses stale arm");
+    release_session(active_session.load());
+    const auto foreign=acquire_session();tick(foreign,true);
+    const auto foreign_ticket=arm(foreign,rider);
+    legacy_adapter::tick(false);
+    check(available(foreign) && lease.serial==foreign_ticket,"actual legacy OFF adapter cannot cancel another session");
+    legacy_adapter::tick(true);
+    check(!legacy_adapter::legacy_session.load() && lease.serial==foreign_ticket,"actual legacy ON adapter refuses a competing native owner");
+    release_session(foreign);
+    legacy_adapter::tick(true);
+    const auto legacy=legacy_adapter::legacy_session.load();
+    check(legacy && available(legacy),"legacy gameplay reacquires its service only after the conflict ends");
+    legacy_adapter::tick(false);
+    check(!legacy_adapter::legacy_session.load() && !active_session.load() && !available_now,"actual legacy OFF releases only its own native session");
+    next_session=UINT64_MAX;
+    check(!acquire_session() && !active_session.load(),"session identity exhaustion fails closed");
     std::cout<<checks<<" production native flip ticket checks passed\n";
 }

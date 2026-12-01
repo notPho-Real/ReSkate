@@ -6,17 +6,13 @@
 #include "arcade_input_policy.h"
 #include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/event_sequence.h"
+#include "Engine/Game/Input/physical_controls.h"
 
 namespace dingosdk::arcade_mode {
 enum class InputContext : std::uint8_t { unknown, ground, air, balance, rail, foot, lip };
-enum class InputSource : std::uint8_t { buttons, stick, pad, triggers, vertical_stick, vertical_pad, direction };
-enum class InputEdge : std::uint8_t { press, release };
-struct InputToken {
-    InputSource source{};
-    std::int16_t code{};
-    InputEdge edge{};
-    bool operator==(const InputToken&) const = default;
-};
+using InputSource = input::ControlSource;
+using InputEdge = input::ControlEdge;
+using InputToken = input::ControlToken;
 enum class InputBalanceKind : std::uint8_t { none, manual, nose, grind, slide, lip };
 struct InputBalanceControls {
     InputBalanceKind kind{};
@@ -312,51 +308,17 @@ public:
                                 owner, reject_owners, match.held_reuse);
     }
 };
-struct PhysicalInputSample {
-    std::uint16_t buttons{};
-    std::int16_t x{}, y{};
-    std::uint8_t lt{}, rt{};
-};
+using PhysicalInputSample = input::PhysicalControls;
+using InputControlPair = input::ControlPair;
 constexpr std::int16_t input_direction_code(int x,int y) noexcept {
-    return static_cast<std::int16_t>(x == 0 && y == 0 ? 0 : 1 + (y + 1) * 3 + x + 1);
+    return input::direction_code(x,y);
 }
-struct InputControlPair {
-    bool first{}, second{}, available{};
-    std::uint64_t sampled_at{};
-};
-// Physical pressed-state publication is separate from eight-way event identity.
-// A diagonal has one command token but retains its cardinal held components.
-struct InputDigitalState {
-    std::uint64_t sampled_at{};
-    std::uint16_t buttons{}, stick_buttons{}, pad_buttons{};
-    std::uint8_t triggers{};
-    std::int16_t direction{};
-    bool available{};
-    static constexpr bool direction_pressed(std::uint16_t bits,std::int16_t code) noexcept {
-        switch(code) {
-        case 8:return (bits&1u)!=0; case 2:return (bits&2u)!=0;
-        case 4:return (bits&4u)!=0; case 6:return (bits&8u)!=0;
-        case 1:case 3:case 7:case 9:
-            return input_direction_code(bits&8u?1:bits&4u?-1:0,bits&2u?-1:bits&1u?1:0)==code;
-        default:return false;
-        }
-    }
-    bool pressed(InputToken token) const noexcept {
-        if(!available || token.edge!=InputEdge::press)return false;
-        switch(token.source) {
-        case InputSource::buttons:return token.code>=0 && token.code<16 && (buttons&(std::uint16_t{1}<<static_cast<unsigned>(token.code)));
-        case InputSource::triggers:return token.code>=0 && token.code<2 && (triggers&(1u<<static_cast<unsigned>(token.code)));
-        case InputSource::direction:return direction_pressed(buttons&15u,token.code);
-        case InputSource::stick:return direction_pressed(stick_buttons,token.code);
-        case InputSource::pad:return direction_pressed(pad_buttons,token.code);
-        case InputSource::vertical_stick:return token.code==1?(stick_buttons&1u)!=0:token.code==-1 && (stick_buttons&2u)!=0;
-        case InputSource::vertical_pad:return token.code==1?(pad_buttons&1u)!=0:token.code==-1 && (pad_buttons&2u)!=0;
-        }
-        return false;
-    }
+// Balance ownership remains gameplay policy around the generic physical state.
+struct InputDigitalState : input::DigitalState {
+    InputDigitalState() = default;
+    InputDigitalState(input::DigitalState observed) noexcept : input::DigitalState(observed) {}
     InputControlPair configured(InputBalanceControls controls) const noexcept {
-        if(!available || !controls.admitted || controls.kind==InputBalanceKind::none)return {};
-        return {pressed(controls.first),pressed(controls.second),true,sampled_at};
+        return pair(controls.first,controls.second,controls.admitted && controls.kind!=InputBalanceKind::none);
     }
 };
 // One physical baseline is independent of whether intent is currently eligible.
@@ -372,21 +334,13 @@ public:
     }
     static InputDigitalState normalize(PhysicalInputSample input,std::uint64_t sampled_at,
                                        bool available=true,InputPolicy policy=InputPolicy::production()) noexcept {
-        InputDigitalState state{};state.sampled_at=sampled_at;state.available=available;
-        if(!available)return state;
-        const bool reference=policy.normalization==InputNormalization::analog;
-        const auto axis=[&](std::int16_t value){return reference?(value>=13057?1:value<=-12800?-1:0):(value>13000?1:value<-13000?-1:0);};
-        const auto x=axis(input.x);
-        // The native pad carrier uses positive-up Y. Preserve the byte-domain
-        // threshold asymmetry after converting that vertical sign convention.
-        const auto y=reference?(input.y>=12800?1:input.y<=-13057?-1:0):axis(input.y);
-        state.stick_buttons=static_cast<std::uint16_t>((y>0?1u:y<0?2u:0u)|(x<0?4u:x>0?8u:0u));
-        state.pad_buttons=static_cast<std::uint16_t>(input.buttons&15u);
-        const auto directions=state.pad_buttons?state.pad_buttons:state.stick_buttons;
-        state.buttons=static_cast<std::uint16_t>((input.buttons&0xfff0u)|directions);
-        state.direction=encode(directions&8u?1:directions&4u?-1:0,directions&2u?-1:directions&1u?1:0);
-        state.triggers=static_cast<std::uint8_t>((input.lt>30?1u:0u)|(input.rt>30?2u:0u));
-        return state;
+        const bool analog=policy.normalization==InputNormalization::analog;
+        // The fixed plugin/reference layout chooses these byte-domain gates.
+        // Shared normalization preserves positive-up Y and D-pad precedence.
+        const dingosdk::input::AxisGates gates=analog
+            ? dingosdk::input::AxisGates{13057,12800,12800,13057,31}
+            : dingosdk::input::AxisGates{13001,13001,13001,13001,31};
+        return dingosdk::input::normalize_controls(input,sampled_at,available,gates);
     }
     const InputDigitalState& digital_state() const noexcept {return digital_;}
     void sample(std::uint64_t now, PhysicalInputSample input, InputBalanceControls controls, bool, InputPolicy policy) noexcept {
