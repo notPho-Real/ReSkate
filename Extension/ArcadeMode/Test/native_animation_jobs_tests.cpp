@@ -1,0 +1,106 @@
+// Compile and exercise the actual worker adapter. Native functions are replaced
+// only at the hook service boundary; no game or controller input is involved.
+#include "Extension/Skater/native_animation_jobs.cpp"
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+namespace fixture {
+using namespace dingosdk;
+using namespace dingosdk::native_animation_jobs;
+unsigned checks{},visits{},submits{},batch_calls{},mode{},route{};
+bool interested=true,owner_available=true;
+NoBailSkater owner;
+std::uintptr_t expected_batch{},expected_view{},expected_pose{},expected_caller{};
+void check(bool value,const char* message) {
+    ++checks;if(!value){std::fprintf(stderr,"FAIL animation worker: %s\n",message);std::exit(1);}
+}
+bool wants() noexcept {return interested;}
+void visit(const Job& job,Submission& submission) noexcept {
+    ++visits;
+    check(job.owner==owner && job.native.view==expected_view && job.native.delta==1.f && job.serial,
+          "actual adapter binds original local owner, native time and job serial");
+    if(mode==4)interested=false;
+    if(mode!=5) {
+        const auto first=submission.finish();
+        check(first.native_result==0x90000 && !first.composed,"unsupported source forwards the original native result");
+        check(submission.finish().native_result==first.native_result,"repeated callback finish returns the same native result");
+    }
+}
+std::uintptr_t submit(std::uintptr_t output,std::uintptr_t builder,std::uintptr_t pose,
+                      std::uintptr_t destination,std::uintptr_t view,std::uintptr_t profile) {
+    ++submits;
+    check(output==0x90000 && builder==0xa0000 && pose==expected_pose &&
+          destination==0xb0000 && view==expected_view && profile==0xc0000,
+          "actual adapter preserves all six native arguments when unsupported or cancelled");
+    check(GetLastError()==37,"original submit receives its incoming last error");
+    SetLastError(91);return output;
+}
+std::uintptr_t batch(std::uintptr_t first,std::uintptr_t value,std::uintptr_t third,std::uintptr_t fourth) {
+    ++batch_calls;
+    check(first==0xd0000 && value==expected_batch && third==0xe0000 && fourth==0xf0000,
+          "outer hook preserves all argument registers");
+    check(GetLastError()==17,"outer callback preserves incoming last error");
+    auto* outer=executing;const auto before_owner=executing_owner;
+    check(outer && (outer->job().has_value()==(mode!=1 && mode!=2)),
+          "idle and unavailable owners do not acquire a model job");
+    if(mode==3) {
+        NativePoseJobScope nested(executing,std::nullopt,route,0);OwnerScope nested_owner({});
+        SetLastError(37);
+        check(dispatch_submission(expected_caller,0x90000,0xa0000,expected_pose,0xb0000,expected_view,0xc0000)==0x90000,
+              "foreign nested submission forwards once");
+        check(!visits,"nested callback cannot borrow its parent's local model");
+    }
+    check(executing==outer && executing_owner==before_owner,"nested callbacks restore both scope and local owner");
+    if(mode==6)++owner.entity;
+    SetLastError(37);
+    dispatch_submission(expected_caller,0x90000,0xa0000,expected_pose,0xb0000,expected_view,0xc0000);
+    check(GetLastError()==91,"adapter returns native submission last error");
+    const auto once=visits;
+    SetLastError(37);
+    dispatch_submission(expected_caller,0x90000,0xa0000,expected_pose,0xb0000,expected_view,0xc0000);
+    check(visits==once,"second native submission cannot reenter the composer in the same job");
+    SetLastError(83);return 0x12345678;
+}
+}
+namespace dingosdk {
+bool no_bail_skater(NoBailSkater& out) noexcept {out=fixture::owner;return fixture::owner_available;}
+HookStatus WINAPI hook_prepare(void*,void*,void**) {return HookNotInitialized;}
+HookStatus WINAPI hook_enable(void*) {return HookNotInitialized;}
+HookStatus WINAPI hook_apply_queued() {return HookNotInitialized;}
+HookStatus WINAPI hook_remove(void*) {return HookNotInitialized;}
+HookBatch::HookBatch() noexcept=default;
+HookBatch::~HookBatch()=default;
+}
+namespace dingosdk::supported_build {bool running_image_matches(std::uintptr_t) noexcept {return false;}}
+int main() {
+    using namespace fixture;
+    namespace p=dingosdk::game::build::v20260929::native_pose;
+    std::vector<unsigned char> image(0x1230000),core(0x620),model(0x800),entry(0x70),batch_data(0x20);
+    std::array<std::uintptr_t,1> entries{};
+    const auto address=[](auto& value){return reinterpret_cast<std::uintptr_t>(value.data());};
+    const auto put=[](std::uintptr_t at,const auto& value){std::memcpy(reinterpret_cast<void*>(at),&value,sizeof(value));};
+    const auto base=address(image);
+    owner={base,0x20000,address(core),0x30000,0x40000};
+    put(owner.core+p::core_model,address(model));
+    put(address(entry)+p::entry_model,address(model));put(address(entry)+p::entry_delta,1.f);
+    entries[0]=address(entry);put(address(batch_data)+p::batch_entries,address(entries));
+    put(address(batch_data)+p::batch_count,std::uint32_t{1});
+    expected_batch=address(batch_data);expected_view=address(model)+p::model_view;expected_pose=0x50000;
+    for(std::size_t i=0;i<p::model_jobs.size();++i)put(base+p::model_jobs[i],p::model_job_prefixes[i]);
+    auto& r=runtime();r.base=base;r.client={wants,visit};r.batch={batch,batch,batch};r.submit=submit;
+    check(!start(base,r.client) && !r.attempted,"unsupported executable never attempts native hooks");
+    check(r.jobs.bind([](auto at,auto& value){return memory::peek(at,value);},base),"runtime pins bind in real memory");
+    r.ready.store(true);
+    for(route=0;route<3;++route)for(mode=0;mode<7;++mode) {
+        visits=submits=batch_calls=0;interested=mode!=1;owner_available=mode!=2;owner.entity=0x20000;
+        expected_caller=base+p::submit_call_sites[route]+5;
+        SetLastError(17);
+        const std::array<Batch,3> hooks{batch_hook<0>,batch_hook<1>,batch_hook<2>};
+        const auto result=hooks[route](0xd0000,expected_batch,0xe0000,0xf0000);
+        check(result==0x12345678 && GetLastError()==83,"hook preserves the native return register and final last error");
+        check(!executing && executing_owner==NoBailSkater{},"callback exit clears borrowed model and owner");
+        check(batch_calls==1 && submits==(mode==3?3u:2u),"each original outer and inner call runs exactly once");
+        check(visits==((mode==1 || mode==2 || mode==6)?0u:1u),"OFF and owner replacement prevent client execution");
+    }
+    std::printf("native animation worker: %u checks passed\n",checks);
+}

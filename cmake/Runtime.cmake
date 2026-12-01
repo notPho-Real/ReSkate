@@ -159,6 +159,7 @@ add_library(dingosdk_runtime SHARED
     Extension/Skater/layer_materials.cpp
     Extension/Skater/board_pose.cpp
     Extension/Skater/skater_physics.cpp
+    Extension/Skater/native_animation_jobs.cpp
     Extension/Skater/xray.cpp
     Extension/Skater/xray_render.cpp
     Extension/Skater/xray_skeleton.cpp

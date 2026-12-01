@@ -735,3 +735,33 @@ existing native blend path. This does not reproduce the parent controller's
 whole evaluation context, change persistent mirroring or establish a supported
 riding transition. Route C remains selected; support, asset/model lifetime and
 persistent stance/consumer commitment still prevent enabling ground RT.
+
+### Native physical animation job boundary
+
+The three physical model callbacks expose a native batch in their second
+argument. Its entries bind a model and the delta actually supplied to the root
+controller. The SDK adapter now scopes that batch on the animation worker,
+matches the local model uniquely, and admits only the corresponding native
+submission call. Nested callbacks mask the enclosing scope, including when
+their owner is unknown. This serial identifies an animation callback; it is not
+a replacement input or physics clock.
+
+The client retains its transaction lock through the native submission. OFF,
+owner replacement, changed batch membership, duplicate submission, an unknown
+profile or an unsupported source preserves the original call. A continuation
+executes the original exactly once even when the client declines composition.
+Only the job argument can change; destination, builder, view and profile remain
+native. The adapter authenticates the supported image and all entry/call bytes
+before installing through the SDK hook service.
+
+Focused tests exercise the actual actor evaluation/blend/submission path with
+native deltas0.5/1/2, nested scopes, unreadable or changing membership and
+cancellation. A separate Windows test compiles the runtime adapter and checks
+argument/return preservation, local ownership, OFF, duplicate callbacks and
+LastError preservation. These are software checks, not physical acceptance.
+
+This closes the current-job invocation boundary, not source-asset residency
+across jobs or model teardown. No production client starts these hooks yet, and
+the Arcade native port remains unavailable. Route C still requires a supported
+riding trajectory, cancellation/retirement through native ownership and persistent
+stance/trick commitment before ground RT can be enabled.
