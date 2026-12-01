@@ -131,7 +131,7 @@ inline unsigned run() {
         memory.put(profile,base+p::submit_profile_type);
         memory.put(0x46000000,std::uint32_t{1});memory.put(0x49000000,std::uint32_t{1});return memory;
     };
-    for(auto compartment:std::array<std::uint16_t,2>{1,5})for(bool extended:{false,true})for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f}) {
+    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f}) {
         auto memory=seed(extended);memory.put(asset+e::asset_compartment,compartment);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"physical submission authenticates");
         Calls calls(memory);NativeClipPoseSampler sampler;
@@ -147,7 +147,7 @@ inline unsigned run() {
             auto current=[](){return true;};
             NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
                 NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
-            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored};
+            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,static_cast<std::uint16_t>(compartment==6?6:5)};
             const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,[&]{++resolves;return asset;});
             check(result.constructed && result.tagless && result.advanced && result.retired && sampler.empty() &&
                   result.submission.composed && result.submission.source_current_after_return,
@@ -160,7 +160,7 @@ inline unsigned run() {
             phase=result.after;
         }
     }
-    for(unsigned fault=0;fault<14;++fault) {
+    for(unsigned fault=0;fault<18;++fault) {
         auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission binds");
         Calls calls(memory);NativeClipPoseSampler sampler;NativeClipPoseRequest request{{1,2,3,4},10,.5f,false};
@@ -177,6 +177,10 @@ inline unsigned run() {
         if(fault==10)calls.construction.fail=true;
         if(fault==11)calls.parameters.wrong_type=true;
         if(fault==12)request.start=std::numeric_limits<float>::quiet_NaN();
+        if(fault==14)request.lookup_compartment=6;
+        if(fault==15)request.lookup_compartment=1507;
+        if(fault==16){request.lookup_compartment=6;memory.put(asset+e::asset_compartment,std::uint16_t{7});}
+        if(fault==17){request.lookup_compartment=6;memory.put(asset+e::asset_compartment,std::uint16_t{1});}
         unsigned originals{};
         auto original=[&](auto o,auto,auto job,auto,auto,auto) {
             ++originals;check(job==original_job,"unavailable clip operation preserves the original physical pose");return o;

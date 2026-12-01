@@ -3,6 +3,7 @@
 #include "Engine/Game/Skater/native_clip_parameters.h"
 #include "Engine/Game/Skater/native_pose_construction.h"
 #include "Engine/Game/Build/20260929/effects.h"
+#include "Engine/Game/Build/20260929/native_asset_scope.h"
 #include <cstring>
 #include <span>
 
@@ -11,6 +12,7 @@ struct NativeClipPoseRequest {
     std::array<std::uint32_t,4> guid{};
     float start{},weight{};
     bool mirrored{};
+    std::uint16_t lookup_compartment=5;
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -46,7 +48,7 @@ bool local_read(std::uintptr_t at,T& output,std::uintptr_t begin,std::size_t siz
 }
 }
 // Construct/evaluate/submit/release a tagless native clip within ONE native job.
-// The caller holds the Game-compartment lifetime lease through the entire call.
+// The caller holds the level lease and native asset scope through the entire call.
 // Only the scalar authored phase survives to a later job; native controllers and
 // their borrowed assets do not. This is a pose operation, not stance commitment.
 // A contract failure keeps an unretirable reference quarantined and unavailable;
@@ -69,7 +71,8 @@ public:
                 serial && serial>last_serial_ && std::isfinite(delta) && delta>0 && delta<=8 &&
                 std::isfinite(request.start) && request.start>=0 &&
                 std::isfinite(request.weight) && request.weight>0 && request.weight<=1 &&
-                request.guid!=std::array<std::uint32_t,4>{};
+                request.guid!=std::array<std::uint32_t,4>{} &&
+                game::build::v20260929::native_asset_scope::clip_lookup_compartment(request.lookup_compartment);
         };
         result.submission=submission.finish([&](const NativePoseSubmissionArguments& input,
                 const NativePoseSource& source)->std::optional<std::uintptr_t> {
@@ -87,7 +90,8 @@ public:
                 result.asset_type=type;result.actual_guid=guid;
                 result.asset_compartment=compartment;result.asset_tags=tags;
                 return type==base+a::clip_asset_type && guid==request.guid &&
-                    game::build::v20260929::native_pose::resident_compartment(compartment) && !(tags&~std::uintptr_t{4});
+                    game::build::v20260929::native_asset_scope::clip_owner(request.lookup_compartment,compartment) &&
+                    !(tags&~std::uintptr_t{4});
             };
             if(!current_asset())return std::nullopt;
             result.stage=2;

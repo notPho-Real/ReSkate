@@ -924,3 +924,50 @@ observation is pending. Parent4ACFF1F5 has passed targeted Windows tests and
 Windows preflight; its full runtime build is still running. The S12 read-only
 worker remains frozen and queued with Core. Route C and its physical native
 acceptance dependencies remain unchanged.
+
+### S12 asset ownership and explicit native clip borrowing
+
+Core completed S12 on the restored7C2CD257 installation and closed both native
+processes afterward. Exact DLL, settings, installation receipt, launcher,
+all194 rollback snapshots, score data and preferences were preserved. The
+frozen observer initially failed before asset reads because its snapshot helper
+lacked an import; a separately retained one-import correction produced12 rows.
+These rows are offboard state504 with zero velocity. They establish asset
+availability, not ordinary grounded support or a stance transition.
+
+The selected authored crossing clip is tagless and has exactly one matching
+registry candidate in compartment6, with its exact exported GUID. Native Game5
+lookup cannot reach it. That registry candidate remains unattributed to a stock
+local animation graph. TwoFeetOnBoard and IsPushing both resolve through Game5
+but have zero keys/default false; neither is an occupied support observation.
+Mirrored resolves through imported Static1. No input or pose trial occurred.
+
+Route C remains selected: borrow the existing clip explicitly into the owned
+local physical model transaction. The service now requires the requested
+compartment and checks the returned asset's own compartment as well as GUID,
+type and tags. Game5 may still import Static1; an explicit sublevel request
+cannot substitute another compartment. The probe requests6. This is explicit
+Arcade ownership, not evidence that a stock graph owns that clip.
+
+Cached supported-build inspection closes the immediate lifetime dependency:
+prepare-unload41CA7C0 and resource release/registry clear41CCF10 enter the native
+resource critical section through41B06C0. Compartment destruction41B4B90 holds
+the root critical section while destroying the registry and removing its root.
+Their lock/unlock thunks resolve to the Windows critical-section imports.
+The scoped resolver tries both native locks without waiting and checks the
+compartment root, id and registry only after acquisition. Busy, missing or
+changed contracts refuse sampling and release any partial acquisition before
+the original submission. Successful borrowing lasts through synchronous
+submission and controller retirement. The existing level lease still excludes
+manager teardown; no native asset pointer becomes persistent transaction state.
+
+Strict and address/undefined-behavior sanitizer runs pass6,317 checks, including
+a previously running unload, unload queued during ownership, partial lock
+cleanup, byte mismatches, wrong compartments, and native clip advancement and
+retirement at30/60/120Hz. AB5C52E2 passed the Windows runtime build, targeted tests
+and Windows preflight. Windows validation of this new borrowing path is pending.
+
+The next bounded native trial must establish positive clip advancement and its
+physical effect in explicit travel, board, body and foot frames, with occupied
+support-control observations. Native physical support and persistent stance
+commitment remain unverified; no RT actuator or success publication is enabled.

@@ -50,7 +50,7 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
     ++samples;last_request=request;
     check(std::string_view(name)=="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01",
           "only the selected existing clip is requested");
-    check(job.owner==local_owner && request.weight>0 && request.weight<=1 && request.start>=10 && request.start<34,
+    check(job.owner==local_owner && request.lookup_compartment==6 && request.weight>0 && request.weight<=1 && request.start>=10 && request.start<34,
           "pose operation remains bound to the selected owner and authored range");
     NativeClipPoseResult result;
     result.submission=submission.finish();result.submission.composed=fault!=1;

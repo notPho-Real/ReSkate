@@ -97,7 +97,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(!p.restore_only && job.native.delta>0 && next<24.f) {
         row.weight=p.strength*std::clamp(std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
         row.attempted=true;
-        const NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored};
+        const NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6};
         row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request);
         if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
            row.sample.constructed && row.sample.tagless && row.sample.advanced && row.sample.retired) {

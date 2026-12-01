@@ -1,5 +1,6 @@
 #include "native_animation_jobs.h"
 #include "Engine/Game/Skater/native_pose_lifetime.h"
+#include "Engine/Game/Skater/native_asset_scope.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Game/Abi/native_data.h"
 #include "Engine/Core/Platform/memory.h"
@@ -24,6 +25,7 @@ struct Runtime {
     NativePoseSubmissionBinding submission;
     NativePoseLifetime lifetime;
     NativeClipPoseFunctions clips;
+    NativeAssetScopeBinding assets;
     NativeBoolCommitFunctions booleans;
     std::array<Batch,3> batch{};
     Submit submit{};
@@ -149,10 +151,27 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,S
     if(!name || !*name || !current_job(job)) {
         NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
     }
+    struct Locks {
+        bool try_enter(std::uintptr_t at) noexcept {
+            return TryEnterCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(at))!=0;
+        }
+        void leave(std::uintptr_t at) noexcept {
+            const auto incoming=GetLastError();
+            LeaveCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(at));
+            SetLastError(incoming);
+        }
+    } locks;
+    const auto incoming=GetLastError();
+    NativeAssetScope assets(locks,[](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return current_job(job);},r.assets,r.base,request.lookup_compartment);
+    SetLastError(incoming);
+    if(!assets.acquired()) {
+        NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
+    }
     return sampler.sample([](auto at,auto& value){return memory::peek(at,value);},
         r.clips,r.base,job.native.view,job.native.delta,job.serial,request,submission,[&]() {
             const auto find=game::native_data().find_asset;
-            return find?find(game::build::v20260929::effects::resident_compartment,name):std::uintptr_t{};
+            return current_job(job) && find?find(request.lookup_compartment,name):std::uintptr_t{};
         });
 }
 std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
@@ -177,7 +196,7 @@ bool start(std::uintptr_t base,Client client) noexcept {
     r.attempted=true;r.base=base;r.client=client;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base) ||
-       !r.booleans.bind(read,base))return false;
+       !r.booleans.bind(read,base) || !r.assets.bind(read,base))return false;
     auto unload_bytes=a::asset_unload_prefix;
     if(!read(base+a::asset_unload,unload_bytes) || unload_bytes!=a::asset_unload_prefix)return false;
     const std::array<void*,5> replacements{reinterpret_cast<void*>(&batch_hook<0>),
