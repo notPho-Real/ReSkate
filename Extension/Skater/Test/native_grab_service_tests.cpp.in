@@ -1,0 +1,110 @@
+// Actual service boundary and adapter with controlled native effects.
+#include "Extension/Skater/native_grab.h"
+#include "Extension/ArcadeMode/arcade_native_grab_transition.h"
+#include "Extension/ArcadeMode/arcade_native_held_flip.h"
+#include "Extension/ArcadeMode/arcade_native_manual_pose.h"
+#include "Extension/ArcadeMode/arcade_native_ground_grab.h"
+#include <atomic>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+namespace dingosdk::skater_actions::grabs {
+namespace {
+std::mutex session_mutex;
+std::atomic<std::uint64_t> active_session{};
+std::uint64_t next_session{};
+bool backend_permitted{};
+unsigned ticks{},cancels{},effects{};
+Observers installed{};
+bool available_impl() noexcept{return backend_permitted;}
+void cancel_impl() noexcept{++cancels;}
+void maintain(bool value) noexcept{++ticks;backend_permitted=value;if(!value)cancel_impl();}
+void refresh_impl(const NoBailSkater&,std::uint64_t,bool,bool) noexcept{++effects;}
+bool request_impl(const NoBailSkater&,std::uint64_t,const Request&,const Profile*,bool) noexcept{++effects;return true;}
+bool fingerflip_impl(const NoBailSkater&,std::uint64_t,std::uint8_t,std::span<const StickStep>,std::uint64_t,bool) noexcept{++effects;return true;}
+Control controls_impl(const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept{++effects;return {2};}
+bool continues_impl(const NoBailSkater&,std::uint64_t,Lineage,Flight) noexcept{++effects;return true;}
+}
+@native_grab_session_source@
+namespace dingosdk::skater_actions::grabs {
+bool start(std::uintptr_t,Observers value) noexcept{installed=value;return true;}
+bool blocks_flip(const NoBailSkater&) noexcept{return false;}
+void before_transition(std::uintptr_t,float) noexcept{}
+void trace_input(const InputTrace&) noexcept{}
+}
+namespace {
+unsigned checks{},phase{};
+void check(bool value,const char* why){++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+}
+namespace dingosdk::arcade_mode {
+namespace native_held_flip {
+void initialized(std::uintptr_t actor,std::uintptr_t context) noexcept {check(actor==5 && context==6 && phase++==0,"first initialize");}
+Evaluation before_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept {
+    check(actor==5 && context==6 && delta==7 && phase++==3,"first before");return {11,12,13};}
+void after_evaluate(Evaluation v,std::uintptr_t context,float delta) noexcept {
+    check(v.actor==11 && v.before==12 && v.serial==13 && context==6 && delta==7 && phase++==6,"held receipt");}
+}
+namespace native_manual_pose {
+void initialized(std::uintptr_t actor,std::uintptr_t context) noexcept {check(actor==5 && context==6 && phase++==1,"second initialize");}
+Evaluation before_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept {
+    check(actor==5 && context==6 && delta==7 && phase++==4,"second before");return {21,22,23,24};}
+void after_evaluate(Evaluation v,std::uintptr_t context,float delta) noexcept {
+    check(v.actor==21 && v.before==22 && v.serial==23 && v.index==24 && context==6 && delta==7 && phase++==7,"manual receipt");}
+}
+namespace native_ground_grab {
+void initialized(std::uintptr_t actor,std::uintptr_t context) noexcept {check(actor==5 && context==6 && phase++==2,"third initialize");}
+Evaluation before_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept {
+    check(actor==5 && context==6 && delta==7 && phase++==5,"third before");return {33,31,32,34};}
+void after_evaluate(Evaluation v,std::uintptr_t context,float delta) noexcept {
+    check(v.actor==31 && v.before==32 && v.serial==33 && v.index==34 && context==6 && delta==7 && phase++==8,"ground receipt distinct field order");}
+}
+}
+@native_grab_adapter_source@
+int main(){
+    using namespace dingosdk;
+    namespace service=skater_actions::grabs;
+    namespace legacy=arcade_mode::native_grab;
+    check(legacy::start(1),"legacy original observers");
+    for(const auto& observer:service::installed)observer.initialized(5,6);
+    std::array<service::Evaluation,3> observations{};
+    for(std::size_t i=0;i<3;++i)observations[i]=service::installed[i].before(5,6,7);
+    for(std::size_t i=0;i<3;++i)service::installed[i].after(observations[i],6,7);
+    check(phase==9,"ordered initialize/before/after");
+    const auto first=service::acquire_session();
+    check(first && !service::acquire_session(),"one service owner");
+    service::tick(first,true);
+    const NoBailSkater owner{1,2,3,4,5};
+    const auto exercise=[&](std::uint64_t token,bool accepted){
+        const auto count=service::effects;
+        service::refresh(token,owner,4,true,true);
+        check(service::request(token,owner,4,{},service::find("melon"),true)==accepted,"request scoped");
+        check(service::fingerflip(token,owner,4,2,{},8,false)==accepted,"fingerflip scoped");
+        check((service::controls(token,owner,4).hands!=0)==accepted,"output scoped");
+        check(service::continues(token,owner,4,{},{})==accepted,"continuation scoped");
+        check(service::effects==count+(accepted?5u:0u),"foreign input never reaches native implementations");
+    };
+    exercise(0,false);exercise(first+1,false);exercise(first,true);
+    auto count=service::ticks;
+    legacy::tick(true);legacy::tick(false);legacy::cancel();
+    check(service::ticks==count && service::available(first),"old mode cannot steal or tick plugin service");
+    const auto cancelled=service::cancels;
+    service::cancel(0);service::cancel(first+1);service::release_session(first+1);
+    check(service::cancels==cancelled && service::available(first),"foreign cleanup inert");
+    service::release_session(first);
+    check(!service::available(first) && service::cancels==cancelled+1,"release withdraws state before vacating");
+    const auto next=service::acquire_session();
+    check(next && next!=first && !service::available(next),"new session cannot inherit permission");
+    service::tick(next,true);
+    count=service::ticks;service::tick(first,false);service::release_session(first);service::cancel(first);
+    check(service::ticks==count && service::available(next),"late shutdown cannot cancel successor");
+    exercise(first,false);exercise(next,true);
+    service::release_session(next);
+    legacy::tick(true);check(legacy::available(),"retained mode can acquire released service");
+    check(!service::acquire_session(),"plugin cannot override retained mode");
+    legacy::tick(false);check(!legacy::available(),"retained OFF restores ownership");
+    const auto final=service::acquire_session();check(final>next,"identities never reused");
+    service::release_session(final);
+    service::next_session=UINT64_MAX;
+    check(!service::acquire_session(),"identity exhaustion fails closed");
+    std::cout<<checks<<" native grab session and observer checks passed\n";
+}

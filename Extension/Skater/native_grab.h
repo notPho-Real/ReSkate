@@ -1,0 +1,50 @@
+#pragma once
+#include "no_bail.h"
+#include "native_gesture_playback.h"
+#include "Engine/Game/Skater/grab_catalog.h"
+#include <array>
+
+namespace dingosdk::skater_actions::grabs {
+// Process-lifetime native observers share the existing Initialize/Evaluate hooks.
+// They cannot be registered by plugins and never call Lua at physics rate.
+struct Evaluation {std::uintptr_t actor{};float before{};std::uint64_t serial{};unsigned index{};};
+struct ActorObserver {
+    void (*initialized)(std::uintptr_t,std::uintptr_t) noexcept{};
+    Evaluation (*before)(std::uintptr_t,std::uintptr_t,float) noexcept{};
+    void (*after)(Evaluation,std::uintptr_t,float) noexcept{};
+    bool operator==(const ActorObserver&) const = default;
+};
+using Observers=std::array<ActorObserver,3>;
+struct Lineage {std::uint64_t owner{},contact{},action{};bool operator==(const Lineage&) const = default;};
+struct Flight {std::uint64_t number{},departure{};bool operator==(const Flight&) const = default;};
+struct Request {
+    Lineage generations{};
+    Flight air_episode{};
+    std::uint64_t physical_pressed_at{},physical_released_at{},recognized_at{},input_sequence{};
+    std::int16_t direction{};
+    unsigned presses{},form{},semantic{}; // Caller diagnostics only, never native selection.
+};
+struct InputTrace {
+    std::uint64_t ms{},origin_action{},current_action{};
+    Request physical{};
+    bool extra{},native_adapter{},retired{},native_owner{};
+    unsigned failed_proofs{},gate{},disposition{},result{};
+};
+bool start(std::uintptr_t image,Observers required) noexcept;
+std::uint64_t acquire_session() noexcept;
+void release_session(std::uint64_t service) noexcept;
+void tick(std::uint64_t service,bool permitted) noexcept;
+bool available(std::uint64_t service) noexcept;
+void cancel(std::uint64_t service) noexcept;
+void refresh(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,bool held,bool permitted) noexcept;
+bool request(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,
+    const Request&,const Profile*,bool held) noexcept;
+bool fingerflip(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,std::uint8_t,
+    std::span<const StickStep>,std::uint64_t tick,bool mirror) noexcept;
+Control controls(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,std::uint64_t tick=0) noexcept;
+bool continues(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,Lineage,Flight) noexcept;
+// Observers remain independent of the requesting session.
+bool blocks_flip(const NoBailSkater&) noexcept;
+void before_transition(std::uintptr_t view,float delta) noexcept;
+void trace_input(const InputTrace&) noexcept;
+}

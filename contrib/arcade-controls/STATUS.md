@@ -4,7 +4,67 @@ Updated 2026-12-01 (Pacific). Alternative control and gameplay system for ReSkat
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
-## Current implementation work
+## Latest checkpoint
+
+The Pivot/HUD source aabd3f5aaa7e222a8da1662a4c3fe1d37985c081 passed all gates in
+[46748052230](https://github.com/notPho-Real/ReSkate/actions/runs/46748052230),
+including the Windows runtime, integration tests and experimental installer.
+This is compilation/integration evidence, not migrated native gameplay acceptance.
+
+The directional-flip/native-score source 5d433e8eeaace63d945192ed2162e07c843a84e8
+compiled its runtime in [46751442810](https://github.com/notPho-Real/ReSkate/actions/runs/46751442810);
+157 of 158 integration tests passed. The plugin-host fixture incorrectly reused
+one package ID and unchanged fingerprint while expecting each new flip script
+to load. The fixture now creates a fresh host for each existing identity.
+Production reload behavior is unchanged. Windows execution of that correction
+remains pending. The initially cancelled Mac job had no execution steps; only
+that job was retried.
+
+The native grab actor service now lives in Extension/Skater with an exclusive
+caller session. Stale or foreign tick, output, request and cleanup calls cannot
+affect a later owner. The retained controller uses a compatibility adapter and
+the same three native Initialize/Evaluate observers in their original order.
+The existing 57 grab profiles, 26 fingerflip transition identities, physical
+selectors, entry/catch playback and held-input release logic are shared SDK
+implementation. No trick variants, native timing changes or second actor system
+were added. Addresses and fingerprints remain in supported-build headers.
+
+Nine affected input, grab, repeated-flip and catalog suites pass locally.
+The retained native-grab suite passes 20,830 checks under strict warnings and
+ASan/UBSan; the actual service-boundary/observer-adapter fixture passes 47.
+All profile fields and shared lease/fingerflip bodies were compared against
+the preceding source after explicit type/lookup relocation. The corrected real
+host-test translation unit compiles locally. Windows runtime validation of this
+extraction and its exact-candidate native acceptance remain pending.
+
+The public plugin entrypoint remains presentation-only. Lua launch, push,
+directional single-flip, Manual/Nose and Pivot policies are connected in the
+development program. Grab service connection, repeated-flip/rail/vert routing,
+complete combo observation, camera/rotation and complete lifecycle/package
+acceptance still prevent owner readiness. Dedicated ground Switch remains
+independent and deferred. Next: connect original held grab input to the shared
+service, preserving physical release, catch and controller-owner cancellation.
+
+### Latest coordinated hardware receipt
+
+The bounded Switch S11 diagnostic installed source
+071871d04bec10ff8302bb4bb707c9287f8dbe31,
+DLL SHA-256 7ee0dc1522722aee580b7a773d80a396f68af5baeb6d87a5e692536b8e5a9f29.
+It stopped before any pose action or push when its TwoFeetOnBoard prerequisite
+was false. That value was subsequently identified as an asset-default lookup,
+not authoritative physical support. No Switch execution or new Core acceptance
+is claimed. An early-failure log-baseline defect also included historical rows;
+those rows cannot be attributed to S11.
+
+The session is closed. Exact Core source
+7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL SHA-256
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6
+were restored, with the original settings/installation receipt, unchanged
+preferences and score pack, and all 194 rollback snapshots preserved.
+The private closure and preservation receipts remain on external storage.
+Accepted P50/P51 and AC01–AC03 receipts below remain unchanged.
+
+## Earlier implementation checkpoints
 
 The 280af192 full integration run
 [46727108775](https://github.com/notPho-Real/ReSkate/actions/runs/46727108775)

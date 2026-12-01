@@ -158,6 +158,7 @@ add_library(dingosdk_runtime SHARED
     Extension/Skater/control_observer.cpp
     Extension/Skater/control_program.cpp
     Extension/Skater/native_flip.cpp
+    Extension/Skater/native_grab.cpp
     Extension/Skater/outfit_overlay.cpp
     Extension/Skater/layer_materials.cpp
     Extension/Skater/board_pose.cpp
