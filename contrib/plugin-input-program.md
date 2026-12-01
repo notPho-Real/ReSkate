@@ -25,6 +25,14 @@ This example requires a stock native Ollie/Nollie already in flight. It does not
 map an Ollie button or demonstrate the complete immediate-flip line. A refused
 native request consumes the command rather than replaying it after a transition.
 
+A recognized airborne balance gesture can retain its already-consumed footprint
+while this program's own flip initializes or a physically released grab catches.
+Retention uses balance.air_request_ms and the unchanged original timestamp.
+The same owner, stance and flight must remain current, and every claimed event
+must still be retained in the journal. A fresh command of equal/higher priority
+supersedes it. No pending gesture can acquire support by elapsed time or replay
+after landing. Physical support and authoritative native scoring remain separate.
+
 ## Schema and bounds
 
 - gates: required nonzero raw axis magnitudes (positive ≤32767, negative ≤32768)

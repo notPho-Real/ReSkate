@@ -1281,6 +1281,65 @@ int main(){
         "program cannot override an unrelated native grab owner");
     check(!fixture::session,"failed combined acquisition releases its new flip session");
     grab::release_session(foreign_grab);
+    for(unsigned scenario=0;scenario<5;++scenario) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        auto combo_definition=definition();
+        combo_definition.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        combo_definition.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        program::Rule balance_rule;balance_rule.action=program::Action::balance_rear;
+        balance_rule.pattern=pair;balance_rule.pattern.required_tags=1;balance_rule.pattern.priority=5;
+        combo_definition.rules.push_back(balance_rule);
+        check(program::configure("test",combo_definition,100).empty(),"owned flip-to-balance handoff setup");
+        program::observe(0,up,100,true);program::observe(0,down,101,true);
+        program::observe(0,up,102,true);fixture::gesture_permitted=false;
+        auto manual_positive=up;manual_positive.left_y=20000;
+        auto manual_negative=up;manual_negative.left_y=-20000;
+        program::observe(0,manual_positive,110,true);program::observe(0,manual_negative,120,true);
+        check(program::status("test")->requests==1 && !program::status("test")->balance.pending,
+            "Manual footprint waits behind its own first flip without claiming support");
+        if(scenario==1) {
+            for(std::uint64_t now=130;now<900;now+=10) {
+                fixture::step(now);program::observe(0,manual_negative,now,true);
+            }
+        }
+        if(scenario==2){fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.contacts=0xc000;}
+        if(scenario==3)++fixture::observed.airborne_episode;
+        if(scenario==4)manual_negative.buttons=0x1000;
+        const auto admitted_at=scenario==1?900u:130u;
+        fixture::gesture_permitted=true;fixture::step(admitted_at);
+        program::observe(0,manual_negative,admitted_at,true);
+        const auto result=program::status("test");
+        check(result && result->requests==(scenario==0?2u:1u),
+            "only timely same-flight ownership handoff admits the original Manual");
+        if(scenario==0) {
+            check(result->balance.pending && result->balance.recognized_at==120,
+                "balance keeps its original physical recognition time across actor handoff");
+            program::observe(0,manual_negative,131,true);
+            check(program::status("test")->requests==2,"successful balance handoff consumes the footprint once");
+        }
+    }
+    for(bool grab_released:{false,true}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        auto combo_definition=grab_definition("melon");
+        combo_definition.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        combo_definition.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        program::Rule balance_rule;balance_rule.action=program::Action::balance_rear;
+        balance_rule.pattern=pair;balance_rule.pattern.required_tags=1;balance_rule.pattern.priority=5;
+        combo_definition.rules.push_back(balance_rule);
+        check(program::configure("test",combo_definition,100).empty(),"owned grab-to-balance handoff setup");
+        program::observe(0,up,100,true);program::observe(0,input::PadOutput{0x2000},101,true);
+        fixture::gesture_permitted=false;
+        auto manual_positive=up;manual_positive.left_y=20000;
+        auto manual_negative=up;manual_negative.left_y=-20000;
+        if(!grab_released)manual_positive.buttons=manual_negative.buttons=0x2000;
+        program::observe(0,manual_positive,110,true);program::observe(0,manual_negative,120,true);
+        check(program::status("test")->requests==1,"native catch gets no competing Manual output");
+        fixture::gesture_permitted=true;fixture::step(130);
+        manual_negative.buttons=0;program::observe(0,manual_negative,130,true);
+        const auto result=program::status("test");
+        check(result && result->requests==(grab_released?2u:1u),
+            "only an originally released grab can hand its pending Manual through the native catch");
+    }
     for(unsigned axes=0;axes<16;++axes) {
         program::cancel_all();fixture::reset_frame();
         auto axes_definition=definition();axes_definition.capture_axes=static_cast<std::uint8_t>(axes);

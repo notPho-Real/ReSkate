@@ -6,11 +6,24 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Repeated-input/axis source 28b0b30c0c8f0a1524f24c433d7c0177bd51a90b is
+published; integration run [46770811850](https://github.com/notPho-Real/ReSkate/actions/runs/46770811850)
+is running. The following combo-handoff correction is offline-verified:
+an original Manual gesture may wait behind its own pending flip or released
+grab's native catch. The journal footprint is consumed once and retained only
+within the existing air-request deadline and same native flight. Neither the
+gesture timestamp nor direction qualification is renewed. Landing, changed
+owner/flight, conflicting input, supersession and missing history retire it.
+The fresh-direction recognizer itself is unchanged. The actual production
+controller suite passes 16,501 strict ASan/UBSan checks, including timely,
+expired, landing, interrupted and held-versus-released grab cases. This remains
+request/ownership evidence; native combo banking is not inferred.
+
 Published source cc5638eeaa7d04949b33c90f7f8584762dd09e9d connects the
 Lua camera/input lifetime and corrects the shared-grab runtime compile.
 Its integration run [46767343856](https://github.com/notPho-Real/ReSkate/actions/runs/46767343856)
-has passed policy, targeted, Mac and Linux jobs; Windows preflight/runtime builds
-are still running. It is not yet an installable or native-accepted candidate.
+has passed policy, targeted, Mac, Linux and Windows preflight jobs; the Windows
+runtime build is still running. It is not yet an installable or native-accepted candidate.
 
 The current repeat-input batch connects Lua-declared double/triple Kickflip and
 Heelflip rules to the retained native held gesture. Two original extra presses

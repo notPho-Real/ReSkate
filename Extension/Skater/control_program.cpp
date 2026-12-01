@@ -70,6 +70,11 @@ public:
     }
 };
 PhysicalHistory journal;
+struct PendingBalance {
+    input::SequenceProgram::Match<100> match{};
+    skater_control::Frame origin{};
+    std::uint64_t at{};
+} pending_balance;
 input::EventJournal<PhysicsStep,256> physics_history;
 input::PhysicalControls previous{};
 std::int16_t direction{};
@@ -318,7 +323,7 @@ void clear_locked() noexcept {
     held::release_session(held_service);held_service=0;cancel_repeat();neutral_delivery={};
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
-    balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;
+    balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -378,6 +383,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked();return;}
+    if(pending_balance.match && !same_grab_flight(pending_balance.origin,current))pending_balance={};
     observe_repeat(current,current.sampled_at);
     if(grab_input.active && !same_grab_flight(grab_input.origin,current))cancel_grab();
     if(balance)balance->observe(current,balance_motion(observation));
@@ -584,7 +590,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(held_service)held::tick(held_service,owner_now.base,true);
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
-    balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;
+    balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     if(program->definition.balance)balance.emplace(*program->definition.balance);
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};reset_push();
@@ -885,7 +891,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
-    const auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
+    auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
         for(const auto& event:journal.events())if(event.sequence==sequence) {
             if(!event.origin.valid)return std::nullopt;
             // Original phase/direction tags only. Neither is named-trick or physical
@@ -894,8 +900,24 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
         return std::nullopt;
     },[](const Event& event){return event.projection;});
+    bool balance_retry{};
+    if(pending_balance.match) {
+        bool retained=true;
+        for(std::size_t i=0;i<pending_balance.match.footprint.count;++i) {
+            bool found{};
+            for(const auto& event:journal.events())if(event.sequence==pending_balance.match.footprint.events[i] && event.owners==2)found=true;
+            retained=retained && found;
+        }
+        const auto& pending_rule=program->definition.rules[pending_balance.match.rule];
+        if(!retained || !program->definition.balance || now<pending_balance.at ||
+           now-pending_balance.at>program->definition.balance->air_request_ms ||
+           !same_grab_flight(pending_balance.origin,observed.action))pending_balance={};
+        else if(!match || pending_rule.pattern.priority<program->definition.rules[match.rule].pattern.priority) {
+            match=pending_balance.match;balance_retry=true;
+        } else pending_balance={}; // A fresh higher/equal-priority command supersedes this intent.
+    }
     if(!match)return;
-    ++progress.matches;
+    if(!balance_retry)++progress.matches;
     const auto terminal=match.footprint.events[match.footprint.count-1];
     const Event* original{};
     for(const auto& event:journal.events())if(event.sequence==terminal)original=&event;
@@ -934,9 +956,28 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         if(own_pop && !gesture_playback.handoff_delivered_pop(gesture_tick,now))return;
         if(own_pop){progress.gesture.phase=GestureDelivery::Phase::delivered;pending_decision={};}
     }
+    if(balance_action(action) && balance && !balance_conflict() &&
+       !pending_decision.active && !gesture_playback.busy() && same_grab_flight(origin,current)) {
+        const auto delivery=actor::delivery(rider,ticket);
+        using Phase=skater_control::ActionDelivery::Phase;
+        const bool own_pending_flip=ticket && delivery.ticket==ticket &&
+            (delivery.phase==Phase::requested || delivery.phase==Phase::intent || delivery.phase==Phase::committed);
+        const bool own_released_grab=grab_input.active && grab_input.released &&
+            same_grab_flight(grab_input.origin,current);
+        // Retain the original bounded journal footprint while our own prior
+        // actor catches/initializes. No gesture time is renewed, no landing is
+        // retagged and no balance output competes with that native owner.
+        if(repeat_input.playback.busy() ||
+           (!actor::permits_gesture(session,rider) && (own_pending_flip || own_released_grab))) {
+            if(!balance_retry && journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))
+                pending_balance={match,origin,original->at};
+            return;
+        }
+    }
     // Claim once even if native execution refuses. The same physical command
     // must not replay after landing or after a conflicting action ends.
-    if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
+    if(balance_retry)pending_balance={};
+    else if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
     if(repeat_input.playback.busy())return;
     if(action==Action::grab) {
         if(!grab_service || !grabs::available(grab_service) || gesture_playback.busy() || pending_decision.active ||
