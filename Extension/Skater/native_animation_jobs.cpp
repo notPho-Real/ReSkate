@@ -1,5 +1,7 @@
 #include "native_animation_jobs.h"
+#include "Engine/Game/Skater/native_pose_lifetime.h"
 #include "Engine/Core/Hooks/hooks.h"
+#include "Engine/Game/Abi/native_data.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/image_identity.h"
 #include <atomic>
@@ -20,6 +22,8 @@ struct Runtime {
     Client client{};
     NativePoseJobBinding jobs;
     NativePoseSubmissionBinding submission;
+    NativePoseLifetime lifetime;
+    NativeClipPoseFunctions clips;
     std::array<Batch,3> batch{};
     Submit submit{};
     std::atomic<bool> ready{};
@@ -29,6 +33,8 @@ struct Runtime {
 Runtime& runtime() {static auto* value=new Runtime;return *value;}
 thread_local NativePoseJobScope* executing{};
 thread_local NoBailSkater executing_owner{};
+thread_local bool composing{};
+thread_local std::uint64_t composing_epoch{};
 struct OwnerScope {
     NoBailSkater previous{executing_owner};
     explicit OwnerScope(const NoBailSkater& owner) {executing_owner=owner;}
@@ -46,7 +52,7 @@ std::uintptr_t batch_hook(std::uintptr_t first,std::uintptr_t batch,std::uintptr
     const auto incoming=GetLastError();
     NoBailSkater owner{};std::uintptr_t view{};
     std::optional<NativePoseJob> job;
-    if(r.ready.load(std::memory_order_acquire) && r.client.interested() && local(r.base,owner,view))
+    if(r.ready.load(std::memory_order_acquire) && r.lifetime.open() && !composing && r.client.interested() && local(r.base,owner,view))
         job=read_native_pose_job([](auto at,auto& out){return memory::peek(at,out);},batch,view);
     // Always mask an enclosing scope, including when OFF or ownership is unknown.
     NativePoseJobScope scope(executing,job,Route,job?r.serial.fetch_add(1,std::memory_order_relaxed)+1:0);
@@ -60,15 +66,25 @@ std::uintptr_t dispatch_submission(std::uintptr_t caller,std::uintptr_t output,s
     auto& r=runtime();auto* scope=executing;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     NoBailSkater owner{};std::uintptr_t local_view{};
-    if(!r.ready.load(std::memory_order_acquire) || !scope || !r.client.interested() ||
+    if(!r.ready.load(std::memory_order_acquire) || !r.lifetime.open() || composing || !scope || !r.client.interested() ||
        !local(r.base,owner,local_view) || owner!=executing_owner || view!=local_view ||
        !scope->claim(read,r.jobs,r.base,caller,view)) {
         SetLastError(incoming);return r.submit(output,builder,pose,destination,view,profile);
     }
-    const Job job{owner,*scope->job(),scope->serial()};
+    NativePoseLifetime::Lease lease(r.lifetime);
+    if(!lease.current()) {
+        SetLastError(incoming);return r.submit(output,builder,pose,destination,view,profile);
+    }
+    // Recursive native work forwards unchanged; it cannot acquire this
+    // non-recursive lease or drive another owned animation transaction.
+    struct CompositionScope {
+        explicit CompositionScope(std::uint64_t epoch) {composing=true;composing_epoch=epoch;}
+        ~CompositionScope() {composing=false;composing_epoch=0;}
+    } composition_scope(lease.epoch());
+    const Job job{owner,*scope->job(),scope->serial(),lease.epoch()};
     auto current=[&]() {
         NoBailSkater after{};std::uintptr_t after_view{};
-        return r.client.interested() && executing==scope && scope->current(read) &&
+        return lease.current() && r.client.interested() && executing==scope && scope->current(read) &&
             local(r.base,after,after_view) && after==owner && after_view==view;
     };
     DWORD native_error=incoming;
@@ -98,13 +114,31 @@ std::uintptr_t submit_hook(std::uintptr_t output,std::uintptr_t builder,std::uin
                                output,builder,pose,destination,view,profile);
 }
 }
+void before_level_transition(unsigned next) noexcept {
+    runtime().lifetime.before_level_transition(next);
+}
+bool level_available() noexcept {return runtime().lifetime.open();}
+NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,Submission& submission,
+                                const char* name,const NativeClipPoseRequest& request) noexcept {
+    auto& r=runtime();
+    if(!name || !*name || !composing || !executing || !r.lifetime.open() ||
+       !job.level_epoch || job.level_epoch!=composing_epoch || job.serial!=executing->serial() ||
+       job.owner!=executing_owner || executing->job()!=std::optional{job.native}) {
+        NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
+    }
+    return sampler.sample([](auto at,auto& value){return memory::peek(at,value);},
+        r.clips,r.base,job.native.view,job.native.delta,job.serial,request,submission,[&]() {
+            const auto find=game::native_data().find_asset;
+            return find?find(game::build::v20260929::effects::resident_compartment,name):std::uintptr_t{};
+        });
+}
 bool start(std::uintptr_t base,Client client) noexcept {
     auto& r=runtime();std::lock_guard lock(r.install);
     if(r.attempted)return r.ready.load(std::memory_order_acquire) && r.base==base && r.client==client;
     if(!client.interested || !client.visit || !supported_build::running_image_matches(base))return false;
     r.attempted=true;r.base=base;r.client=client;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
-    if(!r.jobs.bind(read,base) || !r.submission.bind(read,base))return false;
+    if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base))return false;
     const std::array<void*,4> replacements{reinterpret_cast<void*>(&batch_hook<0>),
         reinterpret_cast<void*>(&batch_hook<1>),reinterpret_cast<void*>(&batch_hook<2>),
         reinterpret_cast<void*>(&submit_hook)};

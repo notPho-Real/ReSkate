@@ -765,3 +765,27 @@ across jobs or model teardown. No production client starts these hooks yet, and
 the Arcade native port remains unavailable. Route C still requires a supported
 riding trajectory, cancellation/retirement through native ownership and persistent
 stance/trick commitment before ground RT can be enabled.
+
+### Resident lifetime and per-job clip execution
+
+The existing authenticated before-level-transition callback runs before native
+level teardown. The animation service now closes admission at that boundary and
+waits for the current composition to return and release its native references.
+Active states13/21 admit work; an unobserved or departing level does not. This
+reuses the established lifecycle instead of inferring residency from a readable
+asset pointer or an asynchronous compartment-unload return.
+
+A tagless clip sampler resolves its named asset inside that lease, checks its
+exported GUID, native type, own Game compartment and empty authored tags, then
+constructs the physical source and typed start parameters. Native evaluation,
+optional native pose mirroring and blend submission all use the current native
+builder/view/delta. The controller releases only after the synchronous original
+submission returns. Only scalar animation phase survives across jobs. Unknown
+retirement remains unavailable; no completion flag or arbitrary destructor is
+substituted. Base construction at11F3FE0 authenticates the asset tag collection
+at+30 and the resulting controller tag bundle.
+
+The focused transaction tests pass5,510 checks under address and undefined
+behavior sanitizers, including both runtime clip variants, native deltas0.5/1/2,
+repeated jobs, physical-source/reference pairing and a threaded teardown barrier.
+These checks establish software contracts, not a physical riding transition.

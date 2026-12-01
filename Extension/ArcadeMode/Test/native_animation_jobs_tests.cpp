@@ -17,7 +17,7 @@ void check(bool value,const char* message) {
 bool wants() noexcept {return interested;}
 void visit(const Job& job,Submission& submission) noexcept {
     ++visits;
-    check(job.owner==owner && job.native.view==expected_view && job.native.delta==1.f && job.serial,
+    check(job.owner==owner && job.native.view==expected_view && job.native.delta==1.f && job.serial && job.level_epoch,
           "actual adapter binds original local owner, native time and job serial");
     if(mode==4)interested=false;
     if(mode!=5) {
@@ -41,7 +41,7 @@ std::uintptr_t batch(std::uintptr_t first,std::uintptr_t value,std::uintptr_t th
           "outer hook preserves all argument registers");
     check(GetLastError()==17,"outer callback preserves incoming last error");
     auto* outer=executing;const auto before_owner=executing_owner;
-    check(outer && (outer->job().has_value()==(mode!=1 && mode!=2)),
+    check(outer && (outer->job().has_value()==(mode!=1 && mode!=2 && mode!=7)),
           "idle and unavailable owners do not acquire a model job");
     if(mode==3) {
         NativePoseJobScope nested(executing,std::nullopt,route,0);OwnerScope nested_owner({});
@@ -90,8 +90,9 @@ int main() {
     auto& r=runtime();r.base=base;r.client={wants,visit};r.batch={batch,batch,batch};r.submit=submit;
     check(!start(base,r.client) && !r.attempted,"unsupported executable never attempts native hooks");
     check(r.jobs.bind([](auto at,auto& value){return memory::peek(at,value);},base),"runtime pins bind in real memory");
-    r.ready.store(true);
-    for(route=0;route<3;++route)for(mode=0;mode<7;++mode) {
+    r.ready.store(true);before_level_transition(13);
+    for(route=0;route<3;++route)for(mode=0;mode<8;++mode) {
+        before_level_transition(mode==7?24u:13u);
         visits=submits=batch_calls=0;interested=mode!=1;owner_available=mode!=2;owner.entity=0x20000;
         expected_caller=base+p::submit_call_sites[route]+5;
         SetLastError(17);
@@ -100,7 +101,7 @@ int main() {
         check(result==0x12345678 && GetLastError()==83,"hook preserves the native return register and final last error");
         check(!executing && executing_owner==NoBailSkater{},"callback exit clears borrowed model and owner");
         check(batch_calls==1 && submits==(mode==3?3u:2u),"each original outer and inner call runs exactly once");
-        check(visits==((mode==1 || mode==2 || mode==6)?0u:1u),"OFF and owner replacement prevent client execution");
+        check(visits==((mode==1 || mode==2 || mode==6 || mode==7)?0u:1u),"OFF and owner replacement prevent client execution");
     }
     std::printf("native animation worker: %u checks passed\n",checks);
 }

@@ -1,0 +1,176 @@
+#pragma once
+#include "native_actor_execution_tests.h"
+#include "Engine/Game/Skater/native_clip_pose.h"
+#include "Engine/Game/Skater/native_pose_job.h"
+#include "Engine/Game/Skater/native_pose_lifetime.h"
+#include <future>
+#include <thread>
+
+namespace dingosdk::arcade_mode::native_clip_pose_test {
+using namespace native_actor_execution_test;
+struct ActorCalls {
+    Memory& memory;
+    unsigned creates{},evaluates{},releases{},fault{};
+    bool arguments_valid{true};
+    float initialized{};
+    bool bound(std::uintptr_t value) const {return value==base;}
+    bool create(std::uintptr_t function,std::uintptr_t input,std::uintptr_t at,std::uintptr_t& out) {
+        ++creates;std::array<std::uintptr_t,5> values{};
+        std::memcpy(values.data(),reinterpret_cast<const void*>(at),sizeof(values));
+        arguments_valid&=function==base+a::clip_factory && input==asset && values[0]==owner &&
+            values[1]==provider && values[2]==definition && values[4]==view && values[3]!=0;
+        std::memcpy(&initialized,reinterpret_cast<const void*>(values[3]+a::clip_parameters_start),sizeof(initialized));
+        memory.put(actor+a::references,std::int32_t{1});memory.put(actor+c::actor_time,initialized);
+        out=fault==1?0:actor;return fault!=1;
+    }
+    bool evaluate(std::uintptr_t function,std::uintptr_t instance,std::uintptr_t at,float delta,std::uintptr_t& out) {
+        ++evaluates;std::array<std::uintptr_t,3> values{};
+        std::memcpy(values.data(),reinterpret_cast<const void*>(at),sizeof(values));
+        arguments_valid&=(function==base+a::clip_evaluate || function==base+a::extended_clip_evaluate) &&
+            instance==actor && values==std::array<std::uintptr_t,3>{builder,view,0};
+        memory.put(actor+c::actor_time,initialized+(fault==2?0.f:delta));
+        if(fault==3)memory.put(asset+a::asset_tag_collection,bundle);
+        out=pose;return true;
+    }
+    void release(std::uintptr_t value) {++releases;arguments_valid&=value==actor;}
+};
+struct PoseCalls {
+    unsigned retains{},derives{},pair_releases{},pose_releases{};
+    bool arguments_valid{true},fail{};
+    bool bound(std::uintptr_t value) const {return value==base;}
+    void retain_pose(std::uintptr_t value){++retains;arguments_valid&=value==owner;}
+    bool derive(std::uintptr_t input,std::array<std::uintptr_t,2>& pair) {
+        ++derives;arguments_valid&=input==definition && retains==pose_releases+1;
+        pair={provider,definition};return !fail;
+    }
+    void release_pair(std::array<std::uintptr_t,2>& pair) {
+        ++pair_releases;arguments_valid&=pair==std::array<std::uintptr_t,2>{provider,definition};
+    }
+    void release_pose(std::uintptr_t value) {
+        ++pose_releases;arguments_valid&=value==owner && pair_releases==pose_releases;
+    }
+};
+struct Calls {
+    ActorCalls actor;
+    ClipParameterCalls parameters;
+    PoseCalls construction;
+    BlendCalls blend;
+    MirrorCalls mirror;
+    bool available{true};
+    explicit Calls(Memory& memory):actor{memory},blend{memory},mirror{memory} {}
+    bool bound(std::uintptr_t value) const {return available && value==base;}
+};
+inline unsigned run() {
+    namespace p=game::build::v20260929::native_pose;
+    namespace e=game::build::v20260929::effects;
+    unsigned checks{};
+    const auto check=[&](bool valid,const char* message) {
+        ++checks;if(!valid){std::fprintf(stderr,"FAIL clip transaction: %s\n",message);std::exit(1);}
+    };
+    {
+        NativePoseLifetime lifetime;
+        check(!lifetime.open(),"an unobserved level cannot supply an asset lifetime");
+        {NativePoseLifetime::Lease lease(lifetime);check(!lease.current() && !lease.epoch(),"closed lifetime supplies no usable lease");}
+        lifetime.before_level_transition(13);
+        std::uint64_t epoch{};
+        {
+            NativePoseLifetime::Lease lease(lifetime);epoch=lease.epoch();
+            check(lease.current() && epoch,"active native level supplies a job lease");
+        }
+        lifetime.before_level_transition(13);
+        {NativePoseLifetime::Lease lease(lifetime);check(lease.epoch()==epoch,"duplicate active publication does not replace the level");}
+        std::thread closer;std::promise<void> returned;auto finished=returned.get_future();
+        {
+            NativePoseLifetime::Lease lease(lifetime);
+            closer=std::thread([&]{lifetime.before_level_transition(24);returned.set_value();});
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            while(lifetime.open() && std::chrono::steady_clock::now()<deadline)std::this_thread::yield();
+            check(!lifetime.open() && !lease.current(),"shutdown immediately cancels composition admission");
+            check(finished.wait_for(std::chrono::milliseconds(10))==std::future_status::timeout,
+                  "native asset teardown cannot proceed while the current job still owns a clip");
+        }
+        closer.join();check(finished.wait_for(std::chrono::seconds(0))==std::future_status::ready,"retirement releases the teardown barrier");
+        lifetime.before_level_transition(21);
+        {NativePoseLifetime::Lease lease(lifetime);check(lease.current() && lease.epoch()>epoch,"next active level gets a new asset lifetime");}
+        for(unsigned state:{3u,14u,22u,24u,25u}) {
+            lifetime.before_level_transition(state);check(!lifetime.open(),"every known departure closes asset admission");
+            lifetime.before_level_transition(13);
+        }
+    }
+    constexpr std::uintptr_t profile=0x47000000,output=0x48000000,original_job=0x39000000;
+    const auto seed=[&](bool extended=false) {
+        auto memory=clip_fixture(extended);physical_pose(memory);
+        memory.put(0x41000000+p::provider,definition);
+        memory.put(asset+a::asset_tag_collection,std::uintptr_t{});
+        memory.put(asset+e::asset_compartment,e::resident_compartment);
+        memory.put(base+p::submit,p::submit_prefix);
+        for(std::size_t i=0;i<p::submit_call_sites.size();++i)
+            memory.put(base+p::submit_call_sites[i],p::submit_call_prefixes[i]);
+        memory.put(profile,std::array<unsigned char,p::submit_profile_size>{});
+        memory.put(profile,base+p::submit_profile_type);
+        memory.put(0x46000000,std::uint32_t{1});memory.put(0x49000000,std::uint32_t{1});return memory;
+    };
+    for(bool extended:{false,true})for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f}) {
+        auto memory=seed(extended);auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"physical submission authenticates");
+        Calls calls(memory);NativeClipPoseSampler sampler;
+        calls.blend.expected_second=mirrored?calls.mirror.output:pose;
+        float phase=10;
+        for(std::uint64_t serial=1;serial<=3;++serial) {
+            unsigned originals{},resolves{};const auto releases_before=calls.actor.releases;
+            auto original=[&](auto o,auto b,auto job,auto d,auto v,auto f) {
+                ++originals;check(calls.actor.releases==releases_before,"actor stays owned until physical submission returns");
+                check(o==output && b==builder && job==calls.blend.output && d==owner && v==view && f==profile,
+                      "only the composed native job changes");return o;
+            };
+            auto current=[](){return true;};
+            NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
+                NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
+            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored};
+            const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,[&]{++resolves;return asset;});
+            check(result.constructed && result.tagless && result.advanced && result.retired && sampler.empty() &&
+                  result.submission.composed && result.submission.source_current_after_return,
+                  "complete native clip transaction retires all owned references within the job");
+            check(result.before==phase && result.after==phase+delta && originals==1 && resolves==1 &&
+                  calls.actor.releases==releases_before+1,"native phase advances before physical submission and releases afterward");
+            check(calls.actor.arguments_valid && calls.construction.arguments_valid && calls.blend.arguments_valid &&
+                  calls.parameters.constructs==serial && calls.parameters.destroys==serial,
+                  "native construction, typed parameters, pose and provider use their verified lifecycles");
+            phase=result.after;
+        }
+    }
+    for(unsigned fault=0;fault<14;++fault) {
+        auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission binds");
+        Calls calls(memory);NativeClipPoseSampler sampler;NativeClipPoseRequest request{{1,2,3,4},10,.5f,false};
+        if(fault==0)memory.put(asset+e::asset_compartment,std::uint16_t{6});
+        if(fault==1)memory.put(asset+a::asset_tag_collection,bundle);
+        if(fault==2)++request.guid[0];
+        if(fault==3)request.start=-1;
+        if(fault==4)request.weight=0;
+        if(fault==5)request.weight=1.01f;
+        if(fault==6)calls.available=false;
+        if(fault==7)calls.actor.fault=1;
+        if(fault==8)calls.actor.fault=2;
+        if(fault==9)calls.actor.fault=3;
+        if(fault==10)calls.construction.fail=true;
+        if(fault==11)calls.parameters.wrong_type=true;
+        if(fault==12)request.start=std::numeric_limits<float>::quiet_NaN();
+        unsigned originals{};
+        auto original=[&](auto o,auto,auto job,auto,auto,auto) {
+            ++originals;check(job==original_job,"unavailable clip operation preserves the original physical pose");return o;
+        };
+        auto current=[](){return true;};
+        NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
+            NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
+        const auto result=sampler.sample(read,calls,base,view,fault==13?0.f:1.f,1,request,continuation,[]{return asset;});
+        check(!result.submission.composed && originals==1 && result.retired && sampler.empty(),
+              "invalid input, streamed/tagged/stale asset and failed advancement cannot become a pose transaction");
+        check(calls.parameters.constructs==calls.parameters.destroys &&
+              calls.construction.retains==calls.construction.pose_releases &&
+              calls.construction.derives==calls.construction.pair_releases,
+              "every failure pairs native stack and construction cleanup");
+    }
+    return checks;
+}
+}

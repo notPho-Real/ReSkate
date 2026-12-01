@@ -13,6 +13,7 @@
 #include "Extension/Settings/replay_guard.h"
 #include "Extension/World/load_error_guard.h"
 #include "Extension/World/mesh_unload_guard.h"
+#include "Extension/Skater/native_animation_jobs.h"
 #include "Extension/World/mesh_settings_guard.h"
 #include "Extension/World/shader_permutation_guard.h"
 #include "Extension/World/shader_registry_guard.h"
@@ -597,6 +598,7 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
         }
         r.native_loading_logging = dingosdk::start_level_loading_logging(r.base,
             [](std::uintptr_t base, unsigned next) noexcept {
+                dingosdk::native_animation_jobs::before_level_transition(next);
                 dingosdk::effects::before_level_transition(next);
                 dingosdk::skater_events::before_level_transition(next);
                 dingosdk::local_profile_before_level_transition(next);

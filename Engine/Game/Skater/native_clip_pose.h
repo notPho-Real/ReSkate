@@ -1,0 +1,141 @@
+#pragma once
+#include "Engine/Game/Skater/native_actor_execution.h"
+#include "Engine/Game/Skater/native_clip_parameters.h"
+#include "Engine/Game/Skater/native_pose_construction.h"
+#include "Engine/Game/Build/20260929/effects.h"
+#include <cstring>
+#include <span>
+
+namespace dingosdk {
+struct NativeClipPoseRequest {
+    std::array<std::uint32_t,4> guid{};
+    float start{},weight{};
+    bool mirrored{};
+};
+struct NativeClipPoseResult {
+    NativePoseSubmissionResult submission{};
+    std::uintptr_t asset{},controller{};
+    float before{},after{};
+    bool constructed{},advanced{},retired{},tagless{},asset_readable{};
+    std::uintptr_t asset_type{},asset_tags{};
+    std::array<std::uint32_t,4> actual_guid{};
+    std::uint16_t asset_compartment{};
+    unsigned stage{}; // Attempted operation: source1,parameters2,factory3,evaluate4,mirror5,blend6.
+};
+struct NativeClipPoseFunctions {
+    NativeActorFunctions actor;
+    NativeClipParameterFunctions parameters;
+    NativePoseConstructionFunctions construction;
+    NativePoseBlendFunctions blend;
+    NativePoseMirrorFunctions mirror;
+    std::uintptr_t image{};
+    template<class Reader>
+    bool bind(Reader&& read,std::uintptr_t base) noexcept {
+        image=0;
+        if(!actor.bind_clip(read,base) || !parameters.bind(read,base) ||
+           !construction.bind(read,base) || !blend.bind(read,base) || !mirror.bind(read,base))return false;
+        image=base;return true;
+    }
+    bool bound(std::uintptr_t base) const noexcept {return image && image==base;}
+};
+namespace native_clip_pose_detail {
+template<class T>
+bool local_read(std::uintptr_t at,T& output,std::uintptr_t begin,std::size_t size) noexcept {
+    if(at<begin || at-begin>size || sizeof(T)>size-(at-begin))return false;
+    std::memcpy(&output,reinterpret_cast<const void*>(at),sizeof(T));return true;
+}
+}
+// Construct/evaluate/submit/release a tagless native clip within ONE native job.
+// The caller holds the Game-compartment lifetime lease through the entire call.
+// Only the scalar authored phase survives to a later job; native controllers and
+// their borrowed assets do not. This is a pose operation, not stance commitment.
+// A contract failure keeps an unretirable reference quarantined and unavailable;
+// it never manufactures completion or invokes an unknown destructor.
+class NativeClipPoseSampler {
+    NativeActorExecution execution_;
+    std::uint64_t last_serial_{};
+public:
+    bool empty() const noexcept {return execution_.state()==NativeActorExecutionState::empty;}
+    template<class Reader,class Calls,class Submission,class Resolve>
+    NativeClipPoseResult sample(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t view,
+            float delta,std::uint64_t serial,const NativeClipPoseRequest& request,
+            Submission& submission,Resolve&& resolve) noexcept {
+        namespace a=game::build::v20260929::native_actor;
+        namespace c=game::build::v20260929::arcade_held_flip;
+        namespace e=game::build::v20260929::effects;
+        NativeClipPoseResult result;
+        const auto eligible=[&] {
+            return empty() && calls.bound(base) && native_tag_binding_detail::pointer(view) &&
+                serial && serial>last_serial_ && std::isfinite(delta) && delta>0 && delta<=8 &&
+                std::isfinite(request.start) && request.start>=0 &&
+                std::isfinite(request.weight) && request.weight>0 && request.weight<=1 &&
+                request.guid!=std::array<std::uint32_t,4>{};
+        };
+        result.submission=submission.finish([&](const NativePoseSubmissionArguments& input,
+                const NativePoseSource& source)->std::optional<std::uintptr_t> {
+            if(!eligible() || view!=input.view || source.view!=view)return std::nullopt;
+            last_serial_=serial;
+            result.stage=1;result.asset=resolve();
+            const auto current_asset=[&] {
+                std::uintptr_t type{},tags{};std::uint16_t compartment{};
+                std::array<std::uint32_t,4> guid{};
+                result.asset_readable=native_tag_binding_detail::pointer(result.asset) &&
+                    read(result.asset,type) && read(result.asset-c::asset_guid_prefix,guid) &&
+                    read(result.asset+e::asset_compartment,compartment) &&
+                    read(result.asset+a::asset_tag_collection,tags);
+                if(!result.asset_readable)return false;
+                result.asset_type=type;result.actual_guid=guid;
+                result.asset_compartment=compartment;result.asset_tags=tags;
+                return type==base+a::clip_asset_type && guid==request.guid &&
+                    compartment==e::resident_compartment && !(tags&~std::uintptr_t{4});
+            };
+            if(!current_asset())return std::nullopt;
+            result.stage=2;
+            const bool initialized=with_native_clip_parameters(calls.parameters,base,request.start,[&](auto parameters) {
+                return with_native_pose_construction(read,calls.construction,base,source,parameters,[&](auto context) {
+                    // Both structures are our scoped stack storage; no remote
+                    // memory reader is needed to validate these local values.
+                    const auto constructing=[&](auto at,auto& value) {
+                        return native_clip_pose_detail::local_read(at,value,context,5*sizeof(std::uintptr_t)) ||
+                            native_clip_pose_detail::local_read(at,value,parameters,a::clip_parameters_size) ||
+                            read(at,value);
+                    };
+                    result.stage=3;
+                    const bool made=execution_.create(constructing,calls.actor,base,result.asset,context,view);
+                    result.controller=execution_.controller();
+                    return made;
+                });
+            });
+            result.constructed=initialized;
+            std::uintptr_t tags{};
+            if(!initialized || !current_asset() ||
+               !read(execution_.controller()+a::controller_tag_bundle,tags) || tags)return std::nullopt;
+            result.tagless=true;
+            const std::array<std::uintptr_t,3> context{input.builder,view,0};
+            const auto at=reinterpret_cast<std::uintptr_t>(context.data());
+            const auto evaluating=[&](auto address,auto& value) {
+                return native_clip_pose_detail::local_read(address,value,at,sizeof(context)) || read(address,value);
+            };
+            result.stage=4;
+            const auto pose=execution_.evaluate(evaluating,calls.actor,at,delta,serial);
+            if(!pose)return std::nullopt;
+            result.before=pose->before_tick;result.after=pose->after_tick;
+            result.advanced=pose->advanced && result.before==request.start;
+            if(!result.advanced || !current_asset() ||
+               !read(execution_.controller()+a::controller_tag_bundle,tags) || tags)return std::nullopt;
+            if(request.mirrored) {
+                result.stage=5;
+                if(!execution_.mirror_current(evaluating,calls.mirror,at,serial))return std::nullopt;
+            }
+            result.stage=6;
+            const auto blended=execution_.blend_original(evaluating,calls.blend,at,serial,input.job,request.weight);
+            return current_asset()?blended:std::nullopt;
+        });
+        // The synchronous original submission has now consumed the pose job.
+        // Releasing before finish returned would invalidate its retained inputs.
+        execution_.stop();
+        result.retired=empty() || execution_.release_reference(read,calls.actor);
+        return result;
+    }
+};
+}
