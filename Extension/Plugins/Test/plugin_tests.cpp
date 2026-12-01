@@ -7385,12 +7385,14 @@ void plugins_compile_bounded_input_programs() {
         end
     )";
     {
-    TestEnvironment flip_environment;
-    Host flip_host(flip_environment,Side::client);
     for(const auto action:{dingosdk::control_program::Action::kickflip,dingosdk::control_program::Action::heelflip,
             dingosdk::control_program::Action::impossible,dingosdk::control_program::Action::pop_shove_it,
             dingosdk::control_program::Action::hardflip,dingosdk::control_program::Action::inward_heelflip,
             dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip}) {
+        // Each generated package has the helper's same fingerprint. A fresh
+        // host exercises each script instead of correctly retaining the first.
+        TestEnvironment flip_environment;
+        Host flip_host(flip_environment,Side::client);
         const auto* identity=dingosdk::control_program::flip_identity(action);
         const auto source=definition+"local d=definition();d.rules[1].action=\""+std::string(identity->name)+
             "\";assert(reskate.input.program(d))";
