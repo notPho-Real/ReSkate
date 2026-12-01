@@ -37,7 +37,7 @@ with [development CI 46710559096](https://github.com/notPho-Real/ReSkate/actions
 Source ef5f75e2 preserves owned holds across publication gaps and binds Lua policy
 time to original controller capture rather than client read time.
 
-The next integrated source batch connects the actual Lua automatic-push policy
+Native push source e826c700 connects the actual Lua automatic-push policy
 to a generic native push hold in the same exclusive input program. It uses the
 existing stock button and upstream board-motion observation, never a velocity
 write. The 100ms renewal lease stops on stale capture, physical conflicts,
@@ -133,13 +133,13 @@ use the existing threshold, Switch trigger ownership, and explicit exact OFF
 restoration. No runtime Manual timing, physical threshold or ground RT actuator
 was changed.
 
-Initial program launch admission covers ordinary two-truck ground only.
-Manual/rail launches remain to connect.
-Balance/Pivot, vert, camera, pushing and remaining native actions are not fully
+Initial program launch admission covers two-truck ground and its own bounded
+native push recovery. Manual/rail launches remain to connect.
+Balance/Pivot, vert, camera and remaining native actions are not fully
 driven by the plugin yet. Pressure has no supported native actuator.
 The native flip startup composition retains its existing grab interlock.
 
-Next: connect native pushing and remaining balance/action ownership through
+Next: connect remaining balance/action ownership through
 the generic service, then run focused native regressions on a representative
 migrated package. The presentation-only entrypoint remains disabled for gameplay.
 The accepted controller is independently recoverable. Ground Switch remains
