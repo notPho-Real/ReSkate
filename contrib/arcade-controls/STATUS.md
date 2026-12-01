@@ -103,6 +103,13 @@ subscription does not consume an existing press. All 49 production checks pass u
 Lua quick-tap/loss fixtures pass at 30/60/120 Hz callback cadence; exact Windows validation of
 this follow-up remains pending. No native gameplay claim is added.
 
+The standalone mod source now lives in mod/ within this single contribution,
+with its independent import receipt preserved. Its real Lua modules, cancellation
+and ordered-input tests and the existing setup/push/selection parity fixtures
+are integrated into CTest using the already vendored Luau VM. The six integrated suites pass locally, including 2,490 setup, 1,874 push
+and 756 selection parity checks. The install manifest still exposes presentation only: this is reviewable migration source,
+not an enabled owner gameplay package.
+
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while
 this separate branch is under development.

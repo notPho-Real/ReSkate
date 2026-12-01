@@ -1,0 +1,22 @@
+"""Run the actual plugin in the pinned Luau VM with bounded menu fixtures."""
+import argparse,json,subprocess
+from pathlib import Path
+parser=argparse.ArgumentParser()
+parser.add_argument("--luau-runner",type=Path,required=True)
+parser.add_argument("--output",type=Path,required=True)
+args=parser.parse_args()
+root=Path(__file__).resolve().parents[1]
+manifest=json.loads((root/"reskate-plugin.json").read_text())
+assert manifest==dict(api=1,side="client",entry="plugin/main.lua",permissions=["menu"])
+catalog=(root/"plugin/catalog.lua").read_text()
+main=(root/"plugin/main.lua").read_text()
+test=(root/"Test/presentation.lua").read_text()
+assert test.count("-- MAIN")==1
+combined="local catalog = (function()\n"+catalog+"\nend)()\n"+test.replace("-- MAIN",main)
+args.output.mkdir(parents=True,exist_ok=True)
+script=args.output/"presentation-tests.luau"
+script.write_text(combined)
+result=subprocess.run([str(args.luau_runner),str(script)],text=True,capture_output=True)
+(args.output/"presentation-tests.log").write_text(result.stdout+result.stderr)
+print(result.stdout+result.stderr,end="")
+raise SystemExit(result.returncode)

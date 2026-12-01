@@ -1,0 +1,8 @@
+{
+  "api": 1,
+  "side": "client",
+  "entry": "plugin/main.lua",
+  "permissions": [
+    "menu"
+  ]
+}

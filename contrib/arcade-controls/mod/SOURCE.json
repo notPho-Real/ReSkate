@@ -1,0 +1,33 @@
+{
+  "source_commit": "fc1400fa2b9d8ed804e3231792c750fdbcfefdba",
+  "files": {
+    ".gitignore": "181314065df2f2fdaf920b1a8b5311daa216a2d6489a06ada5b49cc514d89417",
+    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "README.md": "921fb105ecaf2c514f651a27655f4f459f9e1795c4310fad068381d3bfd2eb56",
+    "Test/binding_parity.py": "2838d04685e4e10dfaeb248097a467442a4040e69a3f75cab0743a5737414d5b",
+    "Test/binding_reference.cpp": "514442f506784954ba331689cc42c8a35cb08b50a95cc92eb8e8ed14aeec08b0",
+    "Test/input_history.lua": "2f255da6eb18721647df4f751e74c49d3aca3501b6ec0e0eb73337d4fa9fe554",
+    "Test/native_program.lua": "4508d2855306e8f7cb8284c5e4968aa2b27e92f9116dc8a0aa06b946861f7f2f",
+    "Test/native_program.py": "ea64f1c69b11577064450f95c3fce7a7bc23089bbce4e4acc70a5a3c458f93c5",
+    "Test/presentation.lua": "850e79551d4d54b938622b61dd5f2c0e0893788cb6d41f4c28a1aa8ba0493e01",
+    "Test/push_parity.py": "977dfa1c24482f42673233e8f421a9a3a8314b9be8540e907c0df6d64964b200",
+    "Test/push_reference.cpp": "b4912b497c7355c208d5ede9fabde1a2b3650e982671a5c9ee5e59b629b3eb1c",
+    "Test/run.py": "8ba77976670258b8047e6f85ee901a13ad0a15218a48f47508866aab45965efa",
+    "Test/setup_input.lua": "f6cc5db9340a786086484a62424e75976ab9e01699460f6c653baddb4fe6eb38",
+    "Test/setup_parity.py": "bf5a374a06186f5060e485cc10113d852bfcbb80a198e6e1b036584b51fcc1a8",
+    "Test/setup_reference.cpp": "86cc67a1a1200352149b90bffa02f8ab63b9ee8230ba52d6d14fa61d69e06afb",
+    "manifest.json": "80fc55f8458caef6eaef5486793020c91d4cc6f3d83012f85a5dea1b64ffa89f",
+    "plugin/bindings.lua": "071437146787b25265362198733d2369fa0ff55a012362f840522cfe15509040",
+    "plugin/catalog.lua": "3a0bb9fa674d3273a09d2450cd72a6ea938a28ac6f70e1f852749237eea018e9",
+    "plugin/input_history.lua": "5d2f9e45c151406c22a857b784d6cd534989e6d3df2a7b95edfa33a16246531b",
+    "plugin/main.lua": "7a6bd5cf6de5fefb1602e5d11d81746705b2ac9443376e9c2c6a3bf8fd5d33a4",
+    "plugin/native_program.lua": "6816e4a53707bd8259cd763ed7368439325243904a204b1dac8d0ba11c09e365",
+    "plugin/push.lua": "7204ff28d4694cb5d41aca4b695a36897bbb44e3c283c312fd0046ac8c44295f",
+    "plugin/selection.lua": "d0d3579bc505974088e097aefd71006aada2d8aeb669f61aa2eb558502ca446d",
+    "plugin/setup.lua": "940ed0a4a9ad2818d4a30740d8c84bbd39d3660807fdd9dc13b516682383b3cb",
+    "plugin/setup_input.lua": "6ee39b4bd39357f2f89ed9aab6de651a8d9ed0bb9eba5a834f8ec5cea60bc24c",
+    "reskate-plugin.json": "4ad81a8a65e2dc7c1c83d5fe1df9db7be25acb947803bfef12fcb3837d5a62e8",
+    "tools/package.py": "33eff7c35c044270e329e615b6219a4c662ea9cb9e9add29f43574a1fe09cb9d"
+  },
+  "role": "Import receipt, not a current-file manifest: independently preserved standalone plugin source for the single Arcade Controls contribution."
+}

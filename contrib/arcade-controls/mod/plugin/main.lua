@@ -1,0 +1,87 @@
+local catalog = require("catalog")
+local categories = {"All", "Flip Tricks", "Grab Tricks", "Grinds and Slides",
+    "Manuals and Reverts", "Footplants", "Wall Tricks", "Flatland", "Special Tricks"}
+local contexts = {
+    "Airborne", "Riding on the ground", "On the ground or preparing to land",
+    "Approaching a compatible rail", "In an established grind",
+    "Balancing in a Manual", "Holding Casper", "Landing from a qualified vert air",
+}
+local tab, category, search, selected = 1, 1, "", nil
+local previous_filter, matches, labels = nil, {}, {}
+
+local function refresh_filter()
+    local filter = tostring(category) .. ":" .. string.lower(search)
+    if filter == previous_filter then return end
+    previous_filter, matches, labels = filter, {}, {}
+    local needle = string.lower(search)
+    for _, trick in catalog do
+        if (category == 1 or trick.category == categories[category])
+            and string.find(string.lower(trick.name), needle, 1, true) then
+            table.insert(matches, trick)
+            table.insert(labels, trick.name)
+        end
+    end
+end
+
+local function guide(ui)
+    ui:card("Fixed controller layout", "Steam Deck controls")
+    ui:info("Riding", "Automatic pushing; use the left stick to steer.")
+    ui:info("A", "Hold to crouch; release to Ollie.")
+    ui:info("LB / RB", "Prewind on the ground; rotate during flight.")
+    ui:info("Right stick", "Camera orbit and follow adjustment.")
+    ui:info("LT tap", "Select Nollie setup, then charge and release A.")
+    ui:info("LT hold", "Select Pressure setup; native Pressure execution is unavailable.")
+    ui:info("X in the air", "Flip. Direction and repeated presses select the existing variations.")
+    ui:info("B in the air", "Hold a grab; release B to let go.")
+    ui:info("Y near a rail", "Enter a compatible grind or slide.")
+    ui:info("Up then Down", "Enter Manual; reverse the sequence for Nose Manual.")
+    ui:info("RT while balancing", "Pivot while maintaining balance.")
+    ui:info("LT / RT in vert", "Fresh flight input: Level Out. Landing input: Revert.")
+    ui:note("A held trigger does not become a fresh transfer or landing command.")
+    ui:info("RT on ordinary ground", "Reserved for Switch; direct stance toggling is deferred.")
+    ui:note("Maintain balance as long as you can. Three seconds is a test minimum, not a timeout.")
+end
+
+local function trickpedia(ui)
+    local next_category = ui:dropdown("category", "Category", categories, category)
+    category = math.clamp(next_category, 1, #categories)
+    search = ui:text("search", "Search tricks", search, "Type a trick name")
+    refresh_filter()
+    ui:info("Matching tricks", tostring(#matches))
+    if #matches == 0 then
+        ui:note("No matching tricks. Try another category or a shorter name.")
+        return
+    end
+    local index = 0
+    for i, trick in matches do
+        if trick.key == selected then index = i; break end
+    end
+    local picked = ui:list("tricks", "Tricks", labels, index, 8)
+    if picked < 1 or picked > #matches then
+        ui:note("Select a trick to see its controller recipe.")
+        return
+    end
+    local trick = matches[picked]
+    selected = trick.key
+    ui:card(trick.name, trick.category)
+    if #trick.bindings == 0 then
+        ui:note("No controller recipe is listed for this entry.")
+    end
+    for i, binding in trick.bindings do
+        ui:heading("Recipe " .. tostring(i))
+        ui:label(binding.input)
+        ui:note(contexts[binding.context + 1])
+        if binding.selected_grab then
+            ui:note("Requires this grab to be selected in the experimental runtime.")
+        end
+        if binding.proposed then
+            ui:note("Contact and geometry determine the result; this recipe is experimental.")
+        end
+    end
+end
+
+reskate.menu.page("Arcade Controls", function(ui)
+    ui:note("Presentation preview: this plugin adds a guide and does not change controller input.")
+    tab = ui:tabs("view", {"TRICKPEDIA", "CONTROLS"}, tab)
+    if tab == 2 then guide(ui) else trickpedia(ui) end
+end)

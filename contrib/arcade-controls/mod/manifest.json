@@ -1,0 +1,7 @@
+{
+  "name": "Arcade_Controls",
+  "version_number": "0.1.0",
+  "website_url": "https://github.com/notPho-Real/ReSkate/tree/arcade-controls-luau/contrib/arcade-controls/mod",
+  "description": "Arcade Controls presentation preview: a searchable trick and control guide. Gameplay migration is in progress.",
+  "dependencies": []
+}
