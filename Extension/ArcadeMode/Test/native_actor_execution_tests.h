@@ -122,17 +122,37 @@ struct BlendCalls {
     Memory& memory;
     unsigned blends{};
     bool arguments_valid{true},fail{},change_view{},change_owner{},change_pair{},change_physical{};
-    std::uintptr_t output{0x46000000};float expected_weight{0.5f};
+    std::uintptr_t output{0x46000000},expected_second{pose};float expected_weight{0.5f};
     bool bound(std::uintptr_t value) const {return value==base;}
     bool blend(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
                std::uintptr_t first,std::uintptr_t second,float weight,std::uintptr_t& result) {
         ++blends;arguments_valid&=input_builder==builder && pair==std::array<std::uintptr_t,2>{provider,definition} &&
-            first==0x39000000 && second==pose && weight==expected_weight;
+            first==0x39000000 && second==expected_second && weight==expected_weight;
         if(change_view)memory.put(evaluation+a::evaluation_view,foreign);
         if(change_owner)memory.put(actor+a::controller_owner,foreign);
         if(change_pair)memory.put(actor+a::controller_definition,foreign);
         if(change_physical)memory.put(0x41000000+game::build::v20260929::native_pose::provider,foreign);
         result=output;return !fail;
+    }
+};
+struct MirrorCalls {
+    Memory& memory;
+    unsigned mirrors{},fault{};
+    bool available{true},arguments_valid{true};
+    std::uintptr_t output{0x4f000000};
+    bool bound(std::uintptr_t value) const {return available && value==base;}
+    bool mirror(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
+                std::uintptr_t input,std::uintptr_t& result) {
+        ++mirrors;arguments_valid&=input_builder==builder && input==pose &&
+            pair==std::array<std::uintptr_t,2>{provider,definition};
+        result=fault==2?empty_pose:fault==3?pose:fault==4?output+1:output;
+        if(fault!=5)memory.put(result,std::uint32_t{1});
+        if(fault==6)memory.put(evaluation+a::evaluation_view,foreign);
+        if(fault==7)memory.put(actor+a::controller_owner,foreign);
+        if(fault==8)memory.put(actor+a::controller_provider,foreign);
+        if(fault==9)memory.put(0x41000000+game::build::v20260929::native_pose::provider,foreign);
+        if(fault==10)memory.put(evaluation+a::evaluation_builder,foreign);
+        return fault!=1;
     }
 };
 struct ParameterCalls {
@@ -187,6 +207,63 @@ inline unsigned run() {
     const auto check=[&](bool valid,const char* message) {
         ++checks;if(!valid){std::fprintf(stderr,"FAIL native actor execution: %s\n",message);std::exit(1);}
     };
+    {
+        namespace p=game::build::v20260929::native_pose;
+        auto m=fixture();m.put(base+p::mirror_job,p::mirror_job_prefix);
+        const auto read=[&](auto at,auto& value){return m.read(at,value);};
+        NativePoseMirrorFunctions functions;
+        check(functions.bind(read,base) && functions.bound(base),"native pose mirror entry authenticates");
+        for(std::size_t i=0;i<p::mirror_job_prefix.size();++i) {
+            m.bytes[base+p::mirror_job+i]^=1;
+            check(!functions.bind(read,base) && !functions.bound(base),"changed mirror entry clears the binding");
+            m.bytes[base+p::mirror_job+i]^=1;
+        }
+        for(unsigned family=0;family<4;++family)for(float delta:{0.5f,1.f,2.f}) {
+            auto memory=family<2?fixture(family==1):clip_fixture(family==3);physical_pose(memory);
+            const auto r=[&](auto at,auto& value){return memory.read(at,value);};
+            Calls calls{memory};MirrorCalls mirror{memory};BlendCalls blend{memory};NativeActorExecution execution;
+            check(execution.create(r,calls,base,asset,context,view),"mirror path owns the native factory result");
+            check(!execution.mirror_current(r,mirror,evaluation,1),"no mirroring before native evaluation");
+            for(std::uint64_t step=1;step<=3;++step) {
+                check(execution.evaluate(r,calls,evaluation,delta,step).has_value(),"mirror path advances on the native step");
+                check(!execution.mirror_current(r,mirror,evaluation,step+1) &&
+                      !execution.mirror_current(r,mirror,evaluation+8,step),"foreign step or context cannot mirror the current job");
+                const auto result=execution.mirror_current(r,mirror,evaluation,step);
+                check(result==mirror.output && mirror.mirrors==step && mirror.arguments_valid,
+                      "native mirroring receives the current job and retained rig pair once");
+                check(!execution.mirror_current(r,mirror,evaluation,step) && mirror.mirrors==step,
+                      "duplicate calls cannot mirror the pose a second time");
+                blend.expected_second=mirror.output;
+                check(execution.blend_original(r,blend,evaluation,step,0x39000000,0.5f).has_value() && blend.arguments_valid,
+                      "original physical blend consumes the mirrored job");
+            }
+            execution.stop();check(!execution.mirror_current(r,mirror,evaluation,3),"OFF prevents further mirroring");
+            check(execution.release_reference(r,calls) && calls.releases==1,"mirror path retains normal native reference retirement");
+        }
+        for(unsigned fault=1;fault<=10;++fault) {
+            auto memory=clip_fixture();physical_pose(memory);
+            const auto r=[&](auto at,auto& value){return memory.read(at,value);};
+            Calls calls{memory};MirrorCalls mirror{memory};mirror.fault=fault;NativeActorExecution execution;
+            check(execution.create(r,calls,base,asset,context,view) &&
+                  execution.evaluate(r,calls,evaluation,1.f,1).has_value(),"negative mirror fixture owns a current native job");
+            check(!execution.mirror_current(r,mirror,evaluation,1) && mirror.mirrors==1 &&
+                  execution.state()==NativeActorExecutionState::fault,"invalid output or changed owner cannot publish a mirrored job");
+            check(!execution.mirror_current(r,mirror,evaluation,1) && mirror.mirrors==1,"failed native mirroring cannot be retried");
+        }
+        for(unsigned fault=0;fault<4;++fault) {
+            auto memory=fixture();physical_pose(memory);
+            const auto r=[&](auto at,auto& value){return memory.read(at,value);};
+            Calls calls{memory};MirrorCalls mirror{memory};BlendCalls blend{memory};NativeActorExecution execution;
+            check(execution.create(r,calls,base,asset,context,view) &&
+                  execution.evaluate(r,calls,evaluation,1.f,1).has_value(),"mirror admission fixture owns a current native job");
+            if(fault==0)mirror.available=false;
+            if(fault==1)memory.put(actor+a::controller_definition,foreign);
+            if(fault==2)memory.put(owner+p::pose_definition,foreign);
+            if(fault==3)check(execution.blend_original(r,blend,evaluation,1,0x39000000,0.5f).has_value(),"final composition precedes late mirror refusal");
+            check(!execution.mirror_current(r,mirror,evaluation,1) && !mirror.mirrors,
+                  "unbound, foreign, changed or already composed jobs never invoke native mirroring");
+        }
+    }
     {
         namespace p=game::build::v20260929::native_pose;
         constexpr std::uintptr_t profile=0x47000000,output=0x48000000,composed=0x46000000,original_job=0x39000000;

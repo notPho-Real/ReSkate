@@ -28,6 +28,14 @@ inline constexpr std::uintptr_t blend_pair=0x10d50a0;
 inline constexpr std::array<unsigned char,16> blend_pair_prefix{
     0x48,0x89,0x6c,0x24,0x20,0x56,0x57,0x41,0x57,0x48,0x83,0xec,0x70,0x48,0x8b,0x05};
 
+// MirrorController evaluation10ee290 passes output,builder,controller+38's
+// retained provider/definition pair and the child job to110dd80. That helper
+// selects the rig's native mirror channels and schedules110dc70 or110f500.
+// It does not commit the model's persistent Mirrored property.
+inline constexpr std::uintptr_t mirror_job=0x110dd80;
+inline constexpr std::array<unsigned char,16> mirror_job_prefix{
+    0x40,0x53,0x55,0x56,0x57,0x48,0x83,0xec,0x78,0x49,0x8b,0xd9,0x49,0x8b,0xf8,0x48};
+
 // Physical model jobs 116b300/116b570/1228d60 resolve the root through
 // 11f61d0, evaluate with the model+48 view, dispatch tags through11f71d0,
 // then submit to the FeatureGameState pose. Other callers are not admitted.

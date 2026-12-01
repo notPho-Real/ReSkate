@@ -3,6 +3,7 @@
 #include "Engine/Game/Skater/native_animation_tag_binding.h"
 #include "Engine/Game/Skater/native_actor_tag_retirement.h"
 #include "Engine/Game/Skater/native_pose_blend.h"
+#include "Engine/Game/Skater/native_pose_mirror.h"
 #if defined(_WIN32)
 #include <intrin.h>
 #endif
@@ -110,7 +111,7 @@ struct NativeActorPoseResult {
 // blend a pose back to riding, or report a gameplay transition complete.
 class NativeActorExecution {
     std::uintptr_t base_{},actor_{},asset_{},asset_type_{},type_{},view_{},owner_{},provider_{},definition_{};
-    std::uint64_t last_step_{},last_blend_step_{};
+    std::uint64_t last_step_{},last_blend_step_{},last_mirror_step_{};
     std::uintptr_t last_pose_{},last_context_{},last_builder_{};
     std::array<std::uint32_t,4> guid_{};
     NativeActorExecutionState state_{NativeActorExecutionState::empty};
@@ -210,6 +211,40 @@ public:
         last_pose_=result.pose;last_context_=context;last_builder_=builder;
         return result;
     }
+    // Transform only this evaluation's owned job, before its final blend. This
+    // is not a mirror toggle: repeating the call must never invert it again.
+    // Native rig conventions still determine the resulting physical pose.
+    template<class Reader,class MirrorCalls>
+    std::optional<std::uintptr_t> mirror_current(Reader&& read,MirrorCalls& calls,
+            std::uintptr_t context,std::uint64_t step) noexcept {
+        using namespace native_actor_execution_detail;
+        if(state_!=NativeActorExecutionState::ready || !calls.bound(base_) ||
+           !step || step!=last_step_ || step==last_mirror_step_ || step==last_blend_step_ ||
+           context!=last_context_ || !last_pose_)return std::nullopt;
+        std::uintptr_t builder{},view{},empty_pose{};std::uint32_t header{};
+        if(!current(read) || !read(context+a::evaluation_builder,builder) || builder!=last_builder_ ||
+           !read(context+a::evaluation_view,view) || view!=view_ ||
+           !read(base_+a::null_pose,empty_pose) || last_pose_==empty_pose ||
+           !read(last_pose_,header))return std::nullopt;
+        const auto source=read_native_pose_source(read,base_,view_);
+        if(!source || source->pose!=owner_ || source->definition!=definition_)return std::nullopt;
+        const std::array<std::uintptr_t,2> pair{provider_,definition_};
+        last_mirror_step_=step;
+        std::uintptr_t output{},after{};
+        const bool returned=calls.mirror(builder,pair,last_pose_,output);
+        const auto current_source=read_native_pose_source(read,base_,view_);
+        if(!returned || !pointer(output) || output==empty_pose || output==last_pose_ ||
+           !read(output,header) || !current(read) ||
+           !read(context+a::evaluation_builder,after) || after!=builder ||
+           !read(context+a::evaluation_view,after) || after!=view || !current_source ||
+           current_source->cell!=source->cell || current_source->runtime!=source->runtime ||
+           current_source->source_view!=source->source_view || current_source->key!=source->key ||
+           current_source->feature!=source->feature || current_source->provider!=source->provider ||
+           current_source->pose!=source->pose || current_source->definition!=source->definition) {
+            state_=NativeActorExecutionState::fault;return std::nullopt;
+        }
+        last_pose_=output;return output;
+    }
     // Call before returning from the same native evaluation that produced the
     // owned actor job. Identity checks are not a cross-thread lifetime lease.
     // The caller authenticates the local model and owns this serialized job.
@@ -253,7 +288,7 @@ public:
            native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
         const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
         calls.release(actor);base_=asset_=asset_type_=type_=view_=owner_=provider_=definition_=0;
-        last_step_=last_blend_step_=0;last_pose_=last_context_=last_builder_=0;return true;
+        last_step_=last_blend_step_=last_mirror_step_=0;last_pose_=last_context_=last_builder_=0;return true;
     }
 };
 }

@@ -715,3 +715,23 @@ clip runtime types with the same collection, queue, membership and repeated
 identity checks. Tagless clips, foreign queues and replaced controllers remain
 unattributed. This enables source attribution for authored clip events; it does
 not supply an event, invoke a mirroring setter or establish stance completion.
+
+### S10 trajectories and native pose mirroring
+
+The three requested resources and their exact channel maps decode successfully.
+Normal setup entry/exit and early mongo setup preserve foot order in the authored
+board frame, with no board-axis turn. For fixed travel parallel to that axis,
+these endpoints cannot supply the requested lead exchange. The earlier crossing
+clip remains a candidate, but raw foot height and its separate sequence track
+still require native support/placement authentication. These are authored curve
+observations, not world-space gameplay acceptance.
+
+Native `MirrorController` evaluation `0x10EE290` passes its child pose job,
+current builder and retained provider/definition pair to `0x110DD80`. Owned
+execution now exposes that same pose-job operation before final composition.
+It refuses repeated mirroring, stale steps, changed ownership, missing bindings
+and invalid native outputs; failure does not allow a retry. Its result feeds the
+existing native blend path. This does not reproduce the parent controller's
+whole evaluation context, change persistent mirroring or establish a supported
+riding transition. Route C remains selected; support, asset/model lifetime and
+persistent stance/consumer commitment still prevent enabling ground RT.
