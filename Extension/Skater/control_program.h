@@ -1,0 +1,44 @@
+#pragma once
+#include "Engine/Game/Input/pad_output.h"
+#include "Engine/Game/Input/physical_controls.h"
+#include "Engine/Game/Input/sequence_program.h"
+#include "Engine/Game/Skater/action_delivery.h"
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace dingosdk::control_program {
+enum class Action : std::uint8_t { kickflip, heelflip };
+struct Rule {
+    input::SequenceProgram::Rule pattern{};
+    Action action{};
+};
+struct Definition {
+    unsigned controller{};
+    input::AxisGates gates{};
+    std::vector<unsigned> control_order;
+    std::array<std::int16_t,8> direction_order{};
+    std::uint16_t capture_buttons{};
+    std::uint8_t capture_triggers{};
+    std::vector<Rule> rules;
+};
+struct Status {
+    bool enabled{};
+    std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
+    skater_control::ActionDelivery::Snapshot delivery{};
+};
+// Client-thread configuration/maintenance. Parsing and permissions belong to the
+// plugin host. Unsupported actions and conflicting native/output owners refuse.
+std::string configure(std::string_view owner,Definition definition,std::uint64_t now);
+void release(std::string_view owner) noexcept;
+void cancel_all() noexcept;
+void tick(std::uint64_t now,bool permitted) noexcept;
+std::optional<Status> status(std::string_view owner) noexcept;
+// Original outer native controller reads only. No Lua callback runs here.
+// Observation precedes output masking; synthetic replacements are never input.
+void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
+             std::uint64_t now,bool permitted) noexcept;
+bool mask(unsigned controller,input::PadOutput& output) noexcept;
+}

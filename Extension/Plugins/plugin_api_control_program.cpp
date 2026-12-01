@@ -1,0 +1,146 @@
+#include "plugin_api.h"
+#include "plugin_game.h"
+#include "Engine/Game/Input/control_edges.h"
+#include "lua.h"
+#include "lualib.h"
+#include <cmath>
+
+namespace dingosdk::plugins {
+namespace {
+unsigned integer(lua_State* L,int index,unsigned maximum,const char* what) {
+    if(lua_type(L,index)!=LUA_TNUMBER)luaL_error(L,"%s must be an integer",what);
+    const double value=lua_tonumber(L,index);
+    if(!std::isfinite(value) || value<0 || value>maximum || value!=std::floor(value))
+        luaL_error(L,"%s is outside its supported integer range",what);
+    return static_cast<unsigned>(value);
+}
+unsigned number_field(lua_State* L,int table,const char* name,unsigned maximum,unsigned fallback=0,bool required=false) {
+    lua_getfield(L,table,name);
+    if(lua_isnil(L,-1) && !required){lua_pop(L,1);return fallback;}
+    const auto value=integer(L,-1,maximum,name);lua_pop(L,1);return value;
+}
+bool boolean_field(lua_State* L,int table,const char* name,bool fallback=false) {
+    lua_getfield(L,table,name);
+    if(lua_isnil(L,-1)){lua_pop(L,1);return fallback;}
+    luaL_checktype(L,-1,LUA_TBOOLEAN);
+    const bool value=lua_toboolean(L,-1)!=0;lua_pop(L,1);return value;
+}
+std::string text_field(lua_State* L,int table,const char* name) {
+    lua_getfield(L,table,name);luaL_checktype(L,-1,LUA_TSTRING);
+    std::size_t size{};const char* text=lua_tolstring(L,-1,&size);
+    if(!size || size>32 || std::string_view(text,size).find('\0')!=std::string_view::npos)
+        luaL_error(L,"%s must be a short symbolic name",name);
+    std::string result(text,size);lua_pop(L,1);return result;
+}
+std::size_t array_size(lua_State* L,int index,std::size_t minimum,std::size_t maximum,const char* what) {
+    luaL_checktype(L,index,LUA_TTABLE);
+    const auto count=lua_objlen(L,index);
+    const auto size=static_cast<std::size_t>(count);
+    if(count<0 || size<minimum || size>maximum)luaL_error(L,"%s has an unsupported length",what);
+    return size;
+}
+input::ControlToken token(lua_State* L,int table) {
+    luaL_checktype(L,table,LUA_TTABLE);
+    const auto source=text_field(L,table,"source"),edge=text_field(L,table,"edge");
+    input::ControlToken value;
+    if(source=="button")value.source=input::ControlSource::buttons;
+    else if(source=="trigger")value.source=input::ControlSource::triggers;
+    else if(source=="direction")value.source=input::ControlSource::direction;
+    else luaL_error(L,"source is button, trigger or direction");
+    if(edge=="press")value.edge=input::ControlEdge::press;
+    else if(edge=="release")value.edge=input::ControlEdge::release;
+    else luaL_error(L,"edge is press or release");
+    value.code=static_cast<std::int16_t>(number_field(L,table,"code",15,0,true));
+    return value;
+}
+int configure(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program");
+    need(L,plugin,"skater.control","reskate.input.program");
+    if(lua_isnoneornil(L,1))return result(L,game_of(plugin).configure_input_program(plugin.id(),std::nullopt));
+    luaL_checktype(L,1,LUA_TTABLE);
+    control_program::Definition definition;
+    definition.controller=number_field(L,1,"controller",3);
+    definition.capture_buttons=static_cast<std::uint16_t>(number_field(L,1,"capture_buttons",65535));
+    definition.capture_triggers=static_cast<std::uint8_t>(number_field(L,1,"capture_triggers",3));
+    lua_getfield(L,1,"gates");luaL_checktype(L,-1,LUA_TTABLE);
+    const int gates=lua_gettop(L);
+    definition.gates={number_field(L,gates,"positive_x",32767,0,true),number_field(L,gates,"negative_x",32768,0,true),
+        number_field(L,gates,"positive_y",32767,0,true),number_field(L,gates,"negative_y",32768,0,true),
+        number_field(L,gates,"trigger",255,0,true)};
+    lua_pop(L,1);
+    if(!definition.gates.valid())luaL_error(L,"physical gates must be nonzero");
+    lua_getfield(L,1,"control_order");
+    const auto controls=array_size(L,-1,1,18,"control_order");
+    for(std::size_t index=1;index<=controls;++index) {
+        lua_rawgeti(L,-1,static_cast<int>(index));
+        const auto control=integer(L,-1,17,"control_order entry");
+        if(control<4)luaL_error(L,"D-pad input uses canonical direction tokens");
+        definition.control_order.push_back(control);lua_pop(L,1);
+    }
+    lua_pop(L,1);
+    lua_getfield(L,1,"direction_order");(void)array_size(L,-1,8,8,"direction_order");
+    for(unsigned index=0;index<8;++index) {
+        lua_rawgeti(L,-1,static_cast<int>(index+1));
+        definition.direction_order[index]=static_cast<std::int16_t>(integer(L,-1,9,"direction_order entry"));lua_pop(L,1);
+    }
+    lua_pop(L,1);
+    if(!input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger))
+        luaL_error(L,"invalid or duplicate physical edge order");
+    lua_getfield(L,1,"rules");
+    const auto rules=array_size(L,-1,1,input::SequenceProgram::maximum_rules,"rules");
+    std::array<input::SequenceProgram::Rule,input::SequenceProgram::maximum_rules> patterns{};
+    for(std::size_t index=0;index<rules;++index) {
+        lua_rawgeti(L,-1,static_cast<int>(index+1));luaL_checktype(L,-1,LUA_TTABLE);
+        const int row=lua_gettop(L);control_program::Rule rule;
+        const auto action=text_field(L,row,"action"),context=text_field(L,row,"context");
+        if(action=="kickflip")rule.action=control_program::Action::kickflip;
+        else if(action=="heelflip")rule.action=control_program::Action::heelflip;
+        else luaL_error(L,"unsupported native action");
+        if(context=="airborne")rule.pattern.required_tags=1;
+        else if(context=="grounded")rule.pattern.required_tags=2;
+        else if(context=="rail")rule.pattern.required_tags=4;
+        else luaL_error(L,"context is airborne, grounded or rail");
+        rule.pattern.priority=static_cast<std::uint16_t>(number_field(L,row,"priority",65535));
+        rule.pattern.window_ms=number_field(L,row,"window_ms",input::SequenceProgram::maximum_window_ms,0,true);
+        rule.pattern.allow_intervening=boolean_field(L,row,"allow_intervening",true);
+        rule.pattern.simultaneous=boolean_field(L,row,"simultaneous");
+        rule.pattern.inclusive_boundary=boolean_field(L,row,"inclusive_boundary");
+        lua_getfield(L,row,"steps");
+        const auto count=array_size(L,-1,1,input::SequenceProgram::maximum_steps,"steps");
+        rule.pattern.count=static_cast<std::uint8_t>(count);
+        for(std::size_t step=0;step<count;++step) {
+            lua_rawgeti(L,-1,static_cast<int>(step+1));
+            rule.pattern.steps[step]=token(L,lua_gettop(L));lua_pop(L,1);
+        }
+        lua_pop(L,1);
+        rule.pattern.command=static_cast<std::uint32_t>(index+1);
+        patterns[index]=rule.pattern;definition.rules.push_back(rule);
+        lua_pop(L,1);
+    }
+    lua_pop(L,1);
+    if(!input::SequenceProgram::make(std::span(patterns).first(rules)))luaL_error(L,"invalid physical input sequence");
+    return result(L,game_of(plugin).configure_input_program(plugin.id(),std::move(definition)));
+}
+void identity(lua_State* L,const char* name,std::uint64_t value) {
+    const auto text=std::to_string(value);lua_pushlstring(L,text.data(),text.size());lua_setfield(L,-2,name);
+}
+int status(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_status");
+    need(L,plugin,"skater.control","reskate.input.program_status");
+    const auto value=game_of(plugin).input_program_status(plugin.id());
+    if(!value){lua_pushnil(L);return 1;}
+    lua_createtable(L,0,9);
+    field_bool(L,"enabled",value->enabled);identity(L,"session",value->session);
+    identity(L,"samples",value->samples);identity(L,"matches",value->matches);identity(L,"requests",value->requests);
+    identity(L,"input_sequence",value->last_sequence);field_number(L,"input_at",static_cast<double>(value->last_input_at));
+    constexpr const char* phases[]{"unavailable","armed","requested","intent","committed","initialized","cancelled","expired"};
+    const auto phase=static_cast<unsigned>(value->delivery.phase);
+    lua_pushstring(L,phase<std::size(phases)?phases[phase]:"unavailable");lua_setfield(L,-2,"delivery");
+    identity(L,"action_ticket",value->delivery.ticket);
+    return 1;
+}
+}
+void install_control_program_api(Plugin&,lua_State* L) {
+    add_functions(L,"input",{{"program",configure},{"program_status",status}});
+}
+}

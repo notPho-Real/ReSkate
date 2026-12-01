@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // Short-lived replacement for one real controller. No plugin code runs on input threads.
 namespace dingosdk::input {
@@ -23,6 +24,8 @@ public:
         std::lock_guard lock(mutex_);
         auto& lease = leases_[controller];
         if (!pad) { if (lease.owner == owner) lease = {}; return {}; }
+        if (reservations_[controller].serial)
+            return reservations_[controller].owner + " owns a controller input program";
         if (!lease.owner.empty() && lease.owner != owner && now < lease.expires)
             return lease.owner + " replaces this controller";
         lease = {std::string(owner), *pad, now + lifetime_ms};
@@ -31,21 +34,60 @@ public:
     std::optional<PadOutput> read(unsigned controller, std::uint64_t now, bool allowed) {
         std::lock_guard lock(mutex_);
         // Never replay an old gesture after a menu closes or focus returns.
-        if (!allowed) { for (auto& lease : leases_) lease = {}; return std::nullopt; }
+        if (!allowed) {
+            for (auto& lease : leases_) lease = {};
+            for (auto& reservation : reservations_) reservation = {};
+            return std::nullopt;
+        }
         if (controller > playstation) return std::nullopt;
         auto& lease = leases_[controller];
         if (lease.owner.empty()) return std::nullopt;
         if (now >= lease.expires) { lease = {}; return std::nullopt; }
         return lease.pad;
     }
+    // An input-rate program reserves the same output slot as write_pad. There
+    // cannot be a second replacement stream, even from the same plugin. A
+    // reservation is not a packet, an input edge or native action authority.
+    std::pair<std::uint64_t,std::string> reserve(std::string_view owner,unsigned controller,std::uint64_t now) {
+        if(owner.empty() || controller>playstation)return {0,"invalid controller owner"};
+        std::lock_guard lock(mutex_);
+        auto& reservation=reservations_[controller];
+        if(reservation.serial) {
+            if(reservation.owner==owner)return {reservation.serial,{}};
+            return {0,reservation.owner+" owns a controller input program"};
+        }
+        auto& lease=leases_[controller];
+        if(!lease.owner.empty() && lease.owner!=owner && now<lease.expires)
+            return {0,lease.owner+" replaces this controller"};
+        if(next_reservation_==UINT64_MAX)return {0,"controller reservation identity exhausted"};
+        reservation={std::string(owner),++next_reservation_};
+        lease={};
+        return {reservation.serial,{}};
+    }
+    bool owns(std::string_view owner,unsigned controller,std::uint64_t serial) {
+        if(!serial || controller>playstation)return false;
+        std::lock_guard lock(mutex_);
+        const auto& reservation=reservations_[controller];
+        return reservation.serial==serial && reservation.owner==owner;
+    }
+    void release_reservation(std::string_view owner,unsigned controller,std::uint64_t serial) {
+        if(!serial || controller>playstation)return;
+        std::lock_guard lock(mutex_);
+        auto& reservation=reservations_[controller];
+        if(reservation.serial==serial && reservation.owner==owner)reservation={};
+    }
     void release(std::string_view owner) {
         std::lock_guard lock(mutex_);
         for (auto& lease : leases_) if (lease.owner == owner) lease = {};
+        for (auto& reservation : reservations_) if (reservation.owner == owner) reservation = {};
     }
 private:
     struct Lease { std::string owner; PadOutput pad; std::uint64_t expires{}; };
     std::mutex mutex_;
     std::array<Lease, 5> leases_{};
+    struct Reservation {std::string owner;std::uint64_t serial{};};
+    std::array<Reservation,5> reservations_{};
+    std::uint64_t next_reservation_{};
 };
 inline PadOutputs& pad_outputs() { static auto* value = new PadOutputs; return *value; }
 }

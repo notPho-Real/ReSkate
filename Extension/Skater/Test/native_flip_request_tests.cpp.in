@@ -24,7 +24,7 @@ std::function<void()> during_block_read;
 skater_control::ActionDelivery delivery_state;
 bool available_now=true, owner_valid=true, airborne=true, ascending=true, grab_owned=false;
 std::function<void()> during_validation;
-std::uint64_t now=100;
+std::uint64_t fixture_clock=100;
 unsigned retired{};
 Interlock interlock{nullptr,[](const NoBailSkater&) noexcept{return grab_owned;}};
 using skater_control::flip_motion::ordinary_flip;
@@ -35,7 +35,7 @@ bool valid(const Lease&) noexcept {
 }
 bool in_air(const Lease&) noexcept{return airborne;}
 bool rising(const Lease&) noexcept{return ascending;}
-std::uint64_t GetTickCount64() noexcept{return now;}
+std::uint64_t GetTickCount64() noexcept{return fixture_clock;}
 void retire_locked() noexcept{++retired;lease={};}
 void maintain(bool permitted) noexcept{
     available_now=permitted;
@@ -67,7 +67,7 @@ int main(){
     using namespace skater_actions::flip;
     const NoBailSkater rider{1,2,3,4,5};
     const auto reset=[&] {
-        lease={rider,5,7,2600};delivery_state.begin(7,100);now=101;
+        lease={rider,5,7,2600};delivery_state.begin(7,100);fixture_clock=101;
         available_now=owner_valid=airborne=ascending=true;grab_owned=false;during_validation={};
     };
     reset();

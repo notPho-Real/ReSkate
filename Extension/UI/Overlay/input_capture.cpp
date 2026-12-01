@@ -6,6 +6,7 @@
 #include "scripted_pad.h"
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Input/pad_history.h"
+#include "Extension/Skater/control_program.h"
 #include "Extension/UI/NativeMenu/throwdown_menu.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
 #include "Engine/Game/Input/playstation_report.h"
@@ -264,7 +265,12 @@ bool replace_pad(unsigned controller, dingosdk::overlay::GamepadValues& pad) noe
     SetLastError(saved_error);
     if (output) pad = {output->buttons, output->left_trigger, output->right_trigger,
         output->left_x, output->left_y, output->right_x, output->right_y};
-    return output.has_value();
+    input::PadOutput controlled{pad.buttons,pad.left_trigger,pad.right_trigger,
+        pad.left_x,pad.left_y,pad.right_x,pad.right_y};
+    const bool programmed=control_program::mask(controller,controlled);
+    if(programmed)pad={controlled.buttons,controlled.left_trigger,controlled.right_trigger,
+        controlled.left_x,controlled.left_y,controlled.right_x,controlled.right_y};
+    return output.has_value() || programmed;
 }
 // Apply upstream controller replacements only at the correlated native-read delivery.
 void handle_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
@@ -643,7 +649,12 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
             physical = input::PadOutput{g.wButtons, g.bLeftTrigger, g.bRightTrigger,
                 g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
         }
-        input::pad_history().observe(user, physical, GetTickCount64(), output_allowed());
+        const auto physical_at=GetTickCount64();
+        const bool physical_allowed=output_allowed();
+        input::pad_history().observe(user, physical, physical_at, physical_allowed);
+        if(!overlay_input_access)
+            control_program::observe(user,physical,physical_at,
+                physical_allowed && !gamepad_filter().load(std::memory_order_acquire));
     }
     if (scripted) {
         result = ERROR_SUCCESS;
@@ -1188,7 +1199,12 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
             physical = input::PadOutput{g.wButtons, g.bLeftTrigger, g.bRightTrigger,
                 g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
         }
-        input::pad_history().observe(user, physical, GetTickCount64(), output_allowed());
+        const auto physical_at=GetTickCount64();
+        const bool physical_allowed=output_allowed();
+        input::pad_history().observe(user, physical, physical_at, physical_allowed);
+        if(!overlay_input_access)
+            control_program::observe(user,physical,physical_at,
+                physical_allowed && !gamepad_filter().load(std::memory_order_acquire));
     }
     if (scripted) {
         result = ERROR_SUCCESS;

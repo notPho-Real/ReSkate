@@ -156,6 +156,7 @@ add_library(dingosdk_runtime SHARED
     Extension/Plugins/plugin_sound.cpp
     Extension/Skater/skater_events.cpp
     Extension/Skater/control_observer.cpp
+    Extension/Skater/control_program.cpp
     Extension/Skater/native_flip.cpp
     Extension/Skater/outfit_overlay.cpp
     Extension/Skater/layer_materials.cpp

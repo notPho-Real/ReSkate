@@ -6,31 +6,42 @@ The validated 840c245b integration remains preserved independently.
 
 ## Latest migration checkpoint
 
-The latest published source before this ownership correction is
-`29efb16413771b0545474c2dbbe90956969b50bb`,
+The last fully green published migration source is
+29efb16413771b0545474c2dbbe90956969b50bb,
 [CI 46540830731](https://github.com/notPho-Real/ReSkate/actions/runs/46540830731).
-Windows preflight, targeted checks, Linux integration and both lab suites passed;
-the full runtime/package job is still running. No DLL from this migration
-has been installed or given new native acceptance.
+Its runtime, Windows preflight, full integration and packaging completed.
+The following session-isolation source b92283d63fd9130290dbfbcd66e9fd47bb61b5dc
+compiled its runtime in [CI 46543696688](https://github.com/notPho-Real/ReSkate/actions/runs/46543696688),
+but Windows preflight found a fixture-only clock-name shadow. That fixture is
+corrected in this checkpoint; no production timing change was needed.
 
-Native flip execution now has an exclusive internal session. The legacy OFF
-adapter releases only its session; a conflicting or stale caller cannot enable,
-arm, disable or release another session's service. Action tickets remain separate
-from session identities, and retirement still clears only owned native intent.
-The original journal, actor predicates, native fingerprints and physical
-thresholds are unchanged. This corrects a real migration ownership hazard before
-a plugin execution API is exposed; it does not claim that plugin gameplay is wired.
+Current source connects a bounded immutable Luau input program to the existing
+native flip service. Bindings, priorities, physical gates and capture masks come
+from the plugin; recognition runs at original controller capture, without
+scripting on the input thread. It reuses the event journal/matcher, shared edge
+ordering, original native owner proof and exclusive action tickets. Legacy
+trigger retention now uses the same general press-claim primitive while keeping
+its contextual policy and expiry.
 
-Physical normalization now uses the shared SDK conversion with the existing
-fixed axis/trigger gates. Balance-specific interpretation stays in the caller;
-there is no new selectable layout. All five affected input/session and native
-request suites passed. The actual session, request, cancellation and legacy OFF
-function fixtures passed 31 strict ASan/UBSan checks. Invalid normalization
-parameters fail closed. Windows compilation of this latest correction is pending.
+[The API contract](../plugin-input-program.md) documents both required permissions,
+bounds, original-context semantics and cancellation. Focus loss, disconnect,
+owner replacement, conflicting output, scene teardown and unload restore input.
+Missing phase publication cannot give an old input new action authority.
+Host tests cover schema and permission denial; production-adapter fixtures cover
+requests and lifecycle, including Nollie-specific identity. All 15 focused
+regression suites and 28 strict ASan/UBSan production-adapter checks pass locally.
+The real host test translation units compile; full host execution and Windows
+runtime validation are pending for this source.
 
-Next: connect permission-gated plugin admission and original journal claims to
-these sessions, then wire the Luau gameplay policy and validate the resulting
-package. The presentation-only plugin is not an owner-playtest candidate.
+This is the first limited native execution path, **not the completed gameplay
+migration**. Launch/setup, balance/Pivot, vert, camera and remaining existing
+actions still require connection. No migrated DLL has been installed or given
+new native acceptance. The presentation package is not an owner-test candidate.
+Dedicated ground Switch remains independently developed and deferred.
+
+Next: complete launch/setup and plugin action bindings, then run the essential
+exact-candidate native regressions. Preserve the accepted native baseline while
+this separate branch is under development.
 
 ## Preserved native baseline
 

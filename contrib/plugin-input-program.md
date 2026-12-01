@@ -1,0 +1,92 @@
+# Bounded native input programs
+
+Experimental client API. Requires both input.write and skater.control.
+This is the first limited native execution path, not the complete gameplay migration.
+
+reskate.input.program(definition) compiles an immutable binding program and reserves
+one original XInput controller (0–3). Recognition runs at the existing original
+controller capture, before replacements. No Luau callback runs on an input thread.
+program(nil) releases only the calling plugin's program.
+
+    local ok, why = reskate.input.program({
+        controller = 0, capture_buttons = 0x4000, capture_triggers = 0,
+        gates = {positive_x=13057, negative_x=12800,
+                 positive_y=12800, negative_y=13057, trigger=31},
+        control_order = {14},
+        direction_order = {8,2,4,6,7,9,1,3},
+        rules = {{action="kickflip", context="airborne", window_ms=300,
+                  steps={{source="button", code=14, edge="press"}}}},
+    })
+
+This example requires a stock native Ollie/Nollie already in flight. It does not
+map an Ollie button or demonstrate the complete immediate-flip line. A refused
+native request consumes the command rather than replaying it after a transition.
+
+## Schema and bounds
+
+- gates: required nonzero raw axis magnitudes (positive ≤32767, negative ≤32768)
+  and trigger threshold ≤255. D-pad wins over analog direction.
+- control_order: unique physical controls, button bits 4–15 and triggers 16/17.
+  D-pad buttons use the canonical direction channel.
+- direction_order: all eight distinct direction codes, 1–9 excluding 5. Order
+  controls simultaneous direction-edge ordering; neutral is not an edge.
+- capture_buttons: uint16 mask; capture_triggers: bits 1/2. Defaults zero.
+  Other original controls pass through.
+- rules: 1–128 entries, each with 1–6 steps. Step source is button, trigger or
+  direction; edge is press or release. Codes are physical button bits 0–15,
+  trigger channels 0/1, or canonical directions.
+- action: currently kickflip or heelflip. These select authenticated existing
+  native identities, including their Nollie equivalents.
+- context: airborne, grounded or rail, evaluated from the original terminal edge.
+  Recognition is separate from native authority. The initial flip actuator
+  independently requires an authenticated AIR episode.
+- window_ms: 1–2000; priority: uint16, lower first, definition order for ties.
+  allow_intervening defaults true; simultaneous and inclusive_boundary default
+  false. Numbers must be finite integers.
+
+The program reuses the existing event journal and sequence matcher. Physical
+timestamps, ordering, whole-footprint consumption and expiry remain intact.
+Startup-held input establishes a baseline without presses. Missing original
+context cannot be repaired by attributing a later observation to an old edge.
+A publication gap may retain authenticated transport ownership but grants no
+native action authority.
+
+## Ownership and lifecycle
+
+One local-player program owns one controller output reservation and one native
+action session. Packet replacements, a second plugin or the legacy gameplay
+action owner can refuse admission. Invalid definitions are rejected before
+replacing a program. No competing input streams run simultaneously.
+
+Disconnect, focus/menu exclusion, capture conflict, native owner replacement,
+clock reversal, scene teardown and plugin unload revoke ownership. The plugin
+must explicitly acquire a fresh program afterward; held controls are baselined.
+Original pad output becomes available on release. Asset discovery stays on the
+existing client maintenance callback.
+
+reskate.input.program_status() returns nil for another owner or no program.
+Otherwise it returns enabled, decimal-string session, samples, matches, requests,
+input_sequence and action_ticket; numeric input_at (milliseconds); and delivery.
+Exact identities never pass through floating-point Lua numbers.
+
+Delivery phases are unavailable, armed, requested, intent, committed,
+initialized, cancelled and expired. A request or initialized actor does not
+prove physical completion, landing or authoritative score banking.
+
+No raw pointers, native addresses, arbitrary calls, console execution or
+progression writes are exposed. Both APIs reject callers missing either
+permission before accessing the game, including release and status.
+
+## Verification and remaining work
+
+Production-adapter fixtures cover original-edge delivery, refused requests,
+Nollie identities, competing ownership, release, disconnect, focus loss,
+publication gaps and clock reversal. Host tests cover schema and both
+missing-permission cases. Windows results are recorded in the integration
+status. These fixtures do not establish native gameplay.
+
+Launch/setup, held/repeated actions, balance, vert, camera and other gameplay
+policies are not yet connected. Native flip-service startup still uses the
+preserved runtime composition; removing that legacy dependency remains migration
+work. Measure native callback cadence and end-to-end latency on the representative
+migrated candidate before owner testing.

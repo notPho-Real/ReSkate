@@ -21,6 +21,9 @@ bool add_listener(Listener listener) noexcept;
 void before_level_transition(unsigned next) noexcept;
 // Independent guarded reads, not an atomic physics snapshot or a new frame.
 skater_control::Sample sample(NoBailSkater& validated_owner) noexcept;
+// Transport continuity only; never action/context admission across a phase gap.
+skater_control::Frame binding_owner(std::uint64_t now,const NoBailSkater& owner,
+    skater_control::Sample current) noexcept;
 skater_control::Frame correlate(std::uint64_t now, const NoBailSkater& owner,
     skater_control::Sample current, skater_control::Correlation* diagnostic = nullptr) noexcept;
 }

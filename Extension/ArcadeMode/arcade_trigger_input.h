@@ -1,5 +1,6 @@
 #pragma once
 #include "arcade_input_events.h"
+#include "Engine/Game/Input/press_claims.h"
 
 namespace dingosdk::arcade_mode {
 enum class TriggerOwner : std::uint8_t {
@@ -38,31 +39,20 @@ struct TriggerRouting {
 class TriggerJournal {
 public:
     static constexpr std::uint64_t context_window_ms=500;
-    void reset() noexcept { presses_={}; cursor_=0; }
+    void reset() noexcept { presses_.reset(); }
     void observe(InputHistory& history,InputContext context,const InputNativeContext& native) noexcept {
-        for(const auto& event:history.events()) {
-            if(event.sequence<=cursor_)continue;
-            cursor_=event.sequence;
-            if(event.token.source!=InputSource::triggers || event.token.code<0 || event.token.code>1)continue;
-            auto& value=presses_[static_cast<std::size_t>(event.token.code)];
-            if(event.token.edge==InputEdge::press) {
-                // InputEvents is the sole edge producer. Never reconstruct an
-                // edge from a held trigger after reset, takeoff or touchdown.
-                value={event,{},context,native,event.owners?TriggerOwner::cancelled:TriggerOwner::none};
-            } else if(value && !value.released && event.at>=value.press.at) {
-                value.release=event;value.released=true;
-                if(value.owner!=TriggerOwner::none)
-                    history.consume(InputMatch::single(event),InputConsumption::trigger);
-            }
-        }
+        presses_.observe(history.events(),
+            [&](const InputEvent& event,TriggerOwner owner) noexcept {
+                return TriggerPress{event,{},context,native,owner};
+            },
+            [&](std::span<const std::uint64_t> footprint) noexcept {
+                return history.consume_sequences(footprint,InputConsumption::trigger);
+            });
     }
-    const TriggerPress& get(unsigned channel) const noexcept {
-        static const TriggerPress empty{};
-        return channel<2?presses_[channel]:empty;
-    }
+    const TriggerPress& get(unsigned channel) const noexcept { return presses_.get(channel); }
     bool claim(unsigned channel,TriggerDecision decision,InputHistory& history,std::uint64_t now) noexcept {
         if(channel>=2 || decision.owner==TriggerOwner::none)return false;
-        auto& value=presses_[channel];
+        const auto& value=presses_.get(channel);
         if(!value || value.owner!=TriggerOwner::none || now<value.press.at)return false;
         if((decision.owner==TriggerOwner::setup && (channel!=0 ||
                 (value.context!=InputContext::ground && value.context!=InputContext::balance && value.context!=InputContext::rail))) ||
@@ -73,21 +63,23 @@ public:
         if(decision.owner!=TriggerOwner::setup && decision.owner!=TriggerOwner::cancelled &&
            (now-value.press.at>context_window_ms || decision.deadline<now ||
             decision.deadline-value.press.at>context_window_ms))return false;
-        auto match=InputMatch::single(value.press);
-        if(value.released) {
-            match.events[1]=value.release.sequence;match.count=2;match.last_at=value.release.at;
-        }
-        if(!history.consume(match,InputConsumption::trigger))return false;
-        value.owner=decision.owner;value.deadline=decision.deadline;
-        return true;
+        return presses_.claim(channel,decision.owner,decision.deadline,now,
+            [&](std::span<const std::uint64_t> footprint) noexcept {
+                return history.consume_sequences(footprint,InputConsumption::trigger);
+            });
     }
     std::uint8_t owned_held() const noexcept {
         std::uint8_t mask{};
-        for(const auto& value:presses_)if(value && !value.released && value.owner!=TriggerOwner::none)mask|=value.mask();
+        for(unsigned channel=0;channel<2;++channel) {
+            const auto& value=get(channel);
+            if(value && !value.released && value.owner!=TriggerOwner::none)mask|=value.mask();
+        }
         return mask;
     }
 private:
-    std::array<TriggerPress,2> presses_{};
-    std::uint64_t cursor_{};
+    input::PressClaims<TriggerPress,2> presses_{
+        std::array{InputToken{InputSource::triggers,0,InputEdge::press},
+                   InputToken{InputSource::triggers,1,InputEdge::press}},
+        TriggerOwner::none,TriggerOwner::cancelled};
 };
 }

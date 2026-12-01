@@ -7,6 +7,7 @@
 #include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/event_sequence.h"
 #include "Engine/Game/Input/physical_controls.h"
+#include "Engine/Game/Input/control_edges.h"
 
 namespace dingosdk::arcade_mode {
 enum class InputContext : std::uint8_t { unknown, ground, air, balance, rail, foot, lip };
@@ -301,6 +302,9 @@ public:
         }
         return {};
     }
+    bool consume_sequences(std::span<const std::uint64_t> footprint,std::uint32_t owner) noexcept {
+        return Journal::consume(footprint,owner);
+    }
     bool consume(const InputMatch& match, std::uint32_t owner,
                  std::uint32_t reject_owners = ~std::uint32_t{0}) noexcept {
         if (!match || !owner || match.count > match.events.size()) return false;
@@ -455,6 +459,15 @@ private:
         update(18, stick_ ? stick_ + 1 : 0); update(19, pad_ ? pad_ + 1 : 0); update(20, canonical_ ? canonical_ + 1 : 0);
         update(21, vertical_stick_ ? vertical_stick_ + 2 : 0); update(22, vertical_pad_ ? vertical_pad_ + 2 : 0);
     }
+    static const input::ControlEdges& edge_layout() noexcept {
+        // Fixed control policy stays with this compatibility caller until the
+        // plugin installs its immutable layout. The SDK owns no button binding.
+        static constexpr std::array<unsigned,10> controls{13,14,15,12,8,16,6,9,17,7};
+        static constexpr std::array<std::int16_t,8> directions{8,2,4,6,7,9,1,3};
+        static constexpr auto layout=input::ControlEdges::make(controls,directions,31);
+        static_assert(layout.has_value());
+        return *layout;
+    }
     void sample_analog(std::uint64_t now, PhysicalInputSample input, InputBalanceControls controls) noexcept {
         exclusions_ = controls;
         const bool continuous = history_.advance(now);
@@ -466,34 +479,17 @@ private:
         direction(now, InputSource::direction, digital_.direction, canonical_);
         if (policy_.manual_axis_projection && !exclusions_.admitted)
             history_.qualify_manual_direction(canonical_,manual_vertical(input),now);
-        // Current layout maps the physical controls into the fixed event order.
-        // Trigger thresholds remain a declared layout policy, separate from axes.
-        constexpr std::array<unsigned,10> order{13,14,15,12,8,16,6,9,17,7};
-        for (const auto control : order) {
-            if (control < 16) {
-                const auto mask = static_cast<std::uint16_t>(std::uint16_t{1} << control);
-                if ((input.buttons ^ previous_.buttons) & mask)
-                    record({InputSource::buttons, static_cast<std::int16_t>(control),
-                        input.buttons & mask ? InputEdge::press : InputEdge::release}, now);
-            } else {
-                const bool held = control == 16 ? input.lt > 30 : input.rt > 30;
-                const bool was = control == 16 ? previous_.lt > 30 : previous_.rt > 30;
-                if (held != was) record({InputSource::triggers,static_cast<std::int16_t>(control-16),
-                    held ? InputEdge::press : InputEdge::release},now);
-            }
-        }
+        edge_layout().buttons(previous_,input,[&](InputToken token) noexcept {record(token,now);});
         previous_ = input; observe_held(now);
     }
     void direction(std::uint64_t now, InputSource source, std::int16_t value, std::int16_t& old) noexcept {
         if (value == old) return;
-        const auto press = [&] { if (value) record({source,value,InputEdge::press},now); };
-        const auto release = [&] { if (old) record({source,old,InputEdge::release},now); };
-        if (source == InputSource::direction) {
-            constexpr std::array<std::int16_t,8> order{8,2,4,6,7,9,1,3};
-            std::size_t next = order.size(), prior = order.size();
-            for (std::size_t i=0; i<order.size(); ++i) { if(order[i]==value)next=i; if(order[i]==old)prior=i; }
-            if(next<prior) { press(); release(); } else { release(); press(); }
-        } else { release(); press(); }
+        if(source==InputSource::direction)
+            (void)edge_layout().direction(old,value,[&](InputToken token) noexcept {record(token,now);});
+        else {
+            if(old)record({source,old,InputEdge::release},now);
+            if(value)record({source,value,InputEdge::press},now);
+        }
         old = value;
     }
     void record(InputToken token, std::uint64_t now) noexcept {

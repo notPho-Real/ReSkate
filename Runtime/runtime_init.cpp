@@ -1,6 +1,7 @@
 #include "Extension/Rendering/plugin_effects.h"
 #include "Extension/Skater/skater_events.h"
 #include "Extension/Skater/control_observer.h"
+#include "Extension/Skater/control_program.h"
 #include "runtime_internal.h"
 #include "Extension/Customization/item_browser.h"
 #include "Extension/Rendering/Capture/capture_runtime.h"
@@ -601,6 +602,8 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
                 dingosdk::effects::before_level_transition(next);
                 dingosdk::skater_events::before_level_transition(next);
                 dingosdk::control_observer::before_level_transition(next);
+                if(next==3 || next==14 || next==22 || next==24 || next==25)
+                    dingosdk::control_program::cancel_all();
                 dingosdk::local_profile_before_level_transition(next);
                 dingosdk::profile_runtime::challenge_attempts_before_level_transition(next);
                 dingosdk::world_entities::before_level_transition(base, next);

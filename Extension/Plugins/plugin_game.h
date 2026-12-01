@@ -11,6 +11,7 @@
 #include "Engine/Core/Json/json.h"
 #include "Engine/Game/World/body_query.h"
 #include "Engine/Game/Input/pad_history.h"
+#include "Extension/Skater/control_program.h"
 #include "Extension/AnimationStudio/anim_core.h"
 #include "Extension/Skater/pose_place.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -1343,6 +1344,8 @@ public:
     virtual std::string hold_gameplay_option(std::string_view, std::string_view, std::optional<bool>) { return unavailable; }
     virtual std::optional<PadInput> gamepad(int /*controller*/ = -1) { return std::nullopt; }
     virtual input::PadHistory::Page input_history(unsigned, std::optional<input::PadHistory::Cursor>) { return {}; }
+    virtual std::string configure_input_program(std::string_view, std::optional<control_program::Definition>) { return unavailable; }
+    virtual std::optional<control_program::Status> input_program_status(std::string_view) { return std::nullopt; }
     virtual std::string write_pad(std::string_view /*plugin*/, unsigned /*controller*/, std::optional<PadInput>) { return unavailable; }
     // The first controller (a radio first), or with device >= 0 that one (StickDevice::device).
     // Neither ever waits on Windows: a thread of ReSkate's reads the controllers.

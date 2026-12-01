@@ -110,6 +110,11 @@ skater_control::Sample sample(NoBailSkater& validated_owner) noexcept {
     validated_owner = after;
     return result;
 }
+skater_control::Frame binding_owner(std::uint64_t now,const NoBailSkater& owner,
+        skater_control::Sample current) noexcept {
+    std::lock_guard lock(state_mutex);
+    return state.binding_owner_proof(now,identity(owner),current);
+}
 skater_control::Frame correlate(std::uint64_t now, const NoBailSkater& owner,
         skater_control::Sample current, skater_control::Correlation* diagnostic) noexcept {
     std::lock_guard lock(state_mutex);

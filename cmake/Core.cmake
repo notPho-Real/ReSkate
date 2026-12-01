@@ -164,6 +164,7 @@ add_library(dingosdk_plugins STATIC
     Extension/Plugins/plugin_api_vehicles.cpp
     Extension/Plugins/plugin_api_physics.cpp
     Extension/Plugins/plugin_api_services.cpp
+    Extension/Plugins/plugin_api_control_program.cpp
     Extension/Plugins/plugin_api_throwdowns.cpp
     Extension/Plugins/plugin_api_capture.cpp
     Extension/Plugins/plugin_api_object_physics.cpp

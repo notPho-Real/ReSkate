@@ -1495,6 +1495,19 @@ public:
     input::PadHistory::Page input_history(unsigned controller, std::optional<input::PadHistory::Cursor> cursor) override {
         return input::pad_history().read(controller, cursor, GetTickCount64(), input_allowed());
     }
+    std::string configure_input_program(std::string_view plugin,std::optional<control_program::Definition> definition) override {
+        if(!definition){control_program::release(plugin);return {};}
+        if(!input_allowed())return "the game does not have gameplay input";
+        if(auto why=boost_refusal();!why.empty())return why;
+        if(!control_observer::start(base_))return "native control observation unavailable";
+        return control_program::configure(plugin,std::move(*definition),GetTickCount64());
+    }
+    std::optional<control_program::Status> input_program_status(std::string_view plugin) override {
+        return control_program::status(plugin);
+    }
+    void tick_control_program() {
+        control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
+    }
     std::string write_pad(std::string_view plugin, unsigned controller, std::optional<PadInput> pad) override {
         if (!pad) return input::pad_outputs().write(plugin, controller, std::nullopt, GetTickCount64());
         if (!input_allowed()) return "the game does not have gameplay input";
@@ -2417,6 +2430,7 @@ public:
         return done > 32 ? std::string{} : std::string("the folder could not be opened");
     }
     void release(std::string_view plugin) override {
+        control_program::release(plugin);
         input::pad_outputs().release(plugin);
         grind_target::release(plugin);
         input::gameplay_options().release(plugin);
@@ -2762,7 +2776,7 @@ bool plugin_input_capture() noexcept { return the_game && the_game->capturing();
 void tick_plugin_sounds(std::uintptr_t image_base, std::uintptr_t client, bool ready) noexcept {
     plugin_sound::tick(image_base, client, ready);
     try {
-        if (the_game) the_game->tick_hud();
+        if (the_game) {the_game->tick_control_program();the_game->tick_hud();}
     } catch (...) {}
 }
 void tick_plugin_animation(std::uintptr_t image_base, std::uintptr_t client) noexcept {

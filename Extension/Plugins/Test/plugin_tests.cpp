@@ -1202,6 +1202,20 @@ struct FakeGame final : Game {
         ++history_reads;
         return history.read(controller, cursor, 1005, true);
     }
+    std::optional<dingosdk::control_program::Definition> input_program;
+    std::string input_program_owner;
+    unsigned input_program_writes{}, input_program_reads{};
+    std::optional<dingosdk::control_program::Status> input_program_result;
+    std::string configure_input_program(std::string_view plugin, std::optional<dingosdk::control_program::Definition> value) override {
+        ++input_program_writes;
+        input_program_owner = value ? std::string(plugin) : "";
+        input_program = std::move(value);
+        return {};
+    }
+    std::optional<dingosdk::control_program::Status> input_program_status(std::string_view plugin) override {
+        ++input_program_reads;
+        return plugin == input_program_owner ? input_program_result : std::nullopt;
+    }
     std::optional<bool> gameplay_option(std::string_view name) override { return name == "example" ? std::optional<bool>{true} : std::nullopt; }
     std::string hold_gameplay_option(std::string_view, std::string_view name, std::optional<bool>) override { return name == "example" ? "" : "unknown option"; }
     std::optional<RailTarget> rail_target() override { return RailTarget{true, true, {0, 0, 1}}; }
@@ -1590,6 +1604,10 @@ struct FakeGame final : Game {
     std::vector<std::pair<std::string, std::string>> take_presses() override { return std::exchange(presses, {}); }
     void release(std::string_view plugin) override {
         released.emplace_back(plugin);
+        if (input_program_owner == plugin) {
+            input_program.reset();
+            input_program_owner.clear();
+        }
         score_lines.release(plugin);
         entity_clear(plugin);
         effects_clear(plugin);
@@ -7023,6 +7041,91 @@ void plugins_read_flip_state() {
     check(environment.fake.flip_state_reads == reads, "permission denial happens before reading native state");
 }
 
+void plugins_compile_bounded_input_programs() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    dingosdk::control_program::Status receipt;
+    receipt.enabled = true;
+    receipt.session = 9007199254740993ULL;
+    receipt.last_sequence = UINT64_MAX;
+    receipt.last_input_at = 1234;
+    receipt.delivery.phase = dingosdk::skater_control::ActionDelivery::Phase::requested;
+    receipt.delivery.ticket = 9007199254740995ULL;
+    environment.fake.input_program_result = receipt;
+    const std::string definition = R"(
+        local function definition()
+            return {
+                controller=2, capture_buttons=0x4000, capture_triggers=1,
+                gates={positive_x=13057,negative_x=12800,positive_y=12800,negative_y=13057,trigger=31},
+                control_order={14,16,17}, direction_order={8,2,4,6,7,9,1,3},
+                rules={{action="kickflip",context="airborne",window_ms=500,
+                    steps={{source="button",code=14,edge="press"}}}}
+            }
+        end
+    )";
+    host.apply({script("native_program", definition + R"(
+        assert(reskate.input.program(definition()))
+        local s = reskate.input.program_status()
+        assert(s.enabled and s.session == "9007199254740993")
+        assert(s.input_sequence == "18446744073709551615" and s.input_at == 1234)
+        assert(s.action_ticket == "9007199254740995" and s.delivery == "requested")
+        assert(s.owner == nil and s.context == nil)
+        local function rejects(change)
+            local d = definition()
+            change(d)
+            assert(not pcall(reskate.input.program,d))
+        end
+        rejects(function(d) d.controller=0/0 end)
+        rejects(function(d) d.controller=1.5 end)
+        rejects(function(d) d.controller=-1 end)
+        rejects(function(d) d.capture_buttons=65536 end)
+        rejects(function(d) d.gates.positive_x=0 end)
+        rejects(function(d) d.control_order={14,14} end)
+        rejects(function(d) d.control_order={0} end)
+        rejects(function(d) d.direction_order[8]=8 end)
+        rejects(function(d) d.rules[1].action="unrelated" end)
+        rejects(function(d) d.rules[1].context="unknown" end)
+        rejects(function(d) d.rules[1].window_ms=0 end)
+        rejects(function(d) d.rules[1].window_ms=2001 end)
+        rejects(function(d) d.rules[1].steps[1].source="memory" end)
+        rejects(function(d) d.rules[1].steps[1].edge="held" end)
+        rejects(function(d) d.rules[1].steps[1].code=16 end)
+        rejects(function(d) d.rules[1].steps={} end)
+        rejects(function(d) d.rules[1].steps=table.create(7,d.rules[1].steps[1]) end)
+        rejects(function(d) d.rules=table.create(129,d.rules[1]) end)
+    )", R"("input.write","skater.control")")});
+    running(host, "native_program", environment);
+    check(environment.fake.input_program_writes == 1, "malformed programs never reach native ownership");
+    check(environment.fake.input_program_owner == "native_program", "the host supplies the program owner");
+    const auto& compiled = *environment.fake.input_program;
+    check(compiled.controller == 2 && compiled.capture_buttons == 0x4000 && compiled.capture_triggers == 1,
+          "replacement scope reaches the native adapter exactly");
+    check(compiled.control_order == std::vector<unsigned>{14,16,17} && compiled.gates.trigger == 31,
+          "physical edge order and thresholds survive compilation");
+    check(compiled.rules.size() == 1 && compiled.rules[0].pattern.required_tags == 1 &&
+          compiled.rules[0].pattern.steps[0].code == 14 && compiled.rules[0].pattern.command == 1,
+          "the declarative rule preserves its original context and physical token");
+    const auto reads = environment.fake.input_program_reads;
+    for (const auto permission : {R"("input.write")", R"("skater.control")", ""}) {
+        host.apply({script("denied_program", definition + R"(
+            assert(not pcall(reskate.input.program,definition()))
+            assert(not pcall(reskate.input.program,nil))
+            assert(not pcall(reskate.input.program_status))
+        )", permission)});
+        running(host, "denied_program", environment);
+    }
+    check(environment.fake.input_program_writes == 1 && environment.fake.input_program_reads == reads,
+          "both permissions are required before native configuration, release or status");
+    check(!environment.fake.input_program, "unloading the owning plugin releases its program");
+    host.apply({script("release_program", definition + R"(
+        assert(reskate.input.program(definition()))
+        assert(reskate.input.program(nil))
+    )", R"("input.write","skater.control")")});
+    running(host, "release_program", environment);
+    check(environment.fake.input_program_writes == 3 && !environment.fake.input_program,
+          "explicit disable uses the same owned native release");
+}
+
 void plugins_read_original_control_state() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -10118,6 +10221,7 @@ int main() {
         run(controller_reports_preserve_non_controls);
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
+        run(plugins_compile_bounded_input_programs);
         run(plugins_read_frames_and_hold_gameplay_options);
 #ifdef _WIN32
         run(animation_values_require_occupied_typed_local_pages);

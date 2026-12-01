@@ -963,6 +963,7 @@ void Api::install(Plugin& plugin, lua_State* L) {
     install_vehicles_api(plugin, L);
     install_physics_api(plugin, L);
     install_services_api(plugin, L);
+    install_control_program_api(plugin, L);
     install_kit_api(plugin, L);
     install_capture_api(plugin, L);
     install_effects_api(plugin, L);

@@ -31,6 +31,7 @@ void install_physics_api(Plugin& plugin, lua_State* L);
 // free and pad-flown cameras, the session's world, competition physics and the trick feed
 // (plugin_api_services.cpp).
 void install_services_api(Plugin& plugin, lua_State* L);
+void install_control_program_api(Plugin& plugin, lua_State* L);
 // The throwdown kit's documents and native flag, the plugin's data files, overlay dialogs and the
 // skater's push (with its wait and reset) and hold (plugin_api_throwdowns.cpp).
 void install_kit_api(Plugin& plugin, lua_State* L);
