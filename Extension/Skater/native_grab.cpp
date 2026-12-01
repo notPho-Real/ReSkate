@@ -409,7 +409,7 @@ int actor_index(std::uintptr_t actor) noexcept {
         if(guid_is(asset,finger_contract::actors[i]))return static_cast<int>(grab_actor_count+i);
     return -1;
 }
-int family_entry_index(const Pilot& parent,const RetargetObservation& observed,std::uint64_t now) noexcept {
+int family_entry_index(const Profile& parent,const RetargetObservation& observed,std::uint64_t now) noexcept {
     for(unsigned i=0;i<contract::family_entry_actors.size();++i) {
         const auto index=pose_actor_end+i;const auto& a=session.actors[index];
         const GrabFamilyEntryObservation entry{contract::family_entry_actors[i].family,
