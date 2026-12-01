@@ -251,9 +251,9 @@ int main(){
     input::pad_outputs().release("other");
     // Exercise the real adapter, not a parallel launch simulator. These paths
     // are synthetic gesture fixtures and do not assert native trick execution.
-    fixture::catalog->prepared.emplace_back(1,false,skater_actions::NativeGestureContext::ground,
+    fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
         std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{56,0,0}});
-    fixture::catalog->prepared.emplace_back(16,true,skater_actions::NativeGestureContext::ground,
+    fixture::catalog->prepared.emplace_back(std::uint8_t{16},true,skater_actions::NativeGestureContext::ground,
         std::vector<skater_actions::StickStep>{{0,0,32767},{18,0,-32767},{21,0,0},{56,0,0}});
     auto launch=definition();
     launch.control_order={12,14,16,17};launch.capture_buttons=0x5000;

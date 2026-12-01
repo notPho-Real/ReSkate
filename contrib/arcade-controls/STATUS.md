@@ -26,7 +26,10 @@ PE identity and exact equality between runtime and installer DLLs.
 Newer published source 04c0b66d040b48ef51be3246c612554e1616e452 adds
 transactional controller reconfiguration and owned native launch gestures.
 [CI 46606743837](https://github.com/notPho-Real/ReSkate/actions/runs/46606743837)
-is running. Its preceding ownership commit is
+failed Windows preflight on an implicit int-to-byte conversion in the synthetic
+launch fixture (MSVC C4244 under warnings-as-errors). The fixture now passes
+explicit byte identities; no production timing or action selection changed.
+Its preceding ownership commit is
 a622bdbc20b468f65c16d4331161a212741e6c05.
 
 ### Implemented migration source
