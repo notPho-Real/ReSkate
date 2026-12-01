@@ -7,6 +7,7 @@ local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
 local Selection = require("selection")
+local CameraInput = require("camera_input")
 local Program = {}
 Program.__index = Program
 
@@ -78,11 +79,12 @@ function Program.definition(controller)
     return definition
 end
 
-function Program.new(input,board)
+function Program.new(input,board,camera)
     assert(type(input) == "table" and type(input.program) == "function"
         and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function" and type(input.program_end_balance) == "function", "native input programs are unavailable")
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
-    return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil},Program)
+    return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil,
+        camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
 end
 
 function Program:start(controller)
@@ -107,6 +109,7 @@ function Program:status()
         -- Focus, map or owner changes require explicit reacquisition. Never
         -- synthesize a fresh edge by reinstalling a held controller every frame.
         self.active = false
+        if self.camera_input then self.camera_input:stop() end
         self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil
         return nil
     end
@@ -147,6 +150,7 @@ function Program:poll()
         if balance and (balance.pending or balance.holding or balance.releasing) then self.push_input:stop()
         else self.push_input:poll() end
     end
+    if self.camera_input then self.camera_input:poll(status) end
     return selection,why
 end
 
@@ -161,6 +165,7 @@ end
 
 function Program:stop()
     -- Releasing is always idempotent and scoped to this plugin by the host.
+    if self.camera_input then self.camera_input:stop() end
     local ok, why = self.input.program(nil)
     if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil end
     return ok, why

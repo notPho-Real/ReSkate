@@ -851,6 +851,15 @@ public:
     // The view from a pose (rows right, up, back and position, as follow_camera.h builds them) with
     // a vertical field of view in degrees (0 the camera's own). One plugin holds it at a time, and
     // Spectate takes it back while it runs; the game's own camera returns on release.
+    struct CameraFraming { float distance{},height{},pitch{},fov{}; };
+    struct CameraAnchor { Vec3 position{};std::array<float,4> rotation{}; };
+    virtual std::optional<CameraAnchor> camera_input_anchor(std::string_view) { return std::nullopt; }
+    virtual std::optional<CameraFraming> camera_framing() { return std::nullopt; }
+    // Bind subsequent camera writes to an exact owned input-program lifetime.
+    // Bound output expires after 150 ms without a new set_camera call.
+    // Zero releases the camera and binding. Invalid bindings never fall back
+    // to an unbound camera write, even after native ownership is lost.
+    virtual std::string camera_input_session(std::string_view,std::uint64_t,std::uint64_t) { return unavailable; }
     virtual std::optional<CameraView> camera_view() { return std::nullopt; }
     virtual std::string set_camera(std::string_view /*plugin*/, const std::array<float, 16>&, float) { return unavailable; }
     // Spectate's camera on a session player (0 stops the one this plugin started).

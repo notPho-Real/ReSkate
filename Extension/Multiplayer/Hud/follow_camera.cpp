@@ -14,19 +14,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 float seconds(Clock::duration d) { return std::chrono::duration<float>(d).count(); }
 
-// How the game's camera frames the local skater. The starting values are a typical skating
-// frame until the first measurements arrive.
-struct Profile {
-    float distance = 3.4f; // horizontal, behind the skater
-    float height = 1.5f;   // camera above the skater's root
-    float pitch = -0.15f;  // radians; negative looks down
-    float fov = 60.0f;
-};
 struct State {
     std::mutex mutex;
     Transform current, previous; // the local skater this tick and last tick
     bool have_current{}, have_previous{};
-    Profile profile;
+    FollowCameraProfile profile;
     Clock::time_point observed;
     unsigned samples{};
     bool logged{};
@@ -40,6 +32,12 @@ State &state() {
     return *value;
 }
 } // namespace
+
+FollowCameraProfile follow_camera_profile() noexcept {
+    auto& s=state();
+    std::lock_guard lock(s.mutex);
+    return s.profile;
+}
 
 void note_local_skater(const Transform &root) noexcept {
     auto &s = state();

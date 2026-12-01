@@ -9,6 +9,12 @@
 // distance behind the skater, height, pitch and FOV are measured and averaged, and a
 // spectated skater gets the same, behind their direction of travel.
 namespace dingosdk::multiplayer {
+// Read-only framing measured from the native gameplay camera. These defaults
+// remain in use until a valid native observation arrives.
+struct FollowCameraProfile {
+    float distance{3.4f}, height{1.5f}, pitch{-.15f}, fov{60.0f};
+};
+FollowCameraProfile follow_camera_profile() noexcept;
 // Client thread, every tick: where the local skater stands.
 void note_local_skater(const Transform &root) noexcept;
 // Client thread, once per tick after the tick's camera was read (Engine/Game/UI/game_view.h).

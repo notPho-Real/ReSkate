@@ -11,6 +11,7 @@ args.output.mkdir(parents=True,exist_ok=True)
 result=subprocess.run([str(args.reference)],text=True,capture_output=True,check=True)
 (args.output/"camera-reference.luau").write_text(result.stdout)
 script="local Orbit=(function()\n"+(root/"plugin/camera_orbit.lua").read_text()+"\nend)()\n"
+script+="local Follow=(function()\n"+(root/"plugin/camera_follow.lua").read_text()+"\nend)()\n"
 script+="local rows=(function()\n"+result.stdout+"\nend)()\n"
 script+="""
 local id,orbit,checks=nil,nil,0
@@ -18,7 +19,14 @@ local function close(a,b,tolerance)
     checks+=1
     assert(math.abs(a-b)<=tolerance,"camera mismatch "..a.." != "..b)
 end
+local heading=nil
 for _,row in rows do
+    if row.kind=="heading" then
+        if row.reset then heading=Follow.new();heading:reset({0,0,0},row.x,row.z) end
+        local x,z=heading:heading(row.position,row.dt)
+        close(x,row.expected[1],.00008);close(z,row.expected[2],.00008)
+        continue
+    end
     if row.id~=id then id,orbit=row.id,Orbit.new() end
     if row.reset then orbit:reset() end
     local result=orbit:update(row.follow,row.target,row.x,row.y,row.dt)

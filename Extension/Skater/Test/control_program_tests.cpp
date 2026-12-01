@@ -1,3 +1,4 @@
+#include "Extension/Plugins/plugin_camera_binding.h"
 #include "Extension/Skater/control_program.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/native_flip.h"
@@ -141,7 +142,31 @@ int main(){
     const input::PadOutput up{},down{0x4000};
     check(program::configure("test",definition(),100).empty(),"complete program acquires the existing actor and output owners");
     check(!input::pad_outputs().write("other",0,down,100).empty(),"ordinary replacement cannot compete with the program");
+    check(!program::binding("test",100),"camera binding waits for original controller capture");
     program::observe(0,down,100,true);
+    const auto camera_binding=program::binding("test",100);
+    check(camera_binding && camera_binding->session==program::status("test")->session &&
+        camera_binding->epoch==program::status("test")->physics_cursor.epoch &&
+        camera_binding->controller==0 && camera_binding->owner==fixture::observed.owner,
+        "camera lifetime names the same native owner, input session and original controller");
+    check(!program::binding("foreign",100) && !program::binding("test",99) &&
+        !program::binding("test",251),"foreign, future and expired input cannot own a camera");
+    plugins::CameraInputLease camera_lease{*camera_binding,std::nullopt};
+    check(camera_lease.current(camera_binding,100,false) && !camera_lease.current(camera_binding,100),
+        "input binding alone never publishes a camera");
+    camera_lease.published=100;
+    check(camera_lease.current(camera_binding,100) && camera_lease.current(camera_binding,250) &&
+        !camera_lease.current(camera_binding,251) && !camera_lease.current(camera_binding,99),
+        "camera output is bounded, inclusive at 150 ms and refuses a backward clock");
+    check(!camera_lease.current(std::nullopt,100) && !camera_lease.current(std::nullopt,100,false),
+        "missing native input owner cannot retain or renew the camera");
+    auto foreign_camera=*camera_binding;
+    ++foreign_camera.epoch;
+    check(!camera_lease.current(foreign_camera,100,false),"a different program epoch cannot renew the old camera");
+    foreign_camera=*camera_binding;++foreign_camera.controller;
+    check(!camera_lease.current(foreign_camera,100),"a different controller cannot inherit the camera");
+    foreign_camera=*camera_binding;++foreign_camera.owner_generation;
+    check(!camera_lease.current(foreign_camera,100),"native owner replacement cannot inherit the camera");
     check(fixture::requests==0,"startup-held input is baseline only");
     auto masked=down;check(program::mask(0,masked) && !masked.buttons,"only the declared native button is masked");
     program::observe(0,up,101,true);program::observe(0,down,102,true);
@@ -167,8 +192,15 @@ int main(){
     check(program::mask(0,masked) && !masked.buttons && input::pad_outputs().read(1,104,true)==down,
         "failed update changes neither controller's output owner");
     input::pad_outputs().release("other");
+    const auto old_camera_binding=program::binding("test",104);
     check(program::configure("test",moved,104).empty() && program::status("test")->session==working->session,
         "valid controller move retains the existing exclusive native session");
+    check(!program::binding("test",104),"reconfiguration withdraws old camera until a new physical sample");
+    program::observe(1,down,104,true);
+    const auto new_camera_binding=program::binding("test",104);
+    check(old_camera_binding && new_camera_binding && *old_camera_binding!=*new_camera_binding,
+        "reused native actor session cannot preserve camera authority across controller replacement");
+
     masked=down;
     check(!program::mask(0,masked) && masked.buttons==down.buttons && program::mask(1,masked) && !masked.buttons,
         "successful move releases the old output and owns only its reserved destination");
@@ -207,6 +239,8 @@ int main(){
     program::observe(0,up,550,true);
     fixture::action_published=false;
     program::observe(0,down,551,true);
+    check(program::binding("test",551).has_value(),
+        "camera transport survives a contact-publication gap without granting action admission");
     program::tick(552,true);
     check(program::status("test").has_value(),"transport survives a phase publication gap with authenticated owner");
     fixture::action_published=true;
@@ -215,6 +249,7 @@ int main(){
     program::observe(0,up,554,true);program::observe(0,down,555,true);
     check(fixture::requests==requested+1,"a new authenticated edge remains usable after the publication gap");
     program::observe(0,up,554,true);
+    check(!program::binding("test",554),"clock reversal also withdraws camera binding");
     check(!program::status("test") && !fixture::session,"clock reversal cancels ownership rather than replaying old input");
     fixture::reset_frame();
     check(program::configure("test",definition(),570).empty(),"press-claim owner starts cleanly");

@@ -452,3 +452,37 @@ to another trick. Repeated-grab/fingerflip bindings and complete grab-to-balance
 combo acceptance are still migration work. Existing retained native playback is
 preserved independently. Program request counts prove input admission only;
 they do not prove native actor execution, animation completion or score banking.
+
+
+### Input-bound cameras
+
+A control plugin may reuse the existing camera writer while tying its lifetime
+to its original controller program:
+
+- camera.framing() requires camera permission and returns distance, height,
+  pitch in radians and vertical fov in degrees from the existing native-camera
+  measurement. It acquires no camera and changes no native setting.
+- camera.bind_input(session, epoch) requires camera, input.write and
+  skater.control. Pass the exact decimal strings from program_status().session
+  and program_status().physics_cursor.epoch. The native service also binds the
+  actual controller and native owner. Reconfiguration invalidates the old epoch,
+  even if the native action session is reused.
+- camera.input_anchor() requires camera and skater.read. It returns the current
+  native entity root as position and quaternion rotation, or nil unless the
+  caller's bound input owner is current. It reuses the existing native follow
+  capture and verifies the same owner before and after; rendered animation
+  offsets are not a camera anchor.
+- Existing camera.set/look calls renew a bound camera for at most 150 ms.
+  Camera application independently rechecks original input freshness, native
+  owner, configuration epoch, focus and gameplay availability. No Lua callback
+  runs on the camera application path.
+- camera.release() or camera.bind_input(nil) releases both the caller's camera
+  and binding through existing restoration. Unload uses the same cleanup.
+  A failed/expired binding never falls back to unbound camera output. A plugin
+  must explicitly release or rebind. Unbound upstream camera behavior is unchanged.
+
+The development Arcade Controls program accepts reskate.camera as its optional
+third constructor argument. Its Lua follow/orbit policy uses these general
+interfaces and original program_press capture; replacement stick output never
+feeds camera input. These APIs do not establish frame presentation or native
+restoration acceptance; that remains an exact-candidate gameplay check.

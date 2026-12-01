@@ -8,7 +8,7 @@ args=parser.parse_args()
 root=Path(__file__).resolve().parents[1]
 args.output.mkdir(parents=True,exist_ok=True)
 source="local modules={}\nlocal function require(name) assert(modules[name],name); return modules[name] end\n"
-for name in ("bindings","selection","input_history","setup","setup_input","launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input","balance_hud"):
+for name in ("bindings","selection","input_history","setup","setup_input","launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input","balance_hud","camera_follow","camera_orbit","camera_input"):
     source+="modules["+repr(name)+"]=(function()\n"+(root/("plugin/"+name+".lua")).read_text()+"\nend)()\n"
 source+="do\nlocal History=modules.input_history\n"+(root/"Test/input_history.lua").read_text()+"\nend\n"
 source+="local SetupInput=modules.setup_input\n"+(root/"Test/setup_input.lua").read_text()+"\n"
@@ -17,6 +17,7 @@ source+="do\nlocal PushInput=modules.push_input\n"+(root/"Test/push_input.lua").
 source+="do\nlocal PhysicsInput=modules.physics_input\n"+(root/"Test/physics_input.lua").read_text()+"\nend\n"
 source+="do\nlocal BalanceInput=modules.balance_input\n"+(root/"Test/balance_input.lua").read_text()+"\nend\n"
 source+="do\nlocal BalanceHud=modules.balance_hud\n"+(root/"Test/balance_hud.lua").read_text()+"\nend\n"
+source+="do\nlocal CameraInput=modules.camera_input\n"+(root/"Test/camera_input.lua").read_text()+"\nend\n"
 source+="local Program=(function()\n"+(root/"plugin/native_program.lua").read_text()+"\nend)()\n"+(root/"Test/native_program.lua").read_text()
 path=args.output/"native-program-tests.luau"
 path.write_text(source)

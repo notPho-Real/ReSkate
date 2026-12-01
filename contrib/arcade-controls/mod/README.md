@@ -44,7 +44,8 @@ trick keys only, with no native actor IDs or game assets. No catalog expansion.
 
 The runtime connection remains incomplete. The development input program connects
 original launch/setup input, automatic pushing, directional single flips, basic
-and directional grabs, Manual/Nose and physical Pivot requests. Owner testing
+and directional grabs, Manual/Nose, physical Pivot requests and input-bound
+follow/orbit camera policy. Owner testing
 still requires the remaining supported actions, vert, complete combo/lifecycle
 wiring and exact-candidate gameplay regression on the migrated implementation.
 
@@ -93,8 +94,9 @@ The native-program development module now connects automatic pushing through
 program_hold("push", ...) and the existing board.motion observation. It shares
 the original controller journal and single output owner with setup, launch and
 immediate flips. This remains incomplete gameplay wiring, not an owner-test
-package; vert, camera, compound combo handoffs and the remaining supported actions
-still need their plugin execution paths and exact-candidate native regression.
+package; vert, compound combo handoffs and the remaining supported actions
+still need their plugin execution paths. The connected camera and other migrated
+paths also require exact-candidate native regression.
 
 manual_balance.lua holds the migrated balance dynamics independently of scoring
 and contact admission. Tests replay the retained policy through original physics
@@ -116,3 +118,11 @@ Tailgrab, Japan, Benihana and Airwalk bindings to the shared native grab service
 Original B holds/releases and native catch ownership survive quick taps and the
 program's own Ollie/Nollie handoff. Unsupported Madonna remains unavailable.
 The package entrypoint still does not activate this development program.
+
+
+The development program also accepts the existing reskate.camera table as its
+third constructor argument. Follow/orbit and recenter policy run in Lua, using
+the native framing measurement and authenticated input-bound entity root.
+The SDK retains exclusive camera writes, a 150 ms renewal limit and restoration.
+This connection has offline parity/lifecycle evidence; it has not passed native
+camera acceptance and is not yet enabled by the public presentation entrypoint.

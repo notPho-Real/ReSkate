@@ -297,6 +297,50 @@ struct WorldApi {
         }
         return result(L, game_of(plugin).camera_cycle(plugin.id(), state));
     }
+    static int camera_input_anchor(lua_State* L) {
+        auto& plugin=plugin_of(L);
+        need(L,plugin,"camera","reskate.camera.input_anchor");
+        need(L,plugin,"skater.read","reskate.camera.input_anchor");
+        const auto value=game_of(plugin).camera_input_anchor(plugin.id());
+        if(!value){lua_pushnil(L);return 1;}
+        lua_createtable(L,0,2);
+        push_position(L,value->position);lua_setfield(L,-2,"position");
+        push_quaternion(L,value->rotation);lua_setfield(L,-2,"rotation");
+        return 1;
+    }
+    static int camera_framing(lua_State* L) {
+        auto& plugin=plugin_of(L);
+        need(L,plugin,"camera","reskate.camera.framing");
+        const auto value=game_of(plugin).camera_framing();
+        if(!value){lua_pushnil(L);return 1;}
+        lua_createtable(L,0,4);
+        lua_pushnumber(L,value->distance);lua_setfield(L,-2,"distance");
+        lua_pushnumber(L,value->height);lua_setfield(L,-2,"height");
+        lua_pushnumber(L,value->pitch);lua_setfield(L,-2,"pitch");
+        lua_pushnumber(L,value->fov);lua_setfield(L,-2,"fov");
+        return 1;
+    }
+    static int camera_input_session(lua_State* L) {
+        auto& plugin=plugin_of(L);
+        need(L,plugin,"camera","reskate.camera.bind_input");
+        need(L,plugin,"input.write","reskate.camera.bind_input");
+        need(L,plugin,"skater.control","reskate.camera.bind_input");
+        std::uint64_t session{},epoch{};
+        if(!lua_isnoneornil(L,1)) {
+            const auto identity=[&](int index) {
+                luaL_checktype(L,index,LUA_TSTRING);
+                std::size_t size{};const char* text=lua_tolstring(L,index,&size);
+                std::uint64_t value{};
+                if(!size || size>20 || text[0]=='0')luaL_argerror(L,index,"a nonzero exact decimal identity");
+                const auto parsed=std::from_chars(text,text+size,value);
+                if(parsed.ec!=std::errc{} || parsed.ptr!=text+size || !value)
+                    luaL_argerror(L,index,"a nonzero exact decimal identity");
+                return value;
+            };
+            session=identity(1);epoch=identity(2);
+        }
+        return result(L,game_of(plugin).camera_input_session(plugin.id(),session,epoch));
+    }
     static int camera_get(lua_State* L) {
         auto& plugin = plugin_of(L);
         need(L, plugin, "camera", "reskate.camera.get");
@@ -4184,7 +4228,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
     add_functions(L, "board", {{"motion", board_motion}, {"bones", board_bones}, {"set", board_set}, {"mount", board_mount}, {"hide", board_hide}, {"clear", board_clear}, {"scale", board_scale},
                                {"park", board_park}, {"fit", board_fit}, {"toss", board_toss}, {"parameters", board_parameters},
                                {"set_parameter", board_set_parameter}, {"clear_parameter", board_clear_parameter}, {"parameter_scopes", board_parameter_scopes}});
-    add_functions(L, "camera", {{"look", camera_look}, {"set", camera_set}, {"follow", camera_follow}, {"release", camera_release}, {"held", camera_held}, {"get", camera_get}, {"cycle", camera_cycle}});
+    add_functions(L, "camera", {{"look", camera_look}, {"set", camera_set}, {"follow", camera_follow}, {"release", camera_release}, {"held", camera_held}, {"get", camera_get}, {"framing", camera_framing}, {"input_anchor", camera_input_anchor}, {"bind_input", camera_input_session}, {"cycle", camera_cycle}});
     add_functions(L, "trainer", {{"set_point", set_point}, {"back", back}, {"hold_preset", hold_preset}});
     add_functions(L, "hud", {{"hide", hide_hud}, {"corner", hud_corner}, {"score_line", score_line}});
     add_functions(L, "time", {{"slow", slow}, {"speed", speed}});

@@ -45,6 +45,9 @@
 #include "Extension/Throwdowns/custom_modes.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
 #include "plugin_camera.h"
+#include "plugin_camera_binding.h"
+#include "Extension/Multiplayer/Hud/follow_camera.h"
+#include "Extension/Multiplayer/Remote/native_skater.h"
 #include "Extension/Multiplayer/Session/skater_copy.h"
 #include "Extension/Multiplayer/Session/session.h"
 #include "Extension/Multiplayer/Remote/stand_ins.h"
@@ -2343,6 +2346,43 @@ public:
         return "a lobby has no private chat: send that player's copy a message (reskate.net.send) and show it there";
     }
     // ---- camera ------------------------------------------------------------------------------------
+    std::optional<CameraAnchor> camera_input_anchor(std::string_view plugin) override {
+        const auto at=camera_inputs_.find(plugin);
+        if(at==camera_inputs_.end() || !camera_native_ready_ || !camera_client_ ||
+           !camera_input_current(plugin,false))return std::nullopt;
+        // Read the same native entity root used by the existing follow camera,
+        // not a rendered joint that may contain plugin pose offsets.
+        const auto local=multiplayer::capture_local(base_,camera_client_,false);
+        if(!local.ready || local.entity!=at->second.input.owner.entity ||
+           !camera_input_current(plugin,false))return std::nullopt;
+        return CameraAnchor{local.pose.root.position,local.pose.root.rotation};
+    }
+    std::optional<CameraFraming> camera_framing() override {
+        const auto value=multiplayer::follow_camera_profile();
+        return CameraFraming{value.distance,value.height,value.pitch,value.fov};
+    }
+    bool camera_input_current(std::string_view plugin,bool require_recent_output=true) {
+        const auto at=camera_inputs_.find(plugin);
+        if(at==camera_inputs_.end())return true;
+        if(!input_allowed())return false;
+        const auto now=GetTickCount64();
+        const auto current=control_program::binding(plugin,now);
+        return at->second.current(current,now,require_recent_output);
+    }
+    std::string camera_input_session(std::string_view plugin,std::uint64_t session,std::uint64_t epoch) override {
+        if(!session && !epoch) {release_camera(plugin);return {};}
+        if(!camera_holder_.empty() && camera_holder_!=plugin)return "another plugin holds the camera";
+        const auto current=input_allowed()?control_program::binding(plugin,GetTickCount64()):std::nullopt;
+        if(!current || current->session!=session || current->epoch!=epoch)
+            return "the original input session is unavailable";
+        if(const auto previous=camera_inputs_.find(plugin);
+           previous!=camera_inputs_.end() && previous->second.input!=*current && camera_holder_==plugin) {
+            camera_holder_.clear();
+            camera_releasing_=true;
+        }
+        camera_inputs_[std::string(plugin)]={*current,std::nullopt};
+        return {};
+    }
     std::optional<CameraView> camera_view() override {
         const auto view = plugin_camera::camera_now();
         if (!view || !(view->vertical_fov > 1 && view->vertical_fov < 175)) return std::nullopt;
@@ -2354,6 +2394,8 @@ public:
     std::string set_camera(std::string_view plugin, const std::array<float, 16>& pose, float fov) override {
         if (!camera_holder_.empty() && camera_holder_ != plugin) return camera_holder_ + " has the camera";
         if (!follower_.empty() && follower_ != plugin) return follower_ + " is following a player with it";
+        if(!camera_input_current(plugin,false))return "the bound input session is unavailable";
+        if(const auto at=camera_inputs_.find(plugin);at!=camera_inputs_.end())at->second.published=GetTickCount64();
         camera_holder_ = plugin;
         camera_pose_ = pose;
         camera_fov_ = fov;
@@ -2376,6 +2418,7 @@ public:
         return {};
     }
     void release_camera(std::string_view plugin) override {
+        if(const auto at=camera_inputs_.find(plugin);at!=camera_inputs_.end())camera_inputs_.erase(at);
         if (follower_ == plugin) follow_player(plugin, 0);
         if (camera_holder_ != plugin) return;
         camera_holder_.clear();
@@ -2392,7 +2435,17 @@ public:
         // replay editor, whose picture is the world, though the game counts it a menu.
         const bool replay = base && multiplayer::replay_editor_open(base);
         const bool in_menu = base && multiplayer::sample_game_ui_state(base).in_menu;
+        camera_client_=client;
+        camera_native_ready_=base && ready && !in_menu;
         world_shader::allow(base && ((ready && !in_menu) || replay), in_menu && !replay);
+        if(!camera_holder_.empty() &&
+           ((camera_inputs_.contains(camera_holder_) && !camera_native_ready_) || !camera_input_current(camera_holder_))) {
+            // Keep the failed binding until explicit release/rebind. A later
+            // stale Lua callback cannot silently become an unbound camera.
+            camera_holder_.clear();
+            camera_releasing_=true;
+            camera_status_="the bound input session ended";
+        }
         if (multiplayer::party_spectating()) {
             // Spectate has the lease now, and gives the game's camera back itself.
             camera_shown_ = camera_releasing_ = false;
@@ -2778,6 +2831,9 @@ private:
     tricks::NativeScoreViewReader native_score_reader_;
     std::string capture_owner_, capture_file_; // the plugin whose capture it is, and where it saved to
     std::string camera_holder_, follower_, camera_status_;
+    std::map<std::string,CameraInputLease,std::less<>> camera_inputs_;
+    std::uintptr_t camera_client_{};
+    bool camera_native_ready_{};
     std::array<float, 16> camera_pose_{};
     float camera_fov_{};
     bool camera_shown_{}, camera_releasing_{};

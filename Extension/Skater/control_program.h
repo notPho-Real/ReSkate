@@ -121,6 +121,15 @@ enum class Hold : std::uint8_t { push, balance };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);
+// Internal native lifetime binding for other bounded services. Reading it
+// consumes no input and grants no action admission. Epoch changes on reconfigure.
+struct Binding {
+    std::uint64_t session{},epoch{},owner_generation{};
+    unsigned controller{};
+    skater_control::Owner owner{};
+    bool operator==(const Binding&) const = default;
+};
+std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept;
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

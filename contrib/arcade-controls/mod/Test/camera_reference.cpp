@@ -1,3 +1,4 @@
+#include "Extension/Multiplayer/Hud/follow_camera_heading.h"
 #include "Extension/ArcadeMode/arcade_camera.h"
 #include <cstdio>
 #include <limits>
@@ -53,6 +54,21 @@ int main() {
     for(float distance:{.1f,.499f,.5f,15.0f,15.01f}) {
         auto pose=follow;pose[12]=target[0];pose[13]=target[1];pose[14]=target[2]+distance;
         sample(orbit,id,pose,target,1,1,.016f);
+    }
+    for(unsigned hz:{30u,60u,120u})for(float angle:{0.0f,3.14159265f,-2.4f}) {
+        dingosdk::multiplayer::FollowCameraHeading heading;
+        std::array<float,3> position{};
+        const float x=std::sin(angle),z=std::cos(angle);
+        heading.reset(position,x,z);++id;
+        for(unsigned tick=0;tick<hz*4;++tick) {
+            const float dt=1.0f/static_cast<float>(hz);
+            if(tick==hz)position[0]+=1000; // Teleport is a baseline, not travel.
+            else if(tick%3!=0)position[2]+=(tick<hz*2?5.0f:-5.0f)*dt;
+            const auto expected=heading.update(position,dt);
+            std::printf("{kind='heading',id=%u,reset=%s,position=",id,tick==0?"true":"false");array(position);
+            std::printf(",x=");number(x);std::printf(",z=");number(z);
+            std::printf(",dt=");number(dt);std::printf(",expected=");array(expected);std::puts("},");
+        }
     }
     std::puts("}");
 }

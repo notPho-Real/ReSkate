@@ -6,39 +6,56 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Shared native-grab source ca648e3430b9c75207c9370649935d11c8e2c4ed is published
-in [46758212953](https://github.com/notPho-Real/ReSkate/actions/runs/46758212953).
-Policy, Linux tests/integration, targeted checks and the Mac lab pass.
-Windows preflight also passes; full runtime/integration remains in progress.
+Published source 89b44c3a06321ccfe6d01a2b9b6484004ce0e0cd contains the
+Lua held-grab connection and orbit-policy migration. Its integration run
+[46763412430](https://github.com/notPho-Real/ReSkate/actions/runs/46763412430)
+is in progress.
 
-Source b61e5d3e1561aa12678117d6c66f236371bbaac7 connects eight existing single-press grab bindings in the
-development Lua program. Its closed native profile names, cancellation policy,
-original B edge/release and delivered Ollie/Nollie handoff use the same journal
-and output reservation. Unsupported Madonna is refused, never substituted.
-Native initialization/catch stays in the shared actor service; no physical
-animation or score completion is inferred from dispatch.
+The preceding shared-grab run
+[46758212953](https://github.com/notPho-Real/ReSkate/actions/runs/46758212953)
+passed all 159 integration tests, Windows preflight, Linux and Mac checks, but
+**failed the runtime compile**: native_grab.cpp retained one obsolete Pilot type
+in family_entry_index. The current batch corrects it to the shared Profile type.
+That error is also present in 89b44c3a; neither commit is an installable candidate.
 
-All 17 focused input, real Lua, lifecycle and retained Revert suites pass.
-The actual production controller matrix passes 16,292 checks under strict
-warnings and ASan/UBSan, including quick release before AIR, ordinary/Nollie
-handoff, both stance mirrors at 30/60/120 Hz, held setup-trigger provenance,
-publication gaps, landing, conflicting input, focus loss and owner replacement.
-Actual API and host-test translation units compile locally; host tests include
-both permission-denial cases and unsupported-name/raw-ID rejection.
-Exact Windows execution and native gameplay remain pending.
+Eight existing single-press grab bindings use the original B edge/release,
+exact Ollie/Nollie handoff and shared actor service. Unsupported Madonna remains
+unavailable. The focused production controller matrix previously passed 16,292
+strict sanitizer checks; native actor execution is not inferred from dispatch.
 
-Camera orbit/recenter policy now lives in mod/plugin/camera_orbit.lua.
-A direct comparison against the preserved C++ implementation passes 303,800
-scalar checks at 30/60/120 Hz, including heading/pitch variation, exact neutral,
-reset, deadzones, rejected nonfinite frames, radius bounds and rigid-transform
-invariants. No native camera actuator was changed. Connecting the policy to the
-upstream follow-frame and exclusive camera lifecycle is still outstanding;
-this module alone does not establish a migrated working camera.
+The current camera connection moves follow/orbit policy into Lua while reusing
+upstream camera ownership, native entity-root capture and learned framing.
+New generic camera APIs provide read-only framing, an authenticated input-bound
+native anchor, and a binding to the exact input session plus configuration epoch.
+Camera application independently checks native/controller ownership, menus,
+focus and 150 ms output renewal. Invalid bindings do not silently become ordinary
+camera writes. Explicit release, OFF and unload retain upstream restoration.
+
+Direct comparisons against the retained orbit implementation and upstream
+follow-heading class pass 308,840 scalar checks, including 30/60/120 Hz, repeated
+poses, travel reversals, teleports and rigid-transform invariants. Real Lua
+camera fixtures exercise original right-stick input, recenter, native-direction
+changes, missing anchor, stale input, replacement, refused writes and OFF.
+All eight focused suites pass. The actual production controller/binding matrix
+passes 16,305 checks under strict warnings and ASan/UBSan, including the camera
+lease expiry predicate. Actual API and host-test translation units compile
+locally; full Windows host-test execution remains pending. API/permission tests require exact decimal session identities
+and deny missing camera, input-write, skater-control or skater-read permissions.
+Windows runtime compilation and exact-candidate native acceptance remain pending.
+
+S12 coordination is closed: restored Core 7c2cd257 / DLL 02a21a49 remained
+installed throughout. The read-only worker first failed on a missing socket
+import before asset resolution; a preserved one-import correction captured all
+12 requested samples. They were off-board state 504, so no riding/support or
+Switch acceptance is claimed. Exact DLL/settings/receipt/launcher, all 194
+rollbacks, score pack and semantic preferences matched after normal close.
+Private capture and closure receipts remain on the SSD; none are packaged.
 
 The public package still activates only presentation. Repeated actions, rail,
-vert, complete combo handoffs, camera/rotation and complete lifecycle/packaging
+vert, complete combo handoffs, rotation and complete lifecycle/packaging
 remain owner-candidate gates; direct ground Switch remains separately deferred.
-The preserved native acceptance baseline has not been modified or retested.
+The preserved gameplay acceptance baseline has not been modified or retested.
+The new camera connection still needs exact-candidate native regression.
 
 ## Previous integration checkpoint
 

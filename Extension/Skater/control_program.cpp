@@ -481,6 +481,16 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     if(grab_service)grabs::tick(grab_service,true);
     if(!actor::available(session) || (grab_service && !grabs::available(grab_service)))clear_locked();
 }
+std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !current_locked() || !captured.known ||
+       now<captured.at || now-captured.at>150)return std::nullopt;
+    NoBailSkater current_owner{};
+    const auto observed=frame(now,current_owner);
+    if(!same_rider(observed.binding,current_owner))return std::nullopt;
+    return Binding{session,physics_history.tail_cursor().epoch,rider_generation,
+        program->definition.controller,key(rider)};
+}
 std::optional<Status> status(std::string_view owner) noexcept {
     std::lock_guard lock(mutex);
     if(!program || plugin!=owner)return std::nullopt;

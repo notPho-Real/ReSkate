@@ -1618,6 +1618,14 @@ struct FakeGame final : Game {
     }
     std::vector<PollNews> poll_news;
     std::vector<PollNews> take_poll_news() override { return std::exchange(poll_news, {}); }
+    std::optional<CameraAnchor> camera_input_anchor(std::string_view) override {
+        return CameraAnchor{{1,2,3},{0,0,0,1}};
+    }
+    std::optional<CameraFraming> camera_framing() override { return CameraFraming{3.4f,1.5f,-.15f,60}; }
+    std::string camera_input_session(std::string_view owner,std::uint64_t session,std::uint64_t epoch) override {
+        calls.push_back(std::format("camera bind {} {} {}",owner,session,epoch));
+        return {};
+    }
     std::optional<CameraView> camera_view() override { return CameraView{{1, 2, 3}, {0, 0, 1}, 60}; }
     std::string set_camera(std::string_view plugin, const std::array<float, 16>& pose, float fov) override {
         calls.push_back(std::format("camera {} {:.1f} {:.1f} {:.1f} back {:.2f} {:.2f} {:.2f} fov {:.0f}", plugin, pose[12], pose[13], pose[14],
@@ -8021,6 +8029,51 @@ void plugins_reach_cruise_and_read_the_mouse() {
 // What the Filmer's port needs besides: something carried (seen by the others only), a pose only you
 // see, a step in the camera height cycle and its event, the nametags held off, the board hidden from
 // everyone, and a camcorder in the hand wear slot.
+void plugins_bind_camera_to_input_lifetimes() {
+    TestEnvironment environment;Host host(environment,Side::client);
+    host.apply({script("bound_camera",R"(
+        local f=reskate.camera.framing()
+        assert(math.abs(f.distance-3.4)<.00001 and f.height==1.5 and f.fov==60)
+        assert(reskate.camera.bind_input("18446744073709551615","7"))
+        local anchor=reskate.camera.input_anchor()
+        assert(anchor.position.y==2 and anchor.rotation[4]==1)
+        assert(reskate.camera.bind_input(nil))
+        for _,bad in {"0","01","-1","1.2","18446744073709551616","1junk"} do
+            assert(not pcall(reskate.camera.bind_input,bad,"7"))
+            assert(not pcall(reskate.camera.bind_input,"9",bad))
+        end
+        assert(not pcall(reskate.camera.bind_input,9,"7"))
+        assert(not pcall(reskate.camera.bind_input,"9"))
+    )",R"("camera","input.write","skater.control","skater.read")")});
+    running(host,"bound_camera",environment);
+    check(std::count(environment.fake.calls.begin(),environment.fake.calls.end(),
+        "camera bind bound_camera 18446744073709551615 7")==1,
+        "camera input identity survives exact uint64 parsing");
+    check(std::count(environment.fake.calls.begin(),environment.fake.calls.end(),
+        "camera bind bound_camera 0 0")==1,"nil explicitly releases camera input binding");
+    for(const auto permissions:{R"("camera","input.write")",R"("camera","skater.control")",
+                                R"("input.write","skater.control")",""}) {
+        TestEnvironment denied;Host denied_host(denied,Side::client);
+        denied_host.apply({script("denied_camera",R"(
+            assert(not pcall(reskate.camera.bind_input,"1","2"))
+        )",permissions)});
+        running(denied_host,"denied_camera",denied);
+        check(denied.fake.calls.empty(),"camera binding requires all three permissions before backend access");
+    }
+    TestEnvironment framing_denied;Host framing_host(framing_denied,Side::client);
+    framing_host.apply({script("denied_framing",R"(
+        assert(not pcall(reskate.camera.framing))
+    )","")});
+    running(framing_host,"denied_framing",framing_denied);
+    for(const auto permissions:{R"("camera")",R"("skater.read")",""}) {
+        TestEnvironment denied;Host denied_host(denied,Side::client);
+        denied_host.apply({script("denied_anchor",R"(
+            assert(not pcall(reskate.camera.input_anchor))
+        )",permissions)});
+        running(denied_host,"denied_anchor",denied);
+    }
+}
+
 void plugins_carry_and_take_a_step_in_the_camera_cycle() {
     TestEnvironment environment;
     auto& game = environment.fake;
@@ -10768,6 +10821,7 @@ int main() {
         run(plugins_reach_cruise_and_read_the_mouse);
         run(plugins_set_the_flip_speed);
         run(plugins_show_a_viewmodel);
+        run(plugins_bind_camera_to_input_lifetimes);
         run(plugins_carry_and_take_a_step_in_the_camera_cycle);
         run(screen_shader_files_are_checked);
         run(plugins_run_a_screen_shader);
