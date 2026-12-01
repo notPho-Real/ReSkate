@@ -44,6 +44,8 @@ bool no_bail_skater(NoBailSkater& skater) noexcept;
 // local owner is revalidated at queue and selector delivery; No Bail wins.
 std::uint64_t request_balance_bail(const NoBailSkater& observed) noexcept;
 void cancel_balance_bail() noexcept;
+// Revoke only this request under the native owner lock; a newer queue survives.
+void cancel_balance_bail(std::uint64_t serial) noexcept;
 NativeBailStatus balance_bail_status() noexcept;
 // At an admitted local teleport dispatch, set only the captured owner's arrival
 // preference. Unknown/replaced owners or protected board state refuse. The game

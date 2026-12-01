@@ -33,6 +33,15 @@ for _,rate in {30,60,120} do
         assert(input.model.time==before and not input:snapshot({balance=state}).supported,
             "transient missing support cannot add physical balance time")
         state.supported=true
+        for _,fault in {"unknown","unavailable","future","stale"} do
+            local missing=row(rate*6+3,rate,state)
+            if fault=="unknown" then missing.input.known=false
+            elseif fault=="unavailable" then missing.input.controls.available=false
+            elseif fault=="future" then missing.input.at=missing.at+1
+            else missing.input.at=missing.at-151 end
+            assert(input:poll({missing},{balance=state}) and input.model.time==before,
+                "unavailable original input cannot advance balance dynamics: "..fault)
+        end
         assert(input:poll({}, {balance=state}) and input.model.time==before,
             "client-only callbacks renew input without inventing physics")
         state.holding=false

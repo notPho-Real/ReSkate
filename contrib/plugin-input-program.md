@@ -350,7 +350,7 @@ All four permissions are required, including for cancellation. Late callbacks
 cannot cancel a replacement input. No gameplay duration limit is imposed.
 
 Program status and each original physics row include balance:
-pending, holding, supported, airborne, ended, direction,
+pending, holding, releasing, supported, airborne, ended, direction,
 recognized_at, and exact string identities input_sequence, episode,
 integration_step. A hold receipt is not physical support. Integration requires
 an original supported physics interval; a client callback is not a new interval.
@@ -358,11 +358,12 @@ These observations do not acknowledge animation, a trick or score banking.
 
 reskate.input.program_end_balance("putdown"|"bail",{input_sequence="..."})
 requires the same four permissions and current independently supported ownership.
-Putdown releases owned pressure. Bail queues the existing owner-bound native
+Putdown retains owned neutral output until subsequent original contact confirms
+physical exit; requesting putdown is not completion. Bail queues the existing owner-bound native
 impact request, preserving No Bail and selector-delivery revalidation. Acceptance
 means queued, never that the native bail happened. Repeated, stale, foreign and
 unsupported requests refuse. Unload/replacement cancels only this program's
-pending impact, and releases its reserved controller output.
+pending impact atomically by serial, and releases its reserved controller output.
 
 The standalone development module combines this delivery with its Luau Manual
 balance policy. Pivot, vert handoff and authoritative native banking integration

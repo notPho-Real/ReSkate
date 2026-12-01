@@ -51,3 +51,44 @@ first.rules[1].action = "unrelated"
 assert(second.rules[1].action == "kickflip", "callers do not share mutable definitions")
 assert(not pcall(Program.new,{}))
 print("Native program binding and cancellation checks passed")
+
+-- The real Program poll connects setup, original physics, balance and push
+-- through one reader/owner. Repeated client callbacks cannot add balance time.
+do
+    local holds={}
+    local balance={input_sequence="42",episode="1",direction=-1,
+        holding=true,supported=true,pending=false,releasing=false}
+    local live={enabled=true,activation_cursor="0",
+        physics_cursor={session="1",epoch="1",after="0"},balance=balance}
+    local row={sequence="1",at=1000,seconds=1/60,context={valid=true,step="1"},
+        input={known=true,at=1000,controls={available=true,buttons=0}},balance=balance}
+    local native={
+        program=function() return true end,
+        program_status=function() return live end,
+        program_press=function() return {capture={known=false}} end,
+        program_decide=function() error("no launch selected") end,
+        program_hold=function(kind,active,identity)
+            table.insert(holds,{kind,active,identity})
+            return true
+        end,
+        program_end_balance=function() error("no endpoint") end,
+        program_steps=function(cursor)
+            local rows=if cursor.after=="0" then {row} else {}
+            return {status="ready",lost="0",rows=rows,
+                cursor={session="1",epoch="1",after="1"}}
+        end,
+    }
+    local game=Program.new(native,{motion=function() error("balance owns locomotion") end})
+    assert(game:start(0) and game:poll()=="normal")
+    assert(game:balance().supported and game:balance().active)
+    assert(holds[1][1]=="balance" and holds[1][2] and holds[1][3].input_sequence=="42")
+    assert(holds[2][1]=="push" and not holds[2][2])
+    local elapsed=game:balance().elapsed
+    assert(game:poll()=="normal" and game:balance().elapsed==elapsed)
+    live.balance=table.clone(balance);live.balance.holding=false;live.balance.releasing=true
+    assert(game:poll()=="normal" and game:balance()==nil)
+    assert(holds[#holds][1]=="push" and not holds[#holds][2],
+        "physical putdown ownership prevents an automatic push restart")
+    assert(game:stop() and game:balance()==nil)
+end
+print("Composed setup, physics, balance and push poll checks passed")

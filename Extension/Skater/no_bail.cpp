@@ -2601,6 +2601,13 @@ std::uint64_t request_balance_bail(const NoBailSkater& observed) noexcept {
     ReleaseSRWLockExclusive(&p.lock);
     return serial;
 }
+void cancel_balance_bail(std::uint64_t serial) noexcept {
+    if(!serial)return;
+    auto& p=protection();
+    AcquireSRWLockExclusive(&p.lock);
+    if(p.balance_bail.status().serial==serial)p.balance_bail.cancel();
+    ReleaseSRWLockExclusive(&p.lock);
+}
 void cancel_balance_bail() noexcept {
     auto& p = protection();
     AcquireSRWLockExclusive(&p.lock);

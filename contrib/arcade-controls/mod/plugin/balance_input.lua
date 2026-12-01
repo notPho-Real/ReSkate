@@ -35,6 +35,15 @@ function Input:sample(row)
     else
         self.model:transfer(receipt.direction>0)
     end
+    -- The retained native dynamics path skips an interval whose original
+    -- controls were unavailable or sampled later. Missing input is not neutral.
+    local original=row.input
+    local controls=original and original.controls
+    if not original or not original.known or not controls or not controls.available
+        or original.at>row.at or row.at-original.at>150 then
+        self.view=self.model:snapshot()
+        return
+    end
     local control=self.control:sample(row,self.model.lean)
     local value=self.model:sample(row.seconds,control)
     self.view=value

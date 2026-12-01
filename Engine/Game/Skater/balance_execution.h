@@ -2,6 +2,7 @@
 #include "balance_admission.h"
 #include "balance_episode.h"
 #include "balance_input.h"
+#include "balance_release.h"
 
 namespace dingosdk::skater_control {
 // One native output owner composed from the existing delivery, admission and
@@ -21,6 +22,7 @@ struct BalanceReceipt {
     bool pending{},holding{},supported{},airborne{},ended{};
     int direction{};
     std::uint64_t input_sequence{},recognized_at{},episode{},integration_step{};
+    bool releasing{};
 };
 class BalanceExecution {
 public:
@@ -30,7 +32,7 @@ public:
         episode_(policy.airborne_retention_ms) {}
     bool request(const Frame& frame,int direction,std::uint64_t at,std::uint64_t sequence,
                  std::uint64_t now) noexcept {
-        if(!policy_.valid() || busy() || episode_.established() || !sequence ||
+        if(!policy_.valid() || busy() || release_.pending() || episode_.established() || !sequence ||
            (direction!=-1 && direction!=1) || at>now || now-at>policy_.air_request_ms ||
            !fresh(frame,now) || !eligible(frame))return false;
         origin_=frame;direction_=direction;at_=at;sequence_=sequence;pending_=true;
@@ -40,12 +42,17 @@ public:
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
-    bool reserve_vertical() const noexcept {return busy() || neutral_pending_;}
+    bool reserve_vertical() const noexcept {return busy() || neutral_pending_ || release_.pending();}
     void stop() noexcept {
         neutral_pending_=neutral_pending_ || delivered_;
         pending_=false;input_.cancel();
     }
+    void putdown(const Frame& frame,std::uint64_t now) noexcept {
+        stop();
+        (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),true,frame.physics_step);
+    }
     void observe(const Frame& frame) noexcept {
+        release_.retire_observed(frame.sampled_at,frame);
         (void)episode_.observe(frame,0,frame.state==300);
         if(episode_.ended())stop();
         const auto admitted=admission_.sample(frame.sampled_at,frame,frame.valid,input_.busy());
@@ -53,7 +60,13 @@ public:
     }
     BalanceInput::Output output(const Frame& frame,std::uint64_t now,bool permitted,
                                bool conflict,bool held_direction) noexcept {
-        if(!permitted || conflict || (frame.valid && !same_owner(frame)))stop();
+        if(!permitted || conflict || (frame.valid && !same_owner(frame))) {
+            stop();release_.reset();
+        }
+        if(release_.pending()) {
+            (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),false,frame.physics_step);
+            if(release_.pending())return {true,false,0,false};
+        }
         if(pending_) {
             if(now<at_ || now-at_>policy_.air_request_ms ||
                (frame.valid && !eligible(frame)))stop();
@@ -96,7 +109,7 @@ public:
     }
     BalanceReceipt receipt(std::uint64_t now) const noexcept {
         return {pending_,input_.busy(),episode_.actuatable(now),episode_.airborne(),episode_.ended(),
-            direction_,sequence_,at_,episode_.serial(),episode_.integration_step()};
+            direction_,sequence_,at_,episode_.serial(),episode_.integration_step(),release_.pending()};
     }
 private:
     static bool fresh(const Frame& frame,std::uint64_t now) noexcept {
@@ -130,6 +143,7 @@ private:
     BalanceInput input_;
     BalanceAdmission admission_;
     BalanceEpisode episode_;
+    BalanceRelease release_;
     Frame origin_{};
     int direction_{};
     std::uint64_t at_{},sequence_{};

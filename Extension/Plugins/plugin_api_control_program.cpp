@@ -171,7 +171,7 @@ void identity(lua_State* L,const char* name,std::uint64_t value) {
 }
 void balance_receipt(lua_State* L,const skater_control::BalanceReceipt& value) {
     lua_createtable(L,0,10);
-    field_bool(L,"pending",value.pending);field_bool(L,"holding",value.holding);
+    field_bool(L,"pending",value.pending);field_bool(L,"holding",value.holding);field_bool(L,"releasing",value.releasing);
     field_bool(L,"supported",value.supported);field_bool(L,"airborne",value.airborne);field_bool(L,"ended",value.ended);
     field_number(L,"direction",value.direction);field_number(L,"recognized_at",static_cast<double>(value.recognized_at));
     identity(L,"input_sequence",value.input_sequence);identity(L,"episode",value.episode);

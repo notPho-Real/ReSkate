@@ -1,5 +1,5 @@
 -- First native connection for the fixed controller layout. This module is
--- development-only until launch, balance and the remaining policies are wired.
+-- development-only until remaining gameplay policies and native acceptance are complete.
 -- It never enables the old C++ gameplay mode or fabricates native completion.
 local LaunchInput = require("launch_input")
 local PushInput = require("push_input")
@@ -113,7 +113,7 @@ function Program:poll()
     end
     if self.push_input then
         local balance=status.balance
-        if balance and (balance.pending or balance.holding) then self.push_input:stop()
+        if balance and (balance.pending or balance.holding or balance.releasing) then self.push_input:stop()
         else self.push_input:poll() end
     end
     return selection,why

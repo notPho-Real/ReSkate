@@ -33,6 +33,9 @@ void reset_frame(){
 namespace dingosdk {
 NativeBailStatus balance_bail_status() noexcept {return fixture::bail_status;}
 void cancel_balance_bail() noexcept {++fixture::bail_cancellations;fixture::bail_status={};}
+void cancel_balance_bail(std::uint64_t serial) noexcept {
+    if(serial && fixture::bail_status.serial==serial)cancel_balance_bail();
+}
 std::uint64_t request_balance_bail(const NoBailSkater& owner) noexcept {
     ++fixture::bail_calls;
     if(!fixture::bail_permitted || owner!=fixture::rider)return 0;
@@ -754,7 +757,15 @@ int main(){
         for(unsigned i=1;i<=rate*6;++i) {
             at=base+2+static_cast<std::uint64_t>(i)*1000/rate;
             publish(at,100,nose?0x8000:0x4000);
-            program::observe(0,up,at,true);
+            auto physical_balance=up;
+            if(i==rate*2) {physical_balance.right_x=16000;physical_balance.right_y=-22000;}
+            program::observe(0,physical_balance,at,true);
+            if(i==rate*2) {
+                const auto original_input=program::press("test",12,0,false,at);
+                check(original_input && original_input->capture.pad.right_x==16000 &&
+                    original_input->capture.pad.right_y==-22000,
+                    "camera consumers retain original RS while balance owns native RS delivery");
+            }
             check(program::hold("test",program::Hold::balance,true,at,program::status("test")->balance.input_sequence).empty(),"same owner renews its existing balance input");
             masked=up;program::mask(0,masked);
             const auto receipt=program::status("test")->balance;
@@ -786,7 +797,7 @@ int main(){
         program::release("test");masked=terminal_pad;
         check(!program::mask(0,masked) && masked==terminal_pad,"OFF restores the exact original axes after balance");
     }
-    for(unsigned scenario=0;scenario<7;++scenario) {
+    for(unsigned scenario=0;scenario<8;++scenario) {
         program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
         fixture::bail_permitted=true;
         skater_control::State native;
@@ -817,7 +828,7 @@ int main(){
             "foreign or superseded balance identities cannot cancel or bail the active episode");
         check(fixture::bail_calls==before && program::status("test")->balance.holding,
             "rejected endpoints leave current support pressure alone");
-        if(scenario==0 || scenario==1 || scenario==2) {
+        if(scenario==0 || scenario==1 || scenario==2 || scenario==7) {
             fixture::bail_permitted=scenario!=2;
             const bool bail=scenario!=0;
             const auto why=program::end_balance("test",sequence,bail,base+18);
@@ -827,10 +838,25 @@ int main(){
             if(scenario!=2) {
                 masked=up;program::mask(0,masked);
                 check(masked.right_y==0,"accepted endpoints deliver neutral exactly through the owned stream");
+                if(scenario==0) {
+                    for(unsigned tick=1;tick<=4;++tick) {
+                        publish(base+18+tick*17,0x4000);
+                        auto orbit=up;orbit.right_x=20000;orbit.right_y=-17000;
+                        program::observe(0,orbit,base+18+tick*17,true);masked=orbit;program::mask(0,masked);
+                        check(program::status("test")->balance.releasing && !masked.right_x && !masked.right_y,
+                            "putdown keeps neutral ownership through continuing original one-truck contact");
+                    }
+                    publish(base+103,0xc000);program::observe(0,up,base+103,true);masked=up;program::mask(0,masked);
+                    check(!program::status("test")->balance.releasing,
+                        "only subsequent original supported riding contact completes putdown");
+                }
                 check(!program::end_balance("test",sequence,bail,base+18).empty(),
                     "a completed endpoint cannot enqueue a second native impact");
             }
+            if(scenario==7)++fixture::bail_status.serial; // Another native owner replaced the request.
+            const auto newest=fixture::bail_status.serial;
             program::release("test");
+            if(scenario==7)check(fixture::bail_status.serial==newest,"stale cleanup preserves a replacement native impact");
             check(fixture::bail_cancellations==cancelled+(scenario==1?1u:0u),
                 "unload cancels only its own queued native impact");
         } else {

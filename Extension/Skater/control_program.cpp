@@ -73,7 +73,7 @@ Capture captured{};
 std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{};
 void cancel_owned_balance_bail() noexcept {
-    if(balance_bail_serial && balance_bail_status().serial==balance_bail_serial)cancel_balance_bail();
+    cancel_balance_bail(balance_bail_serial);
     balance_bail_serial=0;
 }
 std::int16_t balance_entry_direction{};
@@ -84,9 +84,9 @@ bool balance_conflict() noexcept {
     const auto& policy=*program->definition.balance;
     const auto buttons=balance->established()?policy.cancel_buttons:policy.entry_cancel_buttons;
     const auto triggers=balance->established()?policy.cancel_triggers:policy.entry_cancel_triggers;
-    return (captured.pad.buttons&buttons) || (captured.controls.triggers&triggers) ||
-        std::abs(static_cast<int>(captured.pad.right_x))>=9000 ||
-        std::abs(static_cast<int>(captured.pad.right_y))>=9000;
+    // The owned native balance hold replaces RS, while original RS remains
+    // available to the camera consumer. It is not a competing native actor.
+    return (captured.pad.buttons&buttons) || (captured.controls.triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
 std::uint64_t push_until{},push_delivered_at{},push_handoff_at{};
@@ -528,7 +528,8 @@ std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,
         if(!serial)return "native balance impact was refused";
         balance_bail_serial=serial;
     }
-    balance_until=0;balance->stop();
+    balance_until=0;
+    if(bail)balance->stop();else balance->putdown(observed.action,now);
     return {};
 }
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence) {

@@ -35,6 +35,31 @@ This source is not native-verified. Pivot, vert-to-balance handoff, native combo
 bank integration and activation of the complete gameplay plugin remain migration
 work. No owner-ready candidate or new physical acceptance is claimed.
 
+### Follow-up parity and lifecycle work
+
+Published Manual connection: 73902f8c8ac15ae76a86fa4f390f62da938e7e27,
+[CI 46739023217](https://github.com/notPho-Real/ReSkate/actions/runs/46739023217).
+Targeted, policy, macOS lab and Linux gates have passed; Windows preflight and
+full runtime/integration were still running at this update.
+
+A retained-source comparison corrected two migration differences: original
+right-stick camera input no longer cancels native balance pressure, and missing,
+future or stale original controls suspend Lua dynamics instead of counting as
+neutral intervals. Putdown now reuses the retained physical release owner and
+keeps native neutral output until subsequent original contact establishes exit.
+Auto-push remains suppressed throughout that release. Native impact cleanup now
+checks and cancels its exact request serial under the same native lock.
+
+The accepted Revert/Pivot playback is shared with the SDK, byte-identical except
+for namespace; the legacy controller aliases that same implementation. Its 6,748
+strict sanitizer checks and the original Revert/Manual LT/RT handoff suite pass.
+The shared physical release passes 164 strict sanitizer checks. All 31 affected
+lifecycle, HUD, reservation and score-phase compositions pass after extraction.
+The 5,496 production input-program checks pass strict warnings and ASan/UBSan.
+The composed Lua poll covers original interval consumption, support suspension,
+six-second normal/Nose balance, delayed endpoints and push suppression.
+No new native gameplay acceptance is claimed for these follow-ups.
+
 ## Latest migration checkpoint
 
 Latest downloaded and identity-verified migration build:
