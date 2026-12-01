@@ -7115,6 +7115,8 @@ void plugins_compile_bounded_input_programs() {
     receipt.last_input_at = 1234;
     receipt.delivery.phase = dingosdk::skater_control::ActionDelivery::Phase::requested;
     receipt.delivery.ticket = 9007199254740995ULL;
+    receipt.gesture={dingosdk::control_program::GestureDelivery::Phase::releasing,
+        9007199254740997ULL,9007199254740998ULL,1200,1210,16};
     environment.fake.input_program_result = receipt;
     const std::string definition = R"(
         local function definition()
@@ -7133,6 +7135,9 @@ void plugins_compile_bounded_input_programs() {
         assert(s.enabled and s.session == "9007199254740993")
         assert(s.input_sequence == "18446744073709551615" and s.input_at == 1234)
         assert(s.action_ticket == "9007199254740995" and s.delivery == "requested")
+        assert(s.gesture_delivery=="releasing" and s.gesture_id==16)
+        assert(s.gesture_press=="9007199254740997" and s.gesture_release=="9007199254740998")
+        assert(s.gesture_pressed_at==1200 and s.gesture_released_at==1210)
         assert(s.owner == nil and s.context == nil)
         local function rejects(change)
             local d = definition()
@@ -7201,6 +7206,22 @@ void plugins_compile_bounded_input_programs() {
     running(host, "program_budget", environment);
     check(environment.fake.input_program_writes == before_budget + 21 && !environment.fake.input_program,
           "program configuration shares the native control budget and always permits release");
+    host.apply({script("launch_rules",definition+R"(
+        for _, name in {"ollie","nollie"} do
+            local d=definition()
+            d.capture_buttons=0x1000
+            d.control_order={12}
+            d.rules[1].action=name
+            d.rules[1].context="grounded"
+            d.rules[1].steps[1].code=12
+            assert(reskate.input.program(d))
+        end
+    )",R"("input.write","skater.control")")});
+    running(host,"launch_rules",environment);
+    check(environment.fake.input_program &&
+        environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::nollie,
+        "held native action identities reach the same permission-gated input program");
+
 }
 
 void plugins_read_original_control_state() {

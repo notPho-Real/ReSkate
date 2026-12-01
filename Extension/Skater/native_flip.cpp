@@ -294,6 +294,11 @@ void tick(std::uint64_t session,bool permitted) noexcept {
 bool available(std::uint64_t session) noexcept {
     return session && session==active_session.load() && available();
 }
+bool permits_gesture(std::uint64_t session,const NoBailSkater& owner) noexcept {
+    if(!available(session) || interlock.blocks_flip(owner))return false;
+    NoBailSkater current{};
+    return no_bail_skater(current) && current==owner && !snapshot().serial;
+}
 std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail) noexcept {
     if (!available(session)) return 0;
     const auto block=state_block(owner);

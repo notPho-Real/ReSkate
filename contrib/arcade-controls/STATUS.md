@@ -131,6 +131,23 @@ All 57 production-adapter checks pass, including ASan/UBSan; all ten focused
 CTest suites pass. Both changed plugin translation units compile locally.
 These follow-up ownership corrections still need exact Windows validation.
 
+The next native capability accepts explicit Ollie/Nollie held-gesture rules from
+the plugin program. It uses installed recipes, original physical press/release
+timestamps, the existing stick scheduler and original physics cadence. A quick
+tap delivers setup before release; repeated input polls cannot advance it.
+The shared native actor/grab interlock prevents competing delivery. A valid
+original AIR flip waits for its own delivered pop endpoint without losing its
+timestamp or becoming a ground-command replay.
+
+All 110 production program checks and 36 native actor/interlock checks pass
+under strict warnings and ASan/UBSan; all eleven affected CTest suites pass.
+The real plugin API and host-test translation units compile locally.
+These are source/delivery claims only. This path initially admits ordinary
+two-truck ground launches; Manual/rail launch admission and atomic LT setup
+selection still need connection before enabling A in the gameplay plugin.
+The existing accepted gameplay controller is unchanged. No new native acceptance
+or owner-ready package is claimed.
+
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while
 this separate branch is under development.

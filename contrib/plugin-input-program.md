@@ -38,8 +38,9 @@ native request consumes the command rather than replaying it after a transition.
 - rules: 1–128 entries, each with 1–6 steps. Step source is button, trigger or
   direction; edge is press or release. Codes are physical button bits 0–15,
   trigger channels 0/1, or canonical directions.
-- action: currently kickflip or heelflip. These select authenticated existing
-  native identities, including their Nollie equivalents.
+- action: kickflip or heelflip selects authenticated airborne identities, including
+  Nollie equivalents. ollie or nollie delivers the corresponding installed native
+  held gesture; neither is a Pressure substitute.
 - context: airborne, grounded or rail, evaluated from the original terminal edge.
   Recognition is separate from native authority. The initial flip actuator
   independently requires an authenticated AIR episode.
@@ -53,6 +54,39 @@ Startup-held input establishes a baseline without presses. Missing original
 context cannot be repaired by attributing a later observation to an old edge.
 A publication gap may retain authenticated transport ownership but grants no
 native action authority.
+
+## Native held launch gestures
+
+An ollie/nollie rule must terminate in a captured physical button press. For
+example, a grounded rule with action="ollie", capture_buttons=0x1000 and a
+terminal button 12 press supplies the installed ordinary launch gesture.
+Changing the action to "nollie" selects the actual installed Nollie recipe.
+The API refuses missing recipes before taking controller ownership.
+
+The terminal press owns its exact physical release. Playback uses the existing
+native gesture scheduler; only original physics observations advance its clock.
+Even a tap completed between output polls must deliver its setup before release
+on a later native tick. Repeated polls do not advance playback. A held setup has
+no gameplay timeout. There is no raw stick recipe or native state write API.
+
+Initial admission requires authenticated ordinary ground, both contact bits,
+no push, the same native owner and no native grab or pending actor interlock.
+This first path does not admit Manual or rail launches. Native bail, unrelated
+flight, stance changes, owner loss or conflicting native ownership cancel it.
+The current native stance flag only supplies the existing gesture mirroring;
+this API does not change or reinterpret stance.
+
+An original AIR flip can wait for its own delivered pop endpoint using the same
+journal and expiry. A ground press is never relabeled AIR. Ground-edge follow-up
+admission and atomic LT setup/launch selection remain migration work, so this
+capability is not enabled in the owner plugin entrypoint yet.
+
+Status additionally returns gesture_delivery (unavailable, holding, releasing,
+delivered, cancelled), exact-string gesture_press/gesture_release, numeric
+gesture_pressed_at/gesture_released_at and gesture_id. These report controller
+delivery, not native execution, airtime, physical support or scoring.
+These launch rules use the same input.write + skater.control permissions and
+cancellation path as other native programs.
 
 ## Ownership and lifecycle
 

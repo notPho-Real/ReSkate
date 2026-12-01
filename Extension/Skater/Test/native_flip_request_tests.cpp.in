@@ -51,6 +51,11 @@ bool available() noexcept{return available_now;}
 @native_flip_request_source@
 @native_flip_cancel_source@
 }
+namespace dingosdk {
+bool no_bail_skater(NoBailSkater& owner) noexcept {
+    owner={1,2,3,4,5};return skater_actions::flip::owner_valid;
+}
+}
 namespace legacy_adapter {
 namespace actor=dingosdk::skater_actions::flip;
 std::atomic<std::uint64_t> legacy_ticket{},legacy_session{};
@@ -108,8 +113,17 @@ int main(){
     tick(0,true);tick(first+1,true);
     check(!available_now,"foreign tick cannot authorize the service");
     tick(first,true);
+    check(permits_gesture(first,rider) && !permits_gesture(first+1,rider),
+        "gesture admission observes the exact permitted native session");
+    grab_owned=true;
+    check(!permits_gesture(first,rider),"the shared native grab interlock also protects gesture delivery");
+    grab_owned=false;owner_valid=false;
+    check(!permits_gesture(first,rider),"missing native owner refuses gesture delivery");
+    owner_valid=true;
+    check(!permits_gesture(first,other),"a different native rider cannot borrow gesture admission");
     const auto first_ticket=arm(first,rider);
     check(first_ticket && available(first) && lease.owner==rider,"current permitted session arms the existing native actor");
+    check(!permits_gesture(first,rider),"pending actor ownership excludes simultaneous gesture playback");
     release_session(first+1);release_session(0);tick(first+1,false);
     check(available(first) && lease.serial==first_ticket,"foreign OFF and stale cleanup cannot revoke the current action");
     release_session(first);

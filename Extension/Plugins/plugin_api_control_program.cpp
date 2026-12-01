@@ -103,6 +103,8 @@ int configure(lua_State* L) {
         const auto action=text_field(L,row,"action"),context=text_field(L,row,"context");
         if(action=="kickflip")rule.action=control_program::Action::kickflip;
         else if(action=="heelflip")rule.action=control_program::Action::heelflip;
+        else if(action=="ollie")rule.action=control_program::Action::ollie;
+        else if(action=="nollie")rule.action=control_program::Action::nollie;
         else luaL_error(L,"unsupported native action");
         if(context=="airborne")rule.pattern.required_tags=1;
         else if(context=="grounded")rule.pattern.required_tags=2;
@@ -193,6 +195,15 @@ int status(lua_State* L) {
     const auto phase=static_cast<unsigned>(value->delivery.phase);
     lua_pushstring(L,phase<std::size(phases)?phases[phase]:"unavailable");lua_setfield(L,-2,"delivery");
     identity(L,"action_ticket",value->delivery.ticket);
+    constexpr const char* gesture_phases[]{"unavailable","holding","releasing","delivered","cancelled"};
+    const auto gesture_phase=static_cast<unsigned>(value->gesture.phase);
+    lua_pushstring(L,gesture_phase<std::size(gesture_phases)?gesture_phases[gesture_phase]:"unavailable");
+    lua_setfield(L,-2,"gesture_delivery");
+    identity(L,"gesture_press",value->gesture.press_sequence);
+    identity(L,"gesture_release",value->gesture.release_sequence);
+    field_number(L,"gesture_pressed_at",static_cast<double>(value->gesture.pressed_at));
+    field_number(L,"gesture_released_at",static_cast<double>(value->gesture.released_at));
+    field_number(L,"gesture_id",value->gesture.native_id);
     return 1;
 }
 }

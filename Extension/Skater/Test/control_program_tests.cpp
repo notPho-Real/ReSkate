@@ -1,6 +1,7 @@
 #include "Extension/Skater/control_program.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/native_flip.h"
+#include "Extension/Skater/trick_gestures.h"
 #include <cstdlib>
 #include <iostream>
 namespace fixture {
@@ -11,6 +12,13 @@ bool actor_permitted{},request_allowed=true,action_published=true,native_ready=t
 std::uint64_t session{},next_session{},next_ticket{};
 unsigned requests{};
 int selection{};
+control_observer::Listener listener{};
+bool catalog_ready=true,gesture_permitted=true;
+std::shared_ptr<skater_actions::NativeGestureCatalog> catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+void step(std::uint64_t now,unsigned rate=60,bool wipeout=false) {
+    ++observed.physics_step;observed.sampled_at=now;observed.physics_seconds=1.0f/static_cast<float>(rate);
+    listener({rider,{}, {},observed,now,observed.physics_seconds,wipeout});
+}
 skater_control::ActionDelivery delivery;
 void reset_frame(){
     action_published=true;
@@ -20,7 +28,14 @@ void reset_frame(){
     observed.flip_id=1;observed.airborne_episode=1;observed.mode_generation=1;observed.selection_object=6;
 }
 }
+namespace dingosdk::tricks {
+void prepare_trick_gestures() noexcept {}
+std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catalog() noexcept {
+    return fixture::catalog_ready?fixture::catalog:nullptr;
+}
+}
 namespace dingosdk::control_observer {
+bool add_listener(Listener listener) noexcept {fixture::listener=listener;return true;}
 skater_control::Sample sample(NoBailSkater& owner) noexcept {owner=fixture::rider;return {};}
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
     return fixture::observed;
@@ -34,6 +49,7 @@ std::uint64_t acquire_session() noexcept {if(fixture::session)return 0;return fi
 void release_session(std::uint64_t token) noexcept {if(token && token==fixture::session){fixture::session=0;fixture::actor_permitted=false;}}
 void tick(std::uint64_t token,bool permitted) noexcept {if(token && token==fixture::session)fixture::actor_permitted=permitted;}
 bool available(std::uint64_t token) noexcept {return token && token==fixture::session && fixture::actor_permitted && fixture::native_ready;}
+bool permits_gesture(std::uint64_t token,const NoBailSkater&) noexcept {return available(token) && fixture::gesture_permitted;}
 std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool) noexcept {
     if(!available(token))return 0;
     const auto ticket=++fixture::next_ticket;fixture::delivery.begin(ticket,100);return ticket;
@@ -233,5 +249,110 @@ int main(){
     fixture::session=0;
     check(input::pad_outputs().write("other",0,down,3000).empty(),"failed admission leaves ordinary output available");
     input::pad_outputs().release("other");
+    // Exercise the real adapter, not a parallel launch simulator. These paths
+    // are synthetic gesture fixtures and do not assert native trick execution.
+    fixture::catalog->prepared.emplace_back(1,false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{56,0,0}});
+    fixture::catalog->prepared.emplace_back(16,true,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,32767},{18,0,-32767},{21,0,0},{56,0,0}});
+    auto launch=definition();
+    launch.control_order={12,14,16,17};launch.capture_buttons=0x5000;
+    launch.rules[0].pattern.required_tags=2;
+    launch.rules[0].pattern.steps[0].code=12;
+    const input::PadOutput a_down{0x1000};
+    for(const unsigned rate:{30u,60u,120u})for(const auto action:{program::Action::ollie,program::Action::nollie}) {
+        fixture::reset_frame();fixture::observed.airborne=false;fixture::observed.state=100;
+        fixture::observed.mode=1;fixture::observed.contacts=0xc000;
+        launch.rules[0].action=action;
+        check(program::configure("test",launch,4000).empty(),"held native action configures with the installed catalog");
+        program::observe(0,up,4000,true);program::observe(0,a_down,4001,true);
+        const auto started=program::status("test")->gesture;
+        const auto id=action==program::Action::nollie?16:1;
+        check(started.native_id==id && started.pressed_at==4001 &&
+            started.phase==program::GestureDelivery::Phase::holding,"original press selects the exact held native gesture");
+        // Complete the physical tap before any final replacement is delivered.
+        program::observe(0,up,4002,true);
+        auto output=up;program::mask(0,output);
+        const auto setup_y=action==program::Action::nollie?32767:-32767;
+        check(output.right_y==setup_y && !output.buttons &&
+            program::status("test")->gesture.released_at==4002,"a quick tap retains physical release and delivers setup first");
+        for(unsigned poll=0;poll<8;++poll) {output=up;program::mask(0,output);}
+        check(output.right_y==setup_y,"extra native input reads cannot advance the gesture's physics clock");
+        const unsigned steps=rate==120?2:1;
+        for(unsigned i=1;i<=steps;++i) {
+            const auto now=4002+1000*i/rate;
+            fixture::step(now,rate);program::observe(0,up,now,true);
+            output=up;program::mask(0,output);
+            if(i<steps)check(output.right_y==setup_y,"subtick native observations cannot skip the delivered setup");
+        }
+        check(output.right_y==-setup_y,"native clock releases the existing exact authored flick without an added timer");
+        for(unsigned i=steps+1;i<rate;++i) {
+            const auto now=4002+1000*i/rate;
+            fixture::step(now,rate);program::observe(0,up,now,true);
+            output=up;program::mask(0,output);
+        }
+        check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::delivered,
+            "gesture completion reports delivered input without claiming a native trick");
+        program::cancel_all();
+    }
+    fixture::reset_frame();fixture::observed.airborne=false;fixture::observed.state=100;
+    fixture::observed.mode=1;fixture::observed.contacts=0xc000;
+    fixture::catalog_ready=false;
+    check(!program::configure("test",launch,6000).empty() && !fixture::session,
+        "missing installed gestures refuse before acquiring native or controller ownership");
+    fixture::catalog_ready=true;
+    auto unsafe=launch;unsafe.capture_buttons=0;
+    check(!program::configure("test",unsafe,6000).empty(),"a held gesture cannot borrow an uncaptured release");
+    check(program::configure("test",launch,6000).empty(),"held setup cancellation configures");
+    program::observe(0,up,6000,true);program::observe(0,a_down,6001,true);
+    masked=a_down;program::mask(0,masked);
+    check(!program::press("test",12,program::status("test")->gesture.press_sequence,true,6001),
+        "a script cannot steal the compiled gesture's initiating press");
+    fixture::step(6017,60,true);
+    masked=a_down;
+    check(!program::status("test") && !program::mask(0,masked) && masked==a_down && !fixture::session,
+        "original native bail cancels held output and restores controller ownership immediately");
+    fixture::reset_frame();fixture::observed.airborne=false;fixture::observed.state=100;
+    fixture::observed.mode=1;fixture::observed.contacts=0x4000;
+    check(program::configure("test",launch,7000).empty(),"single-contact negative control configures");
+    program::observe(0,up,7000,true);program::observe(0,a_down,7001,true);
+    check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::unavailable,
+        "ordinary launch never borrows an unverified one-truck balance or grind owner");
+    program::cancel_all();
+    fixture::observed.contacts=0xc000;fixture::gesture_permitted=false;
+    check(program::configure("test",launch,8000).empty(),"native interlock negative control configures");
+    program::observe(0,up,8000,true);program::observe(0,a_down,8001,true);
+    check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::unavailable,
+        "a native grab or pending actor cannot be overridden by held gesture delivery");
+    fixture::gesture_permitted=true;
+    program::observe(0,up,8002,true);program::observe(0,a_down,8003,true);
+    check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::holding,
+        "a fresh physical press can begin once native ownership is available");
+    fixture::gesture_permitted=false;fixture::step(8017);
+    masked=up;program::mask(0,masked);
+    check(masked.right_y==0 && program::status("test")->gesture.phase==program::GestureDelivery::Phase::cancelled,
+        "native ownership acquisition also cancels an already held gesture");
+    fixture::gesture_permitted=true;program::cancel_all();
+    fixture::reset_frame();fixture::observed.airborne=false;fixture::observed.state=100;
+    fixture::observed.mode=1;fixture::observed.contacts=0xc000;
+    launch.rules[0].action=program::Action::ollie;
+    launch.rules.push_back(definition().rules[0]);
+    check(program::configure("test",launch,9000).empty(),"launch and airborne follow-up share one journal and owner");
+    program::observe(0,up,9000,true);program::observe(0,a_down,9001,true);
+    masked=a_down;program::mask(0,masked);
+    program::observe(0,up,9002,true);fixture::step(9017);program::observe(0,up,9017,true);
+    masked=up;program::mask(0,masked);
+    fixture::observed.airborne=true;fixture::observed.state=200;fixture::observed.mode=1;
+    ++fixture::observed.airborne_episode;fixture::observed.contacts=0;
+    const auto requests_before=fixture::requests;
+    program::observe(0,down,9018,true);
+    check(fixture::requests==requests_before,"AIR input does not truncate a pop endpoint on its delivery tick");
+    fixture::step(9034);program::observe(0,down,9034,true);
+    check(fixture::requests==requests_before+1 && fixture::selection==2 &&
+        program::status("test")->last_input_at==9018,
+        "original ascending flip waits only for its own delivered pop and keeps its physical timestamp");
+    program::observe(0,down,9035,true);
+    check(fixture::requests==requests_before+1,"held follow-up cannot replay the claimed physical command");
+    program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

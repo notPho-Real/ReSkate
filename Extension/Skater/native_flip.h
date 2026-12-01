@@ -22,6 +22,9 @@ std::uint64_t acquire_session() noexcept;
 void release_session(std::uint64_t session) noexcept;
 void tick(std::uint64_t session, bool permitted) noexcept;
 bool available(std::uint64_t session) noexcept;
+// Shared input execution must also respect the native grab interlock and any
+// pending actor lease. This observes ownership; it never initializes an actor.
+bool permits_gesture(std::uint64_t session,const NoBailSkater& owner) noexcept;
 // A delayed caller can retire only the exact lease it acquired.
 void cancel(std::uint64_t ticket) noexcept;
 std::uint64_t arm(std::uint64_t session, const NoBailSkater& owner, bool from_rail=false) noexcept;

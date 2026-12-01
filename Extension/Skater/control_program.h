@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie };
 struct Rule {
     input::SequenceProgram::Rule pattern{};
     Action action{};
@@ -25,10 +25,17 @@ struct Definition {
     std::uint8_t capture_triggers{};
     std::vector<Rule> rules;
 };
+struct GestureDelivery {
+    enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled };
+    Phase phase{};
+    std::uint64_t press_sequence{},release_sequence{},pressed_at{},released_at{};
+    int native_id{};
+};
 struct Status {
     bool enabled{};
     std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
     skater_control::ActionDelivery::Snapshot delivery{};
+    GestureDelivery gesture{}; // Input delivery only, never native trick completion.
 };
 struct Press {
     input::ControlToken control{};
