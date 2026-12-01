@@ -7194,6 +7194,8 @@ void plugins_compile_bounded_input_programs() {
         for i=1,20 do assert(reskate.input.program(definition())) end
         local ok, why = reskate.input.program(definition())
         assert(not ok and string.find(why,"20 times",1,true))
+        local parsed, refused = pcall(reskate.input.program,{rules=table.create(129)})
+        assert(parsed and refused == false) -- Budget checked before schema traversal.
         assert(reskate.input.program(nil)) -- Cancellation is never throttled.
     )", R"("input.write","skater.control")")});
     running(host, "program_budget", environment);

@@ -94,17 +94,32 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(!observed.binding.valid || !observed.binding.owner_generation)return "original native control observation unavailable";
     std::lock_guard lock(mutex);
     if(program && plugin!=owner)return "another plugin owns native input";
-    // Validate the complete replacement before withdrawing any current program.
-    if(program)clear_locked();
-    const auto acquired=actor::acquire_session();
+    // Retire invalid ownership, but preserve a working program if the requested
+    // destination is occupied. Reserve that output before cancelling its actor.
+    if(program && (!same_rider(observed.binding,owner_now) || !current_locked() ||
+                   !actor::available(session)))clear_locked();
+    const bool replacing=static_cast<bool>(program);
+    const auto acquired=replacing?session:actor::acquire_session();
     if(!acquired)return "another native action session is active";
     actor::tick(acquired,true);
-    if(!actor::available(acquired)) {actor::release_session(acquired);return "native action service is unavailable";}
+    if(!actor::available(acquired)) {
+        if(replacing)clear_locked();else actor::release_session(acquired);
+        return "native action service is unavailable";
+    }
     auto [output_owner,error]=input::pad_outputs().reserve(owner,next->definition.controller,now);
-    if(!output_owner) {actor::release_session(acquired);return error;}
+    if(!output_owner) {
+        if(!replacing)actor::release_session(acquired);
+        return error;
+    }
+    if(replacing) {
+        actor::cancel(ticket);
+        if(program->definition.controller!=next->definition.controller)
+            input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
+    }
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();presses.reset();baselined=false;ticket=0;
+    journal.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;
+
     selected.store(program->definition.controller);
     return {};
 }
@@ -121,6 +136,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now)){clear_locked();return;}
     actor::tick(session,true); // Asset discovery stays on the client thread.
+    if(!actor::available(session))clear_locked();
 }
 std::optional<Status> status(std::string_view owner) noexcept {
     std::lock_guard lock(mutex);

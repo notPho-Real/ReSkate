@@ -7,7 +7,7 @@ namespace fixture {
 using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
-bool actor_permitted{},request_allowed=true,action_published=true;
+bool actor_permitted{},request_allowed=true,action_published=true,native_ready=true;
 std::uint64_t session{},next_session{},next_ticket{};
 unsigned requests{};
 int selection{};
@@ -33,7 +33,7 @@ namespace dingosdk::skater_actions::flip {
 std::uint64_t acquire_session() noexcept {if(fixture::session)return 0;return fixture::session=++fixture::next_session;}
 void release_session(std::uint64_t token) noexcept {if(token && token==fixture::session){fixture::session=0;fixture::actor_permitted=false;}}
 void tick(std::uint64_t token,bool permitted) noexcept {if(token && token==fixture::session)fixture::actor_permitted=permitted;}
-bool available(std::uint64_t token) noexcept {return token && token==fixture::session && fixture::actor_permitted;}
+bool available(std::uint64_t token) noexcept {return token && token==fixture::session && fixture::actor_permitted && fixture::native_ready;}
 std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool) noexcept {
     if(!available(token))return 0;
     const auto ticket=++fixture::next_ticket;fixture::delivery.begin(ticket,100);return ticket;
@@ -80,6 +80,26 @@ int main(){
     program::release("other");check(program::status("test").has_value() && !program::status("other"),"foreign cleanup and reads cannot borrow the session");
     auto invalid=definition();invalid.rules[0].pattern.count=7;
     check(!program::configure("test",invalid,104).empty() && program::status("test"),"invalid replacement leaves the working program intact");
+
+    check(input::pad_outputs().write("other",1,down,104).empty(),"a second controller has an independent existing writer");
+    auto moved=definition();moved.controller=1;
+    const auto working=program::status("test");
+    check(!program::configure("test",moved,104).empty() &&
+        program::status("test")->session==working->session &&
+        program::status("test")->last_sequence==working->last_sequence &&
+        fixture::delivery.snapshot(working->delivery.ticket).phase==skater_control::ActionDelivery::Phase::requested,
+        "destination conflict preserves the working program, original journal and native request");
+    masked=down;
+    check(program::mask(0,masked) && !masked.buttons && input::pad_outputs().read(1,104,true)==down,
+        "failed update changes neither controller's output owner");
+    input::pad_outputs().release("other");
+    check(program::configure("test",moved,104).empty() && program::status("test")->session==working->session,
+        "valid controller move retains the existing exclusive native session");
+    masked=down;
+    check(!program::mask(0,masked) && masked.buttons==down.buttons && program::mask(1,masked) && !masked.buttons,
+        "successful move releases the old output and owns only its reserved destination");
+    program::observe(1,down,104,true);
+    check(fixture::requests==1,"successful reconfiguration baselines a held button without replay");
     program::tick(105,false);
     masked=down;check(!program::mask(0,masked) && masked.buttons==down.buttons && !fixture::session,
         "focus loss restores stock output and releases native ownership");
@@ -198,10 +218,20 @@ int main(){
     check(after_gap && after_gap->at==2803 && after_gap->origin.valid,
         "a missing original publication cannot hide a subsequent authenticated press");
     program::cancel_all();
+
+    fixture::reset_frame();
+    check(program::configure("test",definition(),2900).empty(),"availability loss starts from a valid owned program");
+    program::observe(0,up,2900,true);
+    fixture::native_ready=false;
+    program::tick(2901,true);
+    masked=down;
+    check(!program::status("test") && !fixture::session && !program::mask(0,masked) && masked==down,
+        "loss of the native action service restores original input instead of keeping dead controls captured");
+    fixture::native_ready=true;
     fixture::session=++fixture::next_session;
-    check(!program::configure("test",definition(),2900).empty(),"existing native action owner refuses program admission");
+    check(!program::configure("test",definition(),3000).empty(),"existing native action owner refuses program admission");
     fixture::session=0;
-    check(input::pad_outputs().write("other",0,down,2900).empty(),"failed admission leaves ordinary output available");
+    check(input::pad_outputs().write("other",0,down,3000).empty(),"failed admission leaves ordinary output available");
     input::pad_outputs().release("other");
     std::cout<<checks<<" production control program checks passed\n";
 }

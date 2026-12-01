@@ -6,8 +6,9 @@ This is the first limited native execution path, not the complete gameplay migra
 reskate.input.program(definition) compiles an immutable binding program and reserves
 one original XInput controller (0–3). Recognition runs at the existing original
 controller capture, before replacements. No Luau callback runs on an input thread.
-program(nil) releases only the calling plugin's program. Valid configuration
-uses the existing shared skater-control budget (20 operations per second).
+program(nil) releases only the calling plugin's program. Configuration attempts
+use the existing shared skater-control budget (20 operations per second), before
+traversing the bounded schema.
 Cancellation is always available even after that budget is exhausted.
 
     local ok, why = reskate.input.program({
@@ -57,11 +58,13 @@ native action authority.
 
 One local-player program owns one controller output reservation and one native
 action session. Packet replacements, a second plugin or the legacy gameplay
-action owner can refuse admission. Invalid definitions are rejected before
-replacing a program. No competing input streams run simultaneously.
+action owner can refuse admission. Invalid definitions and occupied destination controllers are rejected before
+replacing a working program. A successful controller change keeps the exclusive
+native session, cancels its old action, releases the old output and baselines
+held input. No competing input streams run simultaneously.
 
 Disconnect, focus/menu exclusion, capture conflict, native owner replacement,
-clock reversal, scene teardown and plugin unload revoke ownership. The plugin
+clock reversal, native-action service loss, scene teardown and plugin unload revoke ownership. The plugin
 must explicitly acquire a fresh program afterward; held controls are baselined.
 Original pad output becomes available on release. Asset discovery stays on the
 existing client maintenance callback.

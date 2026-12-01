@@ -1,6 +1,6 @@
 # Arcade Controls integration status
 
-Updated 2026-11-30 (Pacific). Alternative control and gameplay system for ReSkate.
+Updated 2026-12-01 (Pacific). Alternative control and gameplay system for ReSkate.
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
@@ -22,7 +22,10 @@ The packaged branch label was inherited from the earlier integration template;
 source, DLL and CI identities are correct. This checkpoint corrects that label.
 
 The ordered-journal follow-up 54eb2380 and standalone-mod import b265cbc7
-are locally verified and awaiting their combined Windows validation.
+are published in 32059fdddee9ec536734d6f302ceedbbc6a14532,
+[CI 46601520440](https://github.com/notPho-Real/ReSkate/actions/runs/46601520440).
+Windows preflight, targeted, Linux integration and lab checks passed; the full
+runtime build is still running.
 
 Current source connects a bounded immutable Luau input program to the existing
 native flip service. Bindings, priorities, physical gates and capture masks come
@@ -118,6 +121,15 @@ and ordered-input tests and the existing setup/push/selection parity fixtures
 are integrated into CTest using the already vendored Luau VM. The six integrated suites pass locally, including 2,490 setup, 1,874 push
 and 756 selection parity checks. The install manifest still exposes presentation only: this is reviewable migration source,
 not an enabled owner gameplay package.
+
+A further ownership correction keeps a working input program and its native
+request intact when a proposed destination controller is already occupied.
+Successful moves retain the exclusive native session and baseline held input.
+Native-service loss restores original controller output. Configuration attempts
+are budgeted before schema traversal; cancellation remains unthrottled.
+All 57 production-adapter checks pass, including ASan/UBSan; all ten focused
+CTest suites pass. Both changed plugin translation units compile locally.
+These follow-up ownership corrections still need exact Windows validation.
 
 Next: complete launch/setup and plugin action bindings, then run the essential
 exact-candidate native regressions. Preserve the accepted native baseline while

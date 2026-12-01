@@ -63,6 +63,8 @@ int configure(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program");
     need(L,plugin,"skater.control","reskate.input.program");
     if(lua_isnoneornil(L,1))return result(L,game_of(plugin).configure_input_program(plugin.id(),std::nullopt));
+    if(!ControlProgramApi::configure_allowed(plugin))
+        return result(L,"asked more than 20 times in a second");
     luaL_checktype(L,1,LUA_TTABLE);
     control_program::Definition definition;
     definition.controller=number_field(L,1,"controller",3);
@@ -125,8 +127,6 @@ int configure(lua_State* L) {
     }
     lua_pop(L,1);
     if(!input::SequenceProgram::make(std::span(patterns).first(rules)))luaL_error(L,"invalid physical input sequence");
-    if(!ControlProgramApi::configure_allowed(plugin))
-        return result(L,"asked more than 20 times in a second");
     return result(L,game_of(plugin).configure_input_program(plugin.id(),std::move(definition)));
 }
 void identity(lua_State* L,const char* name,std::uint64_t value) {
