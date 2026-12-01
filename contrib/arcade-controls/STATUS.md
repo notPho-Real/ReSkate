@@ -90,8 +90,9 @@ four affected native balance/core suites passed after it. The preserved balance-
 suite also passes 6,700 checks under strict ASan/UBSan. The final normalized
 input metadata and composed Manual-control replay pass their focused rerun.
 Actual host API and permission-test translation units compile locally. Windows
-validation is running for published c661b156eafebff86374a72dd974973d7eae4b21
-in [CI 46722506846](https://github.com/notPho-Real/ReSkate/actions/runs/46722506846).
+preflight passed for published c661b156eafebff86374a72dd974973d7eae4b21;
+its runtime build is finishing in
+[CI 46722506846](https://github.com/notPho-Real/ReSkate/actions/runs/46722506846).
 Native gameplay remains unverified for this migration batch.
 
 The directional throw matcher now shares the accepted Manual recognition
@@ -105,6 +106,15 @@ outstanding, so this does not claim migrated physical balance acceptance.
 All fourteen affected input/plugin/core suites and the original physical-event
 suite pass. Strict ASan/UBSan passes for the shared matcher and all 324 production
 input-program checks; actual plugin API/permission-test translation units compile.
+
+The accepted sole Manual episode owner is now a shared native capability.
+The preserved adapter keeps its original pose names, complete resume diagnostic
+and 500ms airborne-retention policy. The SDK owns original support history,
+independent Pivot board/hips evidence and positive termination boundaries.
+No physical threshold changes. The retained Manual/Pivot lifecycle suite passes
+218,279 checks under strict ASan/UBSan, including added exact resume-provenance
+checks. Controller session/lifecycle regressions also pass. This extraction
+does not enable a second Manual actuator or claim new native acceptance.
 
 ### Implemented migration source
 

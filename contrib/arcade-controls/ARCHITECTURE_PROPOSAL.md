@@ -179,11 +179,16 @@ budget, while cancellation remains unthrottled.
 
 ## Balance migration boundary
 
-The original native balance input hold and subsequent truck-contact admission
-now reside in Engine/Game/Skater, reused by the preserved controller's adapters.
+The original native balance input hold, subsequent truck-contact admission and
+sole physical episode owner now reside in Engine/Game/Skater, reused by the preserved controller's adapters.
 Button-conflict policy stays outside these capabilities. They retain their
 native owner/contact/flight proof and initial-acquisition versus established-
-continuation distinction. There is no new animation or Revert implementation.
+continuation distinction. The episode retains independent board/hips Pivot
+evidence, delayed supported convergence, owned pressure through contact rebound,
+and positive physical putdown evidence. Gameplay-specific airborne retention is
+a caller argument. The legacy adapter retains the complete original resume
+diagnostic, including input lineage; it does not grant a new claim.
+There is no new animation or Revert implementation.
 
 The standalone Luau module now contains Manual dynamics and digital correction
 policy. program_steps supplies original intervals and normalized controls from

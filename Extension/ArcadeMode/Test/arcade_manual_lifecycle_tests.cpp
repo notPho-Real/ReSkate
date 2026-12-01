@@ -241,6 +241,33 @@ void physical_board_reference_reader() {
 int main() {
     physical_board_reference_reader();
     physical_pivot_evidence();
+    // The compatibility wrapper must retain complete request diagnostics while
+    // the shared SDK episode owns support and the resume decision.
+    for(bool nose:{false,true}) {
+        ManualEpisode episode;NativeInputState producer;NativeInputOwner owner{1,2,3,4,5};
+        NativeRequestSample raw{};raw.valid=true;raw.state=100;raw.crouch_mode=1;
+        raw.words[1]=nose?0x8000u:0x4000u;
+        const auto frame=producer.observe(1000,owner,raw,{true,-1},false,1.f/60,{true,false});
+        ManualInputDiagnostic command{};
+        command.owns=command.safe=command.confirmed=true;command.request=nose?1:-1;
+        command.request_at=900;command.recognized_at=800;command.recognition_id=77;
+        command.stick_first=1;command.stick_at=700;command.from_air=true;
+        command.held_air=command.air_episode_owned=true;command.revert={1,2,3,4,0x20};
+        episode.delivery(frame,command,true);
+        episode.admit(frame,{nose?SkatePose::nose_manual:SkatePose::manual,true,true});
+        check(episode.established() && episode.pose()==(nose?SkatePose::nose_manual:SkatePose::manual),
+            "native truck admission maps back to the accepted controller pose");
+        episode.suspend();
+        auto foreign=frame;foreign.owner.base++;
+        auto replacement=command;replacement.recognition_id=88;
+        episode.delivery(foreign,replacement,true);
+        check(episode.take_resume(1000)==command,"refused foreign delivery cannot replace retained resume provenance");
+        check(!episode.take_resume(1000).owns,"a native resume receipt is consumed once");
+        episode.suspend();episode.reset();
+        check(!episode.take_resume(1000).owns && episode.phase()==ManualEpisode::Phase::inactive,
+            "reset clears native ownership and compatibility diagnostics");
+    }
+
     for (bool nose : {false, true}) {
         Fixture f; f.prepare(nose);
         const auto wanted = nose ? SkatePose::nose_manual : SkatePose::manual;
