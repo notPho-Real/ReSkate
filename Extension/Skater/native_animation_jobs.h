@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/Game/Skater/native_pose_job.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
+#include "Engine/Game/Skater/native_resident_bool.h"
 #include "Extension/Skater/no_bail.h"
 
 namespace dingosdk::native_animation_jobs {
@@ -39,6 +40,13 @@ struct Client {
 // owns this composition boundary; another cannot replace it. No action is queued
 // and no hook is installed until this is called. An unsupported image refuses.
 bool start(std::uintptr_t base,Client client) noexcept;
+// Available only inside visit for this exact owner/job and residency epoch.
+// These operations neither infer physical stance nor enable an Arcade action.
+// The caller serializes its commit object and supplies the original transaction
+// serial. A publication receipt is evidence of one native property only.
+std::optional<bool> read_bool(const Job&,const char* name,const NativePropertyGuid&) noexcept;
+NativeBoolCommitReceipt commit_bool(NativeBoolCommit&,const Job&,const char* name,
+    const NativePropertyGuid&,std::uint64_t serial,bool source,bool target) noexcept;
 // Connected to the existing authenticated client transition hook. Closing
 // waits for in-flight composition and release before native asset teardown.
 void before_level_transition(unsigned next) noexcept;

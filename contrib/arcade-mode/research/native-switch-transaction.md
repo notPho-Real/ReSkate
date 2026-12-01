@@ -837,3 +837,21 @@ Changed graphs/assets, unretired instances, rewound jobs, clock advancement on a
 duplicate job and mismatched commit/exit receipts cancel. Physical support,
 commitment, downstream interpretation and persistent target stance remain
 independent gates. Strict and sanitizer coordinator tests pass5,676 checks.
+
+
+Native property observation/publication is now exposed only inside the original
+animation-job callback. Both clip sampling and property access authenticate the
+same local owner, view, job serial and resident lifetime epoch. Named properties
+also require their exact exported GUID, Boolean descriptor types and own Game
+compartment. A refused publication consumes its transaction serial and cannot
+become a delayed write on another job. No runtime client invokes publication yet.
+The physical trial remains frozen at071871d0; these later source changes are not
+part of that DLL or evidence of a completed stance toggle.
+
+Offline inspection also identifies a separate native board-orientation wrapper:
+factory103B3C0, construction104B7E0 and evaluator105BA40. Its child-event boundary
+publishes the configured Boolean through the native setter and applies a deck
+half-turn quaternion with configured child fixups in pose kernel104F650. This is
+not authority to rotate the physical board. The original physics input frame
+separately consumes BoardBackwards XOR Mirrored, Mirrored and the fakie producer;
+those coordinate conventions must stay distinct in the physical trial.

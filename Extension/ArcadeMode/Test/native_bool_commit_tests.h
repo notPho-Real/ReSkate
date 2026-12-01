@@ -1,6 +1,6 @@
 #pragma once
 #include "native_actor_execution_tests.h"
-#include "Engine/Game/Skater/native_bool_commit.h"
+#include "Engine/Game/Skater/native_resident_bool.h"
 
 namespace dingosdk::arcade_mode::native_bool_commit_test {
 namespace a=game::build::v20260929::animation_values;
@@ -83,6 +83,35 @@ inline unsigned run() {
         auto memory=fixture(0,false);memory.put(image+(fault?a::bool_cell:a::bool_setter),std::uint8_t{});
         NativeBoolCommitFunctions binding;
         check(!binding.bind([&](auto at,auto& value){return memory.read(at,value);},image),"unsupported function bytes refuse native publication");
+    }
+    for(unsigned fault=0;fault<9;++fault) {
+        auto memory=fixture(0,false);auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        namespace e=game::build::v20260929::effects;
+        namespace c=game::build::v20260929::arcade_held_flip;
+        const NativePropertyGuid guid{1,2,3,4};
+        memory.put(descriptor-c::asset_guid_prefix,fault==1?NativePropertyGuid{1,2,3,5}:guid);
+        memory.put(descriptor+e::asset_compartment,static_cast<std::uint16_t>(fault==2?4:e::resident_compartment));
+        unsigned lookups{};bool owned=fault!=3;
+        auto current=[&]{return owned;};
+        auto resolve=[&]{++lookups;if(fault==4)owned=false;return fault==5?std::uintptr_t{}:descriptor;};
+        if(fault==6)memory.put(descriptor+a::type,image+a::float_type);
+        if(fault==7)memory.put(descriptor+a::secondary_type,image+a::bool_secondary+8);
+        const auto expected=fault==8?NativePropertyGuid{}:guid;
+        const auto value=read_native_resident_bool(read,current,resolve,image,local_view,expected);
+        check(fault? !value.has_value():value==std::optional{false},
+              "only the current resident Boolean with the exact GUID supplies an observation");
+        Calls calls{memory};NativeBoolCommit commit;
+        const auto receipt=commit_native_resident_bool(read,calls,current,resolve,commit,
+            image,local_view,expected,1,false,true);
+        check(receipt.published==(fault==0) && calls.count==(fault==0?1u:0u),
+              "foreign asset, compartment or expired job cannot reach native publication");
+        if(fault==3)check(!lookups,"no borrowed asset lookup outside its owning job");
+        owned=true;memory.put(descriptor-c::asset_guid_prefix,guid);
+        memory.put(descriptor+e::asset_compartment,static_cast<std::uint16_t>(e::resident_compartment));
+        memory.put(descriptor+a::type,image+a::bool_type);memory.put(descriptor+a::secondary_type,image+a::bool_secondary);
+        check(!commit_native_resident_bool(read,calls,current,[]{return descriptor;},commit,
+            image,local_view,guid,1,false,true).attempted,
+              "a refused property request cannot turn into a delayed write after ownership recovers");
     }
     return checks;
 }

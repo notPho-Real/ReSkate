@@ -24,6 +24,7 @@ struct Runtime {
     NativePoseSubmissionBinding submission;
     NativePoseLifetime lifetime;
     NativeClipPoseFunctions clips;
+    NativeBoolCommitFunctions booleans;
     std::array<Batch,3> batch{};
     Submit submit{};
     std::atomic<bool> ready{};
@@ -45,6 +46,19 @@ bool local(std::uintptr_t base,NoBailSkater& owner,std::uintptr_t& view) noexcep
     if(!no_bail_skater(owner) || owner.base!=base ||
        !memory::peek(owner.core+a::core_model,model) || !native_tag_binding_detail::pointer(model))return false;
     view=model+a::model_view;return native_tag_binding_detail::pointer(view);
+}
+bool current_job(const Job& job) noexcept {
+    auto& r=runtime();NoBailSkater owner{};std::uintptr_t view{};
+    return r.ready.load(std::memory_order_acquire) && composing && executing && r.lifetime.open() &&
+        job.level_epoch && job.level_epoch==composing_epoch && job.serial==executing->serial() &&
+        job.owner==executing_owner && executing->job()==std::optional{job.native} && r.client.interested() &&
+        executing->current([](auto at,auto& value){return memory::peek(at,value);}) &&
+        local(r.base,owner,view) && owner==job.owner && view==job.native.view;
+}
+std::uintptr_t find_resident(const char* name) noexcept {
+    if(!name || !*name)return 0;
+    const auto find=game::native_data().find_asset;
+    return find?find(game::build::v20260929::effects::resident_compartment,name):std::uintptr_t{};
 }
 template<unsigned Route>
 std::uintptr_t batch_hook(std::uintptr_t first,std::uintptr_t batch,std::uintptr_t third,std::uintptr_t fourth) {
@@ -121,9 +135,7 @@ bool level_available() noexcept {return runtime().lifetime.open();}
 NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,Submission& submission,
                                 const char* name,const NativeClipPoseRequest& request) noexcept {
     auto& r=runtime();
-    if(!name || !*name || !composing || !executing || !r.lifetime.open() ||
-       !job.level_epoch || job.level_epoch!=composing_epoch || job.serial!=executing->serial() ||
-       job.owner!=executing_owner || executing->job()!=std::optional{job.native}) {
+    if(!name || !*name || !current_job(job)) {
         NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
     }
     return sampler.sample([](auto at,auto& value){return memory::peek(at,value);},
@@ -132,13 +144,25 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,S
             return find?find(game::build::v20260929::effects::resident_compartment,name):std::uintptr_t{};
         });
 }
+std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
+    return read_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return current_job(job);},[&]{return find_resident(name);},runtime().base,job.native.view,guid);
+}
+NativeBoolCommitReceipt commit_bool(NativeBoolCommit& commit,const Job& job,const char* name,
+        const NativePropertyGuid& guid,std::uint64_t serial,bool source,bool target) noexcept {
+    auto& r=runtime();
+    return commit_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},
+        r.booleans,[&]{return current_job(job);},[&]{return find_resident(name);},commit,
+        r.base,job.native.view,guid,serial,source,target);
+}
 bool start(std::uintptr_t base,Client client) noexcept {
     auto& r=runtime();std::lock_guard lock(r.install);
     if(r.attempted)return r.ready.load(std::memory_order_acquire) && r.base==base && r.client==client;
     if(!client.interested || !client.visit || !supported_build::running_image_matches(base))return false;
     r.attempted=true;r.base=base;r.client=client;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
-    if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base))return false;
+    if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base) ||
+       !r.booleans.bind(read,base))return false;
     const std::array<void*,4> replacements{reinterpret_cast<void*>(&batch_hook<0>),
         reinterpret_cast<void*>(&batch_hook<1>),reinterpret_cast<void*>(&batch_hook<2>),
         reinterpret_cast<void*>(&submit_hook)};

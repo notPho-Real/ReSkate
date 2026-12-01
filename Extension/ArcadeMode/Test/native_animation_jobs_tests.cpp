@@ -19,7 +19,13 @@ void visit(const Job& job,Submission& submission) noexcept {
     ++visits;
     check(job.owner==owner && job.native.view==expected_view && job.native.delta==1.f && job.serial && job.level_epoch,
           "actual adapter binds original local owner, native time and job serial");
+    check(current_job(job),"property service authenticates this exact owning job");
+    auto stale=job;++stale.serial;check(!current_job(stale),"changed serial refuses a property operation");
+    stale=job;++stale.level_epoch;check(!current_job(stale),"changed residency epoch refuses a property operation");
+    stale=job;++stale.owner.entity;check(!current_job(stale),"foreign owner refuses a property operation");
+    stale=job;stale.native.view+=8;check(!current_job(stale),"foreign animation view refuses a property operation");
     if(mode==4)interested=false;
+    if(mode==4)check(!current_job(job),"OFF closes property access before the original submission");
     if(mode!=5) {
         const auto first=submission.finish();
         check(first.native_result==0x90000 && !first.composed,"unsupported source forwards the original native result");
@@ -103,5 +109,6 @@ int main() {
         check(batch_calls==1 && submits==(mode==3?3u:2u),"each original outer and inner call runs exactly once");
         check(visits==((mode==1 || mode==2 || mode==6 || mode==7)?0u:1u),"OFF and owner replacement prevent client execution");
     }
+    check(!current_job({}),"no property access outside the original job callback");
     std::printf("native animation worker: %u checks passed\n",checks);
 }
