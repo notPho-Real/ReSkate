@@ -316,7 +316,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         if(balance_action(rule.action) && (!definition.balance || !rule.pattern.opposed_axis ||
            (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=2)))
             return "balance requires a declared policy and original opposing throws";
-        if(rule.action!=Action::kickflip && rule.action!=Action::heelflip && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
+        if(!flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
             return "unsupported native action";
         if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || balance_turn(rule.action) || rule.pattern.required_tags!=2))
             return "a released-pop follow-up requires an original ground action";
@@ -780,7 +780,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
     const auto pop_id=release_air?progress.gesture.native_id:current.flip_id;
-    const auto id=action==Action::kickflip?(pop_id==16?17:2):(pop_id==16?18:3);
+    const auto* identity=flip_identity(action);
+    if(!identity)return;
+    const auto id=pop_id==16?identity->nollie:identity->ordinary;
     if(ticket) {
         const auto state=actor::delivery(rider,ticket);
         using Phase=skater_control::ActionDelivery::Phase;

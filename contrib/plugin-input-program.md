@@ -52,8 +52,9 @@ native request consumes the command rather than replaying it after a transition.
   unconsumed press; it creates no edge and cannot refresh its original expiry.
   Only a newly pressed or newly qualified terminal throw can match. These
   rules do not grant a new native action or bypass original context admission.
-- action: kickflip or heelflip selects authenticated airborne identities, including
-  Nollie equivalents. ollie or nollie delivers the corresponding installed native
+- action: kickflip, heelflip, impossible, pop_shove_it, hardflip,
+  inward_heelflip, varial_kickflip or varial_heelflip selects the existing
+  authenticated airborne identity, including its actual Nollie equivalent. ollie or nollie delivers the corresponding installed native
   held gesture; neither is a Pressure substitute. select_held recognizes a held
   command whose typed action is selected later by the owning plugin.
 - decision_controls: optional 18-bit physical dependency mask for select_held.
@@ -408,3 +409,14 @@ Missing or invalid physical observation rejects the evidence without cancelling
 an otherwise independently admitted native action. An observed turn is not
 native trick scoring or a bank receipt. No pose pointer or arbitrary state access
 is exposed; the same interval observation permissions apply.
+
+## Directional policy migration
+
+The development Arcade Controls plugin supplies one terminal-direction rule per
+existing single-press flip. It reuses its migrated binding table; the SDK knows
+no controller-direction-to-trick mapping. Native identities are shared with the
+retained controller registry, and the same actor service checks rising flight.
+The ground follow-up path preserves the identity of its own released pop even
+after the native jump selector retires. Later stick changes cannot rewrite an
+already consumed X press. Repeated/held variants require their separate existing
+native execution contract; this change does not simulate them as single flips.

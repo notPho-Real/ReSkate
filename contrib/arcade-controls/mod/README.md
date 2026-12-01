@@ -33,8 +33,7 @@ GPL-3.0; see LICENSE.
 ## Gameplay migration
 
 This branch adds the input-history consumer and LT setup policy in Luau. The setup
-policy passes 2,490 comparisons against the retained C++ implementation. The
-full balance and compound gameplay paths are not connected yet; this is not an owner-test
+policy passes 2,490 comparisons against the retained C++ implementation. The complete compound gameplay path is not connected yet; this is not an owner-test
 package. The owner candidate must include the actual gameplay migration proposed
 for the single Arcade Controls contribution.
 
@@ -53,7 +52,7 @@ against the retained C++ policy: analog cone boundaries, 30/60/120 Hz sample
 intervals, temporary native exclusions, invalid speed, and enable/menu/owner/clock
 cancellation. It requests a held native push without imposing a cruise-speed cap.
 Native support and exclusive controller admission remain outside the policy.
-Like the setup and selection modules, it is not connected to runtime execution yet.
+The development native program now connects this policy to the owned native push.
 
 The development native connection compiles A and X bindings through the
 permission-gated input program. The actual Luau setup policy selects native
@@ -74,9 +73,10 @@ tap decision cannot release the old recipe. Source tests cover 30/60/120 Hz
 callbacks, exact large identities, native-decision races and history loss.
 This remains offline evidence, not native launch or latency acceptance.
 
-The preview entrypoint still does not enable gameplay. Manual/rail launches,
-balance, vert and other core execution paths remain
-to connect before a representative owner candidate. Loss of native ownership
+The preview entrypoint still does not enable gameplay. The development program now
+connects Manual/Nose entry, native balance, physical Pivot evidence, Ollie-out and
+the Luau balance meter. Vert, rail execution and complete combo/lifecycle integration
+remain to connect before a representative owner candidate. Loss of native ownership
 requires explicit reacquisition; the plugin never reinstalls held input on its
 own. Ground Switch and native Pressure execution remain unavailable.
 
@@ -100,3 +100,10 @@ and contact admission. Tests replay the retained policy through original physics
 intervals with exact binary32 state comparisons, including successor transfer
 and no three-second gameplay timeout. It is not yet connected to native balance
 ownership; simulated continuity is not physical gameplay acceptance.
+
+Existing single-press directional flip selection is connected in the development
+program: neutral/left Kickflip, right Heelflip, up Impossible, down Pop Shove-It,
+and the existing diagonal Hardflip/Inward/Varial identities. Both ordinary and
+Nollie actors use the shared native catalog. Original input direction is captured
+at X, including immediate released-pop follow-ups. This is offline routing
+evidence, not native acceptance of the migrated gameplay package.

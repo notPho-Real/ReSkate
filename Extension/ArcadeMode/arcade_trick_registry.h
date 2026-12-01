@@ -1,5 +1,6 @@
 #pragma once
 #include "arcade_evidence_types.h"
+#include "Engine/Game/Skater/flip_catalog.h"
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -183,21 +184,21 @@ struct TrickDefinition {
 inline constexpr auto trick_registry=[] {
 std::array entries{
     TrickDefinition{ArcadeTrick::kickflip,"kickflip","Kickflip",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::left,1,ArcadeTrick::kickflip,BindingContext::air,0}, {BindingPattern::neutral_flip,TrickDirection::none,1,ArcadeTrick::kickflip,BindingContext::air,0}}},2,2,17,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::left,1,ArcadeTrick::kickflip,BindingContext::air,0}, {BindingPattern::neutral_flip,TrickDirection::none,1,ArcadeTrick::kickflip,BindingContext::air,0}}},2,skater_actions::flips::find("kickflip")->ordinary,skater_actions::flips::find("kickflip")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::impossible,"impossible","Impossible",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::up,1,ArcadeTrick::impossible,BindingContext::air,0}}},1,36,38,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::up,1,ArcadeTrick::impossible,BindingContext::air,0}}},1,skater_actions::flips::find("impossible")->ordinary,skater_actions::flips::find("impossible")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::heelflip,"heelflip","Heelflip",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::right,1,ArcadeTrick::heelflip,BindingContext::air,0}}},1,3,18,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::right,1,ArcadeTrick::heelflip,BindingContext::air,0}}},1,skater_actions::flips::find("heelflip")->ordinary,skater_actions::flips::find("heelflip")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::pop_shove_it,"pop_shove_it","Pop Shove-It",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::down,1,ArcadeTrick::pop_shove_it,BindingContext::air,0}}},1,4,19,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::down,1,ArcadeTrick::pop_shove_it,BindingContext::air,0}}},1,skater_actions::flips::find("pop_shove_it")->ordinary,skater_actions::flips::find("pop_shove_it")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::hardflip,"hardflip","Hardflip",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::up_left,1,ArcadeTrick::hardflip,BindingContext::air,0}}},1,9,20,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::up_left,1,ArcadeTrick::hardflip,BindingContext::air,0}}},1,skater_actions::flips::find("hardflip")->ordinary,skater_actions::flips::find("hardflip")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::inward_heelflip,"inward_heelflip","Inward Heelflip",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::up_right,1,ArcadeTrick::inward_heelflip,BindingContext::air,0}}},1,6,24,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::up_right,1,ArcadeTrick::inward_heelflip,BindingContext::air,0}}},1,skater_actions::flips::find("inward_heelflip")->ordinary,skater_actions::flips::find("inward_heelflip")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::varial_kickflip,"varial_kickflip","Varial Kickflip",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::down_left,1,ArcadeTrick::varial_kickflip,BindingContext::air,0}}},1,5,23,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::down_left,1,ArcadeTrick::varial_kickflip,BindingContext::air,0}}},1,skater_actions::flips::find("varial_kickflip")->ordinary,skater_actions::flips::find("varial_kickflip")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::varial_heelflip,"varial_heelflip","Varial Heelflip",TrickCategory::flips,TrickExecutor::native_flip,
-        {{{BindingPattern::named,TrickDirection::down_right,1,ArcadeTrick::varial_heelflip,BindingContext::air,0}}},1,8,21,0,{{}},0,rc3_evidence},
+        {{{BindingPattern::named,TrickDirection::down_right,1,ArcadeTrick::varial_heelflip,BindingContext::air,0}}},1,skater_actions::flips::find("varial_heelflip")->ordinary,skater_actions::flips::find("varial_heelflip")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::double_kickflip,"double_kickflip","Double Kickflip",TrickCategory::flips,TrickExecutor::held_flip,
         {{{BindingPattern::named,TrickDirection::left,2,ArcadeTrick::double_kickflip,BindingContext::air,0}, {BindingPattern::held_repeat,TrickDirection::none,2,ArcadeTrick::double_kickflip,BindingContext::air,0}}},2,0,0,2,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::double_impossible,"double_impossible","Double Impossible",TrickCategory::flips,TrickExecutor::none,

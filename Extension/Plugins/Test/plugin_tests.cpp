@@ -7384,6 +7384,22 @@ void plugins_compile_bounded_input_programs() {
             }
         end
     )";
+    {
+    TestEnvironment flip_environment;
+    Host flip_host(flip_environment,Side::client);
+    for(const auto action:{dingosdk::control_program::Action::kickflip,dingosdk::control_program::Action::heelflip,
+            dingosdk::control_program::Action::impossible,dingosdk::control_program::Action::pop_shove_it,
+            dingosdk::control_program::Action::hardflip,dingosdk::control_program::Action::inward_heelflip,
+            dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip}) {
+        const auto* identity=dingosdk::control_program::flip_identity(action);
+        const auto source=definition+"local d=definition();d.rules[1].action=\""+std::string(identity->name)+
+            "\";assert(reskate.input.program(d))";
+        flip_host.apply({script("named_flip",source,R"("input.write","skater.control")")});
+        running(flip_host,"named_flip",flip_environment);
+        check(flip_environment.fake.input_program && flip_environment.fake.input_program->rules[0].action==action,
+            "semantic flip names retain their typed native action");
+    }
+    }
     host.apply({script("native_program", definition + R"(
         assert(reskate.input.program(definition()))
         local s = reskate.input.program_status()

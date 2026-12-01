@@ -6,6 +6,7 @@ local PushInput = require("push_input")
 local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
+local Selection = require("selection")
 local Program = {}
 Program.__index = Program
 
@@ -24,17 +25,24 @@ function Program.definition(controller)
             entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
             entry_cancel_triggers=3,cancel_triggers=0},
         rules = {{
-            action="kickflip", context="airborne", priority=0, window_ms=300,
-            steps={{source="button", code=14, edge="press"}},
-        },{
-            action="kickflip",context="grounded",priority=0,window_ms=300,
-            after_release=true,steps={{source="button",code=14,edge="press"}},
-        },{
             action="select_held",context="grounded",priority=1,window_ms=150,
             decision_controls=0x10000,
             steps={{source="button",code=12,edge="press"}},
         }},
     }
+    local directions={[0]="none",[1]="down_left",[2]="down",[3]="down_right",
+        [4]="left",[6]="right",[7]="up_left",[8]="up",[9]="up_right"}
+    for _,direction in {0,1,2,3,4,6,7,8,9} do
+        local action=if direction==0 then "kickflip" else Selection.named("flip",directions[direction],1)
+        assert(action,"missing existing directional flip binding")
+        for _,context in {"airborne","grounded"} do
+            table.insert(definition.rules,{
+                action=action,context=context,direction=direction,priority=0,window_ms=300,
+                after_release=context=="grounded",
+                steps={{source="button",code=14,edge="press"}},
+            })
+        end
+    end
     for _,context in {"grounded","airborne"} do
         for _,nose in {false,true} do
             table.insert(definition.rules,{

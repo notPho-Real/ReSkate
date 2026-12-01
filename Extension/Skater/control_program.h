@@ -4,6 +4,7 @@
 #include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/sequence_program.h"
 #include "Engine/Game/Skater/action_delivery.h"
+#include "Engine/Game/Skater/flip_catalog.h"
 #include "Engine/Game/Skater/balance_execution.h"
 #include "Engine/Game/Skater/native_control_state.h"
 #include <array>
@@ -13,7 +14,20 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip };
+constexpr const skater_actions::flips::Identity* flip_identity(Action action) noexcept {
+    switch(action) {
+    case Action::kickflip:return skater_actions::flips::find("kickflip");
+    case Action::heelflip:return skater_actions::flips::find("heelflip");
+    case Action::impossible:return skater_actions::flips::find("impossible");
+    case Action::pop_shove_it:return skater_actions::flips::find("pop_shove_it");
+    case Action::hardflip:return skater_actions::flips::find("hardflip");
+    case Action::inward_heelflip:return skater_actions::flips::find("inward_heelflip");
+    case Action::varial_kickflip:return skater_actions::flips::find("varial_kickflip");
+    case Action::varial_heelflip:return skater_actions::flips::find("varial_heelflip");
+    default:return nullptr;
+    }
+}
 struct Rule {
     input::SequenceProgram::Rule pattern{};
     Action action{};

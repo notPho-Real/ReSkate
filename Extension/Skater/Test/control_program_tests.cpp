@@ -479,6 +479,9 @@ int main(){
     check(!program::configure("test",invalid_follow,14000).empty(),"released-pop admission cannot replace original AIR provenance");
     // Use the actual native publication producer: hand-edited endpoint
     // generations cannot establish continuity across missed intermediate states.
+    for(const auto flip:{program::Action::kickflip,program::Action::heelflip,
+            program::Action::impossible,program::Action::pop_shove_it,program::Action::hardflip,
+            program::Action::inward_heelflip,program::Action::varial_kickflip,program::Action::varial_heelflip})
     for(const int pop_id:{1,16})for(unsigned scenario=0;scenario<8;++scenario) {
         program::cancel_all();fixture::gesture_permitted=true;fixture::action_published=true;
         skater_control::State native;
@@ -492,7 +495,7 @@ int main(){
         publish(base,100,-1);
         auto combined=launch;combined.rules.resize(1);
         combined.rules[0].action=scenario==7?program::Action::select_held:pop_id==16?program::Action::nollie:program::Action::ollie;
-        auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
+        auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;follow.action=flip;
         follow.pattern.window_ms=300;combined.rules.push_back(follow);
         check(program::configure("test",combined,base).empty(),"owned ground-to-AIR follow-up configures");
         program::observe(0,up,base,true);program::observe(0,a_down,base+1,true);
@@ -523,7 +526,7 @@ int main(){
         const auto at=base+(scenario==1?68u:51u);
         program::observe(0,down,at,true);
         if(scenario<2 || scenario>=6) {
-            check(fixture::requests==before+1 && fixture::selection==(pop_id==16?17:2) &&
+            check(fixture::requests==before+1 && fixture::selection==(pop_id==16?program::flip_identity(flip)->nollie:program::flip_identity(flip)->ordinary) &&
                 program::status("test")->last_input_at==base+(scenario==6?19u:20u),
                 "the original ground X follows only its released native pop through ascent and selection retirement");
             program::observe(0,down,at+1,true);
@@ -1021,6 +1024,48 @@ int main(){
             "returning support or observation cannot replay the held rejected trigger");
         program::release("test");masked=rt;
         check(!program::mask(0,masked) && masked==rt,"unload during a turn restores original controls exactly");
+    }
+    // Every existing directional mapping keeps its exact native ordinary and
+    // Nollie identity. Both analog and D-pad input use the same journal.
+    struct FlipCase {std::int16_t direction;program::Action action;int ordinary,nollie;};
+    const std::array flip_cases{
+        FlipCase{0,program::Action::kickflip,2,17},
+        FlipCase{1,program::Action::varial_kickflip,5,23},
+        FlipCase{2,program::Action::pop_shove_it,4,19},
+        FlipCase{3,program::Action::varial_heelflip,8,21},
+        FlipCase{4,program::Action::kickflip,2,17},
+        FlipCase{6,program::Action::heelflip,3,18},
+        FlipCase{7,program::Action::hardflip,9,20},
+        FlipCase{8,program::Action::impossible,36,38},
+        FlipCase{9,program::Action::inward_heelflip,6,24}};
+    for(const auto& target:flip_cases)for(bool nollie:{false,true})for(bool dpad:{false,true}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        fixture::observed.flip_id=nollie?16:1;
+        auto mapped=definition();mapped.rules.clear();
+        for(const auto& item:flip_cases) {
+            auto rule=definition().rules[0];rule.action=item.action;rule.direction=item.direction;
+            mapped.rules.push_back(rule);
+        }
+        check(program::configure("test",mapped,100).empty(),"existing directional catalog compiles without raw actor IDs");
+        program::observe(0,up,100,true);
+        auto pressed=down;
+        const auto code=target.direction;
+        const bool left=code==1 || code==4 || code==7,right=code==3 || code==6 || code==9;
+        const bool above=code>=7,below=code>=1 && code<=3;
+        if(dpad)pressed.buttons|=static_cast<std::uint16_t>((above?1:0)|(below?2:0)|(left?4:0)|(right?8:0));
+        else {
+            pressed.left_x=static_cast<std::int16_t>(left?-20000:right?20000:0);
+            pressed.left_y=static_cast<std::int16_t>(below?-20000:above?20000:0);
+        }
+        const auto before=fixture::requests;
+        program::observe(0,pressed,101,true);
+        check(fixture::requests==before+1 && fixture::selection==(nollie?target.nollie:target.ordinary),
+            "original directional edge selects exact supported native identity");
+        auto changed=pressed;changed.left_x=changed.left_y=0;changed.buttons=0x4000;
+        program::observe(0,changed,102,true);
+        check(fixture::requests==before+1,"a held X or later direction cannot replay or substitute another native flip");
+        program::release("test");masked=pressed;
+        check(!program::mask(0,masked) && masked==pressed,"directional mappings restore original stock input on unload");
     }
     std::cout<<checks<<" production control program checks passed\n";
 }

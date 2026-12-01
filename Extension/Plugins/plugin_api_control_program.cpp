@@ -132,6 +132,12 @@ int configure(lua_State* L) {
         const auto action=text_field(L,row,"action"),context=text_field(L,row,"context");
         if(action=="kickflip")rule.action=control_program::Action::kickflip;
         else if(action=="heelflip")rule.action=control_program::Action::heelflip;
+        else if(action=="impossible")rule.action=control_program::Action::impossible;
+        else if(action=="pop_shove_it")rule.action=control_program::Action::pop_shove_it;
+        else if(action=="hardflip")rule.action=control_program::Action::hardflip;
+        else if(action=="inward_heelflip")rule.action=control_program::Action::inward_heelflip;
+        else if(action=="varial_kickflip")rule.action=control_program::Action::varial_kickflip;
+        else if(action=="varial_heelflip")rule.action=control_program::Action::varial_heelflip;
         else if(action=="ollie")rule.action=control_program::Action::ollie;
         else if(action=="nollie")rule.action=control_program::Action::nollie;
         else if(action=="select_held")rule.action=control_program::Action::select_held;

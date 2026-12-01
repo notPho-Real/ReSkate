@@ -42,7 +42,7 @@ Published Manual connection: 73902f8c8ac15ae76a86fa4f390f62da938e7e27,
 All gates passed, including Windows preflight, full runtime/integration and installer.
 The subsequent 601215ddffef0a4866a66da0cf547b275173f7d4 parity/lifecycle batch
 is published in [CI 46741525153](https://github.com/notPho-Real/ReSkate/actions/runs/46741525153);
-its full build was still running at this update.
+all gates passed, including Windows runtime/integration and installer.
 
 A retained-source comparison corrected two migration differences: original
 right-stick camera input no longer cancels native balance pressure, and missing,
@@ -127,6 +127,24 @@ be presented as fresh completion evidence. The standalone projection test passes
 the actual API and host-test translation units compile locally. Host tests cover
 permission denial, unavailable data and exact identities above the Luau integer
 precision boundary. No migrated native combo banking is claimed.
+
+### Existing directional flip migration
+
+The development Lua program now declares the existing eight single-press flip
+identities by original terminal direction, including neutral Kickflip. The native
+identity table is shared with the retained C++ registry; the SDK owns no
+controller-to-trick direction policy. Ordinary and Nollie requests keep their
+exact supported IDs through the existing actor service. Immediate released-pop
+follow-ups use that same identity without waiting for a script callback.
+
+All 16 focused input, Lua, balance, native request and score suites pass.
+The production fixture covers analog/D-pad direction, both pop types, retained
+input identity after direction changes, cancellation and all eight identities
+through existing immediate-pop/selector-retirement/invalid-flight cases.
+Actual API and host-test translation units compile. Host tests exercise each
+semantic name; the existing permission gate remains unchanged. No repeated-flip,
+grab, rail or vert migration is claimed by this batch, and no new native gameplay
+acceptance is claimed.
 
 ## Latest migration checkpoint
 

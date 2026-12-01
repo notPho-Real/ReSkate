@@ -22,19 +22,29 @@ accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
 assert(definition.controller == 2 and definition.capture_buttons == 0x5000)
-assert(definition.capture_triggers == 3 and definition.rules[1].action == "kickflip")
-assert(definition.rules[1].context == "airborne" and definition.rules[1].window_ms == 300)
-assert(definition.rules[1].steps[1].code == 14 and definition.gates.trigger == 31)
-assert(definition.rules[2].after_release and definition.rules[3].action=="select_held" and definition.rules[3].decision_controls==0x10000)
+assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
+assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigger==31)
+local expected={[0]="kickflip",[1]="varial_kickflip",[2]="pop_shove_it",
+    [3]="varial_heelflip",[4]="kickflip",[6]="heelflip",[7]="hardflip",
+    [8]="impossible",[9]="inward_heelflip"}
+local at=2
+for _,direction in {0,1,2,3,4,6,7,8,9} do
+    for _,context in {"airborne","grounded"} do
+        local rule=definition.rules[at];at+=1
+        assert(rule.action==expected[direction] and rule.direction==direction)
+        assert(rule.context==context and rule.after_release==(context=="grounded"))
+        assert(rule.window_ms==300 and rule.steps[1].code==14)
+    end
+end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==16 and definition.balance.acquisition_ms==1200)
-assert(definition.rules[4].action=="balance_rear" and definition.rules[4].context=="grounded")
-assert(definition.rules[5].action=="balance_front" and definition.rules[6].context=="airborne")
-assert(definition.rules[4].opposed_axis and definition.rules[4].inclusive_boundary)
+assert(#definition.rules==32 and definition.balance.acquisition_ms==1200)
+assert(definition.rules[20].action=="balance_rear" and definition.rules[20].context=="grounded")
+assert(definition.rules[21].action=="balance_front" and definition.rules[22].context=="airborne")
+assert(definition.rules[20].opposed_axis and definition.rules[20].inclusive_boundary)
 for index,direction in {0,1,2,3,4,6,7,8,9} do
-    local rule=definition.rules[index+7]
+    local rule=definition.rules[index+23]
     assert(rule.direction==direction and rule.context=="grounded" and rule.window_ms==150)
     assert(rule.action==(if direction==1 or direction==4 or direction==7 then
         "balance_turn_backside" else "balance_turn_frontside"))
@@ -55,7 +65,7 @@ for _, controller in {-1,4,0.5,0/0,math.huge,"0"} do
 end
 local first, second = Program.definition(0), Program.definition(0)
 first.rules[1].action = "unrelated"
-assert(second.rules[1].action == "kickflip", "callers do not share mutable definitions")
+assert(second.rules[1].action == "select_held", "callers do not share mutable definitions")
 assert(not pcall(Program.new,{}))
 print("Native program binding and cancellation checks passed")
 
