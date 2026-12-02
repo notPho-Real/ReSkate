@@ -125,7 +125,7 @@ unsigned cancellations{};bool live{};
 void cancel()noexcept{++cancellations;live=false;}
 // This fixture has no native rigid-body pool. Keep the production observer
 // call compiled without claiming that simulated Manual samples supply a pose.
-void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable)noexcept{
+void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable,float)noexcept{
  if(readable)std::abort();
 }
 }
