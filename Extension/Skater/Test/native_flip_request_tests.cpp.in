@@ -132,6 +132,26 @@ int main(){
     const auto first_ticket=arm(first,rider);
     check(first_ticket && available(first) && lease.owner==rider,"current permitted session arms the existing native actor");
     check(!permits_gesture(first,rider),"pending actor ownership excludes simultaneous gesture playback");
+    check(permits_air_steering(first,rider,first_ticket,false),
+        "air steering retains the exact owned pending flip without admitting another launch");
+    check(!permits_air_steering(first,rider,0,false) &&
+          !permits_air_steering(first,rider,first_ticket+1,false),
+        "air steering cannot borrow an unowned pending actor");
+    check(!permits_air_steering(first+1,rider,first_ticket,false) &&
+          !permits_air_steering(first,other,first_ticket,false),
+        "air steering requires the exact native session and rider");
+    stock_grabbing=true;grab_owned=true;
+    check(!permits_air_steering(first,rider,first_ticket,false) &&
+          permits_air_steering(first,rider,first_ticket,true),
+        "only independently authenticated owned grab may coexist with steering");
+    grabbing_known=false;
+    check(!permits_air_steering(first,rider,first_ticket,true),
+        "owned grab cannot repair a missing native grabbing publication");
+    grabbing_known=true;stock_grabbing=grab_owned=false;
+    const auto original_block=lease.block;lease.block+=1;
+    check(!permits_air_steering(first,rider,first_ticket,false),
+        "a replaced native animation block invalidates the pending owner");
+    lease.block=original_block;
     release_session(first+1);release_session(0);tick(first+1,false);
     check(available(first) && lease.serial==first_ticket,"foreign OFF and stale cleanup cannot revoke the current action");
     release_session(first);

@@ -309,6 +309,22 @@ bool permits_gesture(std::uint64_t session,const NoBailSkater& owner) noexcept {
     return block && state(observation,4,grabbing) && !grabbing &&
         no_bail_skater(after) && after==owner;
 }
+bool permits_air_steering(std::uint64_t session,const NoBailSkater& owner,
+        std::uint64_t owned_ticket,bool owned_grab) noexcept {
+    if(!available(session) || (!owned_grab && interlock.blocks_flip(owner)))return false;
+    NoBailSkater current{},after{};
+    if(!no_bail_skater(current) || current!=owner)return false;
+    const auto pending=snapshot();
+    if(pending.serial && (!owned_ticket || pending.serial!=owned_ticket ||
+       pending.owner!=owner || !valid(pending)))return false;
+    const auto block=state_block(owner);
+    bool grabbing{};
+    const Lease observation{owner,block};
+    return block && (!pending.serial || pending.block==block) &&
+        state(observation,4,grabbing) && (!grabbing || owned_grab) &&
+        no_bail_skater(after) && after==owner && available(session) &&
+        snapshot().serial==pending.serial;
+}
 std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail) noexcept {
     if (!available(session)) return 0;
     const auto block=state_block(owner);

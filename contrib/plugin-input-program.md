@@ -132,6 +132,13 @@ AIR motion and native grab selectors retain precedence. Ambiguous simultaneous
 mappings emit no replacement. Original controller and physics ordering stays
 native; no script callback runs on either execution thread.
 
+Air steering uses its own native admission check, not the launch-gesture gate.
+It may coexist with this session's exact pending flip ticket, or a grab whose
+native owner, flight and original lineage are independently current. An owned
+grab with a directional selector or transition still excludes spin. Foreign
+actors, replaced animation blocks and unknown native grab state refuse output.
+This does not authorize another action while the native actor is busy.
+
 This is input delivery, not proof of a completed physical rotation, supported
 landing, correct stance interpretation or native scoring.
 

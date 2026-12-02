@@ -148,6 +148,13 @@ void release_session(std::uint64_t token) noexcept {if(token && token==fixture::
 void tick(std::uint64_t token,bool permitted) noexcept {if(token && token==fixture::session)fixture::actor_permitted=permitted;}
 bool available(std::uint64_t token) noexcept {return token && token==fixture::session && fixture::actor_permitted && fixture::native_ready;}
 bool permits_gesture(std::uint64_t token,const NoBailSkater&) noexcept {return available(token) && fixture::gesture_permitted;}
+bool permits_air_steering(std::uint64_t token,const NoBailSkater&,std::uint64_t ticket,bool owned_grab) noexcept {
+    const auto pending=fixture::delivery.snapshot(ticket);
+    using Phase=skater_control::ActionDelivery::Phase;
+    const bool owned_flip=ticket && pending.ticket==ticket &&
+        (pending.phase==Phase::requested || pending.phase==Phase::intent || pending.phase==Phase::committed);
+    return available(token) && (fixture::gesture_permitted || owned_flip || owned_grab);
+}
 std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool from_rail) noexcept {
     fixture::armed_from_rail=from_rail;
     if(!available(token))return 0;
@@ -197,6 +204,11 @@ void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,boo
 bool request(std::uint64_t value,const NoBailSkater&,std::uint64_t,const Request& physical,const Profile* profile,bool held) noexcept {
     if(!available(value) || !profile)return false;
     ++requests;selected=profile;last_request=physical;holding=held;return true;
+}
+bool continues(std::uint64_t value,const NoBailSkater& owner,std::uint64_t episode,Lineage lineage,Flight air) noexcept {
+    return available(value) && holding && selected && owner==fixture::rider &&
+        episode==last_request.air_episode.number && air==last_request.air_episode &&
+        lineage==last_request.generations;
 }
 Control controls(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept {
     return available(value) && holding && selected?selected->control():Control{};
@@ -270,6 +282,14 @@ void air_stick_cases() {
         publish(240,201);out=deliver(240);
         const int target=side==8?-31783:31783;
         check(out.left_x==target && !out.left_y,"preheld preparation spins at the first proved AIR sample");
+        pad.buttons|=0x4000;publish(241,201,1);deliver(241);
+        const auto submitted=program::status("stick");
+        check(submitted && submitted->requests==1,"rotation fixture submits its own native flip parent");
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        fixture::gesture_permitted=false;
+        publish(242,201,1);out=deliver(242);
+        check(out.left_x==target,"owned pending flip does not suppress native AIR steering");
+        fixture::gesture_permitted=true;
         for(unsigned frame=1;frame<=hz*4;++frame) {
             const auto at=240+static_cast<std::uint64_t>(frame)*1000/hz;
             publish(at,201,2);out=deliver(at);
@@ -292,6 +312,28 @@ void air_stick_cases() {
         publish(4380,201);check(program::configure("stick",config(),4380).empty(),"fresh session after OFF");
         out=deliver(4380);
         check(out.left_x==1234,"activation baselines held controls without inventing a press");
+    }
+    for(const char* profile:{"melon","nosegrab"}) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase) {
+            skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,-1,6},false,1.f/60);
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/60,false});
+        };
+        auto d=config();d.capture_buttons|=0x2000;d.capture_triggers=3;d.control_order.push_back(13);
+        auto grab=d.rules[0];grab.action=program::Action::grab;grab.grab=profile;
+        grab.pattern.steps[0].code=13;d.rules.push_back(grab);
+        publish(100,100);check(program::configure("stick",d,100).empty(),"grab steering fixture configures");
+        input::PadOutput pad{};pad.left_x=321;
+        program::observe(0,pad,100,true);
+        pad.buttons=0x2000;publish(110,201);program::observe(0,pad,110,true);
+        check(skater_actions::grabs::holding,"native owned grab fixture is active");
+        fixture::gesture_permitted=false;
+        pad.buttons|=0x100;publish(120,201);program::observe(0,pad,120,true);
+        auto out=pad;program::mask(0,out);
+        const bool selector=std::string_view(profile)=="nosegrab";
+        check(selector?(out.left_x==321 && out.right_y==-28000):(out.left_x==-31783 && out.left_y==0),
+            "owned trigger-only grab permits spin while directional grab keeps its native selector");
     }
     for(unsigned conflict:{0x200u,0x20u}) {
         prepare();skater_control::State native;

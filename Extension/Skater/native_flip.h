@@ -25,6 +25,11 @@ bool available(std::uint64_t session) noexcept;
 // Shared input execution must also respect the native grab interlock and any
 // pending actor lease. This observes ownership; it never initializes an actor.
 bool permits_gesture(std::uint64_t session,const NoBailSkater& owner) noexcept;
+// Air steering can coexist with this session's pending flip or authenticated
+// grab. owned_grab must come from grabs::continues, never a requested label.
+// It does not authorize another launch or actor and retains native owner checks.
+bool permits_air_steering(std::uint64_t session,const NoBailSkater& owner,
+    std::uint64_t owned_ticket,bool owned_grab) noexcept;
 // A delayed caller can retire only the exact lease it acquired.
 void cancel(std::uint64_t ticket) noexcept;
 std::uint64_t arm(std::uint64_t session, const NoBailSkater& owner, bool from_rail=false) noexcept;

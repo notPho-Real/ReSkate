@@ -6,6 +6,25 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Follow-up ownership review identified a real migration mismatch: the launch
+admission gate rejects an initializing flip or active grab, whereas native
+left-stick steering may coexist with this program's own action. AIR steering now
+uses a separate bounded internal admission check for the exact pending ticket or
+independently authenticated owned grab. Ground preparation retains the original
+launch gate. Directional grab selectors, foreign actors and missing native
+properties still exclude spin; no extra actor is launched.
+
+The corrected production service passes 73,700 checks, including a submitted
+flip parent and trigger-only versus directional grabs. The actual native actor
+admission implementation passes 44 checks, including foreign sessions/tickets,
+missing properties and replaced animation blocks. The preceding source
+166785f1bdc083ab2cd31f22fe5d3bcf981c34bd is undergoing full integration in
+[46972711676](https://github.com/notPho-Real/ReSkate/actions/runs/46972711676);
+it is not the corrected ownership candidate and has not been installed.
+Its matching Luau archive SHA256 is
+791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a.
+A new exact runtime build is required for this causal ownership correction.
+
 The fixed Luau program now declares LB/RB preparation and airborne rotation
 through bounded native left-stick mappings in the existing input engine.
 Ground preparation emits no rotation; fresh AIR presses have no preparation

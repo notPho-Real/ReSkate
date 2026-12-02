@@ -1226,6 +1226,21 @@ bool stick_air(const skater_control::Frame& current) noexcept {
 bool stick_ground(const skater_control::Frame& current) noexcept {
     return !current.airborne && (current.state==100 || current.state==103);
 }
+bool stick_owner() noexcept {
+    bool owned_grab{};
+    if(grab_input.active) {
+        const auto& origin=grab_input.origin;
+        owned_grab=same_grab_flight(origin,captured.origin) &&
+            grabs::continues(grab_service,rider,origin.airborne_episode,
+                {origin.owner_generation,origin.contact_generation,origin.action_generation},
+                {origin.airborne_episode,origin.air_departure});
+        const auto native=grabs::controls(grab_service,rider,origin.airborne_episode,gesture_tick);
+        if(!owned_grab || native.selector() || native.transition)return false;
+    }
+    return stick_air(captured.origin)?
+        actor::permits_air_steering(session,rider,ticket,owned_grab):
+        actor::permits_gesture(session,rider);
+}
 void observe_air_sticks(const skater_control::Frame& current,std::uint64_t now) noexcept {
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         const auto& binding=program->definition.air_sticks[index];
@@ -1249,7 +1264,8 @@ void observe_air_sticks(const skater_control::Frame& current,std::uint64_t now) 
                 stick_ground(current) && same && (captured.pad.buttons&(1u<<*binding.prepare_control));
             const bool airborne=stick_air(origin) && stick_air(current) && same;
             if((!preparation && !airborne) || grab_conflict(binding.cancel_controls) ||
-               (balance && balance->busy()) || rail_input.active || air_motion_pending.load())continue;
+               (balance && balance->busy()) || rail_input.active || air_motion_pending.load() ||
+               !stick_owner())continue;
             if(!presses.claim(binding.control,3,original.press.at,now,
                 [](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);}))continue;
             hold.sequence=original.press.sequence;hold.origin=origin;hold.active=true;
@@ -1277,13 +1293,10 @@ void observe_air_sticks(const skater_control::Frame& current,std::uint64_t now) 
     }
 }
 void apply_air_sticks(input::PadOutput& output) noexcept {
-    if(!stick_frame(captured.origin,physical_at) || !actor::permits_gesture(session,rider) ||
+    if(!stick_frame(captured.origin,physical_at) ||
        (balance && balance->busy()) || rail_input.active || reserved_turn.sequence ||
        air_motion_pending.load())return;
-    if(grab_input.active) {
-        const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
-        if(native.selector() || native.transition)return;
-    }
+    if(!stick_owner())return;
     const AirStickBinding* selected_binding{};
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         const auto& binding=program->definition.air_sticks[index];
