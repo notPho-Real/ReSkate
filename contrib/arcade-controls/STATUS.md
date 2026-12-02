@@ -37,9 +37,21 @@ This is not a new input delay or an enlarged physical acceptance threshold.
 The preceding observer extraction is published as
 ecabadcec4043e009e1cd1789bef58638bdca360,
 [CI46800801877](https://github.com/notPho-Real/ReSkate/actions/runs/46800801877).
-Targeted, policy, Linux, Mac and full Windows test gates passed; runtime
-compilation was still running at this checkpoint. No new DLL identity or
-native gameplay acceptance is claimed. No Deck session was opened.
+All required gates passed, including full Windows tests, runtime compilation
+and experimental installer packaging. Runtime archive15566344085 is26,893,604
+bytes, SHA256 b97bb392ca5ed99ad84ee5f29cb13fba46ef473ac365587658fee9be95959a17.
+Deck package archive15566389013 is27,138,725 bytes, SHA256
+0591847ce0afd942aeec4c5c757f1aee96336e0cbaed6d2362853e42abd70f6f.
+Launcher archive15567960351 has SHA256
+b5af74614789ce06fc8d6602561afb1d8565be57e2200a05336b4c845f7bf75b.
+These are archive identities, not measured installed DLL identities or native
+gameplay acceptance. No Deck session was opened.
+
+The connected contact/root history and preserved timestep tolerance are
+published through7d3dc83fba89a2c0bcbcff8f7aaa25c7d6345fe2.
+[CI46803141809](https://github.com/notPho-Real/ReSkate/actions/runs/46803141809)
+is still running; it must establish its own Windows host/runtime/package results.
+The S16 Switch diagnostic remains isolated and has no open hardware authority.
 
 Remaining: finish Lua vert flight/landing policy and its connection to bounded
 native execution, activate the representative standalone gameplay package,
@@ -68,8 +80,9 @@ from the same callback as the original input/context, behind the existing
 physics/geometry permissions. Missing data is unknown; owner replacement
 denies old-session access. Duplicate dispatch and client polling cannot
 resample the interval. The existing Pivot read is shared, not duplicated.
-This is a migration dependency, not vert gameplay acceptance. The later connection above supplies wheel/contact observations; the Lua vert
-controller remains unfinished.
+This is a migration dependency, not vert gameplay acceptance. The later
+connection above supplies wheel/contact observations; the Lua vert controller
+remains unfinished.
 
 The plugin-only batch migrates ramp-support qualification to
 ramp_support.lua. The existing parity harness compares it with the retained
