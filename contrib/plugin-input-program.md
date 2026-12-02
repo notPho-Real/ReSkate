@@ -355,9 +355,41 @@ samples contain no vectors. Known samples contain three-number arrays:
 board_position, board_up and board_forward from the native board-reference
 body (body8), and velocity from the existing physics reader (board-root
 velocity while riding). Board-reference position is not the board-root
-position; it is not a wheel contact or ramp clearance proof. Consumers must
-not substitute it for those observations. Without the geometry permission,
+position. root_known and, when true, root_position separately report the
+authenticated motion-root body0 position. Missing root data never falls back
+to body8. Neither position is a wheel contact or ramp clearance proof. Without the geometry permission,
 the entire motion field is omitted even if the service supplies a sample.
+
+A definition can independently request observe_contacts=true, with the same
+input, skater.read, events.physics and events.physics.geometry permissions.
+It acquires its own bounded subscription to the original board-contact
+processor. Reconfiguration replaces that subscription; disable, bail, unload
+and native owner replacement release it. Another consumer disabling its own
+subscription cannot revoke this one.
+
+With both physics permissions each history row also includes contacts.
+Unknown samples contain only known=false. Known samples retain the original
+publication identity, sampled_at, seconds, state, state_after and at most64
+records. Publication is an exact decimal string; sampled_at is not renewed by
+the history reader. Native state and timestep must agree with the original
+physics row. The existing100ms contact freshness bound and exact cross-worker
+record corroboration remain in force. These are guarded native observations,
+not an atomic world snapshot.
+
+Each record contains point/normal arrays, bone, kind, categories,
+packed_material, identity_valid, static_body, categories_known and owner_known.
+world_group, shape_group, body_group and owner_group are small integers that
+compare identities only inside this publication. Zero means unavailable.
+They expose neither pointers nor persistent world/entity IDs. Consumers must
+not compare them across publications or pass them as native action authority.
+Owner facts use the existing authenticated allocation/generation and owner
+table checks; absent ownership stays unknown, even on static geometry.
+
+No Luau runs in the contact hook. The original native processor runs exactly
+once with unchanged arguments. The256-interval native history is fixed-size;
+the client makes a bounded heap copy of at most32 intervals to avoid large
+contact pages on its stack. Permission denial precedes native configuration;
+without either physics permission the entire contacts field is omitted.
 
 Native context exposes contact bits and request_flags as observations only.
 They are not interpreted as a relative Switch stance or confirmed balance.

@@ -33,6 +33,8 @@ struct Step {
     // separate nine-body pool: rig bone8 is a forearm, and board body0 is the
     // motion root. Neither is interchangeable with this physical board pose.
     std::optional<Pose> board_reference;
+    // Board pool body0, the motion root. Never substitute body8 translation.
+    std::optional<Pose> board_root;
     skater_body::Contacts body; // what each body touched in the step
 };
 
@@ -41,10 +43,10 @@ namespace detail {
 // this in the original physics callback. Keep the existing native pool and
 // per-body ownership checks together so a replaced holder cannot rebind a pose.
 template<class Reader>
-std::optional<Step::Pose> read_board_reference_pose(Reader&& read,const NoBailSkater& skater) noexcept {
+std::optional<Step::Pose> read_board_pose(Reader&& read,const NoBailSkater& skater,std::size_t index) noexcept {
     namespace state=game::build::v20260929::skater_state;
     namespace body=game::build::v20260929::skater_body;
-    namespace source=game::build::v20260929::client_source_spawn;
+    if(index>=state::board_body_count)return std::nullopt;
     std::uintptr_t holder{},physics{},type{},bodies{},owner{};
     std::uint32_t count{};
     if(!read(skater.core+state::board_holder_offset,holder) || !holder ||
@@ -52,8 +54,7 @@ std::optional<Step::Pose> read_board_reference_pose(Reader&& read,const NoBailSk
         !read(physics,type) || type!=skater.base+state::board_physics_vtable ||
         !read(physics+state::physics_bodies_offset,bodies) || !bodies ||
         !read(bodies,count) || count!=state::board_body_count)return std::nullopt;
-    static_assert(source::reference_body_index<state::board_body_count);
-    const auto at=bodies+source::reference_body_index*state::physics_body_size;
+    const auto at=bodies+index*state::physics_body_size;
     Step::Pose pose;
     if(!read(at+state::body_owner_offset,owner) || owner!=physics ||
         !read(at+body::body_transform_offset,pose.transform) ||
@@ -73,6 +74,14 @@ std::optional<Step::Pose> read_board_reference_pose(Reader&& read,const NoBailSk
         !read(bodies,after_count) || after_count!=count ||
         !read(at+state::body_owner_offset,after) || after!=physics)return std::nullopt;
     return pose;
+}
+template<class Reader>
+std::optional<Step::Pose> read_board_reference_pose(Reader&& read,const NoBailSkater& skater) noexcept {
+    return read_board_pose(read,skater,game::build::v20260929::client_source_spawn::reference_body_index);
+}
+template<class Reader>
+std::optional<Step::Pose> read_board_root_pose(Reader&& read,const NoBailSkater& skater) noexcept {
+    return read_board_pose(read,skater,game::build::v20260929::skater_state::board_root_body);
 }
 }
 

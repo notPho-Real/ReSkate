@@ -192,10 +192,11 @@ void physical_board_reference_reader() {
     namespace state=dingosdk::game::build::v20260929::skater_state;
     namespace body=dingosdk::game::build::v20260929::skater_body;
     namespace source=dingosdk::game::build::v20260929::client_source_spawn;
-    for(unsigned fault=0;fault<14;++fault) {
+    for(bool root:{false,true})for(unsigned fault=0;fault<14;++fault) {
         const dingosdk::NoBailSkater owner{0x10000000,0x20000,0x30000,0x40000,0x50000};
         constexpr std::uintptr_t holder=0x60000,physics=0x70000,parts=0x80000;
-        const auto reference=parts+source::reference_body_index*state::physics_body_size;
+        const auto index=root?state::board_root_body:source::reference_body_index;
+        const auto reference=parts+index*state::physics_body_size;
         std::map<std::uintptr_t,std::vector<unsigned char>> memory;
         std::map<std::uintptr_t,unsigned> reads;
         const auto put=[&](std::uintptr_t at,const auto& value) {
@@ -228,13 +229,14 @@ void physical_board_reference_reader() {
             if(found==memory.end() || found->second.size()!=sizeof(value))return false;
             std::memcpy(&value,found->second.data(),sizeof(value));return true;
         };
-        const auto observed=dingosdk::skater_physics::detail::read_board_reference_pose(read,owner);
+        const auto observed=root?dingosdk::skater_physics::detail::read_board_root_pose(read,owner):
+            dingosdk::skater_physics::detail::read_board_reference_pose(read,owner);
         check(observed.has_value()==(fault==0),"physical board pose rejects invalid or replaced native pool, body and matrix");
         if(observed)check(observed->transform==pose.transform && observed->velocity==pose.velocity,
-            "physical board observation reads reference8 from the nine-body board pool");
+            "physical board observation reads the selected body from the nine-body board pool");
         check(!reads.contains(owner.rig+state::rig_physics_offset) &&
-            !reads.contains(parts+body::body_transform_offset),
-            "rig forearm8 and board root0 are never substituted for the board orientation reference");
+            !reads.contains(parts+(root?source::reference_body_index:state::board_root_body)*state::physics_body_size+body::body_transform_offset),
+            "rig forearm8, board root0 and board reference8 are never interchanged");
     }
 }
 }

@@ -6,32 +6,44 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-The next native-contact extraction is source-implemented and offline-tested;
-Windows compilation and packaging are pending for this commit. The original
-board processor now has one shared read-only observer with separately owned
-subscriptions. Legacy wallplant/material consumers retain their diagnostic
-serials, collision-response path and authentication checks. Releasing those
-consumers does not revoke another subscriber. New subscriptions cannot inherit
-an earlier publication; retired callbacks cannot publish into a resumed owner.
-The native processor still runs exactly once with unchanged arguments.
+The original-physics contact connection is now source-implemented and
+offline-tested. A plugin can request its own permission-gated subscription,
+retaining original completed wheel-contact publications alongside the captured
+input and native context. Reconfiguration, OFF, bail and owner replacement
+retire that subscription. Legacy consumer cleanup cannot revoke it.
 
-Verification: all nine affected local suites pass (contact observer, controller
-program, supported turn, Lua ramp/native program, contact owner, collision
-response, wallplant runtime and vert). The complete production observer plus
-actual legacy subscription adapter passes 49 strict ASan/UBSan checks, including
-30/60/120 Hz, stale/mutated cross-worker records, owner replacement and cleanup.
-No native gameplay result is claimed for this extraction. No Deck session was
-opened. This commit adds no plugin memory access or new movement actuator.
+Lua receives authenticated contact facts and publication-local identity groups,
+never native pointers or action authority. The existing static-world owner
+reader is shared unchanged; missing metadata remains unknown. Body0 root
+position is reported separately from body8's orientation-reference position.
+The ramp policy now consumes this history format, preserving its original
+geometry thresholds and rejecting stale, foreign-state or unsupported records.
+The fixed native history performs no per-step allocation; bounded client pages
+are copied on the heap.
 
-Remaining connection: attach an independently owned observer subscription to
-the plugin's original physics history, expose authenticated pointer-free
-contact facts behind physics/geometry permissions, and retain board-root
-position separately from the body8 orientation reference. Then connect the Lua
-vert policy and perform exact-candidate native regressions. The accepted Core
-and integrated gameplay receipts below remain unchanged.
+Verification: eleven affected local suites pass. The production contact observer,
+projection and actual legacy adapter pass57 strict ASan/UBSan checks; the native
+control program passes43,017. Lua ramp parity and history-adapter checks total
+3,588. Native root/reference readers reject invalid pools, changed owners and
+bad matrices. Actual Lua API and permission-denial test translation units compile
+locally; their Windows execution is pending for this connection.
 
-Latest plugin source is 9c930689722a05825609cb9a4b1ae1e57f17c90e.
-Latest compiled runtime is a0d060d6f909fcfadb1c6d66b55c07f62eddbe22.
+The preceding observer extraction is published as
+ecabadcec4043e009e1cd1789bef58638bdca360,
+[CI46800801877](https://github.com/notPho-Real/ReSkate/actions/runs/46800801877).
+Targeted, policy, Linux and Mac gates passed; full Windows tests and runtime
+compilation were still running at this checkpoint. No new DLL identity or
+native gameplay acceptance is claimed. No Deck session was opened.
+
+Remaining: finish Lua vert flight/landing policy and its connection to bounded
+native execution, activate the representative standalone gameplay package,
+then run exact-candidate native regressions. The accepted Core and integrated
+gameplay receipts below remain unchanged. This is not yet owner-ready.
+
+## Previous compiled checkpoint
+
+The prior plugin source is 9c930689722a05825609cb9a4b1ae1e57f17c90e.
+The previous fully green compiled runtime is a0d060d6f909fcfadb1c6d66b55c07f62eddbe22.
 All required [46791915844](https://github.com/notPho-Real/ReSkate/actions/runs/46791915844)
 gates passed: targeted and full Windows tests, Linux/Mac checks, runtime and
 experimental installer packaging. The later plugin-only parity batch passed
@@ -50,8 +62,8 @@ from the same callback as the original input/context, behind the existing
 physics/geometry permissions. Missing data is unknown; owner replacement
 denies old-session access. Duplicate dispatch and client polling cannot
 resample the interval. The existing Pivot read is shared, not duplicated.
-This is a migration dependency, not vert gameplay acceptance. Wheel/contact
-geometry qualification and the Lua vert controller remain unfinished.
+This is a migration dependency, not vert gameplay acceptance. The later connection above supplies wheel/contact observations; the Lua vert
+controller remains unfinished.
 
 The plugin-only batch migrates ramp-support qualification to
 ramp_support.lua. The existing parity harness compares it with the retained
@@ -61,15 +73,11 @@ normal/spacing boundaries and invalid data. Binary32 operation ordering and
 physical thresholds are preserved. The policy does not execute movement,
 claim triggers or infer contact from board pose.
 
-The remaining contact-stream dependency is concrete: legacy riding_support
-requires completed board collision publication, current-handle authentication
-and (on a different worker) exact re-reading of the same board records.
-Its existing capture is gated by legacy collision/material subscribers.
-The plugin must receive that authenticated observation through a reusable
-read-only subscription; enabling the legacy mode or accepting a cached pose
-would not satisfy this requirement. Root position must also remain distinct
-from the motion sample's body8 reference position. No new hardware trial is
-needed to implement this connection.
+The dependency identified at that checkpoint was independent access to the
+completed board collision publication, current-handle authentication and exact
+cross-worker record corroboration. The connection above now provides those
+facts without enabling the legacy gameplay mode or substituting a cached pose.
+Its native execution and callback cost still require exact-candidate checks.
 
 The preceding c9e7a48401bd613821732a8349396e489598d0fb passed all required
 [46782672386](https://github.com/notPho-Real/ReSkate/actions/runs/46782672386)

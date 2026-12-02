@@ -1,5 +1,6 @@
 #pragma once
 #include "no_bail.h"
+#include "Engine/Game/Skater/contact_sample.h"
 #include "Engine/Game/World/body_hit_identity.h"
 #include <array>
 
@@ -64,6 +65,10 @@ bool start(std::uintptr_t image_base) noexcept;
 std::uint64_t acquire(Listener listener=nullptr) noexcept;
 void release(std::uint64_t subscription) noexcept;
 Snapshot riding_support(std::uint64_t subscription,const NoBailSkater&,std::uint64_t now) noexcept;
+// Copied facts for original physics history; native pointers never cross this
+// boundary. Not an admission token or a substitute for current support checks.
+skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkater&,std::uint64_t now) noexcept;
+
 // Internal shared authenticated readers, also used by the rig-contact adapter.
 namespace detail {
 bool qualify(Contact&) noexcept;

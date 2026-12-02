@@ -1,5 +1,6 @@
 #include "native_contacts.h"
 #include "Engine/Game/World/contact_provider.h"
+#include "Engine/Game/World/contact_owner_read.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/20260929/arcade_wall_contact.h"
@@ -25,7 +26,7 @@ namespace s=game::build::v20260929::skater_state;
 using Handle=body_hit_identity::NativeHandle;
 using BoardProcess=void(*)(std::uintptr_t,float,const void*);
 BoardProcess original_board{};
-std::atomic<bool> ready{};
+std::atomic<bool> ready{},owners_ready{};
 std::uintptr_t image{};
 std::mutex mutex,start_mutex;
 struct Reader {std::uint64_t token{};Listener listener{};Snapshot latest{};};
@@ -203,6 +204,10 @@ bool start(std::uintptr_t base) noexcept {
     for(const auto& contract:b::contracts)if(!fingerprint(contract))return false;
     if(!fingerprint(rc::shape_valid)||!fingerprint(rc::body_valid)||
        !fingerprint(r::shape_in_categories)||!fingerprint(c::motion_fixed_contract))return false;
+    bool owner_contracts=true;
+    for(const auto& contract:game::build::v20260929::physics_owner::contracts)
+        owner_contracts=owner_contracts && fingerprint(contract);
+    owners_ready.store(owner_contracts,std::memory_order_release);
     void* relay{};
     auto* target=reinterpret_cast<void*>(base+c::board_process);
     if(hook_prepare(target,reinterpret_cast<void*>(&hooked_board),&relay)!=HookOk)return false;
@@ -256,4 +261,66 @@ Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std
         reader.latest.serial==value.serial)return value;
     return {};
 }
+namespace {
+struct WorldOwner {
+    Handle body{};
+    std::uintptr_t store{};
+    std::uint32_t index{},generation{},kind{};
+    std::uint64_t value{};
+    bool operator==(const WorldOwner&) const = default;
+};
+bool current(const Contact& contact) noexcept {
+    auto again=contact;
+    return contact.identity_valid && detail::qualify(again) && again.world_store==contact.world_store &&
+        again.body==contact.body && again.static_body==contact.static_body &&
+        again.categories_known==contact.categories_known && again.categories==contact.categories;
+}
+bool world_owner(const Contact& contact,WorldOwner& out) noexcept {
+    out={};
+    if(!owners_ready.load(std::memory_order_acquire) || !contact.static_body ||
+       !contact.categories_known || !current(contact))return false;
+    return contact_owner_read::observe(contact.shape,contact.body,contact.world_store,
+        [](auto at,auto& value){return read(at,value);},[&]{return current(contact);},out,true);
+}
+}
+skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
+    const auto raw=riding_support(subscription,owner,now);
+    if(!raw.valid || raw.count>raw.contacts.size())return {};
+    skater_control::ContactSample result;
+    result.known=true;result.publication=raw.serial;result.sampled_at=raw.sampled_at;
+    result.seconds=raw.seconds;result.state=raw.state;result.state_after=raw.state_after;result.count=raw.count;
+    std::array<WorldOwner,64> owners{};
+    for(std::size_t i=0;i<raw.count;++i) {
+        const auto& hit=raw.contacts[i];auto& fact=result.contacts[i];
+        fact.point=hit.point;fact.normal=hit.normal;fact.bone=hit.bone;fact.kind=hit.kind;
+        fact.categories=hit.categories;fact.categories_known=hit.categories_known;
+        fact.packed_material=hit.packed_material;
+        fact.identity_valid=current(hit);fact.static_body=fact.identity_valid && hit.static_body;
+        if(!fact.identity_valid)continue;
+        fact.owner_known=world_owner(hit,owners[i]);
+        const auto group=static_cast<std::uint32_t>(i+1);
+        fact.world_group=fact.shape_group=fact.body_group=group;
+        if(fact.owner_known)fact.owner_group=group;
+        for(std::size_t prior=0;prior<i;++prior) {
+            const auto& other=raw.contacts[prior];const auto& other_fact=result.contacts[prior];
+            if(!other_fact.identity_valid)continue;
+            if(other.shape.world==hit.shape.world)fact.world_group=other_fact.world_group;
+            if(other.shape==hit.shape)fact.shape_group=other_fact.shape_group;
+            if(other.body==hit.body)fact.body_group=other_fact.body_group;
+            if(fact.owner_known && other_fact.owner_known && owners[prior]==owners[i])
+                fact.owner_group=other_fact.owner_group;
+        }
+    }
+    // Retain no observation if another original processor invocation or owner
+    // replacement superseded it while the complete owner facts were gathered.
+    const auto after=riding_support(subscription,owner,now);
+    if(!after.valid || after.serial!=raw.serial)return {};
+    for(std::size_t i=0;i<raw.count;++i) {
+        if(result.contacts[i].identity_valid && !current(raw.contacts[i]))return {};
+        WorldOwner checked{};
+        if(result.contacts[i].owner_known && (!world_owner(raw.contacts[i],checked) || checked!=owners[i]))return {};
+    }
+    return result;
+}
+
 }

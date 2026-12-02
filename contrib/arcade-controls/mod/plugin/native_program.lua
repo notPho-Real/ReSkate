@@ -15,7 +15,7 @@ function Program.definition(controller)
     assert(type(controller) == "number" and controller % 1 == 0
         and controller >= 0 and controller <= 3, "an original controller is required")
     local definition = {
-        controller = controller, observe_motion = true,
+        controller = controller, observe_motion = true, observe_contacts = true,
         capture_buttons = 0xf000, capture_triggers = 3, capture_axes = 12,
         gates = {positive_x=13057, negative_x=12800,
             positive_y=12800, negative_y=13057, trigger=31},

@@ -63,4 +63,28 @@ end
 function Ramp.riding(state,contacts)
     return (state==100 or state==103) and (contacts==0x4000 or contacts==0x8000 or contacts==0xc000)
 end
+-- The SDK groups identities only within this original publication. These
+-- copied facts may qualify origin geometry; they cannot authorize movement.
+function Ramp.from_step(row)
+    if type(row)~="table" then return nil end
+    local m,c,n=row.motion,row.contacts,row.context
+    if not m or not m.known or not m.root_known or not c or not c.known or not n
+        or c.state~=n.state or c.state_after~=n.state or c.seconds~=row.seconds
+        or type(c.sampled_at)~="number" or type(row.at)~="number" or c.sampled_at>row.at
+        or row.at-c.sampled_at>100 or not Ramp.riding(n.state,n.contacts)
+        or type(c.records)~="table" or #c.records>64 then return nil end
+    local contacts={}
+    for _,hit in c.records do
+        if hit.identity_valid and hit.static_body and hit.categories_known and hit.owner_known
+            and type(hit.bone)=="number" and hit.bone>=0 and hit.bone<4
+            and hit.kind~=4 and hit.kind~=5 and hit.kind~=8 and hit.kind~=11
+            and type(hit.world_group)=="number" and hit.world_group>0 and hit.world_group<=64
+            and type(hit.shape_group)=="number" and hit.shape_group>0 and hit.shape_group<=64
+            and type(hit.owner_group)=="number" and hit.owner_group>0 and hit.owner_group<=64 then
+            table.insert(contacts,{point=hit.point,normal=hit.normal,
+                shape={world=tostring(hit.world_group),index=hit.shape_group},owner=tostring(hit.owner_group)})
+        end
+    end
+    return Ramp.qualify(contacts,m.root_position,m.board_up)
+end
 return Ramp

@@ -7,6 +7,7 @@
 #include "Engine/Game/Skater/flip_catalog.h"
 #include "Engine/Game/Skater/balance_execution.h"
 #include "Engine/Game/Skater/native_control_state.h"
+#include "Engine/Game/Skater/contact_sample.h"
 #include <array>
 #include <optional>
 #include <string>
@@ -45,6 +46,7 @@ struct Definition {
     std::optional<input::AxisProjection> axis_projection;
     std::optional<skater_control::BalancePolicy> balance;
     std::optional<skater_control::SupportTurnPolicy> support_turn;
+    bool observe_contacts{}; // Original completed wheel-contact observations.
     bool observe_motion{}; // Opt-in original physics geometry; no extra native writer.
     std::vector<unsigned> control_order;
     std::array<std::int16_t,8> direction_order{};
@@ -83,6 +85,8 @@ struct Capture {
 struct MotionSample {
     bool known{};
     std::array<float,3> board_position{},board_up{},board_forward{},velocity{};
+    bool root_known{};
+    std::array<float,3> root_position{};
 };
 struct PhysicsStep {
     std::uint64_t at{},sequence{};
@@ -92,13 +96,16 @@ struct PhysicsStep {
     Capture input{};
     skater_control::BalanceReceipt balance{};
     MotionSample motion{};
+    skater_control::ContactSample contacts{};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };
     State state{};
     StepCursor cursor{};
     std::uint64_t lost{};
-    std::array<PhysicsStep,32> rows{};
+    // Client-side copy: avoid placing all 32 full contact records on the stack.
+    // The physics ring itself stays fixed-capacity and allocation-free.
+    std::vector<PhysicsStep> rows=std::vector<PhysicsStep>(32);
     std::size_t count{};
 };
 // Read-only original physics intervals and their original captured controls.

@@ -122,7 +122,8 @@ int configure(lua_State* L) {
     }
     lua_pop(L,1);
     definition.observe_motion=boolean_field(L,1,"observe_motion");
-    if(definition.observe_motion) {
+    definition.observe_contacts=boolean_field(L,1,"observe_contacts");
+    if(definition.observe_motion || definition.observe_contacts) {
         need(L,plugin,"input","reskate.input.program");
         need(L,plugin,"skater.read","reskate.input.program");
         need(L,plugin,"events.physics","reskate.input.program");
@@ -376,6 +377,33 @@ void motion_sample(lua_State* L,const control_program::MotionSample& sample) {
     };
     vector("board_position",sample.board_position);vector("board_up",sample.board_up);
     vector("board_forward",sample.board_forward);vector("velocity",sample.velocity);
+    field_bool(L,"root_known",sample.root_known);
+    if(sample.root_known)vector("root_position",sample.root_position);
+}
+void contact_sample(lua_State* L,const skater_control::ContactSample& sample) {
+    lua_createtable(L,0,7);field_bool(L,"known",sample.known);
+    if(!sample.known)return;
+    identity(L,"publication",sample.publication);field_number(L,"sampled_at",static_cast<double>(sample.sampled_at));
+    field_number(L,"seconds",sample.seconds);field_number(L,"state",sample.state);
+    field_number(L,"state_after",sample.state_after);
+    lua_createtable(L,static_cast<int>(sample.count),0);
+    for(std::size_t i=0;i<std::min(sample.count,sample.contacts.size());++i) {
+        const auto& contact=sample.contacts[i];lua_createtable(L,0,14);
+        const auto vector=[&](const char* name,const std::array<float,3>& value) {
+            lua_createtable(L,3,0);
+            for(int n=0;n<3;++n){lua_pushnumber(L,value[static_cast<std::size_t>(n)]);lua_rawseti(L,-2,n+1);}
+            lua_setfield(L,-2,name);
+        };
+        vector("point",contact.point);vector("normal",contact.normal);
+        field_number(L,"bone",contact.bone);field_number(L,"kind",contact.kind);
+        field_number(L,"categories",contact.categories);field_number(L,"packed_material",contact.packed_material);
+        field_bool(L,"identity_valid",contact.identity_valid);field_bool(L,"static_body",contact.static_body);
+        field_bool(L,"categories_known",contact.categories_known);field_bool(L,"owner_known",contact.owner_known);
+        field_number(L,"world_group",contact.world_group);field_number(L,"shape_group",contact.shape_group);
+        field_number(L,"body_group",contact.body_group);field_number(L,"owner_group",contact.owner_group);
+        lua_rawseti(L,-2,static_cast<int>(i+1));
+    }
+    lua_setfield(L,-2,"records");
 }
 void step_cursor(lua_State* L,const control_program::StepCursor& value) {
     lua_createtable(L,0,3);
@@ -410,6 +438,7 @@ int steps(lua_State* L) {
         balance_receipt(L,row.balance);lua_setfield(L,-2,"balance");
         if(plugin.has("events.physics") && plugin.has("events.physics.geometry")) {
             motion_sample(L,row.motion);lua_setfield(L,-2,"motion");
+            contact_sample(L,row.contacts);lua_setfield(L,-2,"contacts");
         }
         lua_rawseti(L,-2,static_cast<int>(index+1));
     }

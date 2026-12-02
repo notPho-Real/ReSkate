@@ -6,6 +6,8 @@
 #include "Extension/Skater/native_held_flip.h"
 #include "Extension/Skater/trick_gestures.h"
 #include "Extension/Skater/skater_physics.h"
+#include "Extension/Skater/native_contacts.h"
+#include <set>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -22,6 +24,7 @@ int selection{};bool armed_from_rail{};
 float body_angle{},board_angle{};
 bool motion_available=true,motion_missing=false,motion_state_mismatch=false,motion_owner_changed=false;
 unsigned motion_reads{};
+bool root_missing{},root_nonfinite{};
 std::array<float,3> motion_position{11,22,33},motion_velocity{4,5,6};
 control_observer::Listener listener{};
 bool catalog_ready=true,gesture_permitted=true;
@@ -66,7 +69,32 @@ Step read_step(const NoBailSkater&,float seconds,bool wipeout) noexcept {
     result.velocity=fixture::motion_velocity;
     board.transform[8]=std::sin(fixture::board_angle);board.transform[10]=std::cos(fixture::board_angle);
     body.transform[8]=std::sin(fixture::body_angle);body.transform[10]=std::cos(fixture::body_angle);
-    result.board_reference=board;result.poses[skater_body::index(skater_body::Bone::hips)]=body;return result;
+    result.board_reference=board;
+    if(!fixture::root_missing) {
+        auto root=board;root.transform[12]=fixture::root_nonfinite?std::numeric_limits<float>::quiet_NaN():44;
+        root.transform[13]=55;root.transform[14]=66;result.board_root=root;
+    }
+    result.poses[skater_body::index(skater_body::Bone::hips)]=body;return result;
+}
+}
+namespace contact_fixture {
+bool ready=true;
+std::uint64_t next_token{};
+unsigned reads{};
+std::set<std::uint64_t> active;
+dingosdk::skater_control::ContactSample value;
+}
+namespace dingosdk::native_contacts {
+bool start(std::uintptr_t) noexcept {return contact_fixture::ready;}
+std::uint64_t acquire(Listener) noexcept {
+    if(!contact_fixture::ready)return 0;
+    const auto token=++contact_fixture::next_token;contact_fixture::active.insert(token);return token;
+}
+void release(std::uint64_t token) noexcept {contact_fixture::active.erase(token);}
+skater_control::ContactSample sample(std::uint64_t token,const NoBailSkater& owner,std::uint64_t) noexcept {
+    ++contact_fixture::reads;
+    return contact_fixture::active.contains(token) && owner==fixture::rider?
+        contact_fixture::value:skater_control::ContactSample{};
 }
 }
 namespace dingosdk::tricks {
@@ -812,6 +840,8 @@ int main(){
         motion_page=program::steps("test",motion_cursor,base+5);
         check(motion_page && motion_page->count==1 && motion_page->rows[0].motion.known &&
             motion_page->rows[0].motion.board_position==fixture::motion_position &&
+            motion_page->rows[0].motion.root_known &&
+            motion_page->rows[0].motion.root_position==std::array<float,3>{44,55,66} &&
             motion_page->rows[0].motion.velocity==fixture::motion_velocity &&
             motion_page->rows[0].motion.board_up==std::array<float,3>{0,1,0} &&
             motion_page->rows[0].seconds==1.0f/static_cast<float>(rate) &&
@@ -824,6 +854,17 @@ int main(){
         check(motion_page->rows[0].motion.board_position[0]==11 && fixture::motion_reads==reads_before+1,
             "client input, repeated reads and duplicate dispatch cannot replace recorded geometry");
         fixture::motion_position[0]=11;
+        for(unsigned root_case=0;root_case<2;++root_case) {
+            motion_cursor=motion_page->cursor;
+            fixture::root_missing=root_case==0;fixture::root_nonfinite=root_case==1;
+            fixture::step(base+8+root_case,rate);
+            motion_page=program::steps("test",motion_cursor,base+10+root_case);
+            check(motion_page && motion_page->count==1 && motion_page->rows[0].motion.known &&
+                !motion_page->rows[0].motion.root_known &&
+                motion_page->rows[0].motion.board_position==fixture::motion_position,
+                "missing root stays unknown without substituting the board reference");
+        }
+        fixture::root_missing=fixture::root_nonfinite=false;
         for(unsigned motion_case=0;motion_case<5;++motion_case) {
             motion_cursor=motion_page->cursor;
             fixture::motion_missing=motion_case==0;
@@ -831,8 +872,8 @@ int main(){
             fixture::motion_state_mismatch=motion_case==2;
             if(motion_case==3)fixture::motion_velocity[0]=std::numeric_limits<float>::quiet_NaN();
             fixture::motion_owner_changed=motion_case==4;
-            fixture::step(base+8+motion_case,rate);
-            motion_page=program::steps("test",motion_cursor,base+13+motion_case);
+            fixture::step(base+12+motion_case,rate);
+            motion_page=program::steps("test",motion_cursor,base+17+motion_case);
             check(motion_case==4 ? !motion_page :
                 (motion_page && motion_page->count==1 && !motion_page->rows[0].motion.known),
                 "unavailable motion is unknown and a replaced native owner cannot read the stream");
@@ -844,6 +885,65 @@ int main(){
         fixture::step(base+30,rate,true);
         check(fixture::motion_reads==stopped_reads && !program::steps("test",motion_cursor,base+31),
             "OFF revokes motion observation and retained access");
+    }
+    // The shared producer is tested separately with actual native reads.
+    // Here verify program ownership and original interval retention.
+    for(unsigned rate:{30u,60u,120u}) {
+        program::cancel_all();setup_ground();
+        auto contact_definition=launch;
+        const auto base=330000u+rate*100u;
+        check(program::configure("test",contact_definition,base).empty(),"contact opt-out configures");
+        auto contact_cursor=program::status("test")->physics_cursor;
+        const auto reads=contact_fixture::reads;
+        fixture::step(base+1,rate);
+        auto contacts_page=program::steps("test",contact_cursor,base+2);
+        check(contact_fixture::active.empty() && contact_fixture::reads==reads &&
+            !contacts_page->rows[0].contacts.known,"opt-out performs no contact subscription or read");
+        contact_definition.observe_contacts=true;
+        contact_fixture::ready=false;
+        check(!program::configure("test",contact_definition,base+3).empty() && program::status("test") &&
+            contact_fixture::active.empty(),"unavailable contacts preserve working prior program");
+        contact_fixture::ready=true;
+        check(program::configure("test",contact_definition,base+4).empty() &&
+            contact_fixture::active.size()==1,"opt-in owns one independent contact subscription");
+        contact_cursor=program::status("test")->physics_cursor;
+        auto& data=contact_fixture::value;data={};data.known=true;data.publication=17;
+        data.sampled_at=base+4;data.seconds=1.f/static_cast<float>(rate);
+        data.state=data.state_after=100;data.count=1;data.contacts[0].point={1,2,3};
+        fixture::step(base+5,rate);
+        contacts_page=program::steps("test",contact_cursor,base+6);
+        check(contacts_page->count==1 && contacts_page->rows[0].contacts.known &&
+            contacts_page->rows[0].contacts.publication==17 && contacts_page->rows[0].contacts.sampled_at==base+4 &&
+            contacts_page->rows[0].contacts.contacts[0].point==std::array<float,3>{1,2,3},
+            "history retains completed native publication identity and age without retagging");
+        data.contacts[0].point={9,9,9};
+        check(program::steps("test",contact_cursor,base+7)->rows[0].contacts.contacts[0].point[0]==1 &&
+            contact_fixture::reads==reads+1,"client reads neither resample nor replace retained contacts");
+        for(unsigned fault=0;fault<5;++fault) {
+            contact_cursor=contacts_page->cursor;
+            data.known=fault!=0;data.state=fault==1?103:100;data.state_after=fault==2?103:100;
+            data.seconds=fault==3?.5f:1.f/static_cast<float>(rate);
+            data.sampled_at=fault==4?base+100:base+4;
+            fixture::step(base+8+fault,rate);
+            contacts_page=program::steps("test",contact_cursor,base+13+fault);
+            check(!contacts_page->rows[0].contacts.known,"unknown, changed state, cadence or future contacts remain unknown");
+        }
+        const auto old_token=*contact_fixture::active.begin();
+        contact_fixture::ready=false;
+        check(!program::configure("test",contact_definition,base+19).empty() &&
+            contact_fixture::active.contains(old_token) && program::status("test")->enabled,
+            "failed replacement does not revoke the existing contact subscription");
+        contact_fixture::ready=true;
+        check(program::configure("test",contact_definition,base+20).empty() &&
+            contact_fixture::active.size()==1 && !contact_fixture::active.contains(old_token),
+            "reconfigure retires previous contact subscription without inheriting publication");
+        if(rate==30)program::cancel_all();
+        else if(rate==60)fixture::step(base+21,rate,true);
+        else {
+            fixture::rider={9,2,3,4,5};fixture::step(base+21,rate);fixture::rider={1,2,3,4,5};
+        }
+        check(contact_fixture::active.empty() && !program::steps("test",contact_cursor,base+22),
+            "OFF, bail and owner replacement release contact subscription and retained access");
     }
     auto projected=definition();
     projected.axis_projection=input::AxisProjection{12800,13057,3,2,false};

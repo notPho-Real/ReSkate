@@ -87,6 +87,7 @@ void fingerprints() {
     using test_io::put;const auto base=test_io::owner.base;
     for(const auto& pin:c::board_contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:b::contracts)put(base+pin.rva,pin.bytes);
+    for(const auto& pin:game::build::v20260929::physics_owner::contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:{game::build::v20260929::remote_collision::shape_valid,
             game::build::v20260929::remote_collision::body_valid,r::shape_in_categories,c::motion_fixed_contract})
         put(base+pin.rva,pin.bytes);
@@ -143,6 +144,44 @@ int main() {
         value.contacts[0].categories_known && value.contacts[0].categories==32 &&
         value.contacts[0].body==body_hit_identity::NativeHandle{world,4,5},"authenticated allocated body, generation, mobility and category");
     check(invalidations==1 && publications==1,"invalidation precedes completion");
+    auto observed=service::sample(passive,test_io::owner,1000);
+    check(observed.known && observed.publication==value.serial && observed.count==1 &&
+        observed.contacts[0].identity_valid && observed.contacts[0].static_body &&
+        observed.contacts[0].world_group==1 && observed.contacts[0].shape_group==1 &&
+        !observed.contacts[0].owner_known && !observed.contacts[0].owner_group,
+        "pointer-free sample keeps missing native owner explicitly unknown");
+    namespace po=game::build::v20260929::physics_owner;
+    test_io::put(state+p::body_owner_offset,std::uintptr_t{0x730000});
+    test_io::put(state+p::owner_kind_offset,std::uintptr_t{0x731000});
+    test_io::put(state+p::owner_value_offset,std::uintptr_t{0x732000});
+    test_io::put(world+po::generations_begin,std::uintptr_t{0x733000});
+    test_io::put(world+po::generations_end,std::uintptr_t{0x733040});
+    test_io::put(0x730008,std::uint32_t{7});test_io::put(0x73301c,std::uint32_t{9});
+    test_io::put(0x731000,std::uint8_t{128});test_io::put(0x732038,std::uint64_t{0x123456780000});
+    observed=service::sample(passive,test_io::owner,1000);
+    check(observed.known && observed.contacts[0].owner_known && observed.contacts[0].owner_group==1,
+        "allocated static-world owner becomes an opaque group rather than an exported address");
+    test_io::put(0x731000,std::uint8_t{0});
+    check(service::sample(passive,test_io::owner,1000).contacts[0].owner_known,
+        "authenticated static entity ownership remains eligible");
+    test_io::put(0x732038,std::uint64_t{0});
+    check(!service::sample(passive,test_io::owner,1000).contacts[0].owner_known,
+        "zero owner cannot become a fabricated owner group");
+
+    test_io::put(0x732038,std::uint64_t{0x123456780000});
+    std::vector<std::pair<std::uintptr_t,std::vector<unsigned char>>> second_record;
+    for(const auto& [at,bytes]:test_io::bytes)
+        if(at>=records && at<records+c::record_size)second_record.emplace_back(at+c::record_size,bytes);
+    for(const auto& [at,bytes]:second_record)test_io::bytes[at]=bytes;
+    test_io::put(records+c::record_size+c::point,service::Vec{2,2,3});
+    test_io::put(owners+c::provider_contacts,std::array<std::uintptr_t,2>{records,records+2*c::record_size});
+    test_io::callback(board,1.f/60,nullptr);observed=service::sample(passive,test_io::owner,1000);
+    check(observed.known && observed.count==2 && observed.contacts[0].world_group==observed.contacts[1].world_group &&
+        observed.contacts[0].shape_group==observed.contacts[1].shape_group &&
+        observed.contacts[0].body_group==observed.contacts[1].body_group &&
+        observed.contacts[0].owner_group==observed.contacts[1].owner_group &&
+        observed.contacts[1].point[0]==2,"same authenticated identities share publication-local groups");
+    fixture();
     const auto late=service::acquire();
     check(!service::riding_support(late,test_io::owner,1000).valid,"new reader cannot borrow another reader's publication");
     service::release(watched);watched=0;service::release(late);

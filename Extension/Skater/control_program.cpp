@@ -5,6 +5,7 @@
 #include "native_held_flip.h"
 #include "trick_gestures.h"
 #include "skater_physics.h"
+#include "native_contacts.h"
 #include "Engine/Game/Skater/jump_continuity.h"
 #include "Engine/Game/Skater/push_contact.h"
 #include "Engine/Game/Skater/rail_input.h"
@@ -59,7 +60,7 @@ std::mutex mutex;
 std::atomic<unsigned> selected{no_controller};
 std::shared_ptr<const Compiled> program;
 std::string plugin;
-std::uint64_t reservation{},session{},ticket{},grab_service{},held_service{};
+std::uint64_t reservation{},session{},ticket{},grab_service{},held_service{},contact_subscription{};
 NoBailSkater rider{};
 std::uint64_t rider_generation{};
 class PhysicalHistory : public input::EventJournal<Event> {
@@ -377,6 +378,7 @@ Observed frame(std::uint64_t now,NoBailSkater& owner) noexcept {
 }
 void clear_locked() noexcept {
     selected.store(no_controller);
+    native_contacts::release(contact_subscription);contact_subscription=0;
     actor::release_session(session);
     grabs::release_session(grab_service);grab_service=0;grab_input={};
     held::release_session(held_service);held_service=0;cancel_repeat();cancel_rail();rail.reset();neutral_delivery={};
@@ -442,6 +444,13 @@ MotionSample board_motion(const std::optional<skater_physics::Step>& physical) n
         {board[4],board[5],board[6]},{board[8],board[9],board[10]},*physical->velocity};
     for(const auto& vector:{result.board_position,result.board_up,result.board_forward,result.velocity})
         for(float component:vector)if(!std::isfinite(component))return {};
+    if(physical->board_root) {
+        const auto& root=physical->board_root->transform;
+        const std::array<float,3> position{root[12],root[13],root[14]};
+        if(std::all_of(position.begin(),position.end(),[](float v){return std::isfinite(v);})) {
+            result.root_known=true;result.root_position=position;
+        }
+    }
     return result;
 }
 void physics_step(const control_observer::Observation& observation) noexcept {
@@ -471,6 +480,14 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(balance)balance->observe(current,balance_motion(observation,physical));
     PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
     if(program->definition.observe_motion)interval.motion=board_motion(physical);
+    if(program->definition.observe_contacts) {
+        const auto contacts=native_contacts::sample(contact_subscription,observation.owner,current.sampled_at);
+        // Preserve publication age and identity, rather than retagging a prior
+        // completed contact transaction as if it happened in this callback.
+        if(contacts.known && contacts.sampled_at<=current.sampled_at &&
+           contacts.state==current.state && contacts.state_after==current.state &&
+           contacts.seconds==observation.seconds)interval.contacts=contacts;
+    }
     if(balance)interval.balance=balance->receipt(current.sampled_at);
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
@@ -684,8 +701,17 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         if(!replacing)actor::release_session(acquired);
         return "native held-flip observation is owned";
     }
+    const auto acquired_contacts=next->definition.observe_contacts && native_contacts::start(owner_now.base)?
+        native_contacts::acquire():0;
+    if(next->definition.observe_contacts && !acquired_contacts) {
+        if(acquired_held!=held_service)held::release_session(acquired_held);
+        if(acquired_grab!=grab_service)grabs::release_session(acquired_grab);
+        if(!replacing)actor::release_session(acquired);
+        return "native contact observation unavailable";
+    }
     auto [output_owner,error]=input::pad_outputs().reserve(owner,next->definition.controller,now);
     if(!output_owner) {
+        native_contacts::release(acquired_contacts);
         if(acquired_held!=held_service)held::release_session(acquired_held);
         if(acquired_grab!=grab_service)grabs::release_session(acquired_grab);
         if(!replacing)actor::release_session(acquired);
@@ -703,6 +729,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     held_service=acquired_held;cancel_repeat();cancel_rail();rail.reset();
     rail.observe(observed.binding);neutral_delivery={};
     if(held_service)held::tick(held_service,owner_now.base,true);
+    native_contacts::release(contact_subscription);contact_subscription=acquired_contacts;
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
