@@ -599,9 +599,7 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
 }
 void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable) noexcept {
     std::lock_guard lock(mutex);
-    if(!permitted || !readable || skater.base!=image || !native.required || !native.fresh(native.sampled_at) ||
-       !native.flip.valid || !native.flip.object || native.airborne || native.rail_family ||
-       native.flip.state!=100 || native.flip.mode!=0) {
+    if(!permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
         physical_source.clear();return;
     }
     const auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},

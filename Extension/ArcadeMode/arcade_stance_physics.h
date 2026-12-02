@@ -9,14 +9,17 @@ namespace dingosdk::arcade_mode {
 class StancePhysicsSource {
 public:
     void clear() noexcept {pose_.reset();native_={};owner_={};}
-    void publish(NativeInputOwner owner,const InputNativeContext& native,
-                 std::optional<NativeRidingPose> pose) noexcept {
+    static bool accepts_ground_observation(const InputNativeContext& native) noexcept {
         // Ordinary native riding uses mode1 (also accepted by the transaction
         // admission). Retaining its measured pose grants no stance authority;
         // competing actions remain excluded by the coordinator.
-        if(!owner.valid() || !native.required || !native.fresh(native.sampled_at) ||
-           !native.flip.valid || !native.flip.object || native.flip.state!=100 || native.flip.mode>1 ||
-           native.airborne || native.rail_family || !pose) {clear();return;}
+        return native.required && native.fresh(native.sampled_at) && native.flip.valid &&
+            native.flip.object && native.flip.state==100 && native.flip.mode<=1 &&
+            !native.airborne && !native.rail_family;
+    }
+    void publish(NativeInputOwner owner,const InputNativeContext& native,
+                 std::optional<NativeRidingPose> pose) noexcept {
+        if(!owner.valid() || !accepts_ground_observation(native) || !pose) {clear();return;}
         if(owner==owner_ && native.generations.owner==native_.generations.owner) {
             if(native.physics_step<native_.physics_step || native.sampled_at<native_.sampled_at ||
                (native.physics_step==native_.physics_step && native!=native_)) {clear();return;}

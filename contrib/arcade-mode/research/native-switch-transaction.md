@@ -1142,3 +1142,13 @@ the current variant passes711,617 checks, all five rollback controls fail for
 their intended assertions, and every source-correspondence check passes.
 The corrected candidate combines this test fix with ordinary mode1 retention.
 The E6CC3340 DLL is held from hardware use pending a fully validated successor.
+
+
+58D4FB09's actual Windows adapter regression then exposed the same old mode0
+condition in the outer physics callback. The callback and cache now share the
+ground-observation predicate, so their admission cannot diverge. The exact
+callback, port, body reader and existing adapter fixture pass24 local sanitizer
+checks across both ordinary modes; the previous callback fails that fixture.
+Platform clock/memory and surrounding owner/tick boundaries are stubbed in this
+local run. The focused cache suite also passes in strict and sanitizer builds;
+Windows validation of the corrected callback remains required.

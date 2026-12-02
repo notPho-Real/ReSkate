@@ -27,6 +27,7 @@ void physical_source_checks() {
     namespace state=dingosdk::game::build::v20260929::skater_state;
     namespace body=dingosdk::game::build::v20260929::skater_body;
     const auto saved_owner=owner;
+    for(unsigned mode:{0u,1u}) {
     std::vector<unsigned char> core_bytes(0x500),rig_bytes(0x3000),rig_physics(0x30),
         rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
     const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
@@ -46,7 +47,7 @@ void physical_source_checks() {
     pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
-    InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,1,0,1};
+    InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,mode,0,1};
     tick(owner.base,true);observe_physics(owner,native,true);
     auto frame=native_port.frame(owner,native,100);
     check(frame.owner.board==address(board_physics) && frame.physical.physics_step==1 &&
@@ -73,6 +74,7 @@ void physical_source_checks() {
         owner_available=true;tick(owner.base,true);
     }
     cancel();owner=saved_owner;
+    }
 }
 void commit_route_checks() {
     using namespace dingosdk::arcade_mode::native_stance;
