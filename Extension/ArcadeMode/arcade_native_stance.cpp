@@ -32,6 +32,7 @@ std::uintptr_t image{};
 bool permitted{};
 StanceTransaction transaction;
 StancePhysicsSource physical_source;
+NativeRidingDriveReader drive_reader;
 // The coordinator is production code, but no complete native actuator has yet
 // passed the supported-build ownership/physical contract. Do not fall back to
 // the failed EAT predicate, B delivery, a pose override or raw stance bits.
@@ -594,7 +595,10 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
 #endif
     std::lock_guard lock(mutex);
     permitted=gameplay && base && (!image || image==base);
-    if(!image && base)image=base;
+    if(!image && base) {
+        image=base;
+        drive_reader.bind([](auto at,auto& value){return memory::peek(at,value);},base);
+    }
     if(!permitted) {
         physical_source.clear();
         transaction.cancel(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
@@ -606,8 +610,18 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
     if(!permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
         physical_source.clear();return;
     }
-    const auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
+    auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
                                           skater.base,skater.core,skater.rig);
+    if(pose) {
+        const auto current=[&] {
+            namespace r=game::build::v20260929::rigid_bodies;
+            std::uintptr_t context{},rig{};
+            return memory::peek(skater.core+r::core_context,context) && context==skater.context &&
+                memory::peek(skater.core+r::core_rig,rig) && rig==skater.rig;
+        };
+        pose->drives=drive_reader.observe([](auto at,auto& value){return memory::peek(at,value);},
+                                         current,skater.base,skater.core);
+    }
     const auto publication=read_native_riding_publication([](auto at,auto& value){return memory::peek(at,value);},
                                                          skater.core,skater.context);
     NoBailSkater after{};

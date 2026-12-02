@@ -2,6 +2,7 @@
 #include "Engine/Game/Build/20260929/skater_body.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Engine/Game/Skater/skater_body.h"
+#include "Engine/Game/Skater/native_riding_drives.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,8 @@ struct NativeRidingPose {
     // Native stance classification uses this rig target, not the hips or board
     // basis. It is an animation/physics target, never physical pose authority.
     std::optional<Transform> world_motion_target;
+    // Original-step solver links, when available; still not a support verdict.
+    std::optional<NativeRidingDrives> drives;
 };
 // Only call in the original local physics step after skater_physics::start has
 // authenticated the supported body-transform contract. No native method runs.

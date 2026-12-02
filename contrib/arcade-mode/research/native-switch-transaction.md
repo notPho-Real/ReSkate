@@ -1729,3 +1729,40 @@ and quarantines the partial attempt. Focused strict-warning ASan/UBSan validatio
 passes 10396 checks, including this page replacement regression. Production RT
 remains unavailable pending native physical crossing, support and persistent
 commitment; none of these offline checks establishes gameplay acceptance.
+
+### Native solver-drive ownership observation
+
+The source-preparation handoff is frozen for Core review. Core retains the
+exclusive hardware role and is completing its current integration checkpoint;
+no further diagnostic slot is open.
+
+Supported initialization FDA8F8 constructs a native controller at core+1210,
+with the core backlink and world at controller+0/+8. Physics IK1012FC0 creates
+five joints in controller slots D0/E0/F0/100/110 to its anchor at120. The driven
+handles come from core858/7E8/7D8/828/818 respectively. These are native slot
+identities, not independently authenticated anatomical names. The same function
+also publishes composed pose output through FC0C10/FC14C0. Pose output and solver
+ownership are distinct observations.
+
+The production original-physics cache now optionally retains these solver
+links. The reader checks supported byte contracts, the current core/world,
+bounded capacities, joint/body generations, body allocations, exact endpoint
+associations and native enabled bits. It repeats the complete snapshot and
+rejects changed owners, handles, tables or enablement. Disabled joints remain
+explicit valid observations. No native setter, joint allocation, pose write or
+enable change is introduced.
+
+All 338 focused reader checks pass with strict warnings and ASan/UBSan,
+including all enabled masks, foreign/recycled/aliased handles, wrong endpoints,
+reversed native endpoint order, owner loss and changing snapshots. The full
+stance-input executable passes10734 checks. Extracted actual adapter methods and
+the production fixture pass32 sanitizer checks with only platform boundaries
+substituted. This also corrected the fixture's undersized rig allocation for
+the already-existing optional motion-target read. Exact Windows validation is
+pending; no runtime build or deployment is requested by these results.
+
+These joints establish observed solver ownership/enablement only. They do not
+prove foot-sole contact, force convergence, physical crossing, persistent stance
+or downstream interpretation. The production actuator and support verdict
+remain unavailable. The next informative native trajectory capture still uses
+the unchanged0ab9922a DLL and prepared Regular source.

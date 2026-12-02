@@ -26,9 +26,11 @@ void physical_source_checks() {
     using namespace dingosdk::arcade_mode::native_stance;
     namespace state=dingosdk::game::build::v20260929::skater_state;
     namespace body=dingosdk::game::build::v20260929::skater_body;
-    const auto saved_owner=owner;
+    const auto saved_owner=owner;const auto saved_drive_reader=drive_reader;
     for(unsigned mode:{0u,1u}) {
-    std::vector<unsigned char> core_bytes(0x500),rig_bytes(0x3000),rig_physics(0x30),
+    std::vector<unsigned char> core_bytes(0x1600),
+        rig_bytes(dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target+sizeof(dingosdk::NativeRidingPose::Transform)),
+        rig_physics(0x30),
         context_bytes(0x1900),packet(0x20),state_root(0x80),exported(0xb0),
         rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
     const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
@@ -54,9 +56,44 @@ void physical_source_checks() {
     pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    namespace drive=dingosdk::game::build::v20260929::riding_drives;
+    namespace solver=dingosdk::game::build::v20260929::body_drive;
+    namespace rigid=dingosdk::game::build::v20260929::rigid_bodies;
+    namespace physics=dingosdk::game::build::v20260929::physics_bodies;
+    using Handle=dingosdk::NativeRidingDrives::Handle;
+    std::vector<unsigned char> world(0x700),store(0xa00),joint_gen(32),body_gen(128),
+        allocated(4),joint_enabled(4),endpoints(64);
+    put(core_bytes,rigid::core_context,owner.context);put(core_bytes,rigid::core_rig,owner.rig);
+    put(core_bytes,drive::controller+drive::owner,owner.core);
+    put(core_bytes,drive::controller+drive::world,address(world));
+    put(world,physics::store_offset,address(store));put(world,solver::joint_capacity,std::uint32_t{8});
+    put(world,drive::generations,address(joint_gen));put(world,rigid::world_body_generations,address(body_gen));
+    put(store,rigid::body_capacity,std::uint32_t{32});put(store,rigid::allocated_bits,address(allocated));
+    put(store,drive::enabled,address(joint_enabled));put(store,drive::endpoints,address(endpoints));
+    put(allocated,1,std::uint8_t{0x7c});put(allocated,2,std::uint8_t{0x10});
+    put(joint_enabled,0,std::uint8_t{31});put(body_gen,20*4,std::uint32_t{71});
+    put(core_bytes,drive::controller+drive::anchor,Handle{address(world),20,71});
+    for(unsigned i=0;i<5;++i) {
+        put(core_bytes,drive::controller+drive::joints[i],Handle{address(world),i,41+i});
+        put(core_bytes,drive::driven[i],Handle{address(world),10+i,51+i});
+        put(joint_gen,i*4,41+i);put(body_gen,(10+i)*4,51+i);
+        const auto packed=i+(i&~3u);
+        put(endpoints,packed*4,10+i);put(endpoints,(packed+4)*4,std::uint32_t{20});
+    }
+    drive_reader=dingosdk::NativeRidingDriveReader{};
+    check(drive_reader.bind([&](auto at,auto& out) {
+        for(const auto& pin:drive::contracts)if(at==owner.base+pin.rva){out=pin.bytes;return true;}
+        if(at==owner.base+solver::joint_valid.rva){out=solver::joint_valid.bytes;return true;}
+        return false;
+    },owner.base),"actual adapter fixture authenticates its solver reader without calling native functions");
     InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,mode,0,1};
     tick(owner.base,true);observe_physics(owner,native,true);
     auto frame=native_port.frame(owner,native,100);
+    const auto* cached=physical_source.current({owner.base,owner.entity,owner.core,owner.context,owner.rig},native,100);
+    check(cached && cached->drives && cached->drives->core==owner.core &&
+          cached->drives->joints[0].enabled && cached->drives->anchor.world==address(world),
+          "actual original-physics callback retains the native solver links in the same pose cache");
+
     check(frame.owner.board==address(board_physics) && frame.physical.physics_step==1 &&
           frame.physical.left_foot[2]==.3f && frame.physical.right_foot[2]==-.3f && frame.physical.travel_velocity[2]==4,
           "actual port consumes owned native body data from the original physics callback");
@@ -85,7 +122,7 @@ void physical_source_checks() {
         check(!native_port.frame(owner,native,100).owner.board,"actual cancellation/unreadable/owner-change path clears the source");
         owner_available=true;tick(owner.base,true);
     }
-    cancel();owner=saved_owner;
+    cancel();owner=saved_owner;drive_reader=saved_drive_reader;
     }
 }
 void commit_route_checks() {
