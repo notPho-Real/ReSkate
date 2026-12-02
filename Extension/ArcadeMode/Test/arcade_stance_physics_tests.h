@@ -76,13 +76,13 @@ inline unsigned run() {
     const auto context=[](std::uint64_t at,std::uint64_t step) {
         InputNativeContext n{true,true,{1,1,1},step,at};n.flip={true,-1,0xa00000,100,0,0,step};return n;
     };
-    for(unsigned interval:{8u,17u,33u}) {
-        StancePhysicsSource source;auto n=context(100,1);source.publish(owner,n,result);
+    for(unsigned interval:{8u,17u,33u}) for(unsigned mode:{0u,1u}) {
+        StancePhysicsSource source;auto n=context(100,1);n.flip.mode=mode;source.publish(owner,n,result);
         check(source.current(owner,n,100)!=nullptr,"physics source accepts the original input step");
         auto duplicate=*result;duplicate.left_foot[14]=9;source.publish(owner,n,duplicate);
         check(source.current(owner,n,100)->left_foot[14]==.3f,"duplicate publication cannot replace original-step physical evidence");
         check(!source.current(owner,n,100+InputTiming::native_sample_lease_ms+1),"input polls cannot renew a physics source lease");
-        const auto next=context(100+interval,2);
+        auto next=context(100+interval,2);next.flip.mode=mode;
         check(!source.current(owner,next,next.sampled_at),"a later input frame cannot borrow an earlier body pose");
         source.publish(owner,next,result);check(source.current(owner,next,next.sampled_at)!=nullptr,"30/60/120Hz source uses the original physics serial");
         for(unsigned fault=0;fault<9;++fault) {
@@ -103,7 +103,7 @@ inline unsigned run() {
             if(fault==0)other.airborne=true;
             if(fault==1)other.rail_family=true;
             if(fault==2)other.flip.state=602;
-            if(fault==3)other.flip.mode=1;
+            if(fault==3)other.flip.mode=2;
             if(fault==4)other.flip.valid=false;
             if(fault==5)other.valid=false;
             selected.publish(owner,other,fault==6?std::nullopt:result);

@@ -46,7 +46,7 @@ void physical_source_checks() {
     pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
-    InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,0,0,1};
+    InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,1,0,1};
     tick(owner.base,true);observe_physics(owner,native,true);
     auto frame=native_port.frame(owner,native,100);
     check(frame.owner.board==address(board_physics) && frame.physical.physics_step==1 &&
@@ -63,7 +63,7 @@ void physical_source_checks() {
         observe_physics(owner,native,true);auto interrupted=native;
         if(fault==0)interrupted.airborne=true;
         if(fault==1)interrupted.rail_family=true;
-        if(fault==2)interrupted.flip.mode=1;
+        if(fault==2)interrupted.flip.mode=2;
         if(fault==3)interrupted.flip.state=602;
         if(fault==4)owner_available=false;
         if(fault==5)tick(owner.base,false);

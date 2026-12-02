@@ -1114,3 +1114,21 @@ remains selected. The next bounded trial must retain the full native interval an
 original-graph restoration evidence before increasing blend strength or adding
 persistent commitment. Production RT remains unavailable; support, both toggle
 directions and downstream gameplay acceptance remain unresolved.
+
+
+### Ordinary riding pose retention
+
+All130 retained S15 external samples pair state100 with native input mode1.
+The production transaction already permits modes0 and1, and the existing input
+policy identifies mode1 as ordinary riding. Its original-step physical cache
+instead rejected every nonzero mode. The cache now retains modes0 and1 while
+preserving owner, action/contact generations, freshness and cancellation checks.
+This grants no support, anatomical-frame, stance or consumer authority and does
+not enable the native port.
+
+Strict and address/undefined-behavior sanitizer runs each pass6,438 checks,
+including both modes at30/60/120Hz. Reinstating the old mode predicate fails the
+new original-step retention regression. The actual Windows adapter fixture now
+uses observed ordinary mode1 and rejects mode2. This follow-up requires its
+Windows validation in the next necessary compiled candidate; it does not change
+the E6CC3340 physical-probe DLL currently being validated.
