@@ -146,6 +146,7 @@ struct Probe {
     std::mutex mutex;
     NoBailSkater owner{};
     std::atomic<std::uint64_t> until{};
+    std::atomic<bool> publishing{};
     std::uint64_t started{},epoch{},level{},admitted_step{};
     float elapsed{},strength{};
     bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},convert_parent{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
@@ -160,7 +161,10 @@ struct Probe {
     std::size_t count{},drained{};
 };
 Probe& probe(){static auto* value=new Probe;return *value;}
-bool interested() noexcept {return probe().until.load(std::memory_order_acquire)!=0;}
+bool interested() noexcept {
+    auto& p=probe();
+    return p.until.load(std::memory_order_acquire)!=0 || p.publishing.load(std::memory_order_acquire);
+}
 void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission) noexcept {
     auto& p=probe();std::lock_guard lock(p.mutex);
     const auto now=GetTickCount64(),until=p.until.load(std::memory_order_acquire);
@@ -234,13 +238,23 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
                 if(row.physical_ready) {
                     if(!p.stable_at){p.stable_at=row.before.at;p.stable_step=row.before.sequence;}
                     else if(row.before.sequence>p.stable_step && row.before.at>=p.stable_at && row.before.at-p.stable_at>=50) {
-                        row.commit_attempted=true;
-                        row.commit=native_animation_jobs::commit_bool_pair(p.publisher,job,
-                            {riding_properties[1].name,riding_properties[2].name},
-                            {{{riding_properties[1].guid,true,false},{riding_properties[2].guid,true,false}}},p.epoch);
-                        p.commit_quarantined=row.commit.quarantined;
-                        p.committed=row.commit.complete && row.commit.owner_current && !row.commit.quarantined;
-                        p.failed=!p.committed;p.restore_only=true;
+                        // OFF revokes new work immediately, then waits for this
+                        // transaction lock. Once this pair starts, keep its job
+                        // lease through both setters so OFF alone cannot split
+                        // it. The service still checks native owner, view and
+                        // level lifetime independently before every operation.
+                        p.publishing.store(true,std::memory_order_release);
+                        if(p.until.load(std::memory_order_acquire)==until && GetTickCount64()<=until) {
+                            row.commit_attempted=true;
+                            row.commit=native_animation_jobs::commit_bool_pair(p.publisher,job,
+                                {riding_properties[1].name,riding_properties[2].name},
+                                {{{riding_properties[1].guid,true,false},{riding_properties[2].guid,true,false}}},p.epoch);
+                            p.commit_quarantined=row.commit.quarantined;
+                            p.committed=row.commit.complete && row.commit.owner_current && !row.commit.quarantined;
+                            p.failed=!p.committed;
+                        }
+                        p.publishing.store(false,std::memory_order_release);
+                        p.restore_only=true;
                     }
                 } else if(p.commit_requested){p.stable_at=p.stable_step=0;}
             } else {p.failed=true;p.restore_only=true;}

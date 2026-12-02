@@ -2258,3 +2258,19 @@ eligible; a changed owner, invalid pose, AIR, changed source property, reversed 
 configuration or Arcade activation cannot publish the pair. This correction does
 not change the authored trajectory, source recipe, deadline or native interface.
 The earlier DLL is retained as evidence and withdrawn from the next hardware trial.
+
+### OFF ordering at the native pair
+
+A separate production-lifecycle regression injects OFF immediately after the
+first setter inside the real paired-publication algorithm. Revoking callback
+interest at that point interrupted the pair despite unchanged native ownership.
+The callback now retains its job interest only while the already-started pair
+finishes under its transaction lock. A second OFF/deadline check prevents starting
+a pair after revocation; OFF waits for this lock before returning. Native owner,
+view and level checks remain independent, and actual owner loss after the first
+setter still stops the second and quarantines the publisher. This does not make
+the native setters atomic or authorize recovery writes.
+
+The a6d55416 endpoint candidate remains frozen for the single uninterrupted
+commit/release characterization. This later OFF correction is not in that DLL
+and must be included before production cancellation acceptance.

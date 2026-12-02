@@ -1,6 +1,7 @@
 // Test the actual bounded pose-test controller with native job results supplied
 // by a fixture. This does not execute a game clip or establish physical success.
 #include "Extension/ArcadeMode/arcade_stance_pose_probe.cpp"
+#include "native_bool_pair_commit_tests.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -11,7 +12,7 @@ using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
 unsigned property_mode{},commits{},commit_fault{},changed_property{};
-bool pair_published{};
+bool pair_published{},off_during_pair{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
 NativeClipPoseRequest last_request;
@@ -100,7 +101,7 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
     }
     return result;
 }
-NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job& job,
+NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,const Job& job,
         const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
         std::uint64_t serial) noexcept {
     using namespace pose_fixture;
@@ -111,6 +112,29 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job& jo
           std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
           changes[0].source && !changes[0].target && changes[1].source && !changes[1].target,
           "only the captured native pair is requested through the setter interface");
+    if(off_during_pair) {
+        // Execute the real paired-publication algorithm against the existing
+        // memory fixture. OFF arrives after the first native setter, before
+        // its readback and the second setter; no successful pair is synthesized.
+        namespace pair=arcade_mode::native_bool_pair_commit_test;
+        auto memory=pair::fixture(true,true);bool owned=true;
+        for(unsigned i=0;i<2;++i)memory.put(pair::descriptors[i]-pair::c::asset_guid_prefix,changes[i].guid);
+        struct Calls:pair::Calls {
+            std::uintptr_t publish(std::uintptr_t secondary,std::uintptr_t view,bool target) {
+                const auto cell=pair::Calls::publish(secondary,view,target);
+                if(count==1)probe().until.store(0);
+                return cell;
+            }
+        } calls{{memory,owned}};
+        calls.fault=commit_fault==2?3u:0u;
+        const auto receipt=publisher.publish([&](auto at,auto& value){return memory.read(at,value);},calls,
+            [&]{return owned && client.interested();},[](std::size_t i){return pair::descriptors[i];},
+            pair::base,pair::view,serial,changes);
+        check(calls.count==(commit_fault==2?1u:2u) && receipt.complete==(commit_fault==0) &&
+              receipt.quarantined==(commit_fault==2),
+              "OFF preserves an owned pair, but actual native owner loss still stops and quarantines it");
+        pair_published=receipt.complete;return receipt;
+    }
     NativeBoolPairCommitReceipt receipt;receipt.serial=serial;receipt.prepared=true;receipt.owner_current=true;
     receipt.complete=commit_fault==0;receipt.quarantined=commit_fault==2;
     for(unsigned i=0;i<2;++i){receipt.properties[i].attempted=commit_fault!=1;
@@ -310,9 +334,9 @@ int main() {
         tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
                      "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
     }
-    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<27;++variant) {
-        if(variant==26 && hz!=120)continue;
-        mode_on=false;property_mode=3;changed_property=0;pair_published=false;commits=0;commit_fault=variant==26?2:(variant==10?1:0);fault=0;
+    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<28;++variant) {
+        if(variant==27 && hz!=120)continue;
+        mode_on=false;off_during_pair=false;property_mode=3;changed_property=0;pair_published=false;commits=0;commit_fault=variant==27?2:(variant==10?1:0);fault=0;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
         observe_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(begin(100,false,false,true,true,true,true),"captured Regular endpoint experiment starts");
@@ -357,18 +381,21 @@ int main() {
         // Inject cancellation during the native submission, after its original
         // entry checks and after the physical witness has already settled.
         if(variant>=17 && variant<=25)fault=variant-8;
+        off_during_pair=variant==26 || variant==27;
         {Original forward;client.visit(job,forward);++job.serial;
-         const bool attempted=variant==0 || variant==25 || variant==10 || variant==26;
+         const bool attempted=variant==0 || variant==25 || variant==26 || variant==10 || variant==27;
          check(commits==(attempted?1u:0u),"only fresh coherent persistent physical exchange can request the setters");
-         check(probe().committed==(variant==0 || variant==25),"a refused pair never becomes a commitment receipt");}
+         check(probe().committed==(variant==0 || variant==25 || variant==26),"a refused pair never becomes a commitment receipt");}
         if(variant==0 || variant==25) {
             Original forward;client.visit(job,forward);++job.serial;
             check(commits==1 && forward.calls==1 && probe().restoration_forwarded,
                   "a committed endpoint releases to one unmodified native submission without republishing");
         }
+        if(variant==26)check(!client.interested() && probe().committed && !probe().commit_quarantined,
+            "OFF becomes effective after the complete native pair without retaining composition ownership");
         check(first_witness.sequence<=observation().latest.sequence,"fixture preserves source step direction");
         mode_on=false;cancel();tick();
-        if(variant==26) {
+        if(variant==27) {
             check(probe().commit_quarantined && probe().failed && !probe().committed,
                   "a partial native pair remains an explicit failed quarantined transaction");
             observe_physics(local_owner,1.f/static_cast<float>(hz),false);
