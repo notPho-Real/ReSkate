@@ -6,10 +6,21 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The Luau Level Out velocity and orientation proposals now match the retained
+native implementation, including zero-speed apex behavior, descending motion,
+the existing kinetic/impulse limits and the 2.5 rad/s orientation limit.
+The existing takeoff/trigger suite passes 925,142 checks with the real Luau VM
+and a strict-warning ASan/UBSan native oracle. Translation is preserved and
+proposal generation cannot claim clearance, execution or persistent ownership.
+This is migrated policy only: native AIR execution and clearance still need
+connection before the package can be enabled for owner testing.
+
 Current SDK checkpoint is2fd0b1c287e55f523164d4e26765e9ad3e701aaa.
 [CI46819758131](https://github.com/notPho-Real/ReSkate/actions/runs/46819758131)
-has passed policy, targeted, Mac, Linux and the Windows runtime build.
-Windows host tests and consolidated packaging remain pending. Runtime archive
+is fully green, including Windows host tests, runtime and Deck packaging.
+Deck archive 15575264402 is 27,158,232 bytes, SHA256
+b41fd8ca2496a4843e68c40ed8da83a6a8f401cdf1e31f714abc83b5f3ac3e3f.
+Runtime archive
 15574638762 is26,908,731 bytes, SHA256
 996b03c9897244c1abb3a693538a40e5960d8fe0da62dbffcf52ad7027a8c91f.
 Launcher archive15575412722 is3,229,393 bytes, SHA256
@@ -49,7 +60,7 @@ request and refusal paths. Actual API and host permission-test translation units
 compile. All seven affected CTest suites pass. A new regression caught and
 corrected a snapshot-time race: landing now passes its complete original input
 snapshot to setup, so queued quick taps cannot become older than setup's clock.
-Windows CI for this source checkpoint remains pending.
+Windows CI for this SDK source checkpoint is fully green as recorded above.
 
 Remaining: bounded native AIR handoff/Level Out and approach-query connection,
 complete lifecycle/package activation, then exact migrated-package native
@@ -238,6 +249,31 @@ Deck archive15568502725 is27,149,825 bytes,
 SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
+
+## Isolated Switch handoff S19 — closed
+
+One diagnostic used source 9988e3b0af4afabb2ba0583465a6d6df82a0630e,
+green CI 46819790045, DLL 50,460,672 bytes / SHA256
+813bb3357ed52c1bc63691af4b2d5a9963038bcf1080e0d71f0d5bd675b2a1a4.
+The trajectory-preserving composition option was the changed hypothesis.
+Normal mounting and exact loaded DLL/map checks passed. All 201 external
+samples and 46 original physics rows were retained; 11 native compositions
+covered authored samples 10–32, with restoration forwarded and zero dropped
+rows. No worker error, retry or persistent stance write occurred.
+
+The separate engineer's retained-capture analysis found no physical foot-lead
+exchange and an approximately 179.996-degree placement turn. The selected
+composition mask therefore did not preserve the observed placement. This is
+diagnostic failure evidence, not Switch or migrated gameplay acceptance.
+Further composition investigation remains with the separate engineer.
+
+Both processes closed normally. Exact source
+7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6
+were restored. Launcher/settings/receipt, preferences, score data and all 201
+rollback snapshots were verified. Transport authority is revoked; nothing is
+queued. Private closure SHA256:
+69935cb3e3dd91b2e7cd1edd52b1c6dd591bdefe4bc95f857fc346cfe989c88b.
 
 ## Isolated Switch handoff S18 — closed
 

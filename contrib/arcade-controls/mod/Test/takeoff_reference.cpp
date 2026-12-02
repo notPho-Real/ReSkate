@@ -352,5 +352,49 @@ int main() {
         ++n.physics_step;n.sampled_at+=tick;event(controller,o);
         std::puts("}},");
     }
+
+    // Port the existing Level Out proposal without granting native admission.
+    const auto proposal=[](SurfaceGeometryVector velocity,SurfaceGeometryVector direction) {
+        VertObservation observation;observation.velocity=velocity;
+        const auto plan=vert_level_out(observation,direction);
+        std::printf("{kind='level_out',velocity=");vector(velocity);
+        std::printf(",direction=");vector(direction);
+        std::printf(",admitted=%s,expected=",boolean(plan.action==VertAction::level_out));vector(plan.velocity);
+        std::printf(",selected=");vector(plan.direction);
+        std::printf(",clear=%s},\n",boolean(plan.clear));
+    };
+    for(float yaw:{0.f,.8f,2.4f,3.14159265f})
+    for(float horizontal_speed:{0.f,.01f,2.f,12.f,49.f})
+    for(float vertical_speed:{-8.f,-1.f,-.01f,0.f,.01f,1.f,8.f})
+    for(float relative:{0.f,.6f,1.8f,3.14159265f}) {
+        const SurfaceGeometryVector velocity{horizontal_speed*std::cos(yaw),vertical_speed,horizontal_speed*std::sin(yaw)};
+        proposal(velocity,{std::cos(yaw+relative),0,std::sin(yaw+relative)});
+    }
+    for(float speed:{49.999f,50.f,50.001f})proposal({speed,0,0},{1,0,0});
+    for(float size:{.000009f,.00001f,.000011f,1.f,100000.f})
+        proposal({1,8,0},{size,0,0});
+    for(float bad:{std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),
+                   -std::numeric_limits<float>::infinity(),100001.f}) {
+        for(unsigned lane=0;lane<3;++lane) {
+            SurfaceGeometryVector velocity{1,3,2};velocity[lane]=bad;proposal(velocity,{1,0,0});
+            SurfaceGeometryVector direction{1,0,0};direction[lane]=bad;proposal({1,3,2},direction);
+        }
+    }
+    proposal({1,8,0},{0,1,0});proposal({0,0,0},{1,0,0});
+
+    for(float seconds:{1.f/30,1.f/60,1.f/120,0.f,.1f,.10001f,-.01f,
+                       std::numeric_limits<float>::quiet_NaN()})
+    for(SurfaceGeometryVector normal:{SurfaceGeometryVector{.8f,.6f,0},{0,1,0},{0,-1,0},{0,0,0},{0,.6f,.8f}})
+    for(float yaw:{0.f,.8f,2.4f}) {
+        std::array<float,16> target{std::cos(yaw),0,-std::sin(yaw),0,0,1,0,0,
+            std::sin(yaw),0,std::cos(yaw),0,15,4,-32,1};
+        auto expected=target;const bool admitted=vert_align_target(expected,normal,seconds);
+        const auto matrix=[](const auto& values) {
+            std::printf("{");for(unsigned i=0;i<16;++i){if(i)std::printf(",");number(values[i]);}std::printf("}");
+        };
+        std::printf("{kind='alignment',seconds=");number(seconds);
+        std::printf(",normal=");vector(normal);std::printf(",target=");matrix(target);
+        std::printf(",admitted=%s,expected=",boolean(admitted));matrix(expected);std::puts("},");
+    }
     std::puts("}");
 }

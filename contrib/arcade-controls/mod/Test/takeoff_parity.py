@@ -11,6 +11,7 @@ args.output.mkdir(parents=True,exist_ok=True)
 reference=subprocess.run([str(args.reference)],text=True,capture_output=True,check=True).stdout
 (args.output/"takeoff-reference.luau").write_text(reference)
 source="local Landing=(function()\n"+(root/"plugin/vert_landing.lua").read_text()+"\nend)()\nlocal function require(name) assert(name==\"vert_landing\");return Landing end\n"+"local Takeoff=(function()\n"+(root/"plugin/vert_takeoff.lua").read_text()+"\nend)()\n"
+source+="local Flight=(function()\n"+(root/"plugin/vert_flight.lua").read_text()+"\nend)()\n"
 source+="local Trigger=(function()\n"+(root/"plugin/vert_trigger.lua").read_text()+"\nend)()\n"
 source+="local Ramp=(function()\n"+(root/"plugin/ramp_support.lua").read_text()+"\nend)()\n"
 source+="local function require(name) return ({vert_takeoff=Takeoff,ramp_support=Ramp,vert_trigger=Trigger})[name] end\n"
@@ -26,6 +27,45 @@ local function clone(value)
     return setmetatable(result,getmetatable(value))
 end
 for case,scenario in cases do
+
+    if scenario.kind=="alignment" then
+        local actual=Flight.align(scenario.target,scenario.normal,scenario.seconds)
+        assert((actual~=nil)==scenario.admitted,"alignment admission "..case);checks+=1
+        if actual then
+            for i=1,16 do
+                assert(math.abs(actual[i]-scenario.expected[i])<.000002,"alignment pose "..case);checks+=1
+            end
+            for _,i in {4,8,12,13,14,15,16} do
+                assert(actual[i]==scenario.target[i],"alignment preserves carrier translation");checks+=1
+            end
+            assert(actual~=scenario.target,"alignment cannot mutate the input target");checks+=1
+        end
+        continue
+    end
+
+    if scenario.kind=="level_out" then
+        local actual=Flight.level_out(scenario.velocity,scenario.direction)
+        assert((actual~=nil)==scenario.admitted,"Level Out admission "..case);checks+=1
+        if actual then
+            assert(actual.action=="level_out" and not actual.clear and not scenario.clear,
+                "a velocity proposal cannot claim clearance or native execution");checks+=1
+            local before,after,delta=0,0,0
+            for i=1,3 do
+                assert(math.abs(actual.velocity[i]-scenario.expected[i])<=.00001,"Level Out velocity "..case)
+                assert(math.abs(actual.direction[i]-scenario.selected[i])<=.000001,"Level Out direction "..case)
+                before+=scenario.velocity[i]^2;after+=actual.velocity[i]^2
+                delta+=(actual.velocity[i]-scenario.velocity[i])^2;checks+=2
+            end
+            local speed=math.sqrt(before)
+            assert(math.sqrt(after)<=speed+.00002,"Level Out cannot add kinetic energy")
+            assert(math.sqrt(delta)<=math.min(8,speed*.65)+.00002,"Level Out impulse budget")
+            assert(actual.velocity[2]*scenario.velocity[2]>=0 and
+                math.abs(actual.velocity[2])<=math.abs(scenario.velocity[2])+.00001,
+                "descending Level Out cannot relaunch");checks+=3
+            assert(actual.velocity~=scenario.velocity and actual.direction~=scenario.direction,"copied proposal");checks+=1
+        end
+        continue
+    end
     local controller=Takeoff.new()
     for index,event in scenario.events do
         for key,value in event.value.extra do event.value.native[key]=value end
@@ -116,7 +156,8 @@ for case,scenario in cases do
     end
 end
 assert(adapter_cases["true"] and adapter_cases["false"],"both immediate and reserved landing adapters exercised")
-print(checks.." takeoff policy and live trigger adapter checks passed")
+assert(Flight.level_out({}, {1,0,0})==nil and Flight.level_out({1,2,3},nil)==nil,"malformed motion proposal")
+print(checks.." takeoff, flight policy and live trigger adapter checks passed")
 """
 path=args.output/"takeoff-policy.luau";path.write_text(source)
 subprocess.run([str(args.luau_runner),str(path)],check=True)
