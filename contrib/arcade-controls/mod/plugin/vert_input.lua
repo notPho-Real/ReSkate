@@ -41,22 +41,29 @@ function Input:request(receipt,decision)
         (if receipt.capture.controls.direction==1 or receipt.capture.controls.direction==4
             or receipt.capture.controls.direction==7 then "backside" else "frontside")
     local deadline=if prior then math.min(prior.deadline,decision.deadline) else decision.deadline
-    -- The native reservation is already consumed and independently expires.
-    -- Further observations can shorten our deadline but need no native call.
-    if prior and not decision.ready then prior.deadline=deadline;return true end
+    if not prior then
+        -- Reserve first even when geometry looks ready. A newer native wheel
+        -- publication may legitimately refuse execution after this Lua read.
+        local ok,why=self.turn({control=receipt.control,sequence=receipt.sequence,
+            valid_until=deadline,side=side,reserve=true})
+        if not ok then return false,why end
+        prior={control=receipt.control,sequence=receipt.sequence,deadline=deadline,side=side}
+        self.pending=prior
+    end
+    prior.deadline=deadline
+    if not decision.ready then return true end
+    -- Retry only on a new original frame, never on repeated UI callbacks.
+    if prior.attempted_step==receipt.current.step then return true end
+    prior.attempted_step=receipt.current.step
     local ok,why=self.turn({control=receipt.control,sequence=receipt.sequence,
-        valid_until=deadline,side=side,reserve=not decision.ready})
+        valid_until=deadline,side=side,reserve=false})
     if not ok then
-        -- Do not let an input qualified for landing fall through to setup.
-        -- The caller releases the whole program on an ownership disagreement.
+        if why=="native support is not available" then return true end
+        -- Ownership/provenance failure cannot fall through to ground setup.
         return false,why
     end
-    if decision.ready then
-        self.completed={control=receipt.control,sequence=receipt.sequence}
-        self.pending=nil
-    else
-        self.pending={control=receipt.control,sequence=receipt.sequence,deadline=deadline,side=side}
-    end
+    self.completed={control=receipt.control,sequence=receipt.sequence}
+    self.pending=nil
     return true
 end
 function Input:poll(rows)

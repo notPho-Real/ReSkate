@@ -6,6 +6,22 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Current SDK checkpoint is2fd0b1c287e55f523164d4e26765e9ad3e701aaa.
+[CI46819758131](https://github.com/notPho-Real/ReSkate/actions/runs/46819758131)
+has passed policy, targeted, Mac and Linux checks; Windows host tests and
+runtime packaging are running. No new DLL or installer identity is claimed yet.
+
+The subsequent Lua-only correction reserves an eligible landing edge before
+attempting execution, even when geometry is already ready. A newer native
+wheel observation may refuse support without discarding the reservation or
+turning Arcade Controls off. Only a fresh original frame may retry, within the
+same deadline; ownership/provenance failures still stop the program. The real
+Lua adapter and retained native policy pass917,549 checks, including this
+contact-publication race and unchanged-frame retry suppression. Both affected
+CTest suites pass. This changes no runtime DLL and does not justify another
+full Windows build.
+
+
 The live Lua landing adapter now runs before ground setup and passes the same
 journal cutoff to the launch policy. Its trigger qualifier retains original
 LT/RT provenance, landing priority and immutable deadlines from the accepted

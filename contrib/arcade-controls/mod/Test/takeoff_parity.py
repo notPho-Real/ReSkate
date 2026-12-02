@@ -79,16 +79,34 @@ for case,scenario in cases do
                 end,"0")
                 driver.controller=clone(controller)
                 local ok,why,cutoff=driver:poll({})
-                assert(ok and not why and cutoff.tail=="1" and #requests==1,"live original landing connection")
-                assert(requests[1].reserve==not decision.ready and requests[1].valid_until==decision.deadline
+                assert(ok and not why and cutoff.tail=="1" and #requests==(if decision.ready then 2 else 1),"live original landing connection")
+                assert(requests[1].reserve==true and requests[1].valid_until==decision.deadline
                     and requests[1].sequence=="1" and requests[1].control==receipt.control,"exact native request provenance")
-                assert(driver:poll({}) and #requests==1,"client polling cannot repeat or renew a turn")
+                assert(driver:poll({}) and #requests==(if decision.ready then 2 else 1),"client polling cannot repeat or renew a turn")
                 checks+=3
                 local refused=VertInput.new(reader,function() return false,"native owner changed" end,"0")
                 refused.controller=clone(controller)
                 local admitted,reason=refused:poll({})
                 assert(not admitted and reason=="native owner changed","native refusal cannot fall through to ground setup")
                 checks+=1
+                if decision.ready then
+                    local attempts=0
+                    local pending=VertInput.new(reader,function(request)
+                        attempts+=1
+                        if attempts==2 then return false,"native support is not available" end
+                        return true
+                    end,"0")
+                    pending.controller=clone(controller)
+                    assert(pending:poll({}) and pending.pending and attempts==2,
+                        "a fresher unsupported wheel publication keeps the original reservation")
+                    assert(pending:poll({}) and attempts==2,"unchanged original frame cannot flood native admission")
+                    assert(#receipt.current.step<15,"fixture step fits exact numeric increment")
+                    receipt.current=table.clone(receipt.current)
+                    receipt.current.step=tostring(tonumber(receipt.current.step)+1)
+                    assert(pending:poll({}) and not pending.pending and pending.completed and attempts==3,
+                        "fresh original support may complete only that same reserved input")
+                    checks+=3
+                end
             end
         end
         -- Native history is immutable even if a Lua caller reuses its table.
