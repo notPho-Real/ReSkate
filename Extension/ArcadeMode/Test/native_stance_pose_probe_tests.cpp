@@ -70,7 +70,7 @@ int main() {
     namespace state=dingosdk::game::build::v20260929::skater_state;
     namespace body=dingosdk::game::build::v20260929::skater_body;
     namespace stance=dingosdk::game::build::v20260929::arcade_stance;
-    std::vector<unsigned char> core(0x650),context(0x1500),rig(0x3000),rig_physics(0x30),
+    std::vector<unsigned char> core(0x650),context(0x1500),rig(dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target+sizeof(NativeRidingPose::Transform)),rig_physics(0x30),
         rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
     const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
     const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
@@ -90,6 +90,16 @@ int main() {
     pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    NativeRidingPose::Transform target{};target[0]=target[5]=target[10]=target[15]=1;
+    put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
+    const auto physical_target=physical(local_owner);
+    check(physical_target.known && physical_target.motion_target==target,
+          "original physical observation retains the independent native motion target");
+    target[0]=std::numeric_limits<float>::quiet_NaN();
+    put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
+    const auto unknown_target=physical(local_owner);
+    check(unknown_target.known && !unknown_target.motion_target,
+          "invalid motion target cannot erase rigid-body observations or become a frame");
     native_animation_jobs::Job reach_job;reach_job.native.view=0x80000;
     check(!reach(reach_job).left && !reach(reach_job).right,"absent support controls remain explicitly unknown");
     reach_available=true;

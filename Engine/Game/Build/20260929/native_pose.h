@@ -88,6 +88,19 @@ inline constexpr std::uintptr_t delta_descriptor=0x11e4c30;
 inline constexpr std::array<unsigned char,16> delta_descriptor_prefix{
     0x8b,0x81,0x64,0x01,0x00,0x00,0xc5,0xf8,0x10,0x81,0x54,0x01,0x00,0x00,0xc5,0xf8};
 
+// Read-only evaluated trajectory layout. 11e4bd0 returns definition+178;
+// 4882580 publishes the trajectory's first SRT index in descriptor+0c.
+// 24f39f0 reads each 32-byte channel entry; 114b2b0 resolves pose+1c
+// and tests its activity bytes at data+10 before applying compiled mirroring.
+inline constexpr std::uintptr_t definition_layout=0x178,definition_layout_slot=0x28;
+inline constexpr std::uintptr_t definition_layout_get=0x11e4bd0;
+inline constexpr std::array<unsigned char,8> definition_layout_get_prefix{
+    0x48,0x8b,0x81,0x78,0x01,0x00,0x00,0xc3};
+inline constexpr std::uintptr_t pose_layout=0x10,pose_data_relative=0x1c,pose_activity=0x10;
+inline constexpr std::uintptr_t layout_entries=0x20,layout_entry_size=0x20;
+inline constexpr std::uintptr_t layout_entry_bytes=4,layout_entry_offset=8,
+    layout_entry_name=0xc,layout_entry_count=0x10;
+
 // MirrorController evaluation10ee290 passes output,builder,controller+38's
 // retained provider/definition pair and the child job to110dd80. That helper
 // selects the rig's native mirror channels and schedules110dc70 or110f500.

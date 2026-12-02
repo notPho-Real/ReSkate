@@ -4,6 +4,7 @@
 #include "Extension/Skater/native_animation_jobs.h"
 #include "Extension/Skater/skater_physics.h"
 #include "Engine/Game/Skater/native_riding_pose.h"
+#include "Engine/Game/Skater/native_pose_trajectory_observation.h"
 #include "Engine/Game/Build/20260929/arcade_stance.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Core/Log/logging.h"
@@ -19,6 +20,7 @@ constexpr char clip_name[]="Animation/Dingo/c_proto_onb_setup_switch_low_into_fr
 constexpr std::array<std::uint32_t,4> clip_guid{0x9a95b21f,0xfead8bd0,0x1fb2959a,0xadfed08b};
 struct Physical {
     std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{};
+    std::optional<NativeRidingPose::Transform> motion_target;
     NoBailSkater owner{};
     std::uint64_t at{},sequence{};
     std::uint32_t state{};
@@ -34,7 +36,7 @@ Physical physical(const NoBailSkater& owner) noexcept {
     const auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
                                           owner.base,owner.core,owner.rig);
     if(!pose)return result;
-    result.known=true;result.velocity=pose->travel_velocity;
+    result.known=true;result.velocity=pose->travel_velocity;result.motion_target=pose->world_motion_target;
     for(unsigned i=0;i<3;++i) {
         result.left[i]=pose->left_foot[12+i];result.right[i]=pose->right_foot[12+i];
         result.axis[i]=pose->board_reference[8+i];result.center[i]=pose->board_reference[12+i];
@@ -64,12 +66,29 @@ Reach reach(const native_animation_jobs::Job& job) noexcept {
         native_animation_jobs::read_occupied_float(job,"Animation/Dingo/Float.IK.Physics.FootToDeck.Right.Reach",
             {0xffdff150,0xbbb58a22,0x50f1dfff,0xb5bb228a})};
 }
+struct Trajectory {
+    std::optional<NativePoseSource> source;
+    std::optional<NativePoseTrajectoryObservation> pose;
+    NativePoseTrajectoryReadStage stage=NativePoseTrajectoryReadStage::source;
+};
+Trajectory trajectory(const native_animation_jobs::Job& job) noexcept {
+    auto read=[](auto at,auto& out){return memory::peek(at,out);};
+    Trajectory result;result.source=read_native_pose_source(read,job.owner.base,job.native.view);
+    if(!result.source)return result;
+    result.pose=read_native_pose_trajectory_observation(read,job.owner.base,*result.source,&result.stage);
+    const auto after=read_native_pose_source(read,job.owner.base,job.native.view);
+    if(!after || !native_pose_submission_detail::same_source(*result.source,*after)) {
+        result.pose.reset();result.stage=NativePoseTrajectoryReadStage::changed;
+    }
+    return result;
+}
 struct Row {
     std::uint64_t at{},serial{},level{};
     float elapsed{},delta{},weight{};
     NativeClipPoseResult sample{};
     Physical before{},after{};
     Reach reach_before{},reach_after{};
+    Trajectory trajectory_before{},trajectory_after{};
     bool attempted{},restoring{},waiting_physics{};
 };
 struct Probe {
@@ -91,7 +110,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     const auto now=GetTickCount64(),until=p.until.load(std::memory_order_acquire);
     if(!until || now>until)return;
     Row row;row.at=now;row.serial=job.serial;row.level=job.level_epoch;row.delta=job.native.delta;
-    row.before=snapshot();row.elapsed=p.elapsed;row.reach_before=reach(job);
+    row.before=snapshot();row.elapsed=p.elapsed;row.reach_before=reach(job);row.trajectory_before=trajectory(job);
     if(enabled() || job.owner!=p.owner || (p.level && p.level!=job.level_epoch) ||
        !riding_geometry(job.owner,row.before) || now<row.before.at ||
        !std::isfinite(job.native.delta) || job.native.delta<0 || job.native.delta>2.5f) {
@@ -130,7 +149,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
             if(!p.restoration_forwarded)p.failed=true;
         }
     }
-    row.after=snapshot();row.reach_after=reach(job);row.restoring=p.restore_only;
+    row.after=snapshot();row.reach_after=reach(job);row.trajectory_after=trajectory(job);row.restoring=p.restore_only;
     if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
 }
 }
@@ -196,6 +215,31 @@ void tick() noexcept {
                 value.right.has_value(),value.right?value.right->value:0.f,value.right?value.right->view:0);
         };
         log_reach("before",row.reach_before);log_reach("after",row.reach_after);
+        const auto log_trajectory=[&](const char* phase,const Trajectory& value) {
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE TRAJECTORY: epoch={} job={} phase={} known={} read_stage={} source_known={} view=0x{:x} source_view=0x{:x} inheritance={} pose=0x{:x} definition=0x{:x} physical_authority=false.",
+                epoch,row.serial,phase,value.pose.has_value(),static_cast<unsigned>(value.stage),value.source.has_value(),value.source?value.source->view:0,
+                value.source?value.source->source_view:0,value.source?value.source->inheritance:0,
+                value.pose?value.pose->pose:0,value.pose?value.pose->definition:0);
+            if(value.pose)for(unsigned j=0;j<value.pose->srt.size();++j) {
+                const auto& channel=value.pose->srt[j];
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE STANCE TRAJECTORY CHANNEL: epoch={} job={} phase={} srt={} index={} offset={} activity={} value={},{},{},{}.",
+                    epoch,row.serial,phase,j,channel.index,channel.offset,channel.activity,
+                    channel.value[0],channel.value[1],channel.value[2],channel.value[3]);
+            }
+        };
+        log_trajectory("before",row.trajectory_before);log_trajectory("after",row.trajectory_after);
+        const auto log_target=[&](const char* phase,const Physical& value) {
+            const auto target=value.motion_target.value_or(NativeRidingPose::Transform{});
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE MOTION TARGET: epoch={} job={} phase={} physics_step={} physics_at={} known={} axis_x={},{},{} axis_y={},{},{} axis_z={},{},{} position={},{},{} physical_authority=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.known && value.motion_target.has_value(),
+                target[0],target[1],target[2],target[4],target[5],target[6],
+                target[8],target[9],target[10],target[12],target[13],target[14]);
+        };
+        log_target("before",b);log_target("after",a);
+
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} waiting_physics={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_axis_z={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
             epoch,row.at,row.serial,row.level,row.elapsed,row.delta,row.weight,row.attempted,row.restoring,row.waiting_physics,

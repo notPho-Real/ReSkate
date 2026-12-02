@@ -1457,8 +1457,8 @@ target reads were unavailable in the external reader; do not substitute hips
 orientation for that missing classifier frame.
 
 Offline decoded ankle, ankle-effector and deck-effector trajectories all cross
-in the authored clip. Native mirroring11a7b70 reflects translation Z and exchanges
-paired chains; source alignment must account for both operations and the native
+in the authored clip. The generic native mirroring kernel11a7b70 reflects translation Z and exchanges
+paired chains; its selection for this rig was not established. Therefore, source alignment must account for both operations and the native
 root/default transforms. A Boolean chosen from preferred stance or physical
 lead alone does not authenticate that mapping. No polarity change is accepted
 from this incomplete observation.
@@ -1485,3 +1485,45 @@ provider replacement, construction/evaluation reactivation, malformed profiles,
 both mirror requests and30/60/120Hz. Windows validation of these latest changes
 is pending. No additional hardware retry is justified until the changed source
 or capture resolves the remaining selected-actuator dependency.
+
+
+### Evaluated trajectory frame dependency after S20
+
+The next source change follows5086ea48fd5118cfbaae6ba1046c55af90e5f81a.
+Supported-build110dd80 queries definition+20 for MirrorRigFeature key06185284.
+A positive result selects110f500 /11124c0 /114b2b0, which does not receive the
+counted provider. The decoded skater rig contains that feature with mode0.
+Constructor1147220 fixes its reflection axis to Z; compiler114e400 produces
+paired and single-channel operations executed by1148610. Quaternion operation6
+negates X/Y, and translation operation11 negates Z. Execution tests actual
+pose activity, so provider exclusion alone does not prove a channel is omitted.
+Actual runtime feature selection and activity in S20 remain unproven.
+
+The decoded default trajectory quaternion is approximately(0,-0.707107,0,0.707107).
+Reflecting it produces the opposite quarter-turn, a half-turn difference. This
+is a concrete explanation to test for S20's external placement observation,
+not an established cause or permission to change board heading. The generic
+mirror kernel previously discussed cannot be assumed to be the selected path.
+
+A bounded reader now resolves the trajectory's three native SRT indices from
+its definition descriptor, checks exact channel names, the pose's own absolute
+or signed field-relative layout, data bounds, value sizes and repeated snapshots.
+The existing serialized pose probe records these channels and activity before
+and after original submission, including supplying view/inheritance and refusal
+stage. The original physics observation records its independent world motion
+target with its own step/time. Inactive channel values, motion targets and
+rigid-body transforms remain distinct; none grants physical support authority.
+No additional hook, animation mutation or persistent commitment is introduced.
+
+The selected route remains C. The next bounded reference must determine whether
+trajectory activity/rotation changes at the composition boundary and whether
+the following original physics target changes in the same native clock. If the
+trajectory remains unchanged, abandon that explanation and inspect the clip's
+entry/exit and auxiliary targets rather than retrying exclusions. If it changes,
+identify its native activity/placement owner before changing the actuator.
+The unchanged physical foot order remains a failed toggle in either case.
+
+Offline validation:9428 stance/reader assertions and6802 actual probe lifecycle
+assertions pass strict clang warnings plus ASan/UBSan. The portable probe boundary
+uses host memory reads, not native execution. Windows validation and the bounded
+native trajectory observation are pending. Production Switch remains unavailable.
