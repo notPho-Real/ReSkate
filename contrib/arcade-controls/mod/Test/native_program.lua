@@ -27,12 +27,14 @@ assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigg
 local expected={[0]="kickflip",[1]="varial_kickflip",[2]="pop_shove_it",
     [3]="varial_heelflip",[4]="kickflip",[6]="heelflip",[7]="hardflip",
     [8]="impossible",[9]="inward_heelflip"}
-local at=2
+assert(definition.rules[2].action=="ollie" and definition.rules[2].context=="rail"
+    and definition.rules[2].window_ms==500 and definition.rules[2].steps[1].code==12)
+local at=3
 for _,direction in {0,1,2,3,4,6,7,8,9} do
-    for _,context in {"airborne","grounded"} do
+    for _,context in {"airborne","grounded","rail"} do
         local rule=definition.rules[at];at+=1
         assert(rule.action==expected[direction] and rule.direction==direction)
-        assert(rule.context==context and rule.after_release==(context=="grounded"))
+        assert(rule.context==context and rule.after_release==(context~="airborne"))
         assert(rule.window_ms==300 and rule.steps[1].code==14)
         local repeated=direction==0 or direction==4 or direction==6
         assert(rule.repeat_limit==(if repeated then 3 else 1) and rule.repeat_ms==(if repeated then 300 else 0))
@@ -42,8 +44,8 @@ end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==57 and definition.balance.acquisition_ms==1200)
-local rail_at=49
+assert(#definition.rules==75 and definition.balance.acquisition_ms==1200)
+local rail_at=67
 for _,direction in {0,8,2} do
     for _,context in {"airborne","rail","grounded"} do
         local rule=definition.rules[rail_at];rail_at+=1
@@ -52,11 +54,11 @@ for _,direction in {0,8,2} do
         assert(rule.steps[1].code==15 and rule.cancel_controls==0x37030)
     end
 end
-assert(definition.rules[20].action=="balance_rear" and definition.rules[20].context=="grounded")
-assert(definition.rules[21].action=="balance_front" and definition.rules[22].context=="airborne")
-assert(definition.rules[20].opposed_axis and definition.rules[20].inclusive_boundary)
+assert(definition.rules[30].action=="balance_rear" and definition.rules[30].context=="grounded")
+assert(definition.rules[31].action=="balance_front" and definition.rules[32].context=="airborne")
+assert(definition.rules[30].opposed_axis and definition.rules[30].inclusive_boundary)
 for index,direction in {0,1,2,3,4,6,7,8,9} do
-    local rule=definition.rules[index+23]
+    local rule=definition.rules[index+33]
     assert(rule.direction==direction and rule.context=="grounded" and rule.window_ms==150)
     assert(rule.action==(if direction==1 or direction==4 or direction==7 then
         "balance_turn_backside" else "balance_turn_frontside"))
@@ -64,13 +66,13 @@ for index,direction in {0,1,2,3,4,6,7,8,9} do
 end
 local grabs={[0]="basic_bs_grab",[1]="benihana",[2]="tailgrab",[3]="airwalk",
     [4]="melon",[6]="indy",[7]="japan",[8]="nosegrab"}
-at=33
+at=43
 for _,direction in {0,1,2,3,4,6,7,8} do
-    for _,context in {"airborne","grounded"} do
+    for _,context in {"airborne","grounded","rail"} do
         local rule=definition.rules[at];at+=1
         assert(rule.action=="grab" and rule.grab==grabs[direction] and rule.cancel_controls==0x39030)
         assert(rule.context==context and rule.direction==direction and rule.steps[1].code==13)
-        assert(rule.after_release==(context=="grounded"))
+        assert(rule.after_release==(context~="airborne"))
     end
 end
 assert(definition.control_order[1] == 13 and definition.control_order[2] == 14)

@@ -31,18 +31,22 @@ function Program.definition(controller)
             steps={{source="button",code=12,edge="press"}},
         }},
     }
+    table.insert(definition.rules,{
+        action="ollie",context="rail",priority=1,window_ms=500,
+        steps={{source="button",code=12,edge="press"}},
+    })
     local directions={[0]="none",[1]="down_left",[2]="down",[3]="down_right",
         [4]="left",[6]="right",[7]="up_left",[8]="up",[9]="up_right"}
     for _,direction in {0,1,2,3,4,6,7,8,9} do
         local action=if direction==0 then "kickflip" else Selection.named("flip",directions[direction],1)
         assert(action,"missing existing directional flip binding")
-        for _,context in {"airborne","grounded"} do
+        for _,context in {"airborne","grounded","rail"} do
             table.insert(definition.rules,{
                 action=action,context=context,direction=direction,priority=0,window_ms=300,
                 repeat_limit=if direction==0 or direction==4 or direction==6 then 3 else 1,
                 repeat_ms=if direction==0 or direction==4 or direction==6 then 300 else 0,
                 cancel_controls=if direction==0 or direction==4 or direction==6 then 0x3b030 else 0,
-                after_release=context=="grounded",
+                after_release=context~="airborne",
                 steps={{source="button",code=14,edge="press"}},
             })
         end
@@ -70,11 +74,11 @@ function Program.definition(controller)
     for _,direction in {0,1,2,3,4,6,7,8} do
         local profile=Selection.named("grab",directions[direction],1)
         assert(profile,"missing existing grab binding")
-        for _,context in {"airborne","grounded"} do
+        for _,context in {"airborne","grounded","rail"} do
             table.insert(definition.rules,{
                 action="grab",grab=profile,cancel_controls=0x39030,
                 context=context,direction=direction,priority=3,window_ms=300,
-                after_release=context=="grounded",
+                after_release=context~="airborne",
                 steps={{source="button",code=13,edge="press"}},
             })
         end

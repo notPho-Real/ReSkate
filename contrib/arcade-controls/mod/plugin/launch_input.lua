@@ -119,7 +119,9 @@ function Input:poll(status)
         self.last_frame=snapshot.capture.context
     end
     if not self.released then self.selection,self.deadline=self.policy:decision(self.command ~= nil) end
-    if not self.command or status.gesture_press ~= self.command
+    -- A fixed native recipe (such as rail pop) has no script decision
+    -- dependency. Reading its original A edges must not try to reselect it.
+    if not self.command or status.gesture_press ~= self.command or status.decision_dependency=="0"
         or (status.gesture_delivery ~= "awaiting" and status.gesture_delivery ~= "holding"
             and status.gesture_delivery ~= "releasing" and status.gesture_delivery ~= "unsupported") then
         return self.selection

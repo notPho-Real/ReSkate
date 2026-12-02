@@ -6,6 +6,28 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The connected rail-pop batch now selects the installed from-grind recipe from
+Lua's original A press. It reuses the accepted rail departure and early-release
+proof, including actual native Ollie/Nollie/Quick-Ollie identity. A ground recipe
+is not used as a substitute. Original rail-origin flip/grab presses can wait
+only behind this exact released pop; failed proof cannot fall back to an
+ordinary AIR request. A fixed recipe does not ask Lua to reselect its action.
+
+The prior admitted rail-pressure owner is retired when its pop replaces it.
+A still-held original grind button therefore cannot cancel the following grab;
+release/repress remains a fresh conflicting command. Native grab ownership and
+physical B release survive the pop selector ending. This migration initially
+read cached press ownership instead of the actual preceding pressure lease;
+the production fixture exposed that error and the handoff now uses the lease.
+
+All six affected suites pass. Production control passes 16,695 strict ASan/UBSan
+checks, including 30/60/120 Hz, three native departure identities, early release,
+queued rail-origin followups, missing release, changed selector/jump, expired
+proof, interrupted ground/owner/actor and held-versus-repressed grind input.
+This is original-input and actuator-routing evidence, not native grind/flip,
+physical support or banking acceptance. Exact Windows and native gates remain.
+
+
 The rail-input migration reuses the retained native pressure/alignment adapter
 through a generic SDK primitive; Lua owns the Y bindings and directional policy.
 Original Y releases, competing commands, native owner changes, missing physical
@@ -16,8 +38,8 @@ No named grind, native contact or score success is inferred from pressure output
 
 Six focused suites pass, including the production controller, actual Lua module
 and four retained rail suites. The production controller passes 16,590 strict
-ASan/UBSan checks; actual API and host-test translation units compile. Rail pop,
-follow-up action handoff and exact-candidate native regression remain unfinished.
+ASan/UBSan checks; actual API and host-test translation units compile. The following batch connects rail pop and follow-up action handoff; exact-candidate
+native regression remains unfinished.
 This change does not activate the public presentation-only package.
 
 Manual handoff source cd4cb1f3187bc81f654f4f4f1061e897c29bf683 is published.

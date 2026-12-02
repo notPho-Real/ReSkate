@@ -81,8 +81,8 @@ after landing. Physical support and authoritative native scoring remain separate
   totals are delivery evidence, never physical rotations or native score proof.
 - decision_controls: optional 18-bit physical dependency mask for select_held.
   Dependencies must be observed in control_order and captured by the program.
-- after_release: optional boolean for grounded flip or grab rules. It retains an
-  original ground command for this program's own released native pop.
+- after_release: optional boolean for grounded or rail flip/grab rules. It retains an
+  original command for this program's own released native pop.
 - context: airborne, grounded or rail, evaluated from the original terminal edge.
   Recognition is separate from native authority. The initial flip actuator
   independently requires an authenticated AIR episode.
@@ -526,3 +526,25 @@ unchanged original evidence is safe and the identical callback is idempotent.
 No polling refreshes a native timestamp. These methods supply no geometry,
 named grind, native actor completion or score authority. Named grind and lip
 methods remain unsupported; no unrelated pressure action substitutes for them.
+
+
+## Rail departure and follow-ups
+
+An ollie/nollie rule with rail context requires its exact installed from-grind
+recipe. Script-selected setup remains ground-only. The native rail selector owns
+the resulting jump identity; original release and every native transition bind
+subsequent requests to that transaction. The shared native continuation accepts
+only the retained 400–406 to 701 to AIR progression and the existing owner,
+selector, stance and generation checks.
+
+Native Nollie/Quick Ollie may leave before physical release. In that case the
+stick owner ends immediately; a read-only departure proof retains at most the
+rule's original window for A release. It issues no extra pop. Missing release,
+expiry, changed owner/selector/jump or interrupted physical history refuse
+follow-up admission. The original timestamp is never renewed by polling.
+
+Only the preceding admitted rail-pressure lease may retire its still-held
+button when the pop replaces it. It remains a consumed command through the
+same follow-up grab; releasing/repressing it makes a fresh conflicting input.
+Grab release remains the original B release. Native action request receipts
+still do not prove a physical trick, support, combo continuation or score bank.

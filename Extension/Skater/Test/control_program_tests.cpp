@@ -17,7 +17,7 @@ std::uint64_t session{},next_session{},next_ticket{};
 unsigned requests{},bail_calls{},bail_cancellations{};
 NativeBailStatus bail_status{};
 bool bail_permitted=true;
-int selection{};
+int selection{};bool armed_from_rail{};
 float body_angle{},board_angle{};
 bool motion_available=true,motion_missing=false;
 control_observer::Listener listener{};
@@ -82,7 +82,8 @@ void release_session(std::uint64_t token) noexcept {if(token && token==fixture::
 void tick(std::uint64_t token,bool permitted) noexcept {if(token && token==fixture::session)fixture::actor_permitted=permitted;}
 bool available(std::uint64_t token) noexcept {return token && token==fixture::session && fixture::actor_permitted && fixture::native_ready;}
 bool permits_gesture(std::uint64_t token,const NoBailSkater&) noexcept {return available(token) && fixture::gesture_permitted;}
-std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool) noexcept {
+std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool from_rail) noexcept {
+    fixture::armed_from_rail=from_rail;
     if(!available(token))return 0;
     const auto ticket=++fixture::next_ticket;fixture::delivery.begin(ticket,100);return ticket;
 }
@@ -1339,6 +1340,133 @@ int main(){
         const auto result=program::status("test");
         check(result && result->requests==(grab_released?2u:1u),
             "only an originally released grab can hand its pending Manual through the native catch");
+    }
+    // Native rail selector owns launch identity, including early Nollie/Quick
+    // Ollie departure. Exercise the production program against real state history.
+    fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::from_grind,
+        std::vector<skater_actions::StickStep>{{0,0,-20000},{18,0,22000},{21,0,0},{56,0,0}});
+    for(unsigned rate:{30u,60u,120u})for(int departure:{1,16,31})for(bool early:{false,true}) {
+        if(early && departure==1)continue;
+        program::cancel_all();fixture::gesture_permitted=true;
+        skater_control::State rail_native;
+        const auto rail_publish=[&](std::uint64_t at,unsigned state,int id,std::uintptr_t selector=6) {
+            skater_control::Sample sample;sample.valid=true;sample.state=state;
+            sample.crouch_mode=state>=400?1u:2u;sample.words[1]=state>=400?0x4000:0;
+            fixture::observed=rail_native.observe(at,{1,2,3,4,5},sample,{true,id,selector},false,1.0f/static_cast<float>(rate));
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/static_cast<float>(rate),false});
+        };
+        rail_publish(100,401,2);
+        auto rail_pop_definition=definition();rail_pop_definition.control_order={12,14};rail_pop_definition.capture_buttons=0x5000;
+        auto& pop=rail_pop_definition.rules[0];pop.action=program::Action::ollie;pop.pattern.required_tags=4;pop.pattern.steps[0].code=12;
+        auto rail_flip=definition().rules[0];rail_pop_definition.rules.push_back(rail_flip);
+        check(program::configure("test",rail_pop_definition,100).empty(),"rail launch requires installed from-grind recipe");
+        program::observe(0,up,100,true);program::observe(0,a_down,101,true);
+        auto rail_output=a_down;program::mask(0,rail_output);
+        check(rail_output.right_y==-20000,"rail A uses its own native recipe rather than a ground Ollie");
+        rail_publish(117,401,2);
+        program::observe(0,a_down,117,true);rail_output=a_down;program::mask(0,rail_output);
+        rail_publish(134,401,departure);
+        program::observe(0,a_down,134,true);rail_output=a_down;program::mask(0,rail_output);
+        if(!early) {
+            program::observe(0,up,135,true);rail_output=up;program::mask(0,rail_output);
+            check(rail_output.right_y==22000,"released rail A delivers the retained from-grind endpoint");
+        }
+        rail_publish(151,701,departure);
+        rail_publish(168,200,departure);
+        if(early) {
+            program::observe(0,a_down,168,true);rail_output=a_down;program::mask(0,rail_output);
+            check(!rail_output.right_y,"early native departure retires the held stick before physical release");
+            program::observe(0,up,169,true);
+        } else program::observe(0,up,168,true);
+        const auto rail_requests=fixture::requests;
+        program::observe(0,down,170,true);
+        check(fixture::requests==rail_requests+1 && fixture::armed_from_rail &&
+            fixture::selection==(departure==16?17:2),"actual rail departure identity selects one exact native follow-up actor");
+        program::observe(0,down,171,true);
+        check(fixture::requests==rail_requests+1,"held rail follow-up cannot replay");
+    }
+    for(unsigned fault=0;fault<7;++fault) {
+        program::cancel_all();fixture::gesture_permitted=true;
+        skater_control::State rail_native;
+        const auto rail_publish=[&](std::uint64_t at,unsigned state,int id,std::uintptr_t selector=6) {
+            skater_control::Sample sample;sample.valid=true;sample.state=state;
+            sample.crouch_mode=state>=400?1u:2u;sample.words[1]=state>=400?0x4000:0;
+            fixture::observed=rail_native.observe(at,{1,2,3,4,5},sample,{true,id,selector},false,1.0f/60.0f);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/60.0f,false});
+        };
+        rail_publish(100,401,2);
+        auto value=definition();value.control_order={12,14};value.capture_buttons=0x5000;
+        value.rules[0].action=program::Action::ollie;value.rules[0].pattern.required_tags=4;value.rules[0].pattern.steps[0].code=12;
+        value.rules.push_back(definition().rules[0]);
+        check(program::configure("test",value,100).empty(),"rail proof negative fixture");
+        program::observe(0,up,100,true);program::observe(0,a_down,101,true);
+        auto output=a_down;program::mask(0,output);
+        rail_publish(117,401,16);program::observe(0,a_down,117,true);
+        if(fault==1)rail_publish(134,701,31); // Jump identity cannot change after departure.
+        if(fault==2)rail_publish(134,100,16); // An unrelated ground endpoint cannot bridge the proof.
+        rail_publish(151,200,16,fault==3?7:6);
+        if(fault==4) {fixture::gesture_permitted=false;fixture::step(152);}
+        if(fault==5) {
+            for(std::uint64_t at=251;at<=751;at+=100)rail_publish(at,200,16);
+        }
+        if(fault==6) {++fixture::observed.owner_generation;fixture::step(152);}
+        const auto now=fault==5?752u:153u;
+        if(fault!=0)program::observe(0,up,now,true);
+        auto flip_pad=down;if(fault==0)flip_pad.buttons|=0x1000;
+        const auto count_before=fixture::requests;
+        program::observe(0,flip_pad,now+1,true);
+        check(fixture::requests==count_before,
+            "missing release, changed jump/selector, ground interruption, actor loss, expiry and owner replacement refuse rail followup");
+        fixture::gesture_permitted=true;
+    }
+    for(bool repress:{false,true})for(bool queued:{false,true}) {
+        program::cancel_all();fixture::gesture_permitted=true;
+        skater_control::State rail_native;
+        const auto rail_publish=[&](std::uint64_t at,unsigned state,int id) {
+            skater_control::Sample sample;sample.valid=true;sample.state=state;
+            sample.crouch_mode=state>=400?1u:2u;sample.words[1]=state>=400?0x4000:0;
+            fixture::observed=rail_native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.0f/60.0f);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/60.0f,false});
+        };
+        rail_publish(100,401,2);
+        auto value=definition();value.control_order={13,15,12};value.capture_buttons=0xb000;value.capture_triggers=3;
+        auto& pop=value.rules[0];pop.action=program::Action::ollie;pop.pattern.required_tags=4;pop.pattern.steps[0].code=12;
+        program::Rule align;align.action=program::Action::rail_tail;align.pattern=pop.pattern;align.pattern.steps[0].code=15;
+        align.pattern.priority=4;align.cancel_controls=0x37030;value.rules.push_back(align);
+        program::Rule grab;grab.action=program::Action::grab;grab.grab="melon";grab.cancel_controls=0x39030;
+        grab.pattern=value.rules[0].pattern;grab.pattern.steps[0].code=13;grab.pattern.required_tags=queued?4:1;
+        grab.after_release=queued;value.rules.push_back(grab);
+        const auto rail_config_error=program::configure("test",value,100);
+        if(!rail_config_error.empty())std::cerr<<rail_config_error<<'\n';
+        check(rail_config_error.empty(),"held rail-pressure handoff fixture");
+        const input::PadOutput y_pad{0x8000},ay_pad{0x9000},by_pad{0xa000};
+        program::observe(0,up,100,true);program::observe(0,y_pad,101,true);
+        auto output=y_pad;program::mask(0,output);check(output.right_y==-20000,"original Y owns pressure");
+        program::observe(0,ay_pad,102,true);output=ay_pad;program::mask(0,output);
+        rail_publish(117,401,1);program::observe(0,ay_pad,117,true);
+        program::observe(0,y_pad,118,true);output=y_pad;program::mask(0,output);
+        const auto grab_count=skater_actions::grabs::requests;
+        if(queued)program::observe(0,by_pad,119,true);
+        if(repress) {
+            const input::PadOutput only_b{0x2000};
+            program::observe(0,queued?only_b:up,120,true);
+            program::observe(0,queued?by_pad:y_pad,121,true);
+        }
+        rail_publish(134,701,1);rail_publish(151,200,1);
+        program::observe(0,by_pad,154,true);
+        if(skater_actions::grabs::requests!=grab_count+(repress?0u:1u))
+            std::cerr<<"rail grab repress="<<repress<<" queued="<<queued<<" requests="<<skater_actions::grabs::requests-grab_count
+                <<" phase="<<static_cast<unsigned>(program::status("test")->gesture.phase)
+                <<" delivered="<<program::status("test")->requests<<'\n';
+        check(skater_actions::grabs::requests==grab_count+(repress?0u:1u),
+            "only the consumed held rail command retires for the exact pop-to-grab; fresh Y still conflicts");
+        if(!repress) {
+            fixture::gesture_permitted=false;fixture::step(168);program::observe(0,by_pad,168,true);
+            output=by_pad;program::mask(0,output);
+            check(output.left_trigger || output.right_trigger,"native grab retains its own hands after pop-selector ownership ends");
+            program::observe(0,y_pad,169,true);output=y_pad;program::mask(0,output);
+            check(!output.left_trigger && !output.right_trigger,"original B release ends grab even while retired grind Y remains held");
+        }
     }
     const auto rail_definition=[](program::Action action) {
         auto value=definition();value.capture_buttons=0x8000;value.capture_axes=12;

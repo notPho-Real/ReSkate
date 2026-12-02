@@ -6,10 +6,18 @@ namespace dingosdk::skater_control {
 // physics nor supplies a grind identity, geometry, named trick or new episode.
 struct RailObservation : Frame {
     bool required{true};
-    struct Generations {std::uint64_t owner{};} generations;
+    struct Generations {std::uint64_t owner{},contact{},action{};} generations;
+    struct Selection {
+        bool valid{};std::uintptr_t object{};
+        std::uint32_t state{},mode{},stance{};
+        std::int32_t id{-1};std::uint64_t mode_generation{};
+    } flip;
     static RailObservation from_frame(const Frame& value) noexcept {
         RailObservation result;static_cast<Frame&>(result)=value;
-        result.generations.owner=value.owner_generation;return result;
+        result.generations={value.owner_generation,value.contact_generation,value.action_generation};
+        result.flip={value.flip_known,value.selection_object,value.state,value.mode,
+            value.stance_and_push,value.flip_id,value.mode_generation};
+        return result;
     }
     bool fresh(std::uint64_t now) const noexcept {
         return valid && owner_generation && contact_generation && action_generation && physics_step &&

@@ -151,3 +151,17 @@ h.capture_at=1000;h:poll(1002)
 h:edge(16,"1",1001,false);h:edge(16,"2",1002,true);h.capture_at=1002
 assert(h:poll(1003)=="nollie","client read time must not advance policy past a later-published original input")
 print("Original A/LT merge, native decision lifetime and 30/60/120 Hz launch policy checks passed")
+
+do
+    local h=harness()
+    h:edge(12,"1",1000,false)
+    h.status.decision_dependency="0";h.status.gesture_delivery="holding"
+    assert(h:poll(1000)=="normal" and #h.calls==0,
+        "fixed rail recipe does not issue a Lua reselection")
+    h:edge(12,"2",1010,true)
+    assert(h:poll(1010)=="normal" and #h.calls==0,
+        "fixed recipe release remains original input without a decision request")
+    h:edge(12,"3",1020,false)
+    assert(h:poll(1020)=="normal" and #h.calls==1,
+        "a later script-selected ground command still receives its decision")
+end
