@@ -6,6 +6,23 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Published supported-turn source 9e3319a2e1fbe27b82a631ee47d197e5944d3ac6
+is validating in
+[46781540760](https://github.com/notPho-Real/ReSkate/actions/runs/46781540760).
+
+The next contextual-dispatch correction records the owned physical balance
+episode at the original trigger edge. Lua Pivot rules now require balanced
+context. Previously their generic ground rule consumed RT before rejecting an
+ineligible Pivot, starving the independent landing policy. Ordinary/landing
+presses now remain claimable, and later Manual admission cannot retag them.
+Actual Pivot admission still independently checks the same native episode.
+
+The production controller passes 16,731 strict ASan/UBSan checks; the actual
+Lua binding/native-program suites pass. The actual plugin API and permission
+test translation units compile. Existing permission-denial coverage includes
+the new balanced context. Full Windows host execution and migrated native
+acceptance remain pending.
+
 The shared SDK now carries partial balance preparation through the original
 native supported-turn episode. It uses the existing Revert trajectory and
 100→101→100 reservation. Caller-supplied bounded windows remain required.

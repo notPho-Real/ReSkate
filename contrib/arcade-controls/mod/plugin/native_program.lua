@@ -65,7 +65,7 @@ function Program.definition(controller)
         table.insert(definition.rules,{
             action=if direction==1 or direction==4 or direction==7 then
                 "balance_turn_backside" else "balance_turn_frontside",
-            context="grounded",direction=direction,priority=2,window_ms=150,
+            context="balanced",direction=direction,priority=2,window_ms=150,
             steps={{source="trigger",code=1,edge="press"}},
         })
     end

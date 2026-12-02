@@ -7618,7 +7618,7 @@ void plugins_compile_bounded_input_programs() {
         local function turning()
             local d=balanced()
             d.capture_triggers=3
-            d.rules={{action="balance_turn_frontside",context="grounded",direction=0,
+            d.rules={{action="balance_turn_frontside",context="balanced",direction=0,
                 priority=2,window_ms=150,steps={{source="trigger",code=1,edge="press"}}}}
             return d
         end
@@ -7636,7 +7636,8 @@ void plugins_compile_bounded_input_programs() {
     running(balance_host,"balance_turn_program",balance_environment);
     check(balance_environment.fake.input_program_writes==3 &&
         balance_environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::balance_turn_backside &&
-        balance_environment.fake.input_program->rules[0].direction==7,
+        balance_environment.fake.input_program->rules[0].direction==7 &&
+        balance_environment.fake.input_program->rules[0].pattern.required_tags==8,
         "native balance turn and original terminal direction survive host validation");
     for(const auto permissions:{R"("skater.control","input","skater.read")",
             R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",

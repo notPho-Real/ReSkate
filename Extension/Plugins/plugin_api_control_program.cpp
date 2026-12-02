@@ -159,7 +159,11 @@ int configure(lua_State* L) {
         if(context=="airborne")rule.pattern.required_tags=1;
         else if(context=="grounded")rule.pattern.required_tags=2;
         else if(context=="rail")rule.pattern.required_tags=4;
-        else luaL_error(L,"context is airborne, grounded or rail");
+        else if(context=="balanced") {
+            need(L,plugin,"input","reskate.input.program");
+            need(L,plugin,"skater.read","reskate.input.program");
+            rule.pattern.required_tags=8;
+        } else luaL_error(L,"context is airborne, grounded, rail or balanced");
         lua_getfield(L,row,"direction");
         if(!lua_isnil(L,-1)) {
             const auto direction=integer(L,-1,9,"terminal direction");

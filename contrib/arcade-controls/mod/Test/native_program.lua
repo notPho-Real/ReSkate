@@ -59,7 +59,7 @@ assert(definition.rules[31].action=="balance_front" and definition.rules[32].con
 assert(definition.rules[30].opposed_axis and definition.rules[30].inclusive_boundary)
 for index,direction in {0,1,2,3,4,6,7,8,9} do
     local rule=definition.rules[index+33]
-    assert(rule.direction==direction and rule.context=="grounded" and rule.window_ms==150)
+    assert(rule.direction==direction and rule.context=="balanced" and rule.window_ms==150)
     assert(rule.action==(if direction==1 or direction==4 or direction==7 then
         "balance_turn_backside" else "balance_turn_frontside"))
     assert(rule.steps[1].source=="trigger" and rule.steps[1].code==1)

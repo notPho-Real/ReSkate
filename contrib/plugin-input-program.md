@@ -398,8 +398,11 @@ enable an incomplete gameplay implementation.
 
 The balance_turn_frontside and balance_turn_backside actions reuse the existing
 native turn playback and successor-contact history. They require a declared
-balance policy, original grounded context and a captured terminal button/trigger
-press. They cannot initiate an ordinary ground Revert: current independently
+balance policy, original balanced context and a captured terminal button/trigger
+press. The balanced tag records an independently supported owned episode at
+the physical edge. Ground and landing triggers remain available to their own
+contextual policy; they cannot be consumed by an ineligible Pivot rule or retagged
+after entering balance. They cannot initiate an ordinary ground Revert: current independently
 supported balance, the original same-owner physics frame, corroborated native
 orientation and an unexpired balance renewal lease are mandatory.
 

@@ -39,6 +39,7 @@ struct Event {
     skater_control::Frame origin{};
     input::DirectionQualification projection{};
     std::int16_t direction{};
+    std::uint64_t balance_episode{}; // Original independently supported episode, never retagged.
 };
 struct PressRecord {
     Event press{},release{};
@@ -544,9 +545,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             needs_repeats=needs_gestures=true;
         }
         if(balance_turn(rule.action)) {
-            if(!definition.balance || rule.pattern.required_tags!=2 || !rule.pattern.count ||
+            if(!definition.balance || rule.pattern.required_tags!=8 || !rule.pattern.count ||
                rule.pattern.count>input::SequenceProgram::maximum_steps || rule.pattern.opposed_axis)
-                return "a balance turn requires a declared policy and original ground press";
+                return "a balance turn requires a declared policy and original supported balance press";
             const auto terminal=rule.pattern.steps[rule.pattern.count-1];
             const auto control=channel(terminal);
             if(terminal.edge!=input::ControlEdge::press || control>=18 ||
@@ -912,7 +913,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const auto projection=program->definition.axis_projection?program->definition.axis_projection->sample(raw):std::int16_t{0};
     const auto emit=[&](input::ControlToken token) noexcept {
         const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
-        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction},now);
+        const auto episode=balance && balance->supported(observed.action,now)?
+            balance->receipt(now).episode:0;
+        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
@@ -995,7 +998,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             if(!event.origin.valid)return std::nullopt;
             // Original phase/direction tags only. Neither is named-trick or physical
             // balance/landing acceptance; action admission below is independent.
-            return (event.origin.rail_family?4u:event.origin.airborne?1u:2u) | (1u<<(8+event.direction));
+            return (event.origin.rail_family?4u:event.origin.airborne?1u:2u) |
+                (event.balance_episode?8u:0u) | (1u<<(8+event.direction));
         }
         return std::nullopt;
     },[](const Event& event){return event.projection;});
@@ -1147,7 +1151,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(balance_turn(action)) {
         // A ground tag grants no balance authority. Both original press and
         // current observation must identify this same supported native episode.
-        if(!balance || !balance_until || now>=balance_until || balance_conflict() || gesture_playback.busy() || pending_decision.active ||
+        if(!balance || !original->balance_episode || original->balance_episode!=balance->receipt(now).episode ||
+           !balance_until || now>=balance_until || balance_conflict() || gesture_playback.busy() || pending_decision.active ||
            !actor::permits_gesture(session,rider) || !origin.valid || !current.valid ||
            origin.airborne || current.airborne || origin.rail_family || current.rail_family ||
            origin.owner!=current.owner || origin.owner_generation!=current.owner_generation ||

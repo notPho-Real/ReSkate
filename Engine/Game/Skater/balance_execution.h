@@ -113,6 +113,11 @@ public:
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
+    bool supported(const Frame& frame,std::uint64_t now) const noexcept {
+        return supported(now) && fresh(frame,now) && same_owner(frame) && !frame.airborne &&
+            !frame.rail_family && frame.state==100 && frame.mode==1 && !(frame.stance_and_push&0x40u) &&
+            frame.contacts==(direction_<0?0x4000u:0x8000u);
+    }
     bool reserve_vertical() const noexcept {return busy() || neutral_pending_ || release_.pending() || turn_.busy();}
     void stop() noexcept {
         neutral_pending_=neutral_pending_ || delivered_;

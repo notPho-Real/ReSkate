@@ -845,7 +845,7 @@ int main(){
             program::Rule turn;
             turn.action=(code==1 || code==4 || code==7)?program::Action::balance_turn_backside:
                 program::Action::balance_turn_frontside;
-            turn.direction=code;turn.pattern.required_tags=2;turn.pattern.priority=2;turn.pattern.window_ms=150;
+            turn.direction=code;turn.pattern.required_tags=8;turn.pattern.priority=2;turn.pattern.window_ms=150;
             turn.pattern.count=1;turn.pattern.steps[0]={input::ControlSource::triggers,1,input::ControlEdge::press};
             controlled.rules.push_back(turn);
         }
@@ -857,6 +857,9 @@ int main(){
         check(program::status("test")->requests==ground_requests && !masked.left_x && !masked.left_y &&
             !masked.right_x && !masked.right_y && !masked.right_trigger,
             "ordinary ground trigger cannot borrow a later balance or execute a ground Revert");
+        const auto ground_trigger=program::press("test",17,0,false,base);
+        check(ground_trigger && !ground_trigger->claimed,
+            "ordinary or landing RT remains available to its contextual Lua owner");
         program::observe(0,up,base,true);
         auto first=up;first.left_y=nose?-20000:20000;
         auto terminal_pad=up;terminal_pad.left_x=15000;terminal_pad.left_y=nose?20000:-20000;
@@ -883,6 +886,14 @@ int main(){
             check(program::hold("test",program::Hold::balance,true,at,program::status("test")->balance.input_sequence).empty(),"same owner renews its existing balance input");
             masked=up;program::mask(0,masked);
             const auto receipt=program::status("test")->balance;
+            if(i==1) {
+                const auto retained_trigger=program::press("test",17,ground_trigger->sequence,false,at);
+                check(retained_trigger && !retained_trigger->claimed && retained_trigger->released,
+                    "entering physical balance cannot retag or consume a prior ground RT");
+                const auto claim=program::press("test",17,ground_trigger->sequence,true,at);
+                check(claim && claim->claimed,
+                    "the original contextual owner can still consume its complete trigger footprint");
+            }
             check(receipt.supported && receipt.holding && receipt.episode && masked.right_y==(nose?20000:-20000),
                 "original attributed truck contact sustains input beyond the three-second minimum");
         }
@@ -1059,7 +1070,7 @@ int main(){
         controlled.capture_triggers=3;
         controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
         program::Rule turn;turn.action=program::Action::balance_turn_frontside;
-        turn.pattern.required_tags=2;turn.pattern.priority=2;turn.pattern.window_ms=150;
+        turn.pattern.required_tags=8;turn.pattern.priority=2;turn.pattern.window_ms=150;
         turn.pattern.count=1;turn.pattern.steps[0]={input::ControlSource::triggers,1,input::ControlEdge::press};
         controlled.rules.push_back(turn);
         check(program::configure("test",controlled,base).empty(),"negative turn fixture acquires one input owner");
