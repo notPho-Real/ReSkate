@@ -22,7 +22,7 @@ for case,scenario in cases do
         if event.publication then
             local publication={at=event.at,mismatches=event.mismatches,live=event.live,observation=event.value}
             local retained
-            if event.op==1 then retained=controller:landing_publication_gap(publication)
+            if event.op==1 then retained=controller:publication_gap(publication)
             elseif event.op==2 then retained=controller:observe_landing_publication(publication)
             else retained=controller:observe_ramp_publication(publication) end
             assert(retained==event.retained,"publication result mismatch case "..case.." event "..index);checks+=1

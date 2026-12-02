@@ -48,12 +48,30 @@ end
 local function supported(n)
     return riding(n) and (n.contacts==0x4000 or n.contacts==0x8000 or n.contacts==0xc000)
 end
+local function clear_publications(self)
+    self.publication_frame,self.publication_live,self.takeoff_gap,self.takeoff_live=nil,nil,nil,nil
+    self.takeoff_confirmation_step=nil
+    self.push_gap_selection,self.push_gap_stance,self.mode_gap_selection=nil,nil,nil
+end
+local function cadence(a,b)
+    return a==a and math.abs(a)<math.huge and math.abs(f(a-b))<f(.00001)
+end
+local function same_sample(n,live)
+    return n.state==live.state and n.mode==live.mode and n.contacts==live.contacts
+        and n.request_flags==live.request_flags
+end
+local function idle_actor(n,prior)
+    return n.flip_known and n.flip_id==-1 and n.selection_revision~="0"
+        and prior.flip_known and prior.flip_id==-1 and n.selection_revision==prior.selection_revision
+end
 function Takeoff.new() return setmetatable({phase="idle",transition_at=0,unavailable_at=0,landing=Landing.new()},Takeoff) end
 function Takeoff:reset()
+    clear_publications(self)
     self.phase="idle";self.transition_at=0;self.unavailable_at=0;self.landing_gap=nil;self.landing:reset()
     self.previous,self.origin,self.lip,self.takeoff=nil,nil,nil,nil
 end
 function Takeoff:cancel()
+    clear_publications(self)
     self.phase="cancelled";self.transition_at=0;self.takeoff=nil;self.landing_gap=nil;self.landing:reset()
 end
 function Takeoff:same_flight(n)
@@ -76,7 +94,7 @@ function Takeoff:observe_ramp_publication(publication)
     local now=publication and publication.at
     local ramp=value and value.native_ramp
     if self.phase~="rising_support" or not prior or not self.lip or not self.origin
-        or not n or not n.valid or not live or publication.mismatches~=128
+        or self.takeoff_gap or self.landing_gap or not n or not n.valid or not live or publication.mismatches~=128
         or not value.enabled or value.contested or not value.supported or not ramp
         or not same_owner(n,prior) or n.airborne or prior.airborne or n.rail_family
         or n.state~=prior.state or live.state~=n.state or not supported(n) or not supported(live)
@@ -105,7 +123,7 @@ function Takeoff:observe_ramp_publication(publication)
     for _,contact in ramp.contacts do
         if not same_surface(self.origin,contact.surface_revision) then return false end
     end
-    self.previous=copy(value);self.lip=copy(value);self.origin=copy(ramp)
+    self.previous=copy(value);self.lip=copy(value);self.origin=copy(ramp);self.publication_frame=nil
     return true
 end
 function Takeoff:landing_witness()
@@ -115,7 +133,8 @@ end
 function Takeoff:unavailable(now,owner,enabled,contested)
     self.unavailable_at=math.max(self.unavailable_at,now)
     local prior=self.previous and self.previous.native
-    local witness=if self.landing_gap then self:landing_witness() else prior and prior.sampled_at or 0
+    local witness=if self.landing_gap then self:landing_witness()
+        elseif self.takeoff_gap then self.takeoff_gap.airborne_started_at else prior and prior.sampled_at or 0
     if not enabled or contested or owner=="0" or not prior or owner~=prior.owner_episode
         or now<witness or now-witness>100 then self:cancel();self.previous=nil end
 end
@@ -161,6 +180,116 @@ function Takeoff:landing_publication_gap(publication)
     self.landing_gap=copy(n);self.landing_gap_at=now;self.landing_gap_seconds=value.seconds
     self.phase="cancelled"
     return true
+end
+-- Preserve the original/live publisher contract through takeoff and idle
+-- AIR. A live label never admits flight; a later original must confirm it.
+function Takeoff:publication_gap(publication)
+    local value=publication and publication.observation
+    local n=value and value.native
+    local live=publication and publication.live
+    local prior=self.previous and self.previous.native
+    local now=publication and publication.at
+    local mismatch=publication and publication.mismatches or 0
+    if mismatch==0 or bit32.band(mismatch,bit32.bnot(32+64+128+256))~=0
+        or not n or not n.valid or not live or not prior or not same_owner(n,prior) then return false end
+    local elapsed=distance(n.step,prior.step)
+    if not elapsed then return false end
+    local pending=self.takeoff_gap
+    if pending then
+        local expected=self.takeoff_live
+        local steps=distance(n.step,pending.step)
+        local confirmed_steps=distance(n.step,self.takeoff_confirmation_step)
+        if self.phase~="rising_support" or not same_owner(n,pending) or now<n.sampled_at
+            or now<pending.airborne_started_at or now-pending.airborne_started_at>100
+            or n.sampled_at<pending.sampled_at or not steps or steps>2
+            or not confirmed_steps or confirmed_steps*value.seconds>.100001
+            or not cadence(value.seconds,self.takeoff_gap_seconds) or not n.airborne or n.rail_family
+            or n.contacts~=0 or not n.flip_known or n.flip_id~=-1
+            or n.selection_revision~=pending.selection_revision or n.airborne_episode~=pending.airborne_episode
+            or n.air_departure~=pending.air_departure or not n.airborne_started_known
+            or n.airborne_started_at~=pending.airborne_started_at then return false end
+        if steps==0 then
+            local changes=(if live.state~=n.state then 32 else 0)+(if live.mode~=n.mode then 64 else 0)
+                +(if live.contacts~=n.contacts then 128 else 0)+(if live.request_flags~=n.request_flags then 256 else 0)
+            return live.state==expected.state and live.mode==expected.mode and live.contacts==expected.contacts
+                and live.request_flags==expected.request_flags and changes==mismatch
+                and n.sampled_at==pending.sampled_at and n.state==pending.state and n.mode==pending.mode
+                and n.request_flags==pending.request_flags and n.contact_revision==pending.contact_revision
+                and n.action_revision==pending.action_revision and n.mode_revision==pending.mode_revision
+                and n.flip_wait_revision==pending.flip_wait_revision
+        end
+        local advanced=pending.state==200 and expected.state==200 and n.state==201
+        if n.sampled_at<=pending.sampled_at or (n.state~=expected.state and not advanced)
+            or n.mode~=expected.mode or n.contacts~=expected.contacts or n.request_flags~=expected.request_flags then return false end
+        local push_changed=live.request_flags~=n.request_flags
+        local forward=mismatch==32 and n.state==200 and live.state==201 and n.mode==1 and live.mode==1 and not push_changed
+        local idle=mismatch==64+(if push_changed then 256 else 0) and n.state==201 and live.state==201
+            and n.mode==1 and live.mode==2 and (not push_changed or
+                (bit32.bxor(n.request_flags,live.request_flags)==0x40 and bit32.band(live.request_flags,0x40)==0))
+        if (not forward and not idle) or live.contacts~=0 then return false end
+        self.takeoff_gap=copy(n);self.takeoff_live=copy(live);self.takeoff_gap_seconds=value.seconds
+        return true
+    end
+    if self.landing_gap then return self:landing_publication_gap(publication) end
+    local confirmed_takeoff=false
+    if elapsed>2 or (n.airborne and n.state==200 and self.publication_frame) then
+        local previous=self.publication_frame
+        if self.phase~="rising_support" or not previous or not same_owner(n,previous) then return false end
+        local steps=distance(n.step,previous.step)
+        if not steps or steps==0 or steps>2 or n.sampled_at<=previous.sampled_at
+            or n.sampled_at<prior.sampled_at or n.sampled_at-prior.sampled_at>100
+            or elapsed*value.seconds>.100001 or not cadence(value.seconds,self.previous.seconds) then return false end
+        local grounded=not n.airborne and riding(n) and n.airborne_episode==prior.airborne_episode
+            and n.airborne_episode==previous.airborne_episode
+        confirmed_takeoff=n.airborne and n.state==200 and n.contacts==0 and n.mode==1
+            and not previous.airborne and riding(previous) and not prior.airborne
+            and distance(n.airborne_episode,previous.airborne_episode)==1
+            and previous.airborne_episode==prior.airborne_episode and n.airborne_started_known
+            and n.airborne_started_at>previous.sampled_at and n.airborne_started_at<=n.sampled_at
+        if (not grounded and not confirmed_takeoff) or n.rail_family or n.air_departure~=prior.air_departure
+            or n.air_departure~=previous.air_departure or not same_sample(n,self.publication_live)
+            or not n.flip_known or n.flip_id~=-1 or n.selection_revision~=previous.selection_revision
+            or n.selection_revision~=prior.selection_revision then return false end
+    end
+    if now<n.sampled_at or now-n.sampled_at>100 or n.mode>2 then return false end
+    local push_changed=live.request_flags~=n.request_flags
+    local idle=mismatch==64+(if push_changed then 256 else 0) and self.phase=="native_air" and self:same_flight(n)
+        and n.state==201 and live.state==201 and n.mode==1 and live.mode==2 and n.contacts==0 and live.contacts==0
+        and not n.rail_family and (not push_changed or
+            (bit32.bxor(n.request_flags,live.request_flags)==0x40 and bit32.band(live.request_flags,0x40)==0))
+        and idle_actor(n,prior)
+    if idle then
+        self.mode_gap_selection=n.selection_revision
+        if push_changed then self.push_gap_selection=n.selection_revision;self.push_gap_stance=live.request_flags end
+        return true
+    end
+    if push_changed then
+        if bit32.band(mismatch,256)==0 or bit32.band(mismatch,64)~=0 or self.phase~="rising_support"
+            or (not riding(n) and not (confirmed_takeoff and (live.state==200 or live.state==201)
+                and live.contacts==0 and bit32.band(live.request_flags,0x40)==0))
+            or n.rail_family or bit32.bxor(n.request_flags,live.request_flags)~=0x40
+            or not idle_actor(n,prior) then return false end
+    elseif bit32.band(mismatch,256)~=0 then return false end
+    if bit32.band(mismatch,64)~=0 then return self:landing_publication_gap(publication) end
+    if live.mode~=n.mode then return false end
+    local changed=(if live.state~=n.state then 32 else 0)+(if live.contacts~=n.contacts then 128 else 0)
+    if changed+(if push_changed then 256 else 0)~=mismatch then return false end
+    if riding(n) then
+        local legal=live.state==n.state or (live.state==200 and live.contacts==0)
+        if legal and push_changed then self.push_gap_selection=n.selection_revision;self.push_gap_stance=live.request_flags end
+        if legal and self.phase=="rising_support" and not n.rail_family and not n.airborne and idle_actor(n,prior) then
+            self.publication_frame=copy(n);self.publication_live=copy(live)
+        else self.publication_frame=nil end
+        return legal
+    end
+    local legal=(n.state==200 or n.state==201) and ((live.state==n.state and live.contacts==0)
+        or (n.state==200 and live.state==201 and live.contacts==0) or supported(live))
+    if legal and confirmed_takeoff then
+        self.takeoff_gap=copy(n);self.takeoff_live=copy(live);self.takeoff_confirmation_step=n.step
+        self.takeoff_gap_seconds=value.seconds
+        if push_changed then self.push_gap_selection=n.selection_revision;self.push_gap_stance=live.request_flags end
+    end
+    return legal
 end
 local function landing_generations(n,air,seconds,previous_seconds)
     local steps=distance(n.step,air.step)
@@ -228,10 +357,39 @@ function Takeoff:observe(value)
     end
     local prior=self.previous
     if prior and (not same_owner(n,prior.native) or n.sampled_at<prior.native.sampled_at
-        or (not self.landing_gap and n.sampled_at-prior.native.sampled_at>150)) then
+        or (not self.landing_gap and not self.takeoff_gap and n.sampled_at-prior.native.sampled_at>150)) then
         self:reset();prior=nil
     end
     if prior and not later(n.step,prior.native.step) then return self.phase end
+    self.publication_frame=nil
+    local witness=if self.landing_gap then self:landing_witness()
+        elseif self.takeoff_gap then self.takeoff_gap.airborne_started_at else prior and prior.native.sampled_at or 0
+    if prior and self.unavailable_at>prior.native.sampled_at and (n.sampled_at<witness or n.sampled_at-witness>100) then
+        self:cancel();self.previous=nil;prior=nil
+    end
+    local confirmed_takeoff=false
+    if self.takeoff_gap then
+        local pending,expected=self.takeoff_gap,self.takeoff_live
+        self.takeoff_gap=nil
+        local steps=distance(n.step,pending.step)
+        local confirmed_steps=distance(n.step,self.takeoff_confirmation_step)
+        local entered_idle=pending.state==200 and expected.state==201 and expected.mode==1 and n.state==201 and n.mode==2
+            and steps==2 and distance(n.action_revision,pending.action_revision)==1
+            and distance(n.mode_revision,pending.mode_revision)==1 and distance(n.contact_revision,pending.contact_revision)==2
+            and n.flip_wait_revision==pending.flip_wait_revision
+        if not same_owner(n,pending) or n.sampled_at<pending.airborne_started_at
+            or n.sampled_at-pending.airborne_started_at>100 or not confirmed_steps or confirmed_steps*value.seconds>.100001
+            or not steps or steps==0 or steps>2 or not n.airborne or (n.state~=200 and n.state~=201)
+            or n.contacts~=0 or n.rail_family or n.airborne_episode~=pending.airborne_episode
+            or n.air_departure~=pending.air_departure or not n.airborne_started_known
+            or n.airborne_started_at~=pending.airborne_started_at or not n.flip_known or n.flip_id~=-1
+            or n.selection_revision~=pending.selection_revision or n.state~=expected.state
+            or (n.mode~=expected.mode and not entered_idle) or n.request_flags~=expected.request_flags
+            or not cadence(value.seconds,self.takeoff_gap_seconds) then
+            self:cancel();self.previous=nil;return self.phase
+        end
+        confirmed_takeoff=true
+    end
     local gap=self.landing_gap
     if gap then
         local steps=distance(n.step,gap.step)
@@ -246,6 +404,19 @@ function Takeoff:observe(value)
                 else riding(n) and distance(n.air_departure,gap.air_departure)==1)
         if not resumed then self:cancel();self.previous=nil;return self.phase end
         if n.airborne then self.previous=copy(value);return self.phase end
+    end
+    if self.push_gap_selection then
+        local resumed=n.flip_known and n.flip_id==-1 and n.selection_revision==self.push_gap_selection
+            and n.request_flags==self.push_gap_stance and not n.rail_family and n.mode<=2
+            and (riding(n) or n.state==200 or n.state==201)
+        self.push_gap_selection=nil
+        if not resumed then self:cancel();self.previous=nil;return self.phase end
+    end
+    if self.mode_gap_selection then
+        local resumed=self:same_flight(n) and n.state==201 and n.mode==2 and n.contacts==0
+            and n.flip_known and n.flip_id==-1 and n.selection_revision==self.mode_gap_selection
+        self.mode_gap_selection=nil
+        if not resumed then self:cancel();self.previous=nil;return self.phase end
     end
     self.landing:observe(value)
     if self.landing.contact or not self.landing.takeoff then self.landing_gap=nil end
@@ -291,7 +462,7 @@ function Takeoff:observe(value)
         local lip=self.lip
         if self.phase=="rising_support" and prior and n.airborne_started_known and lip
             and n.airborne_started_at>=lip.native.sampled_at and n.sampled_at>=lip.native.sampled_at
-            and n.sampled_at-lip.native.sampled_at<=100 and n.airborne_started_at-lip.native.sampled_at<=100
+            and (confirmed_takeoff or n.sampled_at-lip.native.sampled_at<=100) and n.airborne_started_at-lip.native.sampled_at<=100
             and value.velocity[2]>2 and not n.rail_family and n.mode<=2 then
             self.takeoff=copy(value);self.phase="native_air";self.landing:begin(value)
         else self:cancel() end

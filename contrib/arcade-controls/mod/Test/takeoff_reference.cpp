@@ -268,5 +268,75 @@ int main() {
         ++g.physics_step;g.sampled_at+=tick;g.contacts=0xc000;++g.contact_generation;event(controller,ground);
         std::puts("}},");
     }
+    // Confirm the recorded grounded -> original200/live201 -> idle AIR
+    // chain. The original100ms start never moves with later live observations.
+    for(unsigned rate:{30U,60U,120U})for(bool large:{false,true})for(unsigned stance:{0U,0x20U})
+    for(unsigned style=0;style<3;++style)for(unsigned fault=0;fault<22;++fault) {
+        const auto base=large?9007199254740993ULL:1ULL;
+        const auto tick=1000U/rate;
+        VertObservation o;auto& n=o.native;
+        n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=base;n.physics_step=base;
+        n.contact_generation=n.action_generation=n.mode_generation=n.flip_wait_generation=base;
+        n.airborne_episode=n.air_departure=base;n.stance_and_push=stance|0x40;
+        n.selection_object=99;n.flip_known=true;n.flip_id=-1;
+        n.sampled_at=1000;n.state=100;n.mode=1;n.contacts=0xc000;n.physics_seconds=1.f/static_cast<float>(rate);
+        o.enabled=o.supported=true;o.position={12,4.8f,-32};o.velocity={4,6.928203f,0};
+        ramp(o,{-.8660254f,.5f,0});
+        VertAirController controller;std::puts("{events={");event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;o.position[1]+=.2f;o.velocity={2,8,0};
+        ramp(o,{-.9701425f,.2425356f,0});event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;n.contacts=0x4000;
+        NativeRequestSample live{true,200,1,{}};live.words[0]=stance|0x40;
+        NativeInputCorrelation gap{n,NativeInputCorrelation::state_changed|NativeInputCorrelation::contacts_changed};
+        if(fault!=1){event(controller,o,&gap,&live,n.sampled_at+1,1);event(controller,o,nullptr,nullptr,n.sampled_at+1,3);}
+        ++n.physics_step;n.sampled_at+=tick;n.state=200;n.contacts=0;n.airborne=true;++n.airborne_episode;
+        n.airborne_started_known=true;n.airborne_started_at=n.sampled_at;
+        live.state=style?201:200;live.words[0]=stance;
+        auto original=n;auto body=live;auto now=n.sampled_at+1;
+        switch(fault) {
+        case 2:++original.owner_generation;break;
+        case 3:++original.selection_object;break;
+        case 4:++original.airborne_episode;break;
+        case 5:++original.air_departure;break;
+        case 6:original.airborne_started_at-=tick;break;
+        case 7:original.flip_id=3;break;
+        case 8:original.contacts=0x4000;break;
+        case 9:--original.physics_step;break;
+        case 10:original.sampled_at-=tick;break;
+        case 11:now=original.sampled_at+101;break;
+        case 12:original.stance_and_push=stance;break;
+        case 13:original.physics_seconds*=2;break;
+        case 14:body.words[0]^=0x20;break;
+        case 15:body.words[1]=0x4000;break;
+        case 16:original.rail_family=true;break;
+        case 17:original.airborne_started_known=false;break;
+        case 18:original.valid=false;break;
+        default:break;
+        }
+        gap={original,NativeInputCorrelation::stance_changed|(style?NativeInputCorrelation::state_changed:0U)};
+        event(controller,o,&gap,&body,now,1);
+        event(controller,o,nullptr,nullptr,now,3);
+        // Replay of the same exact publication cannot advance or replace it.
+        event(controller,o,&gap,&body,now+1,1);
+        if(style==0) {
+            ++n.physics_step;n.sampled_at+=tick;n.stance_and_push=stance;live.state=201;
+            gap={n,NativeInputCorrelation::state_changed};event(controller,o,&gap,&live,n.sampled_at+1,1);
+            event(controller,o,nullptr,nullptr,n.sampled_at+1,3);
+        }
+        if(style!=2) {
+            ++n.physics_step;n.sampled_at+=tick;n.state=201;n.stance_and_push=stance;live.state=201;live.crouch_mode=2;
+            gap={n,NativeInputCorrelation::mode_changed};event(controller,o,&gap,&live,n.sampled_at+1,1);
+            event(controller,o,nullptr,nullptr,n.sampled_at+1,3);
+        } else {
+            ++n.physics_step;n.sampled_at+=tick;++n.action_generation;++n.mode_generation;n.contact_generation+=2;
+        }
+        ++n.physics_step;n.sampled_at+=tick;n.state=201;n.mode=2;n.stance_and_push=stance;
+        if(fault==19)n.stance_and_push|=0x40;
+        if(fault==20)++n.selection_object;
+        if(fault==21)++n.air_departure;
+        o.supported=false;o.native_ramp={};event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;event(controller,o);
+        std::puts("}},");
+    }
     std::puts("}");
 }

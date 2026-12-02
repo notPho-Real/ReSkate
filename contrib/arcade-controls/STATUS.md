@@ -6,6 +6,19 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The Lua departure controller now also retains the accepted chained
+ground/original200/live201/idle publication contract, including the two-step
+confirmation correction. Push completion can preserve history but cannot
+change leading foot or admit flight. Later original physics must confirm the
+same actor, episode, exact generations and immutable100ms start.
+
+The combined controller passes351,510 comparisons with the retained native
+policy at30/60/120Hz, including large identities, repeated publications, wrong
+successors and expired confirmation. The fresh strict-warning ASan/UBSan
+oracle passes. Next is the live plugin trigger/turn connection; the public
+package remains gated and these are not native gameplay acceptance claims.
+
+
 Lua now preserves the accepted physical ramp continuation across contact-mask
 publication churn and composes takeoff with the existing landing window. It
 retains original-AIR/live-ground touchdown, P43's first-original-ground recovery,
@@ -35,8 +48,12 @@ with strict warnings, ASan and UBSan. Six affected CTest suites pass, including
 and native-program regressions. Actual API and host permission-denial/serialization
 test translation units compile. The boundary is published in4a25929dfa7f3e7661817bf3c9c8f590ee9a9ae4;
 [CI46813691669](https://github.com/notPho-Real/ReSkate/actions/runs/46813691669)
-has passed targeted, Linux, macOS and policy gates. Windows host/runtime gates
-remain in progress.
+is fully green: Windows host tests, runtime, Deck packaging and all required
+checks passed. Runtime archive15573568436 is26,908,493 bytes, SHA256
+5cd678630027174675551b8c2e67d9a95fd2595ef034105eb5fc04d864125a87.
+Deck archive15573721218 is27,156,490 bytes, SHA256
+3938656efc6c668432c0b2c39df76764cc49772e3e468284fb5d71ba537b8cf3.
+These are archive identities, not migrated native acceptance.
 
 
 A remaining vert migration gap is now source-implemented: the generic contact
@@ -169,6 +186,30 @@ Deck archive15568502725 is27,149,825 bytes,
 SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
+
+## Isolated Switch handoff S18 — closed
+
+One source-aligned100% native-clip diagnostic ran on source
+60d1c814d8f583d1f002356f08f45556383d8322, CI46810405236,
+DLL50,457,600 bytes / SHA256
+6c47e599a9fd9f6274cadf827a93dd942e22df1b1a8ef6456f6f66712f78a678.
+The corrected first-job wait allowed11 native clip samples from authored10→32,
+followed by restoration job13. All46 native jobs and199 external samples were
+retained; no failed jobs or dropped native rows were reported. The stationary
+negative refused. No automatic retry or persistent stance write occurred.
+
+Physical lead did not exchange: original-step right-minus-left along travel
+remained positive (about0.00593–0.38944m), with stable travel speed and board
+axis. This establishes clip execution, not a working bidirectional Switch.
+The separate Switch engineer owns the remaining native composition dependency.
+
+Both processes closed normally. Exact source
+7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6,
+launcher/settings/receipt, preferences, score data and all200 rollback snapshots
+were verified restored/preserved. Authority is revoked; no actions are queued.
+Private closure SHA256:
+ad8a60326038b0bb9919fa414aa96351710d15baa057641db939002de9299ba9.
 
 ## Isolated Switch handoff S17 — closed
 
