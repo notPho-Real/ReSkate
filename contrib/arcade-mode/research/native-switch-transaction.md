@@ -1243,3 +1243,29 @@ actual port fixture passes28 sanitizer checks. The source reader already checks
 physical owners, body types/counts and finite orthonormal transforms; copying
 those measured frames grants no animation or stance completion. S17 remains
 frozen on its prior exact DLL.
+
+
+### S17 startup source boundary
+
+The single source-aligned full-strength request reached BEGIN, but sampled no
+clip. Its admitted physical source was93ms old. The first animation job saw the
+same source at104ms and latched restoration under the unchanged100ms freshness
+limit. A new original physics observation arrived1ms later; the next job saw it
+at12ms, but execution had already been cancelled. All46 job rows remain explicit;
+this is not evidence against the native mirrored trajectory. Core restored the
+exact installation and settings, verified199 rollback records and closed authority.
+
+Pre-execution admission now forwards the original submission until a fresh
+successor of the admitted physics step exists. The original1,500ms deadline,
+100ms source lease, authored phase and owner/action exclusions do not change.
+Unknown geometry, changed owner, wipeout or invalid delta still refuse. Once
+any native clip advances, stale source evidence still cancels immediately and
+cannot retry. Waiting rows retain their own explicit status.
+
+The actual controller passes2,671 strict and sanitizer checks, including the
+retained startup ordering at30/60/120Hz, both mirrored directions and waiting
+cancellation/expiry. Private controls fail with the old startup latch or a
+widened source lease. Route C remains selected. The next necessary DLL batches
+this correction with the tested contact extraction, input-publication readback
+and coordinator boundaries. A full-strength physical crossing, native stance
+commitment and downstream gameplay acceptance remain missing; RT is unavailable.

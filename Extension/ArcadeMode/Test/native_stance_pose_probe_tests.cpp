@@ -110,6 +110,7 @@ int main() {
                   "zero native delta preserves the request without animation advancement");
         }
         for(unsigned frame=0;frame<64;++frame) {
+            observe_physics(local_owner,1.f/60.f,false);
             Original original;client.visit(job,original);++job.serial;
             check(original.calls==1,"every diagnostic frame forwards one original native submission");
             if(probe().restore_only)break;
@@ -154,6 +155,8 @@ int main() {
     check(!begin(25,false),"invalid original physics clock invalidates admission");
     observe_physics(local_owner,1.f/60.f,false);
     check(begin(25,false),"fresh original physics permits admission");
+    observe_physics(local_owner,1.f/60.f,false);
+    {native_animation_jobs::Job first{local_owner,{0,0,0,0,0,0,0,1.f},1,1};Original forward;client.visit(first,forward);}
     observation().latest.at=GetTickCount64()-101;
     native_animation_jobs::Job stale{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
     Original original;client.visit(stale,original);
@@ -161,6 +164,7 @@ int main() {
     cancel();tick();
     observe_physics(local_owner,1.f/60.f,false);fault=0;
     check(begin(25,false),"partial trajectory fixture starts one owned native window");
+    observe_physics(local_owner,1.f/60.f,false);
     native_animation_jobs::Job partial{local_owner,{0,0,0,0,0,0,0,2.f},1,1};
     for(unsigned i=0;i<3;++i) {Original forward;client.visit(partial,forward);++partial.serial;}
     check(probe().elapsed==6.f && !probe().restoration_forwarded,
@@ -168,6 +172,43 @@ int main() {
     cancel();tick();
     check(probe().cancelled && !probe().restoration_forwarded && !probe().pending,
           "an early cancelled END remains distinct from completed animation");
+    // S17: admission source age93ms; first job sees the same source at104ms.
+    // The next original physics observation follows that job. No clip has run.
+    for(unsigned hz:{30u,60u,120u})for(bool mirrored:{false,true}) {
+        samples=0;fault=0;observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observation().latest.at=GetTickCount64()-93;
+        check(begin(100,mirrored),"fresh S17 source admits the bounded request");
+        const auto deadline=probe().until.load();const auto admitted=probe().admitted_step;
+        observation().latest.at=GetTickCount64()-104;
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,2.f},1,1};
+        for(unsigned i=0;i<3;++i) {
+            Original forward;client.visit(job,forward);++job.serial;
+            check(forward.calls==1 && !samples && !probe().failed && !probe().restore_only &&
+                  probe().elapsed==0 && probe().until.load()==deadline && probe().admitted_step==admitted &&
+                  probe().rows[probe().count-1].waiting_physics,
+                  "waiting for the first fresh original step neither samples nor renews the deadline");
+        }
+        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        {Original forward;client.visit(job,forward);++job.serial;
+         check(samples==1 && probe().elapsed==2.f && !probe().failed && last_request.mirrored==mirrored &&
+               last_request.start==10.f && forward.calls==1,"a fresh successor starts exactly once at the original authored phase");}
+        observation().latest.at=GetTickCount64()-101;
+        {Original forward;client.visit(job,forward);
+         check(samples==1 && probe().failed && probe().restore_only && forward.calls==1,
+               "stale physics after native execution still cancels without retry");}
+        cancel();tick();
+    }
+    for(unsigned stop=0;stop<3;++stop) {
+        samples=0;observe_physics(local_owner,1.f/60.f,false);check(begin(100,true),"waiting cancellation fixture");
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,2.f},1,1};
+        {Original forward;client.visit(job,forward);check(!samples && !probe().failed,"same admitted physics step cannot start a clip");}
+        if(stop==0)cancel();
+        if(stop==1)probe().until.store(GetTickCount64()-1);
+        if(stop==2){observe_physics(local_owner,1.f/60.f,true);Original forward;client.visit(job,forward);
+            check(probe().failed && probe().restore_only,"wipeout during pre-execution wait refuses the trajectory");cancel();}
+        tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
+                     "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
+    }
     mode_on=true;check(!begin(25,false),"production Arcade input ownership excludes the diagnostic");
     mode_on=false;level_active=false;check(!begin(25,false),"closed resident lifetime excludes the diagnostic");
     std::printf("native pose probe: %u checks passed\n",checks);
