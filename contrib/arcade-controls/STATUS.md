@@ -271,6 +271,33 @@ SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
 
+## Isolated Switch handoff S21 — preparation pending
+
+Frozen diagnostic source 0ab9922a0a6f5aa0baffda94c51662384d620adc
+passed CI 46845918245. DLL SHA256
+1b7978a8aea1eb91e9473775758e48608b8b28e3a7af422b4f4ddd393509a27e
+is 50,475,520 bytes. Its source-matching fixtures pass 55 checks.
+The intended single trial requires a naturally initialized Regular source;
+it does not establish persistent or bidirectional Switch.
+
+The private stopped-process preference helper passes 106 checks. Core's
+additional wrapper passes 50 checks covering isolated-copy observation,
+launch refusal after incomplete preparation, and exact database/sidecar
+restoration. This fixes an inherited observer hazard: opening the live
+SQLite database during rollback verification can change restored WAL files.
+
+Native preparation has not run. The first preflight refused protected OS
+process descriptors before any installation, preference change or input.
+Read-only service and process-ancestry evidence identifies the observation
+restriction; this is a runner limitation, not a gameplay failure. A narrow,
+authenticated protected-role check remains required before another preflight.
+
+The preflight-only slot is closed. Exact prior DLL, launcher, installation
+receipt, settings, score package and all 202 rollback entries match the S20
+baseline. No native trial or gameplay acceptance is claimed. The frozen
+candidate and existing native acceptance remain unchanged. Core's independent
+Luau AIR/query integration is still the owner-playtest dependency.
+
 ## Isolated Switch handoff S20 — closed
 
 The separate engineer's diagnostic used source
