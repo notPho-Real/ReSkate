@@ -6,11 +6,19 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Latest completed build is b080ac7c4e873314f1eb9c01313446c64fc9326b,
-published on arcade-controls-luau. All required
-[46786045036](https://github.com/notPho-Real/ReSkate/actions/runs/46786045036)
-gates passed, including full Windows tests, runtime and experimental installer
-packaging. It has not received migrated native gameplay acceptance.
+Latest plugin source is 9c930689722a05825609cb9a4b1ae1e57f17c90e.
+Latest compiled runtime is a0d060d6f909fcfadb1c6d66b55c07f62eddbe22.
+All required [46791915844](https://github.com/notPho-Real/ReSkate/actions/runs/46791915844)
+gates passed: targeted and full Windows tests, Linux/Mac checks, runtime and
+experimental installer packaging. The later plugin-only parity batch passed
+locally without rebuilding unchanged runtime code.
+
+Runtime artifact15563096876 has archive SHA256
+0cc5a648b2e629eba8b4dec6a11b47ec4054f399f393c4b4d0222c8d8d6e1809.
+Deck package artifact15563971398 has archive SHA256
+3334b22335446b8dd50eb219005d9a591b233ef2d83286843524a24405d6661c.
+These are archive identities, not independently measured installed DLL hashes.
+This migrated candidate has not received native gameplay acceptance.
 
 This checkpoint adds opt-in motion observations to the original physics
 history. Lua receives board-reference pose axes/position and native velocity
@@ -21,12 +29,7 @@ resample the interval. The existing Pivot read is shared, not duplicated.
 This is a migration dependency, not vert gameplay acceptance. Wheel/contact
 geometry qualification and the Lua vert controller remain unfinished.
 
-The motion checkpoint is a0d060d6f909fcfadb1c6d66b55c07f62eddbe22;
-[46791915844](https://github.com/notPho-Real/ReSkate/actions/runs/46791915844)
-has passed policy, Linux, Mac and targeted Windows checks. Full Windows tests
-and runtime packaging are running.
-
-The next plugin-only batch migrates ramp-support qualification to
+The plugin-only batch migrates ramp-support qualification to
 ramp_support.lua. The existing parity harness compares it with the retained
 vert_ramp_contacts implementation: 3,569 checks pass, including translations,
 yaw rotations, ramp slopes, distinct eligible owners, missing identities,
@@ -63,7 +66,7 @@ overwritten partial hold or neutral cannot grant successor support or retire
 an undelivered hold. This fixes an observation-order risk in the migrated
 controller without changing the accepted native turn trajectory.
 
-The focused production controller passes 42,936 strict ASan/UBSan checks,
+The b080ac7c production controller passed 42,936 strict ASan/UBSan checks,
 including both trigger channels, AIR/ground provenance, 30/60/120Hz,
 four-second simulated balance, repeated claims, interruption and OFF.
 The supported-turn suite passes 10,640 strict checks; all eight affected compiled suites pass. Actual API and permission
@@ -72,11 +75,39 @@ These are offline routing/ownership results, not migrated native acceptance.
 The subsequent motion-history change passes 42,969 strict ASan/UBSan controller
 checks, including 30/60/120 Hz sampling, opt-out, unavailable/state-mismatched/
 nonfinite data, original-step retention, owner replacement and OFF. Its API
-and permission-test translation units compile locally; exact new Windows host
-execution and runtime compilation remain pending.
+and permission-test translation units compile locally; exact a0d060d6 Windows
+host execution and runtime compilation also passed.
 
 Lua vert geometry/landing qualification and public package activation remain
 unfinished. This branch is not yet an owner-playtest candidate.
+
+The bounded S15 diagnostic used separate Switch source
+1a47a5fa8a4a264197717de5568fc0473c6f6bd9 and DLL
+26d57cf56b951fcc5a27d887a2379e3df9bf1dcea93affe64767679992f3e4db
+(50,392,064 bytes), green CI46790033309. It is not integrated into Core.
+Mega Park, loaded DLL identity, native owner and stationary state100 setup
+passed. The stationary negative rejected execution. One native push and one
+25% unmirrored request completed one bounded diagnostic invocation. Three
+native clip jobs constructed, advanced, composed and retired with zero drops.
+Only ticks10→12→14→16 executed; the intended10..34 authored trajectory and
+restoration tail did not complete. The worker's native_window_complete flag
+means matched BEGIN/END invocation receipts, not full clip completion.
+All130 samples were retained with no worker/observer error and state100.
+The separate physical analysis measured travel-relative foot spacing changing
+0.34417→0.29167→0.27357m across original physics steps2927→2929, with stable
+board direction and approximately4.9666m/s travel. Mirroring and riding-Switch
+remained false. The Switch engineer owns the remaining termination/source-
+ownership investigation offline; no further hardware run is justified yet.
+This is partial physical clip execution, not persistent stance acceptance.
+
+S15 is closed. Source7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6
+were restored exactly. Settings, install receipt, launcher, preferences and
+score pack match. All196 prior snapshots plus new snapshot197 were verified.
+Both processes stopped and hardware transport authority is revoked.
+Private closure receipt SHA256:
+fb30b9b7a585e358204126cc29350f2f3284e2b002d2b44ad21051ed2e971efa.
+No accepted Core gameplay sequence was rerun or modified by this diagnostic.
 
 The bounded S14 diagnostic reused source85491ea750f5f434b6e44de01f9fa1eea6d3ab5c,
 DLL e39e331908821aadfa61a6bfb6b3eca54a04f475842014f55e33d30aabb1f20a.
