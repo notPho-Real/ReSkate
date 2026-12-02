@@ -12,6 +12,7 @@ namespace dingosdk::game::build::v20260929::arcade_wall_contact {
 inline constexpr std::uintptr_t process=0x4772d70;
 // Board processor runs before rig contacts in core47da350. Its original
 // arguments are RCX=board physics, XMM1=seconds, R8=up vector pointer.
+inline constexpr std::uintptr_t provider_getter_slot=0x68;
 inline constexpr std::uintptr_t board_process=0x47ddf30;
 // The state collision check calls this predicate before recording collector
 // reason2. ABI: RCX=collector, XMM1/XMM2=thresholds, R9B=mode. Other callers

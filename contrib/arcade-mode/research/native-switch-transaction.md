@@ -1152,3 +1152,35 @@ checks across both ordinary modes; the previous callback fails that fixture.
 Platform clock/memory and surrounding owner/tick boundaries are stubbed in this
 local run. The focused cache suite also passes in strict and sanitizer builds;
 Windows validation of the corrected callback remains required.
+
+
+### S16 complete physical blend interval and support ownership
+
+B3B7B4A3 passed the Windows runtime,57 targeted and149 preflight tests. The
+25-percent diagnostic completed11 advancing/retired clip jobs over authored
+ticks10..32, followed by the original submission at the34 boundary. All46
+original-step observations retained coherent board direction and travel near
+4.982m/s. Foot separation changed but did not cross. No cancellation, failure
+or dropped rows occurred. This resolves S15's incomplete blend interval; it is
+not persistent stance acceptance.
+
+The ten one-truck external samples occurred before the pose request during
+push recovery. All133 samples from the request onward retained four-wheel
+records and a level physical board reference. Those external reads remain
+non-atomic and cannot grant current-step support authority. The conditional
+full-strength attempt then refused moving admission before invoking any clip:
+the skater had stopped during the separate review. Core restored the exact
+installation and settings, retained198 rollback records and closed authority.
+
+The next diagnostic reuses this DLL and performs one fresh native push directly
+before the full-strength interval. Initialization corroborates measured foot
+placement with preferred stance and native mirroring; original-step rigid feet
+remain the primary physical evidence. No persistent stance write is requested.
+
+The isolated source now reuses Core's shared native-contact extraction from
+ECABADCE, including its actual producer/legacy-adapter tests. Independent reader
+tokens permit a stance coordinator to observe current board support without
+enabling or retiring another feature's contact owner. The imported files are
+unchanged; only runtime/test wiring is adapted to this branch. Strict and
+address/undefined-behavior sanitizer runs each pass49 checks. This extraction
+does not establish foot-sole contact or enable the unavailable RT actuator.

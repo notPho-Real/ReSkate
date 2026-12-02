@@ -4,7 +4,6 @@
 #include "Extension/Profile/local_profile_runtime.h"
 #include "Extension/Skater/client_source_spawn.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
-#include "arcade_contact_owner.h"
 #include "arcade_static_world_owner.h"
 #include "Engine/Game/World/physics_component_owner.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -28,16 +27,12 @@
 namespace dingosdk::arcade_mode::native_wall_contact {
 namespace {
 namespace c=game::build::v20260929::arcade_wall_contact;
-namespace r=game::build::v20260929::rigid_bodies;
-namespace p=game::build::v20260929::physics_bodies;
 namespace b=game::build::v20260929::skater_body;
 namespace rc=game::build::v20260929::remote_collision;
 namespace s=game::build::v20260929::skater_state;
 using Handle=body_hit_identity::NativeHandle;
 using Process=void(*)(std::uintptr_t,std::uintptr_t);
 Process original{};
-using BoardProcess=void(*)(std::uintptr_t,float,const void*);
-BoardProcess original_board{};
 using CollisionPredicate=bool(*)(std::uintptr_t,float,float,bool);
 CollisionPredicate original_collision{};
 using CollectCauses=void(*)(std::uintptr_t,bool);
@@ -69,93 +64,15 @@ unsigned reports{};
 std::array<unsigned,2> air_steps{},step_reports{};
 template<class T> bool read(std::uintptr_t at,T& value) noexcept {return memory::peek(at,value);}
 std::uintptr_t pointer(std::uintptr_t at) noexcept {std::uintptr_t value{};return read(at,value)?value:0;}
-bool finite(Vec v) noexcept {
-    for(float x:v)if(!std::isfinite(x)||std::abs(x)>100000)return false;
-    return true;
-}
-bool qualify(Contact& contact) noexcept {
-    if(!ready.load(std::memory_order_acquire)||!contact.shape.world||contact.shape.index>=1048576||contact.shape.generation>255)return false;
-    const auto world=contact.shape.world;
-    const auto state=pointer(world+p::store_offset);
-    if(!state)return false;
-    auto reader=[](auto at,auto& out){return read(at,out);};
-    const auto world_current=[&]{return pointer(world+p::store_offset)==state;};
-    const auto shape_current=[&](const Handle& h){
-        std::uint8_t bits{},generation{};
-        return world_current() && h.world==world && h.index<1048576 && h.generation<=255 &&
-            body_hit_identity::element(reader,pointer(state+r::shape_allocated_bits),h.index>>3,bits) &&
-            (bits&(1u<<(h.index&7u))) &&
-            body_hit_identity::element(reader,pointer(state+r::shape_generations),h.index,generation) && generation==h.generation;
-    };
-    const auto allocated=[&](std::uint32_t index){
-        std::uint32_t capacity{};std::uint8_t bits{};
-        const auto array=pointer(state+r::allocated_bits);
-        return read(state+r::body_capacity,capacity) && capacity<=1048576 && index<capacity &&
-            body_hit_identity::element(reader,array,index>>3,bits) && (bits&(1u<<(index&7u)));
-    };
-    const auto body_current=[&](const Handle& h){
-        std::uint32_t generation{};
-        return h.world==world && allocated(h.index) &&
-            body_hit_identity::element(reader,pointer(world+r::world_body_generations),h.index,generation) && generation==h.generation;
-    };
-    Handle body{};
-    if(!body_hit_identity::resolve(world,state,contact.shape,body,reader,world_current,shape_current,allocated,body_current))return false;
-    std::uint8_t dynamic{},keyframed{},dynamic_after{},keyframed_after{};
-    const auto dynamic_array=pointer(state+r::dynamic_bits);
-    const auto keyframed_array=pointer(state+c::keyframed_bits);
-    if(!body_hit_identity::element(reader,dynamic_array,body.index>>3,dynamic)||
-       !body_hit_identity::element(reader,keyframed_array,body.index>>3,keyframed))return false;
-    const auto categories=pointer(state+r::shape_categories);
-    std::uint32_t mask{},mask_after{};
-    const bool known=body_hit_identity::element(reader,categories,contact.shape.index,mask);
-    if(!world_current()||!shape_current(contact.shape)||!body_current(body)||
-       pointer(state+r::dynamic_bits)!=dynamic_array||pointer(state+c::keyframed_bits)!=keyframed_array||
-       !body_hit_identity::element(reader,dynamic_array,body.index>>3,dynamic_after)||dynamic_after!=dynamic||
-       !body_hit_identity::element(reader,keyframed_array,body.index>>3,keyframed_after)||keyframed_after!=keyframed||
-       pointer(state+r::shape_categories)!=categories||
-       (known && (!body_hit_identity::element(reader,categories,contact.shape.index,mask_after)||mask_after!=mask)))return false;
-    contact.body=body;contact.world_store=state;contact.identity_valid=true;
-    contact.static_body=((dynamic|keyframed)&(1u<<(body.index&7u)))==0;
-    contact.categories=mask;contact.categories_known=known;
-    return true;
-}
-bool capture_raw(Snapshot& next,std::uintptr_t vector,std::size_t body_count) noexcept {
-    std::array<std::uintptr_t,2> range{},after{};
-    if(!vector||!read(vector,range)||range[1]<range[0]||(range[1]-range[0])%c::record_size||
-       (range[1]-range[0])/c::record_size>next.contacts.size())return false;
-    if(range[1]!=range[0] && !range[0])return false;
-    next.count=static_cast<std::size_t>((range[1]-range[0])/c::record_size);
-    for(std::size_t i=0;i<next.count;++i) {
-        const auto at=range[0]+i*c::record_size;auto& contact=next.contacts[i];
-        std::uintptr_t own{},other{},own_entity{};
-        if(!read(at+c::normal,contact.normal)||!read(at+c::point,contact.point)||
-           !read(at+c::bone,contact.bone)||!read(at+c::shape,contact.shape)||
-           !read(at+game::build::v20260929::contact_material::packed_other,contact.packed_material)||
-           !read(at+c::own_collidable,own)||!read(at+c::other_collidable,other)||!read(at+c::fallback_kind,contact.kind)||
-           contact.bone>=body_count||!finite(contact.normal)||!finite(contact.point))return false;
-        if(own==UINTPTR_MAX||other==UINTPTR_MAX)continue;
-        if(other) {
-            if(!read(other+c::collidable_entity,contact.other_entity))return false;
-            if(contact.other_entity && !read(contact.other_entity+c::entity_kind,contact.kind))return false;
-        }
-        if(own && (!read(own+c::collidable_entity,own_entity)||
-           (other && own_entity==contact.other_entity)))continue;
-        const float norm=std::hypot(contact.normal[0],contact.normal[1],contact.normal[2]);
-        if(norm>=.99f && norm<=1.01f)(void)qualify(contact);
-    }
-    NoBailSkater again{};
-    if(!read(vector,after)||range!=after||!no_bail_skater(again)||again!=next.owner)return false;
-    next.valid=true;return true;
-}
-bool begin_snapshot(Snapshot& next,const NoBailSkater& owner,float seconds,Source source) noexcept {
-    next.owner=owner;next.seconds=seconds;next.source=source;
-    next.sampled_at=GetTickCount64();next.physics_thread=GetCurrentThreadId();
-    return std::isfinite(seconds)&&seconds>0&&seconds<=1&&
-        read(owner.context+game::build::v20260929::arcade_native_probe::selected_state,next.state)&&
-        read(owner.context+game::build::v20260929::skater_movement::context_velocity,next.velocity)&&finite(next.velocity);
-}
-void publish(Snapshot next) {
+using native_contacts::detail::qualify;
+using native_contacts::detail::capture_raw;
+using native_contacts::detail::begin_snapshot;
+using native_contacts::detail::owned_board;
+using native_contacts::detail::board_vector;
+std::atomic<std::uint64_t> board_subscription{};
+void publish(Snapshot next,std::uint64_t subscription=0) {
     std::lock_guard lock(mutex);
+    if(subscription && subscription!=board_subscription.load(std::memory_order_acquire))return;
     if(!permitted.load(std::memory_order_acquire) &&
        !(next.source==Source::board && material_permitted.load(std::memory_order_acquire)))return;
     next.serial=++serial;
@@ -220,47 +137,6 @@ void hooked(std::uintptr_t summaries,std::uintptr_t input) {
         next.body_report=next.body_report_known && report!=0;
         next.processed=true;
         publish(next);
-    } catch(...) {}
-}
-std::uintptr_t owned_board(const NoBailSkater& owner) noexcept {
-    const auto holder=pointer(owner.core+s::board_holder_offset);
-    const auto board=holder?pointer(holder+s::board_physics_offset):0;
-    if(!board||pointer(board)!=image+s::board_physics_vtable)return 0;
-    const auto bodies=pointer(board+s::physics_bodies_offset);
-    std::uint32_t count{};
-    return bodies&&read(bodies,count)&&count==s::board_body_count&&
-        pointer(bodies+s::body_owner_offset)==board ? board : 0;
-}
-std::uintptr_t board_vector(std::uintptr_t board) noexcept {
-    const auto provider=pointer(board+c::board_provider);
-    if(!provider||pointer(provider)!=image+c::provider_vtable||
-       pointer(image+c::provider_vtable+0x68)!=image+c::provider_getter)return 0;
-    const auto vector=contact_owner::vector(provider,board,[](auto at,auto& out){return read(at,out);});
-    return pointer(board+c::board_provider)==provider ? vector : 0;
-}
-bool capture_board(Snapshot& next,std::uintptr_t board,float seconds) {
-    if(!permitted.load(std::memory_order_acquire) && !material_permitted.load(std::memory_order_acquire))return false;
-    // A failed owner read for this invocation must not leave a prior board
-    // collision available to its later classification callback.
-    {std::lock_guard lock(mutex);latest_board={};}
-    NoBailSkater owner{};
-    if(!no_bail_skater(owner)||owner.base!=image||owned_board(owner)!=board)return false;
-    if(!begin_snapshot(next,owner,seconds,Source::board))return false;
-    const auto vector=board_vector(board);
-    return capture_raw(next,vector,s::board_body_count)&&board_vector(board)==vector;
-}
-void hooked_board(std::uintptr_t board,float seconds,const void* up) {
-    Snapshot next{};bool captured=false;
-    try {captured=capture_board(next,board,seconds);} catch(...) {}
-    // No altered inputs, native state, extra native call, or repeated response.
-    original_board(board,seconds,up);
-    if(!captured)return;
-    try {
-        NoBailSkater after{};
-        if(!no_bail_skater(after)||after!=next.owner||owned_board(after)!=board)return;
-        next.after_valid=read(after.context+game::build::v20260929::arcade_native_probe::selected_state,next.state_after)&&
-            read(after.context+game::build::v20260929::skater_movement::context_velocity,next.velocity_after)&&finite(next.velocity_after);
-        if(next.after_valid)publish(next);
     } catch(...) {}
 }
 bool consume_published_report(std::uintptr_t address) noexcept {
@@ -545,25 +421,35 @@ bool fingerprint(const game::build::Fingerprint& contract) noexcept {
     std::array<unsigned char,32> actual{};
     return read(image+contract.rva,actual)&&actual==contract.bytes;
 }
+void board_published(std::uint64_t token,const Snapshot& value) noexcept {
+    if(token!=board_subscription.load(std::memory_order_acquire))return;
+    if(!value.valid) {
+        std::lock_guard lock(mutex);
+        if(token==board_subscription.load(std::memory_order_acquire))latest_board={};
+        return;
+    }
+    // The original serials and diagnostic publication remain in this adapter.
+    publish(value,token);
+}
+void sync_board_subscription() noexcept {
+    std::lock_guard lock(mutex);
+    const bool wanted=permitted.load(std::memory_order_acquire) || material_permitted.load(std::memory_order_acquire);
+    if(wanted && !board_subscription.load(std::memory_order_acquire))
+        board_subscription.store(native_contacts::acquire(board_published),std::memory_order_release);
+    else if(!wanted) {
+        const auto token=board_subscription.exchange(0,std::memory_order_acq_rel);
+        native_contacts::release(token);latest_board={};
+    }
+}
 bool start_board(std::uintptr_t base) noexcept {
     if(ready.load(std::memory_order_acquire))return base==image;
-    if(!base||(image&&image!=base)||!supported_build::running_image_matches(base))return false;
+    if(!base||(image&&image!=base)||!native_contacts::start(base))return false;
     image=base;
-    for(const auto& contract:c::board_contracts)if(!fingerprint(contract))return false;
-    for(const auto& contract:b::contracts)if(!fingerprint(contract))return false;
-    if(!fingerprint(rc::shape_valid)||!fingerprint(rc::body_valid)||
-       !fingerprint(r::shape_in_categories)||!fingerprint(c::motion_fixed_contract))return false;
     bool material_contracts=true;
     for(const auto& contract:game::build::v20260929::contact_material::contracts)
         material_contracts=material_contracts && fingerprint(contract);
     materials_ready.store(material_contracts,std::memory_order_release);
-    void* relay{};
-    auto* target=reinterpret_cast<void*>(base+c::board_process);
-    if(hook_prepare(target,reinterpret_cast<void*>(&hooked_board),&relay)!=HookOk)return false;
-    original_board=reinterpret_cast<BoardProcess>(relay);
-    HookBatch batch;
-    if(hook_enable(target)!=HookOk)return false;
-    ready.store(true,std::memory_order_release);return true;
+    ready.store(true,std::memory_order_release);sync_board_subscription();return true;
 }
 }
 void finish_publication(std::uintptr_t core) noexcept { (void)finish_contact_publication(core); }
@@ -611,12 +497,14 @@ void enable(bool enabled) noexcept {
         std::lock_guard lock(mutex);latest={};
         if(!material_permitted.load(std::memory_order_acquire))latest_board={};
     }
+    sync_board_subscription();
 }
 void enable_materials(bool enabled) noexcept {
     material_permitted.store(enabled,std::memory_order_release);
     if(!enabled && !permitted.load(std::memory_order_acquire)){
         std::lock_guard lock(mutex);latest_board={};
     }
+    sync_board_subscription();
 }
 bool motion_uncontested(const NoBailSkater& owner) noexcept {
     NoBailSkater current_owner{};
