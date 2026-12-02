@@ -11,7 +11,7 @@ using Memory=native_actor_execution_test::Memory;
 using Handle=NativeRidingDrives::Handle;
 constexpr std::uintptr_t base=0x140000000,core=0x21000000,world=0x22000000,state=0x23000000;
 constexpr std::uintptr_t joint_gen=0x24000000,body_gen=0x25000000,allocated=0x26000000;
-constexpr std::uintptr_t enabled=0x27000000,endpoints=0x28000000;
+constexpr std::uintptr_t enabled=0x27000000,endpoints=0x28000000,retiring=0x29000000;
 inline Memory fixture(unsigned mask=31) {
     Memory m;
     for(const auto& pin:a::contracts)m.put(base+pin.rva,pin.bytes);
@@ -21,6 +21,7 @@ inline Memory fixture(unsigned mask=31) {
     m.put(world+p::store_offset,state);m.put(world+d::joint_capacity,std::uint32_t{8});
     m.put(state+r::body_capacity,std::uint32_t{32});m.put(world+a::generations,joint_gen);
     m.put(world+r::world_body_generations,body_gen);m.put(state+r::allocated_bits,allocated);
+    m.put(world+d::body_retirement_bits,retiring);m.put(retiring+1,std::uint8_t{0});m.put(retiring+2,std::uint8_t{0});
     m.put(state+a::enabled,enabled);m.put(state+a::endpoints,endpoints);
     m.put(enabled,static_cast<std::uint8_t>(mask));m.put(allocated+1,std::uint8_t{0x7c});
     m.put(allocated+2,std::uint8_t{0x10});m.put(body_gen+20*4,std::uint32_t{71});
@@ -54,7 +55,7 @@ inline unsigned run() {
         check(!binding.bind(read,base));m.put(base+pin.rva,pin.bytes);
         check(!binding.bind(read,base)); // Failed image authentication cannot retry.
     }
-    for(unsigned fault=0;fault<23;++fault) {
+    for(unsigned fault=0;fault<31;++fault) {
         auto m=fixture();auto read=[&](auto at,auto& out){return m.read(at,out);};
         NativeRidingDriveReader binding;check(binding.bind(read,base));
         if(fault==0)m.put(core+a::controller,world);
@@ -80,6 +81,10 @@ inline unsigned run() {
         if(fault==20)m.put(state+r::body_capacity,std::uint32_t{0xffffffffu});
         if(fault==21)m.put(core+a::bodies_ready,std::uint8_t{0});
         if(fault==22)m.put(core+a::bodies_ready,std::uint8_t{2});
+        if(fault>=23 && fault<28)m.put(retiring+1,static_cast<std::uint8_t>(1u<<(fault-23+2)));
+        if(fault==28)m.put(retiring+2,std::uint8_t{0x10});
+        if(fault==29)m.put(world+d::body_retirement_bits,std::uintptr_t{0});
+        if(fault==30)m.put(world+d::body_retirement_bits,std::uintptr_t{0x2a000000});
         check(!binding.observe(read,[]{return true;},base,core));
     }
     auto m=fixture();auto read=[&](auto at,auto& out){return m.read(at,out);};
@@ -89,7 +94,7 @@ inline unsigned run() {
     check(reverse && !reverse->joints[0].driven_first); // Preserve actual native endpoint order.
     check(!binding.observe(read,[]{return false;},base,core));
     check(!binding.observe(read,[]{return true;},base+1,core));
-    for(unsigned fault=0;fault<9;++fault) {
+    for(unsigned fault=0;fault<11;++fault) {
         m=fixture();unsigned snapshots{};
         auto changing=[&](auto at,auto& out) {
             if(at==core+a::controller && ++snapshots==2) {
@@ -102,6 +107,8 @@ inline unsigned run() {
                 if(fault==6)m.put(core+a::controller+a::world,core);
                 if(fault==7)m.put(core+a::controller,world);
                 if(fault==8)m.put(core+a::bodies_ready,std::uint8_t{0});
+                if(fault==9)m.put(retiring+2,std::uint8_t{0x10});
+                if(fault==10)m.put(world+d::body_retirement_bits,std::uintptr_t{0});
             }
             return m.read(at,out);
         };

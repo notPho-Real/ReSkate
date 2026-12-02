@@ -62,7 +62,7 @@ void physical_source_checks() {
     namespace physics=dingosdk::game::build::v20260929::physics_bodies;
     using Handle=dingosdk::NativeRidingDrives::Handle;
     std::vector<unsigned char> world(0x700),store(0xa00),joint_gen(32),body_gen(128),
-        allocated(4),joint_enabled(4),endpoints(64);
+        allocated(4),retiring(4),joint_enabled(4),endpoints(64);
     put(core_bytes,rigid::core_context,owner.context);put(core_bytes,rigid::core_rig,owner.rig);
     put(core_bytes,drive::bodies_ready,std::uint8_t{1});
     put(core_bytes,drive::controller+drive::owner,owner.core);
@@ -70,6 +70,7 @@ void physical_source_checks() {
     put(world,physics::store_offset,address(store));put(world,solver::joint_capacity,std::uint32_t{8});
     put(world,drive::generations,address(joint_gen));put(world,rigid::world_body_generations,address(body_gen));
     put(store,rigid::body_capacity,std::uint32_t{32});put(store,rigid::allocated_bits,address(allocated));
+    put(world,solver::body_retirement_bits,address(retiring));
     put(store,drive::enabled,address(joint_enabled));put(store,drive::endpoints,address(endpoints));
     put(allocated,1,std::uint8_t{0x7c});put(allocated,2,std::uint8_t{0x10});
     put(joint_enabled,0,std::uint8_t{31});put(body_gen,20*4,std::uint32_t{71});

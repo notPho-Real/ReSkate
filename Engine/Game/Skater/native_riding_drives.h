@@ -17,7 +17,7 @@ struct NativeRidingDrives {
         bool operator==(const Joint&) const=default;
     };
     std::uintptr_t core{},world{},state{},joint_generations{},body_generations{};
-    std::uintptr_t allocated{},enabled{},endpoints{};
+    std::uintptr_t allocated{},retiring{},enabled{},endpoints{};
     std::uint32_t joint_capacity{},body_capacity{};
     Handle anchor{};
     std::array<Joint,5> joints{};
@@ -70,12 +70,14 @@ public:
                !read(out.world+a::generations,out.joint_generations) || !pointer(out.joint_generations) ||
                !read(out.world+r::world_body_generations,out.body_generations) || !pointer(out.body_generations) ||
                !read(out.state+r::allocated_bits,out.allocated) || !pointer(out.allocated) ||
+               !read(out.world+d::body_retirement_bits,out.retiring) || !pointer(out.retiring) ||
                !read(out.state+a::enabled,out.enabled) || !pointer(out.enabled) ||
                !read(out.state+a::endpoints,out.endpoints) || !pointer(out.endpoints))return std::nullopt;
             const auto body_current=[&](const NativeRidingDrives::Handle& body) {
-                std::uint32_t generation{};std::uint8_t allocated{};
+                std::uint32_t generation{};std::uint8_t allocated{},queued{};
                 return current() && body.world==out.world && body.index<out.body_capacity &&
                     element(read,out.allocated,body.index>>3,allocated) && (allocated&(1u<<(body.index&7))) &&
+                    element(read,out.retiring,body.index>>3,queued) && !(queued&(1u<<(body.index&7))) &&
                     element(read,out.body_generations,body.index,generation) && generation==body.generation;
             };
             if(!read(controller+a::anchor,out.anchor) || !body_current(out.anchor))return std::nullopt;

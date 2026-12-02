@@ -1787,3 +1787,24 @@ Core independently approved the frozen preparation handoff with90 preparation,
 22 focus and24 boundary checks. Its exclusive native slot remains conditional
 on the Core integration checkpoint. The prepared trial retains the unchanged
 0ab9922a DLL; these reader changes do not change that diagnostic.
+
+### Reject deferred native body retirement
+
+Source06dda936 passed targeted Windows CI46895222566. Native release26B5B40
+disables a body and queues its index through26AFB20 before generation/allocation
+retirement. A still-valid generated handle therefore cannot alone establish a
+current riding drive. The reader now checks the existing native world+188
+retirement bitset for the anchor and every driven body in both snapshots.
+It does not require active-body bits: a valid disabled drive remains observable.
+
+All20 supported-image fingerprints match. Strict-warning ASan/UBSan passes10771
+stance-input checks, including375 drive-reader checks, and32 extracted actual
+adapter checks. Regressions cover each queued driven body, queued anchor,
+missing queue data and retirement during readback.
+
+Core has completed its integration checkpoint and is operating the reviewed
+S21 session7 exclusively. The frozen diagnostic still uses0ab9922a. A private
+read-only receipt analyzer reproduces the retained S20 result:11 advancing
+composed jobs, unchanged travel/board direction, no physical leading-foot
+crossing. It separately classifies S21 attempt6 as no native pose transaction.
+Neither analyzer result infers support, persistent stance or input acceptance.
