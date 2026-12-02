@@ -6,11 +6,20 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Current gameplay source is b080ac7c4e873314f1eb9c01313446c64fc9326b,
-published on arcade-controls-luau. Its
+Latest completed build is b080ac7c4e873314f1eb9c01313446c64fc9326b,
+published on arcade-controls-luau. All required
 [46786045036](https://github.com/notPho-Real/ReSkate/actions/runs/46786045036)
-policy, Linux, Mac and targeted Windows jobs passed. Full Windows tests and
-runtime compilation are still running; no installable candidate is claimed.
+gates passed, including full Windows tests, runtime and experimental installer
+packaging. It has not received migrated native gameplay acceptance.
+
+This checkpoint adds opt-in motion observations to the original physics
+history. Lua receives board-reference pose axes/position and native velocity
+from the same callback as the original input/context, behind the existing
+physics/geometry permissions. Missing data is unknown; owner replacement
+denies old-session access. Duplicate dispatch and client polling cannot
+resample the interval. The existing Pivot read is shared, not duplicated.
+This is a migration dependency, not vert gameplay acceptance. Wheel/contact
+geometry qualification and the Lua vert controller remain unfinished.
 
 The preceding c9e7a48401bd613821732a8349396e489598d0fb passed all required
 [46782672386](https://github.com/notPho-Real/ReSkate/actions/runs/46782672386)
@@ -35,8 +44,13 @@ The focused production controller passes 42,936 strict ASan/UBSan checks,
 including both trigger channels, AIR/ground provenance, 30/60/120Hz,
 four-second simulated balance, repeated claims, interruption and OFF.
 The supported-turn suite passes 10,640 strict checks; all eight affected compiled suites pass. Actual API and permission
-test translation units compile; full Windows host execution remains pending.
+test translation units compile; b080ac7c Windows host execution passed.
 These are offline routing/ownership results, not migrated native acceptance.
+The subsequent motion-history change passes 42,969 strict ASan/UBSan controller
+checks, including 30/60/120 Hz sampling, opt-out, unavailable/state-mismatched/
+nonfinite data, original-step retention, owner replacement and OFF. Its API
+and permission-test translation units compile locally; exact new Windows host
+execution and runtime compilation remain pending.
 
 Lua vert geometry/landing qualification and public package activation remain
 unfinished. This branch is not yet an owner-playtest candidate.

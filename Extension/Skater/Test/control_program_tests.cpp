@@ -8,6 +8,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 namespace fixture {
 using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
@@ -19,7 +20,9 @@ NativeBailStatus bail_status{};
 bool bail_permitted=true;
 int selection{};bool armed_from_rail{};
 float body_angle{},board_angle{};
-bool motion_available=true,motion_missing=false;
+bool motion_available=true,motion_missing=false,motion_state_mismatch=false,motion_owner_changed=false;
+unsigned motion_reads{};
+std::array<float,3> motion_position{11,22,33},motion_velocity{4,5,6};
 control_observer::Listener listener{};
 bool catalog_ready=true,gesture_permitted=true;
 std::shared_ptr<skater_actions::NativeGestureCatalog> catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
@@ -52,9 +55,15 @@ std::uint64_t request_balance_bail(const NoBailSkater& owner) noexcept {
 namespace dingosdk::skater_physics {
 bool available() noexcept {return fixture::motion_available;}
 Step read_step(const NoBailSkater&,float seconds,bool wipeout) noexcept {
-    Step result;result.seconds=seconds;result.wipeout=wipeout;result.state=fixture::observed.state;
+    ++fixture::motion_reads;
+    Step result;result.seconds=seconds;result.wipeout=wipeout;
+    result.state=fixture::observed.state+(fixture::motion_state_mismatch?1:0);
+    if(fixture::motion_owner_changed)fixture::rider=NoBailSkater{9,2,3,4,5};
     if(fixture::motion_missing)return result;
     Step::Pose board,body;
+    board.transform[5]=1;
+    for(std::size_t i=0;i<3;++i)board.transform[12+i]=fixture::motion_position[i];
+    result.velocity=fixture::motion_velocity;
     board.transform[8]=std::sin(fixture::board_angle);board.transform[10]=std::cos(fixture::board_angle);
     body.transform[8]=std::sin(fixture::body_angle);body.transform[10]=std::cos(fixture::body_angle);
     result.board_reference=board;result.poses[skater_body::index(skater_body::Bone::hips)]=body;return result;
@@ -784,6 +793,58 @@ int main(){
         "same-owner replacement invalidates old physics history even when the actor session is retained");
     program::cancel_all();
     check(!program::steps("test",cursor,305145),"unload exposes no stale balance intervals");
+    // Motion belongs to original physics publication, never a later client poll.
+    for(unsigned rate:{30u,60u,120u}) {
+        program::cancel_all();setup_ground();
+        auto motion_definition=launch;
+        const auto base=310000u+rate*100u;
+        check(program::configure("test",motion_definition,base).empty(),"default motion fixture configures");
+        auto motion_cursor=program::status("test")->physics_cursor;
+        const auto reads_before=fixture::motion_reads;
+        fixture::step(base+1,rate);
+        auto motion_page=program::steps("test",motion_cursor,base+2);
+        check(fixture::motion_reads==reads_before && !motion_page->rows[0].motion.known,
+            "programs without motion opt-in do not add native geometry reads");
+        motion_definition.observe_motion=true;
+        check(program::configure("test",motion_definition,base+3).empty(),"original motion observation opts in");
+        motion_cursor=program::status("test")->physics_cursor;
+        fixture::step(base+4,rate);
+        motion_page=program::steps("test",motion_cursor,base+5);
+        check(motion_page && motion_page->count==1 && motion_page->rows[0].motion.known &&
+            motion_page->rows[0].motion.board_position==fixture::motion_position &&
+            motion_page->rows[0].motion.velocity==fixture::motion_velocity &&
+            motion_page->rows[0].motion.board_up==std::array<float,3>{0,1,0} &&
+            motion_page->rows[0].seconds==1.0f/static_cast<float>(rate) &&
+            fixture::motion_reads==reads_before+1,
+            "motion and exact dt come from the same original physics callback");
+        fixture::motion_position[0]=99;
+        program::observe(0,up,base+6,true);
+        fixture::listener({fixture::rider,{}, {},fixture::observed,base+4,1.0f/static_cast<float>(rate),false});
+        motion_page=program::steps("test",motion_cursor,base+7);
+        check(motion_page->rows[0].motion.board_position[0]==11 && fixture::motion_reads==reads_before+1,
+            "client input, repeated reads and duplicate dispatch cannot replace recorded geometry");
+        fixture::motion_position[0]=11;
+        for(unsigned motion_case=0;motion_case<5;++motion_case) {
+            motion_cursor=motion_page->cursor;
+            fixture::motion_missing=motion_case==0;
+            fixture::motion_available=motion_case!=1;
+            fixture::motion_state_mismatch=motion_case==2;
+            if(motion_case==3)fixture::motion_velocity[0]=std::numeric_limits<float>::quiet_NaN();
+            fixture::motion_owner_changed=motion_case==4;
+            fixture::step(base+8+motion_case,rate);
+            motion_page=program::steps("test",motion_cursor,base+13+motion_case);
+            check(motion_case==4 ? !motion_page :
+                (motion_page && motion_page->count==1 && !motion_page->rows[0].motion.known),
+                "unavailable motion is unknown and a replaced native owner cannot read the stream");
+            fixture::motion_missing=false;fixture::motion_available=true;fixture::motion_state_mismatch=false;
+            fixture::motion_velocity[0]=4;fixture::motion_owner_changed=false;fixture::rider={1,2,3,4,5};
+        }
+        program::cancel_all();
+        const auto stopped_reads=fixture::motion_reads;
+        fixture::step(base+30,rate,true);
+        check(fixture::motion_reads==stopped_reads && !program::steps("test",motion_cursor,base+31),
+            "OFF revokes motion observation and retained access");
+    }
     auto projected=definition();
     projected.axis_projection=input::AxisProjection{12800,13057,3,2,false};
     auto& pair=projected.rules[0].pattern;

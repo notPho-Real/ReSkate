@@ -121,6 +121,13 @@ int configure(lua_State* L) {
             luaL_error(L,"supported turns require bounded turn and balance policies");
     }
     lua_pop(L,1);
+    definition.observe_motion=boolean_field(L,1,"observe_motion");
+    if(definition.observe_motion) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        need(L,plugin,"events.physics","reskate.input.program");
+        need(L,plugin,"events.physics.geometry","reskate.input.program");
+    }
     lua_getfield(L,1,"control_order");
     const auto controls=array_size(L,-1,1,18,"control_order");
     for(std::size_t index=1;index<=controls;++index) {
@@ -359,6 +366,17 @@ int decide(lua_State* L) {
     else if(action!="unsupported")luaL_error(L,"held selection is ollie, nollie or unsupported");
     return result(L,game_of(plugin).decide_input_program(plugin.id(),decision));
 }
+void motion_sample(lua_State* L,const control_program::MotionSample& sample) {
+    lua_createtable(L,0,5);field_bool(L,"known",sample.known);
+    if(!sample.known)return;
+    const auto vector=[&](const char* name,const std::array<float,3>& values) {
+        lua_createtable(L,3,0);
+        for(int i=0;i<3;++i){lua_pushnumber(L,values[static_cast<std::size_t>(i)]);lua_rawseti(L,-2,i+1);}
+        lua_setfield(L,-2,name);
+    };
+    vector("board_position",sample.board_position);vector("board_up",sample.board_up);
+    vector("board_forward",sample.board_forward);vector("velocity",sample.velocity);
+}
 void step_cursor(lua_State* L,const control_program::StepCursor& value) {
     lua_createtable(L,0,3);
     identity(L,"session",value.session);identity(L,"epoch",value.epoch);identity(L,"after",value.after);
@@ -390,6 +408,9 @@ int steps(lua_State* L) {
         native_frame(L,row.frame);lua_setfield(L,-2,"context");
         captured_input(L,row.input);lua_setfield(L,-2,"input");
         balance_receipt(L,row.balance);lua_setfield(L,-2,"balance");
+        if(plugin.has("events.physics") && plugin.has("events.physics.geometry")) {
+            motion_sample(L,row.motion);lua_setfield(L,-2,"motion");
+        }
         lua_rawseti(L,-2,static_cast<int>(index+1));
     }
     lua_setfield(L,-2,"rows");return 1;

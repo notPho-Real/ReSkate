@@ -342,6 +342,23 @@ pad_buttons, triggers and direction. The input timestamp is not renewed by a
 client read. A capture from after the interval is unavailable for that interval.
 Consumers still check input freshness before applying a balance correction.
 
+A definition may opt into original-step motion with observe_motion=true
+(default false). This requires input, skater.read, events.physics and
+events.physics.geometry in addition to the configuration permissions. Motion
+is read once in the original physics callback, sharing the existing read when
+a physical balance turn also needs it. Polling never rereads native geometry.
+
+With both physics permissions each row includes motion. Its known flag is
+false when motion was not requested, native data is unavailable, the native
+state/owner changed during the read, or a component is nonfinite. Unknown
+samples contain no vectors. Known samples contain three-number arrays:
+board_position, board_up and board_forward from the native board-reference
+body (body8), and velocity from the existing physics reader (board-root
+velocity while riding). Board-reference position is not the board-root
+position; it is not a wheel contact or ramp clearance proof. Consumers must
+not substitute it for those observations. Without the geometry permission,
+the entire motion field is omitted even if the service supplies a sample.
+
 Native context exposes contact bits and request_flags as observations only.
 They are not interpreted as a relative Switch stance or confirmed balance.
 No owner pointer, selector pointer or native function is exposed.

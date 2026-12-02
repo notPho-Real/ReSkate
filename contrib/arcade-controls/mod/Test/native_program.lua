@@ -21,6 +21,7 @@ assert(not ok and why == "another native action session is active" and not insta
 accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
+assert(definition.observe_motion == true)
 assert(definition.controller == 2 and definition.capture_buttons == 0xf000 and definition.capture_axes==12)
 assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
 assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigger==31)

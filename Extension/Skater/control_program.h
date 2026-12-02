@@ -45,6 +45,7 @@ struct Definition {
     std::optional<input::AxisProjection> axis_projection;
     std::optional<skater_control::BalancePolicy> balance;
     std::optional<skater_control::SupportTurnPolicy> support_turn;
+    bool observe_motion{}; // Opt-in original physics geometry; no extra native writer.
     std::vector<unsigned> control_order;
     std::array<std::int16_t,8> direction_order{};
     std::uint16_t capture_buttons{};
@@ -79,6 +80,10 @@ struct Capture {
     skater_control::Frame origin{};
     input::DigitalState controls{}; // Same normalization already used by this journal.
 };
+struct MotionSample {
+    bool known{};
+    std::array<float,3> board_position{},board_up{},board_forward{},velocity{};
+};
 struct PhysicsStep {
     std::uint64_t at{},sequence{};
     std::uint32_t owners{};
@@ -86,6 +91,7 @@ struct PhysicsStep {
     float seconds{};
     Capture input{};
     skater_control::BalanceReceipt balance{};
+    MotionSample motion{};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };

@@ -416,20 +416,33 @@ bool start_recipe(Action action,const skater_control::Frame& current) noexcept {
     }
     return false;
 }
-skater_control::BalanceEpisode::PivotMotion balance_motion(const control_observer::Observation& observation) noexcept {
-    // Only the original local physics callback calls this reader. Reuse the
-    // native board-reference and rig-hips sources; rendered poses are unrelated.
-    if(!balance || !balance->needs_motion() || !observation.frame.valid || !skater_physics::available())return {};
-    const auto& frame=observation.frame;
-    const auto foot=skater_physics::read_step(observation.owner,observation.seconds,observation.wipeout);
+std::optional<skater_physics::Step> read_physics(const control_observer::Observation& observation) noexcept {
+    if(!observation.frame.valid || !skater_physics::available())return std::nullopt;
+    auto physical=skater_physics::read_step(observation.owner,observation.seconds,observation.wipeout);
     NoBailSkater after{};
-    const auto& hips=foot.poses[skater_body::index(skater_body::Bone::hips)];
-    if(!no_bail_skater(after) || observation.owner!=after || !foot.state || *foot.state!=frame.state ||
-       foot.wipeout || !foot.board_reference || !hips)return {};
-    const auto& board=foot.board_reference->transform;
+    if(!no_bail_skater(after) || observation.owner!=after || !physical.state ||
+       *physical.state!=observation.frame.state || physical.wipeout)return std::nullopt;
+    return physical;
+}
+skater_control::BalanceEpisode::PivotMotion balance_motion(const control_observer::Observation& observation,
+        const std::optional<skater_physics::Step>& physical) noexcept {
+    if(!balance || !balance->needs_motion() || !physical)return {};
+    const auto& frame=observation.frame;
+    const auto& hips=physical->poses[skater_body::index(skater_body::Bone::hips)];
+    if(!physical->board_reference || !hips)return {};
+    const auto& board=physical->board_reference->transform;
     const auto& body=hips->transform;
     return {true,frame.owner,frame.owner_generation,frame.physics_step,frame.sampled_at,
         {board[8],board[9],board[10]},{body[8],body[9],body[10]}};
+}
+MotionSample board_motion(const std::optional<skater_physics::Step>& physical) noexcept {
+    if(!physical || !physical->board_reference || !physical->velocity)return {};
+    const auto& board=physical->board_reference->transform;
+    MotionSample result{true,{board[12],board[13],board[14]},
+        {board[4],board[5],board[6]},{board[8],board[9],board[10]},*physical->velocity};
+    for(const auto& vector:{result.board_position,result.board_up,result.board_forward,result.velocity})
+        for(float component:vector)if(!std::isfinite(component))return {};
+    return result;
 }
 void physics_step(const control_observer::Observation& observation) noexcept {
     if(selected.load()==no_controller)return;
@@ -450,8 +463,14 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(rail_input.active && !rail.active())cancel_rail();
     observe_repeat(current,current.sampled_at);
     if(grab_input.active && !same_grab_flight(grab_input.origin,current))cancel_grab();
-    if(balance)balance->observe(current,balance_motion(observation));
+    // The original callback owns this read. Balance and script observation
+    // share it; client polling neither rereads motion nor manufactures a step.
+    std::optional<skater_physics::Step> physical;
+    if(program->definition.observe_motion || (balance && balance->needs_motion()))
+        physical=read_physics(observation);
+    if(balance)balance->observe(current,balance_motion(observation,physical));
     PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
+    if(program->definition.observe_motion)interval.motion=board_motion(physical);
     if(balance)interval.balance=balance->receipt(current.sampled_at);
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input

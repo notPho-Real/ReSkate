@@ -7209,6 +7209,7 @@ void plugins_read_original_program_intervals() {
     row.balance.turn.board_radians=3.1f;row.balance.turn.body_radians=3.0f;
     row.input.known=true;row.input.at=1001;row.input.pad.left_y=-23456;
     row.input.controls.available=true;row.input.controls.buttons=2;row.input.controls.direction=2;
+    row.motion={true,{11,22,33},{0,1,0},{0,0,1},{4,5,6}};
     environment.fake.input_step_result=page;
     host.apply({script("step_owner",R"(
         local cursor={session="9007199254740993",epoch="7",after="9007199254740992"}
@@ -7219,6 +7220,7 @@ void plugins_read_original_program_intervals() {
         assert(row.sequence=="9007199254740995" and row.at==1017 and row.seconds>0)
         assert(row.context.step=="42" and row.context.contacts==0x4000 and row.context.request_flags==0x20)
         assert(row.context.owner==nil and row.context.selection_object==nil)
+        assert(row.motion==nil) -- Geometry is not available through the ordinary interval permission.
         assert(row.balance.holding and row.balance.supported and row.balance.direction==-1)
         assert(row.balance.input_sequence=="9007199254740993" and row.balance.episode=="9007199254740995")
         assert(row.balance.integration_step=="42" and row.balance.recognized_at==1000)
@@ -7250,6 +7252,32 @@ void plugins_read_original_program_intervals() {
         running(host,"denied_steps",environment);
     }
     check(environment.fake.input_step_calls==1,"all original physics read permissions precede native access");
+    for(const auto permissions:{R"("input.write","skater.control","input","skater.read")",
+            R"("input.write","skater.control","input","skater.read","events.physics")"}) {
+        TestEnvironment redacted_environment;Host redacted_host(redacted_environment,Side::client);
+        redacted_environment.fake.input_step_result=page;
+        redacted_host.apply({script("redacted_motion",
+            "assert(reskate.input.program_steps().rows[1].motion==nil)",permissions)});
+        running(redacted_host,"redacted_motion",redacted_environment);
+    }
+    {
+        TestEnvironment motion_environment;Host motion_host(motion_environment,Side::client);
+        motion_environment.fake.input_step_result=page;
+        motion_host.apply({script("motion_reader",R"(
+            local row=reskate.input.program_steps().rows[1]
+            local m=row.motion
+            assert(m.known and #m.board_position==3 and m.board_position[1]==11 and m.board_position[3]==33)
+            assert(m.board_up[2]==1 and m.board_forward[3]==1 and m.velocity[1]==4 and m.velocity[3]==6)
+            assert(m.owner==nil and m.rig==nil and row.context.step=="42")
+        )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
+        running(motion_host,"motion_reader",motion_environment);
+        motion_environment.fake.input_step_result->rows[0].motion.known=false;
+        motion_host.apply({script("unknown_motion",R"(
+            local m=reskate.input.program_steps().rows[1].motion
+            assert(not m.known and m.board_position==nil and m.board_up==nil and m.board_forward==nil and m.velocity==nil)
+        )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
+        running(motion_host,"unknown_motion",motion_environment);
+    }
     environment.fake.input_step_result.reset();
     host.apply({script("missing_steps","assert(reskate.input.program_steps()==nil)",
         R"("input.write","skater.control","input","skater.read")")});
@@ -7439,6 +7467,30 @@ void plugins_compile_bounded_input_programs() {
             }
         end
     )";
+    for(const auto permissions:{R"("input.write","skater.control","input","skater.read")",
+            R"("input.write","skater.control","input","skater.read","events.physics")",
+            R"("input.write","skater.control","skater.read","events.physics","events.physics.geometry")",
+            R"("input.write","skater.control","input","events.physics","events.physics.geometry")"}) {
+        TestEnvironment denied_motion_environment;Host denied_motion_host(denied_motion_environment,Side::client);
+        denied_motion_host.apply({script("denied_motion",definition+R"(
+            local d=definition();d.observe_motion=true
+            assert(not pcall(reskate.input.program,d))
+        )",permissions)});
+        running(denied_motion_host,"denied_motion",denied_motion_environment);
+        check(denied_motion_environment.fake.input_program_writes==0,
+            "motion observation permissions precede native configuration");
+    }
+    {
+        TestEnvironment motion_environment;Host motion_host(motion_environment,Side::client);
+        motion_host.apply({script("motion_program",definition+R"(
+            local d=definition();d.observe_motion=true
+            assert(reskate.input.program(d))
+            d.observe_motion="true";assert(not pcall(reskate.input.program,d))
+        )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
+        running(motion_host,"motion_program",motion_environment);
+        check(motion_environment.fake.input_program_writes==1 && motion_environment.fake.input_program &&
+            motion_environment.fake.input_program->observe_motion,"motion opt-in reaches the typed native definition");
+    }
     {
     for(const auto action:{dingosdk::control_program::Action::kickflip,dingosdk::control_program::Action::heelflip,
             dingosdk::control_program::Action::impossible,dingosdk::control_program::Action::pop_shove_it,
