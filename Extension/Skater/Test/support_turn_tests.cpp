@@ -1,0 +1,167 @@
+#include "Engine/Game/Skater/balance_execution.h"
+#include <cstdlib>
+#include <iostream>
+using namespace dingosdk::skater_control;
+namespace {
+unsigned checks{};
+void check(bool value,const char* why) {
+    ++checks;
+    if(!value) {std::cerr<<why<<'\n';std::exit(1);}
+}
+struct Native {
+    State state;
+    Owner owner{1,2,3,4,5};
+    Frame step(std::uint64_t at,unsigned phase=100,unsigned contacts=0xc000u,unsigned stance=0) {
+        Sample sample{};sample.valid=true;sample.state=phase;sample.crouch_mode=1;
+        sample.words[0]=stance;sample.words[1]=contacts;
+        Selection selector{};selector.valid=true;selector.id=-1;selector.object=6;
+        return state.observe(at,owner,sample,selector,false,1.f/60);
+    }
+};
+constexpr BalancePolicy balance_policy{350,700,500};
+}
+int main() {
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})for(auto side:{RevertSide::frontside,RevertSide::backside}) {
+        Native native;
+        BalanceExecution execution(balance_policy,{1500,150});
+        auto frame=native.step(100);
+        check(execution.start_support_turn(frame,side,1,100,100),"original supported turn starts");
+        check(!execution.request(frame,direction,100,2,100),"same trigger time is not a successor gesture");
+        check(!execution.start_support_turn(frame,side,1,100,100),"one native turn owner");
+        std::uint64_t recognized{},returned{};
+        bool prepared{},admitted{};
+        for(unsigned i=1;i<=hz*4;++i) {
+            const auto at=100+static_cast<std::uint64_t>(i)*1000/hz;
+            const bool turning=i<hz/2;
+            const auto phase=i==1?100u:turning?101u:100u;
+            const auto contacts=turning?0xc000u:(direction<0?0x4000u:0x8000u);
+            frame=native.step(at,phase,contacts,turning?0:0x20);
+            execution.observe(frame);
+            if(i==1) {
+                recognized=at;
+                check(execution.request(frame,direction,at,2,at),"original Manual recognition queues behind turn");
+            }
+            const auto value=execution.output(frame,at,true,false,true);
+            const auto turn=execution.turn_output(frame,at,true);
+            if(i==1)check(!value.owns_stick,"preparation waits for actual101");
+            if(phase==101) {
+                check(value.owns_stick && value.y==direction*20000 && !value.confirmed,
+                    "native101 permits only partial preparation");
+                check(turn.owns_sticks && turn.right_y==value.y,"same turn writer preserves partial RS");
+                check(!execution.established() && !execution.supported(at),
+                    "request and partial output cannot admit Manual support");
+                prepared=true;
+            } else if(!turning) {
+                if(!returned) {
+                    returned=at;
+                    check(!turn.owns_sticks || (!turn.left_x && !turn.left_y),
+                        "native return retires lateral turn input immediately");
+                    check(!execution.supported(at),"return contact alone cannot prove successor support");
+                }
+                check(value.owns_stick && value.y==direction*20000,
+                    "one-truck return retains original balance pressure");
+                if(at-returned>=100) {
+                    check(execution.supported(at),"subsequent original support admits and sustains balance");
+                    admitted=true;
+                }
+            }
+            (void)execution.turn_output(frame,at+2,true);
+            execution.observe(frame); // Delayed identical publication cannot cancel the input owner.
+            execution.delivered(frame,at+2,value);
+            const auto receipt=execution.receipt(at);
+            check(receipt.input_sequence==2 && receipt.recognized_at==recognized,
+                "successor input identity and timestamp never renew");
+        }
+        check(prepared && admitted && execution.supported(frame.sampled_at),
+            "balance outlasts the three-second acceptance minimum");
+        execution.stop();
+        auto neutral=execution.output(frame,frame.sampled_at,true,false,false);
+        check(neutral.owns_stick && !neutral.y,"OFF retires owned pressure with neutral");
+        execution.delivered(frame,frame.sampled_at,neutral);
+        check(!execution.output(frame,frame.sampled_at,true,false,false).owns_stick,
+            "neutral retirement cannot restart an old request");
+    }
+    // Admission failures do not start a native trajectory.
+    for(unsigned fault=0;fault<13;++fault) {
+        Native native;auto frame=native.step(100);
+        BalanceExecution execution(balance_policy,fault==0?SupportTurnPolicy{}:SupportTurnPolicy{1500,150});
+        if(fault==1)frame.valid=false;
+        if(fault==2)frame.owner={};
+        if(fault==3)frame.state=101;
+        if(fault==4)frame.contacts=0x4000;
+        if(fault==5)frame.airborne=true;
+        if(fault==6)frame.rail_family=true;
+        if(fault==7)frame.mode=2;
+        if(fault==8)frame.flip_known=false;
+        if(fault==9)frame.flip_id=1;
+        if(fault==10)frame.selection_object=0;
+        if(fault==11)frame.stance_and_push=0x40;
+        if(fault==12)frame.sampled_at=0;
+        check(!execution.start_support_turn(frame,RevertSide::frontside,1,100,fault==12?151:100),
+            "unsupported or unconfigured turn refuses without output");
+        check(!execution.turn_output(frame,151,true).owns_sticks,"refused turn emits no synthetic trajectory");
+    }
+    for(unsigned fault=0;fault<11;++fault) {
+        Native native;BalanceExecution execution(balance_policy,{1500,150});
+        auto frame=native.step(100);
+        check(execution.start_support_turn(frame,RevertSide::frontside,1,100,100),"negative control begins");
+        frame=native.step(120,101);
+        execution.observe(frame);
+        check(execution.request(frame,-1,120,2,120),"negative control has original successor request");
+        auto output=execution.output(frame,120,true,false,true);
+        execution.delivered(frame,120,output);
+        frame=native.step(140,101);
+        if(fault==0)frame.owner.entity++;
+        if(fault==1)frame.owner_generation++;
+        if(fault==2)frame.selection_object++;
+        if(fault==3)frame.flip_id=2;
+        if(fault==4)frame.stance_and_push=0x40;
+        if(fault==5)frame.airborne=true;
+        if(fault==6)frame.rail_family=true;
+        if(fault==7)frame.action_generation++;
+        if(fault==8)frame.sampled_at=119;
+        if(fault==9)frame.physics_step--;
+        if(fault==10)frame.valid=false;
+        execution.observe(frame);
+        check(!execution.turn_output(frame,140,true).owns_sticks,"broken native episode withdraws turn");
+        check(!execution.supported(140),"broken episode cannot claim balance support");
+        auto stopped=execution.output(frame,140,true,false,true);
+        check(!stopped.owns_stick || !stopped.y,"broken episode retires partial preparation");
+        frame=native.step(160,100);
+        execution.observe(frame);
+        check(!execution.output(frame,160,true,false,true).y,
+            "later ordinary ground cannot resurrect the cancelled successor");
+    }
+    for(bool conflict:{false,true}) {
+        Native native;BalanceExecution execution(balance_policy,{1500,150});
+        auto frame=native.step(100);
+        check(execution.start_support_turn(frame,RevertSide::frontside,1,100,100),"interrupted turn starts");
+        frame=native.step(120,101);execution.observe(frame);
+        check(execution.request(frame,-1,120,2,120),"interrupted successor recognizes");
+        const auto value=execution.output(frame,120,true,false,true);
+        execution.delivered(frame,120,value);
+        const auto cancelled=execution.output(frame,120,!conflict,conflict,true);
+        if(!conflict)(void)execution.turn_output(frame,120,false);
+        check((!conflict || !cancelled.y) && !execution.turn_output(frame,120,true).owns_sticks,
+            "permission loss or conflicting input retires the sole turn owner");
+        frame=native.step(140,100);execution.observe(frame);
+        check(!execution.output(frame,140,true,false,true).y,"interrupted request never replays after return");
+    }
+    // Partial preparation must actually win a controller packet before an
+    // already-present one-truck return is attributable to this request.
+    {
+        Native native;BalanceExecution execution(balance_policy,{1500,150});
+        auto frame=native.step(100);
+        check(execution.start_support_turn(frame,RevertSide::frontside,1,100,100),"undelivered turn starts");
+        frame=native.step(120,101);execution.observe(frame);
+        check(execution.request(frame,-1,120,2,120),"undelivered successor recognizes");
+        (void)execution.output(frame,120,true,false,true);
+        for(unsigned i=0;i<8;++i) {
+            frame=native.step(140+i*20,100,0x4000,0x20);execution.observe(frame);
+            auto value=execution.output(frame,frame.sampled_at,true,false,true);
+            execution.delivered(frame,frame.sampled_at,value);
+            check(!execution.supported(frame.sampled_at),"undelivered preparation cannot attribute existing contact");
+        }
+    }
+    std::cout<<checks<<" supported-turn checks passed\n";
+}

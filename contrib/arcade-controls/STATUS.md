@@ -6,20 +6,37 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Published rail-pop source 3ae60bf09e3cdc274b0760e359a804651c079fb2 is building in
-[46776939815](https://github.com/notPho-Real/ReSkate/actions/runs/46776939815).
-Manual-handoff source cd4cb1f3187bc81f654f4f4f1061e897c29bf683 has completed
-[46772246508](https://github.com/notPho-Real/ReSkate/actions/runs/46772246508)
-successfully, including the Windows runtime. No migrated native gameplay
-acceptance is inferred from these builds.
+The shared SDK now carries partial balance preparation through the original
+native supported-turn episode. It uses the existing Revert trajectory and
+100→101→100 reservation. Caller-supplied bounded windows remain required.
+Actual delivered partial RS plus the original return permit successor
+attribution; subsequent physical support observations still admit balance.
+Neither request completion nor a stance flag is physical-turn evidence.
 
-The next vert dependency extracts the existing read-only native 100→101→100
-support-turn reservation. Caller-supplied windows are bounded; the retained
-landing Revert adapter still uses exactly 1500 ms preparation and 150 ms
-publication. Original owner, selector, contact, phase and return-time checks
-remain unchanged. The input-session and Revert-handoff suites pass. This
-building block grants no actuator or physical-balance authority and does not
-yet connect the Luau vert controller.
+The new suite passes 10,598 strict ASan/UBSan checks across 30/60/120 Hz,
+both directions and turn sides, interrupted ownership/selection/contact,
+undelivered preparation and identical late physics publication. The existing
+production controller still passes 16,695 strict checks. Eight compiled
+affected suites pass. This is an internal SDK connection; the Lua vert policy
+and public package activation are still unfinished.
+
+Rail-pressure source f1af934ad68d50626ed5a3aef05abe85385a9d22 completed
+[46775075782](https://github.com/notPho-Real/ReSkate/actions/runs/46775075782)
+successfully. Rail-pop source 3ae60bf09e3cdc274b0760e359a804651c079fb2
+[46776939815](https://github.com/notPho-Real/ReSkate/actions/runs/46776939815)
+exposed an MSVC C4459 parameter collision in the camera diagnostics include
+path. The parameter is renamed without changing behavior; exact Windows
+verification of the correction is pending. Its successful host and targeted
+jobs do not make that source a green candidate.
+
+The independent S13 diagnostic is closed with source
+7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6 restored.
+Exact settings, installation receipt, launcher, score data, preferences and
+195 rollback snapshots were verified. Setup reached genuine native support;
+237 diagnostic samples were retained, but no complete native pose window
+was established. No Switch or migrated gameplay acceptance is claimed.
+The accepted P50/P51 and AC01–AC03 gameplay receipts remain unchanged.
 
 
 The connected rail-pop batch now selects the installed from-grind recipe from

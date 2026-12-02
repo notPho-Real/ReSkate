@@ -5,6 +5,8 @@
 #include "balance_release.h"
 #include "balance_turn_link.h"
 #include "revert_input.h"
+#include "support_turn_preparation.h"
+#include "control_observation.h"
 
 namespace dingosdk::skater_control {
 // One native output owner composed from the existing delivery, admission and
@@ -20,6 +22,7 @@ struct BalancePolicy {
             entry_cancel_triggers<=3 && cancel_triggers<=3;
     }
 };
+struct SupportTurnPolicy {std::uint64_t waiting_ms{},publication_ms{};};
 struct BalanceReceipt {
     bool pending{},holding{},supported{},airborne{},ended{};
     int direction{};
@@ -29,12 +32,14 @@ struct BalanceReceipt {
 };
 class BalanceExecution {
 public:
-    explicit BalanceExecution(BalancePolicy policy) noexcept : policy_(policy),
+    explicit BalanceExecution(BalancePolicy policy,SupportTurnPolicy support={}) noexcept : policy_(policy),
         input_(policy.acquisition_ms,policy.air_request_ms),
         admission_(policy.acquisition_ms,policy.air_request_ms),
-        episode_(policy.airborne_retention_ms) {}
+        episode_(policy.airborne_retention_ms),
+        support_preparation_(support.waiting_ms,support.publication_ms) {}
     bool request(const Frame& frame,int direction,std::uint64_t at,std::uint64_t sequence,
                  std::uint64_t now) noexcept {
+        if(support_sequence_ && (!same_owner(frame) || at<=support_preparation_.started_at()))return false;
         if(!policy_.valid() || busy() || release_.pending() || episode_.established() || !sequence ||
            (direction!=-1 && direction!=1) || at>now || now-at>policy_.air_request_ms ||
            !fresh(frame,now) || !eligible(frame))return false;
@@ -49,6 +54,7 @@ public:
            !same_owner(frame) || !frame.orientation.valid || frame.airborne || frame.rail_family ||
            frame.state!=100 || frame.mode!=1 || (frame.stance_and_push&0x40u) ||
            turn_.busy() || release_.pending())return false;
+        cancel_support_turn();
         const bool mirror=!(frame.stance_and_push&game::build::v20260929::launches::stance_switch_mask);
         if(!turn_.start(now,side,{direction_>0,mirror,false,
             static_cast<std::int16_t>(direction_*20000),false},true))return false;
@@ -58,22 +64,59 @@ public:
         (void)episode_.begin_pivot(now,frame,motion_,now);
         return true;
     }
+    // Generic supported turn. The caller must already own the original input
+    // and qualify its gameplay context. The existing native trajectory remains
+    // the sole stick writer; no physical turn or successor support is inferred.
+    bool start_support_turn(const Frame& frame,RevertSide side,std::uint64_t sequence,
+                            std::uint64_t pressed_at,std::uint64_t now) noexcept {
+        if(!policy_.valid() || !sequence || !pressed_at || pressed_at>now ||
+           now-pressed_at>policy_.air_request_ms || busy() || episode_.established() ||
+           release_.pending() || turn_.busy() || !fresh(frame,now) || frame.airborne ||
+           frame.rail_family || frame.state!=100 || frame.mode!=1 || frame.contacts!=0xc000u ||
+           !frame.flip_known || !frame.selection_object || frame.flip_id!=-1 ||
+           (frame.stance_and_push&0x40u))return false;
+        support_preparation_.start(ControlObservation::from_frame(frame),now);
+        if(!support_preparation_.started_at())return false;
+        const bool mirror=!(frame.stance_and_push&game::build::v20260929::launches::stance_switch_mask);
+        if(!turn_.start(now,side,{false,mirror,false,0,true},true)) {
+            support_preparation_.cancel();return false;
+        }
+        origin_=support_origin_=support_last_=frame;support_sequence_=sequence;support_polled_at_=now;
+        support_delivered_=false;support_ready_=false;support_transition_={};
+        return true;
+    }
     // Native phase admission only. Physical board/body rotation remains the
     // independent BalanceEpisode evidence contract, never this input receipt.
     std::uint64_t pending_turn(const Frame& frame,std::uint64_t now) const noexcept {
         return turn_link_.pending(now,BalanceTurnLink::Observation::from_frame(frame));
     }
     RevertPlayback::Output turn_output(const Frame& frame,std::uint64_t now,bool permitted) noexcept {
+        if(support_sequence_) {
+            update_support_turn(frame,now);
+            if(!permitted || !same_owner(frame) || !fresh(frame,now)) {
+                if(pending_)stop();else cancel_support_turn();return {};
+            }
+            if(support_preparation_.returned() && pending_ &&
+               at_>support_preparation_.started_at()) {
+                turn_.cancel();return {true,0,0,0,static_cast<std::int16_t>(direction_*20000)};
+            }
+            auto value=turn_.sample(now,support_preparation_.started_at()!=0);
+            if(value.owns_sticks && pending_ && support_ready_ &&
+               at_>support_preparation_.started_at() && now>=at_ &&
+               now-at_<=policy_.air_request_ms)
+                value.right_y=static_cast<std::int16_t>(direction_*20000);
+            return value;
+        }
         return turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
     }
     bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
-    bool reserve_vertical() const noexcept {return busy() || neutral_pending_ || release_.pending();}
+    bool reserve_vertical() const noexcept {return busy() || neutral_pending_ || release_.pending() || turn_.busy();}
     void stop() noexcept {
         neutral_pending_=neutral_pending_ || delivered_;
-        pending_=false;input_.cancel();turn_.cancel();turn_link_={};
+        pending_=false;input_.cancel();turn_.cancel();turn_link_={};cancel_support_turn();
         episode_.observe_pivot({}, {}, 0);
     }
     void putdown(const Frame& frame,std::uint64_t now) noexcept {
@@ -82,6 +125,7 @@ public:
     }
     void observe(const Frame& frame,const BalanceEpisode::PivotMotion& motion={}) noexcept {
         motion_=motion;
+        update_support_turn(frame,frame.sampled_at,true);
         release_.retire_observed(frame.sampled_at,frame);
         turn_link_.observe(BalanceTurnLink::Observation::from_frame(frame));
         (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300);
@@ -99,6 +143,7 @@ public:
             (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),false,frame.physics_step);
             if(release_.pending())return {true,false,0,false};
         }
+        update_support_turn(frame,now);
         if(turn_link_.direction) {
             if(!pending_turn(frame,now)) {turn_link_={};turn_.cancel();}
             else if(!turn_link_.issued && turn_link_.confirmed_at && frame.state==100 && frame.mode==1) {
@@ -113,7 +158,8 @@ public:
         if(pending_) {
             if(now<at_ || now-at_>policy_.air_request_ms ||
                (frame.valid && !eligible(frame)))stop();
-            else if(fresh(frame,now) && frame.state!=101 && !(frame.stance_and_push&0x40u)) {
+            else if(fresh(frame,now) && frame.state!=101 && !(frame.stance_and_push&0x40u) &&
+                    (!support_sequence_ || support_preparation_.returned())) {
                 const bool air=origin_.airborne;
                 const bool flight=air && frame.airborne && same_flight(frame);
                 // Ground preparation cannot borrow a later flight; AIR
@@ -123,6 +169,12 @@ public:
                     air && held_direction,flight))pending_=false;
             }
         }
+        // Partial pressure during native101 is preparation only. The same
+        // recognized request waits for100; neither delivery nor a label can
+        // admit a physical balance episode here.
+        if(pending_ && support_ready_ && support_sequence_ &&
+           at_>support_preparation_.started_at() && frame.state==101)
+            return {true,false,static_cast<std::int16_t>(direction_*20000),false};
         auto support=contact(frame);
         // Original episode ownership retains pressure through native contact
         // rebound. Only its independent support predicate permits integration.
@@ -143,11 +195,15 @@ public:
         if(!output.y) {
             episode_.release_delivery(frame,true);neutral_pending_=delivered_=false;return;
         }
+        if(pending_ && support_sequence_ && support_ready_ && frame.state==101 &&
+           output.y==direction_*20000 && fresh(frame,now)) {
+            support_delivered_=delivered_=true;return;
+        }
         if(!input_.busy() || output.y!=input_.requested()*20000 || !fresh(frame,now))return;
         delivered_=true;
         const BalanceAdmission::Transition successor=turn_link_.issued?
             BalanceAdmission::Transition{turn_link_.owner,turn_link_.step,turn_link_.contact,turn_link_.confirmed_at}:
-            BalanceAdmission::Transition{};
+            support_transition_;
         const BalanceAdmission::Delivery delivery{true,true,input_.from_air(),input_.held_air(),
             input_.air_episode_owned(),input_.requested(),input_.requested_at(),input_.recognized_at(),successor};
         admission_.observe(now,frame,delivery,true);
@@ -158,6 +214,29 @@ public:
             direction_,sequence_,at_,episode_.serial(),episode_.integration_step(),release_.pending(),episode_.pivot_evidence()};
     }
 private:
+    void cancel_support_turn() noexcept {
+        if(support_sequence_)turn_.cancel();
+        support_preparation_.cancel();support_sequence_=0;support_ready_=support_delivered_=false;
+        support_transition_={};
+    }
+    void update_support_turn(const Frame& frame,std::uint64_t now,bool publication=false) noexcept {
+        if(!support_sequence_)return;
+        // An original physics frame can reach input before listener dispatch.
+        // Only the identical already-consumed frame is idempotent here; this
+        // cannot renew its timestamp or excuse a backward controller clock.
+        if(publication && now<support_polled_at_ && frame==support_last_)return;
+        support_ready_=support_preparation_.observe(ControlObservation::from_frame(frame),now);
+        if(!support_preparation_.started_at()) {if(pending_)stop();else cancel_support_turn();return;}
+        support_last_=frame;support_polled_at_=now;
+        if(support_preparation_.returned() && pending_ && at_>support_preparation_.started_at()) {
+            // Native return owns the stop time. Client balance publication may
+            // trail it; a consumed entry throw must not prolong native steering.
+            turn_.cancel();
+            if(support_delivered_ && !support_transition_.ack_at)
+                support_transition_={support_origin_.owner_generation,support_origin_.physics_step,
+                    support_origin_.contact_generation,frame.sampled_at};
+        }
+    }
     static bool fresh(const Frame& frame,std::uint64_t now) noexcept {
         return frame.valid && frame.owner.valid() && frame.owner_generation && frame.contact_generation &&
             frame.action_generation && frame.physics_step && now>=frame.sampled_at && now-frame.sampled_at<=150;
@@ -193,6 +272,11 @@ private:
     BalanceTurnLink turn_link_;
     BalanceEpisode::PivotMotion motion_{};
     RevertPlayback turn_;
+    SupportTurnPreparation<ControlObservation> support_preparation_;
+    Frame support_origin_{},support_last_{};
+    BalanceAdmission::Transition support_transition_{};
+    std::uint64_t support_sequence_{},support_polled_at_{};
+    bool support_ready_{},support_delivered_{};
     Frame origin_{};
     int direction_{};
     std::uint64_t at_{},sequence_{};
