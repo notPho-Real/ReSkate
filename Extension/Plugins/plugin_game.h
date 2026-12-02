@@ -1361,6 +1361,7 @@ public:
     virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool,bool) { return std::nullopt; }
     virtual std::optional<control_program::StepPage> input_program_steps(std::string_view,std::optional<control_program::StepCursor>) { return std::nullopt; }
     virtual std::string hold_input_program(std::string_view,control_program::Hold,bool,std::uint64_t) { return unavailable; }
+    virtual std::string support_input_turn(std::string_view,control_program::SupportTurnRequest) { return unavailable; }
     virtual std::string end_input_balance(std::string_view,std::uint64_t,bool) { return "native balance is unavailable"; }
     virtual std::string decide_input_program(std::string_view,control_program::Decision) { return unavailable; }
     virtual std::string write_pad(std::string_view /*plugin*/, unsigned /*controller*/, std::optional<PadInput>) { return unavailable; }

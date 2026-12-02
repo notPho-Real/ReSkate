@@ -86,7 +86,8 @@ bool baselined{};
 Status progress{};
 Capture captured{};
 std::optional<skater_control::BalanceExecution> balance;
-std::uint64_t balance_until{},balance_bail_serial{};
+std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
+unsigned support_turn_control{18};
 void cancel_owned_balance_bail() noexcept {
     cancel_balance_bail(balance_bail_serial);
     balance_bail_serial=0;
@@ -251,7 +252,17 @@ bool balance_conflict() noexcept {
     const auto triggers=balance->established()?policy.cancel_triggers:policy.entry_cancel_triggers;
     // The owned native balance hold replaces RS, while original RS remains
     // available to the camera consumer. It is not a competing native actor.
-    return (captured.pad.buttons&buttons) || (captured.controls.triggers&triggers);
+    auto held_buttons=captured.pad.buttons;
+    auto held_triggers=captured.controls.triggers;
+    const auto& original=presses.get(support_turn_control);
+    // Only this exact consumed press may remain held through its successor.
+    // Release/repress is a fresh conflict, even on the same physical channel.
+    if(support_turn_sequence && original.owner==2 && !original.released &&
+       original.press.sequence==support_turn_sequence) {
+        if(support_turn_control<16)held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<support_turn_control));
+        else if(support_turn_control<18)held_triggers=static_cast<std::uint8_t>(held_triggers&~(1u<<(support_turn_control-16)));
+    }
+    return (held_buttons&buttons) || (held_triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
 std::uint64_t push_until{},push_delivered_at{},push_handoff_at{};
@@ -372,6 +383,7 @@ void clear_locked() noexcept {
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
+    support_turn_until=support_turn_sequence=0;support_turn_control=18;
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -489,6 +501,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {
     if(owner.empty() || owner.size()>128 || definition.controller>3)return "invalid input program owner or controller";
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
+    if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
+        return "supported turns require bounded turn and balance policies";
     if(!definition.gates.valid() || definition.capture_triggers>3 || definition.capture_axes>15)return "invalid physical input gates or capture mask";
     if(definition.axis_projection && !definition.axis_projection->valid())return "invalid physical axis projection";
     const auto edges=input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger);
@@ -673,7 +687,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
-    if(program->definition.balance)balance.emplace(*program->definition.balance);
+    support_turn_until=support_turn_sequence=0;support_turn_control=18;
+    if(program->definition.balance)balance.emplace(*program->definition.balance,
+        program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
@@ -834,6 +850,55 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
     }
     pending.acknowledged=true;pending.through=decision.through;pending.valid_until=decision.valid_until;
     if(!decision.action && gesture.release_sequence)pending.active=false;
+    return {};
+}
+std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !current_locked() || !balance || !program->definition.support_turn ||
+       request.control<4 || request.control>=18 || !request.sequence ||
+       (request.side!=skater_control::RevertSide::frontside && request.side!=skater_control::RevertSide::backside))
+        return "no matching supported-turn program";
+    const auto& definition=program->definition;
+    if(std::find(definition.control_order.begin(),definition.control_order.end(),request.control)==definition.control_order.end() ||
+       (request.control<16?!(definition.capture_buttons&(1u<<request.control)):
+           !(definition.capture_triggers&(1u<<(request.control-16)))))
+        return "turn input is not captured";
+    const auto& original=presses.get(request.control);
+    if(original.press.sequence!=request.sequence || original.owner || original.press.balance_episode ||
+       !original.press.origin.valid || now<original.press.at || request.valid_until<=now ||
+       request.valid_until<original.press.at ||
+       request.valid_until-original.press.at>definition.balance->air_request_ms)
+        return "original turn input is unavailable or expired";
+    NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
+    const auto& origin=original.press.origin;const auto& current=observed.action;
+    if(!same_rider(observed.binding,owner_now) || !current.valid ||
+       origin.owner!=current.owner || origin.owner_generation!=current.owner_generation ||
+       origin.rail_family || origin.sampled_at>original.press.at || original.press.at-origin.sampled_at>150 ||
+       (!origin.airborne && ((origin.state!=100 && origin.state!=103) ||
+           current.action_generation<origin.action_generation ||
+           current.action_generation-origin.action_generation>(origin.state==103?1u:0u))) ||
+       origin.airborne_episode!=current.airborne_episode ||
+       (origin.airborne?origin.air_departure+1!=current.air_departure:origin.air_departure!=current.air_departure) ||
+       !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
+       gesture_playback.busy() || pending_decision.active || repeat_input.live || grab_input.active ||
+       rail_input.active || pending_balance.match || !actor::permits_gesture(session,rider))
+        return "native supported-turn ownership changed";
+    // Do not suppress any unrelated held command to admit the new action.
+    const auto held=static_cast<std::uint32_t>(captured.pad.buttons)|
+        (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
+    const auto conflicts=static_cast<std::uint32_t>(definition.balance->entry_cancel_buttons)|
+        (static_cast<std::uint32_t>(definition.balance->entry_cancel_triggers)<<16);
+    if(held&conflicts&~(1u<<request.control))return "another original control conflicts with the turn";
+    auto next=*balance;
+    if(!next.start_support_turn(current,request.side,request.sequence,original.press.at,now))
+        return "native support is not available";
+    const auto consume=[&](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);};
+    if(!presses.claim(request.control,2,request.valid_until,now,consume))
+        return "original turn input was already consumed";
+    *balance=next;
+    support_turn_sequence=request.sequence;support_turn_control=request.control;
+    support_turn_until=now+definition.support_turn->waiting_ms;
+    push_until=0;push_delivered=false;++progress.requests;
     return {};
 }
 std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,std::uint64_t now) {
@@ -1269,8 +1334,10 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         output.buttons|=0x4000;
         push_delivered=true;push_delivered_at=physical_at;
     }
+    skater_control::BalanceInput::Output balance_delivery{};
     if(balance && !gesture_playback.busy() && !pending_decision.active) {
-        if(!balance_until || physical_at>=balance_until)balance->stop();
+        if(!balance->support_turn_active() || physical_at>=support_turn_until)support_turn_until=0;
+        if((!balance_until || physical_at>=balance_until) && !support_turn_until)balance->stop();
         const auto receipt=balance->receipt(physical_at);
         const bool held=captured.controls.direction &&
             program->definition.axis_projection &&
@@ -1285,7 +1352,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         }
         if(value.owns_stick) {
             output.right_x=0;output.right_y=value.y;
-            balance->delivered(captured.origin,physical_at,value);
+            balance_delivery=value;
         }
         const auto turn=balance->turn_output(captured.origin,physical_at,actor::permits_gesture(session,rider));
         if(turn.owns_sticks) {
@@ -1336,6 +1403,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         if(value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
         if(!rail.active())cancel_rail();
     }
+    if(balance && balance_delivery.owns_stick)
+        balance->delivered(captured.origin,physical_at,balance_delivery,output.right_x,output.right_y);
     neutral_delivery.observe(physical_at,gesture_tick,captured.known && captured.origin.valid,
         output.right_x,output.right_y);
     return true;

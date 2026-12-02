@@ -22,7 +22,10 @@ struct BalancePolicy {
             entry_cancel_triggers<=3 && cancel_triggers<=3;
     }
 };
-struct SupportTurnPolicy {std::uint64_t waiting_ms{},publication_ms{};};
+struct SupportTurnPolicy {
+    std::uint64_t waiting_ms{},publication_ms{};
+    bool valid() const noexcept {return waiting_ms>0 && waiting_ms<=2000 && publication_ms>0 && publication_ms<=150;}
+};
 struct BalanceReceipt {
     bool pending{},holding{},supported{},airborne{},ended{};
     int direction{};
@@ -109,6 +112,7 @@ public:
         }
         return turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
     }
+    bool support_turn_active() const noexcept {return support_sequence_!=0;}
     bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
@@ -195,8 +199,11 @@ public:
     }
     // Called only after this exact output won the final controller packet.
     // Sampling or requesting a hold never counts as native delivery.
-    void delivered(const Frame& frame,std::uint64_t now,const BalanceInput::Output& output) noexcept {
-        if(!output.owns_stick)return;
+    void delivered(const Frame& frame,std::uint64_t now,const BalanceInput::Output& output,
+                   std::int16_t final_x,std::int16_t final_y) noexcept {
+        // A later native writer can replace the sampled preparation or neutral.
+        // Only the exact final RS packet acknowledges delivery to the game.
+        if(!output.owns_stick || final_x || final_y!=output.y)return;
         if(!output.y) {
             episode_.release_delivery(frame,true);neutral_pending_=delivered_=false;return;
         }

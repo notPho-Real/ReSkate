@@ -44,6 +44,7 @@ struct Definition {
     input::AxisGates gates{};
     std::optional<input::AxisProjection> axis_projection;
     std::optional<skater_control::BalancePolicy> balance;
+    std::optional<skater_control::SupportTurnPolicy> support_turn;
     std::vector<unsigned> control_order;
     std::array<std::int16_t,8> direction_order{};
     std::uint16_t capture_buttons{};
@@ -120,6 +121,15 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now);
 // Ends only an exact currently supported owned balance input. Bail reuses the
 // native owner-bound impact request; it grants no completion or scoring receipt.
 std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,std::uint64_t now);
+struct SupportTurnRequest {
+    unsigned control{};
+    std::uint64_t sequence{},valid_until{};
+    skater_control::RevertSide side{};
+};
+// Atomically claims an original captured press and starts the existing bounded
+// native turn. The plugin supplies contextual eligibility and its deadline;
+// this service independently checks support, native ownership and conflicts.
+std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now);
 enum class Hold : std::uint8_t { push, balance };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.

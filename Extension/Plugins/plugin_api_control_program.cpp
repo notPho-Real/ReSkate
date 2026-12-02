@@ -108,6 +108,19 @@ int configure(lua_State* L) {
         if(!definition.balance->valid())luaL_error(L,"balance time bounds must be nonzero");
     }
     lua_pop(L,1);
+    lua_getfield(L,1,"support_turn");
+    if(!lua_isnil(L,-1)) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        luaL_checktype(L,-1,LUA_TTABLE);
+        const int turn_policy=lua_gettop(L);
+        definition.support_turn=skater_control::SupportTurnPolicy{
+            number_field(L,turn_policy,"waiting_ms",2000,0,true),
+            number_field(L,turn_policy,"publication_ms",150,0,true)};
+        if(!definition.balance || !definition.support_turn->valid())
+            luaL_error(L,"supported turns require bounded turn and balance policies");
+    }
+    lua_pop(L,1);
     lua_getfield(L,1,"control_order");
     const auto controls=array_size(L,-1,1,18,"control_order");
     for(std::size_t index=1;index<=controls;++index) {
@@ -381,6 +394,26 @@ int steps(lua_State* L) {
     }
     lua_setfield(L,-2,"rows");return 1;
 }
+int support_turn(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_turn");
+    need(L,plugin,"skater.control","reskate.input.program_turn");
+    need(L,plugin,"input","reskate.input.program_turn");
+    need(L,plugin,"skater.read","reskate.input.program_turn");
+    luaL_checktype(L,1,LUA_TTABLE);
+    const auto side=text_field(L,1,"side");
+    if(side!="frontside" && side!="backside")luaL_argerror(L,1,"turn side is frontside or backside");
+    if(!ControlProgramApi::configure_allowed(plugin))return result(L,"asked more than 20 times in a second");
+    lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
+    const auto until=lua_tonumber(L,-1);lua_pop(L,1);
+    if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+        luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+    control_program::SupportTurnRequest request{
+        number_field(L,1,"control",17,0,true),exact_field(L,1,"sequence",true),
+        static_cast<std::uint64_t>(until),
+        side=="frontside"?skater_control::RevertSide::frontside:skater_control::RevertSide::backside};
+    if(request.control<4)luaL_argerror(L,1,"turn input must be an original button or trigger");
+    return result(L,game_of(plugin).support_input_turn(plugin.id(),request));
+}
 int end_balance(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_end_balance");
     need(L,plugin,"skater.control","reskate.input.program_end_balance");
@@ -439,6 +472,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_steps",steps}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_steps",steps}});
 }
 }

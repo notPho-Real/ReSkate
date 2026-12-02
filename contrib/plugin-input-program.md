@@ -551,3 +551,46 @@ button when the pop replaces it. It remains a consumed command through the
 same follow-up grab; releasing/repressing it makes a fresh conflicting input.
 Grab release remains the original B release. Native action request receipts
 still do not prove a physical trick, support, combo continuation or score bank.
+
+
+## Original-input supported turns
+
+With input.write, skater.control, input and skater.read, a program may declare
+support_turn={waiting_ms=1500,publication_ms=150} alongside its balance policy.
+The caller chooses these windows: waiting_ms is 1–2000 and publication_ms is
+1–150. Omitting the declaration disables this path.
+
+program_turn({control=17,sequence=press.sequence,valid_until=deadline,
+side="frontside"}) requests the existing native supported-turn trajectory.
+The sequence is an exact decimal string; valid_until is a positive, exact
+numeric millisecond timestamp, bounded by the original press plus
+balance.air_request_ms. Side is frontside or backside. Requests share the
+20-operation control budget and require all four permissions.
+
+The control must be captured and listed in control_order. The latest original
+press on that channel must remain unclaimed, with its complete retained
+press/release footprint. A completed quick tap remains usable; a later press
+supersedes it. Claim and admission happen atomically. A prior script claim,
+Pivot, transfer or another native rule cannot also execute this request.
+The caller must select its gameplay context and deadline; the API does not
+recognize a ramp, bind a ground trigger, or assert a landing Revert.
+
+Execution independently requires fresh native state100, both trucks, no push,
+an idle authenticated selector and uncontested native ownership. An AIR-origin
+press must belong to the immediately preceding flight; a ground press cannot
+cross an unrelated native action. An AIR request without support is refused
+without claiming the edge, so the same original request may be retried only
+inside its unchanged deadline.
+
+The same native turn executor and original100→101→100 preparation retain an
+opposing-direction balance request. Only actual final controller output can
+acknowledge partial RS delivery; a later writer cannot supply false admission
+evidence. Native return releases turn steering immediately. Independent
+one-truck observations still establish balance, and the normal balance lease
+continues its lifetime without a three-second gameplay timeout.
+
+The original consumed turn control may remain held through that successor.
+Release/repress is a new conflict and never inherits that exception. Missing
+physics, ownership changes, conflicting controls, the bounded preparation
+deadline, OFF or plugin unload cancel native ownership. No physical rotation,
+trick identity, balance support or native banking is inferred from API success.

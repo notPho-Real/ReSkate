@@ -1682,5 +1682,118 @@ int main(){
         "held observer conflict refuses configuration and releases new base actor session");
     repeat_service::release_session(foreign_held);
     program::cancel_all();
+    for(unsigned hz:{30u,60u,120u})for(unsigned trigger:{16u,17u})for(bool nose:{false,true})for(bool air_edge:{false,true}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts) {
+            skater_control::Sample sample{true,state,state==201?2u:1u};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/static_cast<float>(hz));
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(100,air_edge?201u:100u,air_edge?0u:0xc000u);
+        auto controlled=projected;controlled.rules[0].action=nose?program::Action::balance_front:program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;
+        if(nose)std::swap(controlled.rules[0].pattern.steps[0],controlled.rules[0].pattern.steps[1]);
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        controlled.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        controlled.capture_triggers=3;
+        check(program::configure("test",controlled,100).empty(),"supported turn program configures");
+        program::observe(0,up,100,true);
+        auto physical=up;
+        if(trigger==16)physical.left_trigger=255;else physical.right_trigger=255;
+        publish(110,air_edge?201u:100u,air_edge?0u:0xc000u);program::observe(0,physical,110,true);
+        const auto edge=program::press("test",trigger,0,false,110);
+        check(edge && edge->sequence && !edge->claimed,"original support trigger remains unclaimed");
+        const program::SupportTurnRequest request{trigger,edge->sequence,540,skater_control::RevertSide::frontside};
+        const std::uint64_t started=air_edge?120:110;
+        if(air_edge) {
+            check(!program::support_turn("test",request,110).empty(),"AIR edge cannot start a supported turn before contact");
+            publish(started,100,0xc000);program::observe(0,physical,started,true);
+        }
+        check(program::support_turn("test",request,started).empty(),"owned original trigger starts bounded support turn");
+        check(!program::support_turn("test",request,started).empty() &&
+            !program::press("test",trigger,edge->sequence,true,started),"one original trigger cannot execute two actions");
+        std::uint64_t admitted{};
+        for(unsigned i=1;i<=hz*4;++i) {
+            const auto at=started+static_cast<std::uint64_t>(i)*1000/hz;
+            const bool turning=i<hz/2;
+            publish(at,turning?101u:100u,turning?0xc000u:(nose?0x8000u:0x4000u));
+            physical.left_y=static_cast<std::int16_t>(i==1?(nose?-20000:20000):i==2?(nose?20000:-20000):0);
+            program::observe(0,physical,at,true);
+            const auto status=program::status("test");
+            check(status.has_value(),"native supported-turn owner persists");
+            if(status->balance.pending || status->balance.holding)
+                check(program::hold("test",program::Hold::balance,true,at,status->balance.input_sequence).empty(),
+                    "same successor input renews bounded native balance");
+            auto packet=physical;program::mask(0,packet);
+            if(i>=2)check(packet.right_y==(nose?20000:-20000),"held original turn trigger cannot cancel partial successor");
+            if(!turning) {
+                check(!packet.left_x && !packet.left_y,"native return owns lateral steering release");
+                if(status->balance.supported && !admitted)admitted=at;
+            }
+        }
+        check(admitted && fixture::observed.sampled_at-admitted>=3000 &&
+            program::status("test")->balance.supported,"same native support continues beyond three seconds");
+        program::release("test");auto restored=physical;
+        check(!program::mask(0,restored) && restored==physical,"unload restores original controller after compound turn");
+    }
+    for(unsigned fault=0;fault<9;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.flip_id=-1;
+        auto configured=definition();configured.capture_triggers=3;
+        configured.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        configured.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("test",configured,100).empty(),"refusal setup configures");
+        program::observe(0,up,100,true);auto pressed=up;pressed.right_trigger=255;
+        program::observe(0,pressed,110,true);
+        const auto edge=program::press("test",17,0,false,110);
+        program::SupportTurnRequest request{17,edge->sequence,540,skater_control::RevertSide::frontside};
+        if(fault==0)request.sequence++;
+        if(fault==1)request.valid_until=110;
+        if(fault==2)request.valid_until=811;
+        if(fault==3)(void)program::press("test",17,edge->sequence,true,110);
+        if(fault==4)fixture::observed.contacts=0x4000;
+        if(fault==5)fixture::observed.airborne_episode++;
+        if(fault==6)fixture::gesture_permitted=false;
+        if(fault==7)request.control=16;
+        if(fault==8)request.side=static_cast<skater_control::RevertSide>(2);
+        check(!program::support_turn("test",request,110).empty(),"invalid provenance, support or native ownership refuses turn");
+        auto packet=pressed;program::mask(0,packet);
+        check(!packet.left_x && !packet.left_y && !packet.right_x && !packet.right_y,
+            "refused action produces no trajectory");
+    }
+    for(bool repress:{false,true}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase) {
+            skater_control::Sample sample{true,phase,1};sample.words[1]=0xc000;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/60);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/60,false});
+        };
+        publish(100,100);auto configured=definition();configured.capture_triggers=3;
+        configured.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        configured.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("test",configured,100).empty(),"interrupted turn setup configures");
+        program::observe(0,up,100,true);auto pressed=up;pressed.right_trigger=255;
+        program::observe(0,pressed,110,true);
+        const auto edge=program::press("test",17,0,false,110);
+        check(program::support_turn("test",{17,edge->sequence,540,skater_control::RevertSide::frontside},110).empty(),
+            "interrupted original turn starts");
+        if(repress) {
+            publish(120,101);program::observe(0,up,120,true);
+            publish(130,101);program::observe(0,pressed,130,true);
+            auto output=pressed;program::mask(0,output);
+            check(!output.left_x && !output.left_y,"a fresh same-channel press cannot inherit the consumed-trigger exception");
+        } else {
+            for(std::uint64_t at=120;at<=1620;at+=20) {
+                publish(at,101);program::observe(0,pressed,at,true);
+                auto output=pressed;program::mask(0,output);
+                if(at>=1610)check(!output.left_x && !output.left_y && !output.right_y,
+                    "native preparation remains bounded without a successor or Lua renewal");
+            }
+        }
+    }
+    program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

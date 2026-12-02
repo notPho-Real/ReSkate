@@ -67,7 +67,7 @@ int main() {
             }
             (void)execution.turn_output(frame,at+2,true);
             execution.observe(frame); // Delayed identical publication cannot cancel the input owner.
-            execution.delivered(frame,at+2,value);
+            execution.delivered(frame,at+2,value,0,value.y);
             const auto receipt=execution.receipt(at);
             check(receipt.input_sequence==2 && receipt.recognized_at==recognized,
                 "successor input identity and timestamp never renew");
@@ -77,7 +77,10 @@ int main() {
         execution.stop();
         auto neutral=execution.output(frame,frame.sampled_at,true,false,false);
         check(neutral.owns_stick && !neutral.y,"OFF retires owned pressure with neutral");
-        execution.delivered(frame,frame.sampled_at,neutral);
+        execution.delivered(frame,frame.sampled_at,neutral,1,0);
+        check(execution.output(frame,frame.sampled_at,true,false,false).owns_stick,
+            "overwritten neutral cannot acknowledge OFF retirement");
+        execution.delivered(frame,frame.sampled_at,neutral,0,neutral.y);
         check(!execution.output(frame,frame.sampled_at,true,false,false).owns_stick,
             "neutral retirement cannot restart an old request");
     }
@@ -109,7 +112,7 @@ int main() {
         execution.observe(frame);
         check(execution.request(frame,-1,120,2,120),"negative control has original successor request");
         auto output=execution.output(frame,120,true,false,true);
-        execution.delivered(frame,120,output);
+        execution.delivered(frame,120,output,0,output.y);
         frame=native.step(140,101);
         if(fault==0)frame.owner.entity++;
         if(fault==1)frame.owner_generation++;
@@ -139,7 +142,7 @@ int main() {
         frame=native.step(120,101);execution.observe(frame);
         check(execution.request(frame,-1,120,2,120),"interrupted successor recognizes");
         const auto value=execution.output(frame,120,true,false,true);
-        execution.delivered(frame,120,value);
+        execution.delivered(frame,120,value,0,value.y);
         const auto cancelled=execution.output(frame,120,!conflict,conflict,true);
         if(!conflict)(void)execution.turn_output(frame,120,false);
         check((!conflict || !cancelled.y) && !execution.turn_output(frame,120,true).owns_sticks,
@@ -149,17 +152,20 @@ int main() {
     }
     // Partial preparation must actually win a controller packet before an
     // already-present one-truck return is attributable to this request.
-    {
+    for(unsigned replacement=0;replacement<4;++replacement) {
         Native native;BalanceExecution execution(balance_policy,{1500,150});
         auto frame=native.step(100);
         check(execution.start_support_turn(frame,RevertSide::frontside,1,100,100),"undelivered turn starts");
         frame=native.step(120,101);execution.observe(frame);
         check(execution.request(frame,-1,120,2,120),"undelivered successor recognizes");
-        (void)execution.output(frame,120,true,false,true);
+        const auto preparation=execution.output(frame,120,true,false,true);
+        if(replacement)execution.delivered(frame,120,preparation,
+            static_cast<std::int16_t>(replacement==1?1:0),
+            static_cast<std::int16_t>(replacement==1?-20000:replacement==2?0:20000));
         for(unsigned i=0;i<8;++i) {
             frame=native.step(140+i*20,100,0x4000,0x20);execution.observe(frame);
             auto value=execution.output(frame,frame.sampled_at,true,false,true);
-            execution.delivered(frame,frame.sampled_at,value);
+            execution.delivered(frame,frame.sampled_at,value,0,value.y);
             check(!execution.supported(frame.sampled_at),"undelivered preparation cannot attribute existing contact");
         }
     }

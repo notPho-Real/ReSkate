@@ -1524,6 +1524,11 @@ public:
         if(auto why=boost_refusal();!why.empty())return why;
         return control_program::decide(plugin,decision,GetTickCount64());
     }
+    std::string support_input_turn(std::string_view owner,control_program::SupportTurnRequest request) override {
+        if(!input_allowed())return "the game does not have gameplay input";
+        if(auto why=boost_refusal();!why.empty())return why;
+        return control_program::support_turn(owner,request,GetTickCount64());
+    }
     std::string end_input_balance(std::string_view owner,std::uint64_t sequence,bool bail) override {
         if(!input_allowed())return "the game does not have gameplay input";
         if(auto why=boost_refusal();!why.empty())return why;

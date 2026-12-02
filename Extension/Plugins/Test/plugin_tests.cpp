@@ -1223,6 +1223,12 @@ struct FakeGame final : Game {
     dingosdk::control_program::Hold input_hold_action{};
     std::uint64_t input_hold_sequence{};
     std::string input_hold_owner;
+    unsigned input_turn_calls{};
+    std::string input_turn_owner;
+    dingosdk::control_program::SupportTurnRequest input_turn_request{};
+    std::string support_input_turn(std::string_view owner,dingosdk::control_program::SupportTurnRequest request) override {
+        ++input_turn_calls;input_turn_owner=owner;input_turn_request=request;return {};
+    }
     unsigned input_endpoint_calls{};
     std::string input_endpoint_owner;
     std::uint64_t input_endpoint_sequence{};
@@ -7308,6 +7314,47 @@ void plugins_renew_owned_native_holds() {
         "all four balance permissions precede hold, cancellation and endpoint execution");
 
 }
+void plugins_request_owned_support_turns() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    const std::string request=R"(
+        local function request()
+            return {control=17,sequence="9007199254740993",valid_until=1234,side="backside"}
+        end
+    )";
+    host.apply({script("turn_owner",request+R"(
+        assert(reskate.input.program_turn(request()))
+        for _,change in {
+            function(d) d.control=3 end,
+            function(d) d.control=18 end,
+            function(d) d.sequence=1 end,
+            function(d) d.sequence="0" end,
+            function(d) d.valid_until=0 end,
+            function(d) d.valid_until=0/0 end,
+            function(d) d.valid_until=math.huge end,
+            function(d) d.valid_until=1.5 end,
+            function(d) d.valid_until="1234" end,
+            function(d) d.side="switch" end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_turn,d))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"turn_owner",environment);
+    check(environment.fake.input_turn_calls==1 && environment.fake.input_turn_owner=="turn_owner" &&
+        environment.fake.input_turn_request.sequence==9007199254740993ULL &&
+        environment.fake.input_turn_request.valid_until==1234 &&
+        environment.fake.input_turn_request.side==dingosdk::skater_control::RevertSide::backside,
+        "exact original input and bounded turn request reach only the plugin's native owner");
+    for(const auto permissions:{R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_turn",request+R"(
+            assert(not pcall(reskate.input.program_turn,request()))
+        )",permissions)});
+        running(host,"denied_turn",environment);
+    }
+    check(environment.fake.input_turn_calls==1,"all four permissions precede native turn admission");
+}
 void plugins_select_owned_held_actions() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -7591,7 +7638,9 @@ void plugins_compile_bounded_input_programs() {
         end
     )";
     balance_host.apply({script("balance_program",balanced+R"(
-        assert(reskate.input.program(balanced()))
+        local supported=balanced()
+        supported.support_turn={waiting_ms=1500,publication_ms=150}
+        assert(reskate.input.program(supported))
         for _,field in {"acquisition_ms","air_request_ms","airborne_retention_ms"} do
             for _,value in {0,-1,2001,1.5,0/0,math.huge} do
                 local d=balanced();d.balance[field]=value
@@ -7602,6 +7651,9 @@ void plugins_compile_bounded_input_programs() {
     running(balance_host,"balance_program",balance_environment);
     check(balance_environment.fake.input_program_writes==1 && balance_environment.fake.input_program->balance &&
         balance_environment.fake.input_program->balance->acquisition_ms==1200 &&
+        balance_environment.fake.input_program->support_turn &&
+        balance_environment.fake.input_program->support_turn->waiting_ms==1500 &&
+        balance_environment.fake.input_program->support_turn->publication_ms==150 &&
         balance_environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::balance_rear,
         "bounded native balance execution policy survives host parsing");
     for(const auto permissions:{R"("skater.control","input","skater.read")",
@@ -7614,6 +7666,24 @@ void plugins_compile_bounded_input_programs() {
     }
     check(balance_environment.fake.input_program_writes==1,
         "balance observation and input permissions precede native configuration");
+    {
+        TestEnvironment policy_environment;
+        Host policy_host(policy_environment,Side::client);
+        policy_host.apply({script("turn_policy_bounds",balanced+R"(
+        for _,change in {
+            function(d) d.balance=nil end,
+            function(d) d.support_turn.waiting_ms=0 end,
+            function(d) d.support_turn.waiting_ms=2001 end,
+            function(d) d.support_turn.publication_ms=151 end,
+            function(d) d.support_turn.publication_ms=0 end,
+        } do
+            local d=balanced();d.support_turn={waiting_ms=1500,publication_ms=150}
+            change(d);assert(not pcall(reskate.input.program,d))
+        end
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(policy_host,"turn_policy_bounds",policy_environment);
+        check(!policy_environment.fake.input_program_writes,"invalid support-turn bounds never reach native configuration");
+    }
     const auto turning=balanced+R"(
         local function turning()
             local d=balanced()
@@ -10847,6 +10917,7 @@ int main() {
         run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);
+        run(plugins_request_owned_support_turns);
         run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);
