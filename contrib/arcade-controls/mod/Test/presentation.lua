@@ -104,8 +104,12 @@ print(tostring(checks).." Luau presentation checks passed")
 -- Actual entry point and native_program module: menu enable must wait until
 -- gameplay owns input, baseline once, and release on OFF/map/unload.
 local function fixture()
-    local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0}
+    local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={}}
     local api={menu={},board={motion=function() return nil end}}
+    api.log=function(level,message)
+        check(level=="warn","control refusal uses the normal plugin warning log")
+        table.insert(f.logs,message)
+    end
     api.on=function(event,callback)
         f.events[event]=f.events[event] or {}
         table.insert(f.events[event],callback)
@@ -162,7 +166,10 @@ render({button="gameplay"});f.emit("tick")
 check(f.enabled and f.configures==2,"new explicit enable can acquire a fresh session")
 f.enabled=false;f.emit("tick")
 check(f.releases>=3,"lost native ownership runs the actual cleanup path")
+check(#f.logs==1 and f.logs[1]=="Controls stopped: native input ownership was lost",
+    "the first native refusal is logged before reopening the page")
 f.emit("tick");check(f.configures==2,"owner loss never automatically reacquires held input")
+check(#f.logs==1,"a stopped program cannot repeat its warning every frame")
 render({button="gameplay"});f.emit("unload");f.emit("tick")
 check(f.configures==2,"unload cancels pending enable and leaves stock controls")
 -- AC05: the first configuration used to race asynchronous native asset loading.

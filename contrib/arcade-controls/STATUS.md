@@ -6,41 +6,83 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Latest runtime source: d8caf364f3a099cdb213d983caee1f23e5b7360a.
-Full integration [46974796255](https://github.com/notPho-Real/ReSkate/actions/runs/46974796255)
-completed successfully on 2026-12-02 at 22:09 UTC: 174 Windows preflight tests,
-170 Windows integration tests, targeted checks, Linux/macOS checks, runtime
-compilation and Deck packaging. The production plugin host executed successfully,
-including the actual package manifest/program and permission-denial fixtures.
-
-Verified candidate identities:
+Latest compiled runtime: 37f8140f0cc7704ea19cc4a3fef4041a655c759a.
+Full integration [46990187414](https://github.com/notPho-Real/ReSkate/actions/runs/46990187414)
+passed: 174 Windows preflight tests, 170 Windows integration tests, the production
+plugin host and permission-denial fixtures, targeted checks, Linux/macOS checks,
+runtime compilation and Deck packaging. This includes the asynchronous catalog
+readiness correction and isolated host fixtures.
 
 | Component | Identity |
 | --- | --- |
-| Runtime artifact | 15658894805 |
-| DLL | 50,164,736 bytes; SHA256 eeff33e52501a122a0f723eec8a19f951c87639f6db96b36681b5365d03b89a5 |
-| Deck artifact | 15660402073 |
-| Installer | SHA256 02d15f34c36bd9ba6f63e97794631024e61645cb85e4703ff7912066f6269d3c |
-| Luau package | 29 files; SHA256 791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a |
+| Runtime artifact | 15667346341 |
+| DLL | 50,165,248 bytes; SHA256 e1a885a86b31a3615cc63b9a577797772a519358efa8f5f9202c458bdb8fc445 |
+| Deck artifact | 15665672214 |
+| Installer | SHA256 a58647f156c7d33ace5e33a0f6edf84dad5abb09c6372cec707ea49627fd25ea |
+| Tested Luau package | 29 files; SHA256 9c28dbd503fd0ce8773b38e2ebfaf1907a71ca3948190546c2b97978e34a8aef |
 | Gameplay source fingerprint | 27ef4e1b1b77b17812fa1e5932bb43abf7cd8eb32e40f782825a7ed5e01a81b3 |
 
-The installer contains the exact runtime DLL. Its implementation matches the
-compiled source; all 804 fingerprint inputs and all 29 packaged plugin files
-match the candidate. Compiler provenance records a full integration build.
-The matching Luau package starts OFF. AC05 authenticated this exact loaded DLL
-and package, but first Enable failed before acquiring gameplay control. It is
-not native-accepted or owner-ready. The published updater is unchanged.
+The installer contains the exact DLL. All 804 fingerprint inputs and all 29
+packaged files match source. The gameplay fingerprint excludes plugin source;
+its equality with an earlier build does not transfer native acceptance.
+The matching package starts OFF. The accepted updater remains unchanged.
 
-Next: compile the catalog-readiness correction below, verify activation and
-restoration on that exact candidate, then check native banking, compound combos
-and ordinary-180 stance/steering.
-Do not install the earlier 166785f1 runtime: it lacks the owned flip/grab steering
-correction. There is no open Deck session. Dedicated Switch remains independent;
-wallplant/Casper remain disabled in this Luau package.
+**Owner-ready: no.** AC06 did not establish migrated gameplay activation.
+Historical P50/P51 and AC01–AC03 acceptance remains on its exact preserved
+candidates; it is not acceptance of the Luau implementation. Dedicated ground
+Switch is independent and deferred. Wallplant/Casper policy migration remains
+disabled in this package.
+
+## AC06: activation observation and exact restoration
+
+The exact runtime/package above loaded on the authenticated test map through
+normal plugin permission approval. Initial setup refused before gameplay input
+because Steam held outer Gamescope focus. A read-only observation identified the
+existing Steam window; the bounded focus recovery then passed the original
+strict checks. Native setup reached supported, stationary state 100 with both
+physics clocks at 1/30 second. This was a runner prerequisite, not a gameplay
+defect or reason to rebuild the runtime.
+
+One Enable attempt produced no supported automatic push during a three-second
+neutral observation. All 189 retained physical samples remained state 100;
+maximum speed was 0.000151 m/s. The guard withheld A/X, so AC06 provides no Ollie,
+ascending Flip, combo or bank acceptance. The page returned OFF without the
+previous catalog error. The cause of the missing activation remains unresolved:
+opening the menu itself cancels ownership, so the final OFF label does not
+establish when or why the program stopped. No unchanged trial was repeated.
+
+Offline review found a concrete reporting defect: returned policy/ownership
+failures called cleanup while discarding the reason. The Luau correction retains
+the first reason through cleanup and emits one normal plugin warning before the
+page is reopened. A fresh successful Enable clears the old reason. Actual-Luau
+program and entry-point tests pass for ownership loss, absent physics history,
+history reset, input loss, no automatic reacquisition, and nonrepeating logging.
+This plugin-only correction does not change native physics or require a DLL
+rebuild. Its native result is still pending.
+
+AC06 closed normally. Independent read-only preservation checks confirm the
+exact original runtime, launcher settings/receipt, profile database/WAL/SHM,
+plugin metadata, score pack and all 215 rollback sets. The experimental plugin
+is archived outside the active Mods folder. Game and launcher are stopped;
+the hardware lease is revoked.
+
+| Restoration evidence | Identity |
+| --- | --- |
+| Restored Core source | 7c2cd2576b468baa6110f87058108fcf71fe6a6a |
+| Restored DLL SHA256 | 02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6 |
+| AC06 closure receipt SHA256 | 28c91c011208ce804a1a70b9d0c12c7955305dd4d195492d6d6721547aeab6f8 |
+
+Next: establish the first cancellation or routing divergence with the corrected
+Luau reporting on this same compiled runtime, then complete migrated immediate
+Flip, Manual/Pivot, grind, full vert combo/bank, natural-180 stance/camera and
+OFF/unload/map/owner restoration. No further Switch investigation or catalog
+expansion is part of Core work.
 
 ## AC05: first-enable catalog race and exact restoration
 
-AC05 used the d8caf364 DLL/package identities above on the authenticated test map.
+AC05 used runtime d8caf364f3a099cdb213d983caee1f23e5b7360a
+(DLL SHA256 eeff33e52501a122a0f723eec8a19f951c87639f6db96b36681b5365d03b89a5)
+and package SHA256 791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a on the authenticated test map.
 The plugin loaded through the normal permission UI. Enable then failed with
 `installed native gesture catalog is unavailable` before reserving input.
 All 135 retained physical samples were native state 100; the trial showed stock
@@ -64,8 +106,8 @@ catalog so a concurrent successful publication cannot be mistaken for failure.
 The actual Luau lifecycle suite passes loading/readiness/cancellation at
 30/60/120 Hz. API and host-test translation units compile with warnings as errors;
 host fixtures check each missing permission, all readiness states and no input
-reservation. Windows runtime compilation and native acceptance of this correction
-remain pending. The unchanged failed candidate was not retried.
+reservation. Windows runtime compilation subsequently passed in 37f8140f; AC06 above records
+the remaining native activation obstacle. The unchanged failed candidate was not retried.
 
 AC05 closed normally and restored the exact pre-session DLL, launcher settings,
 installation receipt, profile database and plugin metadata. The experimental

@@ -2,6 +2,7 @@ local catalog = require("catalog")
 local Program = require("native_program")
 local gameplay, startup_error
 local pending_enable = false
+local reported_failure
 local ready, value = pcall(function()
     assert(type(reskate.input.program_prepare)=="function"
         and type(reskate.input.program_clearance)=="function"
@@ -13,6 +14,12 @@ if ready then
     gameplay=value
     gameplay:bind(reskate.on)
     reskate.on("tick",function()
+        -- Keep the first ownership/policy refusal in the normal plugin log,
+        -- including failures which occur before the page is reopened.
+        if gameplay.failure and gameplay.failure~=reported_failure then
+            reported_failure=gameplay.failure
+            reskate.log("warn","Controls stopped: "..tostring(gameplay.failure))
+        elseif not gameplay.failure then reported_failure=nil end
         if not pending_enable then return end
         local preparation=reskate.input.program_prepare()
         if preparation=="loading" then

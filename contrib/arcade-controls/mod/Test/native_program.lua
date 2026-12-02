@@ -179,10 +179,16 @@ do
             program_steps=function()
                 f.steps+=1
                 if f.step_throw then error("physics callback fault") end
+                if f.step_lost then return nil end
+                if f.history_lost then return {status="reset",lost="0",rows={},
+                    cursor={session="1",epoch="2",after="0"}} end
                 return {status="ready",lost="0",rows={},
                     cursor={session="1",epoch="1",after="0"}}
             end,
-            program_press=function() return {capture={known=false}} end,
+            program_press=function()
+                if f.input_lost then return nil end
+                return {capture={known=false}}
+            end,
             program_clearance=function(request)
                 f.clearance_held=request~=nil
                 return if request then {status="pending",ticket="9",completed=64,count=72}
@@ -241,6 +247,22 @@ do
             "a failed callback cannot leave repeated actions or automatic release retries")
         f.read_throw=false;f.step_throw=false
         assert(f.game:start(0) and f.game.failure==nil)
+        f.events.unload()
+    end
+
+    for cause,reason in {owner_lost="native input ownership was lost",
+            step_lost="native physics ownership was lost",
+            history_lost="original physics history was lost",
+            input_lost="original input ownership was lost"} do
+        f=fixture();assert(f.game:start(0));f[cause]=true
+        f.events.tick(16.667)
+        assert(not f.game.active and f.game.failure==reason and f.releases==1,
+            "returned cancellation reasons survive native release")
+        for _=1,120 do f.events.tick(16.667);f.events.draw({}) end
+        assert(f.game.failure==reason and f.releases==1 and f.configures==1)
+        f[cause]=false
+        assert(f.game:start(0) and f.game.failure==nil,
+            "a successful explicit reacquisition clears the old refusal")
         f.events.unload()
     end
 

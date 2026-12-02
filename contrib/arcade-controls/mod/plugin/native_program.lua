@@ -124,7 +124,7 @@ function Program:start(controller)
     local called,ok,why=pcall(function()
         local accepted,reason=self.input.program(definition)
         if accepted~=true then return false,reason end
-        acquired=true;self.active=true
+        acquired=true;self.active=true;self.failure=nil
         local status=self:status()
         if not status then return false,"native input ownership was lost" end
         self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor,
@@ -148,6 +148,13 @@ function Program:start(controller)
     return true
 end
 
+-- Preserve the first refusal before releasing ownership. Most policy failures
+-- return a reason instead of throwing; the host error guard cannot report them.
+function Program:fail(why)
+    self.failure=self.failure or why or "Native controls are no longer available."
+    self:stop()
+end
+
 function Program:status()
     if not self.active then return nil end
     local receipt = self.input.program_status()
@@ -157,7 +164,7 @@ function Program:status()
         -- Release owner-scoped query/camera state even if the input service
         -- already revoked its program. Keep failed cleanup visible and block
         -- reacquisition; discarding Lua handles alone does not release leases.
-        self:stop()
+        self:fail("native input ownership was lost")
         return nil
     end
     return receipt
@@ -168,7 +175,7 @@ function Program:setup(prefix)
     if not status or not self.launch_input then return "unknown" end
     local selection,why=self.launch_input:poll(status,prefix)
     if selection == nil then
-        self:stop()
+        self:fail(why)
         return "unknown",why
     end
     return selection
@@ -177,7 +184,7 @@ end
 function Program:physics()
     if not self:status() or not self.physics_input then return nil,"native input ownership was lost" end
     local rows,why,more=self.physics_input:poll()
-    if not rows then self:stop() end
+    if not rows then self:fail(why) end
     return rows,why,more
 end
 
@@ -188,23 +195,23 @@ function Program:poll()
     -- If history is backlogged, defer commands until all preceding physics is read.
     if more then
         local observed,why=self.vert_input:observe(rows)
-        if not observed then self:stop();return "unknown",why end
+        if not observed then self:fail(why);return "unknown",why end
         local status=self:status()
         if not status then return "unknown","native input ownership was lost" end
         local ok,why=self.balance_input:poll(rows,status)
-        if not ok then self:stop();return "unknown",why end
+        if not ok then self:fail(why);return "unknown",why end
         self.push_input:stop()
         return "unknown","original physics history is still draining"
     end
     local ok,vert_why,prefix=self.vert_input:poll(rows)
-    if not ok then self:stop();return "unknown",vert_why end
+    if not ok then self:fail(vert_why);return "unknown",vert_why end
     local selection,why=self:setup(prefix)
     if not self.active then return selection,why end
     local status=self:status()
     if not status then return "unknown","native input ownership was lost" end
     if self.balance_input then
         local ok,balance_why=self.balance_input:poll(rows,status)
-        if not ok then self:stop();return "unknown",balance_why end
+        if not ok then self:fail(balance_why);return "unknown",balance_why end
     end
     if self.push_input then
         local balance=status.balance
