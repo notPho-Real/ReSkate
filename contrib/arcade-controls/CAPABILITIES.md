@@ -229,3 +229,11 @@ physics-phase and ownership admission. Preparation reads the current native rig;
 AIR does not consume pending work or use pop shaping. Production-composed
 wrapper and notification replay tests pass. This is internal reuse, with no new
 plugin API, new physics callback or native acceptance claim.
+
+The accepted body staging calculation now lives in
+`Engine/Game/Skater/body_motion.h`. The legacy controller delegates to the same
+calculation. This supplies the native flight bridge with bounded all-body
+validation and relative-motion preservation without another physics model.
+It stages copied values only; no addresses, plugin API or new writer are exposed.
+Existing air-motion, vert and ownership tests pass under sanitizers. The next
+integrated runtime build must include this extraction before native acceptance.

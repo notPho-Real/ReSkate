@@ -65,6 +65,15 @@ suite passes query retention, owner loss, OFF, map unload, plugin unload,
 input-release failures and independent camera-release failures. These are
 offline lifecycle results; native restoration remains a migrated-candidate gate.
 
+The accepted copied-body staging calculation is shared in
+`Engine/Game/Skater/body_motion.h`. The old controller delegates to it without
+changing arithmetic, physical bounds or relative body motion. This is an
+internal value operation; native ownership, commit and action admission remain
+with the existing writer. Strict ASan/UBSan runs pass the existing 603 air-motion,
+10,696 vert and 2,749 motion-publication checks. This source-only extraction is
+reserved for the next compiled integration batch; it has no separate native
+acceptance claim.
+
 Native AIR submission and public package activation remain unfinished.
 No new Core DLL has been installed. This is not native gameplay acceptance
 or an owner-ready package.
