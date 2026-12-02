@@ -1443,6 +1443,12 @@ void landing_manual_reservation_guards() {
   return n;
  };
  const auto origin=frame(1000,1,100,1);
+ for(const auto& limits:{std::pair{0u,150u},std::pair{2001u,150u},std::pair{1500u,0u},std::pair{1500u,151u}}) {
+  dingosdk::skater_control::SupportTurnPreparation<InputNativeContext> bounded(limits.first,limits.second);
+  bounded.start(origin,1000);
+  check(!bounded.started_at() && !bounded.observe(frame(1017,2,101,2),1017),
+        "invalid caller windows cannot reserve a supported turn");
+ }
  for(unsigned fault=0;fault<18;++fault) {
   LandingManualPreparation p;p.start(origin,1000);
   auto next=frame(1017,2,101,2);

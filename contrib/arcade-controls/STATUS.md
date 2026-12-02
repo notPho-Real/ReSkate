@@ -6,6 +6,22 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Published rail-pop source 3ae60bf09e3cdc274b0760e359a804651c079fb2 is building in
+[46776939815](https://github.com/notPho-Real/ReSkate/actions/runs/46776939815).
+Manual-handoff source cd4cb1f3187bc81f654f4f4f1061e897c29bf683 has completed
+[46772246508](https://github.com/notPho-Real/ReSkate/actions/runs/46772246508)
+successfully, including the Windows runtime. No migrated native gameplay
+acceptance is inferred from these builds.
+
+The next vert dependency extracts the existing read-only native 100→101→100
+support-turn reservation. Caller-supplied windows are bounded; the retained
+landing Revert adapter still uses exactly 1500 ms preparation and 150 ms
+publication. Original owner, selector, contact, phase and return-time checks
+remain unchanged. The input-session and Revert-handoff suites pass. This
+building block grants no actuator or physical-balance authority and does not
+yet connect the Luau vert controller.
+
+
 The connected rail-pop batch now selects the installed from-grind recipe from
 Lua's original A press. It reuses the accepted rail departure and early-release
 proof, including actual native Ollie/Nollie/Quick-Ollie identity. A ground recipe
@@ -44,7 +60,7 @@ This change does not activate the public presentation-only package.
 
 Manual handoff source cd4cb1f3187bc81f654f4f4f1061e897c29bf683 is published.
 CI [46772246508](https://github.com/notPho-Real/ReSkate/actions/runs/46772246508)
-has passed policy, targeted, Mac and Linux checks; Windows tests/build are running.
+has completed successfully, including Windows tests and runtime compilation.
 
 
 Repeated-input/axis source 28b0b30c0c8f0a1524f24c433d7c0177bd51a90b is
