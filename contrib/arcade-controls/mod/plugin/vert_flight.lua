@@ -83,4 +83,49 @@ function Flight.align(target,normal,seconds)
     end
     return result
 end
+-- The retained finite swept-ray policy. This is a query proposal, never a
+-- clearance receipt: the SDK must still authenticate the same owner/world,
+-- account every cast, reject obstructions and revalidate all exclusions.
+-- Keep the entire 72-ray transaction; partial batches cannot admit motion.
+function Flight.clearance_segments(point,velocity,gravity,seconds,direction)
+    point,velocity=vector(point),vector(velocity)
+    if not point or not velocity or not finite(point) or not finite(velocity)
+        or type(gravity)~="number" or type(seconds)~="number" then return nil end
+    gravity,seconds=f(gravity),f(seconds)
+    if gravity~=gravity or gravity<0 or gravity>60 or seconds~=seconds
+        or seconds<=0 or seconds>f(2.5) then return nil end
+    local heading=unit({velocity[1],0,velocity[3]})
+    if not heading then
+        direction=vector(direction)
+        if not direction then return nil end
+        heading=unit({direction[1],0,direction[3]})
+    end
+    if not heading then return nil end
+    local right=unit(cross(heading,{0,1,0}))
+    if not right then return nil end
+    local function position(t,side,height)
+        local result={}
+        for i=1,3 do result[i]=f(point[i]+f(velocity[i]*t)) end
+        result[2]=f(result[2]-f(f(f(f(.5)*gravity)*t)*t))
+        for i=1,3 do
+            local shift=f(f(right[i]*side)+(if i==2 then height else 0))
+            result[i]=f(result[i]+shift)
+        end
+        return result
+    end
+    local rays={}
+    for step=0,11 do
+        local start_time=f(f(seconds*step)/12)
+        local end_time=f(f(seconds*(step+1))/12)
+        for _,height in {f(.15),f(1.6)} do
+            for _,side in {0,f(-.3),f(.3)} do
+                local from,to=position(start_time,side,height),position(end_time,side,height)
+                local delta={f(to[1]-from[1]),f(to[2]-from[2]),f(to[3]-from[3])}
+                if dot(delta,delta)<=f(1e-12) then return nil end
+                table.insert(rays,{from=from,to=to})
+            end
+        end
+    end
+    return rays
+end
 return Flight

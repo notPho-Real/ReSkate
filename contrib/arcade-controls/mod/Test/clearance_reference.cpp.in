@@ -1,0 +1,71 @@
+// Use the production query function verbatim with a recording clear-ray
+// backend. This compares sampling policy only; it cannot prove native clearance.
+#include "Extension/ArcadeMode/arcade_vert_air.h"
+#include <cstdio>
+#include <limits>
+#include <optional>
+#include <vector>
+namespace dingosdk::arcade_mode {
+struct SurfaceGeometryNativeApi {};
+namespace {
+struct Exclusions {};
+std::vector<SurfaceGeometrySegment> recorded;
+bool current(const SurfaceGeometryNativeApi&,const SurfaceGeometryContext&) { return true; }
+bool exclusions_current(const SurfaceGeometryNativeApi&,const SurfaceGeometryContext&,Exclusions&) { return true; }
+std::optional<int> cast(const SurfaceGeometryNativeApi&,const SurfaceGeometryContext&,
+        SurfaceGeometrySegment ray,Exclusions&,void*,bool* clear) {
+    recorded.push_back(ray);*clear=true;return {};
+}
+}
+@clearance_query@
+}
+using namespace dingosdk::arcade_mode;
+namespace {
+void number(float value) {
+    if(std::isnan(value))std::printf("(0/0)");
+    else if(std::isinf(value))std::printf(value>0?"math.huge":"-math.huge");
+    else std::printf("%.9g",static_cast<double>(value));
+}
+void vector(SurfaceGeometryVector value) {
+    std::printf("{");for(unsigned i=0;i<3;++i){if(i)std::printf(",");number(value[i]);}std::printf("}");
+}
+void sample(SurfaceGeometryVector point,SurfaceGeometryVector velocity,float gravity,float seconds,
+        SurfaceGeometryVector direction) {
+    recorded.clear();
+    const bool admitted=query_vert_clearance({}, {},point,velocity,gravity,seconds,direction);
+    std::printf("{point=");vector(point);std::printf(",velocity=");vector(velocity);
+    std::printf(",direction=");vector(direction);std::printf(",gravity=");number(gravity);
+    std::printf(",seconds=");number(seconds);std::printf(",admitted=%s,rays={",admitted?"true":"false");
+    for(const auto& ray:recorded) {
+        std::printf("{from=");vector(ray.start);std::printf(",to=");vector(ray.end);std::printf("},");
+    }
+    std::puts("}},");
+}
+}
+int main() {
+    std::puts("return {");
+    for(float shift:{0.f,12.f,-700.f})
+    for(float yaw:{0.f,.8f,2.4f,3.14159265f})
+    for(float speed:{0.f,.000009f,.00001f,.01f,2.f,12.f})
+    for(float vertical:{-8.f,0.f,8.f})
+    for(float gravity:{0.f,9.81f,60.f})
+    for(float seconds:{1.f/30,1.f/60,1.f/120,.2f,2.5f}) {
+        sample({shift,3,-shift},{speed*std::cos(yaw),vertical,speed*std::sin(yaw)},
+            gravity,seconds,{std::cos(yaw),0,std::sin(yaw)});
+    }
+    for(float bad:{-1.f,60.001f,std::numeric_limits<float>::quiet_NaN(),
+                   std::numeric_limits<float>::infinity()})
+        sample({0,3,0},{2,3,0},bad,.2f,{1,0,0});
+    for(float seconds:{0.f,-.01f,2.50001f,std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::infinity()})
+        sample({0,3,0},{2,3,0},9.81f,seconds,{1,0,0});
+    for(float bad:{100001.f,std::numeric_limits<float>::quiet_NaN(),
+                   std::numeric_limits<float>::infinity()})for(unsigned lane=0;lane<3;++lane) {
+        SurfaceGeometryVector point{0,3,0};point[lane]=bad;sample(point,{2,3,0},9.81f,.2f,{1,0,0});
+        SurfaceGeometryVector velocity{2,3,0};velocity[lane]=bad;sample({0,3,0},velocity,9.81f,.2f,{1,0,0});
+        SurfaceGeometryVector direction{1,0,0};direction[lane]=bad;
+        sample({0,3,0},{0,0,0},9.81f,.2f,direction);
+    }
+    sample({0,3,0},{0,0,0},9.81f,.2f,{0,0,0});
+    std::puts("}");
+}

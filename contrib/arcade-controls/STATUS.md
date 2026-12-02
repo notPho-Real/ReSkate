@@ -6,6 +6,24 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The plugin now generates the retained Level Out swept-ray footprint in Luau:
+12 intervals at six board/body offsets, including apex fallback, descending
+motion and zero-ray rejection. Sampling is a proposal only; it grants no
+clearance, native ownership or execution.
+
+Verification: the unchanged production sampling function, compiled with strict
+warnings, ASan and UBSan, agrees with the real Luau implementation in 1,945,957
+checks. Both affected CTest suites pass; existing takeoff/flight/trigger checks
+remain green. No gameplay C++ or installed DLL changed, and no new native
+acceptance is claimed.
+
+The connection must preserve the complete 72-ray transaction. Existing plugin
+queries allow 64 native casts per tick; neither dropping rays nor treating a
+partial batch as clear is acceptable. Bounded batching must retain the original
+request/plan deadlines and native owner, world and exclusion revalidation.
+This query connection, the native AIR writer and complete package lifecycle
+remain prerequisites for migrated owner testing.
+
 The Luau flight controller now retains the complete bounded Level Out request
 lifecycle: immutable original press, query staging, motion/cadence checks, native
 submission receipt checks, and supported landing. Stale plans withdraw only
@@ -271,32 +289,41 @@ SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
 
-## Isolated Switch handoff S21 — preparation pending
+## Isolated Switch handoff S21 — closed before gameplay
 
 Frozen diagnostic source 0ab9922a0a6f5aa0baffda94c51662384d620adc
 passed CI 46845918245. DLL SHA256
 1b7978a8aea1eb91e9473775758e48608b8b28e3a7af422b4f4ddd393509a27e
-is 50,475,520 bytes. Its source-matching fixtures pass 55 checks.
-The intended single trial requires a naturally initialized Regular source;
-it does not establish persistent or bidirectional Switch.
+is 50,475,520 bytes. It was not integrated into Core.
 
-The private stopped-process preference helper passes 106 checks. Core's
-additional wrapper passes 50 checks covering isolated-copy observation,
-launch refusal after incomplete preparation, and exact database/sidecar
-restoration. This fixes an inherited observer hazard: opening the live
-SQLite database during rollback verification can change restored WAL files.
+Two preflight-only attempts refused protected process descriptors and a
+preallocated WAL tail, respectively. Authenticated process-role checks and
+independently compared SQLite recovery corrected these preparation limitations
+offline. The third preflight passed, installed the frozen DLL and prepared the
+existing preferred-stance setting. Normal launcher startup then refused
+“Save database changed during backup.” Skate never started; no pose request or
+native Switch trial ran.
 
-Native preparation has not run. The first preflight refused protected OS
-process descriptors before any installation, preference change or input.
-Read-only service and process-ancestry evidence identifies the observation
-restriction; this is a runner limitation, not a gameplay failure. A narrow,
-authenticated protected-role check remains required before another preflight.
+The separate engineer reproduced that refusal offline: changing the prepared
+database from DELETE to WAL during launcher backup changes its data-version
+observation. The preference-staging correction remains offline for independent
+review. No launcher guard or gameplay runtime was weakened; Retry was not used.
 
-The preflight-only slot is closed. Exact prior DLL, launcher, installation
-receipt, settings, score package and all 202 rollback entries match the S20
-baseline. No native trial or gameplay acceptance is claimed. The frozen
-candidate and existing native acceptance remain unchanged. Core's independent
-Luau AIR/query integration is still the owner-playtest dependency.
+The launcher was closed normally. Original database, WAL and SHM bytes were
+restored exactly, along with source 7c2cd2576b468baa6110f87058108fcf71fe6a6a,
+DLL SHA256 02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6,
+launcher/settings/install receipt, logical preferences and score package.
+All 202 earlier rollback records and the new backup are preserved (203 total).
+Final preservation confirms both game and launcher stopped. An extra
+diagnostic-identity observer was mistakenly invoked after restoration and
+refused; the independent final preservation check passed against the correct
+restored identity.
+
+Closure receipt SHA256
+8f968c886777087e71d1ecbf1dbd823352b4f7d1c244621c7c926137bfe445d7.
+Hardware authority is revoked, with no queued inputs. This is a closed
+preparation failure, not a gameplay defect or acceptance result. Existing
+P50/P51 and AC01–AC03 evidence remains preserved.
 
 ## Isolated Switch handoff S20 — closed
 
