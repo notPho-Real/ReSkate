@@ -56,7 +56,10 @@ new AIR packet/ownership negatives; the existing AIR notification replay passes
 `7a0ee74eff9d383394ccc800f91c87c63067efdf`; Windows tests, runtime compilation,
 targeted, Linux, macOS and Deck packaging passed in
 [CI 46930594834](https://github.com/notPho-Real/ReSkate/actions/runs/46930594834).
-Separate Linux integration and accepted-channel publication were skipped.
+The full upstream integration and crash-capture jobs were not selected in this
+development run. Separate Linux integration and accepted-channel publication
+were also skipped. Green development gates do not establish release-candidate
+acceptance or resolve the independently observed Windows crash-capture failure.
 No resulting DLL has been installed or native-accepted.
 
 | 7a0ee74e archive | Artifact ID | Bytes | SHA256 |
