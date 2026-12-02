@@ -5,8 +5,8 @@ local function check(value, why)
 end
 local page
 local menu_allowed = true
-local function load_plugin()
-    local api = {menu = {}}
+local function load_plugin(provided)
+    local api = provided or {menu = {}}
     function api.menu.page(title, callback)
         assert(menu_allowed, "menu permission denied")
         assert(title == "Arcade Controls" and type(callback) == "function")
@@ -15,8 +15,9 @@ local function load_plugin()
     end
     local reskate = table.freeze(api)
     local function require(name)
-        assert(name == "catalog")
-        return catalog
+        if name=="catalog" then return catalog end
+        assert(name=="native_program")
+        return modules.native_program
     end
     -- MAIN
 end
@@ -33,6 +34,10 @@ local function widget(id)
     end
 end
 local ui = {}
+function ui:button(id,label)
+    widget(id);text(label,60)
+    return frame.button==id
+end
 function ui:tabs(id, choices, value)
     widget(id);check(#choices <= 32, "bounded tabs")
     return frame.tab or value
@@ -87,10 +92,76 @@ render({category=1,pick=999})
 check(not displayed,"stale out-of-range selection cannot index another entry")
 render({tab=2})
 check(displayed=="Fixed controller layout","fixed control guide renders")
--- Permission refusal happens before any page is installed; the package has no
--- input, native action, storage, console or physics API in its environment.
+-- An older/missing gameplay API leaves the guide available without claiming
+-- controls. Menu permission refusal still prevents page registration.
 page=nil;menu_allowed=false
 check(not pcall(load_plugin) and page==nil,"denied menu cannot register")
 menu_allowed=true;load_plugin();render({})
 check(not displayed,"new plugin instance does not inherit prior selection")
 print(tostring(checks).." Luau presentation checks passed")
+
+
+-- Actual entry point and native_program module: menu enable must wait until
+-- gameplay owns input, baseline once, and release on OFF/map/unload.
+local function fixture()
+    local f={events={},configures=0,releases=0,allowed=false,enabled=false}
+    local api={menu={},board={motion=function() return nil end}}
+    api.on=function(event,callback)
+        f.events[event]=f.events[event] or {}
+        table.insert(f.events[event],callback)
+    end
+    f.emit=function(event)
+        for _,callback in f.events[event] or {} do callback() end
+    end
+    api.input={
+        allowed=function() return f.allowed end,
+        program=function(definition)
+            if definition then
+                check(definition.controller==0 and definition.observe_motion and definition.observe_contacts,
+                    "entry uses the actual fixed primary-controller program")
+                f.configures+=1;f.enabled=true
+            else f.releases+=1;f.enabled=false end
+            return true
+        end,
+        program_status=function()
+            if not f.enabled then return nil end
+            return {enabled=true,session="1",activation_cursor="0",
+                physics_cursor={session="1",epoch="1",after="0"}}
+        end,
+        program_steps=function()
+            return {status="ready",lost="0",rows={},cursor={session="1",epoch="1",after="0"}}
+        end,
+        program_press=function() return {capture={known=false}} end,
+        program_decide=function() error("no physical command") end,
+        program_hold=function() return true end,
+        program_end_balance=function() error("no physical balance") end,
+        program_turn=function() error("no landing input") end,
+        program_clearance=function(request)
+            check(request==nil,"empty input cannot request geometry")
+            return {status="cancelled"}
+        end,
+        program_air_motion=function() error("empty input cannot submit motion") end,
+    }
+    page=nil;load_plugin(api)
+    return f
+end
+local f=fixture()
+f.emit("tick");check(f.configures==0 and f.releases==0,"loading the package leaves stock controls untouched")
+render({button="gameplay"});f.emit("tick")
+check(f.configures==0,"menu focus cannot acquire gameplay input")
+f.allowed=true;f.emit("tick")
+check(f.configures==1 and f.enabled,"closing the menu enables the actual Luau program once")
+f.emit("tick");check(f.configures==1,"ticks cannot reinstall or replay the controller baseline")
+render({button="gameplay"})
+check(not f.enabled and f.releases==1,"OFF releases original control ownership")
+f.emit("tick");check(f.configures==1,"OFF cannot reactivate itself")
+render({button="gameplay"});f.emit("level_unloading");f.emit("tick")
+check(f.configures==1,"map changes cancel pending activation")
+render({button="gameplay"});f.emit("tick")
+check(f.enabled and f.configures==2,"new explicit enable can acquire a fresh session")
+f.enabled=false;f.emit("tick")
+check(f.releases>=3,"lost native ownership runs the actual cleanup path")
+f.emit("tick");check(f.configures==2,"owner loss never automatically reacquires held input")
+render({button="gameplay"});f.emit("unload");f.emit("tick")
+check(f.configures==2,"unload cancels pending enable and leaves stock controls")
+print(tostring(checks).." actual package presentation/lifecycle checks passed")

@@ -2,24 +2,53 @@
 
 Alternative control and gameplay system for ReSkate.
 
-This package is the **presentation preview**, the first separate Luau component.
-It provides searchable Trickpedia entries and the fixed controller guide using
-ReSkate's existing menu API. It requests only the menu permission.
+This is an **experimental Luau gameplay package** for the matching experimental
+runtime. It is not yet native-verified or owner-ready. The accepted gameplay
+baseline remains separate.
 
-It does not enable the historical C++ gameplay mode, claim controller ownership,
-or execute tricks. Gameplay-policy migration and exact-candidate native validation
-remain unfinished. This is not the owner-playtest gameplay candidate.
+## Installation for development validation
 
-## Install the preview
+Install the matching experimental ReSkate runtime with the owned input-program,
+contact, camera, clearance and AIR-motion APIs. Extract the `arcade-controls`
+folder into ReSkate's Mods folder and grant its listed permissions. Open
+PLUGINS → Arcade Controls, select Enable, then close the menu. It starts OFF
+and uses the primary controller (slot 0). Do not enable the historical C++
+Arcade implementation alongside it.
 
-Extract the arcade-controls folder into ReSkate's Mods folder, approve its menu
-permission, and open PLUGINS → Arcade Controls. Disable or remove the plugin to
-remove its page. No settings, controller mappings or native game state are changed.
+Disable releases input and camera ownership. Owner/focus loss, map changes and
+unload stop gameplay; a new explicit Enable is required. Removing the mod
+restores the ordinary package configuration. The accepted updater is unchanged.
 
-The 116 entries and 178 recipes come from the existing authored registry. A recipe
-describes an implemented source mapping; it is not evidence that this plugin
-executes the trick or that every mapping has native acceptance. Direct ground
-Switch and native Pressure execution remain unavailable.
+## Current scope and limitations
+
+The actual entry point connects the Luau input vocabulary, Ollie/Nollie setup,
+ascending flips, repeated flips, grabs, rail requests, automatic push,
+Manual/Nose and Pivot, balance HUD, camera, vert recognition, landing Revert
+requests and bounded native AIR handoff. Source, replay and real Luau VM tests
+cover these connections. They still require exact-package native acceptance;
+a queued request or submission receipt is not proof of successful gameplay.
+
+Direct ground Switch and native Pressure execution are unavailable. Pressure
+requests never silently substitute another launch. Dedicated wallplant/Casper
+and aerial-rotation policy migration is unfinished; preserved historical
+implementations are not enabled by this package. Native banking, compound
+combos, steering and restoration must be rechecked on the integrated candidate.
+
+The 116 Trickpedia entries and 178 recipes describe existing source mappings.
+They do not claim every listed feature is active or native-accepted in this
+package. One fixed controller scheme is provided.
+
+Permissions are limited to menu/overlay, original controller capture and
+replacement, skater control/observation, world queries and camera ownership.
+The package contains no native addresses, game assets or development captures.
+
+GPL-3.0; see LICENSE.
+
+## Historical migration notes
+
+The notes below record development before the gameplay entry point was enabled.
+Their presentation-only and remaining-connection statements describe those
+earlier checkpoints; current package behavior is stated above.
 
 ## Development
 

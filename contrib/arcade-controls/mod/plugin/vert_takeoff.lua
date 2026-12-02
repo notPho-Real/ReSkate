@@ -77,7 +77,7 @@ local function flight_phase(self)
         or self.phase=="released" or self.phase=="native_owned"
 end
 local function clear_request(self)
-    self.request_sequence=nil;self.plan=nil;self.released_plan=nil;self.suspended=false
+    self.request_sequence=nil;self.plan=nil;self.released_plan=nil;self.native_submission=nil;self.suspended=false
 end
 local function position(p,v,gravity,seconds)
     local result={}
@@ -182,6 +182,37 @@ function Takeoff:submitted_native_level_out(n,now,plan)
         or not released or released.action~="level_out"
         or not equal_vector(plan.velocity,released.velocity) or not equal_vector(plan.normal,released.normal) then return false end
     self.phase="native_owned";return true
+end
+-- The SDK already performed the bounded source-motion rebase at the native
+-- callback. Reconcile its immutable receipt without replaying consume() against
+-- a later client sample or replacing an observation with requested velocity.
+function Takeoff:submitted_owned_level_out(receipt,held)
+    local n=receipt and receipt.frame
+    local source=held and held.source and held.source.native
+    local plan=held and held.plan
+    if not receipt or receipt.status~="submitted" or not n or not source or not plan
+        or receipt.ticket~=held.ticket or receipt.sequence~=held.sequence
+        or not finite(receipt.velocity) or not self:same_flight(n) or self.phase=="cancelled"
+        or not same_owner(n,source) or later(source.step,n.step)
+        or n.sampled_at<source.sampled_at or receipt.at<n.sampled_at
+        or receipt.at>=held.deadline or receipt.at-source.sampled_at>50
+        or n.action_revision~=source.action_revision or n.contact_revision~=source.contact_revision
+        or n.mode_revision~=source.mode_revision or n.selection_revision~=source.selection_revision
+        or n.request_flags~=source.request_flags or n.state~=201 or n.contacts~=0 or n.mode>2
+        or n.rail_family or not n.flip_known or n.flip_id~=-1
+        or not plan.clear or plan.action~="level_out" or plan.destination then return false end
+    self.request_sequence=nil;self.plan=nil
+    self.released_plan=copy(plan);self.released_plan.velocity=copy(receipt.velocity)
+    self.released_at=receipt.at;self.native_submission=copy(receipt)
+    -- A receipt may arrive after later original physics rows, including landing.
+    -- Preserve those rows and their landing support/ownership unconditionally.
+    local prior=self.previous and self.previous.native
+    if prior and self:same_flight(prior) and not self.suspended then self.phase="native_owned" end
+    return true
+end
+function Takeoff:retire_owned_motion()
+    self.request_sequence=nil;self.plan=nil
+    if self.phase=="requested" then self.phase="native_air" end
 end
 function Takeoff:eligible(n,now)
     return self.phase=="native_air" and self:same_flight(n) and n.sampled_at>self.unavailable_at and now>=n.sampled_at

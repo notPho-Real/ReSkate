@@ -1,4 +1,26 @@
 local catalog = require("catalog")
+local Program = require("native_program")
+local gameplay, startup_error
+local pending_enable = false
+local ready, value = pcall(function()
+    assert(type(reskate.input.program_clearance)=="function"
+        and type(reskate.input.program_air_motion)=="function",
+        "Install the matching experimental runtime to enable gameplay.")
+    return Program.new(reskate.input,reskate.board,reskate.camera)
+end)
+if ready then
+    gameplay=value
+    gameplay:bind(reskate.on)
+    reskate.on("tick",function()
+        if not pending_enable or not reskate.input.allowed() then return end
+        pending_enable=false
+        local ok,why=gameplay:start(0)
+        startup_error=if ok then nil else tostring(why)
+    end)
+    reskate.on("level_unloading",function() pending_enable=false end)
+    reskate.on("unload",function() pending_enable=false end)
+else startup_error=tostring(value) end
+
 local categories = {"All", "Flip Tricks", "Grab Tricks", "Grinds and Slides",
     "Manuals and Reverts", "Footplants", "Wall Tricks", "Flatland", "Special Tricks"}
 local contexts = {
@@ -81,7 +103,17 @@ local function trickpedia(ui)
 end
 
 reskate.menu.page("Arcade Controls", function(ui)
-    ui:note("Presentation preview: this plugin adds a guide and does not change controller input.")
+    ui:info("Arcade Controls",if gameplay and gameplay.active then "ON"
+        elseif pending_enable then "Close the menu to enable" else "OFF")
+    if gameplay then
+        if ui:button("gameplay",if gameplay.active or pending_enable then "Disable" else "Enable") then
+            if gameplay.active or pending_enable then
+                pending_enable=false;gameplay:stop();startup_error=gameplay.failure
+            else pending_enable=true;startup_error=nil end
+        end
+        if gameplay.failure then startup_error=gameplay.failure end
+    end
+    if startup_error then ui:note(string.sub(startup_error,1,280)) end
     tab = ui:tabs("view", {"TRICKPEDIA", "CONTROLS"}, tab)
     if tab == 2 then guide(ui) else trickpedia(ui) end
 end)

@@ -1,14 +1,25 @@
-"""Build the explicit presentation-only package. No development files are included."""
-import argparse,hashlib,json,subprocess,zipfile
+"""Build the explicit experimental Luau gameplay package. Exclude development files."""
+import argparse,hashlib,json,re,subprocess,zipfile
 from pathlib import Path
 parser=argparse.ArgumentParser()
 parser.add_argument("--output",type=Path,required=True)
 args=parser.parse_args()
 root=Path(__file__).resolve().parents[1]
-allowed=("reskate-plugin.json","manifest.json","README.md","LICENSE","plugin/main.lua","plugin/catalog.lua")
-assert json.loads((root/"reskate-plugin.json").read_text())["permissions"]==["menu"]
+modules=("main","catalog","native_program","bindings","selection","input_history","setup","setup_input",
+    "launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input",
+    "balance_hud","camera_follow","camera_orbit","camera_input","ramp_support","vert_landing",
+    "vert_takeoff","vert_trigger","vert_flight","vert_input")
+allowed=("reskate-plugin.json","manifest.json","README.md","LICENSE")+tuple("plugin/"+name+".lua" for name in modules)
+assert json.loads((root/"reskate-plugin.json").read_text())["permissions"]==[
+    "menu","overlay","input","input.write","skater.read","skater.control",
+    "world.raycast","world.physics.observe","camera"]
+for name in modules:
+    dependencies=re.findall(r'require\(["\']([a-z_]+)["\']\)',(root/("plugin/"+name+".lua")).read_text())
+    assert all(dependency in modules for dependency in dependencies),"missing packaged module"
+commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+assert not subprocess.check_output(["git","-C",str(root),"status","--porcelain"])
 args.output.mkdir(parents=True,exist_ok=True)
-destination=args.output/"Arcade-Controls-presentation-preview.zip"
+destination=args.output/"Arcade-Controls-experimental.zip"
 assert not destination.exists(), "preserve previous package artifacts"
 files={}
 with zipfile.ZipFile(destination,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
@@ -27,10 +38,8 @@ with zipfile.ZipFile(destination) as archive:
     assert set(archive.namelist())=={"arcade-controls/"+name for name in allowed}
     for name,digest in files.items():
         assert hashlib.sha256(archive.read("arcade-controls/"+name)).hexdigest()==digest
-commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
-assert not subprocess.check_output(["git","-C",str(root),"status","--porcelain"])
-receipt=dict(product="Arcade Controls",component="presentation preview",source=commit,
+receipt=dict(product="Arcade Controls",component="Luau gameplay",source=commit,
              archive_sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),files=files,
-             gameplay_enabled=False,native_verified=False,owner_ready=False)
+             gameplay_available=True,enabled_by_default=False,native_verified=False,owner_ready=False)
 (args.output/"package-receipt.json").write_text(json.dumps(receipt,indent=2)+"\n")
 print(json.dumps({k:v for k,v in receipt.items() if k!="files"}))

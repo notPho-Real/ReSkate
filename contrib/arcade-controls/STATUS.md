@@ -12,8 +12,8 @@ Linux/macOS checks and targeted tests. Windows preflight exposed a second
 generated fixture missing the shared body-publication header: the Manual
 reservation consumer. Its generator now includes the actual helper. All six
 variants compile, and all 12 focused execution/source-correspondence tests pass.
-The full Windows build remains in progress at this checkpoint; this is not a
-green integrated candidate.
+The full Windows build subsequently passed, including its integration tests;
+the failed independent Windows preflight still prevents a green candidate.
 
 The generic native AIR execution handoff is now implemented. An already claimed
 physical input and completed, owned clearance ticket can queue one bounded
@@ -33,11 +33,34 @@ Shared motion rebase passes 5,218 strict ASan/UBSan body-motion checks, 10,696
 vert checks and 603 AIR-execution checks; the three existing focused Luau
 takeoff/program/clearance suites pass.
 
-Remaining migration gate: connect the asynchronous native receipt to the Luau
-flight controller without rewinding its physics history, then activate the
-standalone gameplay plugin and verify the exact compiled candidate in game.
-The new API/backend has no native acceptance yet. Dedicated grounded Switch
-remains independent and is not the initial POC gate.
+The native API/backend is published as
+`1aaa1ab50a0fa5f6770da3290a85213378d1232a`; full integration
+[46959917696](https://github.com/notPho-Real/ReSkate/actions/runs/46959917696)
+is running. Policy, targeted, Linux and macOS checks have passed; Windows
+preflight and the full runtime build are pending.
+
+The Luau flight adapter now submits the completed query once, polls the owned
+native receipt and reconciles it without replaying motion calculations against
+a later client frame. Delayed receipt handling preserves newer AIR and landing
+observations, their velocity and support history. Refusal retains natural
+flight; neither refusal nor completion can replay the input. The existing
+takeoff/program/clearance suites pass, including both triggers at 30/60/120 Hz
+and new pending/refused/malformed/delayed receipt cases. The takeoff suite
+reports 1,076,159 total policy/adapter checks, not native execution evidence.
+
+The standalone package now activates this real Luau program through explicit
+Enable/Disable controls. It starts OFF, waits for gameplay focus after Enable,
+and cancels pending activation on map change/unload. The actual entry point and
+program pass 19,387 presentation/lifecycle checks, including focus,
+single-activation, OFF, owner loss and cleanup.
+Packaging includes the complete required module closure and excludes tests and
+private artifacts. This does not enable the historical C++ gameplay mode.
+
+Remaining migration gates: complete the still-unconnected wallplant/Casper and
+aerial-rotation policies, then verify the exact compiled candidate and package
+in game, including native banking and compound combos. The new API/backend and Luau handoff have no native
+acceptance yet. Dedicated grounded Switch remains independent and is not the
+initial POC gate.
 
 
 The generic skater-frame reader now accepts equal mirroring/preferred-mirroring

@@ -17,6 +17,7 @@ source+="local Ramp=(function()\n"+(root/"plugin/ramp_support.lua").read_text()+
 source+="local function require(name) return ({vert_takeoff=Takeoff,ramp_support=Ramp,vert_trigger=Trigger,vert_flight=Flight})[name] end\n"
 source+="local VertInput=(function()\n"+(root/"plugin/vert_input.lua").read_text()+"\nend)()\n"
 source+="local cases=(function()\n"+reference+"\nend)()\n"
+source+="local test_motion=(function()\n"+(root/"Test/air_motion.lua").read_text()+"\nend)()\n"
 source+="""
 local checks=0
 local adapter_cases={}
@@ -249,6 +250,7 @@ for case,scenario in cases do
                                         assert(staged.clearance.ready and staged.controller.plan.clear
                                             and staged.controller.phase=="requested","clearance stages but never submits native AIR")
                                         assert(staged:query_flight(observed) and query_calls==2,"completed query is not repeated")
+                                        checks+=test_motion(staged,observed,clone)
                                     elseif fault=="expired" then
                                         assert(not staged.clearance and cancels==1 and query_calls==1,
                                             "expired geometry is cancelled without a new clock")

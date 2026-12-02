@@ -3,6 +3,14 @@
   "side": "client",
   "entry": "plugin/main.lua",
   "permissions": [
-    "menu"
+    "menu",
+    "overlay",
+    "input",
+    "input.write",
+    "skater.read",
+    "skater.control",
+    "world.raycast",
+    "world.physics.observe",
+    "camera"
   ]
 }

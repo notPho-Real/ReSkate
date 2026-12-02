@@ -51,7 +51,8 @@ reconfiguring/releasing the input program, losing gameplay input or changing the
 native owner also withdraws authority. The input claim is never restored.
 A later frame or fresh geometry cannot replay an attempted sequence.
 
-The gameplay adapter must reconcile an asynchronous receipt with original
-physics history. It must not invent an execution sample, rewind later landing
-observations or treat the request itself as a completed flight handoff.
-Native acceptance of this migration remains outstanding.
+The gameplay adapter reconciles asynchronous receipts with their retained
+original proposal before processing the next physics-history page. A delayed
+receipt records historical submission without changing newer motion or landing
+observations. It does not invent an execution sample or treat queueing as a
+completed flight handoff. Native acceptance of this migration remains outstanding.

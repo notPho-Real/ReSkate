@@ -119,7 +119,7 @@ function Program:start(controller)
         local status=self:status()
         if not status then return false,"native input ownership was lost" end
         self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor,
-            self.input.program_clearance,status.physics_cursor)
+            self.input.program_clearance,status.physics_cursor,self.input.program_air_motion)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
@@ -178,7 +178,8 @@ function Program:poll()
     -- Landing gets the common original journal prefix before ground setup.
     -- If history is backlogged, defer commands until all preceding physics is read.
     if more then
-        self.vert_input:observe(rows)
+        local observed,why=self.vert_input:observe(rows)
+        if not observed then self:stop();return "unknown",why end
         local status=self:status()
         if not status then return "unknown","native input ownership was lost" end
         local ok,why=self.balance_input:poll(rows,status)
