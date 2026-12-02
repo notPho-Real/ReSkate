@@ -41,6 +41,7 @@ inline constexpr std::uintptr_t body_owner_offset = 0x10;
 inline constexpr std::uintptr_t body_pending_flags_offset = 0x60;
 inline constexpr std::uintptr_t body_velocity_offset = 0x70;
 inline constexpr std::uintptr_t body_spin_offset = 0x90;
+inline constexpr std::uint32_t body_pending_linear = 8u, body_pending_spin = 0x20u;
 inline constexpr std::uint32_t board_body_count = 9, rig_body_count = 26;
 inline constexpr std::size_t board_root_body = 0;
 inline constexpr std::uintptr_t board_physics_vtable = client_source_spawn::board_physics_vtable;

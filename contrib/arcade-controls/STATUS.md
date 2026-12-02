@@ -90,6 +90,16 @@ with the existing writer. Strict ASan/UBSan runs pass the existing 603 air-motio
 reserved for the next compiled integration batch; it has no separate native
 acceptance claim.
 
+The existing body-publication loop is shared in
+`Extension/Skater/native_body_motion.h`. Current motion and trajectory callers
+delegate without changing vector order, pending flags or per-body completion.
+The supported-build header owns the flag masks and field offsets. The generic
+helper grants no native phase, input claim or ownership; its caller must retain
+those checks. A failed copy propagates without reporting the partial body
+complete. Strict ASan/UBSan verification passes 5,136 checks across selected
+linear/angular channels and failure at every write in the 32-body batch.
+Runtime compilation remains part of the next integrated source batch.
+
 Native AIR submission and public package activation remain unfinished.
 No new Core DLL has been installed. This is not native gameplay acceptance
 or an owner-ready package.
@@ -635,6 +645,44 @@ Both processes are stopped and diagnostic authority is revoked. Closure SHA256:
 d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
+
+### S23 attempt 1 — source observation refused; exact baseline restored
+
+Candidate `3309eb2343642a63289b4f3715add7575b4a0b7c` passed full
+[CI 46935276745](https://github.com/notPho-Real/ReSkate/actions/runs/46935276745):
+150 Windows preflight and 138 integration tests, runtime and installer packaging.
+Runtime artifact `15639889900`, archive SHA256
+`0560a5fb2ee172eaddbc3af52b26014b91cbbc82fa7dcfc90fc857d0e52128e0`;
+the exact 50,514,944-byte DLL was
+`6ea642dc42bcd99c047937f119080366bf98c6b5bd5b83bb4b260a6c0765cc5a`.
+This isolated diagnostic is not the migrated Core candidate.
+
+Exact loaded DLL and native Mega Park identity passed. Stock mount settled at
+native state 100. The stationary parent-conversion negative issued no native
+BEGIN. After the unchanged stock push, the first source-qualification snapshot
+reported `final_pose.valid=false`, `pose_changed_during_read`. Board reference
+body 8 remained repeatedly stable; state 100, contact mask 49152 and basis 0
+remained observed. The runner stopped before sending the moving pose request.
+There was no native BEGIN and no retry. This is an observation limitation,
+not demonstrated actuator failure or physical stance acceptance.
+
+All 68 samples and 484 filtered diagnostic lines are retained privately.
+The original wire and strict decoded receipt agree; this does not claim
+per-line diagnostic-drain completeness. Receipt identities:
+
+- Wire: `f946dc3d1367cb4b26cd8369c5febf1bb1afa85faa4c98e941760bbe92c203bb`.
+- Decoded raw (1,646,144 bytes):
+  `b0aa36f5ee39b907ddd044abc59a5647fdd1e800bbf42d93b11eda8d7168869b`.
+- Consumer: `22b7cb2a07db5cddc4761349b2f52e4af1f8a5d45abdd2888d0efcb05c112407`.
+- Closed session: `4d8039d5631de59330f3d2dac4f1855943654ffd6f5d187a825821ce8aaa2989`.
+
+Normal close and independent final preservation verified restored source
+`7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`,
+exact settings/install receipt, profile database/WAL/SHM and score pack.
+All 210 rollback sets remain; both processes stopped and authority revoked.
+The Switch engineer owns the retained-read analysis. Core resumed the Luau
+native-write extraction; dedicated ground Switch remains outside its POC gate.
 
 ### S22 attempt 1 — native window complete; baseline restored
 

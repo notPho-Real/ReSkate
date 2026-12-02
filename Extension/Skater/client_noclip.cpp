@@ -36,6 +36,7 @@
 #include "free_flight.h"
 #include "Extension/Trainer/trainer_jump.h"
 #include "native_trajectory.h"
+#include "native_body_motion.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
 #if defined(_MSC_VER)
@@ -87,12 +88,8 @@ template<class T> void body_write(std::uintptr_t address, const T& value) {
 template<class Parts,class Vectors,class Flags,class Completed>
 void write_arcade_bodies(const Parts& parts,const Vectors& velocities,const Vectors& spins,
         const Flags& flags,bool linear,bool angular,Completed completed) {
-    for(std::size_t i=0;i<parts.size();++i) {
-        if(linear)body_write(parts[i]+0x70,velocities[i]);
-        if(angular)body_write(parts[i]+0x90,spins[i]);
-        body_write(parts[i]+0x60,flags[i]|(linear?8u:0u)|(angular?0x20u:0u));
-        completed();
-    }
+    native_body_motion::publish(parts,velocities,spins,flags,linear,angular,
+        [](std::uintptr_t address,const auto& value){body_write(address,value);},completed);
 }
 }
 std::atomic<bool>& noclip_hold_flag() { static std::atomic<bool> value{}; return value; }
