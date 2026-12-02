@@ -1223,6 +1223,28 @@ struct FakeGame final : Game {
     dingosdk::control_program::Hold input_hold_action{};
     std::uint64_t input_hold_sequence{};
     std::string input_hold_owner;
+    unsigned input_clearance_calls{};
+    std::string input_clearance_owner;
+    dingosdk::control_clearance::Request input_clearance_request;
+    dingosdk::control_clearance::Result input_clearance_result;
+    bool input_clearance_honor_budget=true;
+    std::vector<std::array<unsigned,2>> input_clearance_budgets;
+    dingosdk::control_clearance::Result input_program_clearance(std::string_view owner,
+            const dingosdk::control_clearance::Request& request,unsigned rays,unsigned casts) override {
+        ++input_clearance_calls;input_clearance_owner=owner;
+        input_clearance_budgets.push_back({rays,casts});
+        using Operation=dingosdk::control_clearance::Request::Operation;
+        if(request.operation==Operation::begin)input_clearance_request=request;
+        if(request.operation==Operation::cancel) {
+            dingosdk::control_clearance::Result cancelled;
+            cancelled.state=dingosdk::control_clearance::State::cancelled;return cancelled;
+        }
+        auto result=input_clearance_result;
+        if(input_clearance_honor_budget) {
+            result.rays=std::min(result.rays,rays);result.native_casts=std::min(result.native_casts,casts);
+        }
+        return result;
+    }
     unsigned input_turn_calls{};
     std::string input_turn_owner;
     dingosdk::control_program::SupportTurnRequest input_turn_request{};
@@ -7411,6 +7433,99 @@ void plugins_renew_owned_native_holds() {
         "all four balance permissions precede hold, cancellation and endpoint execution");
 
 }
+void plugins_query_owned_clearance() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    using State=dingosdk::control_clearance::State;
+    environment.fake.input_clearance_result={State::pending,9007199254740993ULL,16,72,16,16,true};
+    const std::string request=R"(
+        local function request()
+            local rays={}
+            for i=1,72 do rays[i]={from={i,3,0},to={i+.1,3.1,0}} end
+            return {operation="begin",session="9007199254740993",epoch="2",control=17,
+                sequence="18446744073709551615",step="42",valid_until=1234,rays=rays}
+        end
+    )";
+    const auto permissions=R"("input.write","skater.control","input","skater.read","world.raycast","world.physics.observe")";
+    host.apply({script("query_owner",request+R"(
+        local receipt=reskate.input.program_clearance(request())
+        assert(receipt.status=="pending" and receipt.ticket=="9007199254740993")
+        assert(receipt.completed==16 and receipt.count==72 and receipt.native_casts==16)
+        for _=1,3 do
+            assert(reskate.input.program_clearance({operation="poll",ticket=receipt.ticket}).native_casts==16)
+        end
+        local exhausted=reskate.input.program_clearance({operation="poll",ticket=receipt.ticket})
+        assert(exhausted.status=="pending" and exhausted.rays==0 and exhausted.native_casts==0)
+        assert(reskate.input.program_clearance(nil).status=="cancelled")
+        for _,change in {
+            function(d) d.session=1 end,
+            function(d) d.epoch="0" end,
+            function(d) d.sequence="18446744073709551616" end,
+            function(d) d.step="0" end,
+            function(d) d.control=18 end,
+            function(d) d.valid_until=math.huge end,
+            function(d) d.valid_until="1234" end,
+            function(d) d.valid_until=0 end,
+            function(d) d.rays={} end,
+            function(d) for i=73,129 do d.rays[i]=d.rays[1] end end,
+            function(d) d.rays[72].to=d.rays[72].from end,
+            function(d) d.rays[1].to={2000,3,0} end,
+            function(d) d.rays[1].to={0/0,3,0} end,
+            function(d) d.rays[1].from={1,2,3,4} end,
+            function(d) d.operation="execute" end,
+            function(d) d.operation="poll";d.ticket=1 end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_clearance,d))
+        end
+    )",permissions)});
+    running(host,"query_owner",environment);
+    check(environment.fake.input_clearance_calls==6 && environment.fake.input_clearance_owner=="query_owner" &&
+        environment.fake.input_clearance_request.session==9007199254740993ULL &&
+        environment.fake.input_clearance_request.sequence==UINT64_MAX &&
+        environment.fake.input_clearance_request.rays.size()==72,
+        "clearance keeps exact session/input identities and the whole footprint behind the sandbox");
+    const auto& budgets=environment.fake.input_clearance_budgets;
+    check(budgets.size()==6 && budgets[0]==std::array<unsigned,2>{64,64} &&
+        budgets[3]==std::array<unsigned,2>{16,16} && budgets[4]==std::array<unsigned,2>{0,0},
+        "clearance continuations share both existing per-tick query budgets");
+
+    for(const auto missing : {R"("skater.control","input","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","input","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","input","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","input","skater.read","world.physics.observe")",
+            R"("input.write","skater.control","input","skater.read","world.raycast")"}) {
+        host.apply({script("denied_query",request+R"(
+            assert(not pcall(reskate.input.program_clearance,request()))
+            assert(not pcall(reskate.input.program_clearance,{operation="poll",ticket="1"}))
+            assert(not pcall(reskate.input.program_clearance,nil))
+        )",missing)});
+        running(host,"denied_query",environment);
+    }
+    check(environment.fake.input_clearance_calls==6,"all six query permissions precede begin, poll and cancellation");
+
+    environment.fake.input_clearance_result={State::clear,7,72,72,8,8,true};
+    host.apply({script("completed_query",request+R"(
+        local value=reskate.input.program_clearance(request())
+        assert(value.status=="clear" and value.completed==72 and value.ticket=="7")
+    )",permissions)});
+    running(host,"completed_query",environment);
+    for(unsigned fault=0;fault<5;++fault) {
+        environment.fake.input_clearance_result={State::clear,7,72,72,8,8,true};
+        auto& bad=environment.fake.input_clearance_result;
+        if(fault==0)bad.completed=71;
+        if(fault==1)bad.ticket=0;
+        if(fault==2)bad.accounting_valid=false;
+        if(fault==3)bad.native_casts=65;
+        if(fault==4)bad.rays=65;
+        environment.fake.input_clearance_honor_budget=false;
+        host.apply({script("bad_query",request+R"(
+            local value,why=reskate.input.program_clearance(request())
+            assert(value==nil and type(why)=="string")
+        )",permissions)});
+        running(host,"bad_query",environment);
+    }
+}
 void plugins_request_owned_support_turns() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -11049,6 +11164,7 @@ int main() {
         run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);
         run(plugins_request_owned_support_turns);
+        run(plugins_query_owned_clearance);
         run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);

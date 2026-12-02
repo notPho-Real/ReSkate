@@ -24,14 +24,14 @@ inline bool begin_clearance(const skater_control::Frame& original,Clearance& bat
     return accepted;
 }
 inline bool advance_clearance(const skater_control::Frame& original,Clearance& batch,
-                              body_query::Budget& budget) noexcept {
-    struct Request {Clearance& batch;body_query::Budget& budget;} request{batch,budget};
+                              body_query::Budget& budget,unsigned& rays_remaining) noexcept {
+    struct Request {Clearance& batch;body_query::Budget& budget;unsigned& rays;} request{batch,budget,rays_remaining};
     const bool accepted=visit(original,[](void* user,const Api& api,const Context& context) noexcept {
         auto& r=*static_cast<Request*>(user);
         const auto state=r.batch.advance(api,context,r.budget,
             [](const Context& before,const Context& after,std::uint64_t now) noexcept {
                 return continues(before,after,now);
-            });
+            },nullptr,&r.rays);
         return state==Clearance::State::pending || state==Clearance::State::clear;
     },&request);
     // A closing-fence failure revokes even an otherwise completed footprint.

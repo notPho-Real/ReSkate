@@ -28,7 +28,11 @@ namespace {
 // (reskate.outfit.stand_ins, Extension/Multiplayer/Remote/stand_ins.h); never a paid store item.
 // "world.physics" native rigid bodies the plugin
 // owns (reskate.world.physics: create, read, submit, receipt, acknowledge, release, prepare, limits) and,
-// with "world.raycast", ray batches beside one (probe_batch). "world.physics.observe" adds
+// with "world.raycast", ray batches beside one (probe_batch).
+// input.program_clearance needs input.write, skater.control, input, skater.read,
+// world.raycast and world.physics.observe: bounded read-only queries for an existing input
+// session. A query receipt grants no native action or movement authority.
+// "world.physics.observe" adds
 // probe_batch's passive diagnostics on top of those two: include_shape_categories (a read-time
 // category mask), include_hit_owner (an equality-only token for a hit shape's owner slot) and
 // query_preset "all" (a filter that tests every shape with a category, actors' shapes included).

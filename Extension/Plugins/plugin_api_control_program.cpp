@@ -5,10 +5,25 @@
 #include "lua.h"
 #include "lualib.h"
 #include <cmath>
+#include <algorithm>
 #include <charconv>
 
 namespace dingosdk::plugins {
 struct ControlProgramApi {
+    static unsigned ray_allowance(const Plugin& plugin) {
+        const auto remaining=plugin.limits_.raycasts_per_tick-plugin.raycasts_;
+        return remaining>0?static_cast<unsigned>(remaining):0;
+    }
+    static unsigned native_allowance(const Plugin& plugin) {return plugin.native_casts_.remaining();}
+    static float ray_metres(const Plugin& plugin) {return std::min(plugin.limits_.raycast_metres,1000.f);}
+    static bool account(Plugin& plugin,const control_clearance::Result& receipt,unsigned rays,unsigned casts) {
+        if(!receipt.accounting_valid || receipt.rays>rays ||
+           !plugin.native_casts_.consume(receipt.native_casts,casts)) {
+            plugin.native_casts_.poison();plugin.raycasts_=plugin.limits_.raycasts_per_tick;return false;
+        }
+        plugin.raycasts_+=static_cast<int>(receipt.rays);
+        return true;
+    }
     static bool configure_allowed(Plugin& plugin) {
         return within(plugin.services_.now_ms(),plugin.control_second_,plugin.controls_,Plugin::control_budget);
     }
@@ -468,6 +483,81 @@ int steps(lua_State* L) {
     }
     lua_setfield(L,-2,"rows");return 1;
 }
+int clearance(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_clearance");
+    need(L,plugin,"skater.control","reskate.input.program_clearance");
+    need(L,plugin,"input","reskate.input.program_clearance");
+    need(L,plugin,"skater.read","reskate.input.program_clearance");
+    need(L,plugin,"world.raycast","reskate.input.program_clearance");
+    need(L,plugin,"world.physics.observe","reskate.input.program_clearance");
+    control_clearance::Request request;
+    using Operation=control_clearance::Request::Operation;
+    if(!lua_isnoneornil(L,1)) {
+        luaL_checktype(L,1,LUA_TTABLE);
+        const auto operation=text_field(L,1,"operation");
+        if(operation=="begin") {
+            request.operation=Operation::begin;
+            request.session=exact_field(L,1,"session",true);
+            request.epoch=exact_field(L,1,"epoch",true);
+            request.sequence=exact_field(L,1,"sequence",true);
+            request.step=exact_field(L,1,"step",true);
+            request.control=number_field(L,1,"control",17,0,true);
+            lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
+            const auto until=lua_tonumber(L,-1);lua_pop(L,1);
+            if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+                luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+            request.valid_until=static_cast<std::uint64_t>(until);
+            lua_getfield(L,1,"rays");
+            const auto count=array_size(L,-1,1,control_clearance::maximum_rays,"clearance rays");
+            request.rays.resize(count);
+            const auto metres=ControlProgramApi::ray_metres(plugin);
+            if(!std::isfinite(metres) || metres<=0)luaL_error(L,"ray distance is unavailable");
+            for(std::size_t i=0;i<count;++i) {
+                lua_rawgeti(L,-1,static_cast<int>(i+1));luaL_checktype(L,-1,LUA_TTABLE);
+                for(const auto name:{"from","to"}) {
+                    lua_getfield(L,-1,name);
+                    if(array_size(L,-1,3,3,"ray vector")!=3)luaL_error(L,"ray vector requires three coordinates");
+                    auto& vector=name==std::string_view("from")?request.rays[i].from:request.rays[i].to;
+                    for(int axis=0;axis<3;++axis) {
+                        lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+                        const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                        if(!std::isfinite(value) || std::abs(value)>100000)luaL_error(L,"ray coordinate is out of range");
+                        vector[static_cast<unsigned>(axis)]=static_cast<float>(value);
+                    }
+                    lua_pop(L,1);
+                }
+                double length_squared{};
+                for(unsigned axis=0;axis<3;++axis) {
+                    const double delta=double(request.rays[i].to[axis])-request.rays[i].from[axis];
+                    length_squared+=delta*delta;
+                }
+                if(length_squared<=1e-12 || length_squared>double(metres)*metres)
+                    luaL_error(L,"ray must be nonzero and within the configured distance");
+                lua_pop(L,1);
+            }
+            lua_pop(L,1);
+        } else if(operation=="poll") {
+            request.operation=Operation::poll;request.ticket=exact_field(L,1,"ticket",true);
+        } else if(operation!="cancel")luaL_error(L,"clearance operation is begin, poll or cancel");
+    }
+    const auto rays=ControlProgramApi::ray_allowance(plugin),casts=ControlProgramApi::native_allowance(plugin);
+    const auto receipt=game_of(plugin).input_program_clearance(plugin.id(),request,rays,casts);
+    using State=control_clearance::State;
+    const bool accounted=ControlProgramApi::account(plugin,receipt,rays,casts);
+    const bool progress=receipt.state==State::pending || receipt.state==State::clear;
+    if(!accounted || (progress && (!receipt.ticket || !receipt.count ||
+       receipt.count>control_clearance::maximum_rays || receipt.completed>receipt.count ||
+       (receipt.state==State::clear)!=(receipt.completed==receipt.count))) ||
+       (!progress && receipt.state!=State::unavailable && receipt.state!=State::cancelled))
+        return failed(L,"invalid native clearance receipt");
+    if(receipt.state==State::unavailable)return failed(L,"native clearance is unavailable");
+    lua_createtable(L,0,6);
+    lua_pushstring(L,receipt.state==State::clear?"clear":receipt.state==State::pending?"pending":"cancelled");lua_setfield(L,-2,"status");
+    identity(L,"ticket",receipt.ticket);
+    field_number(L,"completed",receipt.completed);field_number(L,"count",receipt.count);
+    field_number(L,"native_casts",receipt.native_casts);field_number(L,"rays",receipt.rays);
+    return 1;
+}
 int support_turn(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_turn");
     need(L,plugin,"skater.control","reskate.input.program_turn");
@@ -547,6 +637,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_steps",steps}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_steps",steps}});
 }
 }

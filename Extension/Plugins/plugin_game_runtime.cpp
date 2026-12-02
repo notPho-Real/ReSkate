@@ -1,3 +1,4 @@
+#include "Extension/World/local_surface_clearance.h"
 #include "plugin_game_runtime.h"
 #include "plugin_ui_values.h"
 #include "Extension/Rendering/plugin_effects.h"
@@ -1505,6 +1506,7 @@ public:
         return input::pad_history().read(controller, cursor, GetTickCount64(), input_allowed());
     }
     std::string configure_input_program(std::string_view plugin,std::optional<control_program::Definition> definition) override {
+        if(clearance_ && clearance_->plugin==plugin)clearance_.reset();
         if(!definition){control_program::release(plugin);return {};}
         if(!input_allowed())return "the game does not have gameplay input";
         if(auto why=boost_refusal();!why.empty())return why;
@@ -1523,6 +1525,68 @@ public:
         if(!input_allowed())return "the game does not have gameplay input";
         if(auto why=boost_refusal();!why.empty())return why;
         return control_program::decide(plugin,decision,GetTickCount64());
+    }
+    control_clearance::Result input_program_clearance(std::string_view plugin,
+            const control_clearance::Request& request,unsigned ray_allowance,unsigned native_allowance) override {
+        using Operation=control_clearance::Request::Operation;
+        using State=control_clearance::State;
+        control_clearance::Result result;
+        const auto cancel_owned=[&] {
+            if(clearance_ && clearance_->plugin==plugin)clearance_.reset();
+        };
+        if(request.operation==Operation::cancel) {
+            cancel_owned();result.state=State::cancelled;return result;
+        }
+        if(!input_allowed() || native_allowance>body_query::native_cast_limit) {
+            cancel_owned();return result;
+        }
+        const auto now=GetTickCount64();
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding){cancel_owned();return result;}
+        if(request.operation==Operation::begin) {
+            if(request.session!=binding->session || request.epoch!=binding->epoch ||
+               request.rays.empty() || request.rays.size()>control_clearance::maximum_rays ||
+               request.control>=18 || !request.sequence || !request.step ||
+               request.valid_until<=now || next_clearance_==UINT64_MAX)return result;
+            const auto press=control_program::press(plugin,request.control,request.sequence,false,now);
+            if(!press || press->lost || !press->origin.valid || !press->current.valid ||
+               press->sequence!=request.sequence || press->current.physics_step!=request.step ||
+               press->current.owner!=binding->owner || press->current.owner_generation!=binding->owner_generation ||
+               request.valid_until<press->at || request.valid_until-press->at>150)return result;
+            ClearanceState next;
+            next.plugin=plugin;next.binding=*binding;next.frame=press->current;
+            next.control=request.control;next.sequence=request.sequence;next.deadline=request.valid_until;
+            next.count=static_cast<unsigned>(request.rays.size());
+            std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
+            for(unsigned i=0;i<next.count;++i)rays[i]={request.rays[i].from,request.rays[i].to};
+            if(!local_surface_scope::begin_clearance(next.frame,next.batch,
+                    std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
+            next.ticket=++next_clearance_;
+            clearance_=std::move(next);
+        } else if(request.operation!=Operation::poll || !clearance_ ||
+                  clearance_->plugin!=plugin || request.ticket!=clearance_->ticket)return result;
+        auto& query=*clearance_;
+        if(query.binding!=*binding || now>=query.deadline) {cancel_owned();return result;}
+        // Read only: the query cannot claim or replay the original input.
+        const auto press=control_program::press(plugin,query.control,query.sequence,false,now);
+        if(!press || press->lost || !press->origin.valid || press->sequence!=query.sequence) {
+            cancel_owned();return result;
+        }
+        body_query::Budget budget{body_query::native_cast_limit-native_allowance};
+        unsigned rays_remaining=ray_allowance;
+        const bool accepted=local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays_remaining);
+        result.native_casts=budget.used-(body_query::native_cast_limit-native_allowance);
+        result.rays=ray_allowance-rays_remaining;
+        // Reconfiguration, focus loss or owner replacement during a read revokes
+        // its result. No program mutex is held across a native/world query lock.
+        const auto after=control_program::binding(plugin,GetTickCount64());
+        if(!accepted || !input_allowed() || !after || *after!=query.binding || GetTickCount64()>=query.deadline) {
+            cancel_owned();return result;
+        }
+        result.ticket=query.ticket;result.count=query.count;
+        result.completed=static_cast<unsigned>(query.batch.completed());
+        result.state=query.batch.state()==local_surface_scope::Clearance::State::clear?State::clear:State::pending;
+        return result;
     }
     std::string support_input_turn(std::string_view owner,control_program::SupportTurnRequest request) override {
         if(!input_allowed())return "the game does not have gameplay input";
@@ -2521,6 +2585,7 @@ public:
         return done > 32 ? std::string{} : std::string("the folder could not be opened");
     }
     void release(std::string_view plugin) override {
+        if(clearance_ && clearance_->plugin==plugin)clearance_.reset();
         control_program::release(plugin);
         input::pad_outputs().release(plugin);
         grind_target::release(plugin);
@@ -2832,6 +2897,17 @@ private:
         return saved ? std::string{} : local_profile_world_layers().feedback;
     }
 
+    static_assert(control_clearance::maximum_rays==local_surface_scope::Clearance::maximum_rays);
+    struct ClearanceState {
+        std::string plugin;
+        control_program::Binding binding{};
+        skater_control::Frame frame{};
+        local_surface_scope::Clearance batch;
+        std::uint64_t ticket{},sequence{},deadline{};
+        unsigned control{},count{};
+    };
+    std::optional<ClearanceState> clearance_;
+    std::uint64_t next_clearance_{};
     std::uintptr_t base_;
     tricks::NativeScoreViewReader native_score_reader_;
     std::string capture_owner_, capture_file_; // the plugin whose capture it is, and where it saved to

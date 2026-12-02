@@ -47,7 +47,8 @@ public:
     // Pending rays and local exclusions survive a budget boundary, not authority.
     template<class Continues>
     State advance(const Api<Context>& api,const Context& context,
-                  body_query::Budget& shared,Continues continues,Trace* trace=nullptr) noexcept {
+                  body_query::Budget& shared,Continues continues,Trace* trace=nullptr,
+                  unsigned* rays_remaining=nullptr) noexcept {
         if(state_!=State::pending && state_!=State::clear)return state_;
         const auto reject=[&] {state_=State::rejected;return state_;};
         try {
@@ -66,7 +67,8 @@ public:
             if(!valid())return reject();
             CastBudget budget{shared,false,false,deadline_,last_at_};
             while(completed_<count_) {
-                if(!shared.remaining())return State::pending;
+                if(!shared.remaining() || (rays_remaining && !*rays_remaining))return State::pending;
+                if(rays_remaining)--*rays_remaining;
                 if(trace)trace->ray=static_cast<unsigned>(completed_);
                 bool clear{};
                 (void)cast(api,context,rays_[completed_],excluded_,trace,&clear,false,nullptr,&budget);

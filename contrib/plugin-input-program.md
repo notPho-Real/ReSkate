@@ -703,3 +703,69 @@ Release/repress is a new conflict and never inherits that exception. Missing
 physics, ownership changes, conflicting controls, the bounded preparation
 deadline, OFF or plugin unload cancel native ownership. No physical rotation,
 trick identity, balance support or native banking is inferred from API success.
+
+
+## Bounded clearance queries
+
+`reskate.input.program_clearance(request?)` is a read-only native ray transaction
+for the calling plugin's existing input program. It requires `input.write`,
+`skater.control`, `input`, `skater.read`, `world.raycast` and
+`world.physics.observe`. Those permissions also apply to polling and cancellation.
+The query does not consume its input, execute a trick or grant movement authority.
+It requires the authenticated client-tick query scope; a call from an unavailable
+native phase, including an unscoped draw callback, returns unavailable.
+
+Begin with `operation="begin"`, exact decimal string fields `session`, `epoch`,
+`sequence`, `step`, a physical `control` index (0–17), `valid_until` in exact
+milliseconds, and `rays`. Session/epoch come from the active program's original
+physics cursor. Sequence is a retained original press for that control; step
+must match its current native observation at admission. The deadline cannot
+exceed the original press plus 150 ms or the retained observation's freshness.
+The query never renews either clock.
+
+Supply the entire footprint as 1–128 `{from={x,y,z}, to={x,y,z}}` rays. Every ray
+must be finite, nonzero and within the configured ray distance (at most 1,000 m).
+The SDK copies the request. This is a collection of rays, not a capsule sweep or
+a guarantee that an entire volume is free of collision.
+
+A receipt contains `status` (`pending`, `clear` or `cancelled`), an exact decimal
+`ticket`, `completed`, `count`, and this call's `native_casts` and logical `rays`.
+Poll with `{operation="poll", ticket=receipt.ticket}`. Only all completed rays
+with successful final ownership checks yield `clear`. Pending is never clearance.
+Unavailable, obstructed, expired or replaced context returns `nil, reason`.
+
+Each call shares the plugin's existing per-tick ray allowance and 64-native-cast
+budget with other world probes. Failed casts count, including native cleanup
+failures. Local skater/board exclusions remain authenticated across continuation;
+a changed exclusion, world, input session or rider rejects the transaction.
+No native result buffer or callback survives a call. Reconfiguration, disable,
+plugin unload, ownership loss and expiry revoke the retained result.
+
+Only one transaction is retained for the active input program. A successful
+new begin replaces that program's earlier query. `nil` or
+`{operation="cancel"}` cancels only the caller's transaction. Tickets do not
+transfer between plugins or program generations.
+
+```lua
+-- Existing owned program and original input observation; no movement request.
+local receipt, why = reskate.input.program_clearance({
+    operation = "begin",
+    session = status.physics_cursor.session,
+    epoch = status.physics_cursor.epoch,
+    control = control,
+    sequence = press.sequence,
+    step = press.current.step,
+    valid_until = deadline,
+    rays = footprint,
+})
+-- Later ticks may poll this exact ticket, within the original deadline.
+if receipt and receipt.status == "pending" then
+    receipt, why = reskate.input.program_clearance({
+        operation = "poll", ticket = receipt.ticket,
+    })
+end
+```
+
+The caller still owns geometry sampling and gameplay eligibility. A future
+native action must independently revalidate its own admission and physical
+ownership; a displayed receipt or caller-provided `clear` boolean is not proof.

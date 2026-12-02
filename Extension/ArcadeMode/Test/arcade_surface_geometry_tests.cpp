@@ -490,6 +490,17 @@ void clearance_batch_checks() {
         f.no_context=true;
         check(batch.advance(f.api(),f.live,full,same)==State::rejected,"completed result loses authority with its context");
     }
+    {
+        Fixture f;f.anchor=true;f.first=0;f.self=f.native_self=true;
+        Batch batch;check(batch.begin(f.live,rays,f.time,f.time+150),"logical ray budget begins");
+        body_query::Budget budget;unsigned remaining=3;
+        check(batch.advance(f.api(),f.live,budget,same,nullptr,&remaining)==State::pending &&
+              batch.completed()==3 && remaining==0 && budget.used==4,
+              "logical rays and native self retries spend independent shared budgets");
+        const auto calls=f.calls;
+        check(batch.advance(f.api(),f.live,budget,same,nullptr,&remaining)==State::pending && f.calls==calls,
+              "exhausted logical ray budget cannot cast despite remaining native allowance");
+    }
     // Failure on either side of the 64-cast boundary cannot become a partial success.
     for(unsigned blocked=1;blocked<=72;++blocked) {
         Fixture f;f.anchor=true;f.first=0;f.anchor_block_at=blocked;

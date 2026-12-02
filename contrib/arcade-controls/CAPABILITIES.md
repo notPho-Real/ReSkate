@@ -204,3 +204,17 @@ with the caller. This adds no public API, permission or action authority.
 The public permission/session binding and native AIR writer remain to connect.
 Production geometry and client-scope sanitizer fixtures pass; Windows integration
 for this checkpoint is pending.
+
+
+## Read-only control clearance interface
+
+`input.program_clearance` connects the bounded transaction to the existing
+program owner/session/epoch and a retained physical input/native step. It reuses
+the six existing input-program and world-query permissions; each denial is
+covered in the plugin-host suite. Logical rays and actual native casts spend
+the same VM budgets as other world probes. Opaque tickets, original deadlines,
+post-query session checks, unload and reconfiguration prevent retained results
+from acquiring authority in another session. The interface grants no input
+claim, action or trajectory write. The complete API contract is in
+[plugin-input-program.md](../plugin-input-program.md#bounded-clearance-queries).
+The Luau caller and native AIR writer remain to connect.

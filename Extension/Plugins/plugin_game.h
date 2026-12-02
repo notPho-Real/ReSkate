@@ -10,6 +10,7 @@
 #include "Extension/World/traffic_vehicles.h"
 #include "Engine/Core/Json/json.h"
 #include "Engine/Game/World/body_query.h"
+#include "Engine/Game/World/control_clearance.h"
 #include "Engine/Game/Input/pad_history.h"
 #include "Extension/Skater/control_program.h"
 #include "Extension/Skater/native_score_view.h"
@@ -1361,6 +1362,8 @@ public:
     virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool,bool) { return std::nullopt; }
     virtual std::optional<control_program::StepPage> input_program_steps(std::string_view,std::optional<control_program::StepCursor>) { return std::nullopt; }
     virtual std::string hold_input_program(std::string_view,control_program::Hold,bool,std::uint64_t) { return unavailable; }
+    virtual control_clearance::Result input_program_clearance(std::string_view,
+        const control_clearance::Request&,unsigned,unsigned) { return {}; }
     virtual std::string support_input_turn(std::string_view,control_program::SupportTurnRequest) { return unavailable; }
     virtual std::string end_input_balance(std::string_view,std::uint64_t,bool) { return "native balance is unavailable"; }
     virtual std::string decide_input_program(std::string_view,control_program::Decision) { return unavailable; }

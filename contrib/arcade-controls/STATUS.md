@@ -6,6 +6,27 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The next connection exposes read-only `input.program_clearance` through the
+existing input-program permissions plus world query permissions. It binds each
+complete footprint to the caller's session/epoch, original press and native
+step. Polling uses an opaque ticket; every call spends both existing logical-ray
+and native-cast budgets, including failed calls. No input is consumed and no
+native action is authorized. Closing-scope, binding and original-deadline checks
+can revoke even an otherwise completed query.
+
+The actual API and plugin-host test translation units compile locally with
+warnings treated as errors. The production geometry fixture passes 104,117
+ASan/UBSan checks, including separate logical-ray and native self-retry budgets.
+Host tests cover all six missing permissions, exact identities, complete
+footprints, malformed vectors/receipts and shared-budget exhaustion. Their
+execution awaits Windows: local linking hits the previously recorded missing
+floating-point `from_chars` in the installed macOS standard library. No unrelated
+toolchain or production console workaround was added.
+
+Native AIR submission and the Luau caller/package activation remain unfinished.
+This is not a native gameplay acceptance or an owner-ready package.
+
+
 Source `73b3f500f5890b8097e13ae9c8beb75998e53f7f` adds a bounded internal
 clearance transaction. It
 copies the full supplied footprint, spends the existing shared 64-cast budget
@@ -22,11 +43,22 @@ checks pass with strict warnings, ASan and UBSan; four focused CTest suites pass
 Coverage includes all 72 obstruction positions, shared-budget boundaries,
 failure/cleanup accounting, original deadline expiry, changed self exclusions,
 world/rider replacement and completed-result revocation. Windows integration
-is running in [CI 46922175563](https://github.com/notPho-Real/ReSkate/actions/runs/46922175563).
-Policy, targeted, Linux and macOS checks passed; Windows tests and the runtime
-build are pending. This is an internal SDK connection: public
+passed in [CI 46922175563](https://github.com/notPho-Real/ReSkate/actions/runs/46922175563).
+Policy, targeted, Linux, macOS, Windows tests, runtime build and Deck packaging
+passed. The separate Linux integration job and publication were skipped by the
+workflow. No resulting DLL has been installed or native-accepted. This is an internal SDK connection: public
 permission/session binding, Luau delivery and native AIR submission remain
 unfinished. It is not owner-ready or new native gameplay acceptance.
+
+The green 73b3f500 archives are:
+
+| Archive | Artifact ID | Bytes | SHA256 |
+|---|---:|---:|---|
+| Deck installer | 15632055477 | 27,157,826 | `f904ed8f8dcf9ebd35c8582e3206696f1b7542ba4de1da5db77e649b70f3edca` |
+| Runtime | 15631635623 | 26,908,763 | `401f56b77dd0ea0f30d2a02a43c84cb7d2b9c119a90b7bd51ad106ff78911eb3` |
+| Launcher | 15630968539 | 3,229,394 | `9ac59e085c42c23bbfa109e22d5d61715f0e1334caf24417faa3cc27e525e000` |
+
+Archive hashes are not extracted DLL identities or native gameplay evidence.
 
 
 The SDK now has a synchronous authenticated client query scope independent of
