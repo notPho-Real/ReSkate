@@ -2108,3 +2108,18 @@ Strict-warning ASan/UBSan passes9432 affected sampler/coordinator checks,
 including both preferred stances, both directions,30/60/120Hz, held-receipt
 duplication, OFF, owner changes and premature publication. Windows validation
 and native execution of the held sampler remain pending.
+
+
+The endpoint sampler also accepts an optional authored end tick. It bounds only
+the clip evaluator delta, checks the actual returned phase and refuses native
+overshoot before composition. The original physical job keeps its own delta.
+A fractional last step followed by explicit holds reaches the same endpoint at
+30/60/120Hz without initializing a controller beyond the last observed phase.
+Both native evaluator variants use min(remaining, delta) for their controller
+clock; no live timer or completion flag is written.
+
+The changed sampler and coordinator pass11187 strict-warning ASan/UBSan checks,
+including3186 through native parent-conversion boundaries. Sourceb140bd3c passed
+all58 targeted Windows suites in run46956468610. The subsequent bounded-endpoint
+addition still needs its own Windows validation; native hold/endpoint execution
+and a working stance toggle remain unverified.

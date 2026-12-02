@@ -111,7 +111,7 @@ inline unsigned run() {
     const auto check=[&](bool value,const char* why) {
         ++checks;if(!value){std::fprintf(stderr,"FAIL parent clip transaction: %s\n",why);std::exit(1);}
     };
-    for(unsigned hz:{30u,60u,120u})for(bool mirrored:{false,true})for(bool hold_sample:{false,true})for(unsigned fault=0;fault<=14;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(bool mirrored:{false,true})for(bool hold_sample:{false,true})for(bool bounded:{false,true})for(unsigned fault=0;fault<=14;++fault) {
         auto m=seed();Calls calls(m);NativeClipPoseSampler sampler;
         auto read=[&](auto at,auto& value){return m.read(at,value);};
         NativePoseSubmissionBinding binding;
@@ -144,6 +144,8 @@ inline unsigned run() {
                 base+p::submit_call_sites[0]+5,view,{output,builder,original_job,owner,view,profile});
             NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,6,false,true,true,config_guid};
             request.hold_sample=hold_sample;
+            const float clip_delta=hold_sample?0.f:(bounded?.25f:60.f/static_cast<float>(hz));
+            if(bounded)request.end_tick=phase+clip_delta;
             if(fault==14)request.authored_channels_only=false;
             const float delta=60.f/static_cast<float>(hz);
             const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,
@@ -164,8 +166,8 @@ inline unsigned run() {
             if(!fault) {
                 check(result.parent_prepared && result.parent_converted && result.parent_index==5 &&
                       result.constructed && result.advanced==!hold_sample && result.held==hold_sample &&
-                      result.tagless && result.after==phase+(hold_sample?0.f:delta),
-                      "native conversion follows positive clip advancement before submission");
+                      result.tagless && result.after==phase+clip_delta && calls.actor.evaluated_delta==clip_delta,
+                      "native conversion follows the verified advancing or held clip before submission");
                 check(calls.parent.creates==serial && calls.parent.releases==serial && calls.parent.destroys==serial &&
                       calls.parent_job.converts==serial && calls.construction.derives==2*serial,
                       "every job owns and retires its configuration without persistent native pointers");
@@ -178,7 +180,7 @@ inline unsigned run() {
                 check(!repeated.submission.composed && repeated.retired && calls.parent_job.converts==before,
                       "duplicate native polling cannot repeat the owned clip transaction");
             }
-            phase+=delta;
+            if(!fault)phase=result.after;
         }
     }
     for(unsigned fault=0;fault<3;++fault) {

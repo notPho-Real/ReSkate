@@ -223,6 +223,54 @@ inline unsigned run() {
             phase=result.after;
         }
     }
+    // A native step need not land exactly on the authored endpoint. Limit the
+    // clip's last advance, then hold its observed phase without a clock jump.
+    for(bool extended:{false,true})for(float delta:{.5f,1.f,2.f}) {
+        auto memory=seed(extended);auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"endpoint submission authenticates");
+        Calls calls(memory);NativeClipPoseSampler sampler;float phase=10.f;
+        unsigned originals{},holds{};
+        for(std::uint64_t serial=1;serial<=8;++serial) {
+            auto original=[&](auto o,auto,auto job,auto,auto,auto) {
+                ++originals;check(job==calls.blend.output,"bounded endpoint submits native composition");return o;
+            };
+            auto current=[](){return true;};
+            NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
+                NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
+            NativeClipPoseRequest request{{1,2,3,4},phase,1.f,false};
+            request.end_tick=12.25f;request.hold_sample=phase==*request.end_tick;
+            const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,[]{return asset;});
+            const auto expected=request.hold_sample?0.f:std::min(delta,*request.end_tick-phase);
+            check(result.submission.composed && result.retired && sampler.empty() &&
+                result.before==phase && result.after==phase+expected && calls.actor.evaluated_delta==expected,
+                "native fractional final step reaches but never skips the selected endpoint");
+            check(result.held==request.hold_sample && result.advanced==!request.hold_sample,
+                "endpoint advancement and held samples remain distinct");
+            holds+=result.held?1u:0u;phase=result.after;
+        }
+        check(phase==12.25f && holds>0 && originals==8 && calls.actor.releases==8,
+            "all cadences reach one endpoint and retire each repeated held instance");
+    }
+    for(unsigned fault=0;fault<5;++fault) {
+        auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"endpoint negative authenticates");
+        Calls calls(memory);NativeClipPoseSampler sampler;unsigned originals{};
+        auto original=[&](auto o,auto,auto job,auto,auto,auto) {
+            ++originals;check(job==original_job,"invalid endpoint forwards original job");return o;
+        };
+        auto current=[](){return true;};
+        NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
+            NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
+        NativeClipPoseRequest request{{1,2,3,4},10.f,1.f,false};request.end_tick=10.25f;
+        if(fault==0)request.end_tick=std::numeric_limits<float>::quiet_NaN();
+        if(fault==1)request.end_tick=std::numeric_limits<float>::infinity();
+        if(fault==2)request.end_tick=9.f;
+        if(fault==3)request.end_tick=10.f;
+        if(fault==4)calls.actor.fault=7;
+        const auto result=sampler.sample(read,calls,base,view,1.f,1,request,continuation,[]{return asset;});
+        check(!result.submission.composed && result.retired && sampler.empty() && originals==1 &&
+            calls.actor.creates==(fault==4?1u:0u),"invalid range or native endpoint overshoot cannot compose");
+    }
     // Exercise the actual sampler boundary at each supported native cadence.
     // Mapping failures must forward the original job and retire the actor;
     // an unknown allocation must additionally prevent later sampler reuse.

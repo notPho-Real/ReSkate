@@ -5,7 +5,9 @@
 #include "Engine/Game/Skater/native_pose_parent_job.h"
 #include "Engine/Game/Build/20260929/effects.h"
 #include "Engine/Game/Build/20260929/native_asset_scope.h"
+#include <algorithm>
 #include <cstring>
+#include <optional>
 #include <span>
 
 namespace dingosdk {
@@ -27,6 +29,9 @@ struct NativeClipPoseRequest {
     // original native job keeps its own clock. A hold is not advancement,
     // completion, a persistent actor or a stance commitment.
     bool hold_sample{};
+    // Bound only this clip evaluation, leaving the original job clock intact.
+    // The caller must observe reaching this phase before requesting a hold.
+    std::optional<float> end_tick{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -95,6 +100,8 @@ public:
                 calls.bound(base) && native_tag_binding_detail::pointer(view) &&
                 serial && serial>last_serial_ && std::isfinite(delta) && delta>0 && delta<=8 &&
                 std::isfinite(request.start) && request.start>=0 &&
+                (!request.end_tick || (std::isfinite(*request.end_tick) &&
+                    (request.hold_sample?*request.end_tick>=request.start:*request.end_tick>request.start))) &&
                 std::isfinite(request.weight) && request.weight>0 && request.weight<=1 &&
                 request.guid!=std::array<std::uint32_t,4>{} &&
                 game::build::v20260929::native_asset_scope::clip_lookup_compartment(request.lookup_compartment);
@@ -201,13 +208,16 @@ public:
                 return native_clip_pose_detail::local_read(address,value,at,sizeof(context)) || read(address,value);
             };
             result.stage=4;
-            const auto pose=execution_.evaluate(evaluating,calls.actor,at,request.hold_sample?0.f:delta,serial);
+            const float clip_delta=request.hold_sample?0.f:
+                (request.end_tick?std::min(delta,*request.end_tick-request.start):delta);
+            const auto pose=execution_.evaluate(evaluating,calls.actor,at,clip_delta,serial);
             if(!pose)return std::nullopt;
             result.before=pose->before_tick;result.after=pose->after_tick;
             result.advanced=pose->advanced && result.before==request.start;
             result.held=request.hold_sample && !pose->advanced &&
                 result.before==request.start && result.after==result.before;
-            if((request.hold_sample?!result.held:!result.advanced) || !current_asset() || !current_profile() ||
+            if((request.hold_sample?!result.held:!result.advanced) ||
+               (request.end_tick && result.after>*request.end_tick) || !current_asset() || !current_profile() ||
                !read(execution_.controller()+a::controller_tag_bundle,tags) || tags)return std::nullopt;
             if(request.mirrored) {
                 result.stage=5;
