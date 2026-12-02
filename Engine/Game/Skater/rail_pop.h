@@ -69,16 +69,16 @@ struct RailPopReleaseProof {
     Observation native{};
     std::uint64_t pressed_at{}, released_at{}, departure_at{};
     void reset() noexcept { *this={}; }
-    void begin(const Observation& observed,std::uint64_t pressed,std::uint64_t window) noexcept {
+    void begin(const Observation& release_observation,std::uint64_t pressed,std::uint64_t window) noexcept {
         reset();
-        if (pressed && window && rail_pop_input_ready(observed,observed.sampled_at)) {native=observed;pressed_at=pressed;release_window=window;}
+        if (pressed && window && rail_pop_input_ready(release_observation,release_observation.sampled_at)) {native=release_observation;pressed_at=pressed;release_window=window;}
     }
-    void observe(const Observation& observed) noexcept {
+    void observe(const Observation& release_observation) noexcept {
         if (!pressed_at) return;
-        if (!rail_pop_followup_continues(observed,native,observed.sampled_at)) {reset();return;}
-        if (!observed.rail_family && !departure_at) departure_at=observed.sampled_at;
-        native=observed;
-        if (departure_at && observed.sampled_at-departure_at>release_window) reset();
+        if (!rail_pop_followup_continues(release_observation,native,release_observation.sampled_at)) {reset();return;}
+        if (!release_observation.rail_family && !departure_at) departure_at=release_observation.sampled_at;
+        native=release_observation;
+        if (departure_at && release_observation.sampled_at-departure_at>release_window) reset();
     }
     void release(std::uint64_t now,bool a_released) noexcept {
         if (!pressed_at) return;

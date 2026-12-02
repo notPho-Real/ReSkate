@@ -10,6 +10,11 @@ Published supported-turn source 9e3319a2e1fbe27b82a631ee47d197e5944d3ac6
 is validating in
 [46781540760](https://github.com/notPho-Real/ReSkate/actions/runs/46781540760).
 
+The targeted Windows gate then exposed a second template-instantiation name
+collision with the wallplant runtime's observation variable. The rail proof
+now uses a specific release-observation parameter; behavior is unchanged.
+The corrected exact Windows build remains pending.
+
 The next contextual-dispatch correction records the owned physical balance
 episode at the original trigger edge. Lua Pivot rules now require balanced
 context. Previously their generic ground rule consumed RT before rejecting an
