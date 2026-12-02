@@ -7218,6 +7218,8 @@ void plugins_read_original_program_intervals() {
     row.contacts.seconds=1.f/60;row.contacts.state=row.contacts.state_after=100;row.contacts.count=1;
     row.contacts.contacts[0]={{1,2,3},{0,1,0},2,1,32,12,1,1,1,1,true,true,true,true};
     row.contacts.contacts[0].surface_revision=9007199254740999ULL;
+    row.publication={true,1234,103,1,0x8000,0,32,row.motion,row.contacts};
+    row.publication.support.state=row.publication.support.state_after=103;
 
     environment.fake.input_step_result=page;
     host.apply({script("step_owner",R"(
@@ -7290,7 +7292,7 @@ void plugins_read_original_program_intervals() {
         TestEnvironment redacted_environment;Host redacted_host(redacted_environment,Side::client);
         redacted_environment.fake.input_step_result=page;
         redacted_host.apply({script("redacted_motion",
-            "local r=reskate.input.program_steps().rows[1];assert(r.motion==nil and r.contacts==nil)",permissions)});
+            "local r=reskate.input.program_steps().rows[1];assert(r.motion==nil and r.contacts==nil and r.publication==nil)",permissions)});
         running(redacted_host,"redacted_motion",redacted_environment);
     }
     {
@@ -7310,6 +7312,11 @@ void plugins_read_original_program_intervals() {
             assert(c.records[1].world_group==1 and c.records[1].owner_group==1 and c.records[1].bone==2)
             assert(c.records[1].world==nil and c.records[1].owner==nil and c.records[1].store==nil)
             assert(c.records[1].surface_revision=="9007199254740999")
+            local p=row.publication
+            assert(p.known and p.at==1234 and p.state==103 and p.mode==1 and p.contacts==0x8000)
+            assert(p.mismatches==32 and p.motion.root_position[1]==44 and p.support.state==103)
+            assert(p.owner==nil and p.words==nil and p.rig==nil and p.context==nil)
+            assert(row.context.step=="42" and row.contacts.state==100)
 
         )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
         running(motion_host,"motion_reader",motion_environment);
@@ -7327,11 +7334,14 @@ void plugins_read_original_program_intervals() {
         running(motion_host,"unknown_root",motion_environment);
         motion_environment.fake.input_step_result->rows[0].motion.known=false;
         motion_environment.fake.input_step_result->rows[0].contacts.known=false;
+        motion_environment.fake.input_step_result->rows[0].publication.known=false;
         motion_host.apply({script("unknown_motion",R"(
             local m=reskate.input.program_steps().rows[1].motion
             assert(not m.known and m.board_position==nil and m.board_up==nil and m.board_forward==nil and m.velocity==nil and m.root_position==nil)
             local c=reskate.input.program_steps().rows[1].contacts
             assert(not c.known and c.records==nil and c.publication==nil)
+            local p=reskate.input.program_steps().rows[1].publication
+            assert(not p.known and p.at==nil and p.motion==nil and p.support==nil)
         )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
         running(motion_host,"unknown_motion",motion_environment);
     }

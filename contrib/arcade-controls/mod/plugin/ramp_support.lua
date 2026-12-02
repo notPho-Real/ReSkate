@@ -133,4 +133,30 @@ function Ramp.observation(row,enabled,contested)
         surface_revision=if last and last.owner_known and identity(last.surface_revision) then last.surface_revision else "0",
         contact_normal=if last then vec(last.normal) else {0,0,0}}
 end
+-- Original publisher and independently revalidated live body can disagree.
+-- Keep both; callers must use the publication-specific policy, never feed
+-- this body as an ordinary correlated observation or relabel the input origin.
+function Ramp.publication(row,enabled,contested)
+    if type(row)~="table" then return nil end
+    local p,n=row.publication,row.context
+    if not p or not p.known or not n or not n.valid or n.sampled_at~=row.at
+        or type(p.at)~="number" or p.at<row.at or p.at-row.at>150
+        or type(row.seconds)~="number" or row.seconds~=row.seconds or row.seconds<=0 or row.seconds>1
+        or type(p.mismatches)~="number" or p.mismatches%1~=0 or p.mismatches<0 or p.mismatches>511 then return nil end
+    local m=p.motion
+    if not m or not m.known or not m.root_known or not finite(m.root_position)
+        or not finite(m.velocity) or not finite(m.board_up) then return nil end
+    local body={at=p.at,seconds=row.seconds,motion=m,contacts=p.support,
+        context={state=p.state,contacts=p.contacts}}
+    local contacts,last=contact_facts(body)
+    local ramp=qualified(contacts,m)
+    return {at=p.at,mismatches=p.mismatches,
+        live={state=p.state,mode=p.mode,contacts=p.contacts,request_flags=p.request_flags},
+        observation={native=table.clone(n),seconds=f(row.seconds),position=vec(m.root_position),
+            velocity=vec(m.velocity),up=vec(m.board_up),enabled=enabled==true,contested=contested==true,
+            supported=last~=nil,has_shape=last~=nil,ramp_valid=ramp~=nil,native_ramp=ramp,
+            contact_point=if last then vec(last.point) else {0,0,0},
+            surface_revision=if last and last.owner_known and identity(last.surface_revision) then last.surface_revision else "0",
+            contact_normal=if last then vec(last.normal) else {0,0,0}}}
+end
 return Ramp

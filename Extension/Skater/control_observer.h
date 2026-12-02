@@ -14,6 +14,13 @@ struct Observation {
     float seconds{};
     bool wipeout{};
 };
+struct Current {
+    NoBailSkater owner{};
+    skater_control::Sample value{};
+    std::uint64_t at{};
+};
+// Guarded live read with its own clock, never an original physics frame.
+Current current() noexcept;
 using Listener = void (*)(const Observation&) noexcept;
 // Process-lifetime native consumers only. No Luau executes in this callback.
 bool start(std::uintptr_t image_base) noexcept;

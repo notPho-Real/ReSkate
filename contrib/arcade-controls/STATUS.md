@@ -6,6 +6,21 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The native publication boundary now preserves original input and later live
+body/contact facts separately. Double-checked native owner/sample/publisher
+correlation rejects stale, changing or unrelated reads; mismatching body state
+still cannot enter canonical motion or balance admission. A permission-gated
+publication record and Lua adapter preserve original AIR alongside live ground
+without inventing input authority. This is source-implemented, not yet connected
+to the flight actuator or native-accepted.
+
+Verification: 43,361 production controller checks and 164 observer checks pass
+with strict warnings, ASan and UBSan. Six affected CTest suites pass, including
+3,699 ramp/adapter checks, 45,360 takeoff comparisons and the existing landing
+and native-program regressions. Actual API and host permission-denial/serialization
+test translation units compile. Exact Windows CI for this boundary is pending.
+
+
 A remaining vert migration gap is now source-implemented: the generic contact
 observer supplies opaque continuity revisions across original publications.
 The accepted ramp departure policy must recognize the same authenticated
@@ -21,8 +36,12 @@ Existing landing and native-program suites pass. Actual plugin API and host
 regression translation units compile. Exact new Windows CI remains required.
 The contact capability is published in deb6cd2ea100a1b024f1ee0edd6166714563f34a;
 [CI46810664699](https://github.com/notPho-Real/ReSkate/actions/runs/46810664699)
-has passed targeted, Linux, macOS and policy gates. Windows preflight/runtime
-remain in progress.
+is fully green, including Windows host tests, runtime and installer packaging.
+Runtime archive15572160644 is26,908,649 bytes, SHA256
+fa3105fbfbc3e83421b41b72ca71cfc8e3a9ed7256837135e9f5c828ce9d2eec.
+Deck archive15571553375 is27,154,024 bytes, SHA256
+0b67de04cdf28a7f29e9374ea825a66be71bc1f6645aac01f68167fb97ead7cf.
+These identify archives, not a native-accepted migrated candidate.
 
 The next Lua module, vert_takeoff.lua, now retains the existing curved-ramp
 departure and correlated original AIR recognition. It preserves supported

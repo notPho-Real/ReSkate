@@ -88,6 +88,15 @@ struct MotionSample {
     bool root_known{};
     std::array<float,3> root_position{};
 };
+// A separately timed live read may disagree with the original publisher.
+// These copied facts never replace the original frame or admit an action.
+struct PublicationSample {
+    bool known{};
+    std::uint64_t at{};
+    std::uint32_t state{},mode{},contacts{},request_flags{},mismatches{};
+    MotionSample motion{};
+    skater_control::ContactSample support{};
+};
 struct PhysicsStep {
     std::uint64_t at{},sequence{};
     std::uint32_t owners{};
@@ -97,6 +106,7 @@ struct PhysicsStep {
     skater_control::BalanceReceipt balance{};
     MotionSample motion{};
     skater_control::ContactSample contacts{};
+    PublicationSample publication{};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };

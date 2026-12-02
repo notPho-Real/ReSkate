@@ -122,6 +122,10 @@ int main(){
         last.frame.physics_seconds==1.f/60 && !last.frame.flip_known && !last.frame.orientation.valid,
         "missing optional selection/orientation does not fabricate values or discard authenticated contact");
     const auto first=last.frame;
+    test_io::clock=1007;
+    const auto live=service::current();
+    check(live.value==native && live.owner==original_owner && live.at==1007 &&
+        last.frame==first && deliveries==1,"timed live read cannot advance original physics publication");
     test_io::clock=1016;test_io::callback(original_owner,0,false);
     check(!last.frame.valid && !service::correlate(1016,original_owner,native).valid,"invalid native timestep withdraws source");
     test_io::clock=1032;test_io::callback(original_owner,1.f/60,false);
@@ -132,6 +136,8 @@ int main(){
     test_io::owner=original_owner;
     test_io::owner_available=false;
     check(!service::sample(sampled).valid,"missing client owner refuses sample");
+    check(!service::current().value.valid && !service::current().at,
+        "unavailable live read cannot manufacture a publication timestamp");
     test_io::owner_available=true;
     test_io::read_hook=[] { service::before_level_transition(3); };
     test_io::clock=1064;test_io::callback(original_owner,1.f/60,false);

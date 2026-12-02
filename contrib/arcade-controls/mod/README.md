@@ -56,7 +56,7 @@ wiring and exact-candidate gameplay regression on the migrated implementation.
 
 The development ramp-support policy is now in ramp_support.lua, preserving
 the retained two-wheel contact qualification and binary32 thresholds. Its
-3,674 parity/history/landing-adapter checks pass. The generic authenticated contact subscription
+3,699 parity/history/landing-adapter checks pass. The generic authenticated contact subscription
 and separate board-root observation now feed its history adapter. This does not
 yet activate native vert execution; board-reference pose alone cannot prove
 ramp support. The adapter also retains a valid native frame when contact
@@ -67,6 +67,12 @@ The original contact adapter also retains SDK surface_revision strings for
 bounded equality across physics publications. Local group numbers remain
 publication-local. The new revisions support the pending flight migration;
 they do not activate native flight or authorize an action.
+
+The separate publication adapter retains the original input frame alongside
+authenticated live body/contact observations. It can describe original AIR
+and live ground without relabeling either. Unknown, future and incompatible
+contact data stay unavailable. This observation boundary does not execute
+a Revert or give live state ownership of an earlier trigger edge.
 
 The correlated departure policy in vert_takeoff.lua recognizes genuine curved
 ramp takeoff and retained single-wheel support. Its45,360 comparisons match

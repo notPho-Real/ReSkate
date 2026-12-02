@@ -388,6 +388,25 @@ physics row. The existing100ms contact freshness bound and exact cross-worker
 record corroboration remain in force. These are guarded native observations,
 not an atomic world snapshot.
 
+With both physics permissions each row also includes publication. This is a
+separately timed, read-only native observation; it never replaces row.context
+or admits an action. When observe_motion is enabled, two guarded current-state
+reads must retain the same owner, full native sample and original publisher.
+Missing, future, expired or changing observations return only known=false.
+A known publication contains at, state, mode, contacts, request_flags,
+mismatches, motion and support. State/mode/contact differences from the original
+publisher are retained explicitly in mismatches. The motion includes a known
+root; support independently retains its original contact time and serial,
+matching the live state and callback cadence. Unavailable support remains
+unknown. These are correlated reads, not an atomic physics snapshot.
+
+An original AIR frame and a later live ground observation therefore remain
+distinct. Inconsistent body state stays excluded from the ordinary row.motion,
+row.contacts and physical-balance admission. Polling replays the copied record
+without reading live native state. Neither the live clock nor support can
+create a new input edge or renew input authority. Without either physics
+permission the entire publication field is omitted.
+
 Each record contains point/normal arrays, bone, kind, categories,
 packed_material, identity_valid, static_body, categories_known and owner_known.
 world_group, shape_group, body_group and owner_group are small integers that

@@ -418,6 +418,16 @@ void contact_sample(lua_State* L,const skater_control::ContactSample& sample) {
     }
     lua_setfield(L,-2,"records");
 }
+void motion_publication(lua_State* L,const control_program::PublicationSample& value) {
+    lua_createtable(L,0,9);field_bool(L,"known",value.known);
+    if(!value.known)return;
+    field_number(L,"at",static_cast<double>(value.at));
+    field_number(L,"state",value.state);field_number(L,"mode",value.mode);
+    field_number(L,"contacts",value.contacts);field_number(L,"request_flags",value.request_flags);
+    field_number(L,"mismatches",value.mismatches);
+    motion_sample(L,value.motion);lua_setfield(L,-2,"motion");
+    contact_sample(L,value.support);lua_setfield(L,-2,"support");
+}
 void step_cursor(lua_State* L,const control_program::StepCursor& value) {
     lua_createtable(L,0,3);
     identity(L,"session",value.session);identity(L,"epoch",value.epoch);identity(L,"after",value.after);
@@ -452,6 +462,7 @@ int steps(lua_State* L) {
         if(plugin.has("events.physics") && plugin.has("events.physics.geometry")) {
             motion_sample(L,row.motion);lua_setfield(L,-2,"motion");
             contact_sample(L,row.contacts);lua_setfield(L,-2,"contacts");
+            motion_publication(L,row.publication);lua_setfield(L,-2,"publication");
         }
         lua_rawseti(L,-2,static_cast<int>(index+1));
     }

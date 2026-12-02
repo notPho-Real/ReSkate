@@ -24,7 +24,11 @@ bool bail_permitted=true;
 int selection{};bool armed_from_rail{};
 float body_angle{},board_angle{};
 bool motion_available=true,motion_missing=false,motion_state_mismatch=false,motion_owner_changed=false;
-unsigned motion_reads{};
+unsigned motion_reads{},motion_state_override{};
+bool publication_available{};
+unsigned publication_reads{},publication_fault{};
+std::uint64_t publication_at{};
+skater_control::Sample publication_value{};
 bool root_missing{},root_nonfinite{};
 std::array<float,3> motion_position{11,22,33},motion_velocity{4,5,6};
 control_observer::Listener listener{};
@@ -61,7 +65,8 @@ bool available() noexcept {return fixture::motion_available;}
 Step read_step(const NoBailSkater&,float seconds,bool wipeout) noexcept {
     ++fixture::motion_reads;
     Step result;result.seconds=seconds;result.wipeout=wipeout;
-    result.state=fixture::observed.state+(fixture::motion_state_mismatch?1:0);
+    result.state=fixture::motion_state_override?fixture::motion_state_override:
+        fixture::observed.state+(fixture::motion_state_mismatch?1:0);
     if(fixture::motion_owner_changed)fixture::rider=NoBailSkater{9,2,3,4,5};
     if(fixture::motion_missing)return result;
     Step::Pose board,body;
@@ -107,10 +112,33 @@ std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catal
 namespace dingosdk::control_observer {
 bool add_listener(Listener listener) noexcept {fixture::listener=listener;return true;}
 skater_control::Sample sample(NoBailSkater& owner) noexcept {owner=fixture::rider;return {};}
+Current current() noexcept {
+    ++fixture::publication_reads;
+    if(!fixture::publication_available)return {};
+    Current result{fixture::rider,fixture::publication_value,fixture::publication_at};
+    const auto fault=fixture::publication_fault;
+    if(fault==6)--result.at;
+    if(fault==7)result.at+=151;
+    if(fixture::publication_reads==2) {
+        if(fault==4)result.owner.entity+=1;
+        if(fault==5)++result.value.state;
+        if(fault==8)--result.at;
+        if(fault==13)result.at+=151;
+        if(fault==14)result.value.valid=false;
+    }
+    return result;
+}
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
     return fixture::observed;
 }
-skater_control::Frame correlate(std::uint64_t,const NoBailSkater&,skater_control::Sample,skater_control::Correlation*) noexcept {
+skater_control::Frame correlate(std::uint64_t at,const NoBailSkater& owner,skater_control::Sample value,
+        skater_control::Correlation* diagnostic) noexcept {
+    if(diagnostic) {
+        skater_control::View view;view.publish(fixture::observed);
+        const auto result=view.correlate(at,{owner.base,owner.entity,owner.core,owner.context,owner.rig},value,diagnostic);
+        if(fixture::publication_fault==12)++diagnostic->observed.physics_step;
+        return result;
+    }
     return fixture::action_published?fixture::observed:skater_control::Frame{};
 }
 }
@@ -886,6 +914,71 @@ int main(){
         fixture::step(base+30,rate,true);
         check(fixture::motion_reads==stopped_reads && !program::steps("test",motion_cursor,base+31),
             "OFF revokes motion observation and retained access");
+    }
+    // Retain live publication as separate evidence, never as a new input frame.
+    for(unsigned rate:{30u,60u,120u})for(unsigned fault=0;fault<20;++fault) {
+        program::cancel_all();setup_ground();
+        if(fault==19) {
+            fixture::observed.state=201;fixture::observed.mode=2;fixture::observed.contacts=0;
+            fixture::observed.airborne=true;fixture::observed.airborne_episode=1;
+        }
+        auto definition=launch;definition.observe_motion=definition.observe_contacts=true;
+        const auto at=320000u+rate*20u+fault*200u;
+        check(program::configure("test",definition,at-1).empty(),"publication fixture configures owned observations");
+        const auto publication_cursor=program::status("test")->physics_cursor;
+        fixture::publication_available=fault!=3;fixture::publication_reads=0;fixture::publication_fault=fault;
+        fixture::publication_at=at+(fault>=15?1:0);
+        const auto& original_frame=fixture::observed;
+        fixture::publication_value={true,original_frame.state,original_frame.mode,{}};
+        fixture::publication_value.words[0]=original_frame.stance_and_push;
+        fixture::publication_value.words[1]=original_frame.contacts;
+        if(fault==1 || fault==11)fixture::publication_value.state=103;
+        if(fault==2)fixture::publication_value.words[1]=0x8000;
+        fixture::motion_state_override=fault==1?103u:fault==19?100u:0u;
+        if(fault==19) {
+            fixture::publication_value.state=100;fixture::publication_value.crouch_mode=1;
+            fixture::publication_value.words[1]=0xc000;
+        }
+        fixture::root_missing=fault==9;
+        if(fault==10)fixture::motion_velocity[0]=std::numeric_limits<float>::quiet_NaN();
+        auto& contact=contact_fixture::value;contact={};contact.known=true;contact.publication=77;
+        contact.sampled_at=at+(fault>=15?1:0);contact.seconds=1.f/static_cast<float>(rate);
+        contact.state=contact.state_after=fixture::publication_value.state;
+        if(fault==16)++contact.state;
+        if(fault==17)contact.seconds*=2;
+        if(fault==18)++contact.sampled_at;
+        fixture::step(at,rate);
+        auto publication_page=program::steps("test",publication_cursor,at+1);
+        check(publication_page && publication_page->count==1,"publication records exactly one original interval");
+        const auto& row=publication_page->rows[0];const auto& publication=row.publication;
+        check(publication.known==(fault<3 || fault>=15),"unknown, expired, changing or unrelated publication is refused");
+        check(row.frame==fixture::observed && row.frame.sampled_at==at,
+            "live publication never replaces original physics/input context");
+        if(fault<3) {
+            const auto mismatch=fault==1?32u:fault==2?128u:0u;
+            check(publication.at==at && publication.mismatches==mismatch &&
+                publication.state==fixture::publication_value.state && publication.motion.root_known &&
+                publication.support.known && publication.support.publication==77,
+                "live state, exact mismatch and completed support are retained separately");
+            check(row.motion.known==(fault!=1) && row.contacts.known==(fault!=1),
+                "body-state mismatch never enters canonical motion or contact admission");
+        }
+        if(fault>=15) {
+            check(publication.at==at+1 && publication.support.known==(fault==15 || fault==19) &&
+                !row.contacts.known && row.frame.sampled_at==at,
+                "later completed support retains its own time and never becomes original-step contact");
+        }
+        if(fault==19)
+            check(publication.state==100 && publication.mismatches==224 && row.frame.airborne &&
+                row.frame.state==201 && !row.motion.known,
+                "original AIR and live supported ground remain distinct through landing publication");
+        const auto reads=fixture::publication_reads;
+        (void)program::steps("test",publication_cursor,at+2);
+        check(fixture::publication_reads==reads,"client replay performs no new native publication read");
+        fixture::publication_available=false;fixture::publication_fault=0;
+        fixture::motion_state_mismatch=fixture::root_missing=false;fixture::motion_state_override=0;fixture::motion_velocity[0]=4;
+        contact_fixture::value={};
+        program::cancel_all();
     }
     for(float delta:{0.f,8*std::numeric_limits<float>::epsilon(),9*std::numeric_limits<float>::epsilon()})
         check(simulation_time::same_step(.03125f,.03125f+delta)==

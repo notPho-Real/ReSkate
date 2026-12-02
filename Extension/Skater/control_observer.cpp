@@ -110,6 +110,12 @@ skater_control::Sample sample(NoBailSkater& validated_owner) noexcept {
     validated_owner = after;
     return result;
 }
+Current current() noexcept {
+    Current result;
+    result.value=sample(result.owner);
+    if(result.value.valid)result.at=GetTickCount64();
+    return result;
+}
 skater_control::Frame binding_owner(std::uint64_t now,const NoBailSkater& owner,
         skater_control::Sample current) noexcept {
     std::lock_guard lock(state_mutex);

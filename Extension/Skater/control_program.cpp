@@ -423,7 +423,7 @@ std::optional<skater_physics::Step> read_physics(const control_observer::Observa
     auto physical=skater_physics::read_step(observation.owner,observation.seconds,observation.wipeout);
     NoBailSkater after{};
     if(!no_bail_skater(after) || observation.owner!=after || !physical.state ||
-       *physical.state!=observation.frame.state || physical.wipeout)return std::nullopt;
+       physical.wipeout)return std::nullopt;
     return physical;
 }
 skater_control::BalanceEpisode::PivotMotion balance_motion(const control_observer::Observation& observation,
@@ -453,6 +453,26 @@ MotionSample board_motion(const std::optional<skater_physics::Step>& physical) n
     }
     return result;
 }
+PublicationSample read_publication(const control_observer::Observation& observation,
+        const std::optional<skater_physics::Step>& physical) noexcept {
+    if(!physical || !physical->state)return {};
+    const auto first=control_observer::current();
+    if(!first.value.valid || first.owner!=observation.owner || first.value.state!=*physical->state)return {};
+    skater_control::Correlation correlation;
+    (void)control_observer::correlate(first.at,first.owner,first.value,&correlation);
+    using C=skater_control::Correlation;
+    constexpr auto unavailable=C::invalid_frame|C::invalid_sample|C::owner_changed|C::future_frame|C::expired_frame;
+    if(correlation.observed!=observation.frame || (correlation.mismatches&unavailable))return {};
+    const auto motion=board_motion(physical);
+    if(!motion.known || !motion.root_known)return {};
+    const auto after=control_observer::current();
+    if(!after.value.valid || after.owner!=first.owner || after.value!=first.value || after.at<first.at)return {};
+    skater_control::Correlation checked;
+    (void)control_observer::correlate(after.at,after.owner,after.value,&checked);
+    if(checked.observed!=observation.frame || checked.mismatches!=correlation.mismatches)return {};
+    return {true,after.at,first.value.state,first.value.crouch_mode,
+        first.value.words[1]&0xc000u,first.value.words[0]&0x60u,checked.mismatches,motion,{}};
+}
 void physics_step(const control_observer::Observation& observation) noexcept {
     if(selected.load()==no_controller)return;
     std::lock_guard lock(mutex);
@@ -477,16 +497,24 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     std::optional<skater_physics::Step> physical;
     if(program->definition.observe_motion || (balance && balance->needs_motion()))
         physical=read_physics(observation);
-    if(balance)balance->observe(current,balance_motion(observation,physical));
     PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
+    if(program->definition.observe_motion)interval.publication=read_publication(observation,physical);
+    // Inconsistent body state stays excluded from authoritative balance/motion.
+    // The separate publication record above is observation only.
+    if(physical && *physical->state!=current.state)physical.reset();
+    if(balance)balance->observe(current,balance_motion(observation,physical));
     if(program->definition.observe_motion)interval.motion=board_motion(physical);
     if(program->definition.observe_contacts) {
-        const auto contacts=native_contacts::sample(contact_subscription,observation.owner,current.sampled_at);
+        const auto contacts=native_contacts::sample(contact_subscription,observation.owner,
+            interval.publication.known?interval.publication.at:current.sampled_at);
         // Preserve publication age and identity, rather than retagging a prior
         // completed contact transaction as if it happened in this callback.
         if(contacts.known && contacts.sampled_at<=current.sampled_at &&
            contacts.state==current.state && contacts.state_after==current.state &&
            simulation_time::same_step(contacts.seconds,observation.seconds))interval.contacts=contacts;
+        if(interval.publication.known && contacts.known && contacts.sampled_at<=interval.publication.at &&
+           contacts.state==interval.publication.state && contacts.state_after==interval.publication.state &&
+           simulation_time::same_step(contacts.seconds,observation.seconds))interval.publication.support=contacts;
     }
     if(balance)interval.balance=balance->receipt(current.sampled_at);
     interval.input=captured;

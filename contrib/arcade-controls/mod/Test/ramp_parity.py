@@ -139,6 +139,33 @@ for _,seconds in {false,0,-1,0/0,math.huge,1.1} do
     local row=original_step();row.seconds=seconds
     assert(Ramp.observation(row,true,false)==nil);checks+=1
 end
+for fault=0,9 do
+    local row=original_step()
+    row.context.state=201;row.context.mode=2;row.context.airborne=true;row.context.contacts=0
+    row.publication={known=true,at=1008,state=100,mode=1,contacts=0xc000,request_flags=0,mismatches=224,
+        motion=row.motion,support=row.contacts}
+    row.publication.support.sampled_at=1008
+    if fault==1 then row.publication.known=false
+    elseif fault==2 then row.publication.at=999
+    elseif fault==3 then row.publication.at=1151
+    elseif fault==4 then row.context.valid=false
+    elseif fault==5 then row.publication.motion.root_known=false
+    elseif fault==6 then row.publication.motion.velocity[1]=0/0
+    elseif fault==7 then row.publication.mismatches=512
+    elseif fault==8 then row.publication.support.sampled_at=1009
+    elseif fault==9 then row.publication.support.state_after=103 end
+    local observed=Ramp.publication(row,true,false)
+    assert((observed~=nil)==(fault==0 or fault>=8));checks+=1
+    if observed then
+        assert(observed.at==1008 and observed.live.state==100 and observed.mismatches==224)
+        assert(observed.observation.native.state==201 and observed.observation.native.airborne)
+        assert(observed.observation.native.sampled_at==1000 and observed.observation.supported==(fault==0))
+        assert(not Ramp.observation(row,true,false).supported)
+        row.context.state=999;row.motion.root_position[1]=999
+        assert(observed.observation.native.state==201 and observed.observation.position[1]==0)
+        checks+=5
+    end
+end
 local disabled=Ramp.observation(original_step(),false,true)
 assert(disabled and not disabled.enabled and disabled.contested);checks+=1
 -- The same SDK rows retain a ground publication before contact appears.
