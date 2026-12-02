@@ -1,10 +1,24 @@
 # Arcade Controls integration status
 
-Updated 2026-12-01 (Pacific). Alternative control and gameplay system for ReSkate.
+Updated 2026-12-02 (Pacific). Alternative control and gameplay system for ReSkate.
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
+
+The Luau flight controller now retains the complete bounded Level Out request
+lifecycle: immutable original press, query staging, motion/cadence checks, native
+submission receipt checks, and supported landing. Stale plans withdraw only
+their proposal; an expired request preserves independently proven flight and
+landing history when its original observation remains valid. Busy publishers
+withdraw execution until a newer original frame confirms continuation.
+
+Verification: the existing strict-warning ASan/UBSan C++ oracle and real Luau
+controller pass 1,075,031 checks, including repeated requests, 30/60/120 Hz,
+query rejection, ownership changes and exact native handoff identities.
+This is policy migration, not a native execution or clearance grant. The
+permission-gated AIR writer/query connection and exact-package gameplay
+acceptance remain required before owner testing.
 
 The flight controller now also retains the accepted ramp-relative direction
 and estimates gravity only from consecutive original physics intervals.
@@ -256,6 +270,35 @@ Deck archive15568502725 is27,149,825 bytes,
 SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
+
+## Isolated Switch handoff S20 — closed
+
+The separate engineer's diagnostic used source
+b7cdbe7fb4febee5cffed46f1961fcb673d6d5ba, green CI 46829551095,
+and DLL SHA256
+c5d4653fc1bffa2b2374132a1ed189ed66818cd57c8747c59716c66ee5641da4
+(50,463,744 bytes). A read-only loaded-game audit authenticated local-model
+ownership and the selected placement and delta-trajectory channel sets before
+the single bounded pose trial. Both engineers reviewed that gate.
+
+The trial completed without worker errors: 11 compositions, 46 original
+physics rows and native restoration job 13. There was no physical foot-lead
+exchange, so Switch remains unaccepted. The external observer retained 199
+samples, including 132 after command start and about 1.51 seconds after command
+return. An initial exhausted-buffer diagnosis compared different clock domains
+and was retracted; it is not a capture failure. Rig-target observation was
+unavailable because its fingerprint did not match. That instrumentation
+limitation is not evidence of successful motion preservation. No retry occurred.
+
+Exact prior source 7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6
+were restored. Files, preferences and score package match preflight; all
+201 earlier rollback contents and the new S20 backup are preserved (202 total).
+Both processes stopped, exclusive authority was revoked and no work is queued.
+Private closure receipt SHA256:
+c2824aad2e26642bfc3f0b5ca9b1e1e932cf11a444db93eae6251a096b18b733.
+This diagnostic is not Core migration acceptance; Switch development remains
+with the separate engineer.
 
 ## Isolated Switch handoff S19 — closed
 

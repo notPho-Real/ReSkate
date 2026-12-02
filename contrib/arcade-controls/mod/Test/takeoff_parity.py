@@ -67,8 +67,47 @@ for case,scenario in cases do
         continue
     end
     local controller=Takeoff.new()
+    local last,released
     for index,event in scenario.events do
+
+        if event.flight_op then
+            local n=last.native
+            local accepted=false
+            if event.flight_op=="request" then
+                accepted=controller:request(n,event.now,event.edge,event.sequence,event.intent)
+            elseif event.flight_op=="unavailable" then
+                controller:unavailable(event.now,n.owner_episode,true,false)
+            elseif event.flight_op=="stage" then
+                local proposal=Flight.level_out(last.velocity,controller:direction())
+                proposal.clear=event.clear
+                local query=clone(last);query.native.flip_known=event.flip_known;query.native.flip_id=event.flip_id
+                query.velocity=event.velocity
+                accepted=controller:stage(proposal,query,event.now,event.gravity)
+            elseif event.flight_op=="consume" then
+                local reason
+                released,reason=controller:consume(n,last.seconds,event.now,last.velocity)
+                accepted=released~=nil
+                assert(reason==event.reason,"plan rejection "..case.." / "..index..": "..tostring(reason));checks+=1
+                if released then
+                    for i=1,3 do assert(math.abs(released.velocity[i]-event.velocity[i])<.00001,"carried native velocity delta");checks+=1 end
+                end
+            elseif event.flight_op=="submit" then
+                local submit=clone(n);local plan=clone(released);local fault=event.fault
+                for code,key in {[22]="action_revision",[23]="contact_revision",[24]="mode_revision",[25]="selection_revision"} do
+                    if fault==code then submit[key]=tostring(tonumber(submit[key])+1) end
+                end
+                if fault==26 then submit.request_flags=bit32.bxor(submit.request_flags,0x20) end
+                if fault==27 then submit.state=200 end
+                if fault==28 then plan.velocity[1]+=0.01 end
+                if fault==29 then plan.clear=false end
+                accepted=controller:submitted_native_level_out(submit,event.now,plan)
+            end
+            assert(event.accepted==nil or accepted==event.accepted,"flight transaction admission "..case.." / "..index);checks+=1
+            assert(controller.phase==event.phase,"flight transaction phase "..case.." / "..index);checks+=1
+            continue
+        end
         for key,value in event.value.extra do event.value.native[key]=value end
+        last=clone(event.value)
         local actual
         if event.publication then
             local publication={at=event.at,mismatches=event.mismatches,live=event.live,observation=event.value}

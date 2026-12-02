@@ -15,6 +15,10 @@ void vector(SurfaceGeometryVector value) {
 std::uint64_t identity(SurfaceGeometryBody shape,const SurfaceGeometryWorldOwner& owner) {
     return shape.world && owner.value?shape.index*100ULL+shape.generation*10ULL+owner.value:0;
 }
+const char* phase_name(VertPhase phase) {
+    constexpr const char* names[]{"idle","rising_support","native_air","requested","released","landed","cancelled","native_owned"};
+    return names[static_cast<unsigned>(phase)];
+}
 void event(VertAirController& controller,const VertObservation& o,
         const NativeInputCorrelation* publication=nullptr,const NativeRequestSample* live=nullptr,std::uint64_t now=0,unsigned op=0) {
     bool retained=false;
@@ -55,14 +59,7 @@ void event(VertAirController& controller,const VertObservation& o,
         std::printf("}}");
     }
     std::printf(",has_shape=%s,ramp_valid=%s",boolean(o.contacted_shape.world!=0),boolean(o.native_ramp.valid));
-    const char* phase="unsupported";
-    switch(controller.phase()) {
-    case VertPhase::idle:phase="idle";break;
-    case VertPhase::rising_support:phase="rising_support";break;
-    case VertPhase::native_air:phase="native_air";break;
-    case VertPhase::cancelled:phase="cancelled";break;
-    default:break;
-    }
+    const char* phase=phase_name(controller.phase());
     std::printf("},direction=");vector(controller.direction());
     std::printf(",gravity=");number(controller.gravity());
     std::printf(",phase='%s',eligible={",phase);
@@ -378,6 +375,99 @@ int main() {
             if(step==10)o.velocity[0]+=.2f;
             if(step==15){++n.physics_step;n.sampled_at+=1000/rate;}
             event(controller,o);
+        }
+        std::puts("}},");
+    }
+
+
+    // Compare the complete original-edge lease and query/commit boundary.
+    // These are policy calls, not simulated proof of native execution.
+    for(unsigned rate:{30U,60U,120U}) for(unsigned fault=0;fault<32;++fault) {
+        VertObservation o;auto& n=o.native;
+        n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=9007199254740993ULL;n.physics_step=1;
+        n.sampled_at=1000;n.state=100;n.mode=1;n.contacts=0xc000;n.physics_seconds=1.f/static_cast<float>(rate);
+        n.flip_known=true;n.flip_id=-1;n.selection_object=99;
+        o.enabled=o.supported=true;o.position={12,4.8f,-32};o.velocity={4,6.928203f,0};
+        ramp(o,{-.8660254f,.5f,0});VertAirController controller;
+        std::puts("{events={");event(controller,o);
+        const unsigned tick=1000/rate;
+        ++n.physics_step;n.sampled_at+=tick;o.position[1]+=.2f;o.velocity={2,8,0};
+        ramp(o,{-.9701425f,.2425356f,0});event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;n.state=200;n.contacts=0;n.airborne=true;
+        n.airborne_episode=n.air_departure=1;n.airborne_started_known=true;n.airborne_started_at=n.sampled_at;
+        o.supported=false;o.native_ramp={};event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;n.state=201;n.mode=2;event(controller,o);
+        auto now=n.sampled_at;
+        const auto edge=fault==1?now+1:fault==2?now-151:now;
+        const std::uint64_t sequence=fault==3?0:9007199254740995ULL;
+        SurfaceGeometryVector intent=fault==4?SurfaceGeometryVector{-1,0,0}:SurfaceGeometryVector{1,0,1};
+        const bool requested=controller.request(n,now,edge,sequence,intent);
+        std::printf("{flight_op='request',now=%llu,edge=%llu,sequence='%llu',intent=",
+            static_cast<unsigned long long>(now),static_cast<unsigned long long>(edge),static_cast<unsigned long long>(sequence));
+        vector(intent);std::printf(",accepted=%s,phase='%s'},\n",boolean(requested),phase_name(controller.phase()));
+        if(requested) {
+            const bool duplicate=controller.request(n,now,edge,sequence,intent);
+            std::printf("{flight_op='request',now=%llu,edge=%llu,sequence='%llu',intent=",
+                static_cast<unsigned long long>(now),static_cast<unsigned long long>(edge),static_cast<unsigned long long>(sequence));
+            vector(intent);std::printf(",accepted=%s,phase='%s'},\n",boolean(duplicate),phase_name(controller.phase()));
+        }
+        if(fault==5)controller.unavailable(now,n.owner,true,false);
+        if(fault==5)std::printf("{flight_op='unavailable',now=%llu,phase='%s'},\n",
+            static_cast<unsigned long long>(now),phase_name(controller.phase()));
+        auto plan=vert_level_out(o,controller.direction());plan.clear=fault!=6;
+        const float gravity=fault==7?-1.f:fault==8?61.f:fault==9?std::numeric_limits<float>::quiet_NaN():9.81f;
+        auto query=o;
+        if(fault==10)query.native.flip_id=1;
+        if(fault==11)query.native.flip_known=false;
+        if(fault==12)query.velocity[0]=std::numeric_limits<float>::infinity();
+        const bool staged=controller.stage(plan,query,now,gravity);
+        std::printf("{flight_op='stage',now=%llu,clear=%s,gravity=",static_cast<unsigned long long>(now),boolean(plan.clear));
+        number(gravity);std::printf(",flip_known=%s,flip_id=%d,velocity=",boolean(query.native.flip_known),query.native.flip_id);
+        vector(query.velocity);std::printf(",accepted=%s,phase='%s'},\n",boolean(staged),phase_name(controller.phase()));
+        const unsigned steps=fault==13?7U:1U;
+        for(unsigned step=0;step<steps;++step) {
+            ++n.physics_step;n.sampled_at+=tick;
+            o.position=vert_math::position(o.position,o.velocity,9.81f,n.physics_seconds);
+            o.velocity[1]-=9.81f*n.physics_seconds;
+            if(fault==14)o.velocity[0]+=.4f;
+            if(fault==15)o.position[0]+=.3f;
+            if(fault==16)n.physics_seconds+=.00002f;
+            if(fault==17)n.flip_id=1;
+            if(fault==18)n.flip_known=false;
+            if(fault==19)++n.owner_generation;
+            event(controller,o);
+        }
+        now=n.sampled_at+(fault==20?151U:fault==21?51U:0U);
+        const char* reason=nullptr;
+        auto result=controller.consume(n,now,o.velocity,&reason);
+        std::printf("{flight_op='consume',now=%llu,accepted=%s,reason='%s',phase='%s',velocity=",
+            static_cast<unsigned long long>(now),boolean(static_cast<bool>(result)),reason,phase_name(controller.phase()));
+        vector(result.velocity);std::printf(",normal=");vector(result.normal);std::puts("},");
+        if(result) {
+            auto submit=n;
+            if(fault==22)++submit.action_generation;
+            if(fault==23)++submit.contact_generation;
+            if(fault==24)++submit.mode_generation;
+            if(fault==25)++submit.selection_object;
+            if(fault==26)submit.stance_and_push^=0x20;
+            if(fault==27)submit.state=200;
+            if(fault==28)result.velocity[0]+=.01f;
+            if(fault==29)result.clear=false;
+            if(fault==30)now+=51;
+            if(fault==31)controller.unavailable(now,submit.owner,true,false);
+            if(fault==31)std::printf("{flight_op='unavailable',now=%llu,phase='%s'},\n",
+                static_cast<unsigned long long>(now),phase_name(controller.phase()));
+            const bool committed=controller.submitted_native_level_out(submit,now,result);
+            std::printf("{flight_op='submit',now=%llu,fault=%u,accepted=%s,phase='%s'},\n",
+                static_cast<unsigned long long>(now),fault,boolean(committed),phase_name(controller.phase()));
+            // Only the fixture applies the hypothetical transaction's velocity.
+            // Native-owned articulation is not subjected to a Lua ballistic writer.
+            o.velocity=result.velocity;
+            ++n.physics_step;n.sampled_at+=tick;
+            o.position=vert_math::position(o.position,o.velocity,9.81f,n.physics_seconds);
+            o.velocity[1]-=9.81f*n.physics_seconds;event(controller,o);
+            n.airborne=false;++n.air_departure;n.state=100;n.mode=1;n.contacts=0xc000;
+            ++n.physics_step;n.sampled_at+=tick;o.supported=true;o.velocity={2,0,0};event(controller,o);
         }
         std::puts("}},");
     }
