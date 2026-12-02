@@ -2152,3 +2152,17 @@ owner replacement, duplicate polls, OFF, cross-worker refusal, malformed contact
 and30/60/120Hz observation. Exact
 Windows adapter validation and the queued frozen3309 native experiment remain
 pending; the production Switch operation is still unavailable.
+
+
+Contact ownership also follows the existing input owner generation. Pointer reuse
+across an owner epoch releases the subscription; a new token begins empty and
+cannot replace the already published original physics snapshot. The actual
+adapter regression covers retirement, reacquisition and the required successor
+physics observation. This adds no new owner clock or input engine.
+
+
+The first Windows targeted build ofa686b13f exposed an unqualified contact-service
+namespace in the adapter test fixture. The fixture now names the SDK namespace
+explicitly. The generation follow-up also rejects a missing native selection
+owner; its focused strict-warning sanitizer run passes2644 checks. Windows
+validation is being rerun for the corrected fixture and generation lifecycle.

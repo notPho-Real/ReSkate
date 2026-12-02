@@ -154,7 +154,7 @@ inline unsigned run() {
         check(observed && observed->source_serial==7 && observed->sampled_at==90 &&
               observed->observed_step==1 && observed->contact==contact.contacts[0],
               "board contact keeps exact native record, original source clock and borrowing physics step");
-        for(unsigned fault=0;fault<25;++fault) {
+        for(unsigned fault=0;fault<26;++fault) {
             auto bad=contact;auto input=n;auto thread=11u;float dt=seconds;
             if(fault==0)bad.valid=false;
             if(fault==1)bad.after_valid=false;
@@ -178,6 +178,7 @@ inline unsigned run() {
             if(fault>=19 && fault<=22)bad.contacts[0].kind=std::array<unsigned,4>{4,5,8,11}[fault-19];
             if(fault==23)input.airborne=true;
             if(fault==24)input.rail_family=true;
+            if(fault==25)input.flip.object=0;
             check(!observe_stance_board_contact(bad,skater,input,dt,thread),
                   "foreign, stale, cross-worker, different-step clock and non-riding contacts stay unavailable");
         }

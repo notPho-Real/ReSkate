@@ -23,6 +23,7 @@ Snapshot riding_support(std::uint64_t selected,const NoBailSkater& owner,std::ui
 }
 }
 namespace fixture {
+namespace native_contacts=dingosdk::native_contacts;
 unsigned checks{},calls{};
 bool owner_available=true;
 dingosdk::NoBailSkater owner;
@@ -166,7 +167,20 @@ void physical_source_checks() {
         check(!native_port.frame(owner,native,100).owner.board,"actual cancellation/unreadable/owner-change path clears the source");
         owner_available=true;tick(owner.base,true);
     }
-    cancel();check(!contact_subscription && !native_contacts::token,"OFF releases the native contact subscription");
+    observe_physics(owner,native,true,1.f/60);
+    auto epoch=native;++epoch.generations.owner;++epoch.physics_step;++epoch.sampled_at;epoch.flip.step=epoch.physics_step;
+    observe_physics(owner,epoch,true,1.f/60);
+    check(!contact_subscription && !native_port.frame(owner,epoch,epoch.sampled_at).board_contact,
+          "input owner epoch revokes contacts even if every native owner pointer is reused");
+    tick(owner.base,true);++contact.serial;++contact.source_serial;
+    observe_physics(owner,epoch,true,1.f/60);
+    check(!native_port.frame(owner,epoch,epoch.sampled_at).board_contact,
+          "reacquisition cannot replace the same original physics snapshot");
+    ++epoch.physics_step;++epoch.sampled_at;epoch.flip.step=epoch.physics_step;observe_physics(owner,epoch,true,1.f/60);
+    check(native_port.frame(owner,epoch,epoch.sampled_at).board_contact.has_value(),
+          "new owner epoch requires a new subscription and later original physics observation");
+    cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token,
+                   "OFF releases the native contact subscription and owner epoch");
     native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;
     }
 }

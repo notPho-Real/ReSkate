@@ -21,7 +21,7 @@ inline std::optional<StanceBoardContactObservation> observe_stance_board_contact
         const native_contacts::Snapshot& snapshot,const NoBailSkater& owner,
         const InputNativeContext& native,float seconds,std::uint32_t physics_thread) noexcept {
     if(!native.required || !native.fresh(native.sampled_at) || !native.flip.valid ||
-       native.flip.state!=100 || native.flip.mode>1 || native.airborne || native.rail_family ||
+       !native.flip.object || native.flip.state!=100 || native.flip.mode>1 || native.airborne || native.rail_family ||
        !snapshot.valid || !snapshot.after_valid || snapshot.owner!=owner ||
        snapshot.source!=native_contacts::Source::board || !snapshot.serial || !snapshot.source_serial ||
        !physics_thread || snapshot.physics_thread!=physics_thread ||

@@ -37,10 +37,10 @@ bool permitted{},physical_permitted{};
 StanceTransaction transaction;
 StancePhysicsSource physical_source;
 NativeRidingDriveReader drive_reader;
-std::uint64_t contact_subscription{};
+std::uint64_t contact_subscription{},contact_owner_generation{};
 NoBailSkater contact_owner{};
 void release_contacts() noexcept {
-    native_contacts::release(contact_subscription);contact_subscription=0;contact_owner={};
+    native_contacts::release(contact_subscription);contact_subscription=contact_owner_generation=0;contact_owner={};
 }
 // The coordinator is production code, but no complete native actuator has yet
 // passed the supported-build ownership/physical contract. Do not fall back to
@@ -634,10 +634,15 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
 }
 void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable,float seconds) noexcept {
     std::lock_guard lock(physics_mutex);
-    if(contact_subscription && skater!=contact_owner)release_contacts();
+    if(contact_subscription && (skater!=contact_owner ||
+       (contact_owner_generation && native.generations.owner && native.generations.owner!=contact_owner_generation)))
+        release_contacts();
     if(!physical_permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
         physical_source.clear();return;
     }
+    // Pointer equality alone cannot carry a contact subscription across an
+    // original-input owner epoch. Reacquisition starts with an empty snapshot.
+    if(contact_subscription && !contact_owner_generation)contact_owner_generation=native.generations.owner;
     auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
                                           skater.base,skater.core,skater.rig);
     if(pose) {
