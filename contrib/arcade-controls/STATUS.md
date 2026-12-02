@@ -6,6 +6,24 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Latest runtime source: d8caf364f3a099cdb213d983caee1f23e5b7360a.
+As of 2026-12-02 21:42 UTC, full integration
+[46974796255](https://github.com/notPho-Real/ReSkate/actions/runs/46974796255)
+has passed targeted, policy, Linux/macOS and Linux integration checks; Windows
+preflight and the full runtime build remain in progress. No DLL from this source
+has been installed or native-accepted. The matching Luau package is assembled,
+default OFF, with SHA256
+791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a.
+Its plugin bytes match the preceding 166785f1 package; this follow-up changes the
+native ownership boundary and engineering documentation.
+
+Next: inspect the Windows host/runtime results, verify the exact DLL and installer,
+then run a bounded migrated-plugin activation/restoration and core gameplay check.
+Native banking, compound combos and ordinary-180 stance/steering remain gates.
+Do not install the earlier 166785f1 runtime for these tests: it lacks the owned
+flip/grab steering correction. There is no open Deck session. Dedicated Switch
+remains independent; wallplant/Casper remain disabled in this Luau package.
+
 Follow-up ownership review identified a real migration mismatch: the launch
 admission gate rejects an initializing flip or active grab, whereas native
 left-stick steering may coexist with this program's own action. AIR steering now
