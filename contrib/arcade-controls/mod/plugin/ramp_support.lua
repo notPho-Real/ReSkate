@@ -69,7 +69,7 @@ local function same_step(a,b)
 end
 -- The SDK groups identities only within this original publication. These
 -- copied facts may qualify origin geometry; they cannot authorize movement.
-function Ramp.from_step(row)
+local function contact_facts(row)
     if type(row)~="table" then return nil end
     local m,c,n=row.motion,row.contacts,row.context
     if not m or not m.known or not m.root_known or not c or not c.known or not n
@@ -77,18 +77,41 @@ function Ramp.from_step(row)
         or type(c.sampled_at)~="number" or type(row.at)~="number" or c.sampled_at>row.at
         or row.at-c.sampled_at>100 or not Ramp.riding(n.state,n.contacts)
         or type(c.records)~="table" or #c.records>64 then return nil end
-    local contacts={}
+    local contacts,last={},nil
     for _,hit in c.records do
-        if hit.identity_valid and hit.static_body and hit.categories_known and hit.owner_known
+        if hit.identity_valid and hit.static_body and hit.categories_known
             and type(hit.bone)=="number" and hit.bone>=0 and hit.bone<4
             and hit.kind~=4 and hit.kind~=5 and hit.kind~=8 and hit.kind~=11
             and type(hit.world_group)=="number" and hit.world_group>0 and hit.world_group<=64
-            and type(hit.shape_group)=="number" and hit.shape_group>0 and hit.shape_group<=64
-            and type(hit.owner_group)=="number" and hit.owner_group>0 and hit.owner_group<=64 then
-            table.insert(contacts,{point=hit.point,normal=hit.normal,
-                shape={world=tostring(hit.world_group),index=hit.shape_group},owner=tostring(hit.owner_group)})
+            and type(hit.shape_group)=="number" and hit.shape_group>0 and hit.shape_group<=64 then
+            -- Native wheel support does not require optional static-world
+            -- owner metadata. Qualified ramp pairs still require that owner.
+            last=hit
+            if hit.owner_known and type(hit.owner_group)=="number" and hit.owner_group>0 and hit.owner_group<=64 then
+                table.insert(contacts,{point=hit.point,normal=hit.normal,
+                    shape={world=tostring(hit.world_group),index=hit.shape_group},owner=tostring(hit.owner_group)})
+            end
         end
     end
-    return Ramp.qualify(contacts,m.root_position,m.board_up)
+    return contacts,last
+end
+function Ramp.from_step(row)
+    local contacts=contact_facts(row)
+    return if contacts then Ramp.qualify(contacts,row.motion.root_position,row.motion.board_up) else nil
+end
+-- Adapt only the original history row. Missing contact publication can coexist
+-- with a valid AIR/ground frame; keep that distinction for the landing handoff.
+-- enabled/contested belong to the caller's gameplay policy, never geometry.
+function Ramp.observation(row,enabled,contested)
+    if type(row)~="table" then return nil end
+    local m,n=row.motion,row.context
+    if not m or not m.known or not m.root_known or not n or not n.valid
+        or n.sampled_at~=row.at or not finite(m.root_position) or not finite(m.velocity)
+        or not finite(m.board_up) then return nil end
+    local contacts,last=contact_facts(row)
+    local ramp=if contacts then Ramp.qualify(contacts,m.root_position,m.board_up) else nil
+    return {native=table.clone(n),position=vec(m.root_position),velocity=vec(m.velocity),up=vec(m.board_up),
+        enabled=enabled==true,contested=contested==true,supported=last~=nil,has_shape=last~=nil,
+        ramp_valid=ramp~=nil,contact_normal=if last then vec(last.normal) else {0,0,0}}
 end
 return Ramp

@@ -23,6 +23,17 @@ vert suites pass. Actual plugin API and permission-denial/serialization test
 translation units compile locally. Full Windows execution for this new source
 still needs its own CI result. This policy is not yet activated in gameplay.
 
+The landing policy is published in90eedd6ead2d14cdd88cf9454cb8172d8cdd99a0;
+[CI46806727516](https://github.com/notPho-Real/ReSkate/actions/runs/46806727516)
+is running. A subsequent Lua-only connection adapts original history rows to
+the landing observation. It preserves the native distinction between eligible
+wheel support and the optional static-world owner metadata needed to establish
+a ramp pair. Missing or stale contact publication does not erase an otherwise
+valid AIR/ground observation. The adapter and existing geometry pass3,655
+checks, including ground publication followed by physical support and the
+original Revert deadline. This addition changes no DLL code.
+
+
 
 The original-physics contact connection is now source-implemented and
 offline-tested. A plugin can request its own permission-gated subscription,
@@ -68,8 +79,12 @@ gameplay acceptance. No Deck session was opened.
 The connected contact/root history and preserved timestep tolerance are
 published through7d3dc83fba89a2c0bcbcff8f7aaa25c7d6345fe2.
 [CI46803141809](https://github.com/notPho-Real/ReSkate/actions/runs/46803141809)
-has passed full Windows host tests as well as targeted, Linux, macOS and policy
-checks. Runtime compilation/packaging is still running at this checkpoint.
+is fully green: full Windows host tests, targeted, Linux, macOS and policy
+checks, runtime compilation and installer packaging. Runtime archive15569690258
+is26,899,487 bytes, SHA2566208c39510b5c43dd099e2de6fb1d148295cbbb1f6a3875a080ae98cc1a6a51e.
+Deck archive15568502725 is27,149,825 bytes,
+SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
+These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
 
 ## Isolated Switch handoff S16 — closed

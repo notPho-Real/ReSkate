@@ -56,10 +56,12 @@ wiring and exact-candidate gameplay regression on the migrated implementation.
 
 The development ramp-support policy is now in ramp_support.lua, preserving
 the retained two-wheel contact qualification and binary32 thresholds. Its
-3,591 parity/history checks pass. The generic authenticated contact subscription
+3,655 parity/history/landing-adapter checks pass. The generic authenticated contact subscription
 and separate board-root observation now feed its history adapter. This does not
 yet activate native vert execution; board-reference pose alone cannot prove
-ramp support.
+ramp support. The adapter also retains a valid native frame when contact
+publication is temporarily missing, while independently distinguishing wheel
+support from the world-owner metadata needed for ramp qualification.
 
 The landing-window policy in vert_landing.lua preserves original airborne
 trigger provenance, contact-publication handoffs and fixed Revert deadlines.
