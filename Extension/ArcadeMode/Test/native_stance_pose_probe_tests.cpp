@@ -113,6 +113,8 @@ int main() {
     const auto physical_target=physical(local_owner);
     check(physical_target.known && physical_target.motion_target==target,
           "original physical observation retains the independent native motion target");
+    check(physical_target.known && !physical_target.foot_targets,
+          "unavailable evaluated foot targets remain explicit without losing rigid-body observations");
     target[0]=std::numeric_limits<float>::quiet_NaN();
     put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
     const auto unknown_target=physical(local_owner);

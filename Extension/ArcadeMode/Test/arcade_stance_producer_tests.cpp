@@ -107,6 +107,9 @@ void physical_source_checks() {
           cached->drives->joints[0].enabled && cached->drives->anchor.world==address(world),
           "actual original-physics callback retains the native solver links in the same pose cache");
 
+    check(cached && !cached->foot_targets,
+          "unavailable evaluated targets cannot replace original rigid feet or erase their source");
+
     check(frame.owner.board==address(board_physics) && frame.physical.physics_step==1 &&
           frame.physical.left_foot[2]==.3f && frame.physical.right_foot[2]==-.3f && frame.physical.travel_velocity[2]==4,
           "actual port consumes owned native body data from the original physics callback");

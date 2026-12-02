@@ -21,6 +21,7 @@ constexpr std::array<std::uint32_t,4> clip_guid{0x9a95b21f,0xfead8bd0,0x1fb2959a
 struct Physical {
     std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{};
     std::optional<NativeRidingPose::Transform> motion_target;
+    std::optional<NativeRidingTargets> foot_targets;
     NoBailSkater owner{};
     std::uint64_t at{},sequence{};
     std::uint32_t state{};
@@ -37,6 +38,9 @@ Physical physical(const NoBailSkater& owner) noexcept {
                                           owner.base,owner.core,owner.rig);
     if(!pose)return result;
     result.known=true;result.velocity=pose->travel_velocity;result.motion_target=pose->world_motion_target;
+    result.foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
+        owner.base,owner.core,owner.context);
     for(unsigned i=0;i<3;++i) {
         result.left[i]=pose->left_foot[12+i];result.right[i]=pose->right_foot[12+i];
         result.axis[i]=pose->board_reference[8+i];result.center[i]=pose->board_reference[12+i];
@@ -268,6 +272,16 @@ void tick() noexcept {
                 target[8],target[9],target[10],target[12],target[13],target[14]);
         };
         log_target("before",b);log_target("after",a);
+        const auto log_feet=[&](const char* phase,const Physical& value) {
+            const auto targets=value.foot_targets.value_or(NativeRidingTargets{});
+            const auto& left=targets.positions[0];const auto& right=targets.positions[1];
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE FOOT TARGETS: epoch={} job={} phase={} physics_step={} physics_at={} known={} packet=0x{:x} left_index={} right_index={} left={},{},{},{} right={},{},{},{} physical_authority=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.known && value.foot_targets.has_value(),
+                targets.packet,targets.indices[0],targets.indices[1],
+                left[0],left[1],left[2],left[3],right[0],right[1],right[2],right[3]);
+        };
+        log_feet("before",b);log_feet("after",a);
 
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} waiting_physics={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_axis_z={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",

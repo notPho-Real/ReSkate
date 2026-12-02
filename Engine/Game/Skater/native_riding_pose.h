@@ -3,6 +3,7 @@
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Engine/Game/Skater/skater_body.h"
 #include "Engine/Game/Skater/native_riding_drives.h"
+#include "Engine/Game/Skater/native_riding_targets.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -21,6 +22,7 @@ struct NativeRidingPose {
     std::optional<Transform> world_motion_target;
     // Original-step solver links, when available; still not a support verdict.
     std::optional<NativeRidingDrives> drives;
+    std::optional<NativeRidingTargets> foot_targets;
 };
 // Only call in the original local physics step after skater_physics::start has
 // authenticated the supported body-transform contract. No native method runs.

@@ -1903,3 +1903,74 @@ The OFF case now also attempts a fresh physical callback and confirms the cache
 stays empty. Strict-warning ASan/UBSan passes34 actual-adapter checks. This is
 transaction infrastructure; native support and actuator availability remain off.
 The reviewed S22 package and6a866c46 hardware candidate are unchanged.
+
+
+### S22 mapping result and evaluated foot-target boundary
+
+Source8e991b04 passed all58 targeted Windows suites in run46916080687.
+Core completed the single S22 comparison with frozen6a866c46, then restored
+exact7c2cd257 installation/preferences/scores, preserved208 predecessors and
+closed with209 rollback records. Capture2eb0d390 and closured315b1c2 were
+independently hash-checked. A copied local receipt decoder still expected the
+preceding sequence label; Core recovered the retained successful envelope
+offline with unchanged length/hash/schema checks. No gameplay rerun occurred.
+
+The intended natural Regular source is independently corroborated at original
+physics step6111: left-minus-right lead+0.345193m along travel. Eleven native
+jobs advanced/composed/retired over authored10..32; job13 forwarded original
+submission. Authored-only mapping removes the earlier world motion-target
+half-turn: its Z remains aligned with its source, travel and physical board.
+Travel/speed and physical board direction remain coherent.
+
+Physical leading-foot exchange still fails. The conservative original-step
+range is-0.000506..+0.347248m, with no opposite lead reaching the existing0.05m
+classification threshold. The tiny negative value is a side-by-side ambiguity,
+not a completed stance. Hips Z turns relative to the stable target, but it is
+not independently named anatomical facing. No persistent native property was
+published. The273 external samples precede the positive native BEGIN; they
+cannot fill the missing evaluated-target observations during execution.
+
+Route C remains selected. An additional offline comparison of the retained
+decoded clip confirms that both global and deck auxiliary ankle targets cross
+in the authored reference, alongside the anatomical ankle chains. This uses rig
+defaults and does not establish the native view's composed frame. The remaining
+specific dependency is where that target trajectory diverges before reaching
+the original rigid-body feet.
+
+The SDK now reads the existing evaluated foot-effector packet320/330 and its
+context8A0/8B0 import within original physics. It retains resolved joint indices,
+packet identity and both native vectors separately from rigid ankles. Six
+supported-image fingerprints authenticate initialization, export and import.
+Exact packet/context agreement, repeated snapshots, finite/bounded values and
+the current local owner are required. Missing or changing targets remain
+explicitly unknown and do not erase independent physical observations.
+
+The production cache retains this optional observation; the existing bounded
+pose diagnostic logs it with the original physics sequence and timestamp.
+No new hook, target write, pose trajectory or stance publication is introduced.
+It answers whether the native evaluated target already fails to cross or
+whether later foot-placement/solver ownership prevents physical exchange.
+Strict-warning ASan/UBSan passes11317 focused stance checks, including42
+target-reader checks. Windows validation and native correlation remain pending;
+production RT and native support/commitment/consumer acceptance remain off.
+
+The retained source's actual placement and board-root world quaternions further
+narrow the route C dependency. Its board-root local orientation is approximately
+minus90 degrees about Y, while the clip's inactive authored default is plus90.
+At authored frame24, global auxiliary left-minus-right projects-0.378214m along
+source travel. The deck auxiliary difference projects-0.378212m through its
+authored parent basis but+0.378212m through the observed source board basis.
+Converting that vector between the two parent frames restores agreement without
+changing the observed board orientation. Whole-body mirroring changes the
+already-correct body/global trajectory too, so it is not the selected correction.
+
+This calculation uses the last external source sample11.2ms before BEGIN.
+It does not execute blending, native target selection, IK or physics and cannot
+establish the during-job cause by itself. The native board-orientation wrapper's
+configured child fixups are the next selected actuator dependency. Its pose
+kernel requires an active board rotation channel; authored-only mapping leaves
+that channel inactive. Both native initialization and child conversion must be
+established before invocation. No arbitrary board-heading write is authorized
+by this coordinate-frame result. The six target-reader pins were independently
+matched against supported executablefbce74d5. The actual production adapter
+also passes36 strict-warning ASan/UBSan checks.

@@ -629,6 +629,8 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         };
         pose->drives=drive_reader.observe([](auto at,auto& value){return memory::peek(at,value);},
                                          current,skater.base,skater.core);
+        pose->foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
+            current,skater.base,skater.core,skater.context);
     }
     const auto publication=read_native_riding_publication([](auto at,auto& value){return memory::peek(at,value);},
                                                          skater.core,skater.context);
