@@ -289,7 +289,7 @@ SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
 
-## Isolated Switch handoff S21 — closed before gameplay
+## Isolated Switch handoff S21 — closed before pose trial
 
 Frozen diagnostic source 0ab9922a0a6f5aa0baffda94c51662384d620adc
 passed CI 46845918245. DLL SHA256
@@ -306,8 +306,8 @@ native Switch trial ran.
 
 The separate engineer reproduced that refusal offline: changing the prepared
 database from DELETE to WAL during launcher backup changes its data-version
-observation. The preference-staging correction remains offline for independent
-review. No launcher guard or gameplay runtime was weakened; Retry was not used.
+observation. The corrected staging path was subsequently reviewed and exercised in
+attempt 4 below. No launcher guard or gameplay runtime was weakened; Retry was not used.
 
 The launcher was closed normally. Original database, WAL and SHM bytes were
 restored exactly, along with source 7c2cd2576b468baa6110f87058108fcf71fe6a6a,
@@ -324,6 +324,30 @@ Closure receipt SHA256
 Hardware authority is revoked, with no queued inputs. This is a closed
 preparation failure, not a gameplay defect or acceptance result. Existing
 P50/P51 and AC01–AC03 evidence remains preserved.
+
+### S21 attempt 4 — launch corrected; source gate refused
+
+The independently reviewed WAL-compatible helper passed 205 offline checks
+and completed normal native startup on the same frozen diagnostic DLL above.
+Exact loaded identity and Mega Park were verified. One ordinary mount reached
+stable riding support.
+
+The pose worker refused before any trial push or pose request. Saved preference
+and native SkaterGoofy both reported Regular, while native Mirrored and
+BoardBackwards were both true. Its non-atomic pose sample measured left-leading
+feet (right-minus-left along board reference: -0.34253 m), but this does not
+establish the required original-physics source alignment. The frozen gate was
+preserved; no input replay, flag forcing or second trial occurred. This is a
+source-initialization mismatch requiring the Switch engineer's offline
+interpretation, not evidence that the actuator worked or failed.
+
+The game closed normally. Exact original source 7c2cd257 and DLL 02a21a49
+were restored, including raw database/WAL/SHM, preferences, score package,
+launcher/settings/receipt and all 204 rollback records. Both processes are
+stopped; hardware authority is revoked with no queued inputs.
+Closure SHA256:
+57111a1c27e7e5def0247415161fadc5c3a56412b15d039a59137ad75f7063f9.
+Core's Luau integration remains independent of the deferred Switch actuator.
 
 ## Isolated Switch handoff S20 — closed
 
