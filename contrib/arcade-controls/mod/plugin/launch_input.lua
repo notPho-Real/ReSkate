@@ -22,14 +22,14 @@ function Input:sample(at,frame)
     self.policy:sample(at,{
         sequence=trigger.sequence,at=trigger.at,channel=0,
         press_valid=trigger.sequence ~= "0" and origin.valid,
-        owner=if trigger.claimed then "setup" else "none",
+        owner=if trigger.claimed and trigger.setup_owned then "setup" else "none",
         context=Frames.context(origin),native=Frames.native(origin),
         released=trigger.released,release_sequence=trigger.release_sequence,
         release_at=trigger.release_at,release_valid=trigger.released,
     },{enabled=true,context=Frames.context(frame),native=Frames.native(frame)})
 end
 function Input:poll(status)
-    local events,seen={},{}
+    local events,seen,setup_claims={},{},{}
     -- Both channels replay one common journal prefix. Reading LT later must
     -- not skip an A edge that arrived after the earlier channel read.
     local snapshot=self.read(12)
@@ -45,11 +45,22 @@ function Input:poll(status)
             end
         end
         if receipt.sequence == "0" then return end
-        if control == 16 and not receipt.claimed then
-            local context=Frames.context(receipt.origin)
-            if context == "ground" or context == "rail" then
-                receipt=self.read(16,receipt.sequence) or receipt
+        if control==16 then
+            -- A claim reports consumption, not which gameplay policy owns it.
+            -- Only our successful claim may select setup. The common journal
+            -- prefix also bounds claims, not just the later replay of edges.
+            local owned=self.trigger.sequence==receipt.sequence and self.trigger.setup_owned
+            if not receipt.claimed and later(receipt.sequence,self.processed) and not later(receipt.sequence,cutoff) then
+                local context=Frames.context(receipt.origin)
+                if context=="ground" or context=="rail" then
+                    local claimed=self.read(16,receipt.sequence)
+                    if claimed and claimed.claimed then
+                        receipt=claimed;setup_claims[receipt.sequence]=true
+                    end
+                end
             end
+            receipt=table.clone(receipt)
+            receipt.setup_owned=receipt.claimed and (owned==true or setup_claims[receipt.sequence]==true)
         end
         event(receipt.sequence,receipt.at,receipt.origin,false)
         if receipt.released then event(receipt.release_sequence,receipt.release_at,receipt.release_origin,true) end

@@ -125,3 +125,18 @@ for _, hz in {30,60,120} do
         "script cadence must not merge original taps")
 end
 print("30/60/120 Hz Lua callback quick-tap checks passed")
+
+input:reset();baseline(1500);input:poll(false);press(1510,"9007199254741001")
+receipt.claimed=true
+local foreign_claims=claims
+assert(input:poll(true)=="normal" and claims==foreign_claims,
+    "another contextual action's LT claim does not belong to setup")
+advance(1800)
+assert(input:poll(true)=="normal","foreign held LT does not become Pressure")
+
+input:reset();press(1900,"9007199254741003")
+local startup_claims=claims
+assert(input:poll(false)=="normal")
+advance(1910)
+assert(input:poll(true)=="normal" and claims==startup_claims and not receipt.claimed,
+    "a held LT from before subscription never becomes a fresh setup on the next poll")

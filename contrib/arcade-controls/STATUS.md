@@ -25,13 +25,25 @@ still needs its own CI result. This policy is not yet activated in gameplay.
 
 The landing policy is published in90eedd6ead2d14cdd88cf9454cb8172d8cdd99a0;
 [CI46806727516](https://github.com/notPho-Real/ReSkate/actions/runs/46806727516)
-is running. A subsequent Lua-only connection adapts original history rows to
+has passed targeted, Linux, macOS and policy checks; full Windows tests and
+runtime packaging are still running. A subsequent Lua-only connection adapts original history rows to
 the landing observation. It preserves the native distinction between eligible
 wheel support and the optional static-world owner metadata needed to establish
 a ramp pair. Missing or stale contact publication does not erase an otherwise
 valid AIR/ground observation. The adapter and existing geometry pass3,655
 checks, including ground publication followed by physical support and the
 original Revert deadline. This addition changes no DLL code.
+
+A focused replay exposed and fixed a Lua trigger-ownership defect: claimed
+means that the shared journal edge was consumed; it does not mean setup owns
+it. Setup now records only claims it acquired itself. A foreign landing/transfer
+LT cannot become Nollie or Pressure. Claiming also stays inside the common
+journal prefix and after the subscription boundary, so a delayed channel read
+or startup-held LT cannot create a fresh setup. The failing pre-fix fixture and
+passing corrected fixtures are retained privately. Actual Lua launch, setup,
+push, six-second balance, camera and cancellation regressions pass. These Lua-only
+changes require no rebuild of the unchanged90eedd6e runtime.
+
 
 
 

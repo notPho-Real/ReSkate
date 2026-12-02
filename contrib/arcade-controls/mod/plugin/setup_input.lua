@@ -2,6 +2,7 @@
 -- Selection remains separate from native launch admission.
 local Setup = require("setup")
 local Input = {}
+local function later(a,b) return #a>#b or (#a==#b and a>b) end
 Input.__index = Input
 
 local function context(frame)
@@ -24,11 +25,11 @@ function Input.new(read)
 end
 function Input:reset()
     self.policy:reset()
-    self.cursor = nil
+    self.cursor, self.activation, self.owned_sequence = nil, nil, nil
 end
 function Input:sample(receipt)
     local before, current = context(receipt.origin), context(receipt.current)
-    if receipt.sequence ~= "0" and not receipt.claimed
+    if receipt.sequence ~= "0" and not receipt.claimed and self.activation and later(receipt.sequence,self.activation)
         and (before == "ground" or before == "rail") and current == before
         and receipt.origin.owner_episode == receipt.current.owner_episode
         and receipt.origin.contact_revision == receipt.current.contact_revision
@@ -36,12 +37,15 @@ function Input:sample(receipt)
         -- Exact sequence prevents a second press racing the read from inheriting
         -- this decision. A compiled native action may already own the edge.
         local claimed = self.read(16,receipt.sequence)
-        if claimed then receipt = claimed end
+        if claimed and claimed.claimed then
+            receipt=claimed
+            self.owned_sequence=claimed.sequence
+        end
     end
     self.policy:sample(receipt.observed_at, {
         sequence=receipt.sequence,at=receipt.at,channel=0,
         press_valid=receipt.sequence ~= "0" and receipt.origin.valid,
-        owner=if receipt.claimed then "setup" else "none",
+        owner=if receipt.claimed and receipt.sequence==self.owned_sequence then "setup" else "none",
         context=context(receipt.origin),native=native(receipt.origin),
         released=receipt.released,release_sequence=receipt.release_sequence,
         release_at=receipt.release_at,release_valid=receipt.released,
@@ -53,7 +57,7 @@ function Input:poll(a_held)
     if not latest then self:reset(); return "unknown" end
     if self.cursor == nil then
         -- Subscribe at the current tail; startup-held controls are not presses.
-        self.cursor = latest.cursor
+        self.cursor, self.activation = latest.cursor, latest.cursor
         self:sample({sequence="0",cursor=latest.cursor,observed_at=latest.observed_at,
             origin=latest.current,current=latest.current,claimed=false,released=false})
         return self.policy:desired(a_held)
@@ -65,7 +69,7 @@ function Input:poll(a_held)
         if not receipt then break end
         if receipt.lost then
             self:reset()
-            self.cursor = receipt.cursor
+            self.cursor, self.activation = receipt.cursor, receipt.cursor
             self:sample(receipt)
             return self.policy:desired(a_held)
         end

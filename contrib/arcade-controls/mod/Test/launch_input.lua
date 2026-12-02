@@ -165,3 +165,36 @@ do
     assert(h:poll(1020)=="normal" and #h.calls==1,
         "a later script-selected ground command still receives its decision")
 end
+
+for _,hz in {30,60,120} do
+    for _,released in {false,true} do
+        local h=harness()
+        h:edge(16,"1",1001,false)
+        h.rows[16][1].claimed=true -- Another contextual action owns this original edge.
+        if released then h:edge(16,"2",1002,true) end
+        h:edge(12,"3",1003,false)
+        assert(h:poll(1000+1000/hz)=="normal" and h.calls[1].action=="ollie",
+            "a foreign landing LT claim cannot select Nollie")
+        assert(h:poll(1250)=="normal","a foreign held LT cannot select Pressure")
+    end
+end
+do
+    local h=harness("10")
+    h:edge(16,"9",999,false);h.tail="10"
+    assert(h:poll(1000)=="normal" and not h.rows[16][1].claimed,
+        "an edge before activation is not claimed as setup")
+end
+do
+    local h=harness()
+    local read=h.input.read
+    local injected=false
+    h.input.read=function(control,query)
+        if control==16 and not injected then injected=true;h:edge(16,"1",1001,false) end
+        return read(control,query)
+    end
+    assert(h:poll(1000)=="normal" and not h.rows[16][1].claimed,
+        "LT arriving after the common journal snapshot stays unclaimed until its own poll")
+    h:edge(16,"2",1002,true)
+    assert(h:poll(1003)=="nollie" and h.rows[16][1].claimed)
+end
+print("Foreign trigger ownership and common-prefix claim checks passed")
