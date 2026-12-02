@@ -37,8 +37,14 @@ struct Client {
     void (*visit)(const Job&,Submission&) noexcept{};
     bool operator==(const Client&) const = default;
 };
+// Authenticate the native Boolean publication contract during runtime startup,
+// before SDK state-lookup instrumentation. This installs no hooks, queues no
+// action and grants no owner/job authority. A failed first check stays refused;
+// a later Detours jump is never accepted as a substitute fingerprint.
+bool prepare_properties(std::uintptr_t base) noexcept;
 // Install once on the client thread after hooks initialize. One native client
-// owns this composition boundary; another cannot replace it. No action is queued
+// owns this composition boundary; another cannot replace it. Property preparation
+// must already have succeeded for the same image. No action is queued
 // and no hook is installed until this is called. An unsupported image refuses.
 bool start(std::uintptr_t base,Client client) noexcept;
 // Available only inside visit for this exact owner/job and residency epoch.

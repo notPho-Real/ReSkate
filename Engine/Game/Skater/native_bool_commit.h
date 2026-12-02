@@ -5,11 +5,17 @@
 namespace dingosdk {
 class NativeBoolCommitFunctions {
     std::uintptr_t base_{};
+    bool attempted_{};
 public:
     template<class Reader>
     bool bind(Reader&& read,std::uintptr_t base) noexcept {
         namespace a=game::build::v20260929::animation_values;
-        base_=0;if(!native_tag_binding_detail::pointer(base))return false;
+        // Bind once before SDK hooks instrument the shared cell lookup. Later
+        // callers use that authenticated same-image contract; they cannot treat
+        // an arbitrary patched entry as a new implementation or retry a failure.
+        if(attempted_)return bound(base);
+        attempted_=true;base_=0;
+        if(!native_tag_binding_detail::pointer(base))return false;
         auto setter=a::bool_setter_prefix;auto cell=a::bool_cell_prefix;
         if(!read(base+a::bool_setter,setter) || setter!=a::bool_setter_prefix ||
            !read(base+a::bool_cell,cell) || cell!=a::bool_cell_prefix)return false;

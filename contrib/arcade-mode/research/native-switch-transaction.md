@@ -1039,3 +1039,35 @@ The latter copies board body8 to destination+6A0 and rig bodies1..25 to subseque
 64-byte slots. Thus getter476AF90's rig+35C0 cache is a derived publication of
 the same rigid-body source. It cannot independently repair unknown physical
 poses or supply missing support evidence. The existing reader is retained.
+
+
+### S14 isolates the initialization conflict
+
+The unchanged candidate passed the stationary and moving admission observations:
+level epoch21 was open; the original physics cache was known, state100, and
+owned by the authenticated local player; body prerequisites and moving travel
+alignment passed. At the request, job, submission and clip binding completed,
+then Boolean binding refused. No BEGIN or animation job occurred. Core restored
+the original installation, preferences and score data and verified all196
+rollback snapshots before releasing the hardware.
+
+The existing trainer installs its state-write lookup observer at11DCFF0 during
+its first update. The later Boolean binder required pristine bytes at that same
+entry. This source conflict explains why the cached executable passed but the
+live service stopped at Boolean authentication. The fix authenticates that
+native contract during runtime initialization, before SDK instrumentation, and
+retains it for the same supported image. A changed first observation stays
+unavailable; no arbitrary detour is accepted and no trainer hook is bypassed.
+Startup preparation neither installs animation hooks nor grants job authority.
+
+The original-step rigid-body positions also agree with named final-pose ankles,
+hips and board root in the stationary setup to less than0.7mm; named front-to-
+back truck direction agrees with board body8's longitudinal axis. These separate
+reads are not atomic support or transition evidence. The diagnostic's hips
+vector is now explicitly named axis Z, rather than anatomical forward.
+
+Optimized and address/undefined-behavior sanitizer suites each pass6,372 checks.
+The new initialization regression fails with the previous Boolean binder.
+Windows service tests and the changed runtime still require validation. Route C
+remains selected; physical animation advancement, support, persistent commitment
+and both preferred-stance gameplay round trips remain unverified.

@@ -8,7 +8,8 @@ namespace fixture {
 using namespace dingosdk;
 using namespace dingosdk::native_animation_jobs;
 unsigned checks{},visits{},submits{},batch_calls{},unload_calls{},mode{},route{};
-bool interested=true,owner_available=true;
+bool interested=true,owner_available=true,known_image{};
+unsigned hook_preparations{};
 NoBailSkater owner;
 std::uintptr_t expected_batch{},expected_view{},expected_pose{},expected_caller{};
 void check(bool value,const char* message) {
@@ -80,14 +81,14 @@ std::uintptr_t batch(std::uintptr_t first,std::uintptr_t value,std::uintptr_t th
 }
 namespace dingosdk {
 bool no_bail_skater(NoBailSkater& out) noexcept {out=fixture::owner;return fixture::owner_available;}
-HookStatus WINAPI hook_prepare(void*,void*,void**) {return HookNotInitialized;}
+HookStatus WINAPI hook_prepare(void*,void*,void**) {++fixture::hook_preparations;return HookNotInitialized;}
 HookStatus WINAPI hook_enable(void*) {return HookNotInitialized;}
 HookStatus WINAPI hook_apply_queued() {return HookNotInitialized;}
 HookStatus WINAPI hook_remove(void*) {return HookNotInitialized;}
 HookBatch::HookBatch() noexcept=default;
 HookBatch::~HookBatch()=default;
 }
-namespace dingosdk::supported_build {bool running_image_matches(std::uintptr_t) noexcept {return false;}}
+namespace dingosdk::supported_build {bool running_image_matches(std::uintptr_t) noexcept {return fixture::known_image;}}
 int main() {
     using namespace fixture;
     namespace p=dingosdk::game::build::v20260929::native_pose;
@@ -105,6 +106,38 @@ int main() {
     for(std::size_t i=0;i<p::model_jobs.size();++i)put(base+p::model_jobs[i],p::model_job_prefixes[i]);
     auto& r=runtime();r.base=base;r.client={wants,visit};r.batch={batch,batch,batch};r.submit=submit;
     check(!start(base,r.client) && !r.attempted,"unsupported executable never attempts native hooks");
+    namespace property=dingosdk::game::build::v20260929::animation_values;
+    const auto read=[](auto at,auto& value){return memory::peek(at,value);};
+    put(base+property::bool_setter,property::bool_setter_prefix);
+    put(base+property::bool_cell,property::bool_cell_prefix);
+    check(!prepare_properties(base) && !r.booleans.bound(base),
+          "unsupported executable cannot prepare native publication");
+    known_image=true;
+    check(!start(base,r.client) && !r.attempted && !hook_preparations,
+          "animation hooks require earlier property authentication");
+    for(const auto target:{property::bool_setter,property::bool_cell}) {
+        r.booleans={};
+        put(base+target,std::uint8_t{0xe9});
+        check(!prepare_properties(base) && !r.booleans.bound(base),
+              "a patched first observation cannot authenticate native property code");
+        put(base+property::bool_setter,property::bool_setter_prefix);
+        put(base+property::bool_cell,property::bool_cell_prefix);
+        check(!prepare_properties(base) && !r.booleans.bound(base),
+              "failed startup authentication cannot be repaired by a later observation");
+    }
+    r.booleans={};
+    check(prepare_properties(base) && r.booleans.bound(base) && !r.ready && !hook_preparations,
+          "startup preparation authenticates code without hooks or animation ownership");
+    // Reproduce S14's ordering: the trainer's owned lookup hook is installed
+    // only after its original implementation was authenticated at startup.
+    put(base+property::bool_cell,std::uint8_t{0xe9});
+    NativeBoolCommitFunctions late;
+    check(!late.bind(read,base),"a pristine-byte check after the cell hook reproduces S14 refusal");
+    check(prepare_properties(base) && r.booleans.bound(base) && !r.attempted && !hook_preparations,
+          "the prepared same-image contract survives subsequent SDK instrumentation");
+    check(!prepare_properties(base+8) && r.booleans.bound(base) && !r.booleans.bound(base+8),
+          "preparation cannot rebind authenticated code to a different image");
+    known_image=false;
     check(r.jobs.bind([](auto at,auto& value){return memory::peek(at,value);},base),"runtime pins bind in real memory");
     r.ready.store(true);before_level_transition(13);
     for(route=0;route<3;++route)for(mode=0;mode<8;++mode) {

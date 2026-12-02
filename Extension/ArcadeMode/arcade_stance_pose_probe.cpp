@@ -18,7 +18,7 @@ namespace c=game::build::v20260929::arcade_stance;
 constexpr char clip_name[]="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01";
 constexpr std::array<std::uint32_t,4> clip_guid{0x9a95b21f,0xfead8bd0,0x1fb2959a,0xadfed08b};
 struct Physical {
-    std::array<float,3> left{},right{},velocity{},axis{},center{},hips_forward{};
+    std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{};
     NoBailSkater owner{};
     std::uint64_t at{},sequence{};
     std::uint32_t state{};
@@ -38,7 +38,8 @@ Physical physical(const NoBailSkater& owner) noexcept {
     for(unsigned i=0;i<3;++i) {
         result.left[i]=pose->left_foot[12+i];result.right[i]=pose->right_foot[12+i];
         result.axis[i]=pose->board_reference[8+i];result.center[i]=pose->board_reference[12+i];
-        result.hips_forward[i]=pose->hips[8+i];
+        // This is the physical bone basis, not authenticated anatomical facing.
+        result.hips_axis_z[i]=pose->hips[8+i];
     }
     return result;
 }
@@ -169,14 +170,14 @@ void tick() noexcept {
         };
         log_reach("before",row.reach_before);log_reach("after",row.reach_after);
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_forward={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
+            "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_axis_z={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
             epoch,row.at,row.serial,row.level,row.elapsed,row.delta,row.weight,row.attempted,row.restoring,
             s.asset,s.controller,s.stage,s.asset_readable,s.asset_type,s.asset_compartment,s.asset_tags,
             s.actual_guid[0],s.actual_guid[1],s.actual_guid[2],s.actual_guid[3],s.constructed,s.tagless,s.advanced,s.before,s.after,s.submission.composed,
             s.submission.source_current_after_return,s.retired,b.at,b.sequence,b.state,b.known,b.left[0],b.left[1],b.left[2],
             b.right[0],b.right[1],b.right[2],b.velocity[0],b.velocity[1],b.velocity[2],
             b.axis[0],b.axis[1],b.axis[2],b.center[0],b.center[1],b.center[2],
-            b.hips_forward[0],b.hips_forward[1],b.hips_forward[2],a.at,a.sequence,a.known,
+            b.hips_axis_z[0],b.hips_axis_z[1],b.hips_axis_z[2],a.at,a.sequence,a.known,
             a.left[0],a.left[1],a.left[2],a.right[0],a.right[1],a.right[2]);
     }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,

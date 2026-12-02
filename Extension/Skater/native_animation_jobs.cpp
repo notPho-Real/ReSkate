@@ -189,14 +189,25 @@ NativeBoolCommitReceipt commit_bool(NativeBoolCommit& commit,const Job& job,cons
         r.booleans,[&]{return current_job(job);},[&]{return find_resident(name);},commit,
         r.base,job.native.view,guid,serial,source,target);
 }
+bool prepare_properties(std::uintptr_t base) noexcept {
+    auto& r=runtime();std::lock_guard lock(r.install);
+    if(r.booleans.bound(base))return true;
+    if(r.attempted || (r.base && r.base!=base) || !supported_build::running_image_matches(base))return false;
+    r.base=base;
+    // The trainer later instruments this cell lookup through the hook service.
+    // Authenticate the original implementation before that owned hook exists;
+    // do not interpret its Detours jump as an unknown native implementation.
+    return r.booleans.bind([](auto at,auto& out){return memory::peek(at,out);},base);
+}
 bool start(std::uintptr_t base,Client client) noexcept {
     auto& r=runtime();std::lock_guard lock(r.install);
     if(r.attempted)return r.ready.load(std::memory_order_acquire) && r.base==base && r.client==client;
-    if(!client.interested || !client.visit || !supported_build::running_image_matches(base))return false;
+    if(!client.interested || !client.visit || !supported_build::running_image_matches(base) ||
+       !r.booleans.bound(base))return false;
     r.attempted=true;r.base=base;r.client=client;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base) ||
-       !r.booleans.bind(read,base) || !r.assets.bind(read,base))return false;
+       !r.assets.bind(read,base))return false;
     auto unload_bytes=a::asset_unload_prefix;
     if(!read(base+a::asset_unload,unload_bytes) || unload_bytes!=a::asset_unload_prefix)return false;
     const std::array<void*,5> replacements{reinterpret_cast<void*>(&batch_hook<0>),

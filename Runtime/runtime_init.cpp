@@ -148,6 +148,12 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
             dingosdk::logging::Channel::runtime, "File logging is unavailable; console and debugger output remain active.");
         if (!validate_image(r.base))
             return stop_startup(dingosdk::logging::Level::critical, dingosdk::logging::Channel::runtime, "Game image validation failed.");
+        // Authenticate shared native property code before any SDK observer can
+        // instrument its cell lookup. This neither installs animation hooks nor
+        // admits gameplay; the original local job still owns every operation.
+        const bool animation_properties=dingosdk::native_animation_jobs::prepare_properties(r.base);
+        record("{\"event\":\"native_animation_properties_prepared\",\"active\":" +
+            std::string(animation_properties ? "true" : "false") + "}");
         // Before anything is merged or opened in the folder: one game in it at a time
         // (game_instance.h). The launcher checks first; this is two started at the same moment.
         {

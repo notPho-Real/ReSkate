@@ -43,6 +43,21 @@ inline unsigned run() {
         memory.put(local_page+5,static_cast<std::uint8_t>(source));memory.put(parent_page+5,static_cast<std::uint8_t>(source));
         return memory;
     };
+    {
+        auto memory=fixture(0,false);auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativeBoolCommitFunctions prepared;
+        check(prepared.bind(read,image),"property startup authenticates original supported bytes");
+        memory.put(image+a::bool_cell,std::uint8_t{0xe9});
+        NativeBoolCommitFunctions late;
+        check(!late.bind(read,image),"late binding reproduces refusal after cell lookup instrumentation");
+        check(prepared.bind(read,image) && prepared.bound(image),
+              "earlier authenticated implementation remains available through the SDK hook");
+        check(!prepared.bind(read,image+8) && prepared.bound(image),
+              "an authenticated contract cannot rebind to another image");
+        memory.put(image+a::bool_cell,a::bool_cell_prefix);
+        check(!late.bind(read,image) && !late.bound(image),
+              "a rejected first implementation cannot be retried later");
+    }
     for(unsigned origin=0;origin<3;++origin)for(bool source:{false,true}) {
         auto memory=fixture(origin,source);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativeBoolCommitFunctions binding;check(binding.bind(read,image),"setter and cell ownership bytes authenticate");
