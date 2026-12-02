@@ -5,9 +5,9 @@
 #include <bit>
 
 namespace dingosdk::crash_report {
-// Stuck-load captures inspect a running process. A VA clone keeps its stacks
-// and referenced memory stable while DbgHelp writes the dump. Resolve the API
-// optionally so hosts without PSS retain the existing live capture path.
+// Helper captures inspect a process whose other threads may still run. A VA
+// clone keeps stacks and referenced memory stable while DbgHelp writes the dump.
+// Resolve the API optionally so hosts without PSS retain live capture.
 class DumpSnapshot {
 public:
     DumpSnapshot(HANDLE process, bool requested) noexcept {

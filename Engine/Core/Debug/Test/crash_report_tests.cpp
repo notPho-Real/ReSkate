@@ -80,7 +80,7 @@ void endpoint_checks() {
 void dump_snapshot_checks() {
     DumpSnapshot disabled(GetCurrentProcess(), false);
     check(!disabled.captured() && disabled.handle(GetCurrentProcess()) == GetCurrentProcess(),
-        "Normal crash capture unexpectedly clones the process");
+        "Disabled snapshot unexpectedly clones the process");
     MINIDUMP_CALLBACK_INPUT input{};
     MINIDUMP_CALLBACK_OUTPUT output{};
     input.CallbackType = IsProcessSnapshotCallback;
@@ -366,6 +366,15 @@ void crash_check(const std::filesystem::path& root, Mode mode) {
     check(MiniDumpReadDumpStream(bytes.data(), ExceptionStream, &stream, &data, &size) != FALSE, "Minidump exception stream missing");
     const auto* exception = static_cast<const MINIDUMP_EXCEPTION_STREAM*>(data);
     check(size >= sizeof(*exception) && exception->ExceptionRecord.ExceptionCode == test_exception, "Wrong exception captured");
+    const auto captured_context = exception->ThreadContext;
+    check(captured_context.DataSize >= sizeof(CONTEXT) && captured_context.Rva <= bytes.size() &&
+        sizeof(CONTEXT) <= bytes.size() - captured_context.Rva, "Crash dump lacks its captured context");
+    check(reinterpret_cast<const CONTEXT*>(bytes.data() + captured_context.Rva)->Rip != 0,
+        "Crash dump has no faulting instruction pointer");
+    if (mode != Mode::native)
+        check(MiniDumpReadDumpStream(bytes.data(), ThreadListStream, &stream, &data, &size) != FALSE &&
+            static_cast<const MINIDUMP_THREAD_LIST*>(data)->NumberOfThreads >= 2,
+            "Helper crash snapshot lacks the other running threads");
     check(MiniDumpReadDumpStream(bytes.data(), ModuleListStream, &stream, &data, &size) != FALSE, "Minidump module list missing");
     check(Json::parse(read(dump.wstring() + L".json")).at("application").string() == "ReSkate", "Crash attributes missing");
     check(Json::parse(read(dump.wstring() + L".json")).at("capture.source").string() ==
@@ -379,6 +388,9 @@ void crash_check(const std::filesystem::path& root, Mode mode) {
     check(Json::parse(read(dump.wstring() + L".json")).at("attachment.log").string() == "complete" &&
         read(log_attachment_path(dump)) == log, "Crash did not snapshot its session log");
     const auto tags = Json::parse(read(dump.wstring() + L".json"));
+    if (mode != Mode::native)
+        check(tags.value("capture.snapshot", "") == "true" && tags.value("capture.snapshot_error", "") == "0",
+            "Helper crash fixture did not capture a process snapshot");
     const auto site = tags.at("crash.site").string();
     // (The fixture raises its exception, so it happens in RaiseException.)
     check(site.starts_with("KERNELBASE.dll+0x") && site.size() > 17, "Crash site not tagged");
@@ -549,6 +561,9 @@ int wmain(int argc, wchar_t** argv) {
             auto* const volatile marker = new std::array<char, 64>;
             fill_marker(*marker);
             const ULONG_PTR arguments[]{reinterpret_cast<ULONG_PTR>(marker)};
+            // The exception handler blocks only this thread. Capture must retain
+            // both its original exception context and the independent worker.
+            std::jthread worker([](std::stop_token stop) { while (!stop.stop_requested()) Sleep(10); });
             RaiseException(test_exception, EXCEPTION_NONCONTINUABLE, 1, arguments);
             return 3;
         }

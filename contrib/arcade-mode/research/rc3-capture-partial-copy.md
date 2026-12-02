@@ -47,3 +47,27 @@ constructs and streams the actual envelope. The envelope validator, PSS capture,
 dump flags and all native content checks remain unchanged. Full Windows CI
 must pass before deployment. Early failed-fixture logs are now uploaded before
 the full build so a future failure can be diagnosed without waiting for it.
+
+## Direct capture also requires a stable process view
+
+RC5.1 run46933024662 at2a494ed8 compiled all configured Windows targets and
+passed137/138 integration tests. Both the early and full crash fixture failed
+in direct mode0 with source0, stagewrite and HRESULT0x8007012b. Targeted58/58
+and independent Windows preflight150/150 passed. No candidate was published.
+This is distinct from the earlier stuck-load-only snapshot correction.
+
+The helper now uses its existing PSS snapshot for direct and fatal capture too.
+The faulting thread waits for capture acknowledgment, but other threads can
+still change memory; repeating a live dump does not stabilize those reads.
+This follows the same documented snapshot mechanism linked above. The precise
+unreadable address is not established, so Windows execution must test this
+mechanism-level correction. Original dump flags, exception information, bounded
+retries, failure reporting and unavailable-PSS live fallback remain intact.
+Imported game dumps remain imported without a new capture. Snapshot metadata
+is published as string tags for every report.
+
+The actual Windows fixture now requires a snapshot for direct and fatal helper
+captures, the original exception and instruction context, another running
+thread and the existing stack-referenced heap marker. No missing-memory option,
+weaker flags or test exclusion is introduced. Run this focused native fixture
+before rebuilding the runtime; this host cannot execute Windows PSS.
