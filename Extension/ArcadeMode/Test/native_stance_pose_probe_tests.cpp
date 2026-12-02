@@ -50,7 +50,7 @@ std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const cha
         [&](const auto& property){return std::string_view(property.name)==name && property.guid==guid;});
     check(found!=expected.end(),"riding property names retain exact supported asset identities");
     if(!property_mode)return std::nullopt;
-    bool value=property_mode>=3?(!pair_published && (std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored" ||
+    bool value=property_mode>=3?(((!pair_published && std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored") ||
         std::string_view(name)=="Animation/Dingo/Bool.Anim.BoardBackwards")):std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored";
     if(changed_property && static_cast<unsigned>(found-expected.begin())+1==changed_property)value=!value;
     return NativeBoolObservation{value,property_mode==1 || property_mode==3?job.native.view:job.native.view+0x1000};
@@ -110,12 +110,12 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
           "paired publication retains the exact native job owner and transaction serial");
     check(std::string_view(names[0])=="Animation/Dingo/Bool.Anim.Mirrored" &&
           std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
-          changes[0].source && !changes[0].target && changes[1].source && !changes[1].target,
-          "only the captured native pair is requested through the setter interface");
+          changes[0].source && !changes[0].target && changes[1].source && changes[1].target,
+          "mirroring changes while the occupied board property is retained without a setter");
     if(off_during_pair) {
         // Execute the real paired-publication algorithm against the existing
         // memory fixture. OFF arrives after the first native setter, before
-        // its readback and the second setter; no successful pair is synthesized.
+        // its readback and invariant check; no successful result is synthesized.
         namespace pair=arcade_mode::native_bool_pair_commit_test;
         auto memory=pair::fixture(true,true);bool owned=true;
         for(unsigned i=0;i<2;++i)memory.put(pair::descriptors[i]-pair::c::asset_guid_prefix,changes[i].guid);
@@ -130,15 +130,16 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
         const auto receipt=publisher.publish([&](auto at,auto& value){return memory.read(at,value);},calls,
             [&]{return owned && client.interested();},[](std::size_t i){return pair::descriptors[i];},
             pair::base,pair::view,serial,changes);
-        check(calls.count==(commit_fault==2?1u:2u) && receipt.complete==(commit_fault==0) &&
+        check(calls.count==1 && receipt.complete==(commit_fault==0) &&
               receipt.quarantined==(commit_fault==2),
               "OFF preserves an owned pair, but actual native owner loss still stops and quarantines it");
         pair_published=receipt.complete;return receipt;
     }
     NativeBoolPairCommitReceipt receipt;receipt.serial=serial;receipt.prepared=true;receipt.owner_current=true;
     receipt.complete=commit_fault==0;receipt.quarantined=commit_fault==2;
-    for(unsigned i=0;i<2;++i){receipt.properties[i].attempted=commit_fault!=1;
-        receipt.properties[i].published=receipt.complete || (commit_fault==2 && i==0);}
+    receipt.retained[1]=true;receipt.target_verified={receipt.complete,receipt.complete};
+    receipt.properties[0].attempted=commit_fault!=1;
+    receipt.properties[0].published=receipt.complete || commit_fault==2;
     pair_published=receipt.complete;return receipt;
 }
 }

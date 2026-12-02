@@ -239,16 +239,19 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
                     if(!p.stable_at){p.stable_at=row.before.at;p.stable_step=row.before.sequence;}
                     else if(row.before.sequence>p.stable_step && row.before.at>=p.stable_at && row.before.at-p.stable_at>=50) {
                         // OFF revokes new work immediately, then waits for this
-                        // transaction lock. Once this pair starts, keep its job
-                        // lease through both setters so OFF alone cannot split
-                        // it. The service still checks native owner, view and
+                        // transaction lock. Once publication starts, keep its job
+                        // lease through the setter and retained-property check.
+                        // The service still checks native owner, view and
                         // level lifetime independently before every operation.
                         p.publishing.store(true,std::memory_order_release);
                         if(p.until.load(std::memory_order_acquire)==until && GetTickCount64()<=until) {
+                            // S24 changed both values and reversed the native motion
+                            // frame. Retain the board property explicitly while testing
+                            // the existing mirroring setter at the same physical gate.
                             row.commit_attempted=true;
                             row.commit=native_animation_jobs::commit_bool_pair(p.publisher,job,
                                 {riding_properties[1].name,riding_properties[2].name},
-                                {{{riding_properties[1].guid,true,false},{riding_properties[2].guid,true,false}}},p.epoch);
+                                {{{riding_properties[1].guid,true,false},{riding_properties[2].guid,true,true}}},p.epoch);
                             p.commit_quarantined=row.commit.quarantined;
                             p.committed=row.commit.complete && row.commit.owner_current && !row.commit.quarantined;
                             p.failed=!p.committed;
@@ -311,10 +314,10 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
     p.until.store(p.started+1500,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} property_pair_published=false commit_endpoint={}.",
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} property_transaction_complete=false commit_endpoint={}.",
         p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+1500,p.admitted_step,commit_endpoint);
     if(commit_endpoint)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=RegularNatural pair=Mirrored,BoardBackwards support_verified=false native_acceptance=false.",p.epoch);
+        "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=RegularNatural changed=Mirrored retained=BoardBackwards support_verified=false native_acceptance=false.",p.epoch);
     return true;
 }
 void cancel() noexcept {
@@ -356,10 +359,10 @@ void tick() noexcept {
             epoch,row.serial,s.held,row.physical_ready,row.endpoint_returned_at,row.endpoint_source_step,
             row.stable_at,row.stable_step,b.sequence,b.at,b.up[0],b.up[1],b.up[2]);
         if(row.commit_attempted)logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE COMMIT: epoch={} job={} physical_step={} physical_at={} view=0x{:x} prepared={} first_attempted={} first_published={} second_attempted={} second_published={} owner_current={} complete={} quarantined={} support_verified=false native_acceptance=false.",
+            "ARCADE STANCE COMMIT: epoch={} job={} physical_step={} physical_at={} view=0x{:x} prepared={} first_attempted={} first_published={} first_retained={} first_target_verified={} second_attempted={} second_published={} second_retained={} second_target_verified={} owner_current={} complete={} quarantined={} support_verified=false native_acceptance=false.",
             epoch,row.serial,b.sequence,b.at,row.property_job_view,row.commit.prepared,
-            row.commit.properties[0].attempted,row.commit.properties[0].published,
-            row.commit.properties[1].attempted,row.commit.properties[1].published,
+            row.commit.properties[0].attempted,row.commit.properties[0].published,row.commit.retained[0],row.commit.target_verified[0],
+            row.commit.properties[1].attempted,row.commit.properties[1].published,row.commit.retained[1],row.commit.target_verified[1],
             row.commit.owner_current,row.commit.complete,row.commit.quarantined);
         const auto log_reach=[&](const char* phase,const Reach& value) {
             logging::log(logging::Level::info,logging::Channel::skater,
@@ -419,7 +422,7 @@ void tick() noexcept {
             a.left[0],a.left[1],a.left[2],a.right[0],a.right[1],a.right[2]);
     }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE END: epoch={} at={} elapsed={} restoration_forwarded={} cancelled={} deadline_expired={} level_departed={} failed={} retired={} dropped={} physical_acceptance=unverified property_pair_published={}.",
+        "ARCADE STANCE POSE END: epoch={} at={} elapsed={} restoration_forwarded={} cancelled={} deadline_expired={} level_departed={} failed={} retired={} dropped={} physical_acceptance=unverified property_transaction_complete={}.",
         epoch,at,elapsed,complete,cancelled,expired,departed,failed,retired,dropped,committed);
     if(ended && commit_requested)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE COMMIT END: epoch={} committed={} original_forwarded={} quarantined={} persistent_result=unverified native_acceptance=false.",

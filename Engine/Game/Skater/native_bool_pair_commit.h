@@ -9,10 +9,13 @@ struct NativeBoolChange {
 struct NativeBoolPairCommitReceipt {
     std::uint64_t serial{};
     std::array<NativeBoolCommitReceipt,2> properties{};
+    std::array<bool,2> retained{},target_verified{};
     bool prepared{},complete{},owner_current{},quarantined{};
     bool attempted() const noexcept {return properties[0].attempted || properties[1].attempted;}
 };
-// Two dependent native properties, published in one caller-owned animation job.
+// Two dependent native properties checked in one caller-owned animation job.
+// An unchanged source/target is a retained invariant, never a setter call. At
+// least one property must change; its receipt stays distinct from the invariant.
 // This is not an atomic setter: an incomplete attempt is explicit and quarantines
 // this publisher. It never compensates by copying old bits or retries a partial
 // change. The caller must retain the receipt through its native recovery path.
@@ -32,7 +35,7 @@ public:
         if(quarantined_ || !serial || serial<=last_serial_)return result;
         last_serial_=serial;
         if(!current() || !calls.bound(base) || changes[0].guid==changes[1].guid ||
-           changes[0].source==changes[0].target || changes[1].source==changes[1].target)return result;
+           (changes[0].source==changes[0].target && changes[1].source==changes[1].target))return result;
         std::array<std::uintptr_t,2> descriptors{},cells{};
         std::array<std::uint32_t,2> keys{};
         for(std::size_t i=0;i<2;++i) {
@@ -70,16 +73,22 @@ public:
         // nor descriptor defaults may stand in for the exact local source pair.
         if(!identity() || !matches(0,changes[0].source) || !matches(1,changes[1].source))return result;
         result.prepared=true;
+        for(std::size_t i=0;i<2;++i)result.retained[i]=changes[i].source==changes[i].target;
         for(std::size_t i=0;i<2;++i) {
             if(!identity() || !matches(i,changes[i].source) ||
                (i && !matches(0,changes[0].target)))break;
+            if(result.retained[i])continue;
             result.properties[i]=commits_[i].publish(read,calls,identity,base,descriptors[i],view,
                 serial,changes[i].source,changes[i].target);
             if(!result.properties[i].published)break;
         }
         result.owner_current=current();
-        result.complete=result.properties[0].published && result.properties[1].published &&
-            result.owner_current && identity() && matches(0,changes[0].target) && matches(1,changes[1].target);
+        if(result.owner_current && identity())
+            for(std::size_t i=0;i<2;++i)result.target_verified[i]=matches(i,changes[i].target);
+        result.complete=result.attempted() && result.owner_current &&
+            (result.retained[0] || result.properties[0].published) &&
+            (result.retained[1] || result.properties[1].published) &&
+            result.target_verified[0] && result.target_verified[1] && identity();
         if(result.attempted() && !result.complete)quarantined_=true;
         result.quarantined=quarantined_;
         return result;

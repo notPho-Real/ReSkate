@@ -2295,3 +2295,47 @@ remain unavailable. S24's frozen endpoint probe already uses original physics
 timestamps and does not execute this coordinator; its diagnostic source stays
 964ba11b. No extra DLL build or hardware trial is required for this correction
 before S24. Production integration must include it.
+
+
+### S24 release failure and retained board-frame candidate
+
+The original S24 endpoint sequence advanced positively, exchanged physical foot
+lead, and published both local native properties. Both setter receipts completed
+at job16. On job17 the native motion target reversed relative to world travel and
+RidingFakie became true. The physical board-body8 axis and world velocity remained
+coherent during the bounded native window. Foot lead briefly returned at the next
+physics step, then became opposite again. A later external sample showed Mirrored
+restored and a live recovery weight. Its slower, reversed velocity is not causally
+attributed by these observations. This is a failed persistence result, not Switch
+acceptance. Core closed the session and restored the exact prior installation;
+all214 rollback sets remain preserved.
+
+Static tracing explains an additional coordinate dependency. Ground updates mark
+the rig placement frame for rebuilding on every step. The placement compensation
+uses the evaluated, calibrated board-root pose, then composes the motion component
+frame. The fixed physical board reference is a separate publication. S24's
+external evaluated board-root and placement rotations changed by approximately a
+half-turn while its physical board reference stayed fixed. These external snapshots
+are not atomic original-job evidence. The exact calibrated root-map entry remains
+unverified; no new call or write to this path is authorized by the trace.
+
+RouteC remains the selected physical trajectory. The next bounded candidate
+changes only Mirrored at the demonstrated endpoint and retains BoardBackwards as
+an authenticated local invariant. Preserving their XOR was not sufficient evidence
+for changing the board-frame property. The revised recipe tests that dependency;
+it does not assert that a mirroring setter alone establishes physical stance.
+No fakie provider, timer, pose, heading, velocity or derived input bit is written.
+The authored clip, parent conversion, original physics gate and deadline stay the
+same. Original-graph release must still retain the physical target, native state,
+support and downstream behavior before production integration is enabled.
+
+The shared native transaction now distinguishes a retained invariant from an
+actual setter receipt. It verifies both postconditions and quarantines any partial
+attempt without compensating writes. Both unchanged targets are refused. Focused
+coverage exercises both invariant positions and polarities, repeated transitions,
+duplicate serials, changed cells, missing occupancy and owner loss. The actual
+bounded callback retains its OFF and original-submission cancellation checks.
+The focused transaction passes354 checks and the callback passes91730 checks with
+strict warnings, AddressSanitizer and UndefinedBehaviorSanitizer. These fixtures
+do not establish native gameplay. A rebuilt Windows candidate and a coordinated
+native persistence result remain required.

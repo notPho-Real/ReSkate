@@ -91,7 +91,7 @@ inline unsigned run() {
         if(fault==6)m.put(descriptors[1]-c::asset_guid_prefix,NativePropertyGuid{});
         if(fault==7)m.put(descriptors[1]+a::key,std::uint32_t{0x02006000});
         if(fault==8)change[1].source=true;
-        if(fault==9)change[1].target=false;
+        if(fault==9){change[0].target=false;change[1].target=false;}
         if(fault==10)m.put(base+a::bool_secondary+a::bool_setter_slot,base+a::bool_setter+1);
         if(fault==11)m.put(descriptors[1]+a::key,std::uint32_t{0x017ff000});
         if(fault==12)m.put(page+6,std::uint8_t{2});
@@ -109,6 +109,50 @@ inline unsigned run() {
                   base,view,1,change).attempted() && !calls.count,
                   "preflight failure consumes the original serial even if ownership returns");
         }
+    }
+    // A retained property is authenticated before and after the real setter.
+    // It cannot be synthesized as another successful native publication.
+    for(unsigned retained=0;retained<2;++retained)for(bool source:{false,true})
+        for(bool invariant:{false,true}) {
+        const unsigned changed=1-retained;
+        auto m=fixture(retained?source:invariant,retained?invariant:source);
+        bool owned=true;Calls calls{m,owned};NativeBoolPairCommit pair;
+        auto read=[&](auto at,auto& value){return m.read(at,value);};
+        for(unsigned serial=1;serial<=8;++serial) {
+            std::array<NativeBoolChange,2> change{};
+            change[retained]={guids[retained],invariant,invariant};
+            change[changed]={guids[changed],source,!source};
+            const auto r=pair.publish(read,calls,[&]{return owned;},[](std::size_t i){return descriptors[i];},base,view,serial,change);
+            check(r.complete && !r.quarantined && r.retained[retained] && !r.retained[changed] &&
+                  r.target_verified[0] && r.target_verified[1],"one setter and one retained invariant establish distinct postconditions");
+            check(calls.count==serial && r.properties[changed].published &&
+                  !r.properties[retained].attempted && !r.properties[retained].published,
+                  "retained invariant never invokes a setter or fabricates a publication receipt");
+            check(!pair.publish(read,calls,[&]{return owned;},[](std::size_t i){return descriptors[i];},base,view,serial,change).attempted() &&
+                  calls.count==serial,"duplicate request cannot repeat the single setter");
+            source=!source;
+        }
+    }
+    for(unsigned retained=0;retained<2;++retained)for(unsigned fault=0;fault<5;++fault) {
+        auto m=fixture();bool owned=true;NativeBoolPairCommit pair;
+        struct GuardCalls:Calls {
+            unsigned retained{},guard_fault{};
+            std::uintptr_t publish(std::uintptr_t secondary,std::uintptr_t local,bool target) {
+                const auto cell=Calls::publish(secondary,local,target);
+                if(guard_fault==0)memory.put(page+5+retained,std::uint8_t{1});
+                if(guard_fault==1)memory.put(descriptors[retained]+a::key,std::uint32_t{0x01007000});
+                if(guard_fault==2)memory.put(page+a::occupied,std::uint32_t{1u<<(6-retained)});
+                if(guard_fault==3)owned=false;
+                return guard_fault==4?parent:cell;
+            }
+        } calls{{m,owned}};
+        calls.retained=retained;calls.guard_fault=fault;
+        std::array<NativeBoolChange,2> change{{{guids[0],false,true},{guids[1],false,true}}};
+        change[retained].target=false;
+        const auto r=pair.publish([&](auto at,auto& value){return m.read(at,value);},calls,[&]{return owned;},
+            [](std::size_t i){return descriptors[i];},base,view,1,change);
+        check(r.attempted() && calls.count==1 && !r.complete && r.quarantined && !pair.available(),
+              "changed or unreadable retained invariant after the setter quarantines without a compensating write");
     }
     return checks;
 }
