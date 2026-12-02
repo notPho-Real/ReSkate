@@ -24,6 +24,7 @@ def generate(root,variant='current'):
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     generated=module.generated(TREE)
     source=generated['current.cpp']
+    source='#include "Extension/Skater/native_body_motion.h"\nnamespace native_body_motion=dingosdk::native_body_motion;\n'+source
     mode=(TREE/'Extension/ArcadeMode/arcade_mode.cpp').read_text()
     reverse_mask=module.between(mode,'        if (result.suppress_reverse) left_y = 0;',
                                '        // The inspected guide stance')
