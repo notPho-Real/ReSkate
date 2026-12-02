@@ -72,6 +72,25 @@ inline unsigned run() {
         check(!read_native_riding_pose(read,base,core,rig),"malformed transforms and foreign physical bodies are refused");
     }
     memory=original;reads.clear();result=read_native_riding_pose(read,base,core,rig);
+    check(result && !result->world_motion_target,"missing rig target does not replace or invalidate physical pose");
+    namespace source=game::build::v20260929::client_source_spawn;
+    const auto target_at=rig+source::rig_world_motion_target;
+    auto target=matrix(3,7);target[0]=target[10]=-1;
+    put(target_at,target);reads.clear();result=read_native_riding_pose(read,base,core,rig);
+    check(result && result->world_motion_target==target && result->hips[10]==1 &&
+          result->board_reference[10]==1,"native target preserves its own coordinate frame independently of body and board");
+    for(unsigned fault=0;fault<5;++fault) {
+        auto invalid=target;unavailable=changed=0;reads.clear();
+        if(fault==0)unavailable=target_at;
+        if(fault==1)changed=target_at;
+        if(fault==2)invalid[12]=std::numeric_limits<float>::quiet_NaN();
+        if(fault==3)invalid[0]=0;
+        if(fault==4)invalid[1]=1;
+        put(target_at,invalid);const auto observed=read_native_riding_pose(read,base,core,rig);
+        check(observed && !observed->world_motion_target,"unreadable, changing or malformed target remains unavailable");
+    }
+    unavailable=changed=0;memory=original;put(target_at,target);reads.clear();
+    result=read_native_riding_pose(read,base,core,rig);
     const NativeInputOwner owner{base,0x800000,core,0x900000,rig};
     const auto context=[](std::uint64_t at,std::uint64_t step) {
         InputNativeContext n{true,true,{1,1,1},step,at};n.flip={true,-1,0xa00000,100,0,0,step};return n;
@@ -81,6 +100,7 @@ inline unsigned run() {
         StancePhysicsSource source;auto n=context(100,1);n.flip.mode=mode;source.publish(owner,n,result,publication);
         check(source.publication(owner,n,100)->matches(false,false,false,false),"native publication keeps the original physics step");
         check(source.current(owner,n,100)!=nullptr,"physics source accepts the original input step");
+        check(source.current(owner,n,100)->world_motion_target==target,"native rig target stays on the original physics source clock");
         auto duplicate=*result;duplicate.left_foot[14]=9;source.publish(owner,n,duplicate,NativeRidingPublication{0xc00000,true,true,false,false});
         check(source.publication(owner,n,100)->packet==publication.packet,"duplicate poll cannot replace original publication");
         check(source.current(owner,n,100)->left_foot[14]==.3f,"duplicate publication cannot replace original-step physical evidence");

@@ -15,6 +15,9 @@ struct NativeRidingPose {
     std::uintptr_t rig_physics{},rig_bodies{},board_physics{},board_bodies{};
     Transform left_foot{},right_foot{},hips{},board_reference{};
     std::array<float,3> travel_velocity{};
+    // Native stance classification uses this rig target, not the hips or board
+    // basis. It is an animation/physics target, never physical pose authority.
+    std::optional<Transform> world_motion_target;
 };
 // Only call in the original local physics step after skater_physics::start has
 // authenticated the supported body-transform contract. No native method runs.
@@ -41,15 +44,19 @@ std::optional<NativeRidingPose> read_native_riding_pose(Reader&& read,
         {result.rig_bodies,result.rig_physics,skater_body::index(skater_body::Bone::right_foot),&result.right_foot},
         {result.rig_bodies,result.rig_physics,skater_body::index(skater_body::Bone::hips),&result.hips},
         {result.board_bodies,result.board_physics,source::reference_body_index,&result.board_reference}}};
+    const auto valid_transform=[](const NativeRidingPose::Transform& value) noexcept {
+        for(float v:value)if(!std::isfinite(v) || std::abs(v)>=100000)return false;
+        for(unsigned a=0;a<3;++a)for(unsigned c=0;c<=a;++c) {
+            float dot{};for(unsigned k=0;k<3;++k)dot+=value[a*4+k]*value[c*4+k];
+            if(std::abs(dot-(a==c?1.f:0.f))>=.05f)return false;
+        }
+        return true;
+    };
     for(const auto& b:bodies) {
         const auto at=b.pool+b.index*state::physics_body_size;std::uintptr_t owner{};
         if(!read(at+state::body_owner_offset,owner) || owner!=b.owner ||
            !read(at+body::body_transform_offset,*b.pose))return std::nullopt;
-        for(float v:*b.pose)if(!std::isfinite(v) || std::abs(v)>=100000)return std::nullopt;
-        for(unsigned a=0;a<3;++a)for(unsigned c=0;c<=a;++c) {
-            float dot{};for(unsigned k=0;k<3;++k)dot+=(*b.pose)[a*4+k]*(*b.pose)[c*4+k];
-            if(std::abs(dot-(a==c?1.f:0.f))>=.05f)return std::nullopt;
-        }
+        if(!valid_transform(*b.pose))return std::nullopt;
     }
     // The board motion root supplies travel; body8 supplies orientation. Their
     // velocities/frames are not interchangeable during rotation.
@@ -58,6 +65,13 @@ std::optional<NativeRidingPose> read_native_riding_pose(Reader&& read,
     if(!read(root+state::body_owner_offset,owner) || owner!=result.board_physics ||
        !read(root+state::body_velocity_offset,result.travel_velocity))return std::nullopt;
     for(float v:result.travel_velocity)if(!std::isfinite(v) || std::abs(v)>=1000)return std::nullopt;
+    // FE8BF0 consumes this world target when classifying evaluated foot targets.
+    // Keep it separate from rigid feet, world travel and the physical board8.
+    // Absence or a changing target must not erase an otherwise valid body pose.
+    NativeRidingPose::Transform target{},target_after{};
+    const auto target_at=rig+source::rig_world_motion_target;
+    if(read(target_at,target) && valid_transform(target) &&
+       read(target_at,target_after) && target_after==target)result.world_motion_target=target;
     std::uintptr_t after{};
     if(!read(rig+state::rig_physics_offset,after) || after!=result.rig_physics ||
        !read(result.rig_physics,after) || after!=base+state::rig_physics_vtable ||

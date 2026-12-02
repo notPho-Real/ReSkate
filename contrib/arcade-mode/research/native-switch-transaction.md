@@ -1401,3 +1401,23 @@ It requires no candidate install or controller input. Until that evidence is
 available, do not assume the selected sets cover AITrajectory or claim that
 exclusion fixes S19. Physical foot exchange, coherent support, persistent native
 commitment and downstream gesture acceptance remain required.
+
+
+### Native commitment coordinate source
+
+Candidate b7cdbe7f passed Windows runtime validation,57 targeted tests and150
+preflight tests in CI46829551095. Core owns the bounded S20 session; its prepared
+DLL and audit package remain frozen. No production stance acceptance is implied.
+
+The existing original-step rigid-pose reader now also retains the optional rig
+world motion target from the established client_source_spawn contract. This is
+the distinct frame consumed by the native foot-derived classifier; neither hips
+nor physical board8 substitutes for it. Finite orthonormal values must repeat
+unchanged within the owned read. Unreadable/changing targets stay unavailable
+without discarding valid rigid-body observations. Existing owner rechecks and
+physics-source lease rules still apply. This read-only addition grants no
+support, commitment or downstream consumer authority.
+
+Strict warnings plus ASan/UBSan pass9308 focused checks, including missing,
+changing and malformed targets and source-clock retention at30/60/120Hz.
+Windows validation of this addition is pending; S20 uses the unchanged b7cdbe7f.
