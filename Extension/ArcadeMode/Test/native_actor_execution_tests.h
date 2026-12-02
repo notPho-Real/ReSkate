@@ -944,7 +944,7 @@ inline unsigned run() {
         };
         check(!read_native_pose_trajectory_sets(changing,base,{provider,definition}),
               "descriptor replacement between snapshots refuses");
-        const std::array entries{p::blend_masked,p::mask_construct,p::mask_destroy,p::mask_evaluate,
+        const std::array mask_entries{p::blend_masked,p::mask_construct,p::mask_destroy,p::mask_evaluate,
             p::mask_kernel,p::trajectory_descriptor,p::delta_descriptor};
         const std::array prefixes{p::blend_masked_prefix,p::mask_construct_prefix,p::mask_destroy_prefix,
             p::mask_evaluate_prefix,p::mask_kernel_prefix,p::trajectory_descriptor_prefix,p::delta_descriptor_prefix};
@@ -952,7 +952,7 @@ inline unsigned run() {
         memory.put(base+p::mask_type+p::mask_kind_slot,base+p::mask_kind);
         memory.put(base+p::mask_kind,p::mask_kind_prefix);
         memory.put(base+p::blend_pair,p::blend_pair_prefix);
-        for(std::size_t i=0;i<entries.size();++i)memory.put(base+entries[i],prefixes[i]);
+        for(std::size_t i=0;i<mask_entries.size();++i)memory.put(base+mask_entries[i],prefixes[i]);
         const auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseBlendFunctions functions;
         check(functions.bind(read,base) && functions.trajectory_bound(base),"complete masked path authenticates");
@@ -967,7 +967,7 @@ inline unsigned run() {
             check(functions.bind(read,base) && !functions.trajectory_bound(base),"changed mask output kind refuses");
             memory.bytes[base+p::mask_kind+byte]^=1;
         }
-        for(auto entry:entries)for(std::size_t byte=0;byte<16;++byte) {
+        for(auto entry:mask_entries)for(std::size_t byte=0;byte<16;++byte) {
             memory.bytes[base+entry+byte]^=1;
             check(functions.bind(read,base) && !functions.trajectory_bound(base),
                   "every changed optional native byte disables masked calls but preserves ordinary blending");
