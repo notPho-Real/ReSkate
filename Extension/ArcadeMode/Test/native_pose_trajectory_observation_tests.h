@@ -18,14 +18,14 @@ inline Memory seed() {
     m.put(definition+p::trajectory_descriptor_fields[0],std::array<std::int32_t,5>{1,0,128,3,3});
     m.put(layout,std::array<std::int32_t,8>{-1,8,512,16,352,64,0,0});
     m.put(data,std::uint32_t{9});
-    constexpr std::array names{"AITrajectory.s","AITrajectory.q","AITrajectory.t"};
+    constexpr std::array names{"AITrajectory.t","AITrajectory.q","AITrajectory.LandingY"};
     for(unsigned i=0;i<3;++i) {
         const auto entry=layout+p::layout_entries+(i+4)*p::layout_entry_size;
-        m.put(entry+p::layout_entry_bytes,std::uint32_t{16});
+        m.put(entry+p::layout_entry_bytes,std::uint32_t{i==2?4u:16u});
         m.put(entry+p::layout_entry_offset,std::uint32_t{128+16*i});
         m.put(entry+p::layout_entry_name,std::uint32_t{1+15*i});
         m.put(entry+p::layout_entry_count,std::uint16_t{1});
-        for(unsigned j=0;j<15;++j)m.put(layout+352+1+15*i+j,names[i][j]);
+        for(unsigned j=0;j<std::strlen(names[i])+1;++j)m.put(layout+352+1+15*i+j,names[i][j]);
         m.put(data+p::pose_activity+3+i,std::uint8_t{static_cast<unsigned char>(i==1?0:255)});
         m.put(data+128+16*i,std::array<float,4>{0,0,0,1});
     }
@@ -74,8 +74,8 @@ inline unsigned run() {
         check((stage==NativePoseTrajectoryReadStage::complete)==result.has_value(),
               "refusal stage never claims a complete observation");
         if(fault<21)check(m.bytes==before,"observation never edits native data");
-        if(result)check(result->srt[1].activity==0 && result->srt[1].value[3]==1 &&
-                        result->srt[2].activity==255,"inactive values stay explicitly distinct from active channels");
+        if(result)check(result->channels[1].activity==0 && result->channels[1].value[3]==1 &&
+                        result->channels[2].activity==255,"inactive values stay explicitly distinct from active channels");
     }
     auto m=seed();
     m.put(pose+p::pose_layout,std::uint64_t{0x1000000000000000ULL|(layout-(pose+p::pose_layout))});
@@ -96,6 +96,14 @@ inline unsigned run() {
               "changed getter bytes refuse");
         m.bytes[base+p::definition_layout_get+i]^=1;
     }
+    auto old_order=seed();old_order.put(layout+352+1+13,'s');
+    check(!read_native_pose_trajectory_observation([&](auto at,auto& value){return old_order.read(at,value);},base,source),
+          "invented scale channel is not accepted as the native trajectory set");
+    auto scalar=seed();
+    for(unsigned i=4;i<16;++i)scalar.bytes.erase(data+160+i);
+    const auto exact=read_native_pose_trajectory_observation([&](auto at,auto& value){return scalar.read(at,value);},base,source);
+    check(exact && exact->channels[2].components==1 && exact->channels[2].value[1]==0 &&
+          exact->channels[0].components==4,"LandingY reads only its scalar bytes and never adjoining pose data");
     return checks;
 }
 }

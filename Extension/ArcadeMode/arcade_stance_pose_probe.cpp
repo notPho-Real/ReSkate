@@ -377,11 +377,11 @@ void tick() noexcept {
                 epoch,row.serial,phase,value.pose.has_value(),static_cast<unsigned>(value.stage),value.source.has_value(),value.source?value.source->view:0,
                 value.source?value.source->source_view:0,value.source?value.source->inheritance:0,
                 value.pose?value.pose->pose:0,value.pose?value.pose->definition:0);
-            if(value.pose)for(unsigned j=0;j<value.pose->srt.size();++j) {
-                const auto& channel=value.pose->srt[j];
+            if(value.pose)for(unsigned j=0;j<value.pose->channels.size();++j) {
+                const auto& channel=value.pose->channels[j];
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE STANCE TRAJECTORY CHANNEL: epoch={} job={} phase={} srt={} index={} offset={} activity={} value={},{},{},{}.",
-                    epoch,row.serial,phase,j,channel.index,channel.offset,channel.activity,
+                    "ARCADE STANCE TRAJECTORY CHANNEL: epoch={} job={} phase={} channel={} index={} offset={} components={} activity={} value={},{},{},{}.",
+                    epoch,row.serial,phase,j,channel.index,channel.offset,channel.components,channel.activity,
                     channel.value[0],channel.value[1],channel.value[2],channel.value[3]);
             }
         };

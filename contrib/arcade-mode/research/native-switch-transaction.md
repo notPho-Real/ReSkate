@@ -2358,3 +2358,19 @@ allowed small variation. A coherent later poll cannot repair an incoherent
 commitment witness. The production coordinator passes3381 strict sanitizer
 checks. S25 remains frozen atcc1aa6d7: its endpoint gate already has these limits
 and does not execute the production coordinator. Native acceptance remains open.
+
+
+### Trajectory observer follows the retained native set
+
+S24 retained unknown trajectory observations at the channel-read stage. The
+reader incorrectly expected scale, rotation and translation. The earlier local
+native definition audit identifies the actual set as AITrajectory.t,
+AITrajectory.q and AITrajectory.LandingY. The corrected reader follows that order,
+retains component counts, and reads LandingY as a scalar without consuming the
+next channel. Names, occupied activity, layout identity and widths remain checked;
+unsupported widths still return unknown. No mask, pose or native property changes.
+
+The reader passes84 sanitizer checks and the callback retains91730 passing
+checks. Corrected live values remain unverified. S25 stays frozen atcc1aa6d7 and
+retains its unavailable channel observations explicitly; original physical and
+motion-target observations still answer its selected persistence question.

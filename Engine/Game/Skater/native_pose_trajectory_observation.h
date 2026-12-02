@@ -2,6 +2,7 @@
 #include "Engine/Game/Skater/native_pose_source.h"
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 namespace dingosdk {
 // Evaluated channel activity and values, not rigid-body pose or support.
@@ -9,13 +10,14 @@ namespace dingosdk {
 enum class NativePoseTrajectoryReadStage : unsigned { source=1,definition,layout,channel,changed,complete };
 struct NativePoseTrajectoryObservation {
     struct Channel {
-        std::uint32_t index{},offset{};
+        std::uint32_t index{},offset{},components{};
         std::uint8_t activity{};
         std::array<float,4> value{};
         bool operator==(const Channel&) const=default;
     };
     std::uintptr_t pose{},definition{},layout{},data{};
-    std::array<Channel,3> srt{};
+    // Native set order: translation, rotation, landing height. No scale channel.
+    std::array<Channel,3> channels{};
     bool operator==(const NativePoseTrajectoryObservation&) const=default;
 };
 template<class Reader>
@@ -65,25 +67,31 @@ std::optional<NativePoseTrajectoryObservation> read_native_pose_trajectory_obser
            !read(out.data,count) || count!=static_cast<unsigned>(header[1]+1) ||
            trajectory[3]+2>header[1] || trajectory[3]<header[0])return std::nullopt;
         mark(NativePoseTrajectoryReadStage::channel);
-        constexpr std::array names{"AITrajectory.s","AITrajectory.q","AITrajectory.t"};
-        for(unsigned i=0;i<out.srt.size();++i) {
-            auto& channel=out.srt[i];channel.index=static_cast<unsigned>(trajectory[3])+i;
+        constexpr std::array<std::string_view,3> names{"AITrajectory.t","AITrajectory.q","AITrajectory.LandingY"};
+        constexpr std::array<std::uint32_t,3> sizes{16,16,4};
+        for(unsigned i=0;i<out.channels.size();++i) {
+            auto& channel=out.channels[i];channel.index=static_cast<unsigned>(trajectory[3])+i;
             const auto entry=out.layout+a::layout_entries+a::layout_entry_size*
                 static_cast<unsigned>(static_cast<std::int32_t>(channel.index)-header[0]);
             std::uint32_t bytes{},name{};std::uint16_t elements{};
-            std::array<char,15> actual{};
-            if(!read(entry+a::layout_entry_bytes,bytes) || bytes!=sizeof(channel.value) ||
+            const auto name_bytes=names[i].size()+1;
+            if(!read(entry+a::layout_entry_bytes,bytes) || bytes!=sizes[i] ||
                !read(entry+a::layout_entry_count,elements) || elements>1 ||
                !read(entry+a::layout_entry_offset,channel.offset) ||
                channel.offset<a::pose_activity+count || channel.offset%4 ||
-               channel.offset>static_cast<unsigned>(header[2])-sizeof(channel.value) ||
+               channel.offset>static_cast<unsigned>(header[2])-bytes ||
                !read(entry+a::layout_entry_name,name) ||
-               name>static_cast<unsigned>(header[5]) || sizeof(actual)>static_cast<unsigned>(header[5])-name ||
-               !read(out.layout+static_cast<unsigned>(header[4])+name,actual) ||
-               std::memcmp(actual.data(),names[i],actual.size()) ||
-               !read(out.data+a::pose_activity+channel.index,channel.activity) ||
-               !read(out.data+channel.offset,channel.value))return std::nullopt;
-            for(float value:channel.value)if(!std::isfinite(value))return std::nullopt;
+               name>static_cast<unsigned>(header[5]) || name_bytes>static_cast<unsigned>(header[5])-name ||
+               !read(out.data+a::pose_activity+channel.index,channel.activity))return std::nullopt;
+            for(std::size_t j=0;j<name_bytes;++j) {
+                char actual{};
+                if(!read(out.layout+static_cast<unsigned>(header[4])+name+j,actual) ||
+                   actual!=(j<names[i].size()?names[i][j]:'\0'))return std::nullopt;
+            }
+            channel.components=bytes/static_cast<std::uint32_t>(sizeof(float));
+            for(unsigned j=0;j<channel.components;++j)
+                if(!read(out.data+channel.offset+j*sizeof(float),channel.value[j]) ||
+                   !std::isfinite(channel.value[j]))return std::nullopt;
         }
         return out;
     };
