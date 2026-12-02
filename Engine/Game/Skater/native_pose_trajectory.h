@@ -8,9 +8,11 @@ struct NativePoseTrajectorySets {
     std::array<std::int32_t,2> indices{};
     bool operator==(const NativePoseTrajectorySets&) const=default;
 };
+enum class NativePoseTrajectoryActivity : std::uint8_t { excluded=0,active=0xff };
 template<class Reader>
 std::optional<NativePoseTrajectorySets> read_native_pose_trajectory_sets(
-        Reader&& read,std::uintptr_t base,const std::array<std::uintptr_t,2>& pair) noexcept {
+        Reader&& read,std::uintptr_t base,const std::array<std::uintptr_t,2>& pair,
+        NativePoseTrajectoryActivity expected=NativePoseTrajectoryActivity::active) noexcept {
     namespace a=game::build::v20260929::native_pose;
     if(!native_tag_binding_detail::pointer(base) ||
        !native_tag_binding_detail::pointer(pair[0]) ||
@@ -28,14 +30,14 @@ std::optional<NativePoseTrajectorySets> read_native_pose_trajectory_sets(
                !read(pair[1]+a::trajectory_descriptor_fields[i],descriptor) ||
                descriptor[0]<0 || static_cast<std::uint32_t>(descriptor[0])>=count ||
                !read(pair[0]+a::provider_channels+static_cast<std::uintptr_t>(descriptor[0]),active) ||
-               active!=0xff)return std::nullopt;
+               active!=static_cast<std::uint8_t>(expected))return std::nullopt;
             result.indices[i]=descriptor[0];
         }
         return result;
     };
     const auto first=snapshot(),second=snapshot();
     // Partial descriptors are legal elsewhere in native code, but insufficient
-    // to identify both active native trajectory sets here.
+    // to identify both native trajectory sets with the requested activity here.
     return first && second && *first==*second?first:std::nullopt;
 }
 }

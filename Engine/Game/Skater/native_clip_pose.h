@@ -133,8 +133,17 @@ public:
                 },request.exclude_trajectory);
             });
             result.constructed=initialized;
+            const auto current_profile=[&] {
+                if(!request.exclude_trajectory)return true;
+                std::array<std::uintptr_t,2> pair{},after{};
+                return read(execution_.controller()+a::controller_provider,pair[0]) &&
+                    read(execution_.controller()+a::controller_definition,pair[1]) &&
+                    pair[1]==source.definition && native_pose_trajectory_excluded(read,base,pair) &&
+                    read(execution_.controller()+a::controller_provider,after[0]) &&
+                    read(execution_.controller()+a::controller_definition,after[1]) && after==pair;
+            };
             std::uintptr_t tags{};
-            if(!initialized || !current_asset() ||
+            if(!initialized || !current_asset() || !current_profile() ||
                !read(execution_.controller()+a::controller_tag_bundle,tags) || tags)return std::nullopt;
             result.tagless=true;
             const std::array<std::uintptr_t,3> context{input.builder,view,0};
@@ -147,15 +156,15 @@ public:
             if(!pose)return std::nullopt;
             result.before=pose->before_tick;result.after=pose->after_tick;
             result.advanced=pose->advanced && result.before==request.start;
-            if(!result.advanced || !current_asset() ||
+            if(!result.advanced || !current_asset() || !current_profile() ||
                !read(execution_.controller()+a::controller_tag_bundle,tags) || tags)return std::nullopt;
             if(request.mirrored) {
                 result.stage=5;
-                if(!execution_.mirror_current(evaluating,calls.mirror,at,serial))return std::nullopt;
+                if(!execution_.mirror_current(evaluating,calls.mirror,at,serial) || !current_profile())return std::nullopt;
             }
             result.stage=6;
             const auto blended=execution_.blend_original(evaluating,calls.blend,at,serial,input.job,request.weight,request.preserve_trajectory);
-            return current_asset()?blended:std::nullopt;
+            return current_asset() && current_profile()?blended:std::nullopt;
         });
         // The synchronous original submission has now consumed the pose job.
         // Releasing before finish returned would invalidate its retained inputs.

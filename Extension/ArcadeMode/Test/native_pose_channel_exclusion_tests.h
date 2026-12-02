@@ -55,6 +55,35 @@ inline unsigned run() {
                   "a configured provider cannot be edited a second time");
         }
     }
+    for(unsigned fault=0;fault<12;++fault) {
+        Memory observed;seed(observed);
+        observed.put(provider+p::provider_mode,std::uint32_t{0});
+        observed.put(provider+p::provider_channels+1,std::uint8_t{0});
+        observed.put(provider+p::provider_channels+2,std::uint8_t{0});
+        // A native factory/cache may hold additional references; readback never
+        // edits it and must not confuse shared ownership with missing ownership.
+        observed.put(provider+p::provider_references,std::uint32_t{3});
+        if(fault==1)observed.put(provider+p::provider_channels+1,std::uint8_t{0xff});
+        if(fault==2)observed.put(provider+p::provider_channels+2,std::uint8_t{0xff});
+        if(fault==3)observed.put(provider+p::provider_channels+3,std::uint8_t{0});
+        if(fault==4)observed.put(provider+p::provider_mode,std::uint32_t{1});
+        if(fault==5)observed.put(provider+p::provider_references,std::uint32_t{0});
+        if(fault==6)observed.put(provider+p::provider_definition,foreign);
+        if(fault==7)observed.put(provider,base+p::provider_type+8);
+        if(fault==8)observed.put(provider+p::provider_channel_count,std::uint32_t{4097});
+        if(fault==9)observed.put(definition+p::trajectory_descriptor_fields[1],std::array<std::int32_t,5>{1,0,0,0,0});
+        unsigned counts{};
+        const auto observe=[&](auto at,auto& out) {
+            if(fault==10 && at==provider+p::provider_channels+3)return false;
+            if(fault==11 && at==provider+p::provider_mode && ++counts==2)
+                observed.put(provider+p::provider_mode,std::uint32_t{1});
+            return observed.read(at,out);
+        };
+        const auto before=observed.bytes;
+        check(native_pose_trajectory_excluded(observe,base,{provider,definition})==(fault==0),
+              "returned native profile must retain both exclusions and every other set");
+        if(fault!=11)check(observed.bytes==before,"verification never edits a factory-owned provider");
+    }
     Memory memory;seed(memory);
     const auto read=[&](auto at,auto& out){return memory.read(at,out);};
     NativePoseChannelExclusion filter;

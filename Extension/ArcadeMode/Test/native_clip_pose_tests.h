@@ -14,6 +14,7 @@ struct ActorCalls {
     unsigned creates{},evaluates{},releases{},fault{};
     bool arguments_valid{true};
     float initialized{};
+    std::uintptr_t replacement_provider{};
     bool bound(std::uintptr_t value) const {return value==base;}
     bool create(std::uintptr_t function,std::uintptr_t input,std::uintptr_t at,std::uintptr_t& out) {
         ++creates;std::array<std::uintptr_t,5> values{};
@@ -22,6 +23,17 @@ struct ActorCalls {
             values[1]==provider && values[2]==definition && values[4]==view && values[3]!=0;
         std::memcpy(&initialized,reinterpret_cast<const void*>(values[3]+a::clip_parameters_start),sizeof(initialized));
         memory.put(actor+a::references,std::int32_t{1});memory.put(actor+c::actor_time,initialized);
+        if(replacement_provider) {
+            if(fault==6) {
+                namespace p=game::build::v20260929::native_pose;
+                for(std::uintptr_t i=0;i<p::provider_channels+4;++i) {
+                    const auto found=memory.bytes.find(provider+i);
+                    if(found!=memory.bytes.end())memory.bytes[replacement_provider+i]=found->second;
+                }
+            }
+            memory.put(actor+a::controller_provider,replacement_provider);
+        }
+        if(fault==4)memory.put(provider+game::build::v20260929::native_pose::provider_channels+1,std::uint8_t{0xff});
         out=fault==1?0:actor;return fault!=1;
     }
     bool evaluate(std::uintptr_t function,std::uintptr_t instance,std::uintptr_t at,float delta,std::uintptr_t& out) {
@@ -31,6 +43,7 @@ struct ActorCalls {
             instance==actor && values==std::array<std::uintptr_t,3>{builder,view,0};
         memory.put(actor+c::actor_time,initialized+(fault==2?0.f:delta));
         if(fault==3)memory.put(asset+a::asset_tag_collection,bundle);
+        if(fault==5)memory.put(provider+game::build::v20260929::native_pose::provider_channels+2,std::uint8_t{0xff});
         out=pose;return true;
     }
     void release(std::uintptr_t value) {++releases;arguments_valid&=value==actor;}
@@ -165,6 +178,14 @@ inline unsigned run() {
         calls.blend.expected_second=mirrored?calls.mirror.output:pose;
         float phase=10;
         for(std::uint64_t serial=1;serial<=3;++serial) {
+            if(exclude_trajectory && serial==2) {
+                calls.actor.replacement_provider=foreign;calls.actor.fault=6;
+            } else {
+                calls.actor.replacement_provider=0;calls.actor.fault=0;
+                memory.put(actor+a::controller_provider,provider);
+            }
+            calls.blend.expected_provider=calls.mirror.expected_provider=
+                calls.actor.replacement_provider?calls.actor.replacement_provider:provider;
             unsigned originals{},resolves{};const auto releases_before=calls.actor.releases;
             auto original=[&](auto o,auto b,auto job,auto d,auto v,auto f) {
                 ++originals;check(calls.actor.releases==releases_before,"actor stays owned until physical submission returns");
@@ -198,7 +219,7 @@ inline unsigned run() {
             phase=result.after;
         }
     }
-    for(unsigned fault=0;fault<31;++fault) {
+    for(unsigned fault=0;fault<34;++fault) {
         auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission binds");
         Calls calls(memory);NativeClipPoseSampler sampler;NativeClipPoseRequest request{{1,2,3,4},10,.5f,false};
@@ -235,6 +256,12 @@ inline unsigned run() {
             request.exclude_trajectory=true;calls.construction.prepare_exclusion=true;
             calls.construction.fail_exclusion_write=2;
         }
+        if(fault>=31) {
+            request.exclude_trajectory=true;calls.construction.prepare_exclusion=true;
+            if(fault==31)calls.actor.fault=4;
+            if(fault==32)calls.actor.fault=5;
+            if(fault==33)calls.actor.replacement_provider=foreign;
+        }
         unsigned originals{};
         auto original=[&](auto o,auto,auto job,auto,auto,auto) {
             ++originals;check(job==original_job,"unavailable clip operation preserves the original physical pose");return o;
@@ -247,8 +274,11 @@ inline unsigned run() {
               "invalid input, streamed/tagged/stale asset and failed advancement cannot become a pose transaction");
         if(fault>=18 && fault<=28)check(!calls.actor.creates && !calls.actor.evaluates &&
               !calls.construction.retains,"incomplete clip dependencies never enter native construction");
-        if(fault>=29)check(!calls.actor.creates && !calls.actor.evaluates,
+        if(fault==29 || fault==30)check(!calls.actor.creates && !calls.actor.evaluates,
             "unavailable or failed exclusion never publishes a clip controller");
+        if(fault>=31)check(calls.actor.creates==1 && calls.actor.releases==1 &&
+            calls.actor.evaluates==(fault==32?1u:0u) && !calls.blend.blends,
+            "factory or evaluation cannot silently restore excluded channels; owned actors still retire");
         check(calls.parameters.constructs==calls.parameters.destroys &&
               calls.construction.retains==calls.construction.pose_releases &&
               calls.construction.derives==calls.construction.pair_releases,

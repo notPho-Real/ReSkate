@@ -1421,3 +1421,67 @@ support, commitment or downstream consumer authority.
 Strict warnings plus ASan/UBSan pass9308 focused checks, including missing,
 changing and malformed targets and source-clock retention at30/60/120Hz.
 Windows validation of this addition is pending; S20 uses the unchanged b7cdbe7f.
+
+### S20: native exclusion result and remaining output boundary
+
+Core completed the bounded S20 trial of b7cdbe7f, then restored7c2cd257 and its
+exact preferences/score pack, preserved202 rollback records, stopped the game
+and launcher and revoked the session lease. Capture SHA256:
+6840a031f248487febbf3125b33fac6ba11651e1092e6570b37183751b6cbca8.
+Closure SHA256:
+c2824aad2e26642bfc3f0b5ca9b1e1e932cf11a444db93eae6251a096b18b733.
+
+The independently reviewed definition audit identifies B8 set1 as
+SkaterTrajectoryDS (AITrajectory translation/rotation/LandingY), and C0 set2
+as Delta_Trajectory_Dof_Set. Hips, both leg chains, ankle/deck effectors,
+board and ground have distinct retained sets. The audit is membership evidence,
+not proof that evaluated output preserves the requested channel profile.
+
+All11 attempted jobs constructed the tagless clip, advanced positive native
+time10 through32, composed, retained the current owner and retired. Original
+restoration was forwarded at job13. All46 original physics observations retained
+the right foot ahead of travel: right-minus-left projection0.00688 to0.38944m.
+Board-axis and travel alignment remained above0.9999999999; speed remained
+4.966864 to4.966867m/s. This is a failed physical toggle, with no persistent
+stance commit. The initial half-weight job nearly closes the lead, then later
+full-weight jobs restore a positive lead; this matters for source/destination
+pose selection, not just whether the clip executes.
+
+Correction to an intermediate analysis: native GetTickCount64 and external
+Linux monotonic timestamps are unaligned clocks. The external buffer did cover
+native completion. Comparing samples within the external command clock still
+shows an approximately180-degree animation placement change and a brief
+skeleton lead crossing. Those non-atomic skeleton samples do not establish
+physical support or override the original-step rigid-body result. Rig world
+target reads were unavailable in the external reader; do not substitute hips
+orientation for that missing classifier frame.
+
+Offline decoded ankle, ankle-effector and deck-effector trajectories all cross
+in the authored clip. Native mirroring11a7b70 reflects translation Z and exchanges
+paired chains; source alignment must account for both operations and the native
+root/default transforms. A Boolean chosen from preferred stance or physical
+lead alone does not authenticate that mapping. No polarity change is accepted
+from this incomplete observation.
+
+Route C remains preferred: existing authored transition clips composed through
+the authenticated native animation/physics job, with source/target pose matching
+and a separately verified persistent commitment boundary. Route A has not
+provided a forward-riding actuator; route B's original recovery sequence still
+does not establish the required forward transition. Missing interfaces are the
+complete source/destination frame mapping, coherent support boundary and paired
+stance commitment with downstream interpretation. Production RT remains off.
+
+The sampler now independently verifies the actual returned controller provider
+after construction, positive evaluation, optional mirroring and composition.
+Both trajectory sets must remain excluded, all other sets active, and the
+definition must remain the current local source definition. A factory-created
+replacement provider is allowed if its authenticated profile is equivalent.
+Readback never edits a shared provider. Changed/unreadable profiles forward the
+original job and retire the known controller. This closes a specific ownership
+gap; it does not assert that S20 reactivated those sets or fix physical stance.
+
+Strict warnings plus ASan/UBSan pass9346 focused checks, including returned
+provider replacement, construction/evaluation reactivation, malformed profiles,
+both mirror requests and30/60/120Hz. Windows validation of these latest changes
+is pending. No additional hardware retry is justified until the changed source
+or capture resolves the remaining selected-actuator dependency.

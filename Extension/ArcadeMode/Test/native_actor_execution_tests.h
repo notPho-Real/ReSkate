@@ -133,7 +133,7 @@ struct BlendCalls {
     unsigned blends{},masked_blends{};
     bool trajectory_available{true},change_trajectory{};
     bool arguments_valid{true},fail{},change_view{},change_owner{},change_pair{},change_physical{};
-    std::uintptr_t output{0x46000000},expected_second{pose};float expected_weight{0.5f};
+    std::uintptr_t output{0x46000000},expected_second{pose},expected_provider{provider};float expected_weight{0.5f};
     bool bound(std::uintptr_t value) const {return value==base;}
     bool trajectory_bound(std::uintptr_t value) const {return bound(value) && trajectory_available;}
     bool blend_preserving_trajectory(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
@@ -148,7 +148,7 @@ struct BlendCalls {
     }
     bool blend(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
                std::uintptr_t first,std::uintptr_t second,float weight,std::uintptr_t& result) {
-        ++blends;arguments_valid&=input_builder==builder && pair==std::array<std::uintptr_t,2>{provider,definition} &&
+        ++blends;arguments_valid&=input_builder==builder && pair==std::array<std::uintptr_t,2>{expected_provider,definition} &&
             first==0x39000000 && second==expected_second && weight==expected_weight;
         if(change_view)memory.put(evaluation+a::evaluation_view,foreign);
         if(change_owner)memory.put(actor+a::controller_owner,foreign);
@@ -161,12 +161,12 @@ struct MirrorCalls {
     Memory& memory;
     unsigned mirrors{},fault{};
     bool available{true},arguments_valid{true};
-    std::uintptr_t output{0x4f000000};
+    std::uintptr_t output{0x4f000000},expected_provider{provider};
     bool bound(std::uintptr_t value) const {return available && value==base;}
     bool mirror(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
                 std::uintptr_t input,std::uintptr_t& result) {
         ++mirrors;arguments_valid&=input_builder==builder && input==pose &&
-            pair==std::array<std::uintptr_t,2>{provider,definition};
+            pair==std::array<std::uintptr_t,2>{expected_provider,definition};
         result=fault==2?empty_pose:fault==3?pose:fault==4?output+1:output;
         if(fault!=5)memory.put(result,std::uint32_t{1});
         if(fault==6)memory.put(evaluation+a::evaluation_view,foreign);
