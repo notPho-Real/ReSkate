@@ -481,6 +481,28 @@ d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
 
+### S22 — offline review complete; no hardware slot
+
+The frozen authored-channel comparison passed Core review. The exact worker
+and setup match the reviewed S21 package after accounting only for the declared
+source/labels, mapping flag and confirming BEGIN assertions. Source qualification,
+normal input recipe, native bounds, cancellation and restoration are unchanged.
+All 136 admission, 22 focus and 184 policy checks passed, plus 64 independent
+30/60/120 Hz continuity checks. Native mapping ownership was source-reviewed;
+native execution and physical stance remain unverified.
+
+Reviewed source `6a866c46f8b4948b4eaf52923420f3515d760f6f` has successful
+[CI 46862088200](https://github.com/notPho-Real/ReSkate/actions/runs/46862088200).
+DLL `f46c883fae2c0df623413d731468d74ea219ef2da3963773ff0bcc9480020299`,
+worker `c0494041a9e5d6293b887ec4682a6e920616c8127593f4d67f395ee86fb5ffc4`,
+and protocol `8d5728e83a8460515a9c147fe87170c9f6014d9e35302763514dbf6889ae56f7`
+are pinned. Core review receipt:
+`bab1c853f687ce356aaf06a428557e90828189930d8780bdba119f82b54fabae`.
+
+No lease, installation or hardware slot was opened. Any later session requires
+fresh process, preference, rollback and exclusive-authority bindings. Switch
+remains separate; Core's Luau query/AIR connection retains priority.
+
 ### S21 attempt 8 — completed native diagnostic; restored
 
 The frozen diagnostic source `0ab9922a0a6f5aa0baffda94c51662384d620adc`,
