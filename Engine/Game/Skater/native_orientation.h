@@ -4,6 +4,11 @@
 #include <cstdint>
 
 namespace dingosdk {
+// Mirroring and preferred mirroring are independent Boolean publications.
+// Equal values are valid, including both Goofy riding configurations.
+constexpr bool native_frame_flags_valid(const std::array<std::uint8_t,5>& flags) noexcept {
+    return flags[0]<=1 && flags[2]<=1 && flags[3]<=1 && flags[4]<=1;
+}
 struct NativeOrientation {
     bool valid{}, fakie{};
     bool operator==(const NativeOrientation&) const = default;
@@ -20,7 +25,7 @@ NativeOrientation read_native_orientation(Reader&& read, std::uintptr_t core,
     std::array<std::uint8_t,3> exports{};
     std::uint32_t native{},basis{};
     if (!pointer(core) || !pointer(context) || !read(core+layout::frame_source,source) || !pointer(source) ||
-        !read(source+layout::frame_flags,flags) || flags[0]>1 || flags[2]>1 || flags[3]>1 || flags[4]>1 ||
+        !read(source+layout::frame_flags,flags) || !native_frame_flags_valid(flags) ||
         !read(context+layout::frame_context,native) ||
         (flags[4]!=0)!=((native&layout::native_mask)!=0) ||
         !read(context+layout::basis_context,basis) || (flags[0]!=0)!=((basis&layout::basis_mask)!=0) ||

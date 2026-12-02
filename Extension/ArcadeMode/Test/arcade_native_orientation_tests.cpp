@@ -72,7 +72,12 @@ int main(){
         memory.put(context+layout::frame_context,fakie?layout::native_mask:0u);
         memory.put(context+layout::basis_context,basis?layout::basis_mask:0u);
         const auto read=[&](auto address,auto& value){return memory.read(address,value);};
+        check(native_frame_flags_valid(flags));
         check(read_native_orientation(read,core,context)==NativeOrientation{true,fakie});
+        for (unsigned index:{0u,2u,3u,4u}) {
+            auto invalid=flags;invalid[index]=2;
+            check(!native_frame_flags_valid(invalid));
+        }
         const auto original=memory;
         // Any missing source invalidates the observation, without guessing from
         // leading foot, last frame or the other corroborating sources.

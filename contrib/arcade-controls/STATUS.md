@@ -6,6 +6,16 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The generic skater-frame reader now accepts equal mirroring/preferred-mirroring
+Boolean publications. The previous complementary-bit check rejected valid
+Goofy frames. The integrated correction from `c97bc5a6` preserves Boolean-domain,
+native context/export, owner and repeated-read checks; it does not interpret
+a stance bit as physical foot placement. Core's 348 native-orientation checks
+pass with strict warnings and ASan/UBSan. The Switch actuator and its separate
+publication machinery are not included. Exact migrated native stance/steering
+acceptance remains pending.
+
+
 Source `ba827dd96317fab03d883f11682969b36d4cc9a3` exposes read-only
 `input.program_clearance` through the existing input-program permissions plus
 world query permissions. Each complete footprint binds to the caller's
