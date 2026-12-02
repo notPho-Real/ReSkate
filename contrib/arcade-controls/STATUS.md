@@ -10,10 +10,20 @@ Current source checkpoint:
 `3822a39127a72376d910cab235ca50617d009ab4`, following Luau lifecycle correction
 `95d021b87293a85382fd2c9c361ee0b7eaa584c1`.
 [Full integration CI 46889128758](https://github.com/notPho-Real/ReSkate/actions/runs/46889128758)
-has passed policy, targeted validation, Windows tests, Linux tests/integration
-and the macOS lab. Runtime compilation and packaging remain in progress as of
-2026-12-02 13:31 UTC. No resulting DLL has been installed or native-accepted.
-The worktree is preserved separately from the accepted gameplay baseline.
+is fully green: policy, targeted validation, Windows tests, Linux
+tests/integration, macOS lab, full Windows runtime/integration and Deck packaging.
+No resulting DLL has been installed or native-accepted. The worktree is
+preserved separately from the accepted gameplay baseline.
+
+| Archive | Artifact ID | Bytes | SHA256 |
+|---|---:|---:|---|
+| Deck installer | 15611905054 | 27,157,459 | `060a353812817c5eef0d66addfdfb671616bc6e17ff1fa8f2b078a49cbf054d0` |
+| Runtime | 15611442225 | 26,908,717 | `bd55e391f18dd12837084935563db520a621ac1befbb928fcb251d1bc64df5fe` |
+| Launcher | 15610563103 | 3,229,396 | `59f976d1fd99d9391e50dc177841c28254618bd7994b1a267fce2adcb9836a1c` |
+
+These are CI archive identities, not extracted DLL hashes or gameplay evidence.
+Owner testing still requires the native query/AIR connection, public package
+activation and exact-package native regressions.
 
 The shared native surface-query dependency is extracted into the SDK's
 World layer. Existing gameplay geometry calls that same implementation through
@@ -27,7 +37,8 @@ The retained geometry/vert fixture passes 95,842 checks under ASan/UBSan,
 using a fixture-backed replacement for Windows memory reads. The three affected
 vert, wallplant and full-footprint Luau CTest suites also pass. An operation-level
 comparison confirms the extracted backend differs only in types, templates and
-named per-build offsets. Windows runtime compilation remains required. This internal C++ extraction adds no plugin
+named per-build offsets. Full Windows compilation and integration passed in the
+run above. This internal C++ extraction adds no plugin
 memory access, permission or public API and does not yet connect Luau clearance.
 Existing plugin query budgets and the full 72-ray requirement are unchanged.
 
