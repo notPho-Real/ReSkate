@@ -6,7 +6,7 @@ namespace dingosdk::arcade_mode::stance_pose_probe {
 void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexcept;
 // One fixed existing-clip round trip to the original native graph, Arcade OFF.
 // Strength is 25,50 or100 percent; zero cancels. No persistent stance is written.
-bool begin(unsigned strength,bool mirrored) noexcept;
+bool begin(unsigned strength,bool mirrored,bool preserve_trajectory=false) noexcept;
 void cancel() noexcept;
 void tick() noexcept;
 }

@@ -1291,3 +1291,36 @@ suite passes7086 checks after it, including all three rates, support/stance/
 consumer/owner loss and an altered exit timestamp. This is coordinator
 verification, not native gameplay acceptance. S18 remains pinned to60d1c814;
 this offline change does not alter that diagnostic candidate or its artifact.
+
+### S18 closure and native trajectory composition
+
+S18 on60d1c814 completed11 advancing, composed, retired native clip jobs and
+restored the original graph. Physical right-minus-left foot lead along travel
+remained positive (.005928..389440m); no persistent stance commitment occurred.
+The external AITrajectory placement frame turned180 degrees while the physical
+board reference stayed fixed. External samples are not atomic support evidence.
+Core closed the session, restored7c2cd257 and verified200 rollback snapshots.
+This is a failed stance trajectory, not Switch acceptance.
+
+Route C remains selected. Native composition10e1cc3..10e1da3 uses the concrete
+rig definition's B8/C0 descriptors and provider occupation to give placement
+and delta trajectory a separate weight. Mask constructor111f340 receives the
+clip weight and trajectory weight zero; masked blend10d51f0 builds the native
+job. Evaluator1122510 copies the scalar parameters before destructor111f4c0.
+All entry prefixes and mask virtual dispatch are checked against build20260929.
+
+The existing clip sampler now has an opt-in trajectory-preserving profile.
+It requires both active native sets, authenticated owning definition and an
+unchanged pair before and after composition. Missing interfaces refuse; they
+never fall back to unrestricted blending. Native jobs retain the existing
+synchronous submission and retirement lifecycle. No board transform, velocity
+or persistent stance property is written. The bounded development command's
+optional third Boolean selects this profile; existing requests default off.
+
+The strict ASan/UBSan suite passes8072 stance/input checks and4735 actual probe
+checks, including30/60/120Hz profile propagation, changed descriptors and owners,
+duplicate polling, unsupported interfaces and cancellation. Windows validation
+and native execution are still required. The next useful native question is
+whether preserving placement allows this authored mirrored trajectory to exchange
+the actual leading foot. Support, persistent commitment and downstream gesture
+acceptance remain missing. Production ground RT remains unavailable.

@@ -13,6 +13,7 @@ struct NativeClipPoseRequest {
     float start{},weight{};
     bool mirrored{};
     std::uint16_t lookup_compartment=5;
+    bool preserve_trajectory{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -149,7 +150,7 @@ public:
                 if(!execution_.mirror_current(evaluating,calls.mirror,at,serial))return std::nullopt;
             }
             result.stage=6;
-            const auto blended=execution_.blend_original(evaluating,calls.blend,at,serial,input.job,request.weight);
+            const auto blended=execution_.blend_original(evaluating,calls.blend,at,serial,input.job,request.weight,request.preserve_trajectory);
             return current_asset()?blended:std::nullopt;
         });
         // The synchronous original submission has now consumed the pose job.

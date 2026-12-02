@@ -121,7 +121,7 @@ inline unsigned run() {
     constexpr std::uintptr_t profile=0x47000000,output=0x48000000,original_job=0x39000000;
     constexpr std::uintptr_t clip_data=0x51000000,clip_resource=0x52000000,clip_mapping=0x53000000,clip_runtime=0x54000000;
     const auto seed=[&](bool extended=false) {
-        auto memory=clip_fixture(extended);physical_pose(memory);
+        auto memory=clip_fixture(extended);physical_pose(memory);trajectory_sets(memory);
         memory.put(0x41000000+p::provider,definition);
         memory.put(asset+a::asset_tag_collection,std::uintptr_t{});
         memory.put(asset+a::clip_primary_data,clip_data|4);
@@ -139,7 +139,7 @@ inline unsigned run() {
         memory.put(profile,base+p::submit_profile_type);
         memory.put(0x46000000,std::uint32_t{1});memory.put(0x49000000,std::uint32_t{1});return memory;
     };
-    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f}) {
+    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(bool preserve_trajectory:{false,true})for(float delta:{.5f,1.f,2.f}) {
         auto memory=seed(extended);memory.put(asset+e::asset_compartment,compartment);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"physical submission authenticates");
         Calls calls(memory);NativeClipPoseSampler sampler;
@@ -155,7 +155,7 @@ inline unsigned run() {
             auto current=[](){return true;};
             NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
                 NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
-            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,static_cast<std::uint16_t>(compartment==6?6:5)};
+            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,static_cast<std::uint16_t>(compartment==6?6:5),preserve_trajectory};
             const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,[&]{++resolves;return asset;});
             check(result.constructed && result.tagless && result.advanced && result.retired && sampler.empty() &&
                   result.submission.composed && result.submission.source_current_after_return,
@@ -165,6 +165,9 @@ inline unsigned run() {
             check(calls.actor.arguments_valid && calls.construction.arguments_valid && calls.blend.arguments_valid &&
                   calls.parameters.constructs==serial && calls.parameters.destroys==serial,
                   "native construction, typed parameters, pose and provider use their verified lifecycles");
+            check(calls.blend.masked_blends==(preserve_trajectory?serial:0) &&
+                  calls.blend.blends==(preserve_trajectory?0:serial),
+                  "clip request selects exactly the requested native composition profile");
             phase=result.after;
         }
     }

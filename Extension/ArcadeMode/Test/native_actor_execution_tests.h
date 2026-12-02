@@ -118,12 +118,34 @@ inline void physical_pose(Memory& m) {
     m.put(runtime+p::pose,owner);m.put(owner+p::pose_definition,definition);
     m.put(pose,std::uint32_t{1});m.put(0x39000000,std::uint32_t{1});
 }
+inline void trajectory_sets(Memory& m) {
+    namespace p=game::build::v20260929::native_pose;
+    m.put(definition,base+p::trajectory_definition_type);
+    m.put(base+p::trajectory_definition_type+p::trajectory_descriptor_slots[0],base+p::trajectory_descriptor);
+    m.put(base+p::trajectory_definition_type+p::trajectory_descriptor_slots[1],base+p::delta_descriptor);
+    m.put(provider+p::provider_channel_count,std::uint32_t{4});
+    m.put(provider+p::provider_channels,std::array<std::uint8_t,4>{0xff,0xff,0xff,0xff});
+    m.put(definition+p::trajectory_descriptor_fields[0],std::array<std::int32_t,5>{1,0,0,0,0});
+    m.put(definition+p::trajectory_descriptor_fields[1],std::array<std::int32_t,5>{2,0,0,0,0});
+}
 struct BlendCalls {
     Memory& memory;
-    unsigned blends{};
+    unsigned blends{},masked_blends{};
+    bool trajectory_available{true},change_trajectory{};
     bool arguments_valid{true},fail{},change_view{},change_owner{},change_pair{},change_physical{};
     std::uintptr_t output{0x46000000},expected_second{pose};float expected_weight{0.5f};
     bool bound(std::uintptr_t value) const {return value==base;}
+    bool trajectory_bound(std::uintptr_t value) const {return bound(value) && trajectory_available;}
+    bool blend_preserving_trajectory(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
+            std::uintptr_t first,std::uintptr_t second,float weight,const NativePoseTrajectorySets& sets,
+            std::uintptr_t& result) {
+        ++masked_blends;arguments_valid&=sets.indices==std::array<std::int32_t,2>{1,2};
+        const bool returned=blend(input_builder,pair,first,second,weight,result);
+        --blends;
+        if(change_trajectory)memory.put(definition+game::build::v20260929::native_pose::trajectory_descriptor_fields[0],
+            std::array<std::int32_t,5>{3,0,0,0,0});
+        return returned;
+    }
     bool blend(std::uintptr_t input_builder,const std::array<std::uintptr_t,2>& pair,
                std::uintptr_t first,std::uintptr_t second,float weight,std::uintptr_t& result) {
         ++blends;arguments_valid&=input_builder==builder && pair==std::array<std::uintptr_t,2>{provider,definition} &&
@@ -879,6 +901,77 @@ inline unsigned run() {
                 if(valid && at==target && ++count==2)*reinterpret_cast<unsigned char*>(&value)^=1;
                 return valid;
             },base,actor)==NativeTagRetirement::unknown,"changed repeated retirement identity stays unknown");
+        }
+    }
+    {
+        namespace p=game::build::v20260929::native_pose;
+        for(unsigned fault=0;fault<15;++fault) {
+            auto memory=fixture();physical_pose(memory);trajectory_sets(memory);
+            Calls calls{memory};BlendCalls blend{memory};
+            const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+            NativeActorExecution execution;
+            check(execution.create(read,calls,base,asset,context,view) &&
+                  execution.evaluate(read,calls,evaluation,1.f,1).has_value(),"masked composition owns current native job");
+            if(fault==1)memory.put(definition,base+p::trajectory_definition_type+8);
+            if(fault==2)memory.put(provider+p::provider_channel_count,std::uint32_t{4097});
+            if(fault==3)memory.put(provider+p::provider_channel_count,std::uint32_t{0});
+            if(fault==4)memory.put(definition+p::trajectory_descriptor_fields[0],std::int32_t{-1});
+            if(fault==5)memory.put(definition+p::trajectory_descriptor_fields[1],std::int32_t{4});
+            if(fault==6)memory.put(provider+p::provider_channels+1,std::uint8_t{0});
+            if(fault==7)memory.put(provider+p::provider_channels+2,std::uint8_t{1});
+            if(fault==8)memory.put(base+p::trajectory_definition_type+p::trajectory_descriptor_slots[1],foreign);
+            if(fault==9)memory.bytes.erase(definition+p::trajectory_descriptor_fields[0]+19);
+            if(fault==10)blend.trajectory_available=false;
+            if(fault==11)blend.change_trajectory=true;
+            if(fault==12)blend.change_owner=true;
+            if(fault==13)blend.change_physical=true;
+            if(fault==14)blend.fail=true;
+            const auto output=execution.blend_original(read,blend,evaluation,1,0x39000000,.5f,true);
+            check(output.has_value()==(fault==0),"only authenticated unchanged trajectory composition succeeds");
+            check(!blend.blends && blend.masked_blends==((fault==0 || fault>=11)?1u:0u),
+                  "masked request never falls back to unrestricted composition");
+            check(blend.arguments_valid,"masked job receives exact owned inputs and native set indices");
+            check(!execution.blend_original(read,blend,evaluation,1,0x39000000,.5f,true),
+                  "duplicate polling cannot retry masked construction or refusal");
+        }
+        auto memory=fixture();trajectory_sets(memory);
+        unsigned reads{};
+        const auto changing=[&](auto at,auto& value) {
+            const bool ok=memory.read(at,value);
+            if(at==definition+p::trajectory_descriptor_fields[1] && ++reads==1)
+                memory.put(definition+p::trajectory_descriptor_fields[0],std::int32_t{3});
+            return ok;
+        };
+        check(!read_native_pose_trajectory_sets(changing,base,{provider,definition}),
+              "descriptor replacement between snapshots refuses");
+        const std::array entries{p::blend_masked,p::mask_construct,p::mask_destroy,p::mask_evaluate,
+            p::mask_kernel,p::trajectory_descriptor,p::delta_descriptor};
+        const std::array prefixes{p::blend_masked_prefix,p::mask_construct_prefix,p::mask_destroy_prefix,
+            p::mask_evaluate_prefix,p::mask_kernel_prefix,p::trajectory_descriptor_prefix,p::delta_descriptor_prefix};
+        memory.put(base+p::mask_type+p::mask_evaluate_slot,base+p::mask_evaluate);
+        memory.put(base+p::mask_type+p::mask_kind_slot,base+p::mask_kind);
+        memory.put(base+p::mask_kind,p::mask_kind_prefix);
+        memory.put(base+p::blend_pair,p::blend_pair_prefix);
+        for(std::size_t i=0;i<entries.size();++i)memory.put(base+entries[i],prefixes[i]);
+        const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseBlendFunctions functions;
+        check(functions.bind(read,base) && functions.trajectory_bound(base),"complete masked path authenticates");
+        for(auto slot:{p::mask_evaluate_slot,p::mask_kind_slot}) {
+            memory.bytes[base+p::mask_type+slot]^=1;
+            check(functions.bind(read,base) && !functions.trajectory_bound(base),
+                  "changed native mask virtual dispatch refuses");
+            memory.bytes[base+p::mask_type+slot]^=1;
+        }
+        for(std::size_t byte=0;byte<p::mask_kind_prefix.size();++byte) {
+            memory.bytes[base+p::mask_kind+byte]^=1;
+            check(functions.bind(read,base) && !functions.trajectory_bound(base),"changed mask output kind refuses");
+            memory.bytes[base+p::mask_kind+byte]^=1;
+        }
+        for(auto entry:entries)for(std::size_t byte=0;byte<16;++byte) {
+            memory.bytes[base+entry+byte]^=1;
+            check(functions.bind(read,base) && !functions.trajectory_bound(base),
+                  "every changed optional native byte disables masked calls but preserves ordinary blending");
+            memory.bytes[base+entry+byte]^=1;
         }
     }
     return checks;

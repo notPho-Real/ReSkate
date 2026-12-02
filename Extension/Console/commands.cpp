@@ -58,10 +58,10 @@ void register_console_commands(Commands &registry) {
     };
     registry.add(std::move(stance_capture));
     auto stance_pose=action("arcadestancepose", "Bounded native crossing-clip pose test, Arcade OFF; strength25/50/100, zero stops; no persistent stance commit",Group::gameplay,
-        {argument("strength",Type::unsigned_integer,false),argument("mirrored",Type::boolean,false)});
+        {argument("strength",Type::unsigned_integer,false),argument("mirrored",Type::boolean,false),argument("preserve_trajectory",Type::boolean,true)});
     stance_pose.run=[](const Model&,const Values& values,const Output& out) {
         const auto strength=std::get<std::uint64_t>(values[0]);
-        if(strength>100 || !arcade_mode::stance_pose_probe::begin(static_cast<unsigned>(strength),std::get<bool>(values[1])))
+        if(strength>100 || !arcade_mode::stance_pose_probe::begin(static_cast<unsigned>(strength),std::get<bool>(values[1]),values.size()>2 && std::get<bool>(values[2])))
             out("Pose test unavailable: require Arcade OFF, active ordinary grounded riding, native lifetime and no pending test.");
         else out("Bounded native pose test requested; retain its END record and physical observations. This does not verify Switch.");
     };

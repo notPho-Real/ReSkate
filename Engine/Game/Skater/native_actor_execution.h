@@ -251,7 +251,7 @@ public:
     template<class Reader,class BlendCalls>
     std::optional<std::uintptr_t> blend_original(Reader&& read,BlendCalls& calls,
             std::uintptr_t context,std::uint64_t step,std::uintptr_t original_pose,
-            float actor_weight) noexcept {
+            float actor_weight,bool preserve_trajectory=false) noexcept {
         using namespace native_actor_execution_detail;
         if(state_!=NativeActorExecutionState::ready || !calls.bound(base_) ||
            !step || step!=last_step_ || step==last_blend_step_ || context!=last_context_ ||
@@ -267,7 +267,18 @@ public:
         const std::array<std::uintptr_t,2> pair{provider_,definition_};
         last_blend_step_=step; // A failed native job construction is not retried.
         std::uintptr_t output{},after{};
-        const bool returned=calls.blend(builder,pair,original_pose,last_pose_,actor_weight,output);
+        bool returned{};
+        if(preserve_trajectory) {
+            if constexpr(requires {calls.trajectory_bound(base_);
+                calls.blend_preserving_trajectory(builder,pair,original_pose,last_pose_,actor_weight,
+                    NativePoseTrajectorySets{},output);}) {
+                const auto sets=read_native_pose_trajectory_sets(read,base_,pair);
+                if(!sets || !calls.trajectory_bound(base_))return std::nullopt;
+                returned=calls.blend_preserving_trajectory(builder,pair,original_pose,last_pose_,actor_weight,*sets,output);
+                const auto after_sets=read_native_pose_trajectory_sets(read,base_,pair);
+                returned=returned && after_sets && *sets==*after_sets;
+            }
+        } else returned=calls.blend(builder,pair,original_pose,last_pose_,actor_weight,output);
         const auto current_source=read_native_pose_source(read,base_,view_);
         if(!returned || !output || output==empty_pose || !current(read) ||
            !read(context+a::evaluation_builder,after) || after!=builder ||
