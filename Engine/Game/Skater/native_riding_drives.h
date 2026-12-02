@@ -7,7 +7,8 @@
 
 namespace dingosdk {
 // Solver ownership and enablement only. These observations do not prove sole
-// contact, force convergence, an anatomical foot identity or riding stance.
+// contact, force convergence or riding stance. Joint order follows the
+// authenticated rig body mapping in riding_drives::rig_bones.
 struct NativeRidingDrives {
     using Handle=body_hit_identity::NativeHandle;
     struct Joint {
@@ -56,9 +57,10 @@ public:
         if(!base_ || base_!=base || !pointer(core) || !current())return std::nullopt;
         const auto capture=[&]()->std::optional<NativeRidingDrives> {
             if(!current())return std::nullopt;
-            NativeRidingDrives out;out.core=core;std::uintptr_t owner{};
+            NativeRidingDrives out;out.core=core;std::uintptr_t owner{};std::uint8_t ready{};
             const auto controller=core+a::controller;
-            if(!read(controller+a::owner,owner) || owner!=core ||
+            if(!read(core+a::bodies_ready,ready) || ready!=1 ||
+               !read(controller+a::owner,owner) || owner!=core ||
                !read(controller+a::world,out.world) || !pointer(out.world) ||
                !read(out.world+p::store_offset,out.state) || !pointer(out.state) ||
                !read(out.world+d::joint_capacity,out.joint_capacity) ||
@@ -95,6 +97,7 @@ public:
                 joint.enabled=(enabled&(1u<<(joint.handle.index&7)))!=0;
                 joint.driven_first=first==joint.driven.index;
             }
+            if(!read(core+a::bodies_ready,ready) || ready!=1)return std::nullopt;
             return current()?std::optional{out}:std::nullopt;
         };
         const auto before=capture();

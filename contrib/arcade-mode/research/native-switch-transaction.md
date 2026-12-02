@@ -1766,3 +1766,24 @@ prove foot-sole contact, force convergence, physical crossing, persistent stance
 or downstream interpretation. The production actuator and support verdict
 remain unavailable. The next informative native trajectory capture still uses
 the unchanged0ab9922a DLL and prepared Regular source.
+
+### Anatomical solver bindings and body readiness
+
+Source dd7a510b passed all 58 targeted Windows suites (CI46891714410).
+The retained FF6460 body synchronization path ties core+6E8+16*i to
+rig body i at stride130 through FC2C00. The five driven slots therefore map
+to hips23, left foot16, left toes15, right foot20 and right toes19.
+FEF770 constructs this handle array before publishing core+6E4 ready.
+The reader now requires that readiness before and after each ownership snapshot,
+and authenticates the body mapping with five additional supported-image pins.
+All18 pins were compared directly against the supported executable.
+
+Strict-warning sanitizer checks pass10749 overall, including353 drive-reader
+checks and32 extracted production-adapter checks. Readiness loss during a
+snapshot is refused. This anatomical attribution does not prove contact,
+force convergence or a working stance transition.
+
+Core independently approved the frozen preparation handoff with90 preparation,
+22 focus and24 boundary checks. Its exclusive native slot remains conditional
+on the Core integration checkpoint. The prepared trial retains the unchanged
+0ab9922a DLL; these reader changes do not change that diagnostic.

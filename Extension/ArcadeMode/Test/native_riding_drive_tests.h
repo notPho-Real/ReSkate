@@ -16,6 +16,7 @@ inline Memory fixture(unsigned mask=31) {
     Memory m;
     for(const auto& pin:a::contracts)m.put(base+pin.rva,pin.bytes);
     m.put(base+d::joint_valid.rva,d::joint_valid.bytes);
+    m.put(core+a::bodies_ready,std::uint8_t{1});
     m.put(core+a::controller+a::owner,core);m.put(core+a::controller+a::world,world);
     m.put(world+p::store_offset,state);m.put(world+d::joint_capacity,std::uint32_t{8});
     m.put(state+r::body_capacity,std::uint32_t{32});m.put(world+a::generations,joint_gen);
@@ -53,7 +54,7 @@ inline unsigned run() {
         check(!binding.bind(read,base));m.put(base+pin.rva,pin.bytes);
         check(!binding.bind(read,base)); // Failed image authentication cannot retry.
     }
-    for(unsigned fault=0;fault<21;++fault) {
+    for(unsigned fault=0;fault<23;++fault) {
         auto m=fixture();auto read=[&](auto at,auto& out){return m.read(at,out);};
         NativeRidingDriveReader binding;check(binding.bind(read,base));
         if(fault==0)m.put(core+a::controller,world);
@@ -77,6 +78,8 @@ inline unsigned run() {
         if(fault==18)m.put(state+a::endpoints,std::uintptr_t{0});
         if(fault==19)m.put(world+d::joint_capacity,std::uint32_t{0xffffffffu});
         if(fault==20)m.put(state+r::body_capacity,std::uint32_t{0xffffffffu});
+        if(fault==21)m.put(core+a::bodies_ready,std::uint8_t{0});
+        if(fault==22)m.put(core+a::bodies_ready,std::uint8_t{2});
         check(!binding.observe(read,[]{return true;},base,core));
     }
     auto m=fixture();auto read=[&](auto at,auto& out){return m.read(at,out);};
@@ -86,7 +89,7 @@ inline unsigned run() {
     check(reverse && !reverse->joints[0].driven_first); // Preserve actual native endpoint order.
     check(!binding.observe(read,[]{return false;},base,core));
     check(!binding.observe(read,[]{return true;},base+1,core));
-    for(unsigned fault=0;fault<8;++fault) {
+    for(unsigned fault=0;fault<9;++fault) {
         m=fixture();unsigned snapshots{};
         auto changing=[&](auto at,auto& out) {
             if(at==core+a::controller && ++snapshots==2) {
@@ -98,6 +101,7 @@ inline unsigned run() {
                 if(fault==5)m.put(allocated+1,std::uint8_t{0});
                 if(fault==6)m.put(core+a::controller+a::world,core);
                 if(fault==7)m.put(core+a::controller,world);
+                if(fault==8)m.put(core+a::bodies_ready,std::uint8_t{0});
             }
             return m.read(at,out);
         };

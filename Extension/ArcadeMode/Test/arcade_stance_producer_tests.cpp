@@ -64,6 +64,7 @@ void physical_source_checks() {
     std::vector<unsigned char> world(0x700),store(0xa00),joint_gen(32),body_gen(128),
         allocated(4),joint_enabled(4),endpoints(64);
     put(core_bytes,rigid::core_context,owner.context);put(core_bytes,rigid::core_rig,owner.rig);
+    put(core_bytes,drive::bodies_ready,std::uint8_t{1});
     put(core_bytes,drive::controller+drive::owner,owner.core);
     put(core_bytes,drive::controller+drive::world,address(world));
     put(world,physics::store_offset,address(store));put(world,solver::joint_capacity,std::uint32_t{8});
