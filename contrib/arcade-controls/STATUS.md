@@ -6,6 +6,36 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The live Lua landing adapter now runs before ground setup and passes the same
+journal cutoff to the launch policy. Its trigger qualifier retains original
+LT/RT provenance, landing priority and immutable deadlines from the accepted
+controller. The generic native supported-turn API can reserve that original
+press while contact is still publishing, then independently admit the existing
+physical turn. Reservation alone produces no motion. Expiry, conflicting
+controls and ownership loss cannot replay the edge as Nollie or Pivot.
+
+Original physical balance episode is now available to the plugin. A reserved
+turn holds off competing Manual admission while preserving the existing
+direction events for its successor. No Revert trajectory or support threshold
+was replaced, and ground RT remains deferred.
+
+Verification: 69,845 production control-program checks pass with strict warnings,
+ASan and UBSan, including LT/RT, 30/60/120Hz, four-second balance continuation,
+pending Manual input, quick releases, expiry and ownership interruption.
+917,546 retained-native/Luau checks pass, including the live adapter's exact
+request and refusal paths. Actual API and host permission-test translation units
+compile. All seven affected CTest suites pass. A new regression caught and
+corrected a snapshot-time race: landing now passes its complete original input
+snapshot to setup, so queued quick taps cannot become older than setup's clock.
+Windows CI for this source checkpoint remains pending.
+
+Remaining: bounded native AIR handoff/Level Out and approach-query connection,
+complete lifecycle/package activation, then exact migrated-package native
+regressions. The public plugin entrypoint remains gated; this is not an
+owner-ready playtest build. Prior P50/P51 and AC01–AC03 acceptance remains
+preserved and is not attributed to this migrated implementation.
+
+
 The Lua departure controller now also retains the accepted chained
 ground/original200/live201/idle publication contract, including the two-step
 confirmation correction. Push completion can preserve history but cannot

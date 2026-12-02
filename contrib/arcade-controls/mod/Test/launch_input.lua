@@ -198,3 +198,15 @@ do
     assert(h:poll(1003)=="nollie" and h.rows[16][1].claimed)
 end
 print("Foreign trigger ownership and common-prefix claim checks passed")
+
+do
+    local h=harness()
+    local prefix=h:read(12)
+    h:edge(16,"1",1001,false);h:edge(16,"2",1002,true)
+    h:edge(12,"3",1003,false)
+    assert(h.input:poll(h.status,prefix)=="normal" and not h.rows[16][1].claimed and #h.calls==0,
+        "ground setup cannot pass the prefix already inspected by the landing controller")
+    assert(h.input:poll(h.status,h:read(12))=="nollie" and h.rows[16][1].claimed and #h.calls==1,
+        "a later qualified prefix retains the original quick tap without a new edge")
+end
+print("Landing-before-setup journal prefix checks passed")

@@ -8,6 +8,7 @@ local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
 local Selection = require("selection")
 local CameraInput = require("camera_input")
+local VertInput = require("vert_input")
 local Program = {}
 Program.__index = Program
 
@@ -25,6 +26,7 @@ function Program.definition(controller)
         balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
             entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
             entry_cancel_triggers=3,cancel_triggers=0},
+        support_turn={waiting_ms=1500,publication_ms=150},
         rules = {{
             action="select_held",context="grounded",priority=1,window_ms=150,
             decision_controls=0x10000,
@@ -99,7 +101,7 @@ end
 
 function Program.new(input,board,camera)
     assert(type(input) == "table" and type(input.program) == "function"
-        and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function" and type(input.program_end_balance) == "function", "native input programs are unavailable")
+        and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function" and type(input.program_end_balance) == "function" and type(input.program_turn) == "function", "native input programs are unavailable")
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
     return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil,
         camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
@@ -112,6 +114,7 @@ function Program:start(controller)
     if self.active then
         local status=self:status()
         if not status then self.input.program(nil); return false,"native input ownership was lost" end
+        self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
@@ -128,16 +131,16 @@ function Program:status()
         -- synthesize a fresh edge by reinstalling a held controller every frame.
         self.active = false
         if self.camera_input then self.camera_input:stop() end
-        self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil
+        self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.vert_input=nil
         return nil
     end
     return receipt
 end
 
-function Program:setup()
+function Program:setup(prefix)
     local status=self:status()
     if not status or not self.launch_input then return "unknown" end
-    local selection,why=self.launch_input:poll(status)
+    local selection,why=self.launch_input:poll(status,prefix)
     if selection == nil then
         self:stop()
         return "unknown",why
@@ -153,10 +156,23 @@ function Program:physics()
 end
 
 function Program:poll()
-    local selection,why=self:setup()
-    if not self.active then return selection,why end
-    local rows,physics_why=self:physics()
+    local rows,physics_why,more=self:physics()
     if not rows then return "unknown",physics_why end
+    -- Landing gets the common original journal prefix before ground setup.
+    -- If history is backlogged, defer commands until all preceding physics is read.
+    if more then
+        self.vert_input:observe(rows)
+        local status=self:status()
+        if not status then return "unknown","native input ownership was lost" end
+        local ok,why=self.balance_input:poll(rows,status)
+        if not ok then self:stop();return "unknown",why end
+        self.push_input:stop()
+        return "unknown","original physics history is still draining"
+    end
+    local ok,vert_why,prefix=self.vert_input:poll(rows)
+    if not ok then self:stop();return "unknown",vert_why end
+    local selection,why=self:setup(prefix)
+    if not self.active then return selection,why end
     local status=self:status()
     if not status then return "unknown","native input ownership was lost" end
     if self.balance_input then
@@ -185,7 +201,7 @@ function Program:stop()
     -- Releasing is always idempotent and scoped to this plugin by the host.
     if self.camera_input then self.camera_input:stop() end
     local ok, why = self.input.program(nil)
-    if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil end
+    if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.vert_input=nil end
     return ok, why
 end
 

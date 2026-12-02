@@ -127,6 +127,7 @@ struct Press {
     skater_control::Frame origin{},current{},release_origin{};
     Capture capture{};
     bool released{},claimed{},lost{};
+    std::uint64_t balance_episode{}; // Physical balance ownership at the original press.
 };
 // Read latest, read next after a cursor, or atomically claim an exact original
 // press. Completed older presses remain claimable while the journal retains
@@ -148,9 +149,11 @@ struct SupportTurnRequest {
     unsigned control{};
     std::uint64_t sequence{},valid_until{};
     skater_control::RevertSide side{};
+    bool reserve{}; // Consume the original edge without starting native execution.
 };
 // Atomically claims an original captured press and starts the existing bounded
-// native turn. The plugin supplies contextual eligibility and its deadline;
+// native turn, or reserves only that edge until an explicit execution request.
+// The plugin supplies contextual eligibility and its deadline;
 // this service independently checks support, native ownership and conflicts.
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now);
 enum class Hold : std::uint8_t { push, balance };

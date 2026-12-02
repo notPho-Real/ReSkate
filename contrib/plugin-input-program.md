@@ -654,6 +654,13 @@ The caller chooses these windows: waiting_ms is 1–2000 and publication_ms is
 
 program_turn({control=17,sequence=press.sequence,valid_until=deadline,
 side="frontside"}) requests the existing native supported-turn trajectory.
+The optional reserve=true consumes that exact original press without starting
+native execution. The same sequence, control and side may later be submitted
+with reserve=false (the default) and an equal or earlier deadline. Only this
+explicit reservation can be completed; a prior script claim cannot be converted.
+Repeated reservation is idempotent and never extends its original lifetime.
+Reservation does not prove physical support or produce turn output.
+
 The sequence is an exact decimal string; valid_until is a positive, exact
 numeric millisecond timestamp, bounded by the original press plus
 balance.air_request_ms. Side is frontside or backside. Requests share the
@@ -670,9 +677,19 @@ recognize a ramp, bind a ground trigger, or assert a landing Revert.
 Execution independently requires fresh native state100, both trucks, no push,
 an idle authenticated selector and uncontested native ownership. An AIR-origin
 press must belong to the immediately preceding flight; a ground press cannot
-cross an unrelated native action. An AIR request without support is refused
-without claiming the edge, so the same original request may be retried only
-inside its unchanged deadline.
+cross an unrelated native action. An immediate AIR request without support is refused
+without claiming the edge. An explicit reservation may instead retain the
+same flight through landing, inside its unchanged deadline. It suppresses
+automatic push renewal and competing balance admission while waiting; original
+direction events stay in the sole bounded journal for a turn successor.
+Expiry, controller loss, ownership changes, conflicting input, OFF and unload
+retire the reservation. Retirement never makes the consumed edge reusable.
+
+program_press also reports balance_episode as an exact decimal string ("0"
+when no owned physical balance existed at that original press). It is immutable
+provenance, not permission to claim later support. claimed continues to report
+script ownership; a native reservation is established by program_turn success,
+and a competing program_press claim is refused.
 
 The same native turn executor and original100→101→100 preparation retain an
 opposing-direction balance request. Only actual final controller output can

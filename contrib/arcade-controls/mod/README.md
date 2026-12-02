@@ -167,3 +167,12 @@ the native framing measurement and authenticated input-bound entity root.
 The SDK retains exclusive camera writes, a 150 ms renewal limit and restoration.
 This connection has offline parity/lifecycle evidence; it has not passed native
 camera acceptance and is not yet enabled by the public presentation entrypoint.
+
+
+The development Lua program now routes qualified landing LT/RT before ground
+setup through the existing supported-turn API. Pending contact consumes a
+bounded original-edge reservation without moving the board. Independent native
+support is still required before Revert execution. Manual/Pivot provenance,
+reservation cancellation and common-prefix launch handling are tested offline.
+The generic native AIR handoff, approach queries and exact-package gameplay
+acceptance remain incomplete; the public entrypoint stays presentation-only.

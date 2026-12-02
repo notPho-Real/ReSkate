@@ -335,7 +335,7 @@ int press(lua_State* L) {
     field_number(L,"at",static_cast<double>(value->at));
     field_number(L,"release_at",static_cast<double>(value->release_at));
     field_number(L,"observed_at",static_cast<double>(value->observed_at));
-    field_number(L,"control",control);
+    field_number(L,"control",control);identity(L,"balance_episode",value->balance_episode);
     field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
@@ -484,7 +484,8 @@ int support_turn(lua_State* L) {
     control_program::SupportTurnRequest request{
         number_field(L,1,"control",17,0,true),exact_field(L,1,"sequence",true),
         static_cast<std::uint64_t>(until),
-        side=="frontside"?skater_control::RevertSide::frontside:skater_control::RevertSide::backside};
+        side=="frontside"?skater_control::RevertSide::frontside:skater_control::RevertSide::backside,
+        boolean_field(L,1,"reserve")};
     if(request.control<4)luaL_argerror(L,1,"turn input must be an original button or trigger");
     return result(L,game_of(plugin).support_input_turn(plugin.id(),request));
 }

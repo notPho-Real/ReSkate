@@ -28,11 +28,11 @@ function Input:sample(at,frame)
         release_at=trigger.release_at,release_valid=trigger.released,
     },{enabled=true,context=Frames.context(frame),native=Frames.native(frame)})
 end
-function Input:poll(status)
+function Input:poll(status,prefix)
     local events,seen,setup_claims={},{},{}
     -- Both channels replay one common journal prefix. Reading LT later must
     -- not skip an A edge that arrived after the earlier channel read.
-    local snapshot=self.read(12)
+    local snapshot=prefix or self.read(12)
     if not snapshot or snapshot.lost then return nil,"original input ownership was lost" end
     if not snapshot.capture.known then return self.selection end
     local cutoff=snapshot.tail

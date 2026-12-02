@@ -11,6 +11,7 @@ local api = {
     program_decide = function() error("no physical command") end,
     program_hold = function() return true end,
     program_end_balance = function() error("no endpoint") end,
+    program_turn = function() error("no landing input") end,
     program_steps = function() return nil end,
 }
 local instance = Program.new(api,{motion=function() return nil end})
@@ -115,6 +116,7 @@ do
             return true
         end,
         program_end_balance=function() error("no endpoint") end,
+        program_turn=function() error("no landing input") end,
         program_steps=function(cursor)
             local rows=if cursor.after=="0" then {row} else {}
             return {status="ready",lost="0",rows=rows,

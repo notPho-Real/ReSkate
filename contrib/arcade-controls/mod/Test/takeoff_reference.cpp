@@ -1,4 +1,4 @@
-#include "Extension/ArcadeMode/arcade_vert_air.h"
+#include "Extension/ArcadeMode/arcade_vert_trigger.h"
 #include <cstdio>
 #include <limits>
 using namespace dingosdk::arcade_mode;
@@ -66,10 +66,24 @@ void event(VertAirController& controller,const VertObservation& o,
     std::printf("},phase='%s',eligible={",phase);
     for(const auto age:{0U,150U,151U,4000U,4001U})
         std::printf("%s,",boolean(controller.eligible(n,n.sampled_at+age)));
-    std::printf("},landing={takeoff=%s,contact=%s,support_at=%llu,ready=%s,available=%s}},\n",
+    std::printf("},landing={takeoff=%s,contact=%s,support_at=%llu,ready=%s,available=%s},triggers={",
         boolean(controller.landing().takeoff().valid),boolean(controller.landing().contact().valid),
         static_cast<unsigned long long>(controller.landing().support_publication_at()),
         boolean(controller.landing().ready(n,n.sampled_at)),boolean(controller.landing().available(n,n.sampled_at)));
+    for(unsigned trigger=0;trigger<6;++trigger) {
+        TriggerPress input;input.press.sequence=1;input.press.at=n.sampled_at;
+        input.press.token={InputSource::triggers,static_cast<std::int16_t>(trigger%2),InputEdge::press};
+        input.native=InputNativeContext::from_frame(n);
+        input.context=n.rail_family?InputContext::rail:n.airborne?InputContext::air:
+            ((n.state==100 || n.state==103) && n.mode<=1)?InputContext::ground:InputContext::unknown;
+        input.owner=trigger%3==0?TriggerOwner::none:trigger%3==1?TriggerOwner::landing_revert:TriggerOwner::transfer;
+        input.deadline=n.sampled_at+430;
+        const auto result=qualify_vert_trigger(controller,input,input.native,n.sampled_at+(trigger>=3?151:0));
+        std::printf("{owner='%s',deadline=%llu,ready=%s},",
+            result.owner==TriggerOwner::landing_revert?"landing":result.owner==TriggerOwner::transfer?"transfer":"none",
+            static_cast<unsigned long long>(result.deadline),boolean(result.ready));
+    }
+    std::printf("}},\n");
 }
 void ramp(VertObservation& o,SurfaceGeometryVector normal) {
     o.up=normal;o.native_ramp.valid=true;o.native_ramp.point=o.position;o.native_ramp.normal=normal;

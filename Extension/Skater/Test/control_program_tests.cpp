@@ -1943,7 +1943,7 @@ int main(){
         "held observer conflict refuses configuration and releases new base actor session");
     repeat_service::release_session(foreign_held);
     program::cancel_all();
-    for(unsigned hz:{30u,60u,120u})for(unsigned trigger:{16u,17u})for(bool nose:{false,true})for(bool air_edge:{false,true}) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned trigger:{16u,17u})for(bool nose:{false,true})for(bool air_edge:{false,true})for(bool staged:{false,true}) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         skater_control::State native;
         const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts) {
@@ -1966,9 +1966,36 @@ int main(){
         const auto edge=program::press("test",trigger,0,false,110);
         check(edge && edge->sequence && !edge->claimed,"original support trigger remains unclaimed");
         const program::SupportTurnRequest request{trigger,edge->sequence,540,skater_control::RevertSide::frontside};
-        const std::uint64_t started=air_edge?120:110;
-        if(air_edge) {
+        const std::uint64_t started=staged?150:air_edge?120:110;
+        if(staged) {
+            auto reserve=request;reserve.reserve=true;
+            const auto before=program::status("test")->requests;
+            check(program::support_turn("test",reserve,110).empty(),"reservation claims input before native turn support");
+            check(program::support_turn("test",reserve,110).empty(),"same reservation is idempotent");
+            auto renewed=reserve;renewed.valid_until++;
+            check(!program::support_turn("test",renewed,110).empty(),"reservation cannot renew its original deadline");
+            auto redirected=reserve;redirected.side=skater_control::RevertSide::backside;
+            check(!program::support_turn("test",redirected,110).empty(),"reserved input cannot change turn side");
+            check(!program::press("test",trigger,edge->sequence,true,110),"reserved edge is unavailable to setup and other policies");
+            auto packet=physical;program::mask(0,packet);
+            check(!packet.left_x && !packet.left_y && !packet.right_x && !packet.right_y &&
+                program::status("test")->requests==before,"reservation alone cannot actuate a native turn");
+            check(!program::hold("test",program::Hold::push,true,110).empty(),"automatic pushing cannot interrupt reserved input");
+        }
+        if(air_edge)
             check(!program::support_turn("test",request,110).empty(),"AIR edge cannot start a supported turn before contact");
+        if(staged) {
+            for(unsigned i=0;i<2;++i) {
+                const std::uint64_t at=120+10*i;
+                publish(at,air_edge?201u:100u,air_edge?0u:0xc000u);
+                physical.left_y=static_cast<std::int16_t>((i==0)==nose?-20000:20000);
+                program::observe(0,physical,at,true);
+                const auto waiting=program::status("test")->balance;
+                check(!waiting.pending && !waiting.holding,"a Manual gesture cannot steal support before the reserved turn starts");
+            }
+            physical.left_y=0;
+        }
+        if(air_edge || staged) {
             publish(started,100,0xc000);program::observe(0,physical,started,true);
         }
         check(program::support_turn("test",request,started).empty(),"owned original trigger starts bounded support turn");
@@ -1997,6 +2024,65 @@ int main(){
             program::status("test")->balance.supported,"same native support continues beyond three seconds");
         program::release("test");auto restored=physical;
         check(!program::mask(0,restored) && restored==physical,"unload restores original controller after compound turn");
+    }
+    for(unsigned trigger:{16u,17u})for(unsigned fault=0;fault<10;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts) {
+            skater_control::Sample sample{true,state,state==201?2u:1u};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/60);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/60,false});
+        };
+        publish(100,201,0);
+        auto configured=definition();configured.capture_triggers=3;
+        configured.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        configured.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("test",configured,100).empty(),"reservation cancellation fixture configures");
+        program::observe(0,up,100,true);auto physical=up;
+        if(trigger==16)physical.left_trigger=255;else physical.right_trigger=255;
+        publish(110,201,0);program::observe(0,physical,110,true);
+        const auto edge=program::press("test",trigger,0,false,110);
+        program::SupportTurnRequest request{trigger,edge->sequence,540,skater_control::RevertSide::frontside,true};
+        check(program::support_turn("test",request,110).empty(),"original AIR edge reserves without executing");
+        if(fault==0) { // A quick tap's later release stays owned through landing.
+            publish(120,201,0);program::observe(0,up,120,true);
+            const auto reserved_release=program::press("test",trigger,0,false,120);
+            check(reserved_release && reserved_release->released && !reserved_release->claimed &&
+                !program::press("test",trigger,edge->sequence,true,120),"reservation consumes its later physical release");
+        }
+        if(fault==1) {publish(540,201,0);program::observe(0,physical,540,true);}
+        if(fault==2) {fixture::gesture_permitted=false;program::tick(120,true);fixture::gesture_permitted=true;}
+        if(fault==3) {
+            auto conflict=physical;conflict.buttons=0x1000;
+            publish(120,201,0);program::observe(0,conflict,120,true);
+        }
+        if(fault==4) {
+            publish(120,201,0);program::observe(0,up,120,true);
+            publish(130,201,0);program::observe(0,physical,130,true);
+        }
+        if(fault==5)program::release("test");
+        if(fault==6)program::observe(0,physical,120,false);
+        if(fault==7) {++fixture::observed.owner_generation;program::tick(120,true);}
+        if(fault==8) {
+            publish(120,100,0xc000);program::observe(0,physical,120,true);
+            publish(130,201,0);program::observe(0,physical,130,true);
+        }
+        if(fault==9) {
+            ++fixture::observed.airborne_episode;
+            program::observe(0,physical,120,true);
+        }
+        const std::uint64_t landed=fault==1?550:140;
+        publish(landed,100,0xc000);program::observe(0,fault==0?up:physical,landed,true);
+        request.reserve=false;
+        const auto result=program::support_turn("test",request,landed);
+        check(fault==0?result.empty():!result.empty(),"only uninterrupted reserved provenance can execute after landing");
+        if(fault!=0) {
+            auto packet=physical;program::mask(0,packet);
+            check(!packet.left_x && !packet.left_y && !packet.right_x && !packet.right_y,
+                "cancelled reservation cannot later produce a trajectory");
+            if(fault!=4)check(!program::press("test",trigger,edge->sequence,true,landed),
+                "retired reserved edge cannot replay as a setup command");
+        }
     }
     for(unsigned fault=0;fault<9;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
