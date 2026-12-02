@@ -2051,3 +2051,17 @@ the discrepancy. Review also closed an exact-builder gap: parent conversion
 now requires the same builder and view that evaluated the clip. Direct actor
 tests reject conversion after either identity changes and reject blending before
 conversion or mirroring afterward. Focused ASan/UBSan passes12988 checks.
+
+### Goofy frame-publication observation correction
+
+Core identified a separate production observation defect: plugin skater_frame
+required mirroring and preferred mirroring to sum to one. The authenticated
+publication is M and (G ? M : !M), so equal Boolean values are valid for Goofy.
+The plugin and native orientation reader now share Boolean-domain validation;
+context/export corroboration remains mandatory. No stance value is written and
+this observation fix does not establish a completed physical transition.
+Focused strict-warning ASan/UBSan passes908 orientation/publication checks.
+The compiled S23 candidate remains frozen at2a494ed8, without this later fix.
+Its targeted Windows run46932683652 passes58/58. Full run46933024662 is pending;
+its early crash-report fixture failed with a partial-copy error writing a
+minidump, separately from the passing stance tests. No S23 hardware lease opened.

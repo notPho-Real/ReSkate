@@ -87,6 +87,7 @@
 #include "Extension/UI/Overlay/scripted_pad.h"
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Skater/animation_values.h"
+#include "Engine/Game/Skater/native_orientation.h"
 #include "Extension/Skater/grind_target.h"
 #include "Engine/Game/Input/gameplay_options.h"
 #include "Extension/World/character_room.h"
@@ -1374,7 +1375,7 @@ public:
         SkaterFrame result;
         if (!no_bail_skater(skater) || !memory::peek(skater.core + layout::frame_source, source) ||
             !dingosdk::animation_values::pointer(source) || !memory::peek(source + layout::frame_flags, flags) ||
-            flags[0] > 1 || flags[2] > 1 || flags[3] > 1 || flags[4] > 1 || flags[2] + flags[3] != 1 ||
+            !native_frame_flags_valid(flags) ||
             !memory::peek(skater.context + layout::frame_context, context) || (flags[4] != 0) != ((context & layout::native_mask) != 0) ||
             !memory::peek(skater.context + layout::basis_context, basis) || (flags[0] != 0) != ((basis & layout::basis_mask) != 0) ||
             !memory::peek(skater.core + layout::state_root, root) || !dingosdk::animation_values::pointer(root) ||
