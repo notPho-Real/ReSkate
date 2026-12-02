@@ -19,9 +19,22 @@ Verification: 88 production contact-observer checks pass with strict warnings,
 ASan and UBSan; 43,025 controller checks and 3,668 Lua ramp checks pass.
 Existing landing and native-program suites pass. Actual plugin API and host
 regression translation units compile. Exact new Windows CI remains required.
-Next: port the retained vert flight/publication policy and connect bounded
-execution, then perform exact-package native regressions. The public package
-is still not an owner-playtest candidate.
+The contact capability is published in deb6cd2ea100a1b024f1ee0edd6166714563f34a;
+[CI46810664699](https://github.com/notPho-Real/ReSkate/actions/runs/46810664699)
+has passed targeted, Linux, macOS and policy gates. Windows preflight/runtime
+remain in progress.
+
+The next Lua module, vert_takeoff.lua, now retains the existing curved-ramp
+departure and correlated original AIR recognition. It preserves supported
+single-wheel departure using the new authenticated revisions, rejects unrelated
+surfaces, retains exact large frame identities and copies original observations.
+45,360 comparisons against the actual retained native controller pass at
+30/60/120 Hz, including delayed departure, missing AIR provenance, owner/episode
+changes and repeated publications. It changes no DLL and is not active yet.
+
+Next: preserve the accepted native publication-gap repair in the Lua boundary,
+then connect bounded native flight/Revert execution and run exact-package
+gameplay regressions. The public package is still not an owner-playtest candidate.
 
 The next vert migration dependency is implemented: the generic native observer
 now publishes opaque selection continuity independently of action revisions.

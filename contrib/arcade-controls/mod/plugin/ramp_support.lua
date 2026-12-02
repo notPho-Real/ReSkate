@@ -121,11 +121,12 @@ function Ramp.observation(row,enabled,contested)
     if type(row)~="table" then return nil end
     local m,n=row.motion,row.context
     if not m or not m.known or not m.root_known or not n or not n.valid
-        or n.sampled_at~=row.at or not finite(m.root_position) or not finite(m.velocity)
+        or n.sampled_at~=row.at or type(row.seconds)~="number" or row.seconds~=row.seconds
+        or row.seconds<=0 or row.seconds>1 or not finite(m.root_position) or not finite(m.velocity)
         or not finite(m.board_up) then return nil end
     local contacts,last=contact_facts(row)
     local ramp=qualified(contacts,m)
-    return {native=table.clone(n),position=vec(m.root_position),velocity=vec(m.velocity),up=vec(m.board_up),
+    return {native=table.clone(n),seconds=f(row.seconds),position=vec(m.root_position),velocity=vec(m.velocity),up=vec(m.board_up),
         enabled=enabled==true,contested=contested==true,supported=last~=nil,has_shape=last~=nil,
         ramp_valid=ramp~=nil,native_ramp=ramp,
         contact_point=if last then vec(last.point) else {0,0,0},

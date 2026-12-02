@@ -135,6 +135,10 @@ end
 local missing=Ramp.observation(original_step(),true,false)
 assert(missing.surface_revision=="0" and missing.native_ramp.contacts[1].surface_revision=="0")
 checks+=1
+for _,seconds in {false,0,-1,0/0,math.huge,1.1} do
+    local row=original_step();row.seconds=seconds
+    assert(Ramp.observation(row,true,false)==nil);checks+=1
+end
 local disabled=Ramp.observation(original_step(),false,true)
 assert(disabled and not disabled.enabled and disabled.contested);checks+=1
 -- The same SDK rows retain a ground publication before contact appears.
