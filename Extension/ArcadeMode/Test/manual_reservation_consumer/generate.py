@@ -136,8 +136,10 @@ def generate(root,variant='current'):
          'const unsigned char physical_left_trigger=lt,physical_right_trigger=rt;')
     # This consumer exercises Manual/scalar delivery, not native Switch. Retain
     # the complete final writer with an unavailable, nonactuating stance seam.
-    once('void cancel()noexcept{++cancellations;live=false;}',
-         'void cancel()noexcept{++cancellations;live=false;}\n'
+    stance_cancel=('namespace dingosdk::arcade_mode::native_stance {\n'
+                   'unsigned cancellations{};bool live{};\n'
+                   'void cancel()noexcept{++cancellations;live=false;}')
+    once(stance_cancel,stance_cancel+'\n'
          'StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t,std::uint64_t)noexcept{return {};}')
     once('const InputAdapter stance_adapter{};',
          'bool stance_permitted=false;const auto native_flip_owner=owner;\nconst InputAdapter stance_adapter{};')

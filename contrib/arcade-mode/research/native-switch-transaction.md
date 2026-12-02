@@ -1132,3 +1132,13 @@ new original-step retention regression. The actual Windows adapter fixture now
 uses observed ordinary mode1 and rejects mode2. This follow-up requires its
 Windows validation in the next necessary compiled candidate; it does not change
 the E6CC3340 physical-probe DLL currently being validated.
+
+
+E6CC3340 passed57 targeted Windows tests, but preflight stopped in the Manual
+reservation source generator: its cancellation-stub replacement matched both
+the new independent probe and native stance. The replacement now names the
+native_stance namespace. All six generated variants compile under sanitizers;
+the current variant passes711,617 checks, all five rollback controls fail for
+their intended assertions, and every source-correspondence check passes.
+The corrected candidate combines this test fix with ordinary mode1 retention.
+The E6CC3340 DLL is held from hardware use pending a fully validated successor.
