@@ -1837,3 +1837,48 @@ extracted actual-adapter checks. Both preferred stances, both directions and
 commit sources. Existing asynchronous valid commitments and repeated toggles
 still pass. This closes an evidence gap in the coordinator; the native actuator,
 support authority and gameplay acceptance remain unavailable.
+
+
+### Source-matched native trajectory and next mapping dependency
+
+S21 attempt8 finally exercised the frozen0ab9922a trajectory from the intended
+natural Regular source. Core retained268 external samples and72 preparation
+observations, then restored exact7c2cd257 installation/profile/score identities,
+preserved all207 predecessors and closed with208 rollback records. The original
+physics receipt at step10951 independently corroborates left-leading feet
+(+0.345061m along travel), rather than relying on the preparation polls.
+
+Eleven native jobs constructed, advanced, composed and retired the tagless clip
+over authored10..32. Job13 forwarded the unmodified original submission; the
+full bounded window ended without cancellation, failure or dropped rows. This
+establishes execution and restoration of this pose experiment, not stance exit.
+
+The physical leading foot did not cross. Conservatively post-return original
+steps retain left-minus-right travel lead+0.151860..+0.392610m. Physical board
+and travel directions remain aligned with their sources; speed ratio stays
+0.999950..1.000000. Separately, native world motion-target Z reverses in jobs4..11
+(dot approximately-1). This target frame is neither the physical board axis,
+nose/tail identity nor anatomical body facing. Its reversal cannot by itself
+establish a board turn or stance. The capture leaves support, native commitment
+and subsequent trick interpretation unverified.
+
+Route C remains preferred. Route A has no authenticated forward bidirectional
+action; the original recovery sequence in route B has not established the
+required physical transition. The next concrete dependency is the native
+mapping policy already implemented and Windows-validated in6a866c46. A private
+S22 comparison retains this successful Regular preparation, unmirrored clip,
+trajectory exclusion, source criteria, input recipe and deadlines, selecting
+only authored_channels_only=true. It tests whether activating unauthored
+defaults accounts for the changed target frame and failed physical crossing.
+The cause remains a hypothesis until that native comparison; the earlier
+conditional reflection model is not native evidence.
+
+The S22 package passes136 preparation,22 focus and184 exact-policy/unchanged
+function checks. Its retained DLL passed Windows runtime and test CI46862088200.
+Core alone reviews, binds and schedules hardware. No persistent publication or
+production RT availability is enabled. While waiting, the current1d15ed28
+coordinator and exact commitment-source change passed58 Windows tests in
+run46904394458, in addition to11275 focused sanitizer checks and32 actual-adapter
+checks. The implementation still needs coherent physical crossing, an
+authenticated support boundary, persistent stance commitment and native
+downstream acceptance before the working toggle can be claimed.
