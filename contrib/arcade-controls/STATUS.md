@@ -21,6 +21,29 @@ resample the interval. The existing Pivot read is shared, not duplicated.
 This is a migration dependency, not vert gameplay acceptance. Wheel/contact
 geometry qualification and the Lua vert controller remain unfinished.
 
+The motion checkpoint is a0d060d6f909fcfadb1c6d66b55c07f62eddbe22;
+[46791915844](https://github.com/notPho-Real/ReSkate/actions/runs/46791915844)
+has passed policy, Linux, Mac and targeted Windows checks. Full Windows tests
+and runtime packaging are running.
+
+The next plugin-only batch migrates ramp-support qualification to
+ramp_support.lua. The existing parity harness compares it with the retained
+vert_ramp_contacts implementation: 3,569 checks pass, including translations,
+yaw rotations, ramp slopes, distinct eligible owners, missing identities,
+normal/spacing boundaries and invalid data. Binary32 operation ordering and
+physical thresholds are preserved. The policy does not execute movement,
+claim triggers or infer contact from board pose.
+
+The remaining contact-stream dependency is concrete: legacy riding_support
+requires completed board collision publication, current-handle authentication
+and (on a different worker) exact re-reading of the same board records.
+Its existing capture is gated by legacy collision/material subscribers.
+The plugin must receive that authenticated observation through a reusable
+read-only subscription; enabling the legacy mode or accepting a cached pose
+would not satisfy this requirement. Root position must also remain distinct
+from the motion sample's body8 reference position. No new hardware trial is
+needed to implement this connection.
+
 The preceding c9e7a48401bd613821732a8349396e489598d0fb passed all required
 [46782672386](https://github.com/notPho-Real/ReSkate/actions/runs/46782672386)
 gates. Its Deck package artifact15558617827 has archive SHA256

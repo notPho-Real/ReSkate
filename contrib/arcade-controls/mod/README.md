@@ -54,6 +54,12 @@ acceptance. Owner testing
 still requires the remaining supported actions, vert, complete combo/lifecycle
 wiring and exact-candidate gameplay regression on the migrated implementation.
 
+The development ramp-support policy is now in ramp_support.lua, preserving
+the retained two-wheel contact qualification and binary32 thresholds. Its
+3,569 comparisons against the C++ implementation pass. It remains disconnected
+until the generic authenticated wheel-contact subscription is available;
+board-reference pose alone cannot prove ramp support.
+
 Automatic-push selection is also ported to `push.lua`, with 1,874 comparisons
 against the retained C++ policy: analog cone boundaries, 30/60/120 Hz sample
 intervals, temporary native exclusions, invalid speed, and enable/menu/owner/clock
