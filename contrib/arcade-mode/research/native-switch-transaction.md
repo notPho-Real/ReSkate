@@ -2184,3 +2184,62 @@ on the original physics step; it adds no native write or new observation clock.
 Focused strict-warning ASan/UBSan passes2762 physics/coordinator checks, including
 both preferred stances, both toggle directions and30/60/120Hz inversion cases.
 Exact Windows validation of this small follow-up remains pending.
+
+
+### S23 physical exchange and endpoint commitment
+
+Source008134f2 passed58 targeted Windows suites in run46966819942; the earlier
+a686b13f production runtime built successfully. The fixture failure recorded
+above was corrected and independently passed at9a14c374.
+
+Core ran and closed S23 session3 on unchanged3309eb23, then verified exact
+7c2cd257 restoration. The coherent-origin observer admitted the source and retained
+all77 admission snapshots. Eleven native jobs advanced phase10 through32, with
+native parent380 conversion and normal original-graph restoration at job13.
+Original rigid-body observations showed opposite foot lead on nine later steps:
+source left-minus-right travel projection was+0.346320m and reached-0.380550m.
+Speed ratio remained0.99999970..1.00000056; travel and physical board-reference
+alignment remained essentially1. These are physical ankle observations relative
+to world travel, not animation appearance or an assumed nose/tail convention.
+The feet returned to the source configuration after playback released.
+
+All five observed properties were occupied in the exact local animation-job view:
+Regular preference, Mirrored=true, BoardBackwards=true, RidingFakie=false and
+IsRidingSwitch=false. They remained unchanged. Foot support and persistent stance
+acceptance are still unverified. Foreign views remain explicitly classified;
+this capture had none. Wire integrity is recorded separately from unverified
+per-line diagnostic-drain coverage.
+
+RouteC remains selected. The pinned decoded paired-limb mirror, excluding the
+trajectory, reverses the fixed-reference foot-lead curve; mirroring the trajectory
+too does not. This is a candidate reverse profile, not native reverse acceptance.
+The missing interface behavior is now persistent commitment and native-graph
+release after the demonstrated physical trajectory, rather than foot activation.
+
+The next bounded transaction extends the existing callback, with no additional
+playback service or input engine. A development-only endpoint experiment reaches
+phase34 through native advancement, then evaluates that endpoint with zero clip
+delta while preserving the original job clock. Both authored foot-on-board
+channels have settled at that phase; those channels do not prove physical support.
+After returning from that native endpoint, fresh original physics must show
+opposite foot lead, coherent board longitudinal/up axes and travel, speed within
+five percent of the source, and ankle heights within the source envelope plus
+5cm. The observations must span50ms with a newer physics step. Repeated jobs do
+not renew evidence or the fixed1500ms deadline.
+
+Only the captured Regular natural source is admitted to this first persistent
+experiment. The existing verified local native Boolean setters change Mirrored
+and BoardBackwards together, preserving their XOR in the input publication.
+This tests whether native mirroring and board-frame compensation retain the new
+riding configuration after release. The pair is not atomic: partial attempts are
+quarantined, never retried or described as a successful rollback. No input stance
+bit, heading, velocity, physical pose or completion flag is written. Production
+RT remains unavailable until the complete native transaction is accepted.
+
+The actual callback passes68289 focused checks at30/60/120Hz with strict compiler
+warnings, AddressSanitizer and UndefinedBehaviorSanitizer. Native sampler and
+setter results are fixture boundaries, so these tests establish control flow,
+not game execution. Coverage includes premature/duplicate physical evidence,
+wrong foot order, board direction/inversion, speed/height divergence, foreign or
+changed views, owner/level/AIR/OFF cancellation, hold advancement errors, refusal
+and partial-publication quarantine. Exact Windows validation is pending.

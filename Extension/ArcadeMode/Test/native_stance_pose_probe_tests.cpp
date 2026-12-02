@@ -10,7 +10,8 @@ using namespace dingosdk;
 using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
-unsigned property_mode{};
+unsigned property_mode{},commits{},commit_fault{};
+bool pair_published{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
 NativeClipPoseRequest last_request;
@@ -48,8 +49,9 @@ std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const cha
         [&](const auto& property){return std::string_view(property.name)==name && property.guid==guid;});
     check(found!=expected.end(),"riding property names retain exact supported asset identities");
     if(!property_mode)return std::nullopt;
-    const bool value=std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored";
-    return NativeBoolObservation{value,property_mode==1?job.native.view:job.native.view+0x1000};
+    const bool value=property_mode>=3?(!pair_published && (std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored" ||
+        std::string_view(name)=="Animation/Dingo/Bool.Anim.BoardBackwards")):std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored";
+    return NativeBoolObservation{value,property_mode==1 || property_mode==3?job.native.view:job.native.view+0x1000};
 }
 std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     using namespace pose_fixture;
@@ -72,15 +74,36 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
           "optional conversion keeps the exact existing native configuration identity");
     check(std::string_view(name)=="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01",
           "only the selected existing clip is requested");
-    check(job.owner==local_owner && request.lookup_compartment==6 && request.weight>0 && request.weight<=1 && request.start>=10 && request.start<34,
+    check(job.owner==local_owner && request.lookup_compartment==6 && request.weight>0 && request.weight<=1 && request.start>=10 && (request.start<34 || (request.start==34 && request.hold_sample)),
           "pose operation remains bound to the selected owner and authored range");
     NativeClipPoseResult result;
     result.submission=submission.finish();result.submission.composed=fault!=1;
     result.submission.source_current_after_return=fault!=2;
-    result.constructed=result.tagless=true;result.advanced=fault!=3;result.retired=fault!=4;
+    result.constructed=result.tagless=true;result.advanced=!request.hold_sample && fault!=3;result.retired=fault!=4;
+    result.held=request.hold_sample;
     result.parent_prepared=parent_config_name && fault!=5;result.parent_converted=parent_config_name && fault!=6;
-    result.before=request.start;result.after=request.start+job.native.delta;
+    result.before=request.start;result.after=request.start+(request.hold_sample?0:job.native.delta);
+    if(request.end_tick)result.after=std::min(result.after,*request.end_tick);
+    if(fault==7 && request.hold_sample){result.held=false;result.advanced=true;result.after+=job.native.delta;}
+    if(fault==8 && request.hold_sample)probe().until.store(0);
     return result;
+}
+NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job& job,
+        const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
+        std::uint64_t serial) noexcept {
+    using namespace pose_fixture;
+    ++commits;
+    check(job.owner==local_owner && job.native.view==0x80000 && serial==probe().epoch,
+          "paired publication retains the exact native job owner and transaction serial");
+    check(std::string_view(names[0])=="Animation/Dingo/Bool.Anim.Mirrored" &&
+          std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
+          changes[0].source && !changes[0].target && changes[1].source && !changes[1].target,
+          "only the captured native pair is requested through the setter interface");
+    NativeBoolPairCommitReceipt receipt;receipt.serial=serial;receipt.prepared=true;receipt.owner_current=true;
+    receipt.complete=commit_fault==0;receipt.quarantined=commit_fault==2;
+    for(unsigned i=0;i<2;++i){receipt.properties[i].attempted=commit_fault!=1;
+        receipt.properties[i].published=receipt.complete || (commit_fault==2 && i==0);}
+    pair_published=receipt.complete;return receipt;
 }
 }
 namespace dingosdk::logging {
@@ -275,6 +298,70 @@ int main() {
         tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
                      "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
     }
+    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<18;++variant) {
+        if(variant==17 && hz!=120)continue;
+        mode_on=false;property_mode=3;pair_published=false;commits=0;commit_fault=variant==17?2:(variant==10?1:0);fault=0;
+        pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
+        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        check(begin(100,false,false,true,true,true,true),"captured Regular endpoint experiment starts");
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
+        // Name the view explicitly; the aggregate above retains the native argument layout.
+        job.native.view=0x80000;
+        while(probe().elapsed<24.f && !probe().restore_only) {
+            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            Original forward;client.visit(job,forward);++job.serial;
+            check(forward.calls==1 && !commits,"advancement alone never commits native stance");
+        }
+        check(probe().elapsed==24.f && probe().endpoint_returned_at && !probe().failed,
+              "the native endpoint is actually reached before holding");
+        probe().endpoint_returned_at=GetTickCount64()-80;
+        pose(rig_bodies,address(rig_physics),16,-.3f);pose(rig_bodies,address(rig_physics),20,.3f);
+        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observation().latest.at=GetTickCount64()-60;
+        if(variant==1)std::swap(observation().latest.left,observation().latest.right);
+        if(variant==2)observation().latest.axis[2]=-1;
+        if(variant==3)observation().latest.up[1]=-1;
+        if(variant==4)observation().latest.velocity[2]=5;
+        if(variant==5)observation().latest.left[1]=.2f;
+        if(variant==6)property_mode=4;
+        if(variant==7)fault=7;
+        if(variant==8)observation().latest.sequence=probe().endpoint_source_step;
+        if(variant==11)fault=8;
+        if(variant==12)job.native.view+=0x1000;
+        if(variant==13)++job.owner.entity;
+        if(variant==14)observation().latest.state=200;
+        if(variant==15)mode_on=true;
+        if(variant==16)++job.level_epoch;
+        {Original forward;client.visit(job,forward);++job.serial;
+         check(!commits && forward.calls==1,"first physical witness cannot satisfy persistence");}
+        for(unsigned duplicate=0;duplicate<3;++duplicate) {
+            Original forward;client.visit(job,forward);++job.serial;
+            check(!commits,"duplicate original physics cannot advance the commit boundary");
+        }
+        const auto first_witness=observation().latest;
+        if(variant!=9) {
+            ++observation().latest.sequence;observation().latest.at=GetTickCount64();
+        }
+        {Original forward;client.visit(job,forward);++job.serial;
+         const bool attempted=variant==0 || variant==10 || variant==17;
+         check(commits==(attempted?1u:0u),"only fresh coherent persistent physical exchange can request the setters");
+         check(probe().committed==(variant==0),"a refused pair never becomes a commitment receipt");}
+        if(variant==0) {
+            Original forward;client.visit(job,forward);++job.serial;
+            check(commits==1 && forward.calls==1 && probe().restoration_forwarded,
+                  "a committed endpoint releases to one unmodified native submission without republishing");
+        }
+        check(first_witness.sequence<=observation().latest.sequence,"fixture preserves source step direction");
+        cancel();tick();
+        if(variant==17) {
+            check(probe().commit_quarantined && probe().failed && !probe().committed,
+                  "a partial native pair remains an explicit failed quarantined transaction");
+            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            check(!begin(100,false,false,true,true,true,true),"a quarantined pair cannot acquire another native experiment");
+        }
+    }
+    property_mode=0;fault=0;pair_published=false;
+    pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
     mode_on=true;check(!begin(25,false),"production Arcade input ownership excludes the diagnostic");
     mode_on=false;level_active=false;check(!begin(25,false),"closed resident lifetime excludes the diagnostic");
     std::printf("native pose probe: %u checks passed\n",checks);

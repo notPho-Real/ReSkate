@@ -19,7 +19,7 @@ namespace c=game::build::v20260929::arcade_stance;
 constexpr char clip_name[]="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01";
 constexpr std::array<std::uint32_t,4> clip_guid{0x9a95b21f,0xfead8bd0,0x1fb2959a,0xadfed08b};
 struct Physical {
-    std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{};
+    std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{},up{};
     std::optional<NativeRidingPose::Transform> motion_target;
     std::optional<NativeRidingTargets> foot_targets;
     NoBailSkater owner{};
@@ -44,6 +44,7 @@ Physical physical(const NoBailSkater& owner) noexcept {
     for(unsigned i=0;i<3;++i) {
         result.left[i]=pose->left_foot[12+i];result.right[i]=pose->right_foot[12+i];
         result.axis[i]=pose->board_reference[8+i];result.center[i]=pose->board_reference[12+i];
+        result.up[i]=pose->board_reference[4+i];
         // This is the physical bone basis, not authenticated anatomical facing.
         result.hips_axis_z[i]=pose->hips[8+i];
     }
@@ -101,6 +102,33 @@ Trajectory trajectory(const native_animation_jobs::Job& job) noexcept {
     }
     return result;
 }
+// This is a measured endpoint gate for the bounded commitment experiment, not
+// a native support verdict. It never changes a pose, heading or velocity.
+bool opposite_endpoint(const Physical& source,const Physical& current) noexcept {
+    if(!riding_geometry(source.owner,source) || !riding_geometry(source.owner,current))return false;
+    const auto dot=[](const auto& a,const auto& b){double out{};for(unsigned i=0;i<3;++i)out+=static_cast<double>(a[i])*b[i];return out;};
+    const auto aligned=[&](const auto& a,const auto& b){const auto product=dot(a,a)*dot(b,b);return product>0 && dot(a,b)>.99*std::sqrt(product);};
+    if(!aligned(source.axis,current.axis) || !aligned(source.up,current.up) ||
+       !aligned(source.velocity,current.velocity))return false;
+    const auto speed_ratio=dot(current.velocity,current.velocity)/dot(source.velocity,source.velocity);
+    if(speed_ratio<.95*.95 || speed_ratio>1.05*1.05)return false;
+    const auto lead=[&](const Physical& value){std::array<float,3> feet{};for(unsigned i=0;i<3;++i)feet[i]=value.left[i]-value.right[i];return dot(feet,value.velocity)/std::sqrt(dot(value.velocity,value.velocity));};
+    // The first persistent experiment is scoped to the captured Regular source.
+    if(lead(source)<.05 || lead(current)>-.05)return false;
+    const auto height=[&](const auto& foot,const Physical& pose){std::array<float,3> relative{};for(unsigned i=0;i<3;++i)relative[i]=foot[i]-pose.center[i];return dot(relative,pose.up)/std::sqrt(dot(pose.up,pose.up));};
+    const auto left=height(source.left,source),right=height(source.right,source);
+    const auto low=std::min(left,right)-.05,high=std::max(left,right)+.05;
+    const auto current_left=height(current.left,current),current_right=height(current.right,current);
+    return std::isfinite(current_left) && std::isfinite(current_right) &&
+        current_left>=low && current_left<=high && current_right>=low && current_right<=high;
+}
+bool captured_regular_source(const RidingProperties& properties,std::uintptr_t view) noexcept {
+    constexpr std::array<bool,5> expected{false,true,true,false,false};
+    if(!view)return false;
+    for(std::size_t i=0;i<expected.size();++i)
+        if(!properties[i] || properties[i]->view!=view || properties[i]->value!=expected[i])return false;
+    return true;
+}
 struct Row {
     std::uint64_t at{},serial{},level{};
     float elapsed{},delta{},weight{};
@@ -110,7 +138,9 @@ struct Row {
     RidingProperties properties_before{},properties_after{};
     std::uintptr_t property_job_view{};
     Trajectory trajectory_before{},trajectory_after{};
-    bool attempted{},restoring{},waiting_physics{};
+    bool attempted{},restoring{},waiting_physics{},commit_attempted{},commit_requested{},physical_ready{};
+    std::uint64_t endpoint_returned_at{},endpoint_source_step{},stable_at{},stable_step{};
+    NativeBoolPairCommitReceipt commit{};
 };
 struct Probe {
     std::mutex mutex;
@@ -121,6 +151,11 @@ struct Probe {
     bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},convert_parent{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
     NativeClipPoseSampler sampler;
+    NativeBoolPairCommit publisher;
+    Physical source{};
+    std::uintptr_t source_view{};
+    std::uint64_t endpoint_returned_at{},endpoint_source_step{},stable_at{},stable_step{};
+    bool commit_requested{},committed{},commit_quarantined{};
     std::array<Row,256> rows{};
     std::size_t count{},drained{};
 };
@@ -146,20 +181,60 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
        (row.before.sequence<=p.admitted_step || !riding(job.owner,row.before,now)))row.waiting_physics=true;
     else if(!p.restore_only && !riding(job.owner,row.before,now)) {p.failed=true;p.restore_only=true;}
     if(!p.level)p.level=job.level_epoch;
+    if(p.commit_requested && !p.committed &&
+       (!captured_regular_source(row.properties_before,job.native.view) ||
+        (p.source_view && p.source_view!=job.native.view))) {p.failed=true;p.restore_only=true;}
     const auto next=p.elapsed+job.native.delta;
-    bool finishing{};
-    if(!p.restore_only && !row.waiting_physics && job.native.delta>0 && next<24.f) {
-        row.weight=p.strength*std::clamp(std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
-        row.attempted=true;
-        NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory,p.exclude_trajectory,p.authored_channels_only};
-        if(p.convert_parent)request.parent_guid={0x40416a72,0xd2732219,0x726a4140,0x73d21922};
-        row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request,
-            p.convert_parent?"Animation/Dingo/BoardBackwards_Config":nullptr);
-        if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
-           (!p.convert_parent || (row.sample.parent_prepared && row.sample.parent_converted)) &&
-           row.sample.constructed && row.sample.tagless && row.sample.advanced && row.sample.retired) {
-            p.elapsed=row.sample.after-10.f;
-        } else {p.failed=true;p.restore_only=true;}
+    bool finishing=p.commit_requested && p.committed && !p.restoration_forwarded;
+    if(!p.restore_only && !row.waiting_physics && job.native.delta>0 && (p.commit_requested || next<24.f)) {
+        if(p.commit_requested && !p.source.known) {
+            p.source=row.before;p.source_view=job.native.view;
+            double speed2{},lead{};
+            for(unsigned i=0;i<3;++i){speed2+=static_cast<double>(p.source.velocity[i])*p.source.velocity[i];
+                lead+=static_cast<double>(p.source.left[i]-p.source.right[i])*p.source.velocity[i];}
+            if(lead<.05*std::sqrt(speed2)) {p.failed=true;p.restore_only=true;}
+        }
+        if(!p.restore_only) {
+            row.weight=p.strength*std::clamp(p.commit_requested?next/4.f:std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
+            row.attempted=true;
+            NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory,p.exclude_trajectory,p.authored_channels_only};
+            if(p.convert_parent)request.parent_guid={0x40416a72,0xd2732219,0x726a4140,0x73d21922};
+            if(p.commit_requested){request.end_tick=34.f;request.hold_sample=p.elapsed==24.f;}
+            row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request,
+                p.convert_parent?"Animation/Dingo/BoardBackwards_Config":nullptr);
+            const bool phase=request.hold_sample?
+                row.sample.held && !row.sample.advanced && row.sample.before==34.f && row.sample.after==34.f:
+                row.sample.advanced && !row.sample.held && row.sample.before==request.start &&
+                    (!p.commit_requested || (row.sample.after>row.sample.before && row.sample.after<=34.f));
+            if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
+               (!p.convert_parent || (row.sample.parent_prepared && row.sample.parent_converted)) &&
+               row.sample.constructed && row.sample.tagless && phase && row.sample.retired) {
+                p.elapsed=row.sample.after-10.f;
+                if(p.commit_requested && p.elapsed==24.f && !p.endpoint_returned_at) {
+                    p.endpoint_returned_at=GetTickCount64();p.endpoint_source_step=row.before.sequence;
+                }
+                // An endpoint animation job is not a physical observation. Wait
+                // for later original steps, then preserve their actual timestamp
+                // and step at the setter boundary. Duplicate jobs cannot settle.
+                const auto commit_now=GetTickCount64();
+                row.physical_ready=request.hold_sample && commit_now<=until &&
+                    p.until.load(std::memory_order_acquire)==until && riding(job.owner,row.before,commit_now) &&
+                    row.before.sequence>p.endpoint_source_step && row.before.at>p.endpoint_returned_at &&
+                    opposite_endpoint(p.source,row.before);
+                if(row.physical_ready) {
+                    if(!p.stable_at){p.stable_at=row.before.at;p.stable_step=row.before.sequence;}
+                    else if(row.before.sequence>p.stable_step && row.before.at>=p.stable_at && row.before.at-p.stable_at>=50) {
+                        row.commit_attempted=true;
+                        row.commit=native_animation_jobs::commit_bool_pair(p.publisher,job,
+                            {riding_properties[1].name,riding_properties[2].name},
+                            {{{riding_properties[1].guid,true,false},{riding_properties[2].guid,true,false}}},p.epoch);
+                        p.commit_quarantined=row.commit.quarantined;
+                        p.committed=row.commit.complete && row.commit.owner_current && !row.commit.quarantined;
+                        p.failed=!p.committed;p.restore_only=true;
+                    }
+                } else if(p.commit_requested){p.stable_at=p.stable_step=0;}
+            } else {p.failed=true;p.restore_only=true;}
+        }
     } else if(!p.restore_only && !row.waiting_physics && next>=24.f) {
         p.restore_only=true;finishing=true;
     }
@@ -176,6 +251,8 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     }
     row.after=snapshot();row.reach_after=reach(job);row.trajectory_after=trajectory(job);row.restoring=p.restore_only;
     row.properties_after=riding_properties_at(job);
+    row.commit_requested=p.commit_requested;row.endpoint_returned_at=p.endpoint_returned_at;
+    row.endpoint_source_step=p.endpoint_source_step;row.stable_at=p.stable_at;row.stable_step=p.stable_step;
     if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
 }
 }
@@ -192,23 +269,28 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
     auto& source=observation();std::lock_guard lock(source.mutex);
     value.sequence=++source.sequence;source.latest=value;
 }
-bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent) noexcept {
+bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent,bool commit_endpoint) noexcept {
     if(!strength){cancel();return true;}
-    if((convert_parent && (!authored_channels_only || !exclude_trajectory)) || (preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
+    if((commit_endpoint && (strength!=100 || mirrored || preserve_trajectory || !exclude_trajectory || !authored_channels_only || !convert_parent)) ||
+       (convert_parent && (!authored_channels_only || !exclude_trajectory)) || (preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
        !native_animation_jobs::level_available())return false;
     const auto admission=snapshot();
     NoBailSkater owner{};if(!no_bail_skater(owner) || !riding(owner,admission,GetTickCount64()))return false;
     auto& p=probe();std::lock_guard lock(p.mutex);
-    if(p.pending || !p.sampler.empty() ||
+    if(p.pending || !p.sampler.empty() || (commit_endpoint && (!p.publisher.available() || p.commit_quarantined)) ||
        !native_animation_jobs::start(owner.base,{interested,visit}))return false;
     p.owner=owner;p.started=GetTickCount64();++p.epoch;p.level=0;p.admitted_step=admission.sequence;
     p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;p.authored_channels_only=authored_channels_only;p.convert_parent=convert_parent;
     p.count=p.drained=0;p.dropped=0;
+    p.commit_requested=commit_endpoint;p.committed=false;p.source={};p.source_view=0;
+    p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
     p.until.store(p.started+1500,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} persistent_commit=false.",
-        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+1500,p.admitted_step);
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} property_pair_published=false commit_endpoint={}.",
+        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+1500,p.admitted_step,commit_endpoint);
+    if(commit_endpoint)logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=RegularNatural pair=Mirrored,BoardBackwards support_verified=false native_acceptance=false.",p.epoch);
     return true;
 }
 void cancel() noexcept {
@@ -219,7 +301,7 @@ void cancel() noexcept {
 void tick() noexcept {
     auto& p=probe();std::array<Row,256> rows{};std::size_t count{};
     std::uint64_t epoch{},at{};unsigned dropped{};float elapsed{};
-    bool ended{},failed{},retired{},cancelled{},complete{},expired{},departed{};
+    bool ended{},failed{},retired{},cancelled{},complete{},expired{},departed{},commit_requested{},committed{},quarantined{};
     {
         std::lock_guard lock(p.mutex);
         if(!p.pending)return;
@@ -229,6 +311,7 @@ void tick() noexcept {
         if(ended)p.until.store(0,std::memory_order_release);
         epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty();
         elapsed=p.elapsed;cancelled=p.cancelled;complete=p.restoration_forwarded && retired && !failed;
+        commit_requested=p.commit_requested;committed=p.committed;quarantined=p.commit_quarantined || !p.publisher.available();
         while(p.drained<p.count)rows[count++]=p.rows[p.drained++];
         if(ended)p.pending=false;
     }
@@ -244,6 +327,16 @@ void tick() noexcept {
             }
         };
         log_properties("before",row.properties_before);log_properties("after",row.properties_after);
+        if(row.commit_requested)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE COMMIT GATE: epoch={} job={} held={} physical_ready={} endpoint_returned_at={} endpoint_source_step={} stable_at={} stable_step={} physics_step={} physics_at={} board_up={},{},{} support_verified=false.",
+            epoch,row.serial,s.held,row.physical_ready,row.endpoint_returned_at,row.endpoint_source_step,
+            row.stable_at,row.stable_step,b.sequence,b.at,b.up[0],b.up[1],b.up[2]);
+        if(row.commit_attempted)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE COMMIT: epoch={} job={} physical_step={} physical_at={} view=0x{:x} prepared={} first_attempted={} first_published={} second_attempted={} second_published={} owner_current={} complete={} quarantined={} support_verified=false native_acceptance=false.",
+            epoch,row.serial,b.sequence,b.at,row.property_job_view,row.commit.prepared,
+            row.commit.properties[0].attempted,row.commit.properties[0].published,
+            row.commit.properties[1].attempted,row.commit.properties[1].published,
+            row.commit.owner_current,row.commit.complete,row.commit.quarantined);
         const auto log_reach=[&](const char* phase,const Reach& value) {
             logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE STANCE REACH: epoch={} job={} phase={} left_known={} left={} left_view=0x{:x} right_known={} right={} right_view=0x{:x} contact_verified=false.",
@@ -302,8 +395,11 @@ void tick() noexcept {
             a.left[0],a.left[1],a.left[2],a.right[0],a.right[1],a.right[2]);
     }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE END: epoch={} at={} elapsed={} restoration_forwarded={} cancelled={} deadline_expired={} level_departed={} failed={} retired={} dropped={} physical_acceptance=unverified persistent_commit=false.",
-        epoch,at,elapsed,complete,cancelled,expired,departed,failed,retired,dropped);
+        "ARCADE STANCE POSE END: epoch={} at={} elapsed={} restoration_forwarded={} cancelled={} deadline_expired={} level_departed={} failed={} retired={} dropped={} physical_acceptance=unverified property_pair_published={}.",
+        epoch,at,elapsed,complete,cancelled,expired,departed,failed,retired,dropped,committed);
+    if(ended && commit_requested)logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE COMMIT END: epoch={} committed={} original_forwarded={} quarantined={} persistent_result=unverified native_acceptance=false.",
+        epoch,committed,complete,quarantined);
 }
 }
 #endif
