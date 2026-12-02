@@ -216,11 +216,21 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
                 // An endpoint animation job is not a physical observation. Wait
                 // for later original steps, then preserve their actual timestamp
                 // and step at the setter boundary. Duplicate jobs cannot settle.
+                // The native submission can wait for original physics and
+                // evaluate graph providers. Entry-time eligibility cannot
+                // authorize a setter after either source has changed.
+                const auto returned_properties=request.hold_sample?riding_properties_at(job):RidingProperties{};
+                const auto returned_physical=snapshot();
                 const auto commit_now=GetTickCount64();
-                row.physical_ready=request.hold_sample && commit_now<=until &&
+                const bool returned_source=request.hold_sample && !enabled() &&
+                    captured_regular_source(returned_properties,job.native.view) &&
+                    riding(job.owner,returned_physical,commit_now) &&
+                    returned_physical.sequence>=row.before.sequence && returned_physical.at>=row.before.at;
+                if(request.hold_sample && !returned_source){p.failed=true;p.restore_only=true;}
+                row.physical_ready=returned_source && commit_now<=until &&
                     p.until.load(std::memory_order_acquire)==until && riding(job.owner,row.before,commit_now) &&
                     row.before.sequence>p.endpoint_source_step && row.before.at>p.endpoint_returned_at &&
-                    opposite_endpoint(p.source,row.before);
+                    opposite_endpoint(p.source,row.before) && opposite_endpoint(p.source,returned_physical);
                 if(row.physical_ready) {
                     if(!p.stable_at){p.stable_at=row.before.at;p.stable_step=row.before.sequence;}
                     else if(row.before.sequence>p.stable_step && row.before.at>=p.stable_at && row.before.at-p.stable_at>=50) {

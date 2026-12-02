@@ -10,7 +10,7 @@ using namespace dingosdk;
 using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
-unsigned property_mode{},commits{},commit_fault{};
+unsigned property_mode{},commits{},commit_fault{},changed_property{};
 bool pair_published{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
@@ -49,8 +49,9 @@ std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const cha
         [&](const auto& property){return std::string_view(property.name)==name && property.guid==guid;});
     check(found!=expected.end(),"riding property names retain exact supported asset identities");
     if(!property_mode)return std::nullopt;
-    const bool value=property_mode>=3?(!pair_published && (std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored" ||
+    bool value=property_mode>=3?(!pair_published && (std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored" ||
         std::string_view(name)=="Animation/Dingo/Bool.Anim.BoardBackwards")):std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored";
+    if(changed_property && static_cast<unsigned>(found-expected.begin())+1==changed_property)value=!value;
     return NativeBoolObservation{value,property_mode==1 || property_mode==3?job.native.view:job.native.view+0x1000};
 }
 std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
@@ -86,6 +87,17 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
     if(request.end_tick)result.after=std::min(result.after,*request.end_tick);
     if(fault==7 && request.hold_sample){result.held=false;result.advanced=true;result.after+=job.native.delta;}
     if(fault==8 && request.hold_sample)probe().until.store(0);
+    if(request.hold_sample) {
+        if(fault==9)observation().latest.state=200;
+        if(fault==10)observation().latest.known=false;
+        if(fault==11)++observation().latest.owner.entity;
+        if(fault==12)changed_property=1;
+        if(fault==13)changed_property=4;
+        if(fault==14)changed_property=5;
+        if(fault==15)std::swap(observation().latest.left,observation().latest.right);
+        if(fault==16)mode_on=true;
+        if(fault==17){++observation().latest.sequence;observation().latest.at=GetTickCount64();}
+    }
     return result;
 }
 NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job& job,
@@ -298,9 +310,9 @@ int main() {
         tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
                      "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
     }
-    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<18;++variant) {
-        if(variant==17 && hz!=120)continue;
-        mode_on=false;property_mode=3;pair_published=false;commits=0;commit_fault=variant==17?2:(variant==10?1:0);fault=0;
+    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<27;++variant) {
+        if(variant==26 && hz!=120)continue;
+        mode_on=false;property_mode=3;changed_property=0;pair_published=false;commits=0;commit_fault=variant==26?2:(variant==10?1:0);fault=0;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
         observe_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(begin(100,false,false,true,true,true,true),"captured Regular endpoint experiment starts");
@@ -342,18 +354,21 @@ int main() {
         if(variant!=9) {
             ++observation().latest.sequence;observation().latest.at=GetTickCount64();
         }
+        // Inject cancellation during the native submission, after its original
+        // entry checks and after the physical witness has already settled.
+        if(variant>=17 && variant<=25)fault=variant-8;
         {Original forward;client.visit(job,forward);++job.serial;
-         const bool attempted=variant==0 || variant==10 || variant==17;
+         const bool attempted=variant==0 || variant==25 || variant==10 || variant==26;
          check(commits==(attempted?1u:0u),"only fresh coherent persistent physical exchange can request the setters");
-         check(probe().committed==(variant==0),"a refused pair never becomes a commitment receipt");}
-        if(variant==0) {
+         check(probe().committed==(variant==0 || variant==25),"a refused pair never becomes a commitment receipt");}
+        if(variant==0 || variant==25) {
             Original forward;client.visit(job,forward);++job.serial;
             check(commits==1 && forward.calls==1 && probe().restoration_forwarded,
                   "a committed endpoint releases to one unmodified native submission without republishing");
         }
         check(first_witness.sequence<=observation().latest.sequence,"fixture preserves source step direction");
-        cancel();tick();
-        if(variant==17) {
+        mode_on=false;cancel();tick();
+        if(variant==26) {
             check(probe().commit_quarantined && probe().failed && !probe().committed,
                   "a partial native pair remains an explicit failed quarantined transaction");
             observe_physics(local_owner,1.f/static_cast<float>(hz),false);

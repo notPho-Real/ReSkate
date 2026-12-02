@@ -2243,3 +2243,18 @@ not game execution. Coverage includes premature/duplicate physical evidence,
 wrong foot order, board direction/inversion, speed/height divergence, foreign or
 changed views, owner/level/AIR/OFF cancellation, hold advancement errors, refusal
 and partial-publication quarantine. Exact Windows validation is pending.
+
+### Endpoint cancellation after native return
+
+The endpoint candidate initially qualified its physical witness and native source
+properties at job entry. The native submission can wait for original physics and
+evaluate graph providers; a subsequent invalid observation could therefore pass
+the old setter gate. A production-callback regression reproduced this: AIR during
+the held submission still attempted the pair. The corrected gate rechecks the
+occupied local source properties, Arcade exclusion and the newest original physics
+after submission. Both the retained commitment witness and returned observation
+must have the target physical configuration. A newer coherent observation remains
+eligible; a changed owner, invalid pose, AIR, changed source property, reversed foot
+configuration or Arcade activation cannot publish the pair. This correction does
+not change the authored trajectory, source recipe, deadline or native interface.
+The earlier DLL is retained as evidence and withdrawn from the next hardware trial.
