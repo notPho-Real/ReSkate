@@ -6,7 +6,8 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-The next source checkpoint adds a bounded internal clearance transaction. It
+Source `73b3f500f5890b8097e13ae9c8beb75998e53f7f` adds a bounded internal
+clearance transaction. It
 copies the full supplied footprint, spends the existing shared 64-cast budget
 immediately before each native call (including failed calls), and retains the
 unfinished ray and authenticated local exclusions across callback boundaries.
@@ -21,7 +22,9 @@ checks pass with strict warnings, ASan and UBSan; four focused CTest suites pass
 Coverage includes all 72 obstruction positions, shared-budget boundaries,
 failure/cleanup accounting, original deadline expiry, changed self exclusions,
 world/rider replacement and completed-result revocation. Windows integration
-for this new change is pending. This is an internal SDK connection: public
+is running in [CI 46922175563](https://github.com/notPho-Real/ReSkate/actions/runs/46922175563).
+Policy, targeted, Linux and macOS checks passed; Windows tests and the runtime
+build are pending. This is an internal SDK connection: public
 permission/session binding, Luau delivery and native AIR submission remain
 unfinished. It is not owner-ready or new native gameplay acceptance.
 
