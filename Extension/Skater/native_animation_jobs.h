@@ -1,7 +1,7 @@
 #pragma once
 #include "Engine/Game/Skater/native_pose_job.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
-#include "Engine/Game/Skater/native_resident_bool.h"
+#include "Engine/Game/Skater/native_bool_pair_commit.h"
 #include "Engine/Game/Skater/native_resident_float.h"
 #include "Extension/Skater/no_bail.h"
 
@@ -60,6 +60,12 @@ std::optional<NativeBoolObservation> read_occupied_bool(const Job&,const char* n
 std::optional<NativeFloatObservation> read_occupied_float(const Job&,const char* name,const NativePropertyGuid&) noexcept;
 NativeBoolCommitReceipt commit_bool(NativeBoolCommit&,const Job&,const char* name,
     const NativePropertyGuid&,std::uint64_t serial,bool source,bool target) noexcept;
+// Both sources must already be occupied in this exact local view. No stance
+// policy is inferred. An attempted incomplete pair permanently quarantines its
+// publisher; callers must not describe that outcome as an atomic rollback.
+NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job&,
+    const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>&,
+    std::uint64_t serial) noexcept;
 // Connected to the existing authenticated client transition hook. Closing
 // waits for in-flight composition and release before native asset teardown.
 void before_level_transition(unsigned next) noexcept;

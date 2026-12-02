@@ -193,6 +193,14 @@ NativeBoolCommitReceipt commit_bool(NativeBoolCommit& commit,const Job& job,cons
         r.booleans,[&]{return current_job(job);},[&]{return find_resident(name);},commit,
         r.base,job.native.view,guid,serial,source,target);
 }
+NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& commit,const Job& job,
+        const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
+        std::uint64_t serial) noexcept {
+    auto& r=runtime();
+    return commit.publish([](auto at,auto& value){return memory::peek(at,value);},r.booleans,
+        [&]{return current_job(job);},[&](std::size_t i){return find_resident(names[i]);},
+        r.base,job.native.view,serial,changes);
+}
 bool prepare_properties(std::uintptr_t base) noexcept {
     auto& r=runtime();std::lock_guard lock(r.install);
     if(r.booleans.bound(base))return true;

@@ -25,6 +25,16 @@ void visit(const Job& job,Submission& submission) noexcept {
     stale=job;++stale.level_epoch;check(!current_job(stale),"changed residency epoch refuses a property operation");
     stale=job;++stale.owner.entity;check(!current_job(stale),"foreign owner refuses a property operation");
     stale=job;stale.native.view+=8;check(!current_job(stale),"foreign animation view refuses a property operation");
+    NativeBoolPairCommit pair;
+    const std::array<NativeBoolChange,2> changes{{{{1,2,3,4},false,true},{{5,6,7,8},true,false}}};
+    auto foreign=job;++foreign.serial;
+    const auto refused=commit_bool_pair(pair,foreign,{nullptr,nullptr},changes,1);
+    check(!refused.attempted() && !refused.prepared && pair.available(),
+          "actual property adapter refuses a foreign pair before lookup or publication");
+    check(!commit_bool_pair(pair,job,{nullptr,nullptr},changes,1).attempted(),
+          "returning to the current job cannot retry the refused original pair");
+    check(!commit_bool_pair(pair,job,{nullptr,nullptr},changes,2).attempted(),
+          "missing resident names refuse both writes through the actual adapter");
     if(mode==4)interested=false;
     if(mode==4)check(!current_job(job),"OFF closes property access before the original submission");
     if(mode!=5) {

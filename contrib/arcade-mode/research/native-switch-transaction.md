@@ -1672,3 +1672,37 @@ Prior absolute geometry and support-control curves are superseded by this
 correction; original artifacts remain preserved. The source-matched left-leading
 trial remains relevant, with unchanged input, clip and DLL, but its handoff is
 held for independent reconciliation review. Production RT remains unavailable.
+
+### Paired native commitment boundary
+
+Source995de6af passes all58 targeted Windows suites in CI46880562808. Core
+independently reproduced the corrected decoder with explicit contraction off.
+The previous default-contraction output differs by at most4.8e-7 in a numeric
+lane; selected clip2411 sampled foot-to-board coordinates differ by at most
+6.7e-8m. A separately labeled native compressed-key normalization model retains
+the same endpoint exchange. This establishes range semantics and reproducible
+offline geometry, not bit-exact native quaternion/interpolation/physics behavior.
+The original files remain preserved; no physical admission threshold changed.
+
+The superseding S21 handoff retains the same reviewed worker, input and0ab9922a
+DLL. Core owns its next exclusive session. This branch has no hardware access.
+
+Route C now has a paired native Boolean publication interface under the existing
+animation-job owner and resident-asset lease. Both exact local occupied source
+values, distinct exported assets/cells, supported setter and descriptor identities
+must pass before either setter runs. The second setter requires the first local
+target still present and its own original source unchanged. Both local targets
+are rechecked after publication. Every attempted write retains its own receipt.
+
+This is explicitly not an atomic native setter. A partial or unverifiable attempt
+quarantines that publisher, reports failure and cannot retry or copy old flags
+back. Owner loss prevents further model reads/writes. A preflight refusal consumes
+the original serial without acquiring ownership. No gameplay caller selects
+target values or invokes the pair yet; physical crossing, support and the
+persistent commitment boundary still determine production admission.
+
+Focused strict-warning ASan/UBSan validation passes10393 stance/native-interface
+checks, including all paired source polarities, repeated round trips, duplicate
+serials, unsupported/inherited/aliased sources, partial setters, changed ownership
+and clobbered readback. Exact Windows compilation of the paired adapter remains
+pending. Synthetic publication receipts do not establish a working Switch.
