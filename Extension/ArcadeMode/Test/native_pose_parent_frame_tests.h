@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Game/Skater/native_pose_parent_frame.h"
+#include "Engine/Game/Skater/native_pose_parent_job.h"
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -95,6 +96,31 @@ struct Fixture {
     }
     void destroy_asset(void*) {++destroys;operations.push_back(5);}
 };
+struct JobCalls {
+    Fixture& f;
+    unsigned calls{},fault{};
+    bool available=true,valid=true;
+    static constexpr std::uintptr_t builder=0xe00000,input=0xf00000,output=0x1100000,evaluation=0x1200000;
+    bool bound(std::uintptr_t base) const {return available && base==Fixture::base;}
+    void seed() {
+        f.put(evaluation+c::evaluation_builder,builder);f.put(evaluation+c::evaluation_view,Fixture::view);
+        f.put(Fixture::base+c::null_pose,std::uintptr_t{0x1300000});
+        f.put(builder+a::scratch_cursor,std::uintptr_t{});
+        f.put(input,std::uint32_t{1});f.put(output,std::uint32_t{1});
+    }
+    bool convert(std::uintptr_t actual_builder,std::uintptr_t actual_input,std::uintptr_t config,
+                 std::uintptr_t& out) {
+        ++calls;valid&=actual_builder==builder && actual_input==input && config==Fixture::configuration;
+        out=fault==2?input:fault==3?0:output;
+        if(fault==4)f.put(evaluation+c::evaluation_builder,builder+8);
+        if(fault==5)f.put(evaluation+c::evaluation_view,Fixture::view+8);
+        if(fault==6)f.put(builder+a::scratch_cursor,builder+8);
+        if(fault==7)f.put(Fixture::configuration+a::config_parent,std::int32_t{6});
+        if(fault==8)f.active=false;
+        if(fault==9)f.memory.erase(output);
+        return fault!=1;
+    }
+};
 inline unsigned run() {
     unsigned checks{};
     const auto check=[&](bool value,const char* why) {
@@ -161,6 +187,46 @@ inline unsigned run() {
         if(fault==7)f.put(F::children,std::uintptr_t{0});
         check(!owned.open(read,f,current,F::base,F::asset,F::guid,F::context,F::view) && owned.reusable() &&
               f.operations.empty(),"unsupported source is rejected before any native ownership changes");
+    }
+    {
+        F f;NativePoseParentJobFunctions native;
+        for(const auto& pin:a::job_contracts)f.put(F::base+pin.rva,pin.bytes);
+        f.put(F::base+a::job_type,F::base+a::job_type_name);
+        auto read=[&](auto at,auto& value){return f.read(at,value);};
+        check(native.bind(read,F::base),"exact native job ABI binds");
+        for(const auto& pin:a::job_contracts) {
+            auto bytes=pin.bytes;bytes[0]^=1;f.put(F::base+pin.rva,bytes);
+            check(!native.bind(read,F::base) && !native.bound(F::base),"each job ABI mismatch clears the binding");
+            f.put(F::base+pin.rva,pin.bytes);
+        }
+        f.put(F::base+a::job_type,F::base+a::job_type_name+8);
+        check(!native.bind(read,F::base),"typed native result contract rejects an unknown type");
+    }
+    for(unsigned fault=0;fault<=9;++fault) {
+        F f;JobCalls jobs{f};jobs.seed();jobs.fault=fault;NativePoseParentFrameConfiguration owned;
+        auto read=[&](auto at,auto& value){return f.read(at,value);};auto current=[&]{return f.active;};
+        check(owned.open(read,f,current,F::base,F::asset,F::guid,F::context,F::view),"compose fixture owns native configuration");
+        const auto result=owned.compose(read,jobs,current,JobCalls::evaluation,JobCalls::input,1);
+        check(result.has_value()==(fault==0) && jobs.calls==1 && jobs.valid,"conversion requires a distinct owned result and stable native identities");
+        check(!owned.compose(read,jobs,current,JobCalls::evaluation,JobCalls::input,1) && jobs.calls==1,
+              "a serial cannot construct a second conversion job");
+        if(fault)check(!owned.compose(read,jobs,current,JobCalls::evaluation,JobCalls::input,2) && jobs.calls==1,
+                       "failed native composition cannot retry through the same configuration");
+        check(owned.close(read,f) && f.releases==1 && f.destroys==1,"failed or completed composition retires known ownership once");
+    }
+    for(unsigned fault=0;fault<7;++fault) {
+        F f;JobCalls jobs{f};jobs.seed();NativePoseParentFrameConfiguration owned;
+        auto read=[&](auto at,auto& value){return f.read(at,value);};auto current=[&]{return f.active;};
+        check(owned.open(read,f,current,F::base,F::asset,F::guid,F::context,F::view),"admission fixture initializes");
+        if(fault==0)jobs.available=false;
+        if(fault==1)f.active=false;
+        if(fault==2)f.put(JobCalls::evaluation+c::evaluation_view,F::view+8);
+        if(fault==3)f.put(JobCalls::builder+a::scratch_cursor,JobCalls::builder+8);
+        if(fault==4)f.memory.erase(JobCalls::input);
+        if(fault==5)f.put(F::base+c::null_pose,JobCalls::input);
+        check(!owned.compose(read,jobs,current,JobCalls::evaluation,JobCalls::input,fault==6?0:1) && !jobs.calls,
+              "foreign, stale, unavailable or busy native builders never receive a conversion");
+        check(owned.close(read,f),"admission refusal retains normal cleanup");
     }
     std::printf("parent frame configuration: %u checks passed\n",checks);return checks;
 }

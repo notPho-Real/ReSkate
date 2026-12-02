@@ -1,6 +1,10 @@
 #pragma once
 #include "Engine/Game/Build/20260929/pose_parent_frame.h"
-#include "Engine/Game/Skater/native_actor_execution.h"
+#include "Engine/Game/Skater/native_pose_source.h"
+#include "Engine/Game/Build/20260929/native_actor.h"
+#if defined(_WIN32)
+#include <intrin.h>
+#endif
 #include <cstring>
 
 namespace dingosdk {
@@ -88,6 +92,7 @@ class NativePoseParentFrameConfiguration {
     NativePoseParentFrameBinding binding_{};
     std::uint32_t expected_children_{};
     bool asset_live_{},ready_{};
+    std::uint64_t last_serial_{};
     template<class Value> bool local(std::uintptr_t at,Value& value) const noexcept {
         const auto begin=reinterpret_cast<std::uintptr_t>(asset_.data());
         if(at<begin || at-begin>asset_.size() || sizeof(Value)>asset_.size()-(at-begin))return false;
@@ -213,6 +218,32 @@ public:
         const auto first=snapshot(read),second=snapshot(read);
         return first && second && *first==binding_ && *second==binding_ && current()?first:std::nullopt;
     }
+    template<class Reader,class Calls,class Current>
+    std::optional<std::uintptr_t> compose(Reader&& read,Calls& calls,Current&& current,
+            std::uintptr_t context,std::uintptr_t input,std::uint64_t serial) noexcept {
+        namespace a=game::build::v20260929::pose_parent_frame;
+        namespace c=game::build::v20260929::native_actor;
+        using native_tag_binding_detail::pointer;
+        if(!ready_ || !calls.bound(base_) || !serial || serial<=last_serial_ ||
+           !pointer(context) || !pointer(input))return std::nullopt;
+        const auto owned=binding(read,current);
+        std::uintptr_t builder{},view{},empty{},cursor{};std::uint32_t header{};
+        if(!owned || !read(context+c::evaluation_builder,builder) || !pointer(builder) ||
+           !read(context+c::evaluation_view,view) || view!=binding_.view ||
+           !read(base_+c::null_pose,empty) || input==empty || !read(input,header) ||
+           !read(builder+a::scratch_cursor,cursor) || cursor)return std::nullopt;
+        last_serial_=serial; // One attempt at this owning native boundary.
+        std::uintptr_t output{},after{};
+        const bool made=calls.convert(builder,input,binding_.configuration,output);
+        if(!made || !pointer(output) || output==input || output==empty || !read(output,header) ||
+           !read(context+c::evaluation_builder,after) || after!=builder ||
+           !read(context+c::evaluation_view,after) || after!=view ||
+           !read(builder+a::scratch_cursor,cursor) || cursor ||
+           binding(read,current)!=owned) {
+            ready_=false;return std::nullopt;
+        }
+        return output;
+    }
     // The owning original submission must have returned before closing. Even
     // after owner cancellation, release this exact retained native ownership;
     // do not enter the replacement owner's graph or evaluate a restoration pose.
@@ -227,7 +258,7 @@ public:
         }
         calls.destroy_asset(asset_.data());
         asset_live_=false;base_=source_config_=0;guid_={};binding_={};expected_children_=0;
-        asset_={};return true;
+        asset_={};last_serial_=0;return true;
     }
 
 };

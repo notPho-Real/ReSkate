@@ -2,6 +2,7 @@
 #include "Engine/Game/Skater/native_actor_execution.h"
 #include "Engine/Game/Skater/native_clip_parameters.h"
 #include "Engine/Game/Skater/native_pose_construction.h"
+#include "Engine/Game/Skater/native_pose_parent_job.h"
 #include "Engine/Game/Build/20260929/effects.h"
 #include "Engine/Game/Build/20260929/native_asset_scope.h"
 #include <cstring>
@@ -20,6 +21,8 @@ struct NativeClipPoseRequest {
     // Native mapping policy: unanimated defaults stay inactive. This alone
     // does not preserve authored board channels or establish a stance change.
     bool authored_channels_only{};
+    // Optional existing native parent-frame configuration; supplied under the same asset scope.
+    std::array<std::uint32_t,4> parent_guid{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -29,7 +32,11 @@ struct NativeClipPoseResult {
     std::uintptr_t asset_type{},asset_tags{};
     std::array<std::uint32_t,4> actual_guid{};
     std::uint16_t asset_compartment{};
-    unsigned stage{}; // Attempted operation: source1,parameters2,factory3,evaluate4,mirror5,blend6.
+    bool parent_prepared{},parent_converted{};
+    std::int32_t parent_index=-1;
+    // Attempted operation: source1, parameters2, factory3, evaluate4, mirror5,
+    // blend6, parent initialization7, parent conversion8.
+    unsigned stage{};
 };
 struct NativeClipPoseFunctions {
     NativeActorFunctions actor;
@@ -38,13 +45,15 @@ struct NativeClipPoseFunctions {
     NativePoseBlendFunctions blend;
     NativePoseMirrorFunctions mirror;
     NativeClipMappingFunctions mapping;
+    NativePoseParentFrameFunctions parent;
+    NativePoseParentJobFunctions parent_job;
     std::uintptr_t image{};
     template<class Reader>
     bool bind(Reader&& read,std::uintptr_t base) noexcept {
         image=0;
         if(!actor.bind_clip(read,base) || !parameters.bind(read,base) ||
            !construction.bind(read,base) || !blend.bind(read,base) || !mirror.bind(read,base))return false;
-        mapping.bind(read,base);image=base;return true;
+        mapping.bind(read,base);parent.bind(read,base);parent_job.bind(read,base);image=base;return true;
     }
     bool bound(std::uintptr_t base) const noexcept {return image && image==base;}
 };
@@ -63,19 +72,22 @@ bool local_read(std::uintptr_t at,T& output,std::uintptr_t begin,std::size_t siz
 // it never manufactures completion or invokes an unknown destructor.
 class NativeClipPoseSampler {
     NativeActorExecution execution_;
+    NativePoseParentFrameConfiguration parent_;
     std::uint64_t last_serial_{};
 public:
-    bool empty() const noexcept {return execution_.reusable();}
+    bool empty() const noexcept {return execution_.reusable() && parent_.reusable();}
     template<class Reader,class Calls,class Submission,class Resolve>
     NativeClipPoseResult sample(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t view,
             float delta,std::uint64_t serial,const NativeClipPoseRequest& request,
-            Submission& submission,Resolve&& resolve) noexcept {
+            Submission& submission,Resolve&& resolve,std::uintptr_t parent_config=0) noexcept {
         namespace a=game::build::v20260929::native_actor;
         namespace c=game::build::v20260929::arcade_held_flip;
         namespace e=game::build::v20260929::effects;
         NativeClipPoseResult result;
+        const bool convert_parent=request.parent_guid!=std::array<std::uint32_t,4>{};
         const auto eligible=[&] {
             return empty() && !(request.preserve_trajectory && request.exclude_trajectory) &&
+                (!convert_parent || (request.authored_channels_only && native_tag_binding_detail::pointer(parent_config))) &&
                 calls.bound(base) && native_tag_binding_detail::pointer(view) &&
                 serial && serial>last_serial_ && std::isfinite(delta) && delta>0 && delta<=8 &&
                 std::isfinite(request.start) && request.start>=0 &&
@@ -120,6 +132,32 @@ public:
                     native_tag_binding_detail::pointer(table);
             };
             if(!current_asset())return std::nullopt;
+            std::optional<std::uint32_t> parent_rotation;
+            const auto current_source=[&] {
+                const auto now=read_native_pose_source(read,base,view);
+                return current_asset() && now && native_pose_submission_detail::same_source(*now,source);
+            };
+            if(convert_parent) {
+                if constexpr(requires {calls.parent;calls.parent_job;}) {
+                    result.stage=7;
+                    if(!calls.parent.bound(base) || !calls.parent_job.bound(base))return std::nullopt;
+                    result.parent_prepared=with_native_pose_construction(read,calls.construction,base,source,0,
+                        [&](auto context) {
+                            const auto constructing=[&](auto at,auto& value) {
+                                return native_clip_pose_detail::local_read(at,value,context,5*sizeof(std::uintptr_t)) ||
+                                    read(at,value);
+                            };
+                            return parent_.open(constructing,calls.parent,current_source,base,parent_config,
+                                request.parent_guid,context,view);
+                        },request.exclude_trajectory);
+                    if(!result.parent_prepared)return std::nullopt;
+                    const auto configured=parent_.binding(read,current_source);
+                    if(!configured)return std::nullopt;
+                    result.parent_index=configured->parent;
+                    namespace p=game::build::v20260929::pose_parent_frame;
+                    parent_rotation=p::joint_activity_stride*static_cast<std::uint32_t>(configured->parent)+p::joint_rotation_activity;
+                } else return std::nullopt;
+            }
             result.stage=2;
             const bool initialized=with_native_clip_parameters(calls.parameters,base,request.start,[&](auto parameters) {
                 return with_native_pose_construction(read,calls.construction,base,source,parameters,[&](auto context) {
@@ -135,7 +173,7 @@ public:
                     result.controller=execution_.controller();
                     if(!made || !request.authored_channels_only)return made;
                     if constexpr(requires {calls.mapping;}) {
-                        return execution_.use_authored_clip_channels(constructing,calls.mapping);
+                        return execution_.use_authored_clip_channels(constructing,calls.mapping,parent_rotation);
                     } else return false;
                 },request.exclude_trajectory);
             });
@@ -169,6 +207,14 @@ public:
                 result.stage=5;
                 if(!execution_.mirror_current(evaluating,calls.mirror,at,serial) || !current_profile())return std::nullopt;
             }
+            if(convert_parent) {
+                if constexpr(requires {calls.parent_job;}) {
+                    result.stage=8;
+                    result.parent_converted=execution_.convert_parent_current(
+                        evaluating,calls.parent_job,parent_,at,serial).has_value();
+                    if(!result.parent_converted || !current_profile())return std::nullopt;
+                } else return std::nullopt;
+            }
             result.stage=6;
             const auto blended=execution_.blend_original(evaluating,calls.blend,at,serial,input.job,request.weight,request.preserve_trajectory);
             return current_asset() && current_profile()?blended:std::nullopt;
@@ -178,7 +224,10 @@ public:
         execution_.stop();
         const bool actor_retired=execution_.state()==NativeActorExecutionState::empty ||
             execution_.release_reference(read,calls.actor);
-        result.retired=actor_retired && empty();
+        bool parent_retired=parent_.reusable();
+        if constexpr(requires {calls.parent;})
+            if(!parent_retired)parent_retired=parent_.close(read,calls.parent);
+        result.retired=actor_retired && parent_retired && empty();
         return result;
     }
 };

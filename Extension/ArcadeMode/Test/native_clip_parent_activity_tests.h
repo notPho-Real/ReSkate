@@ -58,8 +58,12 @@ inline unsigned run() {
         native_actor_execution_test::Calls actor_calls{m};Calls calls(m);calls.fault=fault;calls.expected_delta=delta;
         NativeActorExecution execution;
         check(execution.create(read,actor_calls,base,asset,context,view),"owned native clip created");
-        check(execution.use_authored_clip_channels(read,calls,8)==(fault==0) && calls.valid &&
-              calls.default_builds==1 && calls.builds==1,"selective native construction outcome");
+        const bool applied=execution.use_authored_clip_channels(read,calls,8);
+        if(applied!=(fault==0) || !calls.valid || calls.default_builds!=1 || calls.builds!=1)
+            std::fprintf(stderr,"parent activity case: extended=%u delta=%u fault=%u applied=%u valid=%u defaults=%u authored=%u writes=%u\n",
+                unsigned(extended),unsigned(delta),fault,unsigned(applied),unsigned(calls.valid),calls.default_builds,calls.builds,calls.writes);
+        check(applied==(fault==0) && calls.valid && calls.default_builds==1 && calls.builds==1,
+              "selective native construction outcome");
         check(!execution.use_authored_clip_channels(read,calls,8) && calls.default_builds==1,
               "one parent initialization attempt per clip");
         const bool quarantine=fault>=2 && fault<=6;

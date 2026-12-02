@@ -5,6 +5,7 @@
 #include "Engine/Game/Skater/native_pose_blend.h"
 #include "Engine/Game/Skater/native_pose_mirror.h"
 #include "Engine/Game/Skater/native_clip_mapping.h"
+#include "Engine/Game/Skater/native_pose_parent_frame.h"
 #if defined(_WIN32)
 #include <intrin.h>
 #endif
@@ -112,12 +113,13 @@ struct NativeActorPoseResult {
 // blend a pose back to riding, or report a gameplay transition complete.
 class NativeActorExecution {
     std::uintptr_t base_{},actor_{},asset_{},asset_type_{},type_{},view_{},owner_{},provider_{},definition_{};
-    std::uint64_t last_step_{},last_blend_step_{},last_mirror_step_{};
+    std::uint64_t last_step_{},last_blend_step_{},last_mirror_step_{},last_parent_step_{};
     std::uintptr_t last_pose_{},last_context_{},last_builder_{};
     std::array<std::uint32_t,4> guid_{};
     NativeActorExecutionState state_{NativeActorExecutionState::empty};
     NativeClipMappingTransaction mapping_;
     bool mapping_attempted_{};
+    std::optional<std::uint32_t> parent_rotation_;
     template<class Reader>
     bool current(Reader& read) const noexcept {
         using namespace native_actor_execution_detail;
@@ -200,6 +202,7 @@ public:
         const bool applied=mapping_.apply(read,calls,base_,actor_,asset_,
             std::array<std::uintptr_t,2>{provider_,definition_},[&]{return current(read);},parent_rotation);
         if(!applied)state_=NativeActorExecutionState::fault;
+        else parent_rotation_=parent_rotation;
         return applied;
     }
     template<class Reader,class Calls>
@@ -237,7 +240,7 @@ public:
             std::uintptr_t context,std::uint64_t step) noexcept {
         using namespace native_actor_execution_detail;
         if(state_!=NativeActorExecutionState::ready || !calls.bound(base_) ||
-           !step || step!=last_step_ || step==last_mirror_step_ || step==last_blend_step_ ||
+           !step || step!=last_step_ || step==last_mirror_step_ || step==last_blend_step_ || step==last_parent_step_ ||
            context!=last_context_ || !last_pose_)return std::nullopt;
         std::uintptr_t builder{},view{},empty_pose{};std::uint32_t header{};
         if(!current(read) || !read(context+a::evaluation_builder,builder) || builder!=last_builder_ ||
@@ -263,6 +266,30 @@ public:
         }
         last_pose_=output;return output;
     }
+    template<class Reader,class Calls>
+    std::optional<std::uintptr_t> convert_parent_current(Reader&& read,Calls& calls,
+            NativePoseParentFrameConfiguration& frame,std::uintptr_t context,std::uint64_t step) noexcept {
+        using namespace native_actor_execution_detail;
+        if(state_!=NativeActorExecutionState::ready || !parent_rotation_ || !step || step!=last_step_ ||
+           step==last_parent_step_ || step==last_blend_step_ || context!=last_context_ || !last_pose_)return std::nullopt;
+        const auto source=read_native_pose_source(read,base_,view_);
+        if(!source || source->pose!=owner_ || source->definition!=definition_)return std::nullopt;
+        const auto same_owner=[&] {
+            const auto after=read_native_pose_source(read,base_,view_);
+            return current(read) && after && after->cell==source->cell && after->runtime==source->runtime &&
+                after->source_view==source->source_view && after->key==source->key &&
+                after->feature==source->feature && after->provider==source->provider &&
+                after->pose==source->pose && after->definition==source->definition;
+        };
+        const auto configured=frame.binding(read,same_owner);
+        if(!configured || configured->owner!=owner_ || configured->definition!=definition_ ||
+           configured->view!=view_ || *parent_rotation_!=game::build::v20260929::pose_parent_frame::joint_activity_stride*static_cast<std::uint32_t>(configured->parent)+
+               game::build::v20260929::pose_parent_frame::joint_rotation_activity)return std::nullopt;
+        last_parent_step_=step;
+        const auto converted=frame.compose(read,calls,same_owner,context,last_pose_,step);
+        if(!converted || !same_owner()) {state_=NativeActorExecutionState::fault;return std::nullopt;}
+        last_pose_=*converted;return converted;
+    }
     // Call before returning from the same native evaluation that produced the
     // owned actor job. Identity checks are not a cross-thread lifetime lease.
     // The caller authenticates the local model and owns this serialized job.
@@ -273,7 +300,7 @@ public:
         using namespace native_actor_execution_detail;
         if(state_!=NativeActorExecutionState::ready || !calls.bound(base_) ||
            !step || step!=last_step_ || step==last_blend_step_ || context!=last_context_ ||
-           !last_pose_ || !pointer(original_pose) || !std::isfinite(actor_weight) ||
+           (parent_rotation_ && last_parent_step_!=step) || !last_pose_ || !pointer(original_pose) || !std::isfinite(actor_weight) ||
            actor_weight<0 || actor_weight>1)return std::nullopt;
         std::uintptr_t builder{},view{},empty_pose{};std::uint32_t header{};
         if(!current(read) || !read(context+a::evaluation_builder,builder) || builder!=last_builder_ ||
@@ -317,8 +344,8 @@ public:
            native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
         const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
         calls.release(actor);base_=asset_=asset_type_=type_=view_=owner_=provider_=definition_=0;
-        last_step_=last_blend_step_=last_mirror_step_=0;last_pose_=last_context_=last_builder_=0;
-        mapping_attempted_=false;return true;
+        last_step_=last_blend_step_=last_mirror_step_=last_parent_step_=0;last_pose_=last_context_=last_builder_=0;
+        mapping_attempted_=false;parent_rotation_.reset();return true;
     }
 };
 }
