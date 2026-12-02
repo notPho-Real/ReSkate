@@ -15,10 +15,21 @@ void vector(SurfaceGeometryVector value) {
 std::uint64_t identity(SurfaceGeometryBody shape,const SurfaceGeometryWorldOwner& owner) {
     return shape.world && owner.value?shape.index*100ULL+shape.generation*10ULL+owner.value:0;
 }
-void event(VertAirController& controller,const VertObservation& o) {
-    controller.observe(o);
-    const auto& n=o.native;
-    std::printf("{value={native={valid=%s,owner_episode='%llu',step='%llu',sampled_at=%llu,"
+void event(VertAirController& controller,const VertObservation& o,
+        const NativeInputCorrelation* publication=nullptr,const NativeRequestSample* live=nullptr,std::uint64_t now=0,unsigned op=0) {
+    bool retained=false;
+    if(op==3)controller.unavailable(now,o.native.owner,o.enabled,o.contested);
+    else if(publication) {
+        if(op==1)retained=controller.publication_gap(*publication,*live,publication->observed.owner,now);
+        else if(op==2)retained=controller.observe_landing_publication(o,*publication,*live,publication->observed.owner,now);
+        else retained=controller.observe_ramp_publication(o,*publication,*live,publication->observed.owner,now);
+    } else controller.observe(o);
+    const auto& n=publication?publication->observed:o.native;
+    if(publication)std::printf("{publication=true,op=%u,retained=%s,at=%llu,mismatches=%u,live={state=%u,mode=%u,contacts=%u,request_flags=%u},",
+        op,boolean(retained),static_cast<unsigned long long>(now),publication->mismatches,
+        live->state,live->crouch_mode,live->words[1]&0xc000,live->words[0]&0x60);
+    else std::printf("{op=%u,at=%llu,",op,static_cast<unsigned long long>(now));
+    std::printf("value={native={valid=%s,owner_episode='%llu',step='%llu',sampled_at=%llu,"
         "state=%u,mode=%u,airborne=%s,rail_family=%s,airborne_episode='%llu',air_departure='%llu',"
         "airborne_started_known=%s,airborne_started_at=%llu},seconds=",
         boolean(n.valid),static_cast<unsigned long long>(n.owner_generation),
@@ -27,6 +38,11 @@ void event(VertAirController& controller,const VertObservation& o) {
         static_cast<unsigned long long>(n.airborne_episode),static_cast<unsigned long long>(n.air_departure),
         boolean(n.airborne_started_known),static_cast<unsigned long long>(n.airborne_started_at));
     number(n.physics_seconds);
+    std::printf(",extra={contact_revision='%llu',action_revision='%llu',mode_revision='%llu',"
+        "flip_wait_revision='%llu',selection_revision='%llu',flip_known=%s,flip_id=%d,request_flags=%u,contacts=%u}",
+        static_cast<unsigned long long>(n.contact_generation),static_cast<unsigned long long>(n.action_generation),
+        static_cast<unsigned long long>(n.mode_generation),static_cast<unsigned long long>(n.flip_wait_generation),
+        static_cast<unsigned long long>(n.selection_object),boolean(n.flip_known),n.flip_id,n.stance_and_push,n.contacts);
     std::printf(",enabled=%s,contested=%s,supported=%s,position=",boolean(o.enabled),boolean(o.contested),boolean(o.supported));
     vector(o.position);std::printf(",velocity=");vector(o.velocity);std::printf(",up=");vector(o.up);
     std::printf(",contact_point=");vector(o.contact_point);std::printf(",contact_normal=");vector(o.contact_normal);
@@ -38,6 +54,7 @@ void event(VertAirController& controller,const VertObservation& o) {
             std::printf("{surface_revision='%llu'},",static_cast<unsigned long long>(identity(c.shape,c.owner)));
         std::printf("}}");
     }
+    std::printf(",has_shape=%s,ramp_valid=%s",boolean(o.contacted_shape.world!=0),boolean(o.native_ramp.valid));
     const char* phase="unsupported";
     switch(controller.phase()) {
     case VertPhase::idle:phase="idle";break;
@@ -49,7 +66,10 @@ void event(VertAirController& controller,const VertObservation& o) {
     std::printf("},phase='%s',eligible={",phase);
     for(const auto age:{0U,150U,151U,4000U,4001U})
         std::printf("%s,",boolean(controller.eligible(n,n.sampled_at+age)));
-    std::puts("}},");
+    std::printf("},landing={takeoff=%s,contact=%s,support_at=%llu,ready=%s,available=%s}},\n",
+        boolean(controller.landing().takeoff().valid),boolean(controller.landing().contact().valid),
+        static_cast<unsigned long long>(controller.landing().support_publication_at()),
+        boolean(controller.landing().ready(n,n.sampled_at)),boolean(controller.landing().available(n,n.sampled_at)));
 }
 void ramp(VertObservation& o,SurfaceGeometryVector normal) {
     o.up=normal;o.native_ramp.valid=true;o.native_ramp.point=o.position;o.native_ramp.normal=normal;
@@ -116,6 +136,136 @@ int main() {
         ++n.physics_step;n.sampled_at+=tick;++n.airborne_episode;event(controller,o);
         ++n.physics_step;n.sampled_at+=tick;n.airborne=false;n.state=100;n.mode=1;n.contacts=0xc000;
         o.supported=true;ramp(o,{0,1,0});event(controller,o);
+        std::puts("}},");
+    }
+    // Recorded ramp-contact churn: preserve fresh independent support while
+    // original and live wheel masks differ. All other ownership stays exact.
+    for(unsigned rate:{30U,60U,120U})for(bool large:{false,true})
+    for(unsigned skip:{1U,2U,3U})for(unsigned fault=0;fault<=24;++fault) {
+        const auto base=large?9007199254740993ULL:1ULL;
+        const auto tick=(1000U+rate-1)/rate;
+        VertObservation o;auto& n=o.native;
+        n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=base;n.physics_step=base;
+        n.contact_generation=n.action_generation=n.mode_generation=n.flip_wait_generation=base;
+        n.selection_object=99;n.flip_known=true;n.flip_id=-1;
+        n.sampled_at=1000;n.state=100;n.mode=1;n.contacts=0xc000;n.physics_seconds=1.f/static_cast<float>(rate);
+        o.enabled=o.supported=true;o.position={12,4.8f,-32};o.velocity={4,6.928203f,0};
+        ramp(o,{-.8660254f,.5f,0});
+        VertAirController controller;std::puts("{events={");event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;o.position[1]+=.2f;o.velocity={2,8,0};
+        ramp(o,{-.9701425f,.2425356f,0});event(controller,o);
+        for(unsigned i=0;i<4;++i) {
+            n.physics_step+=skip;n.sampled_at+=tick*skip;
+            if(i){n.contacts=n.contacts==0xc000?0x8000:0xc000;++n.contact_generation;}
+            o.position[1]+=.07f;ramp(o,{-.9701425f,.2425356f,0});
+            auto physical=o;auto correlation=NativeInputCorrelation{n,NativeInputCorrelation::contacts_changed};
+            auto& bad=correlation.observed;
+            NativeRequestSample live{true,n.state,n.mode,{}};live.words[1]=n.contacts==0xc000?0x8000:0xc000;
+            auto now=n.sampled_at+1;
+            if(i==0)switch(fault) {
+            case 1:++bad.owner_generation;break;
+            case 2:++bad.airborne_episode;break;
+            case 3:++bad.air_departure;break;
+            case 4:++bad.selection_object;break;
+            case 5:bad.flip_id=3;break;
+            case 6:live.words[0]=0x20;break;
+            case 7:live.words[1]=0;break;
+            case 8:bad.contacts=0;break;
+            case 9:live.state=201;break;
+            case 10:live.crouch_mode=2;break;
+            case 11:bad.physics_seconds*=2;break;
+            case 12:bad.physics_step+=100;break;
+            case 13:now=n.sampled_at+101;break;
+            case 14:physical.supported=false;break;
+            case 15:physical.native_ramp.valid=false;break;
+            case 16:physical.contested=true;break;
+            case 17:physical.enabled=false;break;
+            case 18:physical.native_ramp.contacts[1].owner.value++;break;
+            case 19:physical.native_ramp.contacts[1].shape.generation++;break;
+            case 20:physical.velocity[1]=-3;break;
+            case 21:physical.up={0,-1,0};break;
+            case 22:physical.position[0]+=4;break;
+            case 23:++bad.action_generation;break;
+            case 24:bad.contact_generation=0;break;
+            default:break;
+            }
+            event(controller,physical,&correlation,&live,now);
+        }
+        ++n.physics_step;n.sampled_at+=tick;n.state=200;n.contacts=0;n.airborne=true;
+        n.airborne_episode=base;n.air_departure=base;n.airborne_started_known=true;n.airborne_started_at=n.sampled_at;
+        o.supported=false;o.native_ramp={};event(controller,o);std::puts("}},");
+    }
+    // P29/P43 original publication patterns, through supported confirmation.
+    for(unsigned rate:{30U,60U,120U})for(bool large:{false,true})
+    for(unsigned style=0;style<3;++style)for(unsigned fault=0;fault<=27;++fault) {
+        const auto base=large?9007199254740993ULL:1ULL;
+        const auto tick=(1000U+rate-1)/rate;
+        VertObservation o;auto& n=o.native;
+        n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=base;n.physics_step=base;
+        n.contact_generation=n.action_generation=n.mode_generation=n.flip_wait_generation=base;
+        n.selection_object=99;n.flip_known=true;n.flip_id=-1;
+        n.sampled_at=1000;n.state=100;n.mode=1;n.contacts=0xc000;n.physics_seconds=1.f/static_cast<float>(rate);
+        o.enabled=o.supported=true;o.position={12,4.8f,-32};o.velocity={4,6.928203f,0};
+        ramp(o,{-.8660254f,.5f,0});
+        VertAirController controller;std::puts("{events={");event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;o.position[1]+=.2f;o.velocity={2,8,0};
+        ramp(o,{-.9701425f,.2425356f,0});event(controller,o);
+        ++n.physics_step;n.sampled_at+=tick;n.state=201;n.mode=2;n.contacts=0;n.airborne=true;
+        n.airborne_episode=base;n.air_departure=base;n.airborne_started_known=true;n.airborne_started_at=n.sampled_at;
+        o.supported=false;o.native_ramp={};event(controller,o);
+        for(unsigned i=0;i<rate/5+1;++i){++n.physics_step;n.sampled_at+=tick;o.velocity={0,-8.59f,.602f};event(controller,o);}
+        const auto air=n;const auto start=n.sampled_at;
+        NativeRequestSample live{true,100,1,{}};live.words[1]=0x4000;
+        if(style) {
+            auto original=air;++original.physics_step;original.sampled_at=start+24;
+            NativeInputCorrelation gap{original,NativeInputCorrelation::state_changed|NativeInputCorrelation::mode_changed|NativeInputCorrelation::contacts_changed};
+            event(controller,o,&gap,&live,start+61,1);event(controller,o,nullptr,nullptr,start+61,3);
+        } else event(controller,o,nullptr,nullptr,start+59,3);
+        auto ground=o;auto& g=ground.native;
+        g.physics_step+=style?2:rate==30?2:3;g.sampled_at=start+(style?71:92);
+        g.airborne=false;g.state=100;g.mode=1;g.contacts=0xc000;
+        ++g.air_departure;++g.action_generation;++g.mode_generation;++g.flip_wait_generation;g.contact_generation+=2;
+        ground.supported=true;ground.contact_normal={0,.24298023f,.9700312f};
+        ramp(ground,ground.contact_normal);ground.contacted_shape=ground.native_ramp.contacts[0].shape;
+        auto candidate=ground;auto& bad=candidate.native;auto now=start+(style?83:109);
+        switch(fault) {
+        case 1:candidate.supported=false;break;
+        case 2:candidate.native_ramp={};break;
+        case 3:++bad.owner_generation;break;
+        case 4:++bad.airborne_episode;break;
+        case 5:++bad.selection_object;break;
+        case 6:bad.stance_and_push=0x20;break;
+        case 7:bad.flip_id=2;break;
+        case 8:candidate.contested=true;break;
+        case 9:candidate.enabled=false;break;
+        case 10:candidate.contact_normal={0,-1,0};break;
+        case 11:candidate.velocity={0,0,0};break;
+        case 12:++bad.action_generation;break;
+        case 13:++bad.mode_generation;break;
+        case 14:--bad.flip_wait_generation;break;
+        case 15:bad.sampled_at=start+101;break;
+        case 16:bad.physics_step=air.physics_step+rate/10+1;break;
+        case 17:bad.physics_seconds*=2;break;
+        case 18:bad.selection_object=0;break;
+        case 19:bad.airborne=true;break;
+        case 20:live.state=101;break;
+        case 21:live.words[1]=0;break;
+        case 22:live.words[0]=0x20;break;
+        case 23:now=bad.sampled_at+101;break;
+        case 24:bad.contact_generation=air.contact_generation;break;
+        case 25:bad.contact_generation=air.contact_generation+4;break;
+        case 26:bad.air_departure=air.air_departure;break;
+        case 27:bad.sampled_at=start+58;break;
+        default:break;
+        }
+        if(style==2){event(controller,o,nullptr,nullptr,now,3);event(controller,candidate);}
+        else {
+            NativeInputCorrelation churn{bad,NativeInputCorrelation::contacts_changed};
+            event(controller,candidate,&churn,&live,now,2);
+        }
+        event(controller,o,nullptr,nullptr,now,3);
+        ++g.physics_step;g.sampled_at=start+114;g.contacts=0x4000;++g.contact_generation;event(controller,ground);
+        ++g.physics_step;g.sampled_at+=tick;g.contacts=0xc000;++g.contact_generation;event(controller,ground);
         std::puts("}},");
     }
     std::puts("}");

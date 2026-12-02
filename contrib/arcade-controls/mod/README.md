@@ -74,10 +74,13 @@ and live ground without relabeling either. Unknown, future and incompatible
 contact data stay unavailable. This observation boundary does not execute
 a Revert or give live state ownership of an earlier trigger edge.
 
-The correlated departure policy in vert_takeoff.lua recognizes genuine curved
-ramp takeoff and retained single-wheel support. Its45,360 comparisons match
-the accepted C++ controller at30/60/120 Hz. Publication-gap repair and native
-execution remain pending; this module is not enabled in the live program.
+The departure policy in vert_takeoff.lua recognizes genuine curved-ramp
+takeoff and retained single-wheel support. It now composes the existing landing
+window with ramp-contact publication continuation, original AIR/live ground,
+P43's missed callback and busy-reader support. Its253,338 comparisons match
+the retained controller at30/60/120 Hz without changing physical thresholds or
+landing deadlines. Multi-publication takeoff confirmation and native execution
+remain pending; this module is not enabled in the live program.
 
 The landing-window policy in vert_landing.lua preserves original airborne
 trigger provenance, contact-publication handoffs and fixed Revert deadlines.

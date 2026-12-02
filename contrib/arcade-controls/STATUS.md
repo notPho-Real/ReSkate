@@ -6,6 +6,21 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Lua now preserves the accepted physical ramp continuation across contact-mask
+publication churn and composes takeoff with the existing landing window. It
+retains original-AIR/live-ground touchdown, P43's first-original-ground recovery,
+busy-reader physical support and later correlated landing confirmation. Original
+deadlines, actor/generation checks and physical thresholds remain unchanged.
+Mixed publication evidence cannot execute Revert or become a ground setup edge.
+
+The actual retained controller and Lua agree in253,338 comparisons at30/60/120Hz,
+including large exact identities and invalid support/ownership cases. The fresh
+strict-warning ASan/UBSan oracle passes; existing ramp, landing and composed
+native-program suites pass. This is a Lua-only checkpoint and requires no new
+DLL build. Takeoff's multi-publication AIR confirmation and bounded native
+flight/Revert execution still need connection before migrated native acceptance.
+
+
 The native publication boundary now preserves original input and later live
 body/contact facts separately. Double-checked native owner/sample/publisher
 correlation rejects stale, changing or unrelated reads; mismatching body state
@@ -18,7 +33,10 @@ Verification: 43,361 production controller checks and 164 observer checks pass
 with strict warnings, ASan and UBSan. Six affected CTest suites pass, including
 3,699 ramp/adapter checks, 45,360 takeoff comparisons and the existing landing
 and native-program regressions. Actual API and host permission-denial/serialization
-test translation units compile. Exact Windows CI for this boundary is pending.
+test translation units compile. The boundary is published in4a25929dfa7f3e7661817bf3c9c8f590ee9a9ae4;
+[CI46813691669](https://github.com/notPho-Real/ReSkate/actions/runs/46813691669)
+has passed targeted, Linux, macOS and policy gates. Windows host/runtime gates
+remain in progress.
 
 
 A remaining vert migration gap is now source-implemented: the generic contact

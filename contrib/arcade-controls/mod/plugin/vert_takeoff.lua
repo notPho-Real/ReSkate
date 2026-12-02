@@ -1,6 +1,7 @@
 -- Correlated original-physics portion of the retained vert departure policy.
 -- This recognizes a flight; it grants no trigger claim or native motion lease.
--- Publication-gap repair and execution remain separate migration dependencies.
+-- Publication repair retains evidence only; execution needs native ownership.
+local Landing=require("vert_landing")
 local Takeoff={}
 Takeoff.__index=Takeoff
 local scratch=buffer.create(4)
@@ -27,13 +28,33 @@ local function same_surface(origin,id)
     for _,contact in origin.contacts do if contact.surface_revision==id then return true end end
     return false
 end
-function Takeoff.new() return setmetatable({phase="idle",transition_at=0},Takeoff) end
+-- Exact bounded subtraction keeps generations beyond Lua's integer range.
+local function distance(a,b)
+    if a==b then return 0 end
+    if not later(a,b) then return nil end
+    local digits,borrow={},0
+    for i=0,#a-1 do
+        local x=tonumber(string.sub(a,#a-i,#a-i))-borrow
+        local j=#b-i
+        local y=if j>0 then tonumber(string.sub(b,j,j)) else 0
+        borrow=if x<y then 1 else 0
+        table.insert(digits,1,tostring(x-y+borrow*10))
+    end
+    local result=string.gsub(table.concat(digits),"^0+","")
+    if #result>3 then return nil end
+    local value=tonumber(result) or 0
+    return if value<=100 then value else nil
+end
+local function supported(n)
+    return riding(n) and (n.contacts==0x4000 or n.contacts==0x8000 or n.contacts==0xc000)
+end
+function Takeoff.new() return setmetatable({phase="idle",transition_at=0,unavailable_at=0,landing=Landing.new()},Takeoff) end
 function Takeoff:reset()
-    self.phase="idle";self.transition_at=0
+    self.phase="idle";self.transition_at=0;self.unavailable_at=0;self.landing_gap=nil;self.landing:reset()
     self.previous,self.origin,self.lip,self.takeoff=nil,nil,nil,nil
 end
 function Takeoff:cancel()
-    self.phase="cancelled";self.transition_at=0;self.takeoff=nil
+    self.phase="cancelled";self.transition_at=0;self.takeoff=nil;self.landing_gap=nil;self.landing:reset()
 end
 function Takeoff:same_flight(n)
     local start=self.takeoff and self.takeoff.native
@@ -41,9 +62,147 @@ function Takeoff:same_flight(n)
         and n.airborne_episode==start.airborne_episode and n.air_departure==start.air_departure or false
 end
 function Takeoff:eligible(n,now)
-    return self.phase=="native_air" and self:same_flight(n) and now>=n.sampled_at
+    return self.phase=="native_air" and self:same_flight(n) and n.sampled_at>self.unavailable_at and now>=n.sampled_at
         and now-n.sampled_at<=150 and now>=self.takeoff.native.sampled_at
         and now-self.takeoff.native.sampled_at<=4000
+end
+-- The caller supplies the SDK's separate publication observation. It never
+-- changes the original frame or grants trigger/motion authority.
+function Takeoff:observe_ramp_publication(publication)
+    local value=publication and publication.observation
+    local n=value and value.native
+    local prior=self.previous and self.previous.native
+    local live=publication and publication.live
+    local now=publication and publication.at
+    local ramp=value and value.native_ramp
+    if self.phase~="rising_support" or not prior or not self.lip or not self.origin
+        or not n or not n.valid or not live or publication.mismatches~=128
+        or not value.enabled or value.contested or not value.supported or not ramp
+        or not same_owner(n,prior) or n.airborne or prior.airborne or n.rail_family
+        or n.state~=prior.state or live.state~=n.state or not supported(n) or not supported(live)
+        or live.contacts==n.contacts or n.mode~=1 or prior.mode~=1 or live.mode~=1
+        or n.request_flags~=prior.request_flags or live.request_flags~=n.request_flags
+        or not n.flip_known or n.flip_id~=-1 or not prior.flip_known or prior.flip_id~=-1
+        or not n.selection_revision or n.selection_revision=="0" or n.selection_revision~=prior.selection_revision
+        or n.action_revision~=prior.action_revision or n.mode_revision~=prior.mode_revision
+        or n.flip_wait_revision~=prior.flip_wait_revision or n.airborne_episode~=prior.airborne_episode
+        or n.air_departure~=prior.air_departure then return false end
+    local steps=distance(n.step,prior.step)
+    local contacts=distance(n.contact_revision,prior.contact_revision)
+    if not steps or steps==0 or not contacts or contacts>steps
+        or steps*value.seconds>.100001 or (n.contacts~=prior.contacts and contacts==0)
+        or n.sampled_at<=prior.sampled_at or n.sampled_at-prior.sampled_at>100
+        or now<prior.sampled_at or now-prior.sampled_at>100 or now<n.sampled_at or now-n.sampled_at>100
+        or n.sampled_at<=(self.unavailable_at or 0)
+        or value.seconds~=value.seconds or math.abs(f(value.seconds-self.previous.seconds))>=f(.00001)
+        or self.transition_at==0 or n.sampled_at<self.transition_at or n.sampled_at-self.transition_at>500
+        or not finite(value.position) or not finite(value.velocity) or not finite(value.up)
+        or not finite(ramp.normal) or math.abs(f(dot(ramp.normal,ramp.normal)-1))>f(.02)
+        or ramp.normal[2]<f(-.01) or ramp.normal[2]>=f(.55) or value.velocity[2]<=2
+        or dot(value.up,ramp.normal)<=f(.7) or math.abs(dot(value.velocity,ramp.normal))>=2
+        or length(sub(value.position,self.previous.position))>=3 or dot(ramp.normal,self.origin.normal)<=f(.9)
+        then return false end
+    for _,contact in ramp.contacts do
+        if not same_surface(self.origin,contact.surface_revision) then return false end
+    end
+    self.previous=copy(value);self.lip=copy(value);self.origin=copy(ramp)
+    return true
+end
+function Takeoff:landing_witness()
+    local support=self.landing:support_publication_at()
+    return if support~=0 then support else self.landing_gap_at or 0
+end
+function Takeoff:unavailable(now,owner,enabled,contested)
+    self.unavailable_at=math.max(self.unavailable_at,now)
+    local prior=self.previous and self.previous.native
+    local witness=if self.landing_gap then self:landing_witness() else prior and prior.sampled_at or 0
+    if not enabled or contested or owner=="0" or not prior or owner~=prior.owner_episode
+        or now<witness or now-witness>100 then self:cancel();self.previous=nil end
+end
+-- Landing publication withdraws flight immediately. It retains only the last
+-- genuine AIR lineage until a subsequent original supported frame confirms it.
+function Takeoff:landing_publication_gap(publication)
+    local value=publication and publication.observation
+    local n=value and value.native
+    local live=publication and publication.live
+    local prior=self.previous and self.previous.native
+    local now=publication and publication.at
+    if not n or not n.valid or not live or not prior or not same_owner(n,prior)
+        or not later(n.step,prior.step) and n.step~=prior.step then return false end
+    local gap=self.landing_gap
+    if gap then
+        local steps=distance(n.step,gap.step)
+        return publication.mismatches==128 and now>=self:landing_witness()
+            and now-self:landing_witness()<=100 and now>=n.sampled_at and now-n.sampled_at<=100
+            and steps~=nil and steps>0 and value.seconds==value.seconds
+            and math.abs(f(value.seconds-self.landing_gap_seconds))<f(.00001)
+            and steps*value.seconds<=.100001 and n.sampled_at>gap.sampled_at
+            and not n.airborne and not n.rail_family and n.airborne_episode==gap.airborne_episode
+            and distance(n.air_departure,gap.air_departure)==1 and supported(n) and supported(live)
+            and live.state==n.state and n.mode==1 and live.mode==1
+            and n.request_flags==gap.request_flags and live.request_flags==n.request_flags
+            and n.flip_known and n.flip_id==-1 and n.selection_revision==gap.selection_revision
+    end
+    local riding_live=riding(live)
+    local mismatch=64+128+(if riding_live then 32 else 0)
+    if publication.mismatches~=mismatch or self.phase~="native_air" or not self:same_flight(n)
+        or not self.landing:flight(n) or n.state~=201 or (live.state~=201 and not riding_live)
+        or n.mode~=2 or live.mode~=1 or n.contacts~=0
+        or (live.contacts~=0x4000 and live.contacts~=0x8000 and live.contacts~=0xc000)
+        or now<n.sampled_at or now-n.sampled_at>100
+        or n.sampled_at<self.takeoff.native.sampled_at or n.sampled_at-self.takeoff.native.sampled_at<150
+        or self.previous.velocity[2]>=f(-.1) or n.request_flags~=prior.request_flags
+        or live.request_flags~=n.request_flags or not n.flip_known or n.flip_id~=-1
+        or not n.selection_revision or n.selection_revision=="0" or not prior.flip_known or prior.flip_id~=-1
+        or n.selection_revision~=prior.selection_revision then return false end
+    local steps=distance(n.step,prior.step)
+    if not steps or steps>2 then return false end
+    if not self.landing:publication(n,now) then return false end
+    self.landing_gap=copy(n);self.landing_gap_at=now;self.landing_gap_seconds=value.seconds
+    self.phase="cancelled"
+    return true
+end
+local function landing_generations(n,air,seconds,previous_seconds)
+    local steps=distance(n.step,air.step)
+    local contacts=distance(n.contact_revision,air.contact_revision)
+    return steps~=nil and steps>0 and contacts~=nil and contacts>0 and contacts<=steps
+        and seconds==seconds and math.abs(f(seconds-previous_seconds))<f(.00001)
+        and steps*seconds<=.100001 and distance(n.action_revision,air.action_revision)==1
+        and distance(n.mode_revision,air.mode_revision)==1 and distance(n.flip_wait_revision,air.flip_wait_revision)==1
+end
+function Takeoff:observe_landing_publication(publication)
+    local value=publication and publication.observation
+    local n=value and value.native
+    local live=publication and publication.live
+    local prior=self.previous and self.previous.native
+    local now=publication and publication.at
+    if not n or not n.valid or not live or not prior or not value.native_ramp then return false end
+    local gap=self.landing_gap
+    if not gap then
+        -- P43's missed AIR/live-ground callback: the first original ground and
+        -- independently authenticated wheel geometry retain the same landing.
+        if self.phase~="native_air" or not self:same_flight(prior) or not self.landing:flight(prior)
+            or not same_owner(n,prior) or publication.mismatches~=128 or n.airborne or n.rail_family
+            or prior.state~=201 or prior.mode~=2 or prior.contacts~=0
+            or n.airborne_episode~=prior.airborne_episode or distance(n.air_departure,prior.air_departure)~=1
+            or not supported(n) or live.state~=n.state or n.mode~=1 or live.mode~=1 or not supported(live)
+            or n.contacts==live.contacts or n.request_flags~=prior.request_flags or live.request_flags~=n.request_flags
+            or not n.flip_known or n.flip_id~=-1 or not prior.flip_known or prior.flip_id~=-1
+            or not n.selection_revision or n.selection_revision=="0" or n.selection_revision~=prior.selection_revision
+            or not landing_generations(n,prior,value.seconds,self.previous.seconds)
+            or n.sampled_at<=prior.sampled_at or n.sampled_at-prior.sampled_at>100
+            or n.sampled_at<=self.unavailable_at or now<n.sampled_at or now-n.sampled_at>100 then return false end
+        -- Match the native transaction's copy-then-commit: failed support must
+        -- not publish a partial landing clock.
+        local staged=setmetatable(copy(self.landing),getmetatable(self.landing))
+        if not staged:publication(prior,n.sampled_at) or not staged:support_publication(value) then return false end
+        self.landing=staged;self.landing_gap=copy(prior);self.landing_gap_at=n.sampled_at
+        self.landing_gap_seconds=self.previous.seconds;self.phase="cancelled"
+        return true
+    end
+    if not self:landing_publication_gap(publication)
+        or not landing_generations(n,gap,value.seconds,self.landing_gap_seconds) then return false end
+    return self.landing:support_publication(value)
 end
 function Takeoff:observe(value)
     local n=value and value.native
@@ -53,12 +212,43 @@ function Takeoff:observe(value)
         or value.seconds<f(.001) or value.seconds>f(.1) then
         self:cancel();self.previous=nil;return self.phase
     end
+    if n.sampled_at<=self.unavailable_at then
+        local gap=self.landing_gap
+        local prior=self.previous and self.previous.native
+        if gap and prior and same_owner(n,gap) and n.sampled_at>gap.sampled_at and n.sampled_at>prior.sampled_at
+            and self.unavailable_at>=self:landing_witness() and self.unavailable_at-self:landing_witness()<=100
+            and landing_generations(n,gap,value.seconds,self.landing_gap_seconds)
+            and not n.airborne and not n.rail_family and n.airborne_episode==gap.airborne_episode
+            and distance(n.air_departure,gap.air_departure)==1 and supported(n) and n.mode==1
+            and n.request_flags==gap.request_flags and n.flip_known and n.flip_id==-1
+            and n.selection_revision~="0" and n.selection_revision==gap.selection_revision and value.native_ramp then
+            self.landing:support_publication(value)
+        end
+        return self.phase
+    end
     local prior=self.previous
     if prior and (not same_owner(n,prior.native) or n.sampled_at<prior.native.sampled_at
-        or n.sampled_at-prior.native.sampled_at>150) then
+        or (not self.landing_gap and n.sampled_at-prior.native.sampled_at>150)) then
         self:reset();prior=nil
     end
     if prior and not later(n.step,prior.native.step) then return self.phase end
+    local gap=self.landing_gap
+    if gap then
+        local steps=distance(n.step,gap.step)
+        local resumed=same_owner(n,gap) and n.sampled_at>=self:landing_witness()
+            and n.sampled_at-self:landing_witness()<=100 and steps~=nil and steps>0
+            and math.abs(f(value.seconds-self.landing_gap_seconds))<f(.00001) and steps*value.seconds<=.100001
+            and n.airborne_episode==gap.airborne_episode and not n.rail_family and n.mode==1
+            and n.request_flags==gap.request_flags and n.flip_known and n.flip_id==-1
+            and n.selection_revision==gap.selection_revision
+            and (n.contacts==0x4000 or n.contacts==0x8000 or n.contacts==0xc000)
+            and (if n.airborne then n.state==201 and n.air_departure==gap.air_departure
+                else riding(n) and distance(n.air_departure,gap.air_departure)==1)
+        if not resumed then self:cancel();self.previous=nil;return self.phase end
+        if n.airborne then self.previous=copy(value);return self.phase end
+    end
+    self.landing:observe(value)
+    if self.landing.contact or not self.landing.takeoff then self.landing_gap=nil end
     local ramp=value.native_ramp
     if not n.airborne then
         local before=prior and prior.native_ramp
@@ -103,7 +293,7 @@ function Takeoff:observe(value)
             and n.airborne_started_at>=lip.native.sampled_at and n.sampled_at>=lip.native.sampled_at
             and n.sampled_at-lip.native.sampled_at<=100 and n.airborne_started_at-lip.native.sampled_at<=100
             and value.velocity[2]>2 and not n.rail_family and n.mode<=2 then
-            self.takeoff=copy(value);self.phase="native_air"
+            self.takeoff=copy(value);self.phase="native_air";self.landing:begin(value)
         else self:cancel() end
     elseif self.phase=="native_air" and not self:same_flight(n) then self:cancel() end
     self.previous=copy(value)
