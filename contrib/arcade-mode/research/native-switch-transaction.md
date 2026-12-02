@@ -1269,3 +1269,25 @@ widened source lease. Route C remains selected. The next necessary DLL batches
 this correction with the tested contact extraction, input-publication readback
 and coordinator boundaries. A full-strength physical crossing, native stance
 commitment and downstream gameplay acceptance remain missing; RT is unavailable.
+
+### Delayed native exit and persistence
+
+A focused production-coordinator replay exposed a second asynchronous boundary:
+an authentic exit first received100ms after its native job is inside the existing
+150ms observation lease, but at30/60/120Hz its subsequent physical persistence
+interval can outlive that lease. The previous coordinator then cancelled a
+completed native fact despite fresh physical/native-state evidence.
+
+The coordinator now retains the exact first authenticated exit receipt. Only
+that unchanged receipt may survive its observation lease; source step, timestamp,
+owner, actor, asset, job and commitment fields remain unchanged. First receipt,
+active-animation receipts and any modified exit receipt retain the original
+lease. Fresh physical support, target foot lead, authoritative stance/consumer
+state, owner, polling and whole-transaction deadline checks still govern every
+persistence step. No additional native job or completion event is fabricated.
+
+The delayed-exit regression failed before the fix. The strict ASan/UBSan stance
+suite passes7086 checks after it, including all three rates, support/stance/
+consumer/owner loss and an altered exit timestamp. This is coordinator
+verification, not native gameplay acceptance. S18 remains pinned to60d1c814;
+this offline change does not alter that diagnostic candidate or its artifact.

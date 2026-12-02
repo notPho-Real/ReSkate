@@ -126,6 +126,7 @@ struct StanceNativeObservation {
     std::uintptr_t clip_asset{};
     std::uint64_t job_serial{};
     bool instance_retired{};
+    bool operator==(const StanceNativeObservation&) const=default;
 };
 enum class StanceCleanup { pending,restored,native_owner_released,unavailable };
 enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
@@ -149,7 +150,7 @@ public:
         if(!port.request(plan_)){plan_={};return false;}
         capabilities_=capabilities;phase_=StanceTransactionPhase::requested;
         last_poll_=now;last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
-        last_observation_step_=last_observation_at_=0;
+        last_observation_step_=last_observation_at_=0;exit_receipt_={};
         graph_=actor_=clip_asset_=0;job_serial_=0;instance_retired_=false;advanced_=committed_=exited_=false;native_tick_=0;
         commit_step_=exit_step_=settled_at_=settled_step_=stable_steps_=0;
         cleanup_completion_=false;return true;
@@ -180,11 +181,15 @@ public:
             cancel(StanceStop::board_direction_changed,now,port);return;
         }
         const auto observation=port.observe(plan_);
+        // A previously authenticated exit is a completed fact. Its exact
+        // receipt can survive the observation lease while fresh physical and
+        // native-state frames prove persistence. No clock or actor is renewed.
+        const bool retained_exit=exited_ && observation==exit_receipt_;
         if(observation.serial!=plan_.serial || observation.owner!=plan_.owner ||
            observation.physics_step<plan_.start_step || observation.physics_step>last_step_ ||
            observation.physics_step<last_observation_step_ || observation.observed_at<plan_.requested_at ||
            observation.observed_at<last_observation_at_ || observation.observed_at>now ||
-           now-observation.observed_at>InputTiming::native_sample_lease_ms ||
+           (!retained_exit && now-observation.observed_at>InputTiming::native_sample_lease_ms) ||
            !std::isfinite(observation.animation_tick)){cancel(StanceStop::invalid_native_evidence,now,port);return;}
         // A real animation job can precede the current physics step. Retain its
         // original source/time; polling cannot manufacture another job or lease.
@@ -228,7 +233,7 @@ public:
             if(!advanced_ || !committed_ || observation.actor!=actor_ || observation.graph!=graph_) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;
             }
-            if(!exited_){exited_=true;exit_step_=last_step_;phase_=StanceTransactionPhase::settling;}
+            if(!exited_){exited_=true;exit_receipt_=observation;exit_step_=last_step_;phase_=StanceTransactionPhase::settling;}
         }
         if(!exited_)return;
         if(last_step_<=exit_step_ || last_step_<=commit_step_)return;
@@ -294,6 +299,7 @@ private:
         cleanup_polled_=now;finish_cleanup(port.poll_cleanup(plan_));
     }
     StanceTransactionPlan plan_{};
+    StanceNativeObservation exit_receipt_{};
     StanceNativeOperations capabilities_{};
     StanceTransactionPhase phase_{};
     StanceStop stop_{};

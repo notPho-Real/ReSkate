@@ -172,6 +172,34 @@ inline unsigned run() {
         require(f.port.observation.observed_at==exit_receipt.observed_at && f.port.observation.physics_step==exit_receipt.physics_step,
                 "persistence preserves the real native exit source and timestamp");
     }
+    // An exit can arrive late but still inside its original source lease.
+    // After accepting that immutable fact, persistence is proved by new physical
+    // and native-state frames, not by fictional animation jobs after exit.
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<6;++fault) {
+        Fixture f;const unsigned dt=1000/hz;require(f.start(),"delayed exit fixture");
+        f.advance(16,10);f.advance(16,12);
+        f.pose(f.transaction.plan().target.leading());
+        f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        f.advance(16,14,true,true);f.sample(16,16,true,false,true);
+        f.now+=100;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+        f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+        require(f.transaction.phase()==StanceTransactionPhase::settling,"freshly received delayed exit is authenticated");
+        const auto exit=f.port.observation;
+        if(fault==1)f.current.physical.native_support=false;
+        if(fault==2)f.current.stance=f.transaction.plan().source;
+        if(fault==3)f.current.verified_consumers=0;
+        if(fault==4)f.current.owner.core+=8;
+        if(fault==5)++f.port.observation.observed_at; // A different receipt cannot inherit the accepted exit lease.
+        for(unsigned i=0;i<30 && f.transaction.owns_input();++i) {
+            f.now+=dt;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+            f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+        }
+        require(fault ? f.port.cancels==1 && !f.port.releases :
+            f.transaction.phase()==StanceTransactionPhase::completed && f.port.releases==1,
+            "accepted exit survives its observation lease only with fresh physical, stance, consumer and owner evidence");
+        require(f.port.observation.observed_at==exit.observed_at+(fault==5?1u:0u) &&
+                f.port.observation.physics_step==exit.physics_step,"completed fact keeps its original clock");
+    }
     for(unsigned fault=0;fault<5;++fault) {
         Fixture f;require(f.start(),"native receipt clock rejection fixture");f.advance(16,10);
         f.sample(16,12);
