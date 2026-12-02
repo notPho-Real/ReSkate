@@ -53,8 +53,21 @@ shaping. This internal bridge has no plugin entry point or action authority.
 The production-composed caller passes strict warnings and ASan/UBSan, including
 new AIR packet/ownership negatives; the existing AIR notification replay passes
 33 checks. The extraction is published as
-`7a0ee74eff9d383394ccc800f91c87c63067efdf`; integrated Windows validation is running
-in [CI 46930594834](https://github.com/notPho-Real/ReSkate/actions/runs/46930594834).
+`7a0ee74eff9d383394ccc800f91c87c63067efdf`; Windows tests, runtime compilation,
+targeted, Linux, macOS and Deck packaging passed in
+[CI 46930594834](https://github.com/notPho-Real/ReSkate/actions/runs/46930594834).
+Separate Linux integration and accepted-channel publication were skipped.
+No resulting DLL has been installed or native-accepted.
+
+| 7a0ee74e archive | Artifact ID | Bytes | SHA256 |
+|---|---:|---:|---|
+| Deck installer | 15636326051 | 27,168,927 | `dfa6564d57abd8680c9c6d01a9edfe9e5275486e24f89f2710b2e8aca4892d44` |
+| Launcher | 15635911207 | 3,229,390 | `7d7d19e41beaa740782ba99e11cabcb495b02f6946321734d0bd169f6b36b968` |
+| Runtime | 15635855535 | 26,926,342 | `3a9dd293da4b5b74222391a9f5fdcb2fa313d2f91abb86e1b466597f05155634` |
+
+These archive hashes do not identify an extracted DLL. The later `b174a3b5`
+Luau cleanup and `2adc348f` body-staging extraction are not native-accepted by
+this run; the latter awaits the next compiled integration batch.
 
 A Luau lifecycle defect is corrected: losing native input ownership now runs
 the existing full cleanup path instead of discarding Lua handles. This releases
