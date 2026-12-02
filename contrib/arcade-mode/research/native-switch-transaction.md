@@ -2271,6 +2271,27 @@ view and level checks remain independent, and actual owner loss after the first
 setter still stops the second and quarantines the publisher. This does not make
 the native setters atomic or authorize recovery writes.
 
-The a6d55416 endpoint candidate remains frozen for the single uninterrupted
-commit/release characterization. This later OFF correction is not in that DLL
-and must be included before production cancellation acceptance.
+Core requires the OFF correction in the next native diagnostic. The a6d55416
+artifact remains historical; corrected964ba11b is the frozen S24 endpoint
+candidate. Full CI46984580393 passes58 targeted suites,150 Windows preflight
+tests and138 full Windows integration tests. The exact DLL and all775 gameplay
+inputs match its provenance and source manifest. Core received the bounded
+protocol for exclusive execution; no native commitment or S24 acceptance is
+claimed.
+
+### Physical persistence uses the original source clock
+
+A focused production-coordinator regression reproduces premature completion
+when two delayed consumer polls span50ms but the original physical observations
+span less. Completion now measures its50ms persistence interval from the
+original physical timestamps. It retains the native exit receipt, exact source
+steps and existing freshness limits; duplicate polls cannot add physical time.
+Both preferred stances, both directions and30/60/120Hz cover delayed polling,
+49ms refusal and50ms completion. The focused coordinator passes2630 checks
+with strict warnings, AddressSanitizer and UndefinedBehaviorSanitizer.
+
+This correction affects the production coordinator, whose native operations
+remain unavailable. S24's frozen endpoint probe already uses original physics
+timestamps and does not execute this coordinator; its diagnostic source stays
+964ba11b. No extra DLL build or hardware trial is required for this correction
+before S24. Production integration must include it.

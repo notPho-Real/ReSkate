@@ -259,6 +259,33 @@ inline unsigned run() {
         require(f.port.observation.observed_at==exit_receipt.observed_at && f.port.observation.physics_step==exit_receipt.physics_step,
                 "persistence preserves the real native exit source and timestamp");
     }
+    // A delayed client poll cannot supply time that the original physical
+    // observations did not span. Keep the accepted native exit unchanged.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u}) {
+        Fixture f(preferred,relative);const auto dt=1000/hz;f.reach_exit(dt);
+        const auto exit=f.port.observation;
+        const auto first_source=f.current.native.sampled_at+dt;
+        const auto physical=[&](std::uint64_t at,std::uint64_t polled) {
+            ++f.current.native.physics_step;f.current.physical.physics_step=f.current.native.physics_step;
+            f.current.native.sampled_at=at;f.now=polled;f.poll();
+        };
+        physical(first_source,first_source+32);
+        physical(first_source+dt,f.now+50);
+        require(f.transaction.phase()==StanceTransactionPhase::settling && !f.port.releases,
+                "poll delay cannot complete a shorter physical persistence interval");
+        for(unsigned i=0;i<8;++i)f.poll();
+        require(!f.port.releases && f.port.observation==exit,
+                "duplicate polls preserve the original physical interval and native exit");
+        // A later coherent original source reaches the boundary without any
+        // new animation job or rewritten receipt timestamp.
+        physical(first_source+49,f.now+1);
+        require(!f.port.releases,"49ms of original physical evidence cannot complete");
+        physical(first_source+50,f.now+1);
+        require(f.transaction.phase()==StanceTransactionPhase::completed && f.port.releases==1 &&
+                f.port.observation==exit,"50ms of original physical evidence completes once");
+    }
     // An exit can arrive late but still inside its original source lease.
     // After accepting that immutable fact, persistence is proved by new physical
     // and native-state frames, not by fictional animation jobs after exit.

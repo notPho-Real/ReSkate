@@ -262,9 +262,11 @@ public:
            frame.interpretation!=plan_.target || (frame.verified_consumers&stance_all_consumers)!=stance_all_consumers) {
             cancel(StanceStop::publication_mismatch,now,port);return;
         }
-        if(!stable_steps_){settled_at_=now;settled_step_=last_step_;stable_steps_=1;return;}
+        // Persistence belongs to the original physics observations. A delayed
+        // consumer poll cannot add supported riding time to their interval.
+        if(!stable_steps_){settled_at_=frame.native.sampled_at;settled_step_=last_step_;stable_steps_=1;return;}
         if(last_step_>settled_step_){++stable_steps_;settled_step_=last_step_;}
-        if(stable_steps_>=2 && now-settled_at_>=persistence_ms) {
+        if(stable_steps_>=2 && frame.native.sampled_at-settled_at_>=persistence_ms) {
             cleanup_completion_=true;start_cleanup(now,port.release(plan_));
         }
     }
