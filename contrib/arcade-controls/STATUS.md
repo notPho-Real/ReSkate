@@ -6,6 +6,21 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The live Luau adapter now claims eligible original LT/RT flight edges through
+the existing permission-gated SDK journal and starts the retained bounded
+request policy. It requalifies the returned native context after the atomic
+claim. Lost/changed identity stops the program; a context that advanced out of
+flight retains consumption without executing a landing or ground command.
+Expiry preserves valid native flight/landing history and never renews the
+original 150 ms deadline.
+
+Verification: 1,075,109 takeoff/flight/adapter checks pass, with both triggers,
+claim refusal, identity changes, context changes, expiry and repeated polling.
+The setup and composed-program suites also pass, including existing
+30/60/120 Hz launch and foreign-trigger ownership checks. This connects input
+ownership, not native AIR execution. No C++ or DLL changed; the remaining
+query/writer/lifecycle dependencies below still block owner testing.
+
 The plugin now generates the retained Level Out swept-ray footprint in Luau:
 12 intervals at six board/body offsets, including apex fallback, descending
 motion and zero-ray rejection. Sampling is a proposal only; it grants no
@@ -348,6 +363,27 @@ stopped; hardware authority is revoked with no queued inputs.
 Closure SHA256:
 57111a1c27e7e5def0247415161fadc5c3a56412b15d039a59137ad75f7063f9.
 Core's Luau integration remains independent of the deferred Switch actuator.
+
+### S21 attempt 5 — compositor-focus refusal; no pose trial
+
+The reviewed source selector now recognizes the stock Regular tuple retained
+in attempt 4. Its worker passed 176 independent offline checks. The diagnostic
+DLL and WAL-compatible preparation helper were unchanged.
+
+Normal startup completed. Setup then refused the Gamescope focused-app check,
+after its process/starttime and game-window checks passed. It sent no gameplay
+input and collected no pose samples; the pose worker was never invoked.
+The failing assertion did not retain the actual root property, so its precise
+focus state is unproven. The normal-close worker subsequently completed its
+reviewed focus/close path. No gate was relaxed and no retry occurred.
+
+Exact original DLL 02a21a49 and source 7c2cd257, raw database/WAL/SHM,
+preferences, score package, launcher/settings/install receipt and all 205
+rollback records are verified restored. Both processes are stopped and the
+exclusive lease is revoked. Closure SHA256:
+4bd00d665b3674c194bf80de6484c07fca1b1a650c79076eb623f1525ea0eb7b.
+This is a setup/observation failure, not an actuator result. Core work resumes
+on the Luau integration; no additional Switch slot is queued.
 
 ## Isolated Switch handoff S20 — closed
 

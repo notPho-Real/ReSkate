@@ -10,7 +10,7 @@ function Input.new(read,turn,cursor)
     assert(type(read)=="function" and type(turn)=="function" and type(cursor)=="string",
         "original input and supported-turn APIs are required")
     return setmetatable({read=read,turn=turn,controller=Takeoff.new(),
-        cursors={[16]=cursor,[17]=cursor},pending=nil,completed=nil},Input)
+        cursors={[16]=cursor,[17]=cursor},pending=nil,completed=nil,flight=nil},Input)
 end
 function Input:observe(rows)
     for _,row in rows do
@@ -66,11 +66,40 @@ function Input:request(receipt,decision)
     self.pending=nil
     return true
 end
+-- Claim through the same SDK journal as setup and landing. The returned
+-- current frame may have advanced since qualification, so requalify before
+-- retaining a flight request. A claimed edge never becomes a landing command.
+-- This reserves input only; neither the claim nor request grants native AIR.
+function Input:request_flight(receipt)
+    local claimed=self.read(receipt.control,receipt.sequence)
+    if not claimed or claimed.lost or not claimed.claimed
+        or claimed.control~=receipt.control or claimed.sequence~=receipt.sequence
+        or claimed.at~=receipt.at then return false,"original flight input ownership was lost" end
+    self.completed={control=claimed.control,sequence=claimed.sequence}
+    local decision=Trigger.qualify(self.controller,claimed,"transfer")
+    if not decision then return true end
+    if not self.controller:request(claimed.current,claimed.observed_at,claimed.at,claimed.sequence) then
+        return false,"original flight context is unavailable"
+    end
+    self.flight={control=claimed.control,sequence=claimed.sequence,deadline=decision.deadline}
+    return true
+end
 function Input:poll(rows)
     self:observe(rows)
     local snapshot=self.read(12)
     if not snapshot or snapshot.lost then return false,"original input ownership was lost" end
     if not snapshot.capture.known then return true,nil,snapshot end
+    if self.flight then
+        local controller=self.controller
+        if snapshot.observed_at>self.flight.deadline then
+            -- Use the retained controller's expiry path; do not restart the
+            -- original request clock or discard valid native landing history.
+            local previous=controller.previous
+            controller:consume(snapshot.current,previous and previous.seconds or 0,
+                snapshot.observed_at,previous and previous.velocity or {0,0,0})
+        end
+        if not controller:pending(snapshot.current,snapshot.observed_at) then self.flight=nil end
+    end
     local cutoff=snapshot.tail
     if self.pending then
         local pending=self.pending
@@ -107,9 +136,10 @@ function Input:poll(rows)
                 if pending then return false,"another original landing input is already reserved" end
                 local ok,why=self:request(receipt,decision)
                 if not ok then return false,why end
+            elseif decision and decision.owner=="transfer" then
+                local ok,why=self:request_flight(receipt)
+                if not ok then return false,why end
             end
-            -- Flight recognition is retained here. The generic native AIR
-            -- handoff is a separate migration dependency, not a fake turn.
         end
     end
     return true,nil,snapshot

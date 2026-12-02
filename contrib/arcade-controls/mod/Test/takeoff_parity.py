@@ -20,6 +20,7 @@ source+="local cases=(function()\n"+reference+"\nend)()\n"
 source+="""
 local checks=0
 local adapter_cases={}
+local flight_adapter_tested=false
 local function clone(value)
     if type(value)~="table" then return value end
     local result={}
@@ -146,6 +147,64 @@ for case,scenario in cases do
             assert((if decision then decision.owner else "none")==expected.owner,"trigger owner"..label.." index "..i);checks+=1
             assert((if decision then decision.deadline else 0)==expected.deadline,"trigger deadline"..label);checks+=1
             assert((if decision then decision.ready else false)==expected.ready,"trigger readiness"..label);checks+=1
+            if i==1 and decision and decision.owner=="transfer" and not flight_adapter_tested then
+                flight_adapter_tested=true
+                for _,control in {16,17} do
+                    for _,failure in {"none","missing","unclaimed","lost","sequence","control","time","landed","owner","expired"} do
+                        local original=clone(receipt)
+                        original.control=control;original.cursor="1";original.tail="1";original.claimed=false
+                        original.capture={known=true,controls={direction=0}}
+                        local live=clone(original)
+                        local claims,turns=0,0
+                        local reader=function(selected,after)
+                            if selected==12 then return live end
+                            if selected~=control then return nil end
+                            if type(after)=="string" then
+                                claims+=1
+                                assert(after==original.sequence,"claim exact original flight sequence")
+                                if failure=="missing" then return nil end
+                                local result=clone(original);result.claimed=true
+                                if failure=="unclaimed" then result.claimed=false
+                                elseif failure=="lost" then result.lost=true
+                                elseif failure=="sequence" then result.sequence="2"
+                                elseif failure=="control" then result.control=12
+                                elseif failure=="time" then result.at+=1
+                                elseif failure=="landed" then result.current.airborne=false
+                                elseif failure=="owner" then result.current.owner_episode="foreign"
+                                elseif failure=="expired" then result.observed_at+=151 end
+                                return result
+                            end
+                            if after and after.after~="0" then return nil end
+                            return original
+                        end
+                        local driver=VertInput.new(reader,function() turns+=1;return true end,"0")
+                        driver.controller=clone(controller)
+                        local ok,why=driver:poll({})
+                        local invalid=failure=="missing" or failure=="unclaimed" or failure=="lost"
+                            or failure=="sequence" or failure=="control" or failure=="time"
+                        assert(ok~=invalid and (not invalid or why=="original flight input ownership was lost"),
+                            "flight claim refusal cannot fall through to setup: "..failure)
+                        assert(claims==1 and turns==0,"flight uses only its exact journal claim")
+                        checks+=3
+                        if failure=="none" then
+                            assert(driver.flight and driver.flight.control==control and driver.flight.sequence=="1"
+                                and driver.flight.deadline==original.at+150
+                                and driver.controller.phase=="requested","original bounded flight request")
+                            assert(driver:poll({}) and claims==1 and turns==0,"held flight edge is not replayed")
+                            live.observed_at=original.at+151
+                            live.current.sampled_at=live.observed_at
+                            assert(driver:poll({}) and not driver.flight and driver.controller.phase=="native_air"
+                                and claims==1 and turns==0,"expiry preserves flight without renewing or executing")
+                            checks+=3
+                        elseif not invalid then
+                            assert(not driver.flight and driver.controller.phase=="native_air",
+                                "changed context consumes no native action")
+                            assert(driver:poll({}) and claims==1 and turns==0,"claimed refusal cannot replay as landing")
+                            checks+=2
+                        end
+                    end
+                end
+            end
             if i==1 and decision and decision.owner=="landing" and not adapter_cases[tostring(decision.ready)] then
                 adapter_cases[tostring(decision.ready)]=true
                 local requests={}
@@ -198,6 +257,7 @@ for case,scenario in cases do
         if event.value.native_ramp then event.value.native_ramp.normal[2]=999 end
     end
 end
+assert(flight_adapter_tested,"eligible flight input exercised")
 assert(adapter_cases["true"] and adapter_cases["false"],"both immediate and reserved landing adapters exercised")
 assert(Flight.level_out({}, {1,0,0})==nil and Flight.level_out({1,2,3},nil)==nil,"malformed motion proposal")
 print(checks.." takeoff, flight policy and live trigger adapter checks passed")
