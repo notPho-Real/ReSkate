@@ -216,6 +216,113 @@ dingosdk::control_program::Definition definition(){
     result.rules.push_back(rule);return result;
 }
 }
+namespace {
+unsigned air_writer_calls{},air_writer_fault{};
+bool air_writer(const dingosdk::control_program::AirMotionExecution& execution,
+        std::array<float,3>& applied) noexcept {
+    ++air_writer_calls;
+    check(execution.source.step==2 && execution.source.position==std::array{44.f,55.f,66.f},
+        "native writer receives the retained original physical source");
+    applied=execution.request.velocity;
+    if(air_writer_fault==2)applied[0]=std::numeric_limits<float>::quiet_NaN();
+    return air_writer_fault!=1;
+}
+void air_motion_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    const input::PadOutput neutral{};
+    auto trigger=neutral;trigger.right_trigger=255;
+    const auto prepare=[&] {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::observed.flip_id=-1;fixture::native_ready=true;fixture::gesture_permitted=true;
+        fixture::catalog_ready=true;fixture::motion_available=true;fixture::motion_missing=false;
+        fixture::motion_state_mismatch=false;fixture::motion_owner_changed=false;fixture::motion_state_override=0;
+        fixture::root_missing=false;fixture::root_nonfinite=false;fixture::publication_available=false;
+        fixture::motion_position={11,22,33};fixture::motion_velocity={4,5,6};
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        check(program::configure("flight",def,100).empty(),"native motion program configures");
+        program::observe(0,neutral,100,true);fixture::step(110);
+        program::observe(0,trigger,120,true);
+        const auto edge=program::press("flight",17,0,false,120);
+        check(edge.has_value(),"native motion keeps original trigger edge");
+        check(program::press("flight",17,edge->sequence,true,120)->claimed,"flight edge belongs to unified journal");
+        const auto bound=program::binding("flight",120);
+        check(bound.has_value(),"flight input owner is live");
+        return program::AirMotionRequest{*bound,17,edge->sequence,2,160,{5,3,6},9,
+            {.05f,.00001f,.3f,.25f},0x2000};
+    };
+    for(unsigned fault=0;fault<19;++fault) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        check(program::queue_air_motion("flight",request,120).empty(),"bounded original flight request queues");
+        check(air_writer_calls==0 && program::air_motion_receipt("flight")->state==
+            program::AirMotionReceipt::State::pending,"client queue never executes native motion");
+        if(fault==1)program::release("flight");
+        if(fault==2)program::tick(121,false);
+        if(fault==3)fixture::actor_permitted=false;
+        if(fault==4){fixture::observed.state=100;fixture::observed.airborne=false;fixture::observed.contacts=0xc000;}
+        if(fault==5)fixture::observed.flip_id=2;
+        if(fault==6)++fixture::observed.owner_generation;
+        if(fault==7)--fixture::observed.physics_step;
+        if(fault==8)air_writer_fault=1;
+        if(fault==9)air_writer_fault=2;
+        if(fault==10){auto conflict=trigger;conflict.buttons=0x2000;program::observe(0,conflict,121,true);}
+        if(fault==11) {
+            program::observe(0,neutral,121,true);program::observe(0,trigger,122,true);
+        }
+        if(fault==12) {
+            auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+            check(program::configure("flight",def,121).empty(),"new epoch retires queued native motion");
+        }
+        if(fault==13) {
+            program::execute_air_motion(99,121,air_writer);
+            check(air_writer_calls==0 && program::air_motion_receipt("flight")->state==
+                program::AirMotionReceipt::State::pending,"other native core cannot execute or spend the local motion");
+        }
+        if(fault==16)program::cancel_air_motion("flight",124);
+        if(fault==17)program::cancel_air_motion("foreign",124);
+        if(fault==18) {
+            program::tick(160,true);
+            check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::refused,
+                "client maintenance reports expiry without a physics callback");
+        }
+        const auto at=fault==14?160u:fault==15?271u:125u;
+        program::execute_air_motion(3,at,air_writer);
+        const bool success=fault==0 || fault==13 || fault==17;
+        const auto result=program::air_motion_receipt("flight");
+        check(success?(result && result->state==program::AirMotionReceipt::State::submitted &&
+            result->sequence==request.sequence && result->at==at && result->velocity==request.velocity):
+            (!result || result->state!=program::AirMotionReceipt::State::submitted),
+            "only uninterrupted owned flight produces a submission receipt");
+        check(air_writer_calls==((success || fault==8 || fault==9)?1u:0u),
+            "invalid ownership or deadline reached the native writer");
+        program::execute_air_motion(3,at+1,air_writer);
+        check(air_writer_calls==((success || fault==8 || fault==9)?1u:0u),"native request replayed after completion or refusal");
+        check(!program::queue_air_motion("flight",request,126).empty(),"retired input cannot rearm the native transaction");
+        fixture::actor_permitted=true;
+    }
+    for(unsigned fault=0;fault<14;++fault) {
+        auto request=prepare();air_writer_calls=0;
+        if(fault==0)++request.binding.epoch;
+        if(fault==1)++request.binding.controller;
+        if(fault==2)++request.sequence;
+        if(fault==3)request.step=999;
+        if(fault==4)request.control=18;
+        if(fault==5)request.valid_until=120;
+        if(fault==6)request.valid_until=271;
+        if(fault==7)request.velocity[0]=std::numeric_limits<float>::quiet_NaN();
+        if(fault==8)request.velocity[0]=1000;
+        if(fault==9)request.gravity=-1;
+        if(fault==10)request.gravity=61;
+        if(fault==11)request.limits.elapsed=.151f;
+        if(fault==12)request.limits.position=-1;
+        if(fault==13)request.cancel_controls=0x40000;
+        check(!program::queue_air_motion("flight",request,120).empty(),"malformed original motion request admitted");
+        program::execute_air_motion(3,125,air_writer);
+        check(air_writer_calls==0,"rejected client request created native work");
+    }
+    program::cancel_all();
+}
+}
 int main(){
     using namespace dingosdk;
     namespace program=control_program;
@@ -2142,5 +2249,6 @@ int main(){
         }
     }
     program::cancel_all();
+    air_motion_cases();
     std::cout<<checks<<" production control program checks passed\n";
 }

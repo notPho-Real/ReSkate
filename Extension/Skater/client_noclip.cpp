@@ -37,6 +37,8 @@
 #include "Extension/Trainer/trainer_jump.h"
 #include "native_trajectory.h"
 #include "native_body_motion.h"
+#include "control_program.h"
+#include "control_observer.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
 #if defined(_MSC_VER)
@@ -2242,6 +2244,75 @@ void apply_plugin_velocity(std::uintptr_t core) noexcept {
         v.pending.store(false, std::memory_order_release);
     } catch (...) {}
 }
+// Fixed native executor for the input program's bounded AIR request. It runs
+// only from the existing post-velocity-update callback below, never from Lua.
+bool apply_input_air_motion(const control_program::AirMotionExecution& execution,
+        std::array<float,3>& applied) noexcept {
+    SourceLastError error;
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) ||
+       !state.velocity_guard_active.load(std::memory_order_acquire) ||
+       !state.motion_original.load(std::memory_order_acquire) ||
+       state.busy.test_and_set(std::memory_order_acquire))return false;
+    SourceBusyScope busy{state.busy};
+    try {
+        const auto now=GetTickCount64();
+        source_require(now<execution.request.valid_until && !multiplayer_session_active() &&
+            !state.trial.debug.noclip && !state.trial.debug.park_editor,
+            "Native flight yields to expired or conflicting ownership.");
+        const auto& identity=push_speed();
+        source_require(now<identity.expires.load(std::memory_order_acquire),
+            "Native flight client identity expired.");
+        const auto client=identity.client.load(std::memory_order_relaxed);
+        const auto entity=identity.entity.load(std::memory_order_relaxed);
+        const auto bodies=debug_noclip_bodies(state.trial.base,client,entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) &&
+            execution.frame.owner==skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} &&
+            owner.base==state.trial.base && owner.entity==entity && bodies.core==owner.core &&
+            bodies.context==owner.context && bodies.rig_wrapper==owner.rig && !bodies.offboard && !bodies.wipeout,
+            "Native flight body ownership changed.");
+        SourceReader reader;
+        source_require(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport)==0,
+            "Native flight yields to teleport.");
+        std::array<std::array<float,3>,32> velocities{},spins{};
+        std::array<std::uint32_t,32> flags{};
+        for(std::size_t i=0;i<bodies.parts.size();++i) {
+            velocities[i]=reader.value<std::array<float,3>>(bodies.parts[i],addr::skater_state::body_velocity_offset);
+            spins[i]=reader.value<std::array<float,3>>(bodies.parts[i],addr::skater_state::body_spin_offset);
+            flags[i]=reader.value<std::uint32_t>(bodies.parts[i],addr::skater_state::body_pending_flags_offset);
+        }
+        const auto position=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
+            addr::skater_body::body_transform_offset+12*sizeof(float));
+        const auto rebased=body_motion::rebase(execution.source,
+            {position,velocities[0],bodies.seconds,execution.frame.physics_step},
+            execution.request.velocity,execution.request.gravity,execution.request.limits);
+        source_require(bool(rebased),"Native flight source motion changed.");
+        const body_motion::Request change{true,false,true,rebased.velocity[1],0,
+            rebased.velocity[0]-velocities[0][0],rebased.velocity[2]-velocities[0][2]};
+        source_require(body_motion::stage(change,velocities,spins,bodies.up),
+            "Native flight body staging failed.");
+        auto trajectory=native_trajectory::prepare(owner.base,owner,rebased.velocity,reader,0,true,
+            source_object,source_require,trainer::consume_ready_native_trajectory,trainer::prepare_native_trajectory);
+        NoBailSkater observed_owner{};
+        const auto sample=control_observer::sample(observed_owner);
+        const auto frame=control_observer::correlate(GetTickCount64(),observed_owner,sample);
+        source_require(observed_owner==owner && frame==execution.frame &&
+            GetTickCount64()<execution.request.valid_until,
+            "Native flight phase changed before submission.");
+        reader.verify();
+        source_require(trainer::submit_native_air_trajectory(owner.base,trajectory.object,trajectory.parameters),
+            "Native AIR submission refused.");
+        reader.verify();
+        NoBailSkater after{};
+        source_require(no_bail_skater(after) && after==owner && GetTickCount64()<execution.request.valid_until,
+            "Native flight ownership changed before body publication.");
+        native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
+            [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
+        applied=rebased.velocity;
+        return true;
+    } catch(...) {return false;}
+}
 // ---- pump power --------------------------------------------------------------------------------
 // What a pump gains, times a factor. The game's trick scripts decide when the skater is pumping
 // (Bool.Intent.Pumping, read by the trainer) and the game's physics then speeds the skater up;
@@ -2894,6 +2965,7 @@ void noclip_physics_update(std::uintptr_t core) {
         trainer_air_gravity(core);
         trainer_revert_boost(core);
         trainer_transition(core);
+        control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
     }
     // Native100 entry 482c200 has reconstructed body velocities before this
     // existing +58 update. All ordinary writers finish before the single kick.

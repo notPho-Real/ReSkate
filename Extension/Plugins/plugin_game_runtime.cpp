@@ -1507,7 +1507,10 @@ public:
         return input::pad_history().read(controller, cursor, GetTickCount64(), input_allowed());
     }
     std::string configure_input_program(std::string_view plugin,std::optional<control_program::Definition> definition) override {
-        if(clearance_ && clearance_->plugin==plugin)clearance_.reset();
+        if(motion_receipt_ && motion_receipt_->plugin==plugin)motion_receipt_.reset();
+        if(clearance_ && clearance_->plugin==plugin) {
+            control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
+        }
         if(!definition){control_program::release(plugin);return {};}
         if(!input_allowed())return "the game does not have gameplay input";
         if(auto why=boost_refusal();!why.empty())return why;
@@ -1533,7 +1536,9 @@ public:
         using State=control_clearance::State;
         control_clearance::Result result;
         const auto cancel_owned=[&] {
-            if(clearance_ && clearance_->plugin==plugin)clearance_.reset();
+            if(clearance_ && clearance_->plugin==plugin) {
+                control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
+            }
         };
         if(request.operation==Operation::cancel) {
             cancel_owned();result.state=State::cancelled;return result;
@@ -1563,6 +1568,7 @@ public:
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
                     std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
             next.ticket=++next_clearance_;
+            if(clearance_)control_program::cancel_air_motion(clearance_->plugin,now);
             clearance_=std::move(next);
         } else if(request.operation!=Operation::poll || !clearance_ ||
                   clearance_->plugin!=plugin || request.ticket!=clearance_->ticket)return result;
@@ -1588,6 +1594,49 @@ public:
         result.completed=static_cast<unsigned>(query.batch.completed());
         result.state=query.batch.state()==local_surface_scope::Clearance::State::clear?State::clear:State::pending;
         return result;
+    }
+    std::optional<control_program::AirMotionReceipt> input_air_motion(std::string_view plugin,
+            const InputAirMotion& request) override {
+        using Operation=InputAirMotion::Operation;
+        const auto now=GetTickCount64();
+        if(request.operation==Operation::cancel) {
+            control_program::cancel_air_motion(plugin,now);
+            return control_program::air_motion_receipt(plugin);
+        }
+        if(!input_allowed() || !boost_refusal().empty()) {
+            control_program::cancel_air_motion(plugin,now);return std::nullopt;
+        }
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding)return std::nullopt;
+        if(request.operation==Operation::poll) {
+            if(!motion_receipt_ || motion_receipt_->plugin!=plugin ||
+               motion_receipt_->ticket!=request.ticket || motion_receipt_->binding!=*binding)return std::nullopt;
+            const auto receipt=control_program::air_motion_receipt(plugin);
+            if(!receipt || receipt->sequence!=motion_receipt_->sequence)return std::nullopt;
+            return receipt;
+        }
+        if(request.operation!=Operation::submit || !clearance_ || clearance_->plugin!=plugin ||
+           clearance_->ticket!=request.ticket || clearance_->binding!=*binding ||
+           now>=clearance_->deadline || clearance_->batch.state()!=local_surface_scope::Clearance::State::clear)
+            return std::nullopt;
+        auto& query=*clearance_;
+        // A completed batch still revalidates its world/exclusion lifetime and
+        // closing client fence. Zero budgets permit no new cast or footprint.
+        body_query::Budget budget{body_query::native_cast_limit};
+        unsigned rays{};
+        if(!local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays) ||
+           query.batch.state()!=local_surface_scope::Clearance::State::clear) {
+            control_program::cancel_air_motion(plugin,GetTickCount64());return std::nullopt;
+        }
+        const auto after=control_program::binding(plugin,GetTickCount64());
+        if(!input_allowed() || !after || *after!=query.binding || GetTickCount64()>=query.deadline)
+            return std::nullopt;
+        control_program::AirMotionRequest native{query.binding,query.control,query.sequence,
+            query.frame.physics_step,query.deadline,request.velocity,request.gravity,
+            request.limits,request.cancel_controls};
+        if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
+        motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
+        return control_program::air_motion_receipt(plugin);
     }
     std::string support_input_turn(std::string_view owner,control_program::SupportTurnRequest request) override {
         if(!input_allowed())return "the game does not have gameplay input";
@@ -2586,7 +2635,10 @@ public:
         return done > 32 ? std::string{} : std::string("the folder could not be opened");
     }
     void release(std::string_view plugin) override {
-        if(clearance_ && clearance_->plugin==plugin)clearance_.reset();
+        if(motion_receipt_ && motion_receipt_->plugin==plugin)motion_receipt_.reset();
+        if(clearance_ && clearance_->plugin==plugin) {
+            control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
+        }
         control_program::release(plugin);
         input::pad_outputs().release(plugin);
         grind_target::release(plugin);
@@ -2907,6 +2959,12 @@ private:
         std::uint64_t ticket{},sequence{},deadline{};
         unsigned control{},count{};
     };
+    struct MotionReceipt {
+        std::string plugin;
+        control_program::Binding binding{};
+        std::uint64_t ticket{},sequence{};
+    };
+    std::optional<MotionReceipt> motion_receipt_;
     std::optional<ClearanceState> clearance_;
     std::uint64_t next_clearance_{};
     std::uintptr_t base_;

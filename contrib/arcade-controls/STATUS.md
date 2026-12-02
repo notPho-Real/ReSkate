@@ -6,14 +6,38 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Full integration run [46949694354](https://github.com/notPho-Real/ReSkate/actions/runs/46949694354)
-for `365c32d61fdd85eaa1a3cfe53fc1b275d3ab21d5` exposed a generated
-ground-writer fixture missing the newly shared publication header. The fixture
-now includes and resolves the production helper; its source-correspondence check
-and 2,741 strict ASan/UBSan checks pass. This is a test-only compile correction.
-Linux integration, Linux/macOS checks and targeted checks passed on that source;
-Windows preflight failed at this fixture and the full Windows build was still
-running at this checkpoint. The corrected exact-source CI gate is pending.
+Full integration run [46954079161](https://github.com/notPho-Real/ReSkate/actions/runs/46954079161)
+for `08032824abc783a6253d554c9e552b72ec5818d9` passed Linux integration,
+Linux/macOS checks and targeted tests. Windows preflight exposed a second
+generated fixture missing the shared body-publication header: the Manual
+reservation consumer. Its generator now includes the actual helper. All six
+variants compile, and all 12 focused execution/source-correspondence tests pass.
+The full Windows build remains in progress at this checkpoint; this is not a
+green integrated candidate.
+
+The generic native AIR execution handoff is now implemented. An already claimed
+physical input and completed, owned clearance ticket can queue one bounded
+motion request. The existing post-velocity physics callback revalidates the
+original owner, input, deadline and source motion, then uses the shared native
+AIR preparation and body publisher. Query replacement/cancellation, session
+replacement, OFF/focus loss and unload revoke pending work. Failure never
+rearms the original input. A submitted receipt records native publication;
+it does not claim physical adoption, a successful landing or score banking.
+
+The Luau API and host tests compile with warnings as errors. Tests cover denial
+of each of the six permissions, exact ticket identity, malformed numeric input
+and invalid native receipts. Windows host execution is pending. The actual
+production input service passes 70,127 checks, including foreign cancellation,
+owner loss, conflicting input, expired geometry and at-most-once execution.
+Shared motion rebase passes 5,218 strict ASan/UBSan body-motion checks, 10,696
+vert checks and 603 AIR-execution checks; the three existing focused Luau
+takeoff/program/clearance suites pass.
+
+Remaining migration gate: connect the asynchronous native receipt to the Luau
+flight controller without rewinding its physics history, then activate the
+standalone gameplay plugin and verify the exact compiled candidate in game.
+The new API/backend has no native acceptance yet. Dedicated grounded Switch
+remains independent and is not the initial POC gate.
 
 
 The generic skater-frame reader now accepts equal mirroring/preferred-mirroring

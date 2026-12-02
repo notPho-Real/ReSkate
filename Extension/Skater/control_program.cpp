@@ -85,6 +85,10 @@ input::PhysicalControls previous{};
 std::int16_t direction{};
 bool baselined{};
 Status progress{};
+std::atomic<bool> air_motion_pending{};
+AirMotionExecution air_motion{};
+AirMotionReceipt air_receipt{};
+std::uint64_t last_air_motion_sequence{};
 Capture captured{};
 std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
@@ -392,6 +396,8 @@ void clear_locked() noexcept {
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};
+    air_motion_pending.store(false,std::memory_order_release);
+    air_motion={};air_receipt={};last_air_motion_sequence=0;
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -791,6 +797,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};
+    air_motion_pending.store(false,std::memory_order_release);
+    air_motion={};air_receipt={};last_air_motion_sequence=0;
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -817,6 +825,12 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     if(!permitted || !current_locked()){clear_locked();return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now)){clear_locked();return;}
+    // Report expiry even while physics is paused; a client tick never executes
+    // the queued write or restores the physical input claim.
+    if(air_motion_pending.load(std::memory_order_relaxed) && now>=air_motion.request.valid_until) {
+        air_motion_pending.store(false,std::memory_order_release);air_motion={};
+        air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
+    }
     refresh_turn_reservation(observed.action,now);
     actor::tick(session,true); // Asset discovery stays on the client thread.
     if(grab_service)grabs::tick(grab_service,true);
@@ -956,6 +970,111 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
     pending.acknowledged=true;pending.through=decision.through;pending.valid_until=decision.valid_until;
     if(!decision.action && gesture.release_sequence)pending.active=false;
     return {};
+}
+namespace {
+bool unselected_air(const skater_control::Frame& value) noexcept {
+    return value.valid && value.airborne && value.state==201 && !value.contacts &&
+        value.mode<=2 && !value.rail_family && value.flip_known && value.flip_id==-1;
+}
+bool same_air_motion(const skater_control::Frame& before,const skater_control::Frame& after) noexcept {
+    return unselected_air(before) && unselected_air(after) && before.owner==after.owner &&
+        before.owner_generation==after.owner_generation && before.contact_generation==after.contact_generation &&
+        before.action_generation==after.action_generation && before.mode_generation==after.mode_generation &&
+        before.airborne_episode==after.airborne_episode && before.air_departure==after.air_departure &&
+        before.selection_object==after.selection_object && after.physics_step>=before.physics_step &&
+        after.sampled_at>=before.sampled_at;
+}
+bool air_motion_owner(const AirMotionRequest& request,const skater_control::Frame& current,
+        const NoBailSkater& owner,std::uint64_t now) noexcept {
+    if(!program || !program->definition.observe_motion || !current_locked() ||
+       !same_rider(current,owner) || !unselected_air(current) ||
+       request.binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
+           program->definition.controller,key(rider)} ||
+       !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
+       now>=request.valid_until || gesture_playback.busy() || pending_decision.active ||
+       repeat_input.live || grab_input.active || rail_input.active || pending_balance.match ||
+       reserved_turn.sequence || (balance && balance->busy()) ||
+       !actor::permits_gesture(session,rider))return false;
+    const auto controls=static_cast<std::uint32_t>(captured.pad.buttons)|
+        (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
+    if(controls&request.cancel_controls&~(1u<<request.control))return false;
+    const auto& original=presses.get(request.control);
+    return original.owner==1 && original.press.sequence==request.sequence &&
+        !original.press.balance_episode && original.press.origin.valid &&
+        original.press.origin.airborne && !original.press.origin.rail_family &&
+        original.press.origin.owner==current.owner &&
+        original.press.origin.owner_generation==current.owner_generation &&
+        original.press.origin.airborne_episode==current.airborne_episode &&
+        original.press.origin.air_departure==current.air_departure &&
+        original.press.origin.sampled_at<=original.press.at &&
+        original.press.at-original.press.origin.sampled_at<=150 &&
+        now>=original.press.at && request.valid_until>=original.press.at &&
+        request.valid_until-original.press.at<=150;
+}
+}
+std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
+       request.sequence<=last_air_motion_sequence || air_motion_pending.load(std::memory_order_relaxed) ||
+       request.cancel_controls>0x3ffffu)return "no available owned motion request";
+    const auto& definition=program->definition;
+    if(std::find(definition.control_order.begin(),definition.control_order.end(),request.control)==definition.control_order.end() ||
+       (request.control<16?!(definition.capture_buttons&(1u<<request.control)):
+            !(definition.capture_triggers&(1u<<(request.control-16)))))
+        return "motion input is not captured";
+    NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    if(!air_motion_owner(request,observed.action,current_owner,now))return "native motion ownership changed";
+    const PhysicsStep* source{};
+    for(const auto& candidate:physics_history.events())
+        if(candidate.frame.physics_step==request.step) {source=&candidate;break;}
+    if(!source || !source->motion.known || !source->motion.root_known ||
+       !same_air_motion(source->frame,observed.action) || now<source->at ||
+       request.valid_until<source->at || request.valid_until-source->at>150)
+        return "original motion observation is unavailable";
+    const body_motion::Sample copied{source->motion.root_position,source->motion.velocity,
+        source->seconds,source->frame.physics_step};
+    // Bounds limit the native request format; the plugin selects its tighter
+    // gameplay tolerances and the original deadline.
+    if(request.gravity>60 || request.limits.elapsed>.15f || request.limits.cadence>.1f ||
+       request.limits.velocity>100 || request.limits.position>10 ||
+       !std::all_of(request.velocity.begin(),request.velocity.end(),
+           [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
+       !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits))
+        return "invalid bounded motion request";
+    air_motion={source->frame,copied,request};
+    last_air_motion_sequence=request.sequence;
+    air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
+    air_motion_pending.store(true,std::memory_order_release);
+    return {};
+}
+std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !current_locked())return std::nullopt;
+    return air_receipt;
+}
+void cancel_air_motion(std::string_view owner,std::uint64_t now) noexcept {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !air_motion_pending.load(std::memory_order_relaxed))return;
+    air_motion_pending.store(false,std::memory_order_release);air_motion={};
+    air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
+}
+void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept {
+    if(!air_motion_pending.load(std::memory_order_acquire))return;
+    std::lock_guard lock(mutex);
+    if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core)return;
+    const auto pending=air_motion;
+    // One attempt only. Failure and partial native publication never rearm the
+    // original input, and a later caller cannot reuse its geometry deadline.
+    air_motion_pending.store(false,std::memory_order_release);air_motion={};
+    air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
+    NoBailSkater owner{};const auto observed=frame(now,owner);
+    if(!writer || !air_motion_owner(pending.request,observed.action,owner,now) ||
+       !same_air_motion(pending.frame,observed.action))return;
+    AirMotionExecution execution=pending;execution.frame=observed.action;
+    std::array<float,3> applied{};
+    if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
+        [](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
+    air_receipt={AirMotionReceipt::State::submitted,pending.request.sequence,now,observed.action,applied};
 }
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now) {
     std::lock_guard lock(mutex);

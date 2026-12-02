@@ -8,6 +8,7 @@
 #include "Engine/Game/Skater/balance_execution.h"
 #include "Engine/Game/Skater/native_control_state.h"
 #include "Engine/Game/Skater/contact_sample.h"
+#include "Engine/Game/Skater/body_motion.h"
 #include <array>
 #include <optional>
 #include <string>
@@ -169,6 +170,42 @@ struct Binding {
     bool operator==(const Binding&) const = default;
 };
 std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept;
+// Internal handoff from an authenticated completed query. Public callers must
+// additionally validate their permission, query ticket and world lifetime.
+// The original journal claim is never released or renewed by this operation.
+struct AirMotionRequest {
+    Binding binding{};
+    unsigned control{};
+    std::uint64_t sequence{},step{},valid_until{};
+    std::array<float,3> velocity{};
+    float gravity{};
+    body_motion::Limits limits{};
+    std::uint32_t cancel_controls{};
+};
+struct AirMotionReceipt {
+    enum class State { none,pending,submitted,refused };
+    State state{};
+    std::uint64_t sequence{},at{};
+    skater_control::Frame frame{};
+    std::array<float,3> velocity{};
+};
+// Queueing grants no physical result. This service never executes a native
+// operation on the client or controller thread.
+std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now);
+std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept;
+// Revocation never restores the original input claim or permits its replay.
+// A foreign owner cannot cancel another plugin's queued transaction.
+void cancel_air_motion(std::string_view owner,std::uint64_t now) noexcept;
+struct AirMotionExecution {
+    skater_control::Frame frame{};
+    body_motion::Sample source{};
+    AirMotionRequest request{};
+};
+// Only the existing post-velocity-update hook calls this private C++ bridge.
+// No script callback or user-selected function/address can enter this phase.
+// True from the fixed writer means trajectory/body submission, not adoption.
+using AirMotionWriter=bool (*)(const AirMotionExecution&,std::array<float,3>&) noexcept;
+void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept;
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

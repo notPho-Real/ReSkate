@@ -558,6 +558,68 @@ int clearance(lua_State* L) {
     field_number(L,"native_casts",receipt.native_casts);field_number(L,"rays",receipt.rays);
     return 1;
 }
+float bounded_number(lua_State* L,int table,const char* name,float maximum) {
+    lua_getfield(L,table,name);luaL_checktype(L,-1,LUA_TNUMBER);
+    const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+    if(!std::isfinite(value) || value<0 || value>maximum)luaL_error(L,"%s is outside its native motion range",name);
+    return static_cast<float>(value);
+}
+int air_motion(lua_State* L) {
+    constexpr auto api="reskate.input.program_air_motion";
+    auto& plugin=permitted(L,"input.write",api);
+    for(const auto permission:{"skater.control","input","skater.read","world.raycast","world.physics.observe"})
+        need(L,plugin,permission,api);
+    Game::InputAirMotion request;
+    using Operation=Game::InputAirMotion::Operation;
+    if(!lua_isnoneornil(L,1)) {
+        luaL_checktype(L,1,LUA_TTABLE);
+        const auto operation=text_field(L,1,"operation");
+        if(operation=="submit" || operation=="poll") {
+            request.operation=operation=="submit"?Operation::submit:Operation::poll;
+            request.ticket=exact_field(L,1,"ticket",true);
+            if(request.operation==Operation::submit) {
+                lua_getfield(L,1,"velocity");
+                array_size(L,-1,3,3,"motion velocity");
+                for(int axis=0;axis<3;++axis) {
+                    lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+                    const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                    if(!std::isfinite(value) || std::abs(value)>=1000)luaL_error(L,"motion velocity is out of range");
+                    request.velocity[static_cast<unsigned>(axis)]=static_cast<float>(value);
+                }
+                lua_pop(L,1);
+                request.gravity=bounded_number(L,1,"gravity",60);
+                request.cancel_controls=number_field(L,1,"cancel_controls",0x3ffff,0,true);
+                lua_getfield(L,1,"limits");luaL_checktype(L,-1,LUA_TTABLE);
+                const int limits=lua_gettop(L);
+                request.limits={bounded_number(L,limits,"elapsed",.15f),bounded_number(L,limits,"cadence",.1f),
+                    bounded_number(L,limits,"velocity",100),bounded_number(L,limits,"position",10)};
+                lua_pop(L,1);
+                if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
+            }
+        } else if(operation!="cancel")luaL_error(L,"motion operation is submit, poll or cancel");
+    }
+    const auto receipt=game_of(plugin).input_air_motion(plugin.id(),request);
+    if(!receipt)return failed(L,"owned native motion is unavailable");
+    using State=control_program::AirMotionReceipt::State;
+    const auto state=static_cast<unsigned>(receipt->state);
+    constexpr const char* names[]{"none","pending","submitted","refused"};
+    if(state>=std::size(names) || (receipt->state!=State::none && !receipt->sequence) ||
+       (receipt->state==State::submitted && (!receipt->frame.valid ||
+        !std::all_of(receipt->velocity.begin(),receipt->velocity.end(),
+            [](float value){return std::isfinite(value) && std::abs(value)<1000;}))))
+        return failed(L,"invalid native motion receipt");
+    lua_createtable(L,0,6);
+    lua_pushstring(L,names[state]);lua_setfield(L,-2,"status");
+    identity(L,"ticket",request.ticket);identity(L,"sequence",receipt->sequence);
+    field_number(L,"at",static_cast<double>(receipt->at));
+    native_frame(L,receipt->frame);lua_setfield(L,-2,"frame");
+    lua_createtable(L,3,0);
+    for(unsigned axis=0;axis<3;++axis) {
+        lua_pushnumber(L,receipt->velocity[axis]);lua_rawseti(L,-2,static_cast<int>(axis+1));
+    }
+    lua_setfield(L,-2,"velocity");
+    return 1;
+}
 int support_turn(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_turn");
     need(L,plugin,"skater.control","reskate.input.program_turn");
@@ -637,6 +699,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_steps",steps}});
+    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_steps",steps}});
 }
 }

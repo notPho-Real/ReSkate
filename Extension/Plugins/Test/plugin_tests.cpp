@@ -1245,6 +1245,16 @@ struct FakeGame final : Game {
         }
         return result;
     }
+    unsigned input_air_calls{};
+    std::string input_air_owner;
+    InputAirMotion input_air_request{};
+    std::optional<dingosdk::control_program::AirMotionReceipt> input_air_result;
+    std::optional<dingosdk::control_program::AirMotionReceipt> input_air_motion(
+            std::string_view owner,const InputAirMotion& request) override {
+        ++input_air_calls;input_air_owner=owner;
+        if(request.operation==InputAirMotion::Operation::submit)input_air_request=request;
+        return input_air_result;
+    }
     unsigned input_turn_calls{};
     std::string input_turn_owner;
     dingosdk::control_program::SupportTurnRequest input_turn_request{};
@@ -7526,6 +7536,89 @@ void plugins_query_owned_clearance() {
         running(host,"bad_query",environment);
     }
 }
+void plugins_request_owned_air_motion() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    using Receipt=dingosdk::control_program::AirMotionReceipt;
+    const auto permissions=R"("input.write","skater.control","input","skater.read","world.raycast","world.physics.observe")";
+    const std::string request=R"(
+        local function request()
+            return {operation="submit",ticket="9007199254740993",velocity={4,-1,6},gravity=9,
+                cancel_controls=12288,limits={elapsed=.05,cadence=.00001,velocity=.3,position=.25}}
+        end
+    )";
+    Receipt receipt{Receipt::State::pending,UINT64_MAX,1234,{},{}};
+    environment.fake.input_air_result=receipt;
+    host.apply({script("motion_owner",request+R"(
+        local receipt=reskate.input.program_air_motion(request())
+        assert(receipt.status=="pending" and receipt.ticket=="9007199254740993")
+        assert(receipt.sequence=="18446744073709551615" and receipt.at==1234)
+        assert(reskate.input.program_air_motion({operation="poll",ticket=receipt.ticket}).status=="pending")
+        assert(reskate.input.program_air_motion(nil).status=="pending")
+        for _,change in {
+            function(d) d.ticket=1 end,
+            function(d) d.ticket="0" end,
+            function(d) d.ticket="18446744073709551616" end,
+            function(d) d.velocity={1,2} end,
+            function(d) d.velocity={1,2,3,4} end,
+            function(d) d.velocity[1]=0/0 end,
+            function(d) d.velocity[3]=1000 end,
+            function(d) d.gravity=-1 end,
+            function(d) d.gravity=61 end,
+            function(d) d.gravity="9" end,
+            function(d) d.limits.elapsed=.151 end,
+            function(d) d.limits.cadence=math.huge end,
+            function(d) d.limits.velocity=-.1 end,
+            function(d) d.limits.position=11 end,
+            function(d) d.cancel_controls=262144 end,
+            function(d) d.cancel_controls=1.5 end,
+            function(d) d.operation="force" end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_air_motion,d))
+        end
+    )",permissions)});
+    running(host,"motion_owner",environment);
+    check(environment.fake.input_air_calls==3 && environment.fake.input_air_owner=="motion_owner" &&
+        environment.fake.input_air_request.ticket==9007199254740993ULL &&
+        environment.fake.input_air_request.velocity==std::array<float,3>{4,-1,6} &&
+        environment.fake.input_air_request.gravity==9 && environment.fake.input_air_request.cancel_controls==12288,
+        "owned motion preserves exact query ticket and bounded values; invalid requests never reach the runtime");
+    for(const auto missing : {R"("skater.control","input","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","input","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","input","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","input","skater.read","world.physics.observe")",
+            R"("input.write","skater.control","input","skater.read","world.raycast")"}) {
+        host.apply({script("denied_motion",request+R"(
+            assert(not pcall(reskate.input.program_air_motion,request()))
+            assert(not pcall(reskate.input.program_air_motion,{operation="poll",ticket="1"}))
+            assert(not pcall(reskate.input.program_air_motion,nil))
+        )",missing)});
+        running(host,"denied_motion",environment);
+    }
+    check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
+    receipt.state=Receipt::State::submitted;receipt.frame.valid=true;receipt.frame.physics_step=42;
+    receipt.velocity={4,-2,6};environment.fake.input_air_result=receipt;
+    host.apply({script("submitted_motion",request+R"(
+        local r=reskate.input.program_air_motion(request())
+        assert(r.status=="submitted" and r.frame.step=="42" and r.velocity[2]==-2)
+        assert(r.accepted==nil and r.banked==nil)
+    )",permissions)});
+    running(host,"submitted_motion",environment);
+    for(unsigned fault=0;fault<5;++fault) {
+        auto bad=receipt;
+        if(fault==0)bad.state=static_cast<Receipt::State>(99);
+        if(fault==1)bad.sequence=0;
+        if(fault==2)bad.frame.valid=false;
+        if(fault==3)bad.velocity[0]=std::numeric_limits<float>::quiet_NaN();
+        environment.fake.input_air_result=fault==4?std::nullopt:std::optional<Receipt>{bad};
+        host.apply({script("bad_motion",request+R"(
+            local r,why=reskate.input.program_air_motion(request())
+            assert(r==nil and type(why)=="string")
+        )",permissions)});
+        running(host,"bad_motion",environment);
+    }
+}
 void plugins_request_owned_support_turns() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -11165,6 +11258,7 @@ int main() {
         run(plugins_renew_owned_native_holds);
         run(plugins_request_owned_support_turns);
         run(plugins_query_owned_clearance);
+        run(plugins_request_owned_air_motion);
         run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);

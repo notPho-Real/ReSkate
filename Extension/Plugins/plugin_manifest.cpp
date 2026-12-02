@@ -32,6 +32,10 @@ namespace {
 // input.program_clearance needs input.write, skater.control, input, skater.read,
 // world.raycast and world.physics.observe: bounded read-only queries for an existing input
 // session. A query receipt grants no native action or movement authority.
+// input.program_air_motion uses those same six permissions and skater.control's
+// movement authority. It queues one bounded native AIR update against a completed,
+// owned clearance ticket and an already claimed original input. It exposes no
+// native address, arbitrary callback, persistent force or repeatable action handle.
 // "world.physics.observe" adds
 // probe_batch's passive diagnostics on top of those two: include_shape_categories (a read-time
 // category mask), include_hit_owner (an equality-only token for a hit shape's owner slot) and

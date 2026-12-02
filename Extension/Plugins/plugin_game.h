@@ -1364,6 +1364,19 @@ public:
     virtual std::string hold_input_program(std::string_view,control_program::Hold,bool,std::uint64_t) { return unavailable; }
     virtual control_clearance::Result input_program_clearance(std::string_view,
         const control_clearance::Request&,unsigned,unsigned) { return {}; }
+    struct InputAirMotion {
+        enum class Operation {submit,poll,cancel};
+        Operation operation{Operation::cancel};
+        std::uint64_t ticket{};
+        std::array<float,3> velocity{};
+        float gravity{};
+        body_motion::Limits limits{};
+        std::uint32_t cancel_controls{};
+    };
+    // The ticket names a completed query owned by this same input session.
+    // A submitted receipt confirms native publication, not physical adoption.
+    virtual std::optional<control_program::AirMotionReceipt> input_air_motion(
+        std::string_view,const InputAirMotion&) { return std::nullopt; }
     virtual std::string support_input_turn(std::string_view,control_program::SupportTurnRequest) { return unavailable; }
     virtual std::string end_input_balance(std::string_view,std::uint64_t,bool) { return "native balance is unavailable"; }
     virtual std::string decide_input_program(std::string_view,control_program::Decision) { return unavailable; }

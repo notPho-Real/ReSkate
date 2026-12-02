@@ -2,6 +2,7 @@
 #include "arcade_native_input_state.h"
 #include "arcade_input_policy.h"
 #include "arcade_surface_geometry.h"
+#include "Engine/Game/Skater/body_motion.h"
 #include <algorithm>
 #include <span>
 
@@ -958,15 +959,18 @@ public:
         // Queries may finish between adjacent original physics steps. Compare
         // against that immutable source, never against a newer observation that
         // would hide a collision. Carry only its velocity delta across gravity.
-        const float elapsed=static_cast<float>(f.physics_step-planned_.physics_step)*planned_.physics_seconds;
-        auto expected=planned_velocity_;expected[1]-=planned_gravity_*elapsed;
-        if(elapsed>.05f || std::abs(f.physics_seconds-planned_.physics_seconds)>.00001f ||
-           vert_math::length(vert_math::sub(velocity,expected))>.3f ||
-           vert_math::length(vert_math::sub(previous_.position,
-               vert_math::position(planned_position_,planned_velocity_,planned_gravity_,elapsed)))>.25f) {
-            if(rejection)*rejection=elapsed>.05f?"plan_age":
-                std::abs(f.physics_seconds-planned_.physics_seconds)>.00001f?"plan_cadence":
-                vert_math::length(vert_math::sub(velocity,expected))>.3f?"plan_velocity":"plan_position";
+        const auto rebased=body_motion::rebase(
+            {planned_position_,planned_velocity_,planned_.physics_seconds,planned_.physics_step},
+            {previous_.position,velocity,f.physics_seconds,f.physics_step},
+            plan_.velocity,planned_gravity_,{.05f,.00001f,.3f,.25f});
+        if(!rebased) {
+            if(rejection) {
+                using Status=body_motion::RebaseStatus;
+                *rejection=rebased.status==Status::age?"plan_age":
+                    rebased.status==Status::cadence?"plan_cadence":
+                    rebased.status==Status::velocity?"plan_velocity":
+                    rebased.status==Status::position?"plan_position":"plan_motion";
+            }
             // The native AIR actor can change motion between query and use.
             // Reject that stale trajectory, not the independently proven vert
             // episode or its later landing window. Any replacement must pass
@@ -975,7 +979,7 @@ public:
             plan_={};return {};
         }
         auto result=plan_;
-        result.velocity=vert_math::add(velocity,vert_math::sub(result.velocity,planned_velocity_));
+        result.velocity=rebased.velocity;
         released_plan_=result;released_at_=now;
         plan_={};request_=0;phase_=VertPhase::released;previous_.velocity=result.velocity;return result;
     }
