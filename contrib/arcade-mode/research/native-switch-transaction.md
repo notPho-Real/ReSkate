@@ -2166,3 +2166,21 @@ namespace in the adapter test fixture. The fixture now names the SDK namespace
 explicitly. The generation follow-up also rejects a missing native selection
 owner; its focused strict-warning sanitizer run passes2644 checks. Windows
 validation is being rerun for the corrected fixture and generation lifecycle.
+
+
+### Board inversion cannot establish completion
+
+The corrected contact/owner adapter at9a14c374 passes all58 targeted Windows
+suites in run46963932267. Native support and actuator acceptance remain off.
+Core independently reviewed the frozen coherent-origin S23 runner and reproduced
+its170 admission and31 origin checks; hardware remains queued behind Core CI.
+
+The physical transaction now retains the existing rigid board reference's up
+axis as well as its longitudinal axis. A roll can leave longitudinal direction,
+travel and the leading foot unchanged. An inverted reference now cancels before
+completion, and an inverted original commitment witness cannot be repaired by a
+later upright sample. This reuses the authenticated full matrix already read
+on the original physics step; it adds no native write or new observation clock.
+Focused strict-warning ASan/UBSan passes2762 physics/coordinator checks, including
+both preferred stances, both toggle directions and30/60/120Hz inversion cases.
+Exact Windows validation of this small follow-up remains pending.

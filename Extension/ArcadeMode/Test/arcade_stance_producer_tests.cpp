@@ -145,7 +145,8 @@ void physical_source_checks() {
     check(frame.publication && frame.publication->packet==address(packet) && frame.publication->matches(false,false,false,false),
           "actual port retains original-step native input propagation without granting stance authority");
     check(frame.physical.rigid_body_pose_known && frame.physical.board_reference_known &&
-          frame.physical.hips_axis_z==std::array<float,3>{0,0,1},
+          frame.physical.hips_axis_z==std::array<float,3>{0,0,1} &&
+          frame.physical.board_up==std::array<float,3>{0,1,0},
           "actual port retains the authenticated physical reference and hips basis without naming anatomical forward");
     check(!frame.physical.valid() && !frame.physical.native_support &&
           !frame.physical.nose_tail_known && !frame.stance_authoritative && !frame.interpretation_authoritative &&

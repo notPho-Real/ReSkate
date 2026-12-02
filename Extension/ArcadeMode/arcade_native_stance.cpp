@@ -62,6 +62,7 @@ struct NativeStancePort {
             result.physical.physics_step=native.physics_step;
             result.physical.travel_velocity=pose->travel_velocity;
             result.physical.board_axis={pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
+            result.physical.board_up={pose->board_reference[4],pose->board_reference[5],pose->board_reference[6]};
             result.physical.left_foot={pose->left_foot[12],pose->left_foot[13],pose->left_foot[14]};
             result.physical.right_foot={pose->right_foot[12],pose->right_foot[13],pose->right_foot[14]};
             result.physical.hips_axis_z={pose->hips[8],pose->hips[9],pose->hips[10]};

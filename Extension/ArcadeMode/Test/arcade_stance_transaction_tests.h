@@ -46,7 +46,7 @@ struct Fixture {
         current.stance_authoritative=current.interpretation_authoritative=true;
         current.ordinary_forward=current.gameplay=current.enabled=true;
         current.verified_consumers=stance_all_consumers;
-        current.physical.travel_velocity={0,0,4};current.physical.board_axis={0,0,1};
+        current.physical.travel_velocity={0,0,4};current.physical.board_axis={0,0,1};current.physical.board_up={0,1,0};
         current.physical.nose={0,0,0.4f};current.physical.tail={0,0,-0.4f};current.physical.hips_axis_z={1,0,0};
         current.physical.native_support=current.physical.rigid_body_pose_known=current.physical.nose_tail_known=true;
         current.physical.physics_step=1;pose(current.stance.leading());edge();
@@ -383,12 +383,14 @@ inline unsigned run() {
      for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,3,false);
      require(f.transaction.phase()==StanceTransactionPhase::completed,
              "axis convention changes alone do not imply a physical nose-tail turn");}
-    for(unsigned fault=0;fault<4;++fault) {
+    for(unsigned fault=0;fault<6;++fault) {
         Fixture f;f.current.physical.nose_tail_known=false;f.current.physical.nose=f.current.physical.tail={};
         f.current.physical.board_reference_known=true;f.reach_exit();
         if(fault==1)f.current.physical.board_axis={0,0,-1};
         if(fault==2)f.current.physical.board_reference_known=false;
         if(fault==3)f.current.physical.hips_axis_z={};
+        if(fault==4)f.current.physical.board_up={0,-1,0};
+        if(fault==5)f.current.physical.board_up={};
         for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,3,false);
         require(fault==0 ? f.transaction.phase()==StanceTransactionPhase::completed :
                 f.port.cancels==1 && !f.port.releases,
@@ -400,6 +402,21 @@ inline unsigned run() {
         if(degenerate==1)f.current.physical.board_axis={};
         if(degenerate==2)f.current.physical.hips_axis_z={};
         require(!f.start() && !f.port.requests,"unknown physical directions cannot establish stance support");
+    }
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u}) {
+        Fixture f(preferred,relative);f.current.physical.board_reference_known=true;
+        f.reach_exit(1000/hz);f.current.physical.board_up={0,-1,0};f.advance(1000/hz,3,false);
+        require(f.transaction.stop_reason()==StanceStop::board_direction_changed && !f.port.releases,
+                "unchanged heading and correct target feet cannot hide an inverted physical board");
+    }
+    {
+        Fixture f;f.current.physical.board_reference_known=true;require(f.start(),"board roll commitment fixture");
+        f.advance(16,0);f.advance(16,1);f.pose(f.transaction.plan().target.leading());f.sample(16,2,true,true);
+        f.port.observation.committed_physical->board_up={0,-1,0};f.poll();
+        require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && !f.port.releases,
+                "a later upright board cannot repair an inverted commitment-boundary witness");
     }
     {Fixture f;require(f.start(),"support loss fixture");f.current.physical.native_support=false;f.advance(16,0);
      require(f.transaction.stop_reason()==StanceStop::support_lost,"support loss cancels without fabricating actor completion");}

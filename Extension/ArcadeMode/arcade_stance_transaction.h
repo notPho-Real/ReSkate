@@ -35,7 +35,7 @@ using StanceVector=std::array<float,3>;
 // All vectors are world-space. Board axis and physical nose/tail identity are
 // retained separately; no board-local bone order defines relative stance.
 struct StancePhysicalObservation {
-    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{};
+    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{},board_up{};
     std::uint64_t physics_step{};
     bool native_support{},nose_tail_known{},rigid_body_pose_known{},board_reference_known{};
     bool operator==(const StancePhysicalObservation&) const=default;
@@ -54,6 +54,7 @@ struct StancePhysicalObservation {
     bool valid() const noexcept {
         return physics_step && native_support && rigid_body_pose_known &&
             (nose_tail_known || board_reference_known) && finite(travel_velocity) && direction_known(board_axis) &&
+            (!board_reference_known || direction_known(board_up)) &&
             (!nose_tail_known || (finite(nose) && finite(tail) && direction_known(nose_direction()))) &&
             direction_known(hips_axis_z) && finite(left_foot) && finite(right_foot);
     }
@@ -62,12 +63,12 @@ struct StancePhysicalObservation {
         const auto aligned=[](const StanceVector& a,const StanceVector& b) {
             double dot{};for(unsigned i=0;i<3;++i)dot+=static_cast<double>(a[i])*b[i];return dot>0;
         };
-        // A fixed native body reference can detect a physical board turn without
-        // inventing nose/tail labels. Its owner and source must remain the same.
-        // An unpolarized axis alone remains insufficient; named nose/tail points
-        // retain their independent check when that separate observation exists.
+        // Both fixed native axes detect heading reversal and inversion; the
+        // longitudinal axis alone misses a roll. Their owner/source must stay
+        // the same. Named nose/tail points retain an independent check when
+        // that separate observation exists.
         if(board_reference_known!=before.board_reference_known || nose_tail_known!=before.nose_tail_known)return false;
-        return (!board_reference_known || aligned(board_axis,before.board_axis)) &&
+        return (!board_reference_known || (aligned(board_axis,before.board_axis) && aligned(board_up,before.board_up))) &&
             (!nose_tail_known || aligned(nose_direction(),before.nose_direction()));
     }
     RidingFoot leading() const noexcept {
