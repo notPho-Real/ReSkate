@@ -118,6 +118,23 @@ for fault=1,6 do
     elseif fault==6 then row.motion.velocity[1]=math.huge end
     assert(Ramp.observation(row,true,false)==nil);checks+=1
 end
+-- Publication-local group numbers cannot become persistent identities.
+for _,id in {"0","9007199254740999","18446744073709551615"} do
+    local row=original_step()
+    row.contacts.records[1].surface_revision=id
+    row.contacts.records[2].surface_revision=id
+    local observation=Ramp.observation(row,true,false)
+    assert(observation.native_ramp.contacts[1].surface_revision==id)
+    assert(observation.native_ramp.contacts[2].surface_revision==id and observation.surface_revision==id)
+    row.contacts.records[1].point[1]=99
+    assert(observation.native_ramp.contacts[1].point[1]<0)
+    row.contacts.records[2].owner_known=false
+    assert(Ramp.observation(row,true,false).surface_revision=="0")
+    checks+=4
+end
+local missing=Ramp.observation(original_step(),true,false)
+assert(missing.surface_revision=="0" and missing.native_ramp.contacts[1].surface_revision=="0")
+checks+=1
 local disabled=Ramp.observation(original_step(),false,true)
 assert(disabled and not disabled.enabled and disabled.contested);checks+=1
 -- The same SDK rows retain a ground publication before contact appears.

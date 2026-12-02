@@ -63,6 +63,11 @@ ramp support. The adapter also retains a valid native frame when contact
 publication is temporarily missing, while independently distinguishing wheel
 support from the world-owner metadata needed for ramp qualification.
 
+The original contact adapter also retains SDK surface_revision strings for
+bounded equality across physics publications. Local group numbers remain
+publication-local. The new revisions support the pending flight migration;
+they do not activate native flight or authorize an action.
+
 The landing-window policy in vert_landing.lua preserves original airborne
 trigger provenance, contact-publication handoffs and fixed Revert deadlines.
 Its586,111 replay comparisons match the retained C++ policy at30/60/120Hz,

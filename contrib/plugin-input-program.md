@@ -397,6 +397,18 @@ not compare them across publications or pass them as native action authority.
 Owner facts use the existing authenticated allocation/generation and owner
 table checks; absent ownership stays unknown, even on static geometry.
 
+surface_revision is an exact decimal string for equality across publications
+of the same subscription. It identifies a revalidated static shape, body and
+owner incarnation; "0" means unknown. The native service retains at most128
+incarnations per reader and never reuses an issued revision. A matching contact
+renews continuity only at its original publication time, within100ms of the
+previous observation. Client reads cannot extend that deadline. Missing reads,
+owner replacement, clock reversal, native generation changes and subscription
+retirement invalidate continuity. Capacity or counter exhaustion returns "0".
+The revision is neither a world handle nor permission to act on a surface;
+current support and action ownership must still be verified independently.
+No new permissions or native writes are introduced.
+
 No Luau runs in the contact hook. The original native processor runs exactly
 once with unchanged arguments. The256-interval native history is fixed-size;
 the client makes a bounded heap copy of at most32 intervals to avoid large

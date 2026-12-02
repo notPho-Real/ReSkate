@@ -12,6 +12,9 @@ struct ContactFact {
     std::uint32_t bone{},kind{},categories{},packed_material{};
     std::uint32_t world_group{},shape_group{},body_group{},owner_group{};
     bool identity_valid{},static_body{},categories_known{},owner_known{};
+    // Opaque equality only: authenticated static shape/body/owner continuity
+    // within this subscription. Zero is unknown; never a native action token.
+    std::uint64_t surface_revision{};
 };
 struct ContactSample {
     bool known{};

@@ -399,7 +399,7 @@ void contact_sample(lua_State* L,const skater_control::ContactSample& sample) {
     field_number(L,"state_after",sample.state_after);
     lua_createtable(L,static_cast<int>(sample.count),0);
     for(std::size_t i=0;i<std::min(sample.count,sample.contacts.size());++i) {
-        const auto& contact=sample.contacts[i];lua_createtable(L,0,14);
+        const auto& contact=sample.contacts[i];lua_createtable(L,0,15);
         const auto vector=[&](const char* name,const std::array<float,3>& value) {
             lua_createtable(L,3,0);
             for(int n=0;n<3;++n){lua_pushnumber(L,value[static_cast<std::size_t>(n)]);lua_rawseti(L,-2,n+1);}
@@ -412,6 +412,8 @@ void contact_sample(lua_State* L,const skater_control::ContactSample& sample) {
         field_bool(L,"categories_known",contact.categories_known);field_bool(L,"owner_known",contact.owner_known);
         field_number(L,"world_group",contact.world_group);field_number(L,"shape_group",contact.shape_group);
         field_number(L,"body_group",contact.body_group);field_number(L,"owner_group",contact.owner_group);
+        identity(L,"surface_revision",contact.identity_valid && contact.static_body && contact.owner_known
+            ?contact.surface_revision:0);
         lua_rawseti(L,-2,static_cast<int>(i+1));
     }
     lua_setfield(L,-2,"records");

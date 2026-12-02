@@ -6,6 +6,23 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+A remaining vert migration gap is now source-implemented: the generic contact
+observer supplies opaque continuity revisions across original publications.
+The accepted ramp departure policy must recognize the same authenticated
+surface when one wheel drops out; publication-local groups cannot establish
+that. The new bounded cache preserves exact shape/body/owner incarnations
+without exporting addresses or granting execution authority. Missing reads,
+owner changes and expiry retire continuity. Lua ramp observations now retain
+these revisions and copied support geometry for the flight policy.
+
+Verification: 88 production contact-observer checks pass with strict warnings,
+ASan and UBSan; 43,025 controller checks and 3,668 Lua ramp checks pass.
+Existing landing and native-program suites pass. Actual plugin API and host
+regression translation units compile. Exact new Windows CI remains required.
+Next: port the retained vert flight/publication policy and connect bounded
+execution, then perform exact-package native regressions. The public package
+is still not an owner-playtest candidate.
+
 The next vert migration dependency is implemented: the generic native observer
 now publishes opaque selection continuity independently of action revisions.
 Trick changes and contact/mode publication retain that identity; missing reads,
@@ -20,13 +37,17 @@ C++ implementation in586,111 replay comparisons across30/60/120Hz, large exact
 generation identities, four publication sequences and35 valid/invalid cases.
 The observer passes162 strict ASan/UBSan checks; affected controller and retained
 vert suites pass. Actual plugin API and permission-denial/serialization test
-translation units compile locally. Full Windows execution for this new source
-still needs its own CI result. This policy is not yet activated in gameplay.
+translation units compile locally. Full Windows execution and runtime packaging
+now pass for90eedd6e. This policy is not yet activated in gameplay.
 
 The landing policy is published in90eedd6ead2d14cdd88cf9454cb8172d8cdd99a0;
 [CI46806727516](https://github.com/notPho-Real/ReSkate/actions/runs/46806727516)
-has passed targeted, Linux, macOS and policy checks; full Windows tests and
-runtime packaging are still running. A subsequent Lua-only connection adapts original history rows to
+is fully green, including Windows host tests, runtime and Deck packaging.
+Runtime archive15568799697 is26,900,669 bytes, SHA256
+5e2add79ea0476e4f7bba4060963a598beeca6438877d89d8131bceb58eb00ef.
+Deck archive15571120138 is27,151,228 bytes, SHA256
+5f461af78a5ff7fe8e43e0760cedf52bd4eb6636fa748bdbeda6318f5f311b75.
+These are archive identities, not installed DLL or native acceptance. A subsequent Lua-only connection adapts original history rows to
 the landing observation. It preserves the native distinction between eligible
 wheel support and the optional static-world owner metadata needed to establish
 a ramp pair. Missing or stale contact publication does not erase an otherwise
@@ -98,6 +119,28 @@ Deck archive15568502725 is27,149,825 bytes,
 SHA2569a8d46b669447a4495504d9d399bfb5240d3d8f8162628e9add8e5b91d24ca9a.
 These identify CI archives, not an installed migrated gameplay acceptance.
 The newer selection/landing source must establish its own full CI result.
+
+## Isolated Switch handoff S17 — closed
+
+S17 reused S16's b3b7b4a36b1c4a9f3c70e58f37ea443b686eb927 DLL,
+SHA256 ae673e818b3c7f7c56e2ad156b5f87918ddd04221e597a74134efa780b315090.
+One source-aligned full-strength request was issued after the stationary
+negative control and ordinary push. Both source observations agreed on mirroring;
+201 external samples and46 native job rows were retained with no dropped rows.
+
+No clip job executed. The first job observed the original source step at104ms
+old and entered restoration-only state; a fresh step arrived1ms later but did
+not recover admission. The interval expired with elapsed=0, failed=true and
+retired=true. This is a diagnosed pre-execution admission failure, not evidence
+that the clip cannot exchange foot lead. The Switch engineer owns the correction;
+no retry or Core stance implementation followed.
+
+Both processes stopped; exact source7c2cd257/DLL02a21a49 restoration, preferences,
+score data and all199 rollback snapshots were verified. Authority is closed.
+Closure SHA256:
+bac8323231fb1ed9669cbfd47a21c70b4b12e570c22cbb607a88f43ddf960d46.
+The handoff's missing staged DLL and previous-session output filename were
+corrected locally before diagnostic input; frozen workers were not changed.
 
 ## Isolated Switch handoff S16 — closed
 

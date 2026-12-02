@@ -181,6 +181,59 @@ int main() {
         observed.contacts[0].body_group==observed.contacts[1].body_group &&
         observed.contacts[0].owner_group==observed.contacts[1].owner_group &&
         observed.contacts[1].point[0]==2,"same authenticated identities share publication-local groups");
+    auto surface=observed.contacts[0].surface_revision;
+    check(surface && surface==observed.contacts[1].surface_revision,
+        "duplicate contacts share one opaque authenticated surface identity");
+    check(service::sample(watched,test_io::owner,1000).contacts[0].surface_revision!=surface,
+        "separate subscriptions cannot borrow surface identities");
+    for(const unsigned rate:{30U,60U,120U}) {
+        test_io::clock+=1000/rate;
+        test_io::callback(board,1.f/static_cast<float>(rate),nullptr);
+        observed=service::sample(passive,test_io::owner,test_io::clock);
+        check(observed.contacts[0].surface_revision==surface,
+            "same incarnation survives new original publications at supported cadences");
+    }
+    // Losing one wheel or changing array order does not create a new surface.
+    test_io::put(owners+c::provider_contacts,std::array<std::uintptr_t,2>{
+        records+c::record_size,records+2*c::record_size});
+    test_io::callback(board,1.f/60,nullptr);
+    check(service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision==surface,
+        "single remaining wheel retains its authenticated surface");
+    test_io::put(0x73301c,std::uint32_t{10});
+    auto replaced=service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision;
+    check(replaced && replaced!=surface,"owner generation changes surface identity");
+    test_io::put(0x73301c,std::uint32_t{9});
+    surface=service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision;
+    check(surface && surface!=replaced && surface!=observed.contacts[0].surface_revision,
+        "returning owner fields cannot resurrect a retired surface identity");
+    test_io::put(0x732038,std::uint64_t{0});
+    check(!service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision,
+        "unknown native owner never has continuity authority");
+    test_io::put(0x732038,std::uint64_t{0x123456780000});
+    replaced=service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision;
+    check(replaced && replaced!=surface,"owner recovery receives a fresh identity");
+    surface=replaced;
+    test_io::put(0x723010,std::uint32_t{6});
+    check(!service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision,
+        "recycled native body cannot inherit the old surface identity");
+    test_io::put(0x723010,std::uint32_t{5});
+    replaced=service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision;
+    check(replaced && replaced!=surface,"restored body is observed as a new incarnation");
+    surface=replaced;
+    test_io::clock+=100;
+    check(service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision==surface,
+        "reading at the exact support deadline does not retire a valid identity");
+    ++test_io::clock;test_io::callback(board,1.f/60,nullptr);
+    replaced=service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision;
+    check(replaced && replaced!=surface,"client reads cannot renew the original publication deadline");
+    surface=replaced;
+    --test_io::clock;
+    check(!service::sample(passive,test_io::owner,test_io::clock).known,
+        "future original publication is unavailable");
+    ++test_io::clock;
+    replaced=service::sample(passive,test_io::owner,test_io::clock).contacts[0].surface_revision;
+    check(replaced && replaced!=surface,"unavailable observation retires contact continuity");
+    test_io::clock=1000;
     fixture();
     const auto late=service::acquire();
     check(!service::riding_support(late,test_io::owner,1000).valid,"new reader cannot borrow another reader's publication");

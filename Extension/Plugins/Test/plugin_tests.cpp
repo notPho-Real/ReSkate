@@ -7217,6 +7217,7 @@ void plugins_read_original_program_intervals() {
     row.contacts.known=true;row.contacts.publication=UINT64_MAX;row.contacts.sampled_at=1230;
     row.contacts.seconds=1.f/60;row.contacts.state=row.contacts.state_after=100;row.contacts.count=1;
     row.contacts.contacts[0]={{1,2,3},{0,1,0},2,1,32,12,1,1,1,1,true,true,true,true};
+    row.contacts.contacts[0].surface_revision=9007199254740999ULL;
 
     environment.fake.input_step_result=page;
     host.apply({script("step_owner",R"(
@@ -7308,9 +7309,16 @@ void plugins_read_original_program_intervals() {
             assert(c.records[1].identity_valid and c.records[1].static_body and c.records[1].owner_known)
             assert(c.records[1].world_group==1 and c.records[1].owner_group==1 and c.records[1].bone==2)
             assert(c.records[1].world==nil and c.records[1].owner==nil and c.records[1].store==nil)
+            assert(c.records[1].surface_revision=="9007199254740999")
 
         )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
         running(motion_host,"motion_reader",motion_environment);
+        motion_environment.fake.input_step_result->rows[0].contacts.contacts[0].owner_known=false;
+        motion_host.apply({script("unknown_surface",R"(
+            local c=reskate.input.program_steps().rows[1].contacts.records[1]
+            assert(c.surface_revision=="0" and not c.owner_known)
+        )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
+        running(motion_host,"unknown_surface",motion_environment);
         motion_environment.fake.input_step_result->rows[0].motion.root_known=false;
         motion_host.apply({script("unknown_root",R"(
             local m=reskate.input.program_steps().rows[1].motion

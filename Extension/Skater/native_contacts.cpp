@@ -29,7 +29,25 @@ BoardProcess original_board{};
 std::atomic<bool> ready{},owners_ready{};
 std::uintptr_t image{};
 std::mutex mutex,start_mutex;
-struct Reader {std::uint64_t token{};Listener listener{};Snapshot latest{};};
+struct WorldOwner {
+    Handle body{};
+    std::uintptr_t store{};
+    std::uint32_t index{},generation{},kind{};
+    std::uint64_t value{};
+    bool operator==(const WorldOwner&) const = default;
+};
+struct Surface {
+    Handle shape{};
+    WorldOwner owner{};
+    std::uint64_t revision{},sampled_at{};
+};
+struct Reader {
+    std::uint64_t token{};Listener listener{};Snapshot latest{};
+    NoBailSkater surface_owner{};
+    std::uint64_t surface_time{};
+    std::array<Surface,128> surfaces{};
+};
+std::uint64_t next_surface{};
 std::array<Reader,8> readers{};
 std::uint64_t next_token{},serial{};
 template<class T> bool read(std::uintptr_t at,T& value) noexcept{return memory::peek(at,value);}
@@ -262,13 +280,6 @@ Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std
     return {};
 }
 namespace {
-struct WorldOwner {
-    Handle body{};
-    std::uintptr_t store{};
-    std::uint32_t index{},generation{},kind{};
-    std::uint64_t value{};
-    bool operator==(const WorldOwner&) const = default;
-};
 bool current(const Contact& contact) noexcept {
     auto again=contact;
     return contact.identity_valid && detail::qualify(again) && again.world_store==contact.world_store &&
@@ -284,8 +295,13 @@ bool world_owner(const Contact& contact,WorldOwner& out) noexcept {
 }
 }
 skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
+    const auto unavailable=[&] {
+        std::lock_guard lock(mutex);
+        for(auto& reader:readers)if(reader.token==subscription)reader.surfaces={};
+        return skater_control::ContactSample{};
+    };
     const auto raw=riding_support(subscription,owner,now);
-    if(!raw.valid || raw.count>raw.contacts.size())return {};
+    if(!raw.valid || raw.count>raw.contacts.size())return unavailable();
     skater_control::ContactSample result;
     result.known=true;result.publication=raw.serial;result.sampled_at=raw.sampled_at;
     result.seconds=raw.seconds;result.state=raw.state;result.state_after=raw.state_after;result.count=raw.count;
@@ -314,13 +330,48 @@ skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkat
     // Retain no observation if another original processor invocation or owner
     // replacement superseded it while the complete owner facts were gathered.
     const auto after=riding_support(subscription,owner,now);
-    if(!after.valid || after.serial!=raw.serial)return {};
+    if(!after.valid || after.serial!=raw.serial)return unavailable();
     for(std::size_t i=0;i<raw.count;++i) {
-        if(result.contacts[i].identity_valid && !current(raw.contacts[i]))return {};
+        if(result.contacts[i].identity_valid && !current(raw.contacts[i]))return unavailable();
         WorldOwner checked{};
-        if(result.contacts[i].owner_known && (!world_owner(raw.contacts[i],checked) || checked!=owners[i]))return {};
+        if(result.contacts[i].owner_known && (!world_owner(raw.contacts[i],checked) || checked!=owners[i]))return unavailable();
     }
-    return result;
+    // IDs are assigned only after the complete authenticated observation.
+    // Keep recent incarnations across wheel loss/reordering, never a native
+    // pointer or a lifetime extending beyond the existing support history.
+    std::lock_guard lock(mutex);
+    for(auto& reader:readers)if(reader.token==subscription) {
+        if(!reader.latest.valid || reader.latest.serial!=raw.serial){reader.surfaces={};return {};}
+        if(reader.surface_owner!=owner || raw.sampled_at<reader.surface_time)reader.surfaces={};
+        reader.surface_owner=owner;reader.surface_time=raw.sampled_at;
+        for(auto& surface:reader.surfaces)
+            if(surface.revision && (raw.sampled_at<surface.sampled_at ||
+               raw.sampled_at-surface.sampled_at>100))surface={};
+        for(std::size_t i=0;i<raw.count;++i) {
+            auto& fact=result.contacts[i];const auto& hit=raw.contacts[i];
+            const bool known=fact.identity_valid && fact.static_body && fact.owner_known;
+            for(auto& surface:reader.surfaces)
+                if(surface.revision && surface.shape.world==hit.shape.world &&
+                   surface.shape.index==hit.shape.index &&
+                   (!known || surface.shape!=hit.shape || surface.owner!=owners[i]))surface={};
+            if(!known)continue;
+            Surface* selected=nullptr;
+            for(auto& surface:reader.surfaces)
+                if(surface.revision && surface.shape==hit.shape && surface.owner==owners[i]) {
+                    selected=&surface;break;
+                }
+            if(!selected && next_surface!=UINT64_MAX)
+                for(auto& surface:reader.surfaces)if(!surface.revision) {
+                    surface={hit.shape,owners[i],++next_surface,raw.sampled_at};
+                    selected=&surface;break;
+                }
+            // Exhaustion stays unknown instead of evicting another contact
+            // mid-publication or reusing an identity from an earlier lease.
+            if(selected) {selected->sampled_at=raw.sampled_at;fact.surface_revision=selected->revision;}
+        }
+        return result;
+    }
+    return {};
 }
 
 }

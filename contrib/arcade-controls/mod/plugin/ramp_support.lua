@@ -89,15 +89,30 @@ local function contact_facts(row)
             last=hit
             if hit.owner_known and type(hit.owner_group)=="number" and hit.owner_group>0 and hit.owner_group<=64 then
                 table.insert(contacts,{point=hit.point,normal=hit.normal,
-                    shape={world=tostring(hit.world_group),index=hit.shape_group},owner=tostring(hit.owner_group)})
+                    shape={world=tostring(hit.world_group),index=hit.shape_group},owner=tostring(hit.owner_group),
+                    surface_revision=if identity(hit.surface_revision) then hit.surface_revision else "0"})
             end
         end
     end
     return contacts,last
 end
+local function qualified(contacts,motion)
+    if not contacts then return nil end
+    local ramp=Ramp.qualify(contacts,motion.root_position,motion.board_up)
+    if not ramp then return nil end
+    -- Local groups prove the pair in this publication. Only the SDK's
+    -- separately authenticated revisions may compare surfaces across rows.
+    ramp.contacts={}
+    for _,index in {ramp.first,ramp.second} do
+        local source=contacts[index]
+        table.insert(ramp.contacts,{point=vec(source.point),normal=vec(source.normal),
+            surface_revision=source.surface_revision})
+    end
+    return ramp
+end
 function Ramp.from_step(row)
     local contacts=contact_facts(row)
-    return if contacts then Ramp.qualify(contacts,row.motion.root_position,row.motion.board_up) else nil
+    return if contacts then qualified(contacts,row.motion) else nil
 end
 -- Adapt only the original history row. Missing contact publication can coexist
 -- with a valid AIR/ground frame; keep that distinction for the landing handoff.
@@ -109,9 +124,12 @@ function Ramp.observation(row,enabled,contested)
         or n.sampled_at~=row.at or not finite(m.root_position) or not finite(m.velocity)
         or not finite(m.board_up) then return nil end
     local contacts,last=contact_facts(row)
-    local ramp=if contacts then Ramp.qualify(contacts,m.root_position,m.board_up) else nil
+    local ramp=qualified(contacts,m)
     return {native=table.clone(n),position=vec(m.root_position),velocity=vec(m.velocity),up=vec(m.board_up),
         enabled=enabled==true,contested=contested==true,supported=last~=nil,has_shape=last~=nil,
-        ramp_valid=ramp~=nil,contact_normal=if last then vec(last.normal) else {0,0,0}}
+        ramp_valid=ramp~=nil,native_ramp=ramp,
+        contact_point=if last then vec(last.point) else {0,0,0},
+        surface_revision=if last and last.owner_known and identity(last.surface_revision) then last.surface_revision else "0",
+        contact_normal=if last then vec(last.normal) else {0,0,0}}
 end
 return Ramp
