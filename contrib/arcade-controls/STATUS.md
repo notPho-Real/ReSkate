@@ -18,9 +18,11 @@ missing-capability checks with strict warnings, ASan and UBSan. Both focused
 CTest suites pass. This completes another internal dependency for the Luau
 clearance connection; it adds no plugin memory access and does not connect or
 authorize native AIR execution. Windows verification of this extraction is
-pending; the green packaged source below remains preserved.
+pending in [CI 46901926746](https://github.com/notPho-Real/ReSkate/actions/runs/46901926746)
+for source `0c125bc96b2d29c1d5436d358ff3e9ae72e972dc`; the green packaged source
+below remains preserved.
 
-Current source checkpoint:
+Latest green packaged source checkpoint:
 `3822a39127a72376d910cab235ca50617d009ab4`, following Luau lifecycle correction
 `95d021b87293a85382fd2c9c361ee0b7eaa584c1`.
 [Full integration CI 46889128758](https://github.com/notPho-Real/ReSkate/actions/runs/46889128758)
