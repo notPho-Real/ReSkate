@@ -23,6 +23,14 @@ inline bool continues(const Observation& before,const Observation& after,
         after.physics_step>=before.physics_step && after.sampled_at>=before.sampled_at;
 }
 
+// A later client callback may observe a newer physics step in the same request.
+// Every world and self binding remains exact; no borrowed callback is retained.
+inline bool continues(const Context& before,const Context& after,std::uint64_t now) noexcept {
+    auto identity=after;
+    identity.native=before.native;
+    return identity==before && continues(before.native,after.native,now);
+}
+
 // Runtime opens this only around the existing client-thread plugin callbacks.
 // The borrowed Api/Context cannot outlive visit(). No physics or Lua callback
 // is scheduled, and a read never grants a native action or clearance result.

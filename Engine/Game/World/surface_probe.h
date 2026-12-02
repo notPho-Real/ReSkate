@@ -28,6 +28,8 @@ template<class Observation> struct Context {
     std::uintptr_t client_context{}, world{};
     std::uint64_t world_generation{}, self_entity{}, self_generation{};
     Phase phase{};
+    // Internal query binding; never exposed as plugin memory or handles.
+    std::array<std::uintptr_t,4> self_binding{};
     bool operator==(const Context&) const = default;
     bool fresh(std::uint64_t now) const noexcept {
         return native.required && native.fresh(now) && client_context && world && world_generation &&

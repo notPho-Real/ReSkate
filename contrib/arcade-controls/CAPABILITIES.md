@@ -30,7 +30,7 @@ calls this implementation through compatibility aliases. A context supplies
 authenticated observation freshness and scope guards; the backend still checks
 world, shape/body ownership, local exclusions and result cleanup. This is a B
 dependency, not a new Lua API or completion of SDK group 5. The generic
-permission-gated client scope and full clearance transaction remain to connect.
+client scope is implemented below; permission-gated full clearance remains to connect.
 
 The native contact service also supplies the shared static-world and local
 component owner readers used by this backend. They preserve full owner
@@ -186,4 +186,21 @@ enablement and ends before queued teleports. It checks rider and world identity
 before and after the visitor. This is a generic SDK dependency; no new Lua
 permission/API or ray allowance is introduced. The complete bounded clearance
 transaction and AIR submission remain to connect. Production-scope fixtures
-pass 180 strict ASan/UBSan checks; Windows verification is pending.
+pass 180 strict ASan/UBSan checks. The actual Windows runtime compiled in
+CI 46915037208 for `e3bf71c1`; the full test and Deck package gates also passed.
+No resulting Core DLL has been installed or native-accepted.
+
+
+## Bounded clearance transaction checkpoint
+
+The internal surface_clearance.h transaction copies at most 128 supplied rays;
+the existing shared per-tick limit remains 64 native casts. It retains unfinished
+rays and authenticated local exclusions, with original-deadline and complete
+owner/world/self checks on each continuation. Native failures spend their casts,
+and a partial footprint never reports clear. local_surface_clearance.h opens
+it only through the authenticated client scope and revokes results if that
+scope's closing fence fails. Geometry sampling and gameplay eligibility stay
+with the caller. This adds no public API, permission or action authority.
+The public permission/session binding and native AIR writer remain to connect.
+Production geometry and client-scope sanitizer fixtures pass; Windows integration
+for this checkpoint is pending.

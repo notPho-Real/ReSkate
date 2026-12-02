@@ -1,5 +1,6 @@
 #include "Extension/ArcadeMode/arcade_surface_geometry_native.h"
 #include "Engine/Game/World/physics_component_owner.h"
+#include "Extension/World/local_surface_clearance.h"
 #include "Engine/Game/World/physics_query_context.h"
 #include <cstring>
 #include <cstdlib>
@@ -454,7 +455,103 @@ bool surface_geometry_test_read(std::uintptr_t at,void* out,std::size_t size) no
 }
 
 #include "arcade_vert_runtime_scenarios.h"
+void clearance_batch_checks() {
+    using Batch=surface_probe::ClearanceBatch<SurfaceGeometryContext>;
+    using State=Batch::State;
+    const auto same=[](const SurfaceGeometryContext& a,const SurfaceGeometryContext& b,std::uint64_t)noexcept {
+        return a==b;
+    };
+    std::array<surface_probe::Segment,72> rays{};
+    for(std::size_t i=0;i<rays.size();++i) {
+        const auto x=static_cast<float>(i);
+        rays[i]={{x,3,0},{x+.1f,3.1f,0}};
+    }
+    for(unsigned allowance:{1u,2u,8u,32u,64u})for(bool self:{false,true}) {
+        Fixture f;f.anchor=true;f.first=0;f.self=f.native_self=self;
+        auto request=rays;
+        Batch batch;check(batch.begin(f.live,request,f.time,f.time+150),"complete footprint begins once");
+        request[0].end=request[0].start;
+        unsigned turns{};
+        while(batch.state()==State::pending) {
+            body_query::Budget budget{64-allowance};
+            const auto before=f.calls;
+            const auto state=batch.advance(f.api(),f.live,budget,same);
+            check(f.calls-before<=allowance,"each continuation respects the shared native cast budget");
+            check((state==State::clear)==(batch.completed()==72),"partial footprint never grants clearance");
+            check(++turns<=74,"bounded footprint makes progress without resetting exclusions");
+        }
+        check(batch.state()==State::clear && batch.completed()==72,"all rays complete");
+        check(f.anchor_segments[0].start==rays[0].start && f.anchor_segments[0].end==rays[0].end,
+              "caller mutation cannot change the retained footprint");
+        check(f.calls==72+unsigned(self),"self exclusion survives the tick boundary without duplicate casts");
+        check(f.calls==f.pops && f.calls==f.frees,"every counted query cleans native results");
+        body_query::Budget full{64};
+        check(batch.advance(f.api(),f.live,full,same)==State::clear,"completed read revalidates without native casts");
+        f.no_context=true;
+        check(batch.advance(f.api(),f.live,full,same)==State::rejected,"completed result loses authority with its context");
+    }
+    // Failure on either side of the 64-cast boundary cannot become a partial success.
+    for(unsigned blocked=1;blocked<=72;++blocked) {
+        Fixture f;f.anchor=true;f.first=0;f.anchor_block_at=blocked;
+        Batch batch;check(batch.begin(f.live,rays,f.time,f.time+150),"blocked transaction begins");
+        body_query::Budget budget;
+        auto state=batch.advance(f.api(),f.live,budget,same);
+        if(state==State::pending){budget={};state=batch.advance(f.api(),f.live,budget,same);}
+        check(state==State::rejected && batch.completed()==blocked-1,"every obstructed ray rejects the whole footprint");
+        check(f.calls==blocked && f.calls==f.pops && f.calls==f.frees,"rejection stops without leaked results");
+    }
+    for(unsigned fault=0;fault<8;++fault) {
+        Fixture f;f.anchor=true;f.first=0;f.self=f.native_self=true;
+        Batch batch;check(batch.begin(f.live,rays,f.time,f.time+150),"retained self transaction begins");
+        body_query::Budget budget{63};
+        check(batch.advance(f.api(),f.live,budget,same)==State::pending && batch.completed()==0,
+              "budget ending after self discovery retains the unfinished ray");
+        const auto before=f.calls;
+        if(fault==0)f.world_owner.generation++;
+        if(fault==1)f.live.world_generation++;
+        if(fault==2)f.live.self_generation++;
+        if(fault==3)f.time+=150;
+        if(fault==4)f.time--;
+        if(fault==5)f.live.owner[1]++;
+        if(fault==6)f.foreign_component=true;
+        if(fault==7)f.live.self_binding[0]++;
+        budget={};
+        check(batch.advance(f.api(),f.live,budget,same)==State::rejected && f.calls==before,
+              "expired or replaced request/exclusion cannot resume");
+    }
+    for(unsigned fault=0;fault<5;++fault) {
+        Fixture f;f.anchor=true;f.first=0;
+        if(fault==0)f.throw_query=true;
+        if(fault==1)f.throw_pop=true;
+        if(fault==2)f.throw_free=true;
+        if(fault==3)f.malformed_empty=true;
+        if(fault==4)f.delay=150;
+        Batch batch;check(batch.begin(f.live,rays,f.time,f.time+150),"native failure begins");
+        body_query::Budget budget;
+        check(batch.advance(f.api(),f.live,budget,same)==State::rejected,"native failure or overdue return rejects");
+        check(budget.used==1 && f.calls==1 && f.pops==1 && f.frees==1,"failed native call still spends budget and cleans");
+    }
+    {
+        Fixture f;f.anchor=true;f.first=0;f.self=f.native_self=true;f.delay=150;
+        Batch batch;check(batch.begin(f.live,rays,f.time,f.time+150),"deadline across self retry begins");
+        body_query::Budget budget;
+        check(batch.advance(f.api(),f.live,budget,same)==State::rejected && f.calls==1,
+              "no additional self retry after the original deadline");
+    }
+    for(unsigned fault=0;fault<6;++fault) {
+        Fixture f;Batch batch;auto invalid=rays;std::uint64_t deadline=f.time+150;
+        if(fault==0)invalid[71].end=invalid[71].start;
+        if(fault==1)invalid[71].end[0]=std::numeric_limits<float>::quiet_NaN();
+        if(fault==2)invalid[71].start[1]=100001;
+        if(fault==3)deadline=f.time;
+        if(fault==4)deadline++;
+        const auto request=fault==5?std::span<const surface_probe::Segment>{}:std::span<const surface_probe::Segment>{invalid};
+        check(!batch.begin(f.live,request,f.time,deadline) && f.calls==0,"invalid full request refuses before any query");
+        batch.cancel();check(batch.state()==State::empty && batch.completed()==0,"cancel revokes retained state");
+    }
+}
 int main() {
+    clearance_batch_checks();
     vert_runtime_scene_checks();
     { Fixture f;f.allow_world_owner=f.unknown=f.self=f.native_self=true;f.contact_ready=false;
       check(!f.query_motion().valid && f.calls==1 && f.vector_reads==0,

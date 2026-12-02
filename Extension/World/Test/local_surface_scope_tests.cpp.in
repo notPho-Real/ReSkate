@@ -104,7 +104,11 @@ bool local_component_owner(const surface_probe::Shape&,std::uintptr_t entity,sur
 }
 }
 namespace {
-struct SurfaceSelf {std::uint64_t entity=42,incarnation=1;bool operator==(const SurfaceSelf&)const=default;};
+struct SurfaceSelf {
+ std::uintptr_t collection=100,component=200;std::uint64_t entity=42,incarnation=1;
+ std::array<std::uint64_t,3> query{42,300,400};
+ bool operator==(const SurfaceSelf&)const=default;
+};
 SurfaceSelf live_self;
 bool read_surface_self(std::uintptr_t context,const NoBailSkater& owner,SurfaceSelf& result) {
  result=live_self;return fixture::self_ready && context==fixture::context && owner==fixture::owner;
@@ -138,7 +142,9 @@ void reset() {
  frame.sampled_at=query_clock;frame.state=201;frame.airborne=true;frame.airborne_episode=2;frame.air_departure=1;
 }
 bool visitor(void*,const local_surface_scope::Api& api,const local_surface_scope::Context& context)noexcept {
- ++fixture::visits;surface_probe::OwnerStamp stamp;surface_probe::Shape shape{};
+ ++fixture::visits;
+ if(context.self_binding!=std::array<std::uintptr_t,4>{live_self.collection,live_self.component,live_self.query[1],live_self.query[2]})return false;
+ surface_probe::OwnerStamp stamp;surface_probe::Shape shape{};
  if(!api.static_world_owner(api.user,shape,stamp) || !api.local_component_owner(api.user,context,shape,stamp))return false;
  if(fixture::during_visit)fixture::during_visit();
  return true;
@@ -210,6 +216,16 @@ int main() {
   b=a;b.contacts_known=false;check(a!=b,"context comparison retains contact availability");
   b=a;b.generations.contact++;check(a!=b,"context comparison retains projected generations");
   b=a;b.flip.mode_generation++;check(a!=b,"context comparison retains projected selection");
+  local_surface_scope::Context first;first.native=a;first.self_binding={1,2,3,4};
+  auto next=first;next.native.physics_step++;next.native.sampled_at++;
+  check(local_surface_scope::continues(first,next,query_clock+1),"batch permits newer same-episode observation");
+  for(unsigned field=0;field<4;++field) {
+   auto changed=next;changed.self_binding[field]++;
+   check(!local_surface_scope::continues(first,changed,query_clock+1),"batch rejects replaced self query binding");
+  }
+  next.world_generation++;
+  check(!local_surface_scope::continues(first,next,query_clock+1),"batch rejects replaced world");
+
  }
  reset();
  {local_surface_scope::ClientScope scope(client,true);

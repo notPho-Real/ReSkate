@@ -6,6 +6,26 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The next source checkpoint adds a bounded internal clearance transaction. It
+copies the full supplied footprint, spends the existing shared 64-cast budget
+immediately before each native call (including failed calls), and retains the
+unfinished ray and authenticated local exclusions across callback boundaries.
+Every continuation checks the original deadline, original and previous context,
+world/rider/self bindings and current exclusions. No partial result is clear.
+The synchronous client-scope wrapper cancels even a completed result if its
+closing ownership fence fails. Legacy geometry callers retain their existing
+unbudgeted internal contract; no footprint or physical threshold changed.
+
+Verification: 104,102 production geometry/query checks and 198 client-scope
+checks pass with strict warnings, ASan and UBSan; four focused CTest suites pass.
+Coverage includes all 72 obstruction positions, shared-budget boundaries,
+failure/cleanup accounting, original deadline expiry, changed self exclusions,
+world/rider replacement and completed-result revocation. Windows integration
+for this new change is pending. This is an internal SDK connection: public
+permission/session binding, Luau delivery and native AIR submission remain
+unfinished. It is not owner-ready or new native gameplay acceptance.
+
+
 The SDK now has a synchronous authenticated client query scope independent of
 legacy mode enablement. It opens only around existing plugin client callbacks
 and closes before queued teleport delivery. Queries use the original native
@@ -19,7 +39,19 @@ original observer, contacts and missing component capability). They cover entry
 and post-query rider/world replacement, stale/future physics, changed flight
 episodes, callback closure, nested scope cleanup, and 30/60/120 Hz continuity.
 The new connection explicitly retains frame-to-rider identity and compares all
-projected observation fields. Windows runtime validation is pending.
+projected observation fields. The actual Windows runtime build passed for
+`e3bf71c176dfdf4e0183289c2f73636243da7987` in
+[CI 46915037208](https://github.com/notPho-Real/ReSkate/actions/runs/46915037208);
+all gates passed, including Windows tests, runtime and Deck packaging. No new
+Core DLL was installed or native-accepted.
+
+| e3bf71c1 archive | Artifact ID | Bytes | SHA256 |
+|---|---:|---:|---|
+| Deck installer | 15626451476 | 27,157,353 | `2a6a3b5fa9c390b65f91e124fba1798be27ef0e933ef6d1db4be0e491c9d8bb2` |
+| Runtime | 15626255917 | 26,908,928 | `08ccee9f59c3cc30b0b8559a2816e02655fcbf166ca15d32888261d7bb67638a` |
+| Launcher | 15625146542 | 3,229,398 | `9766891b64e820ea8bd355d89da0ff0bd36c68ee878efa240902f97de2f91117` |
+
+These identify archives, not extracted DLLs or native gameplay results.
 
 This makes the shared query backend available to internal SDK consumers; it
 does not yet expose a complete 72-ray Luau transaction or authorize native AIR.
@@ -43,7 +75,7 @@ for source `0c125bc96b2d29c1d5436d358ff3e9ae72e972dc`: policy, targeted tests,
 Linux tests, macOS lab, Windows tests, runtime build and Deck packaging.
 No resulting DLL has been installed or native-accepted.
 
-| Current archive | Artifact ID | Bytes | SHA256 |
+| Earlier 0c125bc9 archive | Artifact ID | Bytes | SHA256 |
 |---|---:|---:|---|
 | Deck installer | 15619260923 | 27,157,578 | `1b185e9352bcee1f73106b96e1589c74b1ba4c1f28b7f6239fe9a878ae7b1652` |
 | Runtime | 15617182202 | 26,908,721 | `7e905fd16fb642dbd26a7edca6b9b8c2cc2e530991f0237c61488f81cda377c3` |
@@ -501,7 +533,42 @@ d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
 
-### S22 — offline review complete; no hardware slot
+### S22 attempt 1 — native window complete; baseline restored
+
+Frozen source `6a866c46f8b4948b4eaf52923420f3515d760f6f` and DLL
+`f46c883fae2c0df623413d731468d74ea219ef2da3963773ff0bcc9480020299`
+completed one reviewed authored-channel comparison. Native map, loaded DLL,
+focus, normal mount and source checks passed. The receipt contains 273 samples,
+75 preparation observations and one positive BEGIN. Original-physics source
+corroboration passed with measured left lead +0.345193 m; the native interval
+was 10..32, with restoration forwarded at job 13. Subsequent physical analysis
+found 11 advancing/composed native jobs: authored-only mapping removed the
+motion-target half-turn, but did not produce a physical leading-foot exchange.
+The minimum travel-relative foot separation was -0.000506 m (near side-by-side),
+ending at +0.347248 m. This is not accepted Switch or persistent stance commitment.
+Physical-review SHA256:
+`c70fda4bb20c4ef5e5cdcdab982ad91d0de8ed1f8d55e1c7b78861cf9e10305d`.
+
+The receiver initially rejected the renamed S22 sequence because its copied
+decoder still expected S21. This was an observation defect after successful
+worker return. The retained envelope was decoded offline with only the expected
+label corrected, preserving the raw size, hash, schema and identity checks.
+Seven decoder identity/hash checks passed. No gameplay was rerun.
+
+Capture SHA256:
+`2eb0d390b11269969e34afbaece520d1745dabbb649151ae959374b524a829e8`.
+Exact raw receipt SHA256:
+`4267b08910be7d1194ba041de1d13dcfbe6ed1e06a9481d0b98795ae08abcdd0`.
+Closure SHA256:
+`d315b1c274994952a53150b63faf9c598116ab688135d5539f4c9fcf6401deb8`.
+
+Original source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`,
+profile DB/WAL/SHM, settings and scores were restored exactly. All 208 prior
+rollback records are unchanged; 209 records now exist. Both processes stopped,
+exclusive authority revoked. No further hardware trial is queued.
+
+### S22 preparation — completed offline review
 
 The frozen authored-channel comparison passed Core review. The exact worker
 and setup match the reviewed S21 package after accounting only for the declared

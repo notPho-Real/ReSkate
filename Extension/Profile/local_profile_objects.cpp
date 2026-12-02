@@ -10,6 +10,7 @@
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/native_contacts.h"
 #include "Extension/World/local_surface_scope.h"
+#include "Extension/World/local_surface_clearance.h"
 #include "Engine/Game/Build/20260929/puppet_cost.h"
 #include "runtime_internal.h"
 #include "Engine/Game/Build/20260929/local_placements.h"
@@ -597,6 +598,7 @@ bool visit(const skater_control::Frame& original,Visitor visitor,void* user) noe
   const auto physics_world=e.surface_api.world(gate.context);if(!physics_world)return false;
   Context context{{owner.base,owner.entity,owner.core,owner.context,owner.rig},observation,
       gate.context,physics_world,world.root_generation,self.entity,observation.owner_generation,surface_probe::Phase::client};
+  context.self_binding={self.collection,self.component,self.query[1],self.query[2]};
   ControlSurfaceCallback callback{native,lifetime,gate.thread,gate.client,owner,self,context,
       e.surface_api,e.picking_api,true,"not_checked",gate.serial};
   Api api;api.base=local.base;api.surface=e.surface_api;

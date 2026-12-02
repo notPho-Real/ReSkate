@@ -138,11 +138,25 @@ bool exclusions_current(const Api<Context>& api, const Context& ctx,
     }
     return true;
 }
+// Optional accounting for plugin-owned queries. Legacy internal callers keep
+// their existing contract; bounded callers share the VM's existing cast budget.
+// Spend immediately before the native call, including calls that fail or throw.
+struct CastBudget {
+    body_query::Budget& shared;
+    bool exhausted{}, expired{};
+    std::uint64_t deadline{UINT64_MAX}, last_at{};
+    bool take(std::uint64_t now) noexcept {
+        if(now<last_at || now>=deadline){expired=true;return false;}
+        last_at=now;
+        if(!shared.remaining()){exhausted=true;return false;}
+        return shared.consume(1,shared.remaining());
+    }
+};
 template<class Context>
 std::optional<Hit> cast(const Api<Context>& api, const Context& ctx,
                        const Segment& segment, Exclusions& excluded, Trace* trace = nullptr,
                        bool* clear = nullptr, bool measure_contact = false,
-                       const OwnerStamp* patch_owner = nullptr) {
+                       const OwnerStamp* patch_owner = nullptr, CastBudget* budget = nullptr) {
     if(clear)*clear=false;
     const auto fail = [&](const char* reason) -> std::optional<Hit> {if(trace)trace->reason=reason;return {};};
     if(trace){trace->start=segment.start;trace->end=segment.end;}
@@ -178,6 +192,8 @@ std::optional<Hit> cast(const Api<Context>& api, const Context& ctx,
             } release{api,result,released};
             // Install cleanup before the call: partial query failure owns scope too.
             const auto inspect = [&]() -> std::optional<Hit> {
+                if(budget && !budget->take(api.now(api.user)))
+                    return fail(budget->expired?"cast_deadline":"cast_budget_exhausted");
                 api.surface.ray(ctx.world,&result,&ray,"ReSkate_SurfaceGeometry");
                 if(trace)trace->hits=result.count;
                 if (result.world != ctx.world || !result.data || result.count > 4096 ||
