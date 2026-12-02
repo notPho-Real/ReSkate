@@ -6,12 +6,20 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Published c9e7a48401bd613821732a8349396e489598d0fb passed the targeted
-Windows gate in
-[46782672386](https://github.com/notPho-Real/ReSkate/actions/runs/46782672386).
-Its full Windows tests also passed; runtime compilation is still pending at this checkpoint.
+Current gameplay source is b080ac7c4e873314f1eb9c01313446c64fc9326b,
+published on arcade-controls-luau. Its
+[46786045036](https://github.com/notPho-Real/ReSkate/actions/runs/46786045036)
+policy, Linux, Mac and targeted Windows jobs passed. Full Windows tests and
+runtime compilation are still running; no installable candidate is claimed.
 
-The next migration batch connects the existing supported-turn executor to
+The preceding c9e7a48401bd613821732a8349396e489598d0fb passed all required
+[46782672386](https://github.com/notPho-Real/ReSkate/actions/runs/46782672386)
+gates. Its Deck package artifact15558617827 has archive SHA256
+30d3a097db1e547d4cfce2165f430ce4dd84aae2533f3d950b82a3a8e1ee9af1.
+This is the package archive identity, not a measured DLL identity or migrated
+native acceptance. The validated 840c245b gameplay baseline remains separate.
+
+The published migration batch connects the existing supported-turn executor to
 program_turn, a narrow permission-checked Lua request. It atomically consumes
 one original captured press and retains the native100→101→100 balance handoff.
 A held consumed LT/RT is not a new successor conflict; release/repress is.
@@ -31,8 +39,26 @@ test translation units compile; full Windows host execution remains pending.
 These are offline routing/ownership results, not migrated native acceptance.
 
 Lua vert geometry/landing qualification and public package activation remain
-unfinished. This branch is not yet an owner-playtest candidate. No new Deck
-trial has run; S13 remains closed and restored while S14 review is pending.
+unfinished. This branch is not yet an owner-playtest candidate.
+
+The bounded S14 diagnostic reused source85491ea750f5f434b6e44de01f9fa1eea6d3ab5c,
+DLL e39e331908821aadfa61a6bfb6b3eca54a04f475842014f55e33d30aabb1f20a.
+Setup passed native level/owner/state100 gates and raw body prerequisites.
+All237 diagnostic samples were retained without observer errors. The moving
+native travel gate passed, but service initialization was attempted without
+reaching readiness; no complete pose window executed. The separate Switch
+engineer traced a suspected live-hook authentication conflict and owns its
+offline correction. This does not establish Switch or migrated gameplay
+acceptance, and no diagnostic retry was made.
+
+S14 is closed. Exact source7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6 are restored.
+Original settings, install receipt, launcher, preferences and score pack match.
+All195 previous rollback snapshots and the new S14 snapshot196 were verified.
+Both processes stopped; hardware authority is revoked and the return receipt
+is recorded. Private closure receipt SHA256:
+ea4796a49661f5fe1be4f63e848ace1624912769ee25772cc58e8677daa282ce.
+P50/P51 and AC01–AC03 acceptance remains preserved and was not rerun.
 
 The shared SDK now carries partial balance preparation through the original
 native supported-turn episode. It uses the existing Revert trajectory and
