@@ -21,6 +21,17 @@ Arcade Controls plugin. Changes below require incremental regression, not a
 mechanical rename. Existing upstream capability is reused unless its contract
 fails a specific requirement.
 
+## Implemented surface-query dependency
+
+The existing guarded ray/result implementation now lives in
+`Extension/World/surface_probe.h`, with internal value types in
+`Engine/Game/World/surface_probe.h`. Arcade retains its geometry policies and
+calls this implementation through compatibility aliases. A context supplies
+authenticated observation freshness and scope guards; the backend still checks
+world, shape/body ownership, local exclusions and result cleanup. This is a B
+dependency, not a new Lua API or completion of SDK group 5. The generic
+permission-gated client scope and full clearance transaction remain to connect.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;

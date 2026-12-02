@@ -56,6 +56,11 @@ inline constexpr std::array<Fingerprint, 6> picking_contracts{
       {0x40, 0x53, 0x48, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x40, 0x99, 0xd5, 0x06,
        0x48, 0x33, 0xc4, 0x48, 0x89, 0x44, 0x24, 0x78, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0x11, 0x48, 0x8d}}}};
 
+// Result fraction lane and allocator virtual release slot used by the existing
+// fingerprinted surface-query/result lifecycle.
+inline constexpr std::uintptr_t surface_result_fractions = 0x08;
+inline constexpr std::uintptr_t surface_scope_pop_slot = 0x08;
+
 // Surface probe: physics world, camera ray query, scope allocator and result
 // release. The ray query (0x26afdc0) and the dropper's sphere query (0x26c0fd0)
 // share the 0x2664c00 implementation and collision filter; 0x7cc4f0 and

@@ -6,6 +6,23 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The shared native surface-query dependency is extracted into the SDK's
+World layer. Existing gameplay geometry calls that same implementation through
+compatibility aliases; local-component exclusions, static-owner validation,
+nearest-hit selection, world/owner fences and result cleanup are unchanged.
+The footprint and gameplay admission policies remain in their original caller.
+This removes the query backend's dependency on Arcade types so the Luau
+connection can reuse it with the generic native observation context.
+
+The retained geometry/vert fixture passes 95,842 checks under ASan/UBSan,
+using a fixture-backed replacement for Windows memory reads. The three affected
+vert, wallplant and full-footprint Luau CTest suites also pass. An operation-level
+comparison confirms the extracted backend differs only in types, templates and
+named per-build offsets. Windows runtime compilation remains required. This internal C++ extraction adds no plugin
+memory access, permission or public API and does not yet connect Luau clearance.
+Existing plugin query budgets and the full 72-ray requirement are unchanged.
+
+
 
 The development Luau program now binds to the host's tick, draw, map-unload
 and plugin-unload events. It releases ownership on the first gameplay callback

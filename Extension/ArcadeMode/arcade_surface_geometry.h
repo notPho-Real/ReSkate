@@ -1,44 +1,17 @@
 #pragma once
 #include "arcade_input_policy.h"
+#include "Engine/Game/World/surface_probe.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
 
 namespace dingosdk::arcade_mode {
-using SurfaceGeometryVector = std::array<float, 3>;
-struct SurfaceGeometryBody {
-    std::uintptr_t world{};
-    std::uint32_t index{UINT32_MAX}, generation{};
-    bool operator==(const SurfaceGeometryBody&) const = default;
-};
-static_assert(sizeof(SurfaceGeometryBody) == 16);
-// A validated static native owner retains its kind: non-ECS0 or entity1.
-// An unknown/zero entity ID alone never proves a static owner.
-// Retain both native owner incarnation and shape-to-body association.
-struct SurfaceGeometryWorldOwner {
-    SurfaceGeometryBody body;
-    std::uintptr_t store{};
-    std::uint32_t index{UINT32_MAX}, generation{}, kind{};
-    std::uint64_t value{};
-    bool operator==(const SurfaceGeometryWorldOwner&) const = default;
-};
-enum class SurfaceGeometryPhase : std::uint8_t { unavailable, client, park, collision_response, motion_admission };
-struct SurfaceGeometryContext {
-    std::array<std::uintptr_t, 5> owner{};
-    InputNativeContext native;
-    std::uintptr_t client_context{}, world{};
-    std::uint64_t world_generation{}, self_entity{}, self_generation{};
-    SurfaceGeometryPhase phase{};
-    bool operator==(const SurfaceGeometryContext&) const = default;
-    bool fresh(std::uint64_t now) const noexcept {
-        return native.required && native.fresh(now) && client_context && world && world_generation &&
-            self_entity && self_generation &&
-            (phase == SurfaceGeometryPhase::client || phase == SurfaceGeometryPhase::park ||
-             phase == SurfaceGeometryPhase::collision_response || phase == SurfaceGeometryPhase::motion_admission) &&
-            owner[0] && owner[1] && owner[2] && owner[3] && owner[4];
-    }
-};
-struct SurfaceGeometrySegment { SurfaceGeometryVector start{}, end{}; };
+using SurfaceGeometryVector = surface_probe::Vec;
+using SurfaceGeometryBody = surface_probe::Shape;
+using SurfaceGeometryWorldOwner = surface_probe::OwnerStamp;
+using SurfaceGeometryPhase = surface_probe::Phase;
+using SurfaceGeometryContext = surface_probe::Context<InputNativeContext>;
+using SurfaceGeometrySegment = surface_probe::Segment;
 // Center, left, right, back, front. Only downward segment intersections count.
 struct SurfaceGeometryRequest { std::array<SurfaceGeometrySegment, 5> segments; };
 struct SurfaceGeometrySample {
@@ -70,20 +43,7 @@ struct SurfaceGeometrySample {
 };
 // Optional copied receipts from calls already made by a geometry query. Never
 // issues another native query or changes its admission/cleanup behavior.
-struct SurfaceGeometryTrace {
-    const char* reason{"not_started"};
-    const char* context_reason{"not_observed"};
-    unsigned ray{}, attempt{}, hits{};
-    SurfaceGeometryBody shape{};
-    std::uint64_t entity{};
-    SurfaceGeometryVector start{}, end{}, point{};
-    float value{};
-#if defined(DINGOSDK_DEV_TOOLS)
-    const char* self_position_reason{"not_observed"};
-    SurfaceGeometryVector self_position{};
-    double self_position_residual{};
-    bool self_position_known{};
-#endif
+struct SurfaceGeometryTrace : surface_probe::Trace {
     // Anchor operands survive individual clearance-ray diagnostics.
     SurfaceGeometryVector anchor_root{}, anchor_body{}, anchor_target{};
     float anchor_displacement{};

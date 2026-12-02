@@ -3,7 +3,8 @@
 #include "arcade_input_dispatch.h"
 #include "arcade_wallplant_geometry_admission.h"
 
-namespace dingosdk::arcade_mode { struct SurfaceGeometryNativeApi; }
+namespace dingosdk::surface_probe { template<class Context> struct Api; }
+namespace dingosdk::arcade_mode { using SurfaceGeometryNativeApi = surface_probe::Api<SurfaceGeometryContext>; }
 
 namespace dingosdk::arcade_mode::wallplant_runtime {
 // Observation only. The caller fills this receipt without logging or taking a

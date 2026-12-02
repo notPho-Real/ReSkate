@@ -2,44 +2,12 @@
 #include "arcade_surface_geometry.h"
 #include "arcade_vert_air.h"
 #include <span>
-#include "Extension/Objects/ParkEditor/park_editor_surface.h"
+#include "Extension/World/surface_probe.h"
 
 namespace dingosdk::arcade_mode {
 // The existing runtime owner supplies fingerprint-validated APIs and the live
 // callback guard. No TLS resolution, hook installation or competing callback.
-struct SurfaceGeometryNativeApi {
-    std::uintptr_t base{}; // base whose existing API fingerprints were validated
-    editor::NativeSurfaceApi surface;
-    // Borrow these three functions from the existing validated NativePickingApi.
-    // Entity mapping and Build Kit mutation/query functions are not needed here.
-    struct Picking {
-        void* (*hit_body)(const void*, void*){};
-        bool (*body_valid)(const void*){};
-        void* (*body_entity)(void*, const void*){};
-        bool ready{};
-    } picking;
-    void* user{};
-    std::uint64_t (*now)(void*) noexcept{}; // same millisecond domain as native.sampled_at
-    // Must verify thread/phase, lock, full owner/world/self incarnations and
-    // current native generations against this immutable callback context.
-    bool (*current)(void*, const SurfaceGeometryContext&) noexcept{};
-    // Existing bounded memory::read_bytes, limited here to query-owned result
-    // storage and its published allocator. Tests supply fixture storage only.
-    bool (*read_bytes)(std::uintptr_t, void*, std::size_t) noexcept{};
-    // Opt-in only for wallplant geometry. Must validate an allocated shape,
-    // its current static body, and a complete native owner stamp. Entity-kind
-    // stamps must match the separately re-read body_entity value. This opt-in
-    // also queries all categories for wall and ground corroboration; the camera
-    // preset cannot decide which static gameplay surfaces exist.
-    bool (*static_world_owner)(void*, const SurfaceGeometryBody&, SurfaceGeometryWorldOwner&) noexcept{};
-    // Copied diagnostic from the existing current() callback, never a retry.
-    const char* (*current_failure)(void*) noexcept{};
-    // All-category query opt-in. Resolve a non-ECS shape owner to a registered
-    // component of context.owner[1] or its authenticated board entity, retaining
-    // the complete owner incarnation and reciprocal local association.
-    bool (*local_component_owner)(void*,const SurfaceGeometryContext&,const SurfaceGeometryBody&,
-        SurfaceGeometryWorldOwner&) noexcept{};
-};
+using SurfaceGeometryNativeApi = surface_probe::Api<SurfaceGeometryContext>;
 VertPatch query_vert_patch(const SurfaceGeometryNativeApi&,const SurfaceGeometryContext&,
     SurfaceGeometryVector point,SurfaceGeometryVector normal,float reach,SurfaceGeometryTrace* = nullptr) noexcept;
 bool query_vert_clearance(const SurfaceGeometryNativeApi&,const SurfaceGeometryContext&,
