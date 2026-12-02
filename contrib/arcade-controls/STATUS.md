@@ -6,6 +6,15 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Current source checkpoint:
+`3822a39127a72376d910cab235ca50617d009ab4`, following Luau lifecycle correction
+`95d021b87293a85382fd2c9c361ee0b7eaa584c1`.
+[Full integration CI 46889128758](https://github.com/notPho-Real/ReSkate/actions/runs/46889128758)
+has passed policy, targeted validation, Windows tests, Linux tests/integration
+and the macOS lab. Runtime compilation and packaging remain in progress as of
+2026-12-02 13:31 UTC. No resulting DLL has been installed or native-accepted.
+The worktree is preserved separately from the accepted gameplay baseline.
+
 The shared native surface-query dependency is extracted into the SDK's
 World layer. Existing gameplay geometry calls that same implementation through
 compatibility aliases; local-component exclusions, static-owner validation,
@@ -101,7 +110,7 @@ proposal generation cannot claim clearance, execution or persistent ownership.
 This is migrated policy only: native AIR execution and clearance still need
 connection before the package can be enabled for owner testing.
 
-Current SDK checkpoint is2fd0b1c287e55f523164d4e26765e9ad3e701aaa.
+Previous fully packaged SDK checkpoint is 2fd0b1c287e55f523164d4e26765e9ad3e701aaa.
 [CI46819758131](https://github.com/notPho-Real/ReSkate/actions/runs/46819758131)
 is fully green, including Windows host tests, runtime and Deck packaging.
 Deck archive 15575264402 is 27,158,232 bytes, SHA256
