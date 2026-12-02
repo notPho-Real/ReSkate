@@ -52,7 +52,18 @@ both unfinished and ready queries to the native solver and never requests pop
 shaping. This internal bridge has no plugin entry point or action authority.
 The production-composed caller passes strict warnings and ASan/UBSan, including
 new AIR packet/ownership negatives; the existing AIR notification replay passes
-33 checks. Runtime compilation for this extraction remains to run.
+33 checks. The extraction is published as
+`7a0ee74eff9d383394ccc800f91c87c63067efdf`; integrated Windows validation is running
+in [CI 46930594834](https://github.com/notPho-Real/ReSkate/actions/runs/46930594834).
+
+A Luau lifecycle defect is corrected: losing native input ownership now runs
+the existing full cleanup path instead of discarding Lua handles. This releases
+retained clearance state and camera ownership. A failed release blocks
+reacquisition and is retried only by explicit stop/unload. Startup does not
+repeat an already failed owner-loss cleanup. The actual Luau composed-program
+suite passes query retention, owner loss, OFF, map unload, plugin unload,
+input-release failures and independent camera-release failures. These are
+offline lifecycle results; native restoration remains a migrated-candidate gate.
 
 Native AIR submission and public package activation remain unfinished.
 No new Core DLL has been installed. This is not native gameplay acceptance

@@ -132,7 +132,7 @@ function Program:start(controller)
         return false,self.failure
     end
     if not ok then
-        if acquired then self:stop() end
+        if acquired and self.active then self:stop() end
         return false,why
     end
     self.failure=nil
@@ -145,9 +145,10 @@ function Program:status()
     if receipt == nil or not receipt.enabled then
         -- Focus, map or owner changes require explicit reacquisition. Never
         -- synthesize a fresh edge by reinstalling a held controller every frame.
-        self.active = false
-        if self.camera_input then self.camera_input:stop() end
-        self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.vert_input=nil
+        -- Release owner-scoped query/camera state even if the input service
+        -- already revoked its program. Keep failed cleanup visible and block
+        -- reacquisition; discarding Lua handles alone does not release leases.
+        self:stop()
         return nil
     end
     return receipt

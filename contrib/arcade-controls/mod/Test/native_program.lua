@@ -84,7 +84,8 @@ receipt = {enabled=true, delivery="requested", requests="1", action_ticket="9007
 assert(instance:status() == receipt and receipt.delivery == "requested")
 receipt = nil
 assert(instance:status() == nil and not instance.active)
-assert(instance:status() == nil and #calls == count, "no automatic held-input replay after cancellation")
+assert(instance:status() == nil and #calls == count+1 and calls[#calls].definition==nil,
+    "owner loss releases once without automatic held-input replay")
 assert(instance:stop() and calls[#calls].definition == nil)
 assert(instance:stop(), "disable is idempotent")
 for _, controller in {-1,4,0.5,0/0,math.huge,"0"} do
@@ -150,7 +151,7 @@ print("Composed setup, physics, balance and push poll checks passed")
 -- host's repeated-error shutdown. These drive the real composed Program.
 do
     local function fixture()
-        local f={events={},configures=0,releases=0,reads=0,steps=0,camera_releases=0}
+        local f={events={},configures=0,releases=0,reads=0,steps=0,camera_releases=0,clearance_held=false}
         local native={
             program=function(definition)
                 if definition then f.configures+=1
@@ -158,6 +159,7 @@ do
                     f.releases+=1
                     if f.release_throw then error("input release fault") end
                     if f.release_refused then return false,"input release refused" end
+                    f.clearance_held=false
                 end
                 return true
             end,
@@ -175,6 +177,11 @@ do
                     cursor={session="1",epoch="1",after="0"}}
             end,
             program_press=function() return {capture={known=false}} end,
+            program_clearance=function(request)
+                f.clearance_held=request~=nil
+                return if request then {status="pending",ticket="9",completed=64,count=72}
+                    else {status="cancelled"}
+            end,
             program_decide=function() error("no physical command") end,
             program_hold=function() return true end,
             program_end_balance=function() error("no balance endpoint") end,
@@ -240,6 +247,46 @@ do
         assert(f.releases==1,"no automatic cleanup retry every tick")
         f[failure]=false;f.events.unload()
         assert(not f.game.cleanup_pending and f.releases==2)
+    end
+
+    f=fixture();f.owner_lost=true;f.release_refused=true
+    local started,reason=f.game:start(0)
+    assert(not started and reason and not f.game.active and f.game.cleanup_pending and f.releases==1,
+        "owner loss during acquisition must not immediately repeat failed cleanup")
+    f.owner_lost=false
+    assert(not f.game:start(0) and f.configures==1)
+    f.release_refused=false;f.events.unload()
+    assert(not f.game.cleanup_pending and f.releases==2)
+
+    for _,event in {"owner_lost","level_unloading","unload","stop"} do
+        f=fixture();assert(f.game:start(0))
+        f.game.vert_input.query({operation="begin"})
+        assert(f.clearance_held,"fixture retains a backend query across client callbacks")
+        if event=="owner_lost" then f.owner_lost=true;f.events.tick(16.667)
+        elseif event=="stop" then assert(f.game:stop())
+        else f.events[event]() end
+        assert(not f.game.active and not f.clearance_held and f.releases==1 and not f.game.cleanup_pending,
+            "every ownership endpoint releases the retained query through the existing input owner")
+        for _=1,120 do f.events.tick(16.667);f.events.draw({}) end
+        assert(f.releases==1 and f.configures==1,"no cleanup replay or input reacquisition after owner loss")
+    end
+    for _,failure in {"release_throw","release_refused","camera_fault"} do
+        f=fixture();assert(f.game:start(0))
+        f.game.vert_input.query({operation="begin"})
+        f.game.camera_input={stop=function()
+            f.camera_releases+=1
+            if f.camera_fault then error("camera release fault") end
+        end}
+        f.owner_lost=true;f[failure]=true
+        f.events.tick(16.667)
+        assert(not f.game.active and f.releases==1 and f.camera_releases==1 and f.game.cleanup_pending,
+            "owner-loss cleanup records failures instead of losing restoration ownership")
+        assert(f.clearance_held==(failure~="camera_fault"),"camera failure never skips independent query release")
+        assert(not f.game:start(0) and f.configures==1,"failed owner-loss cleanup blocks reacquisition")
+        f.events.tick(16.667)
+        assert(f.releases==1 and f.camera_releases==1,"failed cleanup waits for explicit stop/unload")
+        f[failure]=false;f.events.unload()
+        assert(not f.clearance_held and not f.game.cleanup_pending and f.releases==2 and f.camera_releases==2)
     end
 
     f=fixture();assert(f.game:start(0))
