@@ -6,6 +6,24 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The next vert migration dependency is implemented: the generic native observer
+now publishes opaque selection continuity independently of action revisions.
+Trick changes and contact/mode publication retain that identity; missing reads,
+owner changes, bail and interrupted observations retire it. Lua receives the
+known/unknown native flip observation and original airborne start time without
+game pointers or new execution authority.
+
+The plugin's vert_landing.lua now ports the existing landing-window policy:
+approach reservation, original AIR-edge provenance, delayed ground/contact
+publication, curved support and fixed Revert deadlines. It matches the retained
+C++ implementation in586,111 replay comparisons across30/60/120Hz, large exact
+generation identities, four publication sequences and35 valid/invalid cases.
+The observer passes162 strict ASan/UBSan checks; affected controller and retained
+vert suites pass. Actual plugin API and permission-denial/serialization test
+translation units compile locally. Full Windows execution for this new source
+still needs its own CI result. This policy is not yet activated in gameplay.
+
+
 The original-physics contact connection is now source-implemented and
 offline-tested. A plugin can request its own permission-gated subscription,
 retaining original completed wheel-contact publications alongside the captured
@@ -50,8 +68,33 @@ gameplay acceptance. No Deck session was opened.
 The connected contact/root history and preserved timestep tolerance are
 published through7d3dc83fba89a2c0bcbcff8f7aaa25c7d6345fe2.
 [CI46803141809](https://github.com/notPho-Real/ReSkate/actions/runs/46803141809)
-is still running; it must establish its own Windows host/runtime/package results.
-The S16 Switch diagnostic remains isolated and has no open hardware authority.
+has passed full Windows host tests as well as targeted, Linux, macOS and policy
+checks. Runtime compilation/packaging is still running at this checkpoint.
+The newer selection/landing source must establish its own full CI result.
+
+## Isolated Switch handoff S16 — closed
+
+The separate diagnostic used b3b7b4a36b1c4a9f3c70e58f37ea443b686eb927,
+green CI46800964418, DLL50,392,576 bytes / SHA256
+ae673e818b3c7f7c56e2ad156b5f87918ddd04221e597a74134efa780b315090.
+Its25% interval retained201 samples,11 composed native jobs from authored
+phase10 through32 and the original-graph restoration job12. No dropped rows,
+cancelled job, level departure or persistent stance commitment was reported.
+The brief one-truck observations preceded the pose command during ordinary
+push recovery; all133 post-command samples retained two-truck masks. These
+non-atomic contact reads are not new gameplay support acceptance.
+
+The conditional full interval refused its moving-admission prerequisite before
+any pose request. No extra push or retry occurred. This is a test setup
+limitation, not evidence that the mirrored clip failed. Switch remains isolated
+from the Core implementation and is not an initial POC blocker.
+
+Exact rollback restored source7c2cd2576b468baa6110f87058108fcf71fe6a6a,
+DLL02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6,
+settings, preferences and score assets; all198 rollback records are preserved.
+Both processes stopped, authority revoked and queues empty. Private closure
+receipt SHA256a472e40e84b87d6d224e47151d77df152213dd73847cad1dcc29829c810714fb.
+No extracted assets or private captures are included in this contribution.
 
 Remaining: finish Lua vert flight/landing policy and its connection to bounded
 native execution, activate the representative standalone gameplay package,

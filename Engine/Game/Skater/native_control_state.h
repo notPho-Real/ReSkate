@@ -40,6 +40,10 @@ struct Frame {
     // or a timestamp-derived interval. Zero means no qualified clock supplied.
     float physics_seconds{};
     NativeOrientation orientation{};
+    // Opaque continuity of the authenticated selection object. Trick changes,
+    // contact and mode publication do not replace that object. Missing reads,
+    // owner boundaries and object replacements break continuity.
+    std::uint64_t selection_generation{};
     // Generations invalidate correlation; they are not action occurrences.
     // Rail family does not establish a named grind, slide, Lip, early/established
     // phase or geometry. Grab initialization/ForceInit remains unknown.
@@ -119,6 +123,9 @@ public:
         if (!owner.valid() || !sample.valid || !sample.state) { invalidate(); return {}; }
         const bool boundary = !continuity_ || owner != frame_.owner || wipeout ||
             now < frame_.sampled_at || now-frame_.sampled_at > 150;
+        if ((boundary || flip.valid != frame_.flip_known ||
+             (flip.valid && flip.object != frame_.selection_object)) &&
+            !increment(selection_generation_)) return {};
         const auto contacts = sample.words[1] & 0xc000u;
         const auto stance_and_push = sample.words[0] & 0x60u;
         const bool same_selection = flip.valid && frame_.flip_known && flip.object &&
@@ -158,6 +165,7 @@ public:
             sample.state, sample.crouch_mode, contacts, stance_and_push, flip.valid ? flip.id : -1, flip.valid ? flip.object : 0, airborne, airborne_episode_, air_departure_,airborne_started_at_,airborne,mode_generation_,flip_wait_generation_};
         if (std::isfinite(seconds) && seconds >= .001f && seconds <= .1f) frame_.physics_seconds = seconds;
         frame_.orientation=orientation;
+        frame_.selection_generation=flip.valid && flip.object ? selection_generation_ : 0;
         continuity_ = true;
         return frame_;
     }
@@ -168,7 +176,7 @@ private:
         ++value; return true;
     }
     std::uint64_t owner_generation_{}, contact_generation_{}, action_generation_{}, step_{}, airborne_episode_{}, air_departure_{},airborne_started_at_{};
-    std::uint64_t mode_generation_{}, flip_wait_generation_{};
+    std::uint64_t mode_generation_{}, flip_wait_generation_{}, selection_generation_{};
     bool continuity_{}, exhausted_{};
 };
 }

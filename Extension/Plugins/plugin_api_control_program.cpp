@@ -262,14 +262,25 @@ void balance_receipt(lua_State* L,const skater_control::BalanceReceipt& value) {
     lua_setfield(L,-2,"turn");
 }
 void native_frame(lua_State* L,const skater_control::Frame& frame) {
-    lua_createtable(L,0,12);
+    lua_createtable(L,0,20);
     field_bool(L,"valid",frame.valid);
     identity(L,"owner_episode",frame.owner_generation);
     identity(L,"contact_revision",frame.contact_generation);
     identity(L,"action_revision",frame.action_generation);
+    identity(L,"mode_revision",frame.mode_generation);
+    identity(L,"flip_wait_revision",frame.flip_wait_generation);
+    // A selection generation is correlation evidence, never an action handle.
+    const bool selection_known=frame.valid && frame.flip_known && frame.selection_object &&
+        frame.selection_generation;
+    identity(L,"selection_revision",selection_known?frame.selection_generation:0);
+    field_bool(L,"flip_known",frame.valid && frame.flip_known);
+    if(frame.valid && frame.flip_known)field_number(L,"flip_id",frame.flip_id);
     identity(L,"step",frame.physics_step);
     identity(L,"airborne_episode",frame.airborne_episode);
     identity(L,"air_departure",frame.air_departure);
+    field_bool(L,"airborne_started_known",frame.valid && frame.airborne_started_known);
+    if(frame.valid && frame.airborne_started_known)
+        field_number(L,"airborne_started_at",static_cast<double>(frame.airborne_started_at));
     field_number(L,"sampled_at",static_cast<double>(frame.sampled_at));
     field_number(L,"state",frame.state);field_number(L,"mode",frame.mode);
     field_number(L,"contacts",frame.contacts);field_number(L,"request_flags",frame.stance_and_push);

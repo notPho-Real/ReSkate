@@ -7202,6 +7202,10 @@ void plugins_read_original_program_intervals() {
     auto& row=page.rows[0];row.sequence=9007199254740995ULL;row.at=1017;row.seconds=1.0f/60;
     row.frame.valid=true;row.frame.owner_generation=12;row.frame.physics_step=42;
     row.frame.contacts=0x4000;row.frame.stance_and_push=0x20;
+    row.frame.flip_known=true;row.frame.flip_id=-1;row.frame.selection_object=0x12340000;
+    row.frame.selection_generation=9007199254740997ULL;
+    row.frame.mode_generation=13;row.frame.flip_wait_generation=14;
+    row.frame.airborne_started_known=true;row.frame.airborne_started_at=900;
     row.balance={false,true,true,false,false,-1,9007199254740993ULL,1000,9007199254740995ULL,42};
     row.balance.turn.status=dingosdk::skater_control::BalanceEpisode::PivotStatus::observed;
     row.balance.turn.transition=9007199254740997ULL;row.balance.turn.episode=9007199254740995ULL;
@@ -7224,6 +7228,10 @@ void plugins_read_original_program_intervals() {
         assert(row.sequence=="9007199254740995" and row.at==1017 and row.seconds>0)
         assert(row.context.step=="42" and row.context.contacts==0x4000 and row.context.request_flags==0x20)
         assert(row.context.owner==nil and row.context.selection_object==nil)
+        assert(row.context.selection_revision=="9007199254740997")
+        assert(row.context.flip_known and row.context.flip_id==-1)
+        assert(row.context.mode_revision=="13" and row.context.flip_wait_revision=="14")
+        assert(row.context.airborne_started_known and row.context.airborne_started_at==900)
         assert(row.motion==nil and row.contacts==nil) -- Geometry is not available through the ordinary interval permission.
         assert(row.balance.holding and row.balance.supported and row.balance.direction==-1)
         assert(row.balance.input_sequence=="9007199254740993" and row.balance.episode=="9007199254740995")
@@ -7256,6 +7264,26 @@ void plugins_read_original_program_intervals() {
         running(host,"denied_steps",environment);
     }
     check(environment.fake.input_step_calls==1,"all original physics read permissions precede native access");
+    {
+        TestEnvironment unknown_environment;Host unknown_host(unknown_environment,Side::client);
+        unknown_environment.fake.input_step_result=page;
+        auto& frame=unknown_environment.fake.input_step_result->rows[0].frame;
+        frame.flip_known=false;frame.airborne_started_known=false;
+        unknown_host.apply({script("unknown_selection",R"(
+            local c=reskate.input.program_steps().rows[1].context
+            assert(not c.flip_known and c.flip_id==nil and c.selection_revision=="0")
+            assert(not c.airborne_started_known and c.airborne_started_at==nil)
+            assert(c.selection_object==nil)
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(unknown_host,"unknown_selection",unknown_environment);
+        frame.flip_known=true;frame.valid=false;frame.airborne_started_known=true;
+        unknown_host.apply({script("invalid_selection",R"(
+            local c=reskate.input.program_steps().rows[1].context
+            assert(not c.valid and not c.flip_known and c.flip_id==nil and c.selection_revision=="0")
+            assert(not c.airborne_started_known and c.airborne_started_at==nil)
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(unknown_host,"invalid_selection",unknown_environment);
+    }
     for(const auto permissions:{R"("input.write","skater.control","input","skater.read")",
             R"("input.write","skater.control","input","skater.read","events.physics")"}) {
         TestEnvironment redacted_environment;Host redacted_host(redacted_environment,Side::client);

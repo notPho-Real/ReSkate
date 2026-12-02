@@ -49,7 +49,52 @@ void received(const dingosdk::control_observer::Observation& value) noexcept {
     if(value.frame.valid && proof.physics_step!=value.frame.physics_step)std::abort();
 }
 }
+void selection_continuity() {
+    using namespace dingosdk::skater_control;
+    for (const auto hz : {30u,60u,120u}) {
+        const auto tick=1000u/hz;
+        for (unsigned fault=0;fault<9;++fault) {
+            State native;
+            Owner owner{1,2,3,4,5};
+            Sample sample{true,100,1,{}};sample.words[1]=0xc000;
+            Selection selection{true,-1,0x12340000};
+            const auto first=native.observe(1000,owner,sample,selection);
+            check(first.valid && first.selection_generation,"first authenticated selection has an opaque generation");
+            selection.id=1;
+            const auto jump=native.observe(1000+tick,owner,sample,selection);
+            check(jump.action_generation>first.action_generation &&
+                jump.selection_generation==first.selection_generation,
+                "trick selection changes action revision without replacing the object");
+            sample.state=201;sample.crouch_mode=2;sample.words[1]=0;
+            selection.id=-1;
+            const auto air=native.observe(1000+2*tick,owner,sample,selection);
+            check(air.airborne && air.selection_generation==first.selection_generation,
+                "mode and contact publication preserve independent selection continuity");
+            auto now=1000+3*tick;
+            if(fault==0)selection.object+=8;
+            if(fault==1)selection.valid=false;
+            if(fault==2)selection.object=0;
+            if(fault==3)++owner.entity;
+            if(fault==4)native.invalidate();
+            if(fault==5)sample.valid=false;
+            if(fault==6)now+=151;
+            if(fault==7)now=1;
+            const auto interrupted=native.observe(now,owner,sample,selection,fault==8);
+            if(fault==1 || fault==2)
+                check(!interrupted.selection_generation,"unknown selection has no usable continuity token");
+            if(fault==5)check(!interrupted.valid,"invalid observation supplies no continuity evidence");
+            sample.valid=true;selection.valid=true;selection.object=0x12340000;
+            const auto recovered=native.observe(now+tick,owner,sample,selection);
+            check(recovered.valid && recovered.selection_generation>first.selection_generation,
+                "replacement, missing read, owner, bail or clock interruption cannot reuse selection identity");
+            const auto stable=native.observe(now+2*tick,owner,sample,selection);
+            check(stable.selection_generation==recovered.selection_generation,
+                "subsequent observations preserve the new selection episode");
+        }
+    }
+}
 int main(){
+    selection_continuity();
     using namespace dingosdk;
     namespace service=control_observer;
     namespace contract=game::build::v20260929::control_observation;

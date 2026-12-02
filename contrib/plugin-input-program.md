@@ -229,9 +229,21 @@ The receipt contains decimal-string sequence/release_sequence, numeric at,
 release_at and observed_at in the native monotonic millisecond domain, released,
 claimed, and separate origin/current/release_origin native observations. release_origin is
 meaningful only when released; it is the original release observation. Those observations
-contain valid, owner_episode, contact_revision, action_revision, step,
-airborne_episode, air_departure, sampled_at, state, mode, airborne and rail_family.
+contain valid, owner_episode, contact_revision, action_revision, mode_revision,
+flip_wait_revision, selection_revision, step, airborne_episode, air_departure,
+sampled_at, state, mode, contacts, request_flags, airborne and rail_family.
 All generation identities are exact decimal strings. No pointers are serialized.
+
+selection_revision identifies uninterrupted observation of the same native
+selection object. It remains stable when that object changes trick, or a
+contact/mode/state publication changes action_revision. Missing selection reads,
+object replacement, owner changes, bail and observation interruptions retire it;
+a later observation cannot reuse the old generation. Unknown identity is "0".
+This is correlation evidence, not an actor handle or proof of trick execution.
+flip_known distinguishes a measured flip_id (including native idle -1) from
+missing data, where flip_id is absent. airborne_started_known similarly gates
+airborne_started_at, the original first observed physical AIR time. These
+fields share the existing read permissions and confer no execution authority.
 
 capture contains the latest original packet from this program's capture, read
 atomically with tail: known, at, buttons, left_x, left_y, right_x, right_y,

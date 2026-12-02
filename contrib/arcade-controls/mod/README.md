@@ -56,9 +56,17 @@ wiring and exact-candidate gameplay regression on the migrated implementation.
 
 The development ramp-support policy is now in ramp_support.lua, preserving
 the retained two-wheel contact qualification and binary32 thresholds. Its
-3,569 comparisons against the C++ implementation pass. It remains disconnected
-until the generic authenticated wheel-contact subscription is available;
-board-reference pose alone cannot prove ramp support.
+3,591 parity/history checks pass. The generic authenticated contact subscription
+and separate board-root observation now feed its history adapter. This does not
+yet activate native vert execution; board-reference pose alone cannot prove
+ramp support.
+
+The landing-window policy in vert_landing.lua preserves original airborne
+trigger provenance, contact-publication handoffs and fixed Revert deadlines.
+Its586,111 replay comparisons match the retained C++ policy at30/60/120Hz,
+including identities larger than Lua's exact numeric range. This is recognition
+policy only: activation still requires the native execution connection and
+exact-candidate gameplay acceptance.
 
 Automatic-push selection is also ported to `push.lua`, with 1,874 comparisons
 against the retained C++ policy: analog cone boundaries, 30/60/120 Hz sample
