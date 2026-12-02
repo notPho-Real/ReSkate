@@ -33,11 +33,26 @@ Shared motion rebase passes 5,218 strict ASan/UBSan body-motion checks, 10,696
 vert checks and 603 AIR-execution checks; the three existing focused Luau
 takeoff/program/clearance suites pass.
 
-The native API/backend is published as
+The native API/backend was published as
 `1aaa1ab50a0fa5f6770da3290a85213378d1232a`; full integration
 [46959917696](https://github.com/notPho-Real/ReSkate/actions/runs/46959917696)
-is running. Policy, targeted, Linux and macOS checks have passed; Windows
-preflight and the full runtime build are pending.
+passed policy, targeted, Linux/macOS and Linux integration. Windows preflight
+found the generated physics-wrapper fixture lacked the new executor stub.
+That fixture now compiles and verifies dispatch order, with 703 wrapper-order
+checks and the existing 894 controller-route checks passing. The production
+callback also explicitly yields to a qualified wallplant entry before its hold
+is published; a planted entry and generic AIR submission cannot share a callback.
+The full Windows build of the preceding source is still running. Corrected
+development runtime/preflight validation is required before installation.
+
+The standalone gameplay package is from
+`57b8d9135a6a0cc41c830e1e514bc848d76d2950`. Its archive contains exactly 29
+allowlisted files, 67,072 bytes; SHA256
+`9c6bc1c76aef2363d289cf320034940bbd09570575d49c471c96d2ddb4cdc447`.
+Each packaged file is independently hashed in its receipt. It is default OFF,
+native-unverified and not owner-ready. Plugin-only publication deliberately
+reused the running native build instead of rebuilding identical C++.
+
 
 The Luau flight adapter now submits the completed query once, polls the owned
 native receipt and reconciles it without replaying motion calculations against

@@ -2965,7 +2965,10 @@ void noclip_physics_update(std::uintptr_t core) {
         trainer_air_gravity(core);
         trainer_revert_boost(core);
         trainer_transition(core);
-        control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
+        // A qualified planted-entry transaction owns this callback even before
+        // its hold is published below. Do not admit a second flight writer.
+        if(!handoff.ticket.selected)
+            control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
     }
     // Native100 entry 482c200 has reconstructed body velocities before this
     // existing +58 update. All ordinary writers finish before the single kick.
