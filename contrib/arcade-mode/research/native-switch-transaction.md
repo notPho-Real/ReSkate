@@ -1882,3 +1882,24 @@ run46904394458, in addition to11275 focused sanitizer checks and32 actual-adapte
 checks. The implementation still needs coherent physical crossing, an
 authenticated support boundary, persistent stance commitment and native
 downstream acceptance before the working toggle can be claimed.
+
+
+### Independent original-physics publication
+
+The route C integration must serialize native sampling/commit/release while
+still receiving original physics observations. The production adapter now
+protects its physical cache with a separate mutex. Coordinator operations take
+that mutex only to copy, publish permission or clear the source, and release it
+before cancellation/cleanup can wait for a native submission. The original
+physics callback never takes the coordinator lock. Permission and image/reader
+initialization remain synchronized under the physical lock; OFF clears the
+cache before cleanup and refuses a later original callback while disabled.
+
+The actual adapter test holds the coordinator lock while another thread invokes
+the real observe_physics implementation. That callback must finish and publish
+its original-step source; the former shared-lock implementation would deadlock.
+Both ordinary grounded modes pass, alongside owner/cancellation/lease checks.
+The OFF case now also attempts a fresh physical callback and confirms the cache
+stays empty. Strict-warning ASan/UBSan passes34 actual-adapter checks. This is
+transaction infrastructure; native support and actuator availability remain off.
+The reviewed S22 package and6a866c46 hardware candidate are unchanged.

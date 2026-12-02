@@ -2,6 +2,8 @@
 // hook installation or synthetic stance transition is involved.
 #include "Extension/ArcadeMode/arcade_native_stance.cpp"
 #include <cstdlib>
+#include <chrono>
+#include <future>
 #include <iostream>
 #include <vector>
 
@@ -89,7 +91,16 @@ void physical_source_checks() {
         return false;
     },owner.base),"actual adapter fixture authenticates its solver reader without calling native functions");
     InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,mode,0,1};
-    tick(owner.base,true);observe_physics(owner,native,true);
+    tick(owner.base,true);
+    {
+        // Model a coordinator waiting for native work: the actual original
+        // physics callback must publish without acquiring that waiting lock.
+        std::lock_guard coordinator_lock(mutex);
+        auto observed=std::async(std::launch::async,[&]{observe_physics(owner,native,true);});
+        check(observed.wait_for(std::chrono::seconds(2))==std::future_status::ready,
+              "original physics can publish while the coordinator waits for native submission");
+        observed.get();
+    }
     auto frame=native_port.frame(owner,native,100);
     const auto* cached=physical_source.current({owner.base,owner.entity,owner.core,owner.context,owner.rig},native,100);
     check(cached && cached->drives && cached->drives->core==owner.core &&
@@ -120,7 +131,7 @@ void physical_source_checks() {
         if(fault==4)owner_available=false;
         if(fault==5)tick(owner.base,false);
         if(fault==6)cancel();
-        if(fault<=4 || fault==7)observe_physics(owner,interrupted,fault!=7);
+        if(fault<=5 || fault==7)observe_physics(owner,interrupted,fault!=7);
         check(!native_port.frame(owner,native,100).owner.board,"actual cancellation/unreadable/owner-change path clears the source");
         owner_available=true;tick(owner.base,true);
     }

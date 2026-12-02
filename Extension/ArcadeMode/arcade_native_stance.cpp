@@ -28,8 +28,12 @@ namespace dingosdk::arcade_mode::native_stance {
 namespace {
 namespace contract=game::build::v20260929::arcade_stance;
 std::mutex mutex;
+// A native submission may wait for original physics. Keep this publication
+// lock independent of the coordinator/actuator lock and never hold it through
+// a native submission or cleanup. When both are needed, coordinator precedes physics.
+std::mutex physics_mutex;
 std::uintptr_t image{};
-bool permitted{};
+bool permitted{},physical_permitted{};
 StanceTransaction transaction;
 StancePhysicsSource physical_source;
 NativeRidingDriveReader drive_reader;
@@ -42,6 +46,7 @@ struct NativeStancePort {
         StanceTransactionFrame result;result.native=native;
         result.owner.entity=skater.entity;result.owner.core=skater.core;result.owner.generation=native.generations.owner;
         result.enabled=permitted;result.gameplay=permitted;
+        std::lock_guard physics_lock(physics_mutex);
         if(const auto* pose=physical_source.current(
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now)) {
             result.owner.board=pose->board_physics;
@@ -595,19 +600,22 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
 #endif
     std::lock_guard lock(mutex);
     permitted=gameplay && base && (!image || image==base);
-    if(!image && base) {
-        image=base;
-        drive_reader.bind([](auto at,auto& value){return memory::peek(at,value);},base);
+    {
+        std::lock_guard physics_lock(physics_mutex);
+        physical_permitted=permitted;
+        if(!image && base) {
+            image=base;
+            drive_reader.bind([](auto at,auto& value){return memory::peek(at,value);},base);
+        }
+        if(!physical_permitted)physical_source.clear();
     }
-    if(!permitted) {
-        physical_source.clear();
+    if(!permitted)
         transaction.cancel(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
-    }
     if(transaction.phase()==StanceTransactionPhase::cleanup)transaction.update({},GetTickCount64(),native_port);
 }
 void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable) noexcept {
-    std::lock_guard lock(mutex);
-    if(!permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
+    std::lock_guard lock(physics_mutex);
+    if(!physical_permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
         physical_source.clear();return;
     }
     auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
@@ -652,7 +660,11 @@ void delivered(const NoBailSkater& skater,const InputNativeContext& native,Stanc
 void cancel() noexcept {
     // This withdraws the original RT owner. The OFF-only physical probe has
     // no controller route; its native owner and explicit mode reset govern it.
-    std::lock_guard lock(mutex);physical_source.clear();
+    std::lock_guard lock(mutex);
+    {
+        std::lock_guard physics_lock(physics_mutex);
+        physical_source.clear();
+    }
     transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
 }
 #if defined(DINGOSDK_DEV_TOOLS)
