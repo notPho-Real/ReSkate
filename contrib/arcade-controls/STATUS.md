@@ -6,6 +6,16 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+Full integration run [46949694354](https://github.com/notPho-Real/ReSkate/actions/runs/46949694354)
+for `365c32d61fdd85eaa1a3cfe53fc1b275d3ab21d5` exposed a generated
+ground-writer fixture missing the newly shared publication header. The fixture
+now includes and resolves the production helper; its source-correspondence check
+and 2,741 strict ASan/UBSan checks pass. This is a test-only compile correction.
+Linux integration, Linux/macOS checks and targeted checks passed on that source;
+Windows preflight failed at this fixture and the full Windows build was still
+running at this checkpoint. The corrected exact-source CI gate is pending.
+
+
 The generic skater-frame reader now accepts equal mirroring/preferred-mirroring
 Boolean publications. The previous complementary-bit check rejected valid
 Goofy frames. The integrated correction from `c97bc5a6` preserves Boolean-domain,
@@ -664,6 +674,42 @@ Both processes are stopped and diagnostic authority is revoked. Closure SHA256:
 d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
+
+### S23 attempt 2 — bounded source readiness expired; exact baseline restored
+
+The same `3309eb2343642a63289b4f3715add7575b4a0b7c` DLL
+`6ea642dc42bcd99c047937f119080366bf98c6b5bd5b83bb4b260a6c0765cc5a`
+was tested once with the reviewed observer correction (170 offline checks).
+An exact concurrent-pose read refusal resets readiness within the original
+deadline; the physical thresholds, native first-step gate and input recipe
+remain unchanged. The native preparation then produced 78 observations, eight
+individually ready, but no complete consecutive qualification interval. No
+moving stance request or native BEGIN occurred. This establishes neither
+actuator failure nor physical Switch success.
+
+The retained capture contains 145 samples and 525 log lines, with no collector
+error. Derived readiness rows do not retain their exact underlying source
+snapshots, so a pose/board observation mismatch remains a hypothesis, not a
+demonstrated gameplay defect. Per-line diagnostic draining is still unverified.
+A preparation SSH connection timed out before remote execution; a separate
+read-only recovery observation authenticated the existing launcher state before
+continuing. No prior input was repeated.
+
+Original wire SHA256:
+`86a5176c7c321a6c44043784cce954edfc56913a5137b44c824f2528e4b4d360`.
+Decoded raw receipt:
+`e320af6fadf3af039a00a8fca18964b78304f8827811717651800c4eff57ba00`.
+Consumer receipt:
+`ad8421b55c2f3ff2a21f6aac9292da494c5601a919189425881bc790684ca065`.
+
+The prior `7c2cd2576b468baa6110f87058108fcf71fe6a6a` installation and DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`,
+settings, database/WAL/SHM and scoring package were restored exactly. Both
+processes are stopped, all 211 rollback sets are retained, and hardware authority
+is revoked. Closure receipt:
+`26cfa406d5cbda2c5a7ff216de3c6ff716d2a5196d9c3978077677a1afbeedfa`.
+Further source-preparation analysis belongs to the independent Switch engineer.
+Core returns to native flight migration; no unchanged hardware repeat is queued.
 
 ### S23 attempt 1 — source observation refused; exact baseline restored
 
