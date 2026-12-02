@@ -110,6 +110,15 @@ complete. Strict ASan/UBSan verification passes 5,136 checks across selected
 linear/angular channels and failure at every write in the 32-body batch.
 Runtime compilation remains part of the next integrated source batch.
 
+The previously reproduced Windows crash-capture gate failure has a standalone
+source correction integrated from `3309eb23`: helper captures use the existing
+optional process snapshot for fatal captures as well as stuck-load captures,
+retaining live fallback and original exception context. The stronger fixture
+checks the original instruction pointer, other running threads and snapshot
+receipt. Its source passed three Windows repetitions and full CI 46935276745
+on the independent branch. Exact Core full integration is pending; this
+change includes no Switch actuator or private research.
+
 Native AIR submission and public package activation remain unfinished.
 No new Core DLL has been installed. This is not native gameplay acceptance
 or an owner-ready package.

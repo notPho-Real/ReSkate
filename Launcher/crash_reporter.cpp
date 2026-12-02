@@ -121,10 +121,8 @@ bool publish_dump(HANDLE process, const std::filesystem::path& game_root,
     }
     attributes["report.id"] = utf8(dump.stem().c_str());
     attributes["capture.source"] = source;
-    if (stuck) {
-        attributes["capture.snapshot"] = snapshot ? "true" : "false";
-        attributes["capture.snapshot_error"] = std::to_string(snapshot_error);
-    }
+    attributes["capture.snapshot"] = snapshot ? "true" : "false";
+    attributes["capture.snapshot_error"] = std::to_string(snapshot_error);
     // (Tags for grouping crashes by the level and the graphics card; absent when unknown.)
     if (const auto destination = field(report.destination); !destination.empty()) {
         attributes["game.destination"] = destination;
@@ -179,13 +177,15 @@ bool save_dump(HANDLE process, const std::filesystem::path& game_root,
     // Retain the failing Windows operation before cleanup changes GetLastError.
     // A capture acknowledgment only releases the parent; it does not prove that
     // the dump was saved. Keep evidence for that distinction beside the queue.
-    const auto diagnostic = [&](const char* stage, DWORD error) noexcept {
+    const auto diagnostic = [&](const char* stage, DWORD error, bool snapshot = false,
+                                DWORD snapshot_error = ERROR_SUCCESS) noexcept {
         try {
             const auto name = report.source == CaptureSource::stuck_load
                 ? L"stuck-capture-diagnostic.txt" : L"capture-diagnostic.txt";
             std::ofstream(directory / name)
                 << "source=" << static_cast<DWORD>(report.source) << " stage=" << stage
-                << " windows_error=" << error << '\n';
+                << " windows_error=" << error << " snapshot=" << snapshot
+                << " snapshot_error=" << snapshot_error << '\n';
         } catch (...) {}
     };
     const auto id = capture_file_stem(GetCurrentProcessId(), GetTickCount64(), report.thread_id);
@@ -196,7 +196,9 @@ bool save_dump(HANDLE process, const std::filesystem::path& game_root,
         return false;
     }
     MINIDUMP_EXCEPTION_INFORMATION exception{report.thread_id, report.exception, TRUE};
-    DumpSnapshot snapshot(process, report.source == CaptureSource::stuck_load);
+    // Only the faulting thread waits for our acknowledgment. Other threads can
+    // still change referenced memory during a fatal capture, just as in a stall.
+    DumpSnapshot snapshot(process, true);
     MINIDUMP_CALLBACK_INFORMATION callbacks{DumpSnapshot::callback, nullptr};
     // With the memory the stacks point at, so a crash on a freed or overwritten object shows that
     // object and the list it was found in, not just the registers (a few MB more a dump).
@@ -206,7 +208,7 @@ bool save_dump(HANDLE process, const std::filesystem::path& game_root,
         if (MiniDumpWriteDump(snapshot.handle(process), GetProcessId(process), file.value, flags, &exception, nullptr,
                 snapshot.captured() ? &callbacks : nullptr)) return ERROR_SUCCESS;
         const auto error = GetLastError();
-        diagnostic("write", error);
+        diagnostic("write", error, snapshot.captured(), snapshot.error());
         return error;
     }, [&]() -> std::uint32_t {
         if (!SetFilePointerEx(file.value, LARGE_INTEGER{}, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) return GetLastError();
@@ -218,7 +220,8 @@ bool save_dump(HANDLE process, const std::filesystem::path& game_root,
     const auto flush_error = durable || !written ? ERROR_SUCCESS : GetLastError();
     CloseHandle(file.release());
     if (!durable) {
-        diagnostic(written ? "flush" : result.reset_failed ? "reset" : "write", written ? flush_error : write_error);
+        diagnostic(written ? "flush" : result.reset_failed ? "reset" : "write", written ? flush_error : write_error,
+            snapshot.captured(), snapshot.error());
         DeleteFileW(temporary.c_str());
         return false;
     }
