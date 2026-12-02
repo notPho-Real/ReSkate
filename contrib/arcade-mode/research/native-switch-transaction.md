@@ -993,3 +993,49 @@ pass6,367 checks. The corrected candidate still requires Windows validation.
 The bounded physical trial remains pending; the previous DLL is held. This
 change supplies a native invocation precondition, not a stance actuator or
 evidence of physical acceptance.
+
+
+### S13 ordinary riding admission and next implementation boundary
+
+85491EA7 passed the Windows runtime build,57 targeted tests and149 preflight
+checks. Core ran the bounded trial with DLL SHA-256
+E39E331908821AADFA61A6BFB6B3ECA54A04F475842014F55E33D30AABB1F20A.
+One normal mount reached state100; one ordinary push then established forward
+travel at about4.978m/s. The selected compartment6 clip and its constructor
+dependencies were available. The request nevertheless returned unavailable
+before BEGIN: no native animation job, advancement or physical pose change was
+recorded. The later accepted zero-strength command was cleanup, not animation
+admission. Neither the capture nor that console response proves an actuator.
+
+The237 external samples distinguish board-root travel, physical board axes,
+named final-pose ankles, preferred Goofy, native Mirrored and BoardBackwards,
+and derived input publications. The named right ankle stayed ahead relative
+to world travel. Root and reference-body velocities agreed in the approach;
+that does not establish the reference body's orientation or a fresh internal
+physics observation. Stable external bytes do not establish an atomic step.
+Core restored the exact prior installation and settings, retained all195
+rollback snapshots, stopped both processes and returned the hardware.
+
+Route C remains preferred: use the authored crossing trajectory through the
+owned native animation submission, then verify physical support and persistent
+native commitment. The immediate missing interface evidence is admission of
+that submission, before testing its physical effect. Cached-executable checks
+of the production job, submission, clip, Boolean and asset binders all pass;
+this excludes a static fingerprint mismatch but not a live hook conflict.
+
+The next bounded audit reuses that same DLL. Its compiled instruction pins
+identify the exact level lifetime, original-step physical cache, current owner,
+probe state and native-service readiness without changing them. It retains
+unattributed or non-atomic reads explicitly. A missing prerequisite at the normal
+mount closes the session before push or pose. The audit is not a replacement
+physics observer and cannot manufacture a successful admission. No RT actuator
+is enabled; native support, commitment and downstream gameplay acceptance remain
+required.
+
+
+Further supported-build inspection closes the alternate bone-cache question:
+4776F80 passes the rig's body pool to4776BB0 with a destination at rig+2F20.
+The latter copies board body8 to destination+6A0 and rig bodies1..25 to subsequent
+64-byte slots. Thus getter476AF90's rig+35C0 cache is a derived publication of
+the same rigid-body source. It cannot independently repair unknown physical
+poses or supply missing support evidence. The existing reader is retained.
