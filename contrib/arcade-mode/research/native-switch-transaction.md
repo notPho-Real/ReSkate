@@ -2042,3 +2042,12 @@ boundaries. Native execution, Windows ABI and physical acceptance remain separat
 The88515704 Windows targeted run46928144133 exposed a selective-mapping test
 failure that passes on macOS. The test now reports its exact case; this must be
 resolved before deployment. No additional hardware session has occurred.
+
+The23965c7b Windows build compiles the SDK and actual probe tests. Its mapping
+negative-control report localizes the valid-case refusal before either native
+builder call. Capability selection now uses explicit requires operands outside
+the capturing lambda; Windows validation will determine whether that resolves
+the discrepancy. Review also closed an exact-builder gap: parent conversion
+now requires the same builder and view that evaluated the clip. Direct actor
+tests reject conversion after either identity changes and reject blending before
+conversion or mirroring afterward. Focused ASan/UBSan passes12988 checks.

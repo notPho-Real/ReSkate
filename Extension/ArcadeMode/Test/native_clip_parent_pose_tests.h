@@ -179,6 +179,46 @@ inline unsigned run() {
             phase+=delta;
         }
     }
+    for(unsigned fault=0;fault<3;++fault) {
+        auto m=seed();auto read=[&](auto at,auto& value){return m.read(at,value);};
+        native_actor_execution_test::Calls actor_calls{m};NativeActorExecution execution;
+        native_clip_parent_activity_test::Calls maps(m);ParentCalls parent_calls{m};JobCalls jobs{m};
+        NativePoseParentFrameConfiguration parent;
+        const std::array<std::uintptr_t,5> construction{owner,provider,definition,0,view};
+        const auto address=reinterpret_cast<std::uintptr_t>(construction.data());
+        auto constructing=[&](auto at,auto& value) {
+            return native_clip_pose_detail::local_read(at,value,address,sizeof(construction)) || read(at,value);
+        };
+        auto current=[](){return true;};
+        check(parent.open(constructing,parent_calls,current,base,config_asset,config_guid,address,view),
+              "direct actor fixture initializes the native configuration");
+        check(execution.create(read,actor_calls,base,asset,context,view) &&
+              execution.use_authored_clip_channels(read,maps,16) &&
+              execution.evaluate(read,actor_calls,evaluation,1.f,1).has_value(),
+              "direct actor fixture evaluates with selective parent activity");
+        BlendCalls blend{m};
+        check(!execution.blend_original(read,blend,evaluation,1,original_job,.5f) && !blend.blends,
+              "selective parent activity cannot bypass its required conversion");
+        if(fault==1) {
+            m.put(evaluation+a::evaluation_builder,foreign);m.put(foreign+f::scratch_cursor,std::uintptr_t{});
+        }
+        if(fault==2)m.put(evaluation+a::evaluation_view,foreign);
+        const auto converted=execution.convert_parent_current(read,jobs,parent,evaluation,1);
+        check(converted.has_value()==(fault==0) && jobs.converts==(fault==0?1u:0u),
+              "conversion uses the exact builder and view that evaluated its clip");
+        if(!fault) {
+            MirrorCalls mirror{m};
+            check(!execution.mirror_current(read,mirror,evaluation,1) && !mirror.mirrors,
+                  "mirroring cannot reorder a completed parent conversion");
+            check(!execution.convert_parent_current(read,jobs,parent,evaluation,1) && jobs.converts==1,
+                  "an evaluated actor cannot convert its parent twice");
+            blend.expected_second=converted_pose;
+            check(execution.blend_original(read,blend,evaluation,1,original_job,.5f).has_value() && blend.arguments_valid,
+                  "the converted opaque result reaches the original blend");
+        }
+        execution.stop();check(execution.release_reference(read,actor_calls) && parent.close(read,parent_calls),
+                              "direct actor fixture retires known ownership after submission scope");
+    }
     std::printf("parent clip transaction: %u checks passed\n",checks);return checks;
 }
 }

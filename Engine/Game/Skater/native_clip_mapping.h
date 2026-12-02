@@ -138,12 +138,15 @@ public:
         Inputs before{},after{};
         if(!inputs(before) || !valid_mapping(before.old,false) || !current() ||
            !inputs(after) || after!=before)return false;
-        const bool returned=[&] {
-            if(!parent_rotation)return calls.build(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
-            if constexpr(requires {calls.build_defaults(pair,before.resource,before.mapping,false,pending_);})
-                return calls.build_defaults(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
-            else return false;
-        }();
+        bool returned{};
+        if(parent_rotation) {
+            // Declare the capability operands explicitly. An unevaluated
+            // requirement must not depend on an enclosing lambda capture.
+            if constexpr(requires(Calls& api,const std::array<std::uintptr_t,2>& input,
+                                  std::uintptr_t& output) {
+                api.build_defaults(input,std::uintptr_t{},std::uintptr_t{},false,output);
+            }) returned=calls.build_defaults(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
+        } else returned=calls.build(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
         if(!pending_)return false;
         // Even a known cached or aliased result is not ours to release under
         // the uncached allocation contract. Quarantine instead of guessing.

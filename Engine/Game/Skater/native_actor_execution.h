@@ -272,6 +272,9 @@ public:
         using namespace native_actor_execution_detail;
         if(state_!=NativeActorExecutionState::ready || !parent_rotation_ || !step || step!=last_step_ ||
            step==last_parent_step_ || step==last_blend_step_ || context!=last_context_ || !last_pose_)return std::nullopt;
+        std::uintptr_t builder{},view{};
+        if(!read(context+a::evaluation_builder,builder) || builder!=last_builder_ ||
+           !read(context+a::evaluation_view,view) || view!=view_)return std::nullopt;
         const auto source=read_native_pose_source(read,base_,view_);
         if(!source || source->pose!=owner_ || source->definition!=definition_)return std::nullopt;
         const auto same_owner=[&] {
