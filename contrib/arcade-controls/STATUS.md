@@ -6,6 +6,30 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The next native-contact extraction is source-implemented and offline-tested;
+Windows compilation and packaging are pending for this commit. The original
+board processor now has one shared read-only observer with separately owned
+subscriptions. Legacy wallplant/material consumers retain their diagnostic
+serials, collision-response path and authentication checks. Releasing those
+consumers does not revoke another subscriber. New subscriptions cannot inherit
+an earlier publication; retired callbacks cannot publish into a resumed owner.
+The native processor still runs exactly once with unchanged arguments.
+
+Verification: all nine affected local suites pass (contact observer, controller
+program, supported turn, Lua ramp/native program, contact owner, collision
+response, wallplant runtime and vert). The complete production observer plus
+actual legacy subscription adapter passes 49 strict ASan/UBSan checks, including
+30/60/120 Hz, stale/mutated cross-worker records, owner replacement and cleanup.
+No native gameplay result is claimed for this extraction. No Deck session was
+opened. This commit adds no plugin memory access or new movement actuator.
+
+Remaining connection: attach an independently owned observer subscription to
+the plugin's original physics history, expose authenticated pointer-free
+contact facts behind physics/geometry permissions, and retain board-root
+position separately from the body8 orientation reference. Then connect the Lua
+vert policy and perform exact-candidate native regressions. The accepted Core
+and integrated gameplay receipts below remain unchanged.
+
 Latest plugin source is 9c930689722a05825609cb9a4b1ae1e57f17c90e.
 Latest compiled runtime is a0d060d6f909fcfadb1c6d66b55c07f62eddbe22.
 All required [46791915844](https://github.com/notPho-Real/ReSkate/actions/runs/46791915844)

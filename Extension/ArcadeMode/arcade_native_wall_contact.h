@@ -1,47 +1,15 @@
 #pragma once
-#include "Extension/Skater/no_bail.h"
+#include "Extension/Skater/native_contacts.h"
 #include "Engine/Game/World/body_hit_identity.h"
 #include "Engine/Game/World/contact_material_read.h"
 #include "arcade_surface_geometry.h"
 #include <array>
 
 namespace dingosdk::arcade_mode::native_wall_contact {
-using Vec=std::array<float,3>;
-enum class Source : std::uint8_t { rig, board };
-struct Contact {
-    body_hit_identity::NativeHandle shape{},body{};
-    Vec point{},normal{};
-    std::uintptr_t other_entity{},world_store{};
-    std::uint32_t bone{},kind{},categories{},packed_material{};
-    bool identity_valid{},categories_known{},static_body{};
-    bool operator==(const Contact&) const = default;
-    // Static body is a native mobility fact. It does not exclude rails, prove
-    // a wall-sized surface, or authorize a rebound by itself.
-};
-struct Snapshot {
-    NoBailSkater owner{};
-    std::uint64_t serial{},sampled_at{},source_serial{};
-    std::uint32_t state{};
-    std::uint32_t physics_thread{};
-    Source source{Source::rig};
-    std::uint32_t state_after{};
-    Vec velocity_after{};
-    bool after_valid{};
-    float seconds{};
-    Vec velocity{};
-    std::array<Contact,64> contacts{};
-    std::size_t count{};
-    bool valid{};
-    // Rig summaries are reset and rebuilt by the original contact processor.
-    // Link its completed publication to the board publication it followed.
-    std::uint64_t board_serial{};
-    std::uintptr_t summaries{};
-    std::array<float,8> impacts{};
-    bool processed{};
-    bool body_report_known{},body_report{};
-    std::array<std::array<float,4>,24> pose_before{};
-    bool pose_before_valid{};
-};
+using native_contacts::Vec;
+using native_contacts::Source;
+using native_contacts::Contact;
+using native_contacts::Snapshot;
 struct SupportMaterial {
     NoBailSkater owner{};
     contact_material_read::Material material{};
@@ -52,17 +20,7 @@ struct SupportMaterial {
 // Passive support can be read by another native worker only when its current
 // board records still exactly match the completed collision publication.
 // This does not grant a collision-response writer or wallplant ownership.
-inline bool same_riding_contact_records(const Snapshot& published,const Snapshot& current) noexcept {
-    if(!published.valid || !published.after_valid || !current.valid || !current.after_valid ||
-       published.source!=Source::board || current.source!=Source::board ||
-       published.owner!=current.owner || published.state!=published.state_after ||
-       current.state!=current.state_after || current.state!=published.state ||
-       (published.state!=100 && published.state!=103) ||
-       !published.count || published.count>published.contacts.size() || current.count!=published.count)return false;
-    for(std::size_t i=0;i<published.count;++i)
-        if(published.contacts[i]!=current.contacts[i])return false;
-    return true;
-}
+using native_contacts::same_riding_contact_records;
 // Same physics thread only, after the original board processor. Names the
 // actual static flat support; no ray, cached fallback, or native material write.
 SupportMaterial board_material(const NoBailSkater& owner,std::uint64_t now) noexcept;

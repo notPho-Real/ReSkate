@@ -1,0 +1,221 @@
+// Complete production producer; only native memory, hooks and OS are controlled.
+#include "Extension/Skater/native_contacts.h"
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <vector>
+namespace test_io {
+using namespace dingosdk;
+std::map<std::uintptr_t,std::vector<unsigned char>> bytes;
+NoBailSkater owner{0x100000,0x200000,0x300000,0x400000,0x500000};
+std::uint64_t clock=1000;std::uint32_t thread=1;
+bool owner_available=true,image_matches=true;
+unsigned native_calls{},reads{},prepares{},enables{};
+std::function<void()> during_original;
+using Processor=void(*)(std::uintptr_t,float,const void*);
+Processor callback{};
+template<class T> void put(std::uintptr_t at,const T& value) {
+    auto& data=bytes[at];data.resize(sizeof(T));std::memcpy(data.data(),&value,sizeof(T));
+}
+void original(std::uintptr_t,float,const void*) {
+    ++native_calls;if(during_original){auto action=std::move(during_original);during_original={};action();}
+}
+}
+namespace dingosdk::memory {
+template<class T> bool peek(std::uintptr_t at,T& value) noexcept {
+    ++test_io::reads;const auto found=test_io::bytes.find(at);
+    if(found==test_io::bytes.end() || found->second.size()!=sizeof(T))return false;
+    std::memcpy(&value,found->second.data(),sizeof(T));return true;
+}
+}
+namespace dingosdk {
+bool no_bail_skater(NoBailSkater& out) noexcept {out=test_io::owner;return test_io::owner_available;}
+namespace supported_build {bool running_image_matches(std::uintptr_t) noexcept{return test_io::image_matches;}}
+enum {HookOk=0};
+struct HookBatch { HookBatch() {} ~HookBatch() {} };
+int hook_prepare(void*,void* replacement,void** original) {
+    ++test_io::prepares;test_io::callback=reinterpret_cast<test_io::Processor>(replacement);
+    *original=reinterpret_cast<void*>(&test_io::original);return HookOk;
+}
+int hook_enable(void*) {++test_io::enables;return HookOk;}
+}
+std::uint64_t GetTickCount64() noexcept {return test_io::clock;}
+std::uint32_t GetCurrentThreadId() noexcept {return test_io::thread;}
+@native_contacts_source@
+namespace legacy_adapter {
+using namespace dingosdk;
+using namespace dingosdk::native_contacts;
+std::mutex mutex;
+std::atomic<bool> permitted{},material_permitted{};
+std::atomic<std::uint64_t> board_subscription{};
+Snapshot latest{},latest_board{};
+std::uint64_t serial{};
+std::array<std::uint64_t,2> source_serials{};
+unsigned reports{};
+std::array<unsigned,2> air_steps{},step_reports{};
+namespace logging {
+enum class Level {info};enum class Channel {skater};
+template<class... T>void log(Level,Channel,const char*,T&&...) {}
+}
+@contact_adapter_publish@
+@contact_adapter_subscription@
+@contact_adapter_enable@
+}
+namespace {
+using namespace dingosdk;
+namespace service=native_contacts;
+namespace c=game::build::v20260929::arcade_wall_contact;
+namespace b=game::build::v20260929::skater_body;
+namespace s=game::build::v20260929::skater_state;
+namespace m=game::build::v20260929::skater_movement;
+namespace p=game::build::v20260929::physics_bodies;
+namespace r=game::build::v20260929::rigid_bodies;
+constexpr std::uintptr_t holder=0x600000,board=0x610000,bodies=0x620000,provider=0x630000;
+constexpr std::uintptr_t owners=0x640000,records=0x650000,world=0x700000,state=0x710000;
+unsigned checks{},invalidations{},publications{};std::uint64_t watched{};
+void check(bool value,const char* why) {++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+void receive(std::uint64_t token,const service::Snapshot& value) noexcept {
+    check(token==watched,"listener receives its own exact subscription");
+    if(!value.valid){++invalidations;return;}
+    ++publications;
+    check(service::riding_support(token,test_io::owner,test_io::clock).serial==value.serial,
+        "completed callback can reenter without deadlock");
+}
+void fingerprints() {
+    using test_io::put;const auto base=test_io::owner.base;
+    for(const auto& pin:c::board_contracts)put(base+pin.rva,pin.bytes);
+    for(const auto& pin:b::contracts)put(base+pin.rva,pin.bytes);
+    for(const auto& pin:{game::build::v20260929::remote_collision::shape_valid,
+            game::build::v20260929::remote_collision::body_valid,r::shape_in_categories,c::motion_fixed_contract})
+        put(base+pin.rva,pin.bytes);
+}
+void fixture() {
+    using test_io::put;const auto base=test_io::owner.base;
+    put(test_io::owner.core+s::board_holder_offset,holder);put(holder+s::board_physics_offset,board);
+    put(board,base+s::board_physics_vtable);put(board+s::physics_bodies_offset,bodies);
+    put(bodies,std::uint32_t{s::board_body_count});put(bodies+s::body_owner_offset,board);
+    put(board+c::board_provider,provider);put(provider,base+c::provider_vtable);
+    put(base+c::provider_vtable+c::provider_getter_slot,base+c::provider_getter);
+    put(provider+c::provider_owners,std::array<std::uintptr_t,2>{owners,owners+c::provider_owner_size});
+    put(owners,board);put(owners+c::provider_contacts,std::array<std::uintptr_t,2>{records,records+c::record_size});
+    put(test_io::owner.context+game::build::v20260929::arcade_native_probe::selected_state,std::uint32_t{100});
+    put(test_io::owner.context+m::context_velocity,service::Vec{3,0,0});
+    put(records+c::normal,service::Vec{0,1,0});put(records+c::point,service::Vec{1,2,3});
+    put(records+c::bone,std::uint32_t{0});put(records+c::shape,body_hit_identity::NativeHandle{world,2,3});
+    put(records+game::build::v20260929::contact_material::packed_other,std::uint32_t{12});
+    put(records+c::own_collidable,std::uintptr_t{0});put(records+c::other_collidable,std::uintptr_t{0});
+    put(records+c::fallback_kind,std::uint32_t{1});put(world+p::store_offset,state);
+    put(state+r::shape_allocated_bits,std::uintptr_t{0x720000});put(0x720000,std::uint8_t{4});
+    put(state+r::shape_generations,std::uintptr_t{0x721000});put(0x721002,std::uint8_t{3});
+    put(state+r::allocated_bits,std::uintptr_t{0x722000});put(0x722000,std::uint8_t{16});
+    put(state+r::body_capacity,std::uint32_t{16});
+    put(world+r::world_body_generations,std::uintptr_t{0x723000});put(0x723010,std::uint32_t{5});
+    put(state+r::shape_body_indices,std::uintptr_t{0x724000});put(0x724008,std::uint32_t{4});
+    put(state+r::dynamic_bits,std::uintptr_t{0x725000});put(0x725000,std::uint8_t{0});
+    put(state+c::keyframed_bits,std::uintptr_t{0x726000});put(0x726000,std::uint8_t{0});
+    put(state+r::shape_categories,std::uintptr_t{0x727000});put(0x727008,std::uint32_t{32});
+}
+}
+int main() {
+    using namespace dingosdk;
+    check(!service::acquire(),"unstarted observer refuses subscription");
+    test_io::image_matches=false;
+    check(!service::start(test_io::owner.base) && !test_io::prepares,"wrong executable cannot hook");
+    test_io::image_matches=true;
+    check(!service::start(test_io::owner.base) && !test_io::prepares,"missing fingerprints cannot hook");
+    fingerprints();
+    check(service::start(test_io::owner.base) && service::start(test_io::owner.base) &&
+        test_io::prepares==1 && test_io::enables==1,"one authenticated original board hook");
+    check(!service::start(test_io::owner.base+1),"one supported image");
+    fixture();test_io::reads=0;test_io::callback(board,1.f/60,nullptr);
+    check(test_io::native_calls==1 && !test_io::reads,"unsubscribed callback performs one native call and no contact reads");
+    auto passive=service::acquire();watched=service::acquire(receive);
+    check(passive && watched && passive!=watched,"independent passive and legacy subscriptions");
+    check(!service::riding_support(passive,test_io::owner,1000).valid,"no pre-activation replay");
+    test_io::callback(board,1.f/60,nullptr);
+    auto value=service::riding_support(passive,test_io::owner,1000);
+    check(value.valid && value.count==1 && value.source==service::Source::board && value.state==100 &&
+        value.state_after==100 && value.after_valid && value.physics_thread==1 && value.seconds==1.f/60,
+        "original completed native transaction");
+    check(value.contacts[0].identity_valid && value.contacts[0].static_body &&
+        value.contacts[0].categories_known && value.contacts[0].categories==32 &&
+        value.contacts[0].body==body_hit_identity::NativeHandle{world,4,5},"authenticated allocated body, generation, mobility and category");
+    check(invalidations==1 && publications==1,"invalidation precedes completion");
+    const auto late=service::acquire();
+    check(!service::riding_support(late,test_io::owner,1000).valid,"new reader cannot borrow another reader's publication");
+    service::release(watched);watched=0;service::release(late);
+    legacy_adapter::enable(true);
+    check(legacy_adapter::board_subscription!=0,"legacy enable acquires separate shared subscription");
+    test_io::callback(board,1.f/60,nullptr);
+    check(legacy_adapter::latest_board.valid && legacy_adapter::latest_board.serial==1 &&
+        legacy_adapter::latest_board.source_serial==1,"legacy adapter retains its own publication serials");
+    const auto legacy_token=legacy_adapter::board_subscription.load();
+    legacy_adapter::enable_materials(true);legacy_adapter::enable(false);
+    check(legacy_adapter::board_subscription==legacy_token && legacy_adapter::latest_board.valid,
+        "materials retains shared legacy subscription after gameplay disabled");
+    legacy_adapter::enable_materials(false);
+    check(!legacy_adapter::board_subscription && !legacy_adapter::latest_board.valid &&
+        service::riding_support(passive,test_io::owner,1000).valid,
+        "disabling both legacy readers does not revoke independent reader");
+    legacy_adapter::enable(true);
+    const auto resumed_token=legacy_adapter::board_subscription.load();
+    legacy_adapter::board_published(legacy_token,value);
+    check(resumed_token && resumed_token!=legacy_token && !legacy_adapter::latest_board.valid,
+        "retired callback cannot publish to resumed legacy adapter");
+    test_io::callback(board,1.f/60,nullptr);
+    check(legacy_adapter::latest_board.valid && legacy_adapter::latest_board.serial==2 &&
+        legacy_adapter::latest_board.source_serial==2,"resumed adapter preserves monotonic legacy serials");
+    legacy_adapter::board_published(legacy_token,{});
+    check(legacy_adapter::latest_board.valid,"retired invalidation cannot clear resumed adapter");
+    test_io::during_original=[] {
+        check(!legacy_adapter::latest_board.valid,"legacy cache invalidated before original response");
+    };
+    test_io::callback(board,1.f/60,nullptr);
+    legacy_adapter::enable(false);
+    check(service::riding_support(passive,test_io::owner,1000).valid,"legacy release preserves independent reader");
+    test_io::thread=2;
+    check(service::riding_support(passive,test_io::owner,1000).valid,"cross-worker exact records corroborate");
+    test_io::put(records+c::point,service::Vec{1,2,4});
+    check(!service::riding_support(passive,test_io::owner,1000).valid,"different contact refused");fixture();
+    test_io::put(0x723010,std::uint32_t{6});
+    check(!service::riding_support(passive,test_io::owner,1000).valid,"recycled body generation refused");fixture();
+    test_io::put(0x725000,std::uint8_t{16});
+    check(!service::riding_support(passive,test_io::owner,1000).valid,"changed mobility refused");fixture();
+    test_io::clock=1100;check(service::riding_support(passive,test_io::owner,1100).valid,"exact100ms bound");
+    test_io::clock=1101;check(!service::riding_support(passive,test_io::owner,1101).valid,"read cannot renew contact");
+    test_io::clock=999;check(!service::riding_support(passive,test_io::owner,999).valid,"future contact refused");
+    test_io::clock=1200;test_io::thread=1;test_io::owner_available=false;
+    test_io::callback(board,1.f/60,nullptr);test_io::owner_available=true;
+    check(!service::riding_support(passive,test_io::owner,1200).valid,"failed capture clears previous publication");
+    test_io::during_original=[] {
+        test_io::put(test_io::owner.context+game::build::v20260929::arcade_native_probe::selected_state,std::uint32_t{103});
+    };
+    test_io::callback(board,1.f/60,nullptr);
+    check(!service::riding_support(passive,test_io::owner,1200).valid,"state transition inside response refuses support");fixture();
+    std::uint64_t replacement{};const auto retired=passive;
+    test_io::during_original=[&]{service::release(retired);replacement=service::acquire();};
+    test_io::callback(board,1.f/60,nullptr);
+    check(replacement && replacement!=retired && !service::riding_support(retired,test_io::owner,1200).valid &&
+        !service::riding_support(replacement,test_io::owner,1200).valid,"replacement during native response cannot inherit transaction");
+    passive=replacement;
+    for(unsigned rate:{30u,60u,120u}) {
+        test_io::clock+=17;test_io::callback(board,1.f/static_cast<float>(rate),nullptr);
+        value=service::riding_support(passive,test_io::owner,test_io::clock);
+        check(value.valid && value.seconds==1.f/static_cast<float>(rate),"preserve original native cadence");
+    }
+    auto foreign=test_io::owner;foreign.context++;
+    check(!service::riding_support(passive,foreign,test_io::clock).valid,"foreign owner refused");
+    test_io::owner_available=false;
+    check(!service::riding_support(passive,test_io::owner,test_io::clock).valid,"same-thread missing owner refused");
+    test_io::owner_available=true;service::release(passive);
+    std::array<std::uint64_t,8> tokens{};
+    for(auto& token:tokens){token=service::acquire();check(token!=0,"bounded reader acquired");}
+    check(!service::acquire(),"reader capacity fails closed");
+    for(const auto token:tokens)service::release(token);
+    const auto before=test_io::reads,original_before=test_io::native_calls;
+    test_io::callback(board,1.f/60,nullptr);
+    check(test_io::native_calls==original_before+1 && test_io::reads==before,"cleanup restores zero-observation native execution");
+    std::cout<<checks<<" native contact observer checks passed\n";
+}
