@@ -76,3 +76,11 @@ if(MSVC)
     target_compile_options(arcade_wallplant_runtime PRIVATE /W4 /WX /permissive- /EHsc)
     target_compile_options(arcade_wallplant_animation PRIVATE /W4 /WX /permissive- /EHsc)
 endif()
+
+# Native asset decoding supplies the offline stance trajectory and support controls.
+add_executable(eclipse_animation "${reskate_root}/Extension/AnimationStudio/Test/eclipse_animation_tests.cpp")
+target_include_directories(eclipse_animation PRIVATE "${reskate_root}")
+if(MSVC)
+    target_compile_options(eclipse_animation PRIVATE /W4 /WX /permissive- /EHsc)
+endif()
+add_test(NAME eclipse_animation COMMAND eclipse_animation)

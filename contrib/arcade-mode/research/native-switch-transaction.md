@@ -1634,3 +1634,41 @@ existing portable native-memory/logging boundary. These tests include missing,
 local and inherited property observations, Boolean false values and both clip
 policies at30/60/120Hz; they do not execute a native clip or prove stance support.
 Exact Windows compilation of these additions remains pending.
+
+### Corrected compressed channel ranges
+
+Source4385f655 passes all57 targeted Windows suites in CI46877687133. No new
+runtime DLL was built or installed. S21 attempt5 closed before any setup input
+or pose request because its compositor focus check refused; Core restored the
+prior installation/profile exactly and preserved205 rollback snapshots.
+
+Comparing the retained S20 controls against decoded authored channels exposed
+a decoder defect. The retained private decoder predates the integrated vector
+range correction. The integrated scalar decoder also treated the second
+quantization value as an endpoint. Supported native scalar reader116C850 uses
+bias plus normalized encoded value times range in both8-bit and16-bit paths.
+The two-key inline case instead stores actual endpoints. Vector reader116D220
+uses the same range semantics for compressed channels. The owning route is
+clip10ECD40,10D5A70, interface118A200, job118B5E0, processor1170230 and116C3F0.
+
+The production parser now decodes scalar ranges correctly. Its existing pure
+decoder is shared with a focused offline test, without a second implementation
+or game data fixture. All172 strict-warning ASan/UBSan checks pass across
+compressed8/16-bit, raw and inline scalar/vector forms, both time formats,
+nonzero minima, malformed/truncated data and duplicate keys. Exact Windows
+validation of this correction is pending.
+
+Corrected decoding of the two retained push-transition resources preserves
+their earlier foot-order results. For selected clip2411, maximum sampled
+foot-to-board coordinate correction is0.190243m, while right-minus-left
+longitudinal separation changes by less than2e-16m. The corrected authored-only
+mirror model still reverses the foot trajectory with fixed board basis; its
+inactive inputs remain rig defaults, not an observed native job. Eight
+full-weight S20 samples match the corrected paired controls on the following
+native job within6.89e-8; the previous decoder differs by up to0.444444418.
+This is decoding corroboration, not atomic support or stance commitment.
+
+Prior absolute geometry and support-control curves are superseded by this
+correction; original artifacts remain preserved. The source-matched left-leading
+trial remains relevant, with unchanged input, clip and DLL, but its handoff is
+held for independent reconciliation review. Production RT remains unavailable.

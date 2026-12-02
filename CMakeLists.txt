@@ -445,6 +445,9 @@ if(DINGOSDK_BUILD_ANIMATION_STUDIO_TESTS)
     target_include_directories(dingosdk_animation_studio_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     target_link_libraries(dingosdk_animation_studio_tests PRIVATE dingosdk_json)
     add_test(NAME animation_studio COMMAND dingosdk_animation_studio_tests)
+    add_executable(dingosdk_eclipse_animation_tests Extension/AnimationStudio/Test/eclipse_animation_tests.cpp)
+    target_include_directories(dingosdk_eclipse_animation_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME eclipse_animation COMMAND dingosdk_eclipse_animation_tests)
     # An arm reaching (reskate.skater.reach) on a made-up pose.
     add_executable(dingosdk_arm_reach_tests Extension/Skater/Test/arm_reach_tests.cpp Extension/Skater/arm_reach.cpp
         Extension/AnimationStudio/anim_core.cpp)
