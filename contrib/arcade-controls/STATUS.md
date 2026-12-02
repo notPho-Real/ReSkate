@@ -455,6 +455,38 @@ d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
 
+### S21 attempt 7 — bounded preparation refused; exact failure sample missing
+
+The frozen diagnostic source 0ab9922a and DLL 1b7978a8 were unchanged.
+Startup, exact loaded-image/map checks, stationary mounting and the stationary
+negative control passed. After the normal push, 12 external observations over
+about 211 ms refused the measured posture. The contact/basis admission guard
+then asserted before any positive pose request. All 79 collector samples are
+retained; no native pose BEGIN occurred and no second native trial ran.
+
+The exact observation that tripped that assertion was not retained. Nearby
+collector samples report state 100, both contact bits and no disqualifying basis
+bit. This is an instrumentation gap and source-admission refusal, not demonstrated
+loss of native support or evidence about the stance actuator. The independent
+engineer owns offline comparison and preserving failed observations before any
+future experiment; no physical threshold was relaxed.
+
+Runner-only corrections fixed stale session-specific preference backup/lease
+bindings after snapshot reuse was safely refused before preference mutation.
+All 27 new path checks pass. A compact transport encoding reproduces the exact
+reviewed worker bytes within the existing command limit; native code and timing
+are unchanged. Both local pre-transport refusals remain in the private evidence.
+
+Exact original source 7c2cd257 and DLL 02a21a49, raw database/WAL/SHM,
+preferences, settings, launcher and score state are restored. All 206 previous
+rollback records and the new record 207 are verified. Both processes stopped;
+exclusive authority is revoked and no trial is queued.
+
+Private capture SHA256:
+8fb483ede550a0f0f7bef2e89a7b340ee8ad064a9c50f03249025862c3f9a9f9.
+Closure SHA256:
+ee463011bbc0a3a99438b324daf490202b61a4bcc17a3fe263c1e0e96cb5875b.
+
 ## Isolated Switch handoff S20 — closed
 
 The separate engineer's diagnostic used source
