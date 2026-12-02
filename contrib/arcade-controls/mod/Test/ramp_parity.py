@@ -50,8 +50,12 @@ local function step()
                     identity_valid=true,static_body=true,categories_known=true,owner_known=true}}}}
 end
 for _,rate in {30,60,120} do
-    local row=step();row.seconds=1/rate;row.contacts.seconds=1/rate
+    local row=step();row.seconds=1/rate;row.contacts.seconds=math.floor(1000000000/rate)*1e-9
     assert(Ramp.from_step(row)~=nil);checks+=1
+end
+for _,delta in {0,8*2^-23,9*2^-23} do
+    local row=step();row.seconds=.03125;row.contacts.seconds=row.seconds+delta
+    assert((Ramp.from_step(row)~=nil)==(delta<=8*2^-23));checks+=1
 end
 for fault=1,16 do
     local row=step()

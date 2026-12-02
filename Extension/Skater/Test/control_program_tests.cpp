@@ -7,6 +7,7 @@
 #include "Extension/Skater/trick_gestures.h"
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
+#include "Engine/Game/Settings/simulation_time.h"
 #include <set>
 #include <cstdlib>
 #include <iostream>
@@ -886,6 +887,12 @@ int main(){
         check(fixture::motion_reads==stopped_reads && !program::steps("test",motion_cursor,base+31),
             "OFF revokes motion observation and retained access");
     }
+    for(float delta:{0.f,8*std::numeric_limits<float>::epsilon(),9*std::numeric_limits<float>::epsilon()})
+        check(simulation_time::same_step(.03125f,.03125f+delta)==
+            (delta<=8*std::numeric_limits<float>::epsilon()),
+            "native timestep comparison retains the accepted float tolerance boundary");
+    for(float invalid_step:{0.f,-.01f,1.01f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()})
+        check(!simulation_time::same_step(.03125f,invalid_step),"invalid timesteps cannot corroborate native contacts");
     // The shared producer is tested separately with actual native reads.
     // Here verify program ownership and original interval retention.
     for(unsigned rate:{30u,60u,120u}) {
@@ -908,14 +915,14 @@ int main(){
             contact_fixture::active.size()==1,"opt-in owns one independent contact subscription");
         contact_cursor=program::status("test")->physics_cursor;
         auto& data=contact_fixture::value;data={};data.known=true;data.publication=17;
-        data.sampled_at=base+4;data.seconds=1.f/static_cast<float>(rate);
+        data.sampled_at=base+4;data.seconds=simulation_time::step_seconds(rate);
         data.state=data.state_after=100;data.count=1;data.contacts[0].point={1,2,3};
         fixture::step(base+5,rate);
         contacts_page=program::steps("test",contact_cursor,base+6);
         check(contacts_page->count==1 && contacts_page->rows[0].contacts.known &&
             contacts_page->rows[0].contacts.publication==17 && contacts_page->rows[0].contacts.sampled_at==base+4 &&
             contacts_page->rows[0].contacts.contacts[0].point==std::array<float,3>{1,2,3},
-            "history retains completed native publication identity and age without retagging");
+            "history retains original publication and native quantized timestep without retagging");
         data.contacts[0].point={9,9,9};
         check(program::steps("test",contact_cursor,base+7)->rows[0].contacts.contacts[0].point[0]==1 &&
             contact_fixture::reads==reads+1,"client reads neither resample nor replace retained contacts");

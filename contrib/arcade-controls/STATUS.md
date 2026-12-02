@@ -23,16 +23,22 @@ are copied on the heap.
 
 Verification: eleven affected local suites pass. The production contact observer,
 projection and actual legacy adapter pass57 strict ASan/UBSan checks; the native
-control program passes43,017. Lua ramp parity and history-adapter checks total
-3,588. Native root/reference readers reject invalid pools, changed owners and
+control program passes43,025. Lua ramp parity and history-adapter checks total
+3,591. Native root/reference readers reject invalid pools, changed owners and
 bad matrices. Actual Lua API and permission-denial test translation units compile
 locally; their Windows execution is pending for this connection.
+
+A source review caught a migration-only mismatch: exact float equality at the
+new contact/history join was stricter than the accepted native path. The join
+and Lua adapter now retain its eight-float-epsilon tolerance. Native quantized
+30/60/120 Hz intervals and rejection immediately outside the bound are tested.
+This is not a new input delay or an enlarged physical acceptance threshold.
 
 The preceding observer extraction is published as
 ecabadcec4043e009e1cd1789bef58638bdca360,
 [CI46800801877](https://github.com/notPho-Real/ReSkate/actions/runs/46800801877).
-Targeted, policy, Linux and Mac gates passed; full Windows tests and runtime
-compilation were still running at this checkpoint. No new DLL identity or
+Targeted, policy, Linux, Mac and full Windows test gates passed; runtime
+compilation was still running at this checkpoint. No new DLL identity or
 native gameplay acceptance is claimed. No Deck session was opened.
 
 Remaining: finish Lua vert flight/landing policy and its connection to bounded

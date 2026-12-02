@@ -486,7 +486,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         // completed contact transaction as if it happened in this callback.
         if(contacts.known && contacts.sampled_at<=current.sampled_at &&
            contacts.state==current.state && contacts.state_after==current.state &&
-           contacts.seconds==observation.seconds)interval.contacts=contacts;
+           simulation_time::same_step(contacts.seconds,observation.seconds))interval.contacts=contacts;
     }
     if(balance)interval.balance=balance->receipt(current.sampled_at);
     interval.input=captured;

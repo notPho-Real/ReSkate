@@ -63,13 +63,17 @@ end
 function Ramp.riding(state,contacts)
     return (state==100 or state==103) and (contacts==0x4000 or contacts==0x8000 or contacts==0xc000)
 end
+local function same_step(a,b)
+    return type(a)=="number" and type(b)=="number" and a>0 and b>0 and a<=1 and b<=1
+        and math.abs(f(f(a)-f(b)))<=8*2^-23
+end
 -- The SDK groups identities only within this original publication. These
 -- copied facts may qualify origin geometry; they cannot authorize movement.
 function Ramp.from_step(row)
     if type(row)~="table" then return nil end
     local m,c,n=row.motion,row.contacts,row.context
     if not m or not m.known or not m.root_known or not c or not c.known or not n
-        or c.state~=n.state or c.state_after~=n.state or c.seconds~=row.seconds
+        or c.state~=n.state or c.state_after~=n.state or not same_step(c.seconds,row.seconds)
         or type(c.sampled_at)~="number" or type(row.at)~="number" or c.sampled_at>row.at
         or row.at-c.sampled_at>100 or not Ramp.riding(n.state,n.contacts)
         or type(c.records)~="table" or #c.records>64 then return nil end
