@@ -1202,3 +1202,26 @@ The extracted actual callback/port/reader fixture passes26 sanitizer checks;
 removing the port propagation makes that fixture fail. Platform boundaries are
 stubbed locally. Windows validation remains pending for this checkpoint. No
 commit write, native consumer authority or ground RT availability is added.
+
+
+### Physical commitment and independent native receipt clocks
+
+The coordinator now rejects a native commitment receipt until the current
+original physics observation places the target foot ahead along world travel.
+Positive animation advancement and changed native labels cannot replace that
+physical boundary; side-by-side or unchanged source feet refuse commitment.
+
+The S16 capture contains46 native job rows,11 with clip composition. All46
+before/after snapshots retain the same physics source; those source reads
+precede their jobs by13..99ms. The coordinator therefore retains each receipt
+with its actual source step and timestamp while later physics observations
+advance. Future/rewound sources and timestamps refuse; input polls cannot renew
+the native lease or create another animation job. Persistent physical checks
+continue after native exit without fabricating further clip execution.
+
+The focused suite passes6,852 strict/sanitizer checks. Both directions and
+preferred stances reject premature physical commitment;30/60/120Hz cases
+cover intervening physics steps, native exit persistence and stale receipts.
+Private negative controls fail when either the physical boundary is removed or
+the old synchronous-step requirement is restored. These are coordinator tests,
+not native acceptance; no actuator is enabled and the frozen S17 DLL is unchanged.

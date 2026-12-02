@@ -108,6 +108,7 @@ struct StanceNativeOperations {
 };
 struct StanceNativeObservation {
     StanceTransactionOwner owner{};
+    // Physics source borrowed by this native receipt, not the consumer polling step.
     std::uint64_t serial{},physics_step{},observed_at{};
     std::uintptr_t graph{},actor{};
     float animation_tick{};
@@ -142,6 +143,7 @@ public:
         if(!port.request(plan_)){plan_={};return false;}
         capabilities_=capabilities;phase_=StanceTransactionPhase::requested;
         last_poll_=now;last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
+        last_observation_step_=last_observation_at_=0;
         graph_=actor_=clip_asset_=0;job_serial_=0;instance_retired_=false;advanced_=committed_=exited_=false;native_tick_=0;
         commit_step_=exit_step_=settled_at_=settled_step_=stable_steps_=0;
         cleanup_completion_=false;return true;
@@ -173,9 +175,14 @@ public:
         }
         const auto observation=port.observe(plan_);
         if(observation.serial!=plan_.serial || observation.owner!=plan_.owner ||
-           observation.physics_step!=last_step_ || observation.observed_at>now ||
+           observation.physics_step<plan_.start_step || observation.physics_step>last_step_ ||
+           observation.physics_step<last_observation_step_ || observation.observed_at<plan_.requested_at ||
+           observation.observed_at<last_observation_at_ || observation.observed_at>now ||
            now-observation.observed_at>InputTiming::native_sample_lease_ms ||
            !std::isfinite(observation.animation_tick)){cancel(StanceStop::invalid_native_evidence,now,port);return;}
+        // A real animation job can precede the current physics step. Retain its
+        // original source/time; polling cannot manufacture another job or lease.
+        last_observation_step_=observation.physics_step;last_observation_at_=observation.observed_at;
         if(observation.cancelled){cancel(StanceStop::native_cancelled,now,port);return;}
         if(observation.animation_active) {
             const bool scoped=observation.job_serial!=0;
@@ -202,7 +209,8 @@ public:
         }
         if(observation.commit_event) {
             if(!advanced_ || !actor_ || observation.actor!=actor_ || observation.graph!=graph_ ||
-               observation.source_snapshot!=plan_.source || observation.committed_stance!=plan_.target) {
+               observation.source_snapshot!=plan_.source || observation.committed_stance!=plan_.target ||
+               frame.physical.leading()!=plan_.target.leading()) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;
             }
             if(!committed_){committed_=true;commit_step_=last_step_;phase_=StanceTransactionPhase::committed;}
@@ -285,6 +293,7 @@ private:
     StanceStop stop_{};
     std::uint64_t serial_{},retired_sequence_{},last_poll_{},last_step_{},last_sample_{},commit_step_{},exit_step_{};
     std::uint64_t settled_at_{},settled_step_{},stable_steps_{},cleanup_started_{},cleanup_polled_{};
+    std::uint64_t last_observation_step_{},last_observation_at_{};
     std::uintptr_t graph_{},actor_{},clip_asset_{};
     std::uint64_t job_serial_{};
     bool instance_retired_{};

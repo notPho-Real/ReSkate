@@ -70,7 +70,7 @@ struct Fixture {
     void reach_exit(unsigned dt=16) {
         require(start(),"valid original RT is admitted");advance(dt,0);advance(dt,1);
         current.stance=current.interpretation=transaction.plan().target;
-        advance(dt,2,true,true);pose(transaction.plan().target.leading());advance(dt,3,true,false,true);
+        pose(transaction.plan().target.leading());advance(dt,2,true,true);advance(dt,3,true,false,true);
         require(transaction.phase()==StanceTransactionPhase::settling,"native exit still requires persistent physical/consumer evidence");
     }
 };
@@ -105,7 +105,7 @@ inline unsigned run() {
         };
         sample(10,20,0x60000);sample(11,22,0x61000);
         f.current.stance=f.current.interpretation=f.transaction.plan().target;
-        sample(12,24,0x60000,true);f.pose(f.transaction.plan().target.leading());sample(13,26,0x62000,false,true);
+        f.pose(f.transaction.plan().target.leading());sample(12,24,0x60000,true);sample(13,26,0x62000,false,true);
         require(f.transaction.phase()==StanceTransactionPhase::settling,"retired native instances keep one clip transaction without inventing a persistent actor");
         for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,13,false);
         require(f.transaction.phase()==StanceTransactionPhase::completed,"scoped execution still requires persistent physical and consumer proof");
@@ -127,6 +127,70 @@ inline unsigned run() {
         f.poll();require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1,
                         "unretired, foreign, rewound, duplicate-advanced or forged exit receipts cannot continue a scoped clip transaction");
     }
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u})for(unsigned physical=0;physical<3;++physical) {
+        Fixture f(preferred,relative);const unsigned dt=1000/hz;
+        require(f.start(),"physical commitment boundary admits the original source");
+        f.advance(dt,10);f.advance(dt,11);
+        f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        if(physical==1)f.current.physical.left_foot=f.current.physical.right_foot;
+        if(physical==2)f.pose(f.transaction.plan().target.leading());
+        f.advance(dt,12,true,true);
+        require(physical==2 ? f.transaction.phase()==StanceTransactionPhase::committed :
+            f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1 && !f.port.releases,
+            "a native commit requires measured target feet; a label or side-by-side feet cannot supply it");
+    }
+    // Native jobs borrow the most recent original physics observation. Polls
+    // after the next physics callback must not relabel that source or cancel it.
+    for(const unsigned hz:{30u,60u,120u})for(unsigned gap:{1u,2u,3u}) {
+        Fixture f;const unsigned dt=1000/hz;require(f.start(),"independent native clock fixture");
+        const auto physical_step=[&] {
+            f.now+=dt;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+            f.current.physical.physics_step=f.current.native.physics_step;
+        };
+        const auto job=[&](float tick,bool commit=false,bool exit=false) {
+            f.port.observation={f.current.owner,f.transaction.plan().serial,f.current.native.physics_step,f.now,
+                0x50000,0x60000,tick,f.transaction.plan().source,f.transaction.plan().target,true,commit,exit};
+            f.port.observation.clip_asset=0x70000;
+            // Each actual job gets a new serial; consumer polls keep it unchanged.
+            f.port.observation.job_serial=static_cast<std::uint64_t>(tick)+1;
+            f.port.observation.instance_retired=true;
+        };
+        job(10);for(unsigned i=0;i<gap;++i){physical_step();f.poll();}
+        require(f.transaction.phase()==StanceTransactionPhase::animating,"earlier source step remains a valid native receipt");
+        const auto first=f.port.observation;
+        require(first.physics_step==f.transaction.plan().start_step && first.observed_at==f.transaction.plan().requested_at,
+                "polling does not renew a retained native receipt");
+        job(12);physical_step();f.poll();
+        f.pose(f.transaction.plan().target.leading());f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        job(14,true);physical_step();f.poll();job(16,false,true);physical_step();f.poll();
+        const auto exit_receipt=f.port.observation;
+        for(unsigned i=0;i<20 && f.transaction.owns_input();++i){physical_step();f.poll();}
+        require(f.transaction.phase()==StanceTransactionPhase::completed && f.port.releases==1,
+                "fresh physical persistence completes without inventing animation jobs after native exit");
+        require(f.port.observation.observed_at==exit_receipt.observed_at && f.port.observation.physics_step==exit_receipt.physics_step,
+                "persistence preserves the real native exit source and timestamp");
+    }
+    for(unsigned fault=0;fault<5;++fault) {
+        Fixture f;require(f.start(),"native receipt clock rejection fixture");f.advance(16,10);
+        f.sample(16,12);
+        if(fault==0)f.port.observation.physics_step=f.current.native.physics_step+1;
+        if(fault==1)f.port.observation.physics_step=f.transaction.plan().start_step;
+        if(fault==2)f.port.observation.observed_at=f.now+1;
+        if(fault==3)f.port.observation.observed_at=f.transaction.plan().requested_at;
+        if(fault==4)f.port.observation.physics_step=0;
+        f.poll();require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1,
+                        "future or rewound native receipt time/source is refused");
+    }
+    {Fixture f;require(f.start(),"native receipt expiry fixture");f.advance(16,10);
+     const auto receipt=f.port.observation;
+     for(unsigned i=0;i<20 && f.transaction.owns_input();++i) {
+         f.now+=16;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+         f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+     }
+     require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1 &&
+             f.port.observation.observed_at==receipt.observed_at,"fresh input cannot renew an expired animation receipt");}
     for(unsigned unavailable=0;unavailable<9;++unavailable) {
         Fixture f;
         if(unavailable==0)f.port.capabilities.request=false;
@@ -232,7 +296,8 @@ inline unsigned run() {
     for(unsigned phase=0;phase<4;++phase) {
         Fixture f;require(f.start(),"OFF lifecycle fixture");
         if(phase>=1){f.advance(16,0);f.advance(16,1);}
-        if(phase>=2){f.current.stance=f.current.interpretation=f.transaction.plan().target;f.advance(16,2,true,true);}
+        if(phase>=2){f.current.stance=f.current.interpretation=f.transaction.plan().target;
+            f.pose(f.transaction.plan().target.leading());f.advance(16,2,true,true);}
         if(phase>=3){f.pose(f.transaction.plan().target.leading());f.advance(16,3,true,false,true);}
         const auto stance=f.current.stance;f.port.cleanup=StanceCleanup::native_owner_released;
         f.transaction.cancel(StanceStop::off,f.now,f.port);
