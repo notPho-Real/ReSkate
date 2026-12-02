@@ -6,6 +6,13 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The flight controller now also retains the accepted ramp-relative direction
+and estimates gravity only from consecutive original physics intervals.
+Horizontal impulses, cadence gaps and changed gravity follow the retained
+native policy. The strict-warning ASan/UBSan oracle and real Luau controller
+pass 1,055,183 combined checks at 30/60/120 Hz. This completes these policy
+inputs; it does not add a native trajectory writer or grant execution.
+
 The Luau Level Out velocity and orientation proposals now match the retained
 native implementation, including zero-speed apex behavior, descending motion,
 the existing kinetic/impulse limits and the 2.5 rad/s orientation limit.

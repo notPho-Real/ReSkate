@@ -9,6 +9,13 @@ local function f(x) buffer.writef32(scratch,0,x);return buffer.readf32(scratch,0
 local function sub(a,b) return {f(a[1]-b[1]),f(a[2]-b[2]),f(a[3]-b[3])} end
 local function dot(a,b) return f(f(f(a[1]*b[1])+f(a[2]*b[2]))+f(a[3]*b[3])) end
 local function length(v) return f(math.sqrt(dot(v,v))) end
+local function horizontal(v)
+    local result={v[1],0,v[3]}
+    local size=length(result)
+    if size~=size or size==math.huge or size<f(.00001) then return {0,0,0} end
+    for i=1,3 do result[i]=f(result[i]/size) end
+    return result
+end
 local function finite(v)
     if type(v)~="table" then return false end
     for i=1,3 do if type(v[i])~="number" or v[i]~=v[i] or math.abs(v[i])>100000 then return false end end
@@ -64,11 +71,13 @@ local function idle_actor(n,prior)
     return n.flip_known and n.flip_id==-1 and n.selection_revision~="0"
         and prior.flip_known and prior.flip_id==-1 and n.selection_revision==prior.selection_revision
 end
-function Takeoff.new() return setmetatable({phase="idle",transition_at=0,unavailable_at=0,landing=Landing.new()},Takeoff) end
+function Takeoff.new() return setmetatable({phase="idle",transition_at=0,unavailable_at=0,landing=Landing.new(),
+    travel_direction={0,0,0},measured_gravity=0,gravity_samples=0},Takeoff) end
 function Takeoff:reset()
     clear_publications(self)
     self.phase="idle";self.transition_at=0;self.unavailable_at=0;self.landing_gap=nil;self.landing:reset()
     self.previous,self.origin,self.lip,self.takeoff=nil,nil,nil,nil
+    self.travel_direction={0,0,0};self.measured_gravity=0;self.gravity_samples=0
 end
 function Takeoff:cancel()
     clear_publications(self)
@@ -79,6 +88,8 @@ function Takeoff:same_flight(n)
     return start and n.valid and same_owner(n,start) and n.airborne
         and n.airborne_episode==start.airborne_episode and n.air_departure==start.air_departure or false
 end
+function Takeoff:direction() return copy(self.travel_direction) end
+function Takeoff:gravity() return if self.gravity_samples>=2 then self.measured_gravity else 0 end
 function Takeoff:eligible(n,now)
     return self.phase=="native_air" and self:same_flight(n) and n.sampled_at>self.unavailable_at and now>=n.sampled_at
         and now-n.sampled_at<=150 and now>=self.takeoff.native.sampled_at
@@ -422,6 +433,7 @@ function Takeoff:observe(value)
     if self.landing.contact or not self.landing.takeoff then self.landing_gap=nil end
     local ramp=value.native_ramp
     if not n.airborne then
+        self.measured_gravity=0;self.gravity_samples=0
         local before=prior and prior.native_ramp
         if ramp and value.supported and before and prior.supported and not prior.native.airborne
             and n.sampled_at>=prior.native.sampled_at and n.sampled_at-prior.native.sampled_at<=100
@@ -465,8 +477,21 @@ function Takeoff:observe(value)
             and (confirmed_takeoff or n.sampled_at-lip.native.sampled_at<=100) and n.airborne_started_at-lip.native.sampled_at<=100
             and value.velocity[2]>2 and not n.rail_family and n.mode<=2 then
             self.takeoff=copy(value);self.phase="native_air";self.landing:begin(value)
+            self.travel_direction=horizontal(self.origin.normal)
+            for i=1,3 do self.travel_direction[i]=-self.travel_direction[i] end
         else self:cancel() end
     elseif self.phase=="native_air" and not self:same_flight(n) then self:cancel() end
+    if self.phase=="native_air" and prior and prior.native.airborne and distance(n.step,prior.native.step)==1 then
+        local dv=sub(prior.velocity,value.velocity)
+        local measured=f(dv[2]/value.seconds)
+        local across=f(math.sqrt(dv[1]^2+dv[3]^2))
+        if across<f(.15) and measured>=3 and measured<=60 then
+            if self.gravity_samples==0 or math.abs(f(measured-self.measured_gravity))<2 then
+                self.measured_gravity=f(f(f(self.measured_gravity*self.gravity_samples)+measured)/(self.gravity_samples+1))
+                self.gravity_samples=math.min(self.gravity_samples+1,16)
+            else self.measured_gravity=measured;self.gravity_samples=1 end
+        else self.gravity_samples=0;self.measured_gravity=0 end
+    end
     self.previous=copy(value)
     return self.phase
 end

@@ -83,6 +83,10 @@ for case,scenario in cases do
             actual=controller.phase
         else actual=controller:observe(event.value) end
         local label=" case "..case.." event "..index
+        local direction=controller:direction()
+        for i=1,3 do assert(math.abs(direction[i]-event.direction[i])<=.000001,"flight direction"..label);checks+=1 end
+        assert(math.abs(controller:gravity()-event.gravity)<=.00001,"original gravity"..label);checks+=1
+        direction[1]=999 -- Returned direction must not mutate retained policy.
         assert(actual==event.phase,"phase mismatch"..label..": "..actual.." / "..event.phase);checks+=1
         for i,age in {0,150,151,4000,4001} do
             local n=event.value.native

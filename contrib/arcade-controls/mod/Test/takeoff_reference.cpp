@@ -63,7 +63,9 @@ void event(VertAirController& controller,const VertObservation& o,
     case VertPhase::cancelled:phase="cancelled";break;
     default:break;
     }
-    std::printf("},phase='%s',eligible={",phase);
+    std::printf("},direction=");vector(controller.direction());
+    std::printf(",gravity=");number(controller.gravity());
+    std::printf(",phase='%s',eligible={",phase);
     for(const auto age:{0U,150U,151U,4000U,4001U})
         std::printf("%s,",boolean(controller.eligible(n,n.sampled_at+age)));
     std::printf("},landing={takeoff=%s,contact=%s,support_at=%llu,ready=%s,available=%s},triggers={",
@@ -350,6 +352,33 @@ int main() {
         if(fault==21)++n.air_departure;
         o.supported=false;o.native_ramp={};event(controller,o);
         ++n.physics_step;n.sampled_at+=tick;event(controller,o);
+        std::puts("}},");
+    }
+
+    // Consecutive original AIR samples establish gravity; gaps and native
+    // horizontal impulses invalidate that estimate without inventing steps.
+    for(unsigned rate:{30U,60U,120U}) {
+        VertObservation o;auto& n=o.native;
+        n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=1;n.physics_step=1;
+        n.sampled_at=1000;n.state=100;n.mode=1;n.contacts=0xc000;n.physics_seconds=1.f/static_cast<float>(rate);
+        n.flip_known=true;n.flip_id=-1;n.selection_object=99;
+        o.enabled=o.supported=true;o.position={12,4.8f,-32};o.velocity={4,6.928203f,0};
+        ramp(o,{-.8660254f,.5f,0});VertAirController controller;
+        std::puts("{events={");event(controller,o);
+        ++n.physics_step;n.sampled_at+=1000/rate;o.position[1]+=.2f;o.velocity={2,8,0};
+        ramp(o,{-.9701425f,.2425356f,0});event(controller,o);
+        ++n.physics_step;n.sampled_at+=1000/rate;n.state=200;n.contacts=0;n.airborne=true;
+        n.airborne_episode=n.air_departure=1;n.airborne_started_known=true;n.airborne_started_at=n.sampled_at;
+        o.supported=false;o.native_ramp={};event(controller,o);
+        for(unsigned step=0;step<40;++step) {
+            ++n.physics_step;n.sampled_at+=1000/rate;n.state=201;n.mode=2;
+            const float gravity=step<20?9.81f:14.f;
+            o.position=vert_math::position(o.position,o.velocity,gravity,n.physics_seconds);
+            o.velocity[1]-=gravity*n.physics_seconds;
+            if(step==10)o.velocity[0]+=.2f;
+            if(step==15){++n.physics_step;n.sampled_at+=1000/rate;}
+            event(controller,o);
+        }
         std::puts("}},");
     }
 
