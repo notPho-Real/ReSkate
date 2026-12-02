@@ -6,6 +6,22 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The fixed Luau program now declares LB/RB preparation and airborne rotation
+through bounded native left-stick mappings in the existing input engine.
+Ground preparation emits no rotation; fresh AIR presses have no preparation
+delay. Landing, expired preparation and ownership loss retire the original hold.
+Opposed buttons and native action ownership cannot deliver two commands.
+The source uses no additional physics writer, input hook or angular-velocity
+override. Rejected edges cannot become delayed commands after a conflict clears.
+
+The production input service passes 73,670 checks, including 30/60/120 Hz,
+long holds, immediate AIR presses, strict preparation boundaries, rejected-edge
+retirement, cancellation and complete stock-packet restoration. All four affected
+actual-Luau suites pass. The API and included host fixture compile with warnings
+as errors; the latter tests malformed declarations and independent permission
+denial. Windows host execution and exact-candidate native rotation/stance
+acceptance remain pending. This migration does not reopen the accepted historical baseline.
+
 
 The activated package had an installation blocker: its original motion/contact
 subscription requires both `events.physics` and `events.physics.geometry`, but
@@ -22,8 +38,10 @@ successfully. Its separate generated preflight-fixture failure was fixed in
 `41cb4e9201625129de986bf2a18b9bee3c64a79e`.
 Corrected development run
 [46963412903](https://github.com/notPho-Real/ReSkate/actions/runs/46963412903)
-has passed policy, targeted and Linux/macOS checks; Windows runtime/preflight
-were still running at this checkpoint. No new candidate has been installed.
+completed successfully, including Windows runtime/preflight. Its source is
+41cb4e9201625129de986bf2a18b9bee3c64a79e; Deck artifact 15652432089
+has archive SHA256 8743587c096570b570777a2d6bc593b4c1ee59f1b4fe61992a0fbdac25d5f3c5.
+No new Core candidate has been installed.
 
 
 Full integration run [46954079161](https://github.com/notPho-Real/ReSkate/actions/runs/46954079161)
@@ -65,7 +83,7 @@ is published; a planted entry and generic AIR submission cannot share a callback
 The full Windows build of the preceding source subsequently passed. Corrected
 development runtime/preflight validation is required before installation.
 
-The standalone gameplay package is from
+The preceding standalone gameplay package is from
 `57b8d9135a6a0cc41c830e1e514bc848d76d2950`. Its archive contains exactly 29
 allowlisted files, 67,072 bytes; SHA256
 `9c6bc1c76aef2363d289cf320034940bbd09570575d49c471c96d2ddb4cdc447`.
@@ -91,9 +109,11 @@ single-activation, OFF, owner loss and cleanup.
 Packaging includes the complete required module closure and excludes tests and
 private artifacts. This does not enable the historical C++ gameplay mode.
 
-Remaining migration gates: complete the still-unconnected wallplant/Casper and
-aerial-rotation policies, then verify the exact compiled candidate and package
-in game, including native banking and compound combos. The new API/backend and Luau handoff have no native
+The next candidate validation gate is the exact compiled runtime and actual Luau
+package in game, including native banking, compound combos, ordinary-180 stance,
+steering and restoration. Wallplant/Casper policy migration remains unfinished
+and disabled in this package, with development implementations preserved.
+These optional features are not represented as migrated or accepted. The new API/backend and Luau handoff have no native
 acceptance yet. Dedicated grounded Switch remains independent and is not the
 initial POC gate.
 
@@ -756,6 +776,32 @@ Both processes are stopped and diagnostic authority is revoked. Closure SHA256:
 d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
+
+### S23 attempt 3 — native foot exchange observed; persistent Switch still unverified
+
+The bounded observer correction reused source
+3309eb2343642a63289b4f3715add7575b4a0b7c and DLL SHA256
+6ea642dc42bcd99c047937f119080366bf98c6b5bd5b83bb4b260a6c0765cc5a.
+It retained 77 complete source-admission snapshots (eight ready), 275 samples and
+1,514 diagnostic records, with no worker/observer error. One complete native
+BEGIN/END interval ran through parent transaction 380. Independent physical
+leading-foot crossing was observed on steps 2721–2729; speed and board/travel
+direction remained coherent. Normal restoration followed the bounded interval.
+
+This is a positive native pose/foot-placement reference, not accepted persistent
+Switch: persistent stance commitment was disabled, physical support remains
+unverified, and per-line diagnostic draining is not proven complete. Raw receipt
+SHA256 is b2e62b5e0c7c9838fb4ca2486fef00d101d4fd8cb6cd25792af6021ecc0ae103;
+parent analysis is 5408af497e1ae74dfd56c3f57e9fd9ab65d917f9b3dfb237c70aef1a93b9a599.
+The independent Switch engineer owns the next actuator work; it is not integrated.
+
+The exclusive session is closed. Exact restoration returned source
+7c2cd2576b468baa6110f87058108fcf71fe6a6a and DLL SHA256
+02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6,
+including settings, installation receipt, profile database and score state.
+Both game processes stopped; 212 rollback sets remain preserved. Closure receipt:
+d0998af64dd53f568e8966687de9823de3e771676d0e852a158321f49cf3a7f1.
+This did not rerun or modify the accepted Core combo baseline.
 
 ### S23 attempt 2 — bounded source readiness expired; exact baseline restored
 

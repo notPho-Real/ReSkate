@@ -23,8 +23,14 @@ accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
 assert(definition.observe_motion == true)
-assert(definition.controller == 2 and definition.capture_buttons == 0xf000 and definition.capture_axes==12)
+assert(definition.controller == 2 and definition.capture_buttons == 0xf300 and definition.capture_axes==12)
 assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
+assert(#definition.air_sticks==2)
+for i,binding in definition.air_sticks do
+    assert(binding.control==i+7 and binding.x==(if i==1 then -31783 else 31783) and binding.y==0)
+    assert(binding.prepare_control==12 and binding.preparation_ms==250 and binding.neutral_delay_ms==120)
+    assert(binding.cancel_controls==(if i==1 then 0x30230 else 0x30130))
+end
 assert(definition.rules[1].decision_controls==0x10000 and definition.gates.trigger==31)
 local expected={[0]="kickflip",[1]="varial_kickflip",[2]="pop_shove_it",
     [3]="varial_heelflip",[4]="kickflip",[6]="heelflip",[7]="hardflip",

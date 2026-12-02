@@ -90,6 +90,12 @@ AirMotionExecution air_motion{};
 AirMotionReceipt air_receipt{};
 std::uint64_t last_air_motion_sequence{};
 Capture captured{};
+struct AirStickHold {
+    std::uint64_t sequence{},prepared_at{},flight{};
+    skater_control::Frame origin{};
+    bool active{},prepared{};
+};
+std::array<AirStickHold,8> air_sticks;
 std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
 unsigned support_turn_control{18};
@@ -397,7 +403,7 @@ void clear_locked() noexcept {
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;
+    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -696,6 +702,22 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         rules[index]=rule.pattern;rules[index].command=static_cast<std::uint32_t>(index+1);
         if(rule.direction)rules[index].required_tags|=1u<<(8+*rule.direction);
     }
+    if(definition.air_sticks.size()>air_sticks.size())return "too many held stick bindings";
+    std::uint32_t stick_controls{};
+    for(const auto& stick:definition.air_sticks) {
+        if(!stick.valid() || !(definition.capture_buttons&(1u<<stick.control)) ||
+           (stick_controls&(1u<<stick.control)) ||
+           std::find(definition.control_order.begin(),definition.control_order.end(),stick.control)==definition.control_order.end())
+            return "held stick input requires one captured original button";
+        stick_controls|=1u<<stick.control;
+        if(stick.prepare_control && (!(definition.capture_buttons&(1u<<*stick.prepare_control)) ||
+           std::find(definition.control_order.begin(),definition.control_order.end(),*stick.prepare_control)==definition.control_order.end()))
+            return "held stick preparation requires a captured original button";
+        for(const auto& rule:definition.rules)
+            for(std::size_t i=0;i<rule.pattern.count;++i)
+                if(channel(rule.pattern.steps[i])==stick.control)
+                    return "a held stick source cannot also select another action";
+    }
     const auto compiled=input::SequenceProgram::make(std::span(rules).first(definition.rules.size()));
     if(!compiled)return "invalid input sequence rule";
     std::shared_ptr<const skater_actions::NativeGestureCatalog> catalog;
@@ -798,7 +820,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;
+    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -1190,6 +1212,99 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
     }
     push_until=now+input::PadOutputs::lifetime_ms;return {};
 }
+namespace {
+bool stick_frame(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    return current.valid && current.owner.valid() && current.owner_generation &&
+        current.contact_generation && current.action_generation && current.physics_step &&
+        now>=current.sampled_at && now-current.sampled_at<=150 && !current.rail_family;
+}
+bool stick_air(const skater_control::Frame& current) noexcept {
+    return current.airborne && (current.state==200 || current.state==201) &&
+        current.contacts==0 && current.airborne_episode && current.airborne_started_known &&
+        current.airborne_started_at<=current.sampled_at;
+}
+bool stick_ground(const skater_control::Frame& current) noexcept {
+    return !current.airborne && (current.state==100 || current.state==103);
+}
+void observe_air_sticks(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
+        const auto& binding=program->definition.air_sticks[index];
+        auto& hold=air_sticks[index];
+        const auto& original=presses.get(binding.control);
+        const bool source=original.press.sequence && !original.released &&
+            (captured.pad.buttons&(1u<<binding.control));
+        const bool valid=source && stick_frame(current,now) && original.press.origin.valid &&
+            original.press.origin.owner==current.owner &&
+            original.press.origin.owner_generation==current.owner_generation &&
+            now>=original.press.at;
+        if(!valid) {hold.active=false;continue;}
+        if(hold.sequence!=original.press.sequence) {
+            hold={};hold.sequence=original.press.sequence;
+            // Qualification belongs to this physical edge. Removing a conflict
+            // later cannot turn the same held button into a new command.
+            const auto& origin=original.press.origin;
+            const bool same=origin.airborne_episode==current.airborne_episode &&
+                origin.air_departure==current.air_departure;
+            const bool preparation=binding.prepare_control && stick_ground(origin) &&
+                stick_ground(current) && same && (captured.pad.buttons&(1u<<*binding.prepare_control));
+            const bool airborne=stick_air(origin) && stick_air(current) && same;
+            if((!preparation && !airborne) || grab_conflict(binding.cancel_controls) ||
+               (balance && balance->busy()) || rail_input.active || air_motion_pending.load())continue;
+            if(!presses.claim(binding.control,3,original.press.at,now,
+                [](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);}))continue;
+            hold.sequence=original.press.sequence;hold.origin=origin;hold.active=true;
+            if(airborne)hold.flight=current.airborne_episode;
+        }
+        if(!hold.active)continue;
+        if(current.owner!=hold.origin.owner || current.owner_generation!=hold.origin.owner_generation ||
+           current.air_departure!=hold.origin.air_departure) {hold.active=false;continue;}
+        if(stick_air(current)) {
+            if(!hold.flight) {
+                if(!hold.prepared || now<hold.prepared_at || now-hold.prepared_at>binding.preparation_ms ||
+                   hold.origin.airborne_episode==UINT64_MAX ||
+                   current.airborne_episode!=hold.origin.airborne_episode+1 ||
+                   current.airborne_started_at<hold.prepared_at) {hold.active=false;continue;}
+                hold.flight=current.airborne_episode;
+            }
+            if(current.airborne_episode!=hold.flight)hold.active=false;
+        } else if(stick_ground(current) && !hold.flight &&
+                  current.airborne_episode==hold.origin.airborne_episode) {
+            if(binding.prepare_control && (captured.pad.buttons&(1u<<*binding.prepare_control))) {
+                hold.prepared=true;hold.prepared_at=current.sampled_at;
+            } else if(!hold.prepared || now<hold.prepared_at ||
+                      now-hold.prepared_at>binding.preparation_ms)hold.active=false;
+        } else hold.active=false;
+    }
+}
+void apply_air_sticks(input::PadOutput& output) noexcept {
+    if(!stick_frame(captured.origin,physical_at) || !actor::permits_gesture(session,rider) ||
+       (balance && balance->busy()) || rail_input.active || reserved_turn.sequence ||
+       air_motion_pending.load())return;
+    if(grab_input.active) {
+        const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
+        if(native.selector() || native.transition)return;
+    }
+    const AirStickBinding* selected_binding{};
+    for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
+        const auto& binding=program->definition.air_sticks[index];
+        const auto& hold=air_sticks[index];
+        if(!hold.active || grab_conflict(binding.cancel_controls))continue;
+        const auto& original=presses.get(binding.control);
+        if(original.released || original.press.sequence!=hold.sequence ||
+           !(captured.pad.buttons&(1u<<binding.control)))continue;
+        if(selected_binding)return; // Ambiguous simultaneous mappings never pick a winner.
+        if((hold.flight && stick_air(captured.origin) && hold.flight==captured.origin.airborne_episode) ||
+           (!hold.flight && hold.prepared && stick_ground(captured.origin) &&
+            physical_at>=original.press.at && physical_at-original.press.at>binding.neutral_delay_ms))
+            selected_binding=&binding;
+    }
+    if(selected_binding) {
+        const bool air=stick_air(captured.origin);
+        output.left_x=air?selected_binding->x:0;
+        output.left_y=air?selected_binding->y:0;
+    }
+}
+}
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
     if(controller!=selected.load())return;
@@ -1304,6 +1419,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
     refresh_turn_reservation(observed.action,now);
+    observe_air_sticks(observed.action,now);
     auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
         for(const auto& event:journal.events())if(event.sequence==sequence) {
             if(!event.origin.valid)return std::nullopt;
@@ -1578,6 +1694,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_axes&2u)output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
+    apply_air_sticks(output);
     if(push_until && physical_at<push_until && captured.push_permitted &&
        (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
         output.buttons|=0x4000;

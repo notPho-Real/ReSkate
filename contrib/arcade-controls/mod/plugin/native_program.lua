@@ -17,7 +17,7 @@ function Program.definition(controller)
         and controller >= 0 and controller <= 3, "an original controller is required")
     local definition = {
         controller = controller, observe_motion = true, observe_contacts = true,
-        capture_buttons = 0xf000, capture_triggers = 3, capture_axes = 12,
+        capture_buttons = 0xf300, capture_triggers = 3, capture_axes = 12,
         gates = {positive_x=13057, negative_x=12800,
             positive_y=12800, negative_y=13057, trigger=31},
         control_order = {13,14,15,12,8,16,6,9,17,7},
@@ -27,6 +27,15 @@ function Program.definition(controller)
             entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
             entry_cancel_triggers=3,cancel_triggers=0},
         support_turn={waiting_ms=1500,publication_ms=150},
+        -- Native left-stick body spin: no angular-velocity writer. Ground
+        -- preparation reserves neutral only after the existing chord window.
+        -- Original takeoff admits held rotation immediately; landing retires it.
+        air_sticks={
+            {control=8,x=-31783,y=0,prepare_control=12,preparation_ms=250,
+                neutral_delay_ms=120,cancel_controls=0x30230},
+            {control=9,x=31783,y=0,prepare_control=12,preparation_ms=250,
+                neutral_delay_ms=120,cancel_controls=0x30130},
+        },
         rules = {{
             action="select_held",context="grounded",priority=1,window_ms=150,
             decision_controls=0x10000,

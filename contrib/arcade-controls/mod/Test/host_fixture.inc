@@ -22,6 +22,27 @@ void packaged_controls_use_declared_observation_permissions() {
         Host host(environment,Side::client);
         files["plugin/main.lua"]=definition+R"(
             assert(reskate.input.program(definition))
+            assert(#definition.air_sticks==2)
+            for _,mutate in {
+                function(d) d.air_sticks=table.create(9,d.air_sticks[1]) end,
+                function(d) d.air_sticks[1].x=32768 end,
+                function(d) d.air_sticks[1].x=-32769 end,
+                function(d) d.air_sticks[1].x=0/0 end,
+                function(d) d.air_sticks[1].x=.5 end,
+                function(d) d.air_sticks[1].x="1" end,
+                function(d) d.air_sticks[1].control=3 end,
+                function(d) d.air_sticks[1].prepare_control=8 end,
+                function(d) d.air_sticks[1].preparation_ms=501 end,
+                function(d) d.air_sticks[1].neutral_delay_ms=2001 end,
+                function(d) d.air_sticks[1].cancel_controls=262144 end,
+                function(d) d.air_sticks[1].cancel_controls=256 end,
+                function(d) d.air_sticks[2].control=8 end,
+                function(d) d.capture_buttons=0xf000 end,
+                function(d) d.rules[1].steps[1].code=8 end,
+            } do
+                local bad=Program.definition(0);mutate(bad)
+                assert(not pcall(reskate.input.program,bad))
+            end
         )";
         host.apply({package("packaged_controls",files)});
         running(host,"packaged_controls",environment);
@@ -48,6 +69,14 @@ void packaged_controls_use_declared_observation_permissions() {
         files["plugin/main.lua"]=definition+R"(
             assert(not pcall(reskate.input.program,definition))
         )";
+        if(missing=="input" || missing=="skater.read")
+            files["plugin/main.lua"]+=R"(
+                -- Remove other readers so this tests the held-stick permission
+                -- boundary itself, rather than failing at balance or observation.
+                definition.balance=nil;definition.support_turn=nil
+                definition.observe_motion=false;definition.observe_contacts=false
+                assert(not pcall(reskate.input.program,definition))
+            )";
         host.apply({package("denied_packaged_controls",files)});
         running(host,"denied_packaged_controls",environment);
         check(environment.fake.input_program_writes==0,

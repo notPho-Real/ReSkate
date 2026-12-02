@@ -24,13 +24,13 @@ restores the ordinary package configuration. The accepted updater is unchanged.
 The actual entry point connects the Luau input vocabulary, Ollie/Nollie setup,
 ascending flips, repeated flips, grabs, rail requests, automatic push,
 Manual/Nose and Pivot, balance HUD, camera, vert recognition, landing Revert
-requests and bounded native AIR handoff. Source, replay and real Luau VM tests
+requests, bounded native AIR handoff and LB/RB preparation/airborne rotation. Source, replay and real Luau VM tests
 cover these connections. They still require exact-package native acceptance;
 a queued request or submission receipt is not proof of successful gameplay.
 
 Direct ground Switch and native Pressure execution are unavailable. Pressure
 requests never silently substitute another launch. Dedicated wallplant/Casper
-and aerial-rotation policy migration is unfinished; preserved historical
+policy migration is unfinished; preserved historical
 implementations are not enabled by this package. Native banking, compound
 combos, steering and restoration must be rechecked on the integrated candidate.
 

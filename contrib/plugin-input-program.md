@@ -100,6 +100,41 @@ that owner proof remains fresh; selecting or releasing a new action waits for
 current correlation. Physics observations and independent native interlocks can
 still cancel the hold. A missing original observation remains explicitly missing.
 
+## Held airborne left-stick bindings
+
+Optional air_sticks declares 1–8 held mappings in this same immutable program.
+It additionally requires input and skater.read. Each entry contains:
+
+- control: one distinct captured button bit 4–15, present in control_order.
+  It cannot also appear in any sequence rule.
+- x, y: required finite native integers −32768 through 32767; at least one
+  must be nonzero. These replace native left-stick output, not body velocity.
+- prepare_control: optional distinct captured button bit 4–15. If present,
+  preparation_ms is 1–500 and neutral_delay_ms is 0–2000.
+  Without this button, both times must be zero or omitted.
+- cancel_controls: optional 18-bit original physical conflict mask. It cannot
+  include this mapping's source button.
+
+A fresh AIR press qualifies immediately in the authenticated native AIR episode.
+Optional ground preparation requires the original source press while the declared
+preparation button is held. It emits neutral left stick only after the strict
+neutral-delay boundary; it never rotates on ground. Preparation refreshes from
+original ground publications while its button is held, and can carry into only
+the next contiguous AIR episode within its declared bound.
+
+The engine exclusively claims the original source and release in the existing
+journal. A rejected press never becomes newly eligible merely because a conflict
+clears. An already admitted hold may temporarily yield to conflicting controls.
+Landing, lost observation/ownership, expired preparation, OFF or replacement
+retires the hold; only a fresh physical press can start another command.
+Startup-held buttons establish a baseline. Balance, rail, owned turns, pending
+AIR motion and native grab selectors retain precedence. Ambiguous simultaneous
+mappings emit no replacement. Original controller and physics ordering stays
+native; no script callback runs on either execution thread.
+
+This is input delivery, not proof of a completed physical rotation, supported
+landing, correct stance interpretation or native scoring.
+
 ## Native held launch gestures
 
 An ollie/nollie rule must terminate in a captured physical button press. For

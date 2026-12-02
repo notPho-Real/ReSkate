@@ -41,6 +41,23 @@ struct Rule {
     unsigned repeat_limit{1}; // Caller-declared native rotation target, at most three.
     std::uint64_t repeat_ms{}; // Original extra-press interval; never an actor timeout.
 };
+// Bounded held native left-stick output. The caller chooses the physical
+// channel, values and preparation policy; native owner/flight admission stays
+// on the original controller thread. This does not write angular velocity.
+struct AirStickBinding {
+    unsigned control{};
+    std::int16_t x{},y{};
+    std::optional<unsigned> prepare_control;
+    std::uint64_t preparation_ms{},neutral_delay_ms{};
+    std::uint32_t cancel_controls{};
+    bool valid() const noexcept {
+        return control>=4 && control<16 && (x || y) && cancel_controls<=0x3ffffu &&
+            !(cancel_controls&(1u<<control)) &&
+            (prepare_control ? (*prepare_control>=4 && *prepare_control<16 &&
+                *prepare_control!=control && preparation_ms>0 && preparation_ms<=500 &&
+                neutral_delay_ms<=2000) : (!preparation_ms && !neutral_delay_ms));
+    }
+};
 struct Definition {
     unsigned controller{};
     input::AxisGates gates{};
@@ -55,6 +72,7 @@ struct Definition {
     std::uint8_t capture_triggers{};
     std::uint8_t capture_axes{}; // Left X/Y, right X/Y; original observations remain intact.
     std::vector<Rule> rules;
+    std::vector<AirStickBinding> air_sticks; // At most eight; no overlapping source rules.
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };

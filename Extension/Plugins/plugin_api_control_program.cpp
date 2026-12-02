@@ -161,6 +161,43 @@ int configure(lua_State* L) {
     lua_pop(L,1);
     if(!input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger))
         luaL_error(L,"invalid or duplicate physical edge order");
+    lua_getfield(L,1,"air_sticks");
+    if(!lua_isnil(L,-1)) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        const auto count=array_size(L,-1,1,8,"air_sticks");
+        std::uint32_t sources{};
+        for(std::size_t index=1;index<=count;++index) {
+            lua_rawgeti(L,-1,static_cast<int>(index));luaL_checktype(L,-1,LUA_TTABLE);
+            const int row=lua_gettop(L);control_program::AirStickBinding binding;
+            binding.control=number_field(L,row,"control",15,0,true);
+            const auto axis=[&](const char* name) {
+                lua_getfield(L,row,name);
+                if(lua_type(L,-1)!=LUA_TNUMBER)luaL_error(L,"stick axis must be an integer");
+                const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                if(!std::isfinite(value) || value<-32768 || value>32767 || value!=std::floor(value))
+                    luaL_error(L,"stick axis is outside its native integer range");
+                return static_cast<std::int16_t>(value);
+            };
+            binding.x=axis("x");binding.y=axis("y");
+            lua_getfield(L,row,"prepare_control");
+            if(!lua_isnil(L,-1))binding.prepare_control=integer(L,-1,15,"prepare_control");
+            lua_pop(L,1);
+            binding.preparation_ms=number_field(L,row,"preparation_ms",500);
+            binding.neutral_delay_ms=number_field(L,row,"neutral_delay_ms",2000);
+            binding.cancel_controls=number_field(L,row,"cancel_controls",0x3ffffu);
+            const auto declared=[&](unsigned control) {
+                return (definition.capture_buttons&(1u<<control)) &&
+                    std::find(definition.control_order.begin(),definition.control_order.end(),control)!=definition.control_order.end();
+            };
+            if(!binding.valid() || !declared(binding.control) || (sources&(1u<<binding.control)) ||
+               (binding.prepare_control && !declared(*binding.prepare_control)))
+                luaL_error(L,"held stick bindings require distinct captured original buttons and bounded preparation");
+            sources|=1u<<binding.control;
+            definition.air_sticks.push_back(binding);lua_pop(L,1);
+        }
+    }
+    lua_pop(L,1);
     lua_getfield(L,1,"rules");
     const auto rules=array_size(L,-1,1,input::SequenceProgram::maximum_rules,"rules");
     std::array<input::SequenceProgram::Rule,input::SequenceProgram::maximum_rules> patterns{};
@@ -235,6 +272,12 @@ int configure(lua_State* L) {
     }
     lua_pop(L,1);
     if(!input::SequenceProgram::make(std::span(patterns).first(rules)))luaL_error(L,"invalid physical input sequence");
+    for(const auto& binding:definition.air_sticks)
+        for(const auto& rule:definition.rules)
+            for(std::size_t i=0;i<rule.pattern.count;++i)
+                if(rule.pattern.steps[i].source==input::ControlSource::buttons &&
+                   rule.pattern.steps[i].code==static_cast<std::int16_t>(binding.control))
+                    luaL_error(L,"a held stick source cannot also select another action");
     return result(L,game_of(plugin).configure_input_program(plugin.id(),std::move(definition)));
 }
 void identity(lua_State* L,const char* name,std::uint64_t value) {

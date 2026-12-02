@@ -227,6 +227,129 @@ bool air_writer(const dingosdk::control_program::AirMotionExecution& execution,
     if(air_writer_fault==2)applied[0]=std::numeric_limits<float>::quiet_NaN();
     return air_writer_fault!=1;
 }
+void air_stick_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    const auto prepare=[] {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::publication_available=false;
+    };
+    const auto config=[] {
+        auto d=definition();d.capture_buttons|=0x1300;d.control_order={14,12,8,9,16,17};
+        d.air_sticks={{8,-31783,0,12,250,120,0x30230},{9,31783,0,12,250,120,0x30130}};
+        return d;
+    };
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u}) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase,int flip=-1) {
+            skater_control::Sample s{true,phase,0};
+            s.words[1]=(phase==100 || phase==103)?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,flip,6},false,1.f/static_cast<float>(hz));
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(100,100);check(program::configure("stick",config(),100).empty(),"held stick program configures");
+        input::PadOutput pad{};pad.left_x=1234;pad.left_y=-567;
+        program::observe(0,pad,100,true);
+        const auto deliver=[&](std::uint64_t at) {
+            program::observe(0,pad,at,true);auto out=pad;
+            check(program::mask(0,out),"one reserved native output stream");return out;
+        };
+        pad.buttons=static_cast<std::uint16_t>(0x1000u|(1u<<side));
+        publish(110,103);auto out=deliver(110);
+        check(out.left_x==1234 && out.left_y==-567,"ground preparation does not rotate or prematurely reserve steering");
+        check(!(out.buttons&0x300u),"original shoulders never leak to native grab/catch");
+        publish(230,103);out=deliver(230);
+        check(out.left_x==1234,"original preparation delay has a strict boundary");
+        publish(231,103);out=deliver(231);
+        check(!out.left_x && !out.left_y,"ground preparation reserves neutral, never spin");
+        const auto original=program::press("stick",side,0,false,231);
+        check(original && original->sequence && !program::press("stick",side,original->sequence,true,231),
+              "native held-stick action exclusively consumes its original press");
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        publish(240,201);out=deliver(240);
+        const int target=side==8?-31783:31783;
+        check(out.left_x==target && !out.left_y,"preheld preparation spins at the first proved AIR sample");
+        for(unsigned frame=1;frame<=hz*4;++frame) {
+            const auto at=240+static_cast<std::uint64_t>(frame)*1000/hz;
+            publish(at,201,2);out=deliver(at);
+            check(out.left_x==target && !out.left_y,"native flip selection and long physical hold preserve native stick spin");
+        }
+        pad.buttons=0x300;publish(4250,201);out=deliver(4250);
+        check(out.left_x==1234,"opposing physical shoulders cannot choose a spin direction");
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        publish(4260,201);out=deliver(4260);
+        check(out.left_x==target,"releasing an opposing shoulder preserves the original held direction");
+        publish(4300,100);out=deliver(4300);
+        check(out.left_x==1234 && out.left_y==-567,"landing releases left-stick ownership to ground steering");
+        publish(4350,201);out=deliver(4350);
+        check(out.left_x==1234,"a held input cannot replay on the next flight");
+        pad.buttons=0;publish(4360,201);deliver(4360);
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);publish(4370,201);out=deliver(4370);
+        check(out.left_x==target,"a fresh AIR press needs no preparation delay");
+        program::release("stick");out=pad;
+        check(!program::mask(0,out) && out==pad,"OFF restores the complete stock packet");
+        publish(4380,201);check(program::configure("stick",config(),4380).empty(),"fresh session after OFF");
+        out=deliver(4380);
+        check(out.left_x==1234,"activation baselines held controls without inventing a press");
+    }
+    for(unsigned conflict:{0x200u,0x20u}) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at) {
+            skater_control::Sample s{true,201,0};
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,-1,6},false,1.f/60);
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/60,false});
+        };
+        publish(100);check(program::configure("stick",config(),100).empty(),"conflict fixture configures");
+        input::PadOutput pad{};pad.left_x=321;
+        program::observe(0,pad,100,true);
+        pad.buttons=static_cast<std::uint16_t>(0x100u|conflict);
+        publish(110);program::observe(0,pad,110,true);
+        pad.buttons=0x100;publish(120);program::observe(0,pad,120,true);
+        auto out=pad;program::mask(0,out);
+        check(out.left_x==321,"rejected original press cannot become a new command when a conflict clears");
+        pad.buttons=0;publish(130);program::observe(0,pad,130,true);
+        pad.buttons=0x100;publish(140);program::observe(0,pad,140,true);
+        out=pad;program::mask(0,out);
+        check(out.left_x==-31783,"a released and freshly pressed source qualifies after a conflict");
+    }
+    for(unsigned fault=0;fault<9;++fault) {
+        prepare();auto d=config();
+        if(fault==0)d.air_sticks.resize(9,d.air_sticks[0]);
+        if(fault==1)d.air_sticks[0].control=3;
+        if(fault==2)d.air_sticks[0].x=0;
+        if(fault==3)d.air_sticks[0].preparation_ms=501;
+        if(fault==4)d.air_sticks[0].prepare_control=8;
+        if(fault==5)d.capture_buttons&=~0x100u;
+        if(fault==6)d.air_sticks[1].control=8;
+        if(fault==7)d.air_sticks[0].cancel_controls|=0x100u;
+        if(fault==8)d.rules[0].pattern.steps[0].code=8;
+        check(!program::configure("stick",d,100).empty(),"invalid or overlapping held-stick definition refuses");
+    }
+    for(unsigned fault=0;fault<6;++fault) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase) {
+            skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,-1,6},false,1.f/60);
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/60,false});
+        };
+        publish(100,100);check(program::configure("stick",config(),100).empty(),"cancellation fixture configures");
+        input::PadOutput pad{};pad.left_x=321;
+        program::observe(0,pad,100,true);
+        pad.buttons=0x1100;publish(110,100);program::observe(0,pad,110,true);
+        if(fault==0) {pad.buttons=0x100;publish(361,100);program::observe(0,pad,361,true);}
+        if(fault==1) {fixture::action_published=false;program::observe(0,pad,120,true);fixture::action_published=true;}
+        if(fault==2) {program::observe(0,pad,120,false);}
+        if(fault==3) {program::observe(0,std::nullopt,120,true);}
+        if(fault==4) {program::configure("stick",config(),120);program::observe(0,pad,120,true);}
+        if(fault==5) {publish(120,301);program::observe(0,pad,120,true);}
+        pad.buttons=0x100;publish(400,201);program::observe(0,pad,400,true);
+        auto out=pad;program::mask(0,out);
+        check(out.left_x==321,"expired preparation, publication/focus/input loss, replacement or invalid phase cannot replay a held source");
+    }
+    program::cancel_all();
+}
+
 void air_motion_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -2250,5 +2373,6 @@ int main(){
     }
     program::cancel_all();
     air_motion_cases();
+    air_stick_cases();
     std::cout<<checks<<" production control program checks passed\n";
 }
