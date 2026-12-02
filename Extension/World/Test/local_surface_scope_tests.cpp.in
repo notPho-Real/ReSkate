@@ -1,0 +1,219 @@
+// Compile the production scope and common fences; only platform/native services
+// are substituted. Query ray geometry remains covered by its existing fixtures.
+#include "Extension/World/local_surface_scope.h"
+#include "Extension/Skater/no_bail.h"
+#include "Extension/Skater/control_observer.h"
+#include "Engine/Game/Build/20260929/engine.h"
+#include <algorithm>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <cstdlib>
+#include <vector>
+using DWORD=std::uint32_t;
+namespace dingosdk {
+struct PreserveError {~PreserveError() {}};
+namespace fixture {
+constexpr std::uintptr_t client=0x1000000,context=0x1100000,physics_world=0x1200000;
+std::uint64_t query_clock=1000;DWORD thread=1;
+NoBailSkater owner{0x100000,0x200000,0x300000,0x400000,0x500000};
+skater_control::Frame frame;
+bool owner_ready=true,self_ready=true,contracts_ready=true;
+std::uintptr_t client_link=context,client_type=owner.base+addr::engine::client_vtable;
+unsigned visits{},owner_queries{};
+std::function<void()> during_visit;
+}
+DWORD GetCurrentThreadId() noexcept {return fixture::thread;}
+std::uint64_t GetTickCount64() noexcept{return fixture::query_clock;}
+namespace memory {
+bool read_bytes(std::uintptr_t,void*,std::size_t) noexcept {return false;}
+template<class T> bool read(std::uintptr_t address,T& value) noexcept {
+ if constexpr(sizeof(T)==sizeof(std::uintptr_t)) {
+  if(address==fixture::client){std::memcpy(&value,&fixture::client_type,sizeof value);return true;}
+  if(address==fixture::client+addr::engine::client_context){std::memcpy(&value,&fixture::client_link,sizeof value);return true;}
+ }
+ return false;
+}
+}
+namespace editor {
+struct NativeSurfaceApi {
+ std::uintptr_t(*world)(std::uintptr_t){};
+ void*(*ray)(std::uintptr_t,void*,const void*,const char*){};
+ std::uintptr_t(*scope_allocator)(){};
+ void(*release)(void*,std::uintptr_t){};
+ bool ready{},contact_ready{};
+};
+struct NativePickingApi {
+ void*(*hit_body)(const void*,void*){};
+ bool(*body_valid)(const void*){};
+ void*(*body_entity)(void*,const void*){};
+ bool ready{};
+};
+}
+namespace surface_probe {
+template<class C> struct Api {
+ std::uintptr_t base{};editor::NativeSurfaceApi surface;
+ struct Picking {void*(*hit_body)(const void*,void*){};bool(*body_valid)(const void*){};void*(*body_entity)(void*,const void*){};bool ready{};} picking;
+ void* user{};std::uint64_t(*now)(void*)noexcept{};
+ bool(*current)(void*,const C&)noexcept{};
+ bool(*read_bytes)(std::uintptr_t,void*,std::size_t)noexcept{};
+ bool(*static_world_owner)(void*,const Shape&,OwnerStamp&)noexcept{};
+ const char*(*current_failure)(void*)noexcept{};
+ bool(*local_component_owner)(void*,const C&,const Shape&,OwnerStamp&)noexcept{};
+};
+template<class C> bool current(const Api<C>& api,const C& context) {
+ return context.fresh(api.now(api.user)) && api.current(api.user,context) &&
+  api.surface.world(context.client_context)==context.world && api.current(api.user,context);
+}
+}
+struct Local {std::recursive_mutex native_mutex;bool active=true;std::uintptr_t base=fixture::owner.base;};
+Local& local_runtime(){static Local value;return value;}
+struct World {
+ std::recursive_mutex lifetime_mutex;std::uint64_t root_generation=1;
+ struct Model{bool ready=true;}model;
+ std::uintptr_t context=fixture::context;
+ struct Node {std::uint64_t generation=1;std::uintptr_t context=fixture::context;};
+ std::map<unsigned,Node> nodes{{1,{}}};
+};
+World& world_layers_runtime(){static World value;return value;}
+struct Cosmetic {DWORD update_thread=1;};
+Cosmetic& cosmetic_runtime(){static Cosmetic value;return value;}
+struct Placements {void(*context)(std::uintptr_t*)=[](std::uintptr_t* result){result[0]=fixture::context;};};
+Placements& placements_runtime(){static Placements value;return value;}
+namespace park_editor_detail {
+struct Editor {editor::NativeSurfaceApi surface_api;editor::NativePickingApi picking_api;};
+Editor& editor_state(){static Editor value;return value;}
+}
+bool no_bail_skater(NoBailSkater& result)noexcept {result=fixture::owner;return fixture::owner_ready;}
+namespace control_observer {
+skater_control::Sample sample(NoBailSkater& result) noexcept {
+ result=fixture::owner;skater_control::Sample value;value.valid=fixture::owner_ready;return value;
+}
+skater_control::Frame correlate(std::uint64_t,const NoBailSkater&,skater_control::Sample value,skater_control::Correlation*)noexcept {
+ return value.valid?fixture::frame:skater_control::Frame{};
+}
+}
+namespace native_contacts::detail {
+bool static_world_owner(const surface_probe::Shape&,surface_probe::OwnerStamp&)noexcept {
+ ++fixture::owner_queries;return true;
+}
+bool local_component_owner(const surface_probe::Shape&,std::uintptr_t entity,surface_probe::OwnerStamp&)noexcept {
+ ++fixture::owner_queries;return entity==fixture::owner.entity;
+}
+}
+namespace {
+struct SurfaceSelf {std::uint64_t entity=42,incarnation=1;bool operator==(const SurfaceSelf&)const=default;};
+SurfaceSelf live_self;
+bool read_surface_self(std::uintptr_t context,const NoBailSkater& owner,SurfaceSelf& result) {
+ result=live_self;return fixture::self_ready && context==fixture::context && owner==fixture::owner;
+}
+bool surface_self_ready(std::uintptr_t base){return fixture::contracts_ready && base==fixture::owner.base;}
+@client_scope_state@
+@client_scope_fences@
+}
+@client_scope_execution@
+}
+namespace {
+using namespace dingosdk;
+unsigned checks{};
+void check(bool value,const char* why){++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+void reset() {
+ using namespace fixture;
+ check(!query_client_scope.serial,"previous query scope has been released");
+ query_clock=1000;thread=1;owner={0x100000,0x200000,0x300000,0x400000,0x500000};
+ owner_ready=self_ready=contracts_ready=true;client_link=context;client_type=owner.base+addr::engine::client_vtable;
+ visits=owner_queries=0;during_visit={};live_self={};
+ auto& local=local_runtime();local.active=true;local.base=owner.base;
+ auto& world=world_layers_runtime();world.root_generation=1;world.model.ready=true;world.context=context;world.nodes={{1,{}}};
+ cosmetic_runtime().update_thread=1;placements_runtime()={};
+ auto& e=park_editor_detail::editor_state();
+ e.surface_api={[](std::uintptr_t c){return c==fixture::context?physics_world:0;},
+  [](std::uintptr_t,void*,const void*,const char*)->void*{return nullptr;},
+  []()->std::uintptr_t{return 1;},[](void*,std::uintptr_t){},true,true};
+ e.picking_api={[](const void*,void* v){return v;},[](const void*){return true;},[](void* v,const void*){return v;},true};
+ frame={};frame.valid=true;frame.owner={owner.base,owner.entity,owner.core,owner.context,owner.rig};
+ frame.owner_generation=frame.contact_generation=frame.action_generation=frame.physics_step=1;
+ frame.sampled_at=query_clock;frame.state=201;frame.airborne=true;frame.airborne_episode=2;frame.air_departure=1;
+}
+bool visitor(void*,const local_surface_scope::Api& api,const local_surface_scope::Context& context)noexcept {
+ ++fixture::visits;surface_probe::OwnerStamp stamp;surface_probe::Shape shape{};
+ if(!api.static_world_owner(api.user,shape,stamp) || !api.local_component_owner(api.user,context,shape,stamp))return false;
+ if(fixture::during_visit)fixture::during_visit();
+ return true;
+}
+bool query(const skater_control::Frame& original) {return local_surface_scope::visit(original,&visitor,nullptr);}
+}
+int main() {
+ using namespace dingosdk;using namespace fixture;
+ reset();check(!query(frame)&&!visits,"no query outside synchronous client scope");
+ {
+  local_surface_scope::ClientScope scope(client,true);
+  check(query(frame)&&visits==1&&owner_queries==2,"valid scope uses shared native owner readers");
+  {local_surface_scope::ClientScope nested(client,true);check(query(frame),"nested scope does not replace outer lease");}
+  check(query(frame),"nested destructor cannot retire outer scope");
+ }
+ check(!query(frame),"queries cannot retain a completed callback scope");
+ for(unsigned fault=0;fault<8;++fault) {
+  reset();
+  if(fault==0)local_runtime().active=false;
+  if(fault==1)thread=2;
+  if(fault==2)placements_runtime().context=nullptr;
+  if(fault==3)client_link++;
+  if(fault==4)client_type++;
+  local_surface_scope::ClientScope scope(fault==5?0:client,fault!=6);
+  if(fault==7)thread=2;
+  check(!query(frame)&&!visits,"invalid entry never calls a query visitor");
+ }
+ for(unsigned fault=0;fault<23;++fault)for(bool after:{false,true}) {
+  reset();const auto original=frame;
+  local_surface_scope::ClientScope scope(client,true);
+  auto change=[fault] {
+   switch(fault) {
+   case 0:owner.entity++;break;
+   case 1:frame.owner_generation++;break;
+   case 2:frame.contact_generation++;break;
+   case 3:frame.action_generation++;break;
+   case 4:frame.airborne_episode++;break;
+   case 5:frame.air_departure++;break;
+   case 6:frame.airborne=false;break;
+   case 7:frame.valid=false;break;
+   case 8:query_clock+=151;break;
+   case 9:frame.sampled_at++;break;
+   case 10:frame.physics_step=0;break;
+   case 11:world_layers_runtime().root_generation++;break;
+   case 12:world_layers_runtime().model.ready=false;break;
+   case 13:world_layers_runtime().nodes.clear();break;
+   case 14:local_runtime().active=false;break;
+   case 15:client_link++;break;
+   case 16:self_ready=false;break;
+   case 17:live_self.incarnation++;if(!visits)self_ready=false;break;
+   case 18:park_editor_detail::editor_state().picking_api.ready=false;break;
+   case 19:park_editor_detail::editor_state().surface_api.ready=false;break;
+   case 20:thread=2;break;
+   case 21:world_layers_runtime().root_generation++;world_layers_runtime().nodes[1].generation++;break;
+   case 22:world_layers_runtime().context++;world_layers_runtime().nodes[1].context++;break;
+   }
+  };
+  if(after)during_visit=change;else change();
+  const bool accepted=query(original);if(accepted)std::cerr<<"fault="<<fault<<" after="<<after<<"\n";
+  check(!accepted,"owner/world/frame changes refuse before or invalidate after visitor");
+  check(visits==(after?1u:0u),"early refusal cannot execute a query");
+ }
+ for(unsigned hz:{30u,60u,120u}) {
+  reset();const auto original=frame;local_surface_scope::ClientScope scope(client,true);
+  query_clock+=1000/hz;frame.sampled_at=query_clock;frame.physics_step++;
+  check(query(original),"new original step within same episode retains query authority");
+  auto a=local_surface_scope::Observation::from_frame(frame),b=a;
+  b.required=false;check(a!=b,"context comparison retains required flag");
+  b=a;b.contacts_known=false;check(a!=b,"context comparison retains contact availability");
+  b=a;b.generations.contact++;check(a!=b,"context comparison retains projected generations");
+  b=a;b.flip.mode_generation++;check(a!=b,"context comparison retains projected selection");
+ }
+ reset();
+ {local_surface_scope::ClientScope scope(client,true);
+  contracts_ready=false;check(!query(frame)&&!visits,"missing self contracts refuse before visitor");
+ }
+ std::cout<<checks<<" client query scope checks passed\n";
+}

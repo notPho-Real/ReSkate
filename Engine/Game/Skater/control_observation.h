@@ -5,6 +5,7 @@ namespace dingosdk::skater_control {
 // Copy of the sole native physics producer. This projection neither publishes
 // physics nor supplies support, geometry, a named trick or a new episode.
 struct ControlObservation : Frame {
+    bool operator==(const ControlObservation&) const = default;
     bool required{true};
     bool contacts_known{};
     struct AirEpisode {
@@ -12,8 +13,12 @@ struct ControlObservation : Frame {
         bool operator==(const AirEpisode&) const = default;
     };
     AirEpisode air_episode() const noexcept {return {airborne_episode,air_departure};}
-    struct Generations {std::uint64_t owner{},contact{},action{};} generations;
+    struct Generations {
+        std::uint64_t owner{},contact{},action{};
+        bool operator==(const Generations&) const = default;
+    } generations;
     struct Selection {
+        bool operator==(const Selection&) const = default;
         bool valid{};std::uintptr_t object{};
         std::uint32_t state{},mode{},stance{};
         std::int32_t id{-1};std::uint64_t mode_generation{};

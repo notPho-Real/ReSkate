@@ -176,3 +176,14 @@ are unchanged. Tokens remain caller-defined; this SDK code contains no controlle
 layout, native action choice or gameplay context. Generic token/time invariants
 and the existing production input suites pass. Specialized balance and held-input
 recognition remain in their original owner pending a suitable bounded rule contract.
+
+## Client query scope checkpoint
+
+`Extension/World/local_surface_scope.h` now supplies an internal synchronous
+client scope, using the existing Profile world locks, self query identity,
+native observer and shared surface backend. It is independent of legacy mode
+enablement and ends before queued teleports. It checks rider and world identity
+before and after the visitor. This is a generic SDK dependency; no new Lua
+permission/API or ray allowance is introduced. The complete bounded clearance
+transaction and AIR submission remain to connect. Production-scope fixtures
+pass 180 strict ASan/UBSan checks; Windows verification is pending.

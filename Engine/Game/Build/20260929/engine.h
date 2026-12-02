@@ -56,6 +56,7 @@ inline constexpr std::uintptr_t skater_audio_component_vtable = 0x607a500;
 inline constexpr std::uintptr_t audio_manager_vtable = 0x607b520;
 // Client game context; state at +0xc4.
 inline constexpr std::uintptr_t client_vtable = 0x60842c0;
+inline constexpr std::uintptr_t client_context = 0x8; // Existing client TLS context link.
 inline constexpr std::uintptr_t client_skater_source_vtable = 0x6084fa8;
 inline constexpr std::uintptr_t skater_entity_vtable = 0x6087908;
 inline constexpr std::uintptr_t cosmetics_manager_vtable = 0x6089cc8;

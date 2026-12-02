@@ -6,6 +6,26 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The SDK now has a synchronous authenticated client query scope independent of
+legacy mode enablement. It opens only around existing plugin client callbacks
+and closes before queued teleport delivery. Queries use the original native
+physics observer, shared world/rider/self checks and authenticated owner readers;
+the entry world generation/context cannot change underneath a request.
+No raw identity or callback is exposed to Luau. Existing ray budgets are unchanged.
+
+Verification: 180 checks of the production scope/fence functions pass with
+strict warnings, ASan and UBSan. Four focused CTest suites pass (scope,
+original observer, contacts and missing component capability). They cover entry
+and post-query rider/world replacement, stale/future physics, changed flight
+episodes, callback closure, nested scope cleanup, and 30/60/120 Hz continuity.
+The new connection explicitly retains frame-to-rider identity and compares all
+projected observation fields. Windows runtime validation is pending.
+
+This makes the shared query backend available to internal SDK consumers; it
+does not yet expose a complete 72-ray Luau transaction or authorize native AIR.
+Those execution/budget connections and package activation remain required.
+
+
 The native contact service now owns the existing static-world and local
 skater/board component query readers. Legacy geometry delegates to these shared
 readers. Shape/body/owner generations, reciprocal component registration and

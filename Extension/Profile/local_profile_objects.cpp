@@ -7,6 +7,9 @@
 #include "Extension/Objects/ParkEditor/park_editor_internal.h"
 #include "Extension/Customization/local_customization_runtime.h"
 #include "Extension/Skater/no_bail.h"
+#include "Extension/Skater/control_observer.h"
+#include "Extension/Skater/native_contacts.h"
+#include "Extension/World/local_surface_scope.h"
 #include "Engine/Game/Build/20260929/puppet_cost.h"
 #include "runtime_internal.h"
 #include "Engine/Game/Build/20260929/local_placements.h"
@@ -221,6 +224,23 @@ constexpr std::array surface_self_contracts{
  game::build::Fingerprint{0x105d0c3,{0x4c,0x8b,0x4e,0x20,0x4c,0x8b,0xc3,0x89,0x4c,0x24,0x20,0x48,0x8b,0xc8,0xe8,0xda,0xda,0xfc,0xff,0x48,0x8b,0x08,0x48,0x89,0x4e,0x18,0x4c,0x85,0x76,0x18,0x4c,0x89}}};
 struct SurfaceClientGate {std::uintptr_t client{},base{},context{};std::uint64_t sampled_at{};};
 SurfaceClientGate surface_client_gate; // Existing client callback, protected by native_mutex.
+struct QueryClientScope {
+ std::uintptr_t client{},base{},context{};DWORD thread{};std::uint64_t serial{},world_generation{};
+ std::uintptr_t world_context{};
+};
+QueryClientScope query_client_scope; // Synchronous client scope, under native_mutex.
+std::uint64_t next_query_client_scope{};
+bool surface_self_ready(std::uintptr_t base) {
+ static std::uintptr_t validated_base{};static bool ready{};
+ if(validated_base!=base) {
+  validated_base=base;ready=std::all_of(surface_self_contracts.begin(),surface_self_contracts.end(),[&](const auto& contract) {
+   std::array<unsigned char,32> bytes{};
+   return memory::read_bytes(base+contract.rva,bytes.data(),bytes.size()) && bytes==contract.bytes;
+  });
+ }
+ return ready;
+}
+
 struct SurfaceSelf {
  std::uintptr_t collection{},component{};std::uint64_t entity{};
  // Keep the existing query offset and SIMD alignment without implicit padding.
@@ -306,11 +326,35 @@ struct SurfaceCallback {
  std::uint64_t collision_serial{},motion_serial{};
  NativeInputFrame motion_frame{};
 };
+template<class Callback,class Context>
+bool surface_scope_current(Callback& c,const Context& context,bool worker) {
+  auto& local=local_runtime();auto& world=world_layers_runtime();
+  const auto& editor=park_editor_detail::editor_state();
+  if(!c.entered||!c.native_lock.owns_lock()||!c.world_lock.owns_lock()||c.thread!=GetCurrentThreadId()||
+     (!worker&&cosmetic_runtime().update_thread!=c.thread)||
+     !local.active||local.base!=context.owner[0]||context!=c.context||
+     world.root_generation!=context.world_generation||!world.model.ready||
+     std::none_of(world.nodes.begin(),world.nodes.end(),[&](const auto& node){return node.second.generation==context.world_generation&&node.second.context==world.context;})||
+     !editor.surface_api.ready||!editor.picking_api.ready||editor.surface_api.world!=c.surface.world||editor.surface_api.ray!=c.surface.ray||
+     editor.surface_api.scope_allocator!=c.surface.scope_allocator||editor.surface_api.release!=c.surface.release||
+     editor.picking_api.hit_body!=c.picking.hit_body||editor.picking_api.body_valid!=c.picking.body_valid||editor.picking_api.body_entity!=c.picking.body_entity)return false;
+  std::array<std::uintptr_t,2> client_context{};auto& placements=placements_runtime();
+  c.failure="client_context";
+  if(!placements.context)return false;
+  placements.context(client_context.data());if(client_context[0]!=context.client_context)return false;
+  std::uintptr_t actual{};NoBailSkater owner{};SurfaceSelf self;
+  c.failure="client_pointer";
+  if(!memory::read(c.client+addr::engine::client_context,actual)||actual!=context.client_context)return false;
+  c.failure="native_owner";
+  if(!no_bail_skater(owner)||owner!=c.owner)return false;
+  c.failure="native_self";
+  if(!read_surface_self(context.client_context,owner,self)||self!=c.self||self.entity!=context.self_entity)return false;
+  return true;
+}
 bool surface_callback_current_impl(void* user,const SurfaceGeometryContext& context,bool wallplant) noexcept {
  try{
-  auto& c=*static_cast<SurfaceCallback*>(user);auto& local=local_runtime();auto& world=world_layers_runtime();
+  auto& c=*static_cast<SurfaceCallback*>(user);
   c.failure="callback_guard";
-  const auto& editor=park_editor_detail::editor_state();
   if(context.phase==SurfaceGeometryPhase::collision_response || context.phase==SurfaceGeometryPhase::motion_admission){
    c.failure="collision_scope";
    if(context.phase==SurfaceGeometryPhase::motion_admission) {
@@ -324,29 +368,13 @@ bool surface_callback_current_impl(void* user,const SurfaceGeometryContext& cont
        static_cast<std::uintptr_t>(__readgsqword(0x58)),context.client_context,context.world,
        []<class T>(std::uintptr_t address,T& value){return memory::read(address,value);}))return false;
   }
-  if(!c.entered||!c.native_lock.owns_lock()||!c.world_lock.owns_lock()||c.thread!=GetCurrentThreadId()||
-     (context.phase!=SurfaceGeometryPhase::collision_response&&context.phase!=SurfaceGeometryPhase::motion_admission&&cosmetic_runtime().update_thread!=c.thread)||
-     !local.active||local.base!=context.owner[0]||context!=c.context||
-     world.root_generation!=context.world_generation||!world.model.ready||
-     std::none_of(world.nodes.begin(),world.nodes.end(),[&](const auto& node){return node.second.generation==context.world_generation&&node.second.context==world.context;})||
-     !editor.surface_api.ready||!editor.picking_api.ready||editor.surface_api.world!=c.surface.world||editor.surface_api.ray!=c.surface.ray||
-     editor.surface_api.scope_allocator!=c.surface.scope_allocator||editor.surface_api.release!=c.surface.release||
-     editor.picking_api.hit_body!=c.picking.hit_body||editor.picking_api.body_valid!=c.picking.body_valid||editor.picking_api.body_entity!=c.picking.body_entity)return false;
-  std::array<std::uintptr_t,2> client_context{};auto& placements=placements_runtime();
-  c.failure="client_context";
-  if(!placements.context)return false;
-  placements.context(client_context.data());if(client_context[0]!=context.client_context)return false;
-  std::uintptr_t actual{};NoBailSkater owner{};SurfaceSelf self;
-  c.failure="client_pointer";
-  if(!memory::read(c.client+8,actual)||actual!=context.client_context)return false;
-  c.failure="native_owner";
-  if(!no_bail_skater(owner)||owner!=c.owner)return false;
+  const bool worker=context.phase==SurfaceGeometryPhase::collision_response ||
+      context.phase==SurfaceGeometryPhase::motion_admission;
+  if(!surface_scope_current(c,context,worker))return false;
   if(wallplant&&c.board_support.parts){
    SurfaceBoardSupport board;c.failure="board_support_changed";
-   if(!read_surface_board_support(owner,board)||board!=c.board_support)return false;
+   if(!read_surface_board_support(c.owner,board)||board!=c.board_support)return false;
   }
-  c.failure="native_self";
-  if(!read_surface_self(context.client_context,owner,self)||self!=c.self||self.entity!=context.self_entity)return false;
   const char* frame_reason{};
   const auto frame=wallplant?wallplant_surface_geometry_native_frame(&frame_reason):
    surface_geometry_native_frame(GetTickCount64(),&frame_reason);
@@ -427,13 +455,12 @@ static void update_arcade_surface_geometry(std::uintptr_t client,bool collision_
   if(admission.wallplant_only)note(13,"retained_frame_acquired");
   if(!no_bail_skater(owner)||frame.owner!=NativeInputOwner{owner.base,owner.entity,owner.core,owner.context,owner.rig}||owner.base!=local.base){note(4,"native_owner");return;}
   if(collision_response&&!native_wall_contact::collision_current(probe.raw,owner)){note(17,"collision_scope");return;}
-  static std::uintptr_t validated_base{};static bool self_ready{};
+  static std::uintptr_t validated_base{};
   static editor::NativeSurfaceApi motion_surface_api{};
   if(validated_base!=local.base){
-   motion_surface_api=editor::surface_api(local.base,true);
-   validated_base=local.base;self_ready=std::all_of(surface_self_contracts.begin(),surface_self_contracts.end(),[&](const auto& contract){
-    std::array<unsigned char,32> bytes{};return memory::read_bytes(local.base+contract.rva,bytes.data(),bytes.size())&&bytes==contract.bytes;});
+   motion_surface_api=editor::surface_api(local.base,true);validated_base=local.base;
   }
+  const bool self_ready=surface_self_ready(local.base);
   auto& placements=placements_runtime();const auto& editor=park_editor_detail::editor_state();
   std::array<std::uintptr_t,2> context{};std::uintptr_t actual{};
   if(!self_ready||!placements.context||!editor.surface_api.ready||!editor.picking_api.ready){note(5,"contracts_api");return;}
@@ -501,6 +528,96 @@ void query_arcade_wallplant_motion_geometry(std::uint64_t token,const arcade_mod
  if(token)update_arcade_surface_geometry(0,false,token,&frame,diagnostic);
 }
 void tick_arcade_surface_geometry(std::uintptr_t client) noexcept {update_arcade_surface_geometry(client,false);}
+namespace {
+struct ControlSurfaceCallback {
+ std::unique_lock<std::recursive_mutex>& native_lock;
+ std::unique_lock<std::recursive_mutex>& world_lock;
+ DWORD thread{};std::uintptr_t client{};NoBailSkater owner;SurfaceSelf self;
+ local_surface_scope::Context context;editor::NativeSurfaceApi surface;editor::NativePickingApi picking;
+ bool entered{};const char* failure{"not_checked"};std::uint64_t serial{};
+};
+bool control_surface_current(void* user,const local_surface_scope::Context& context) noexcept {
+ try {
+  auto& c=*static_cast<ControlSurfaceCallback*>(user);
+  const auto& gate=query_client_scope;c.failure="client_scope";
+  if(!gate.serial || gate.serial!=c.serial || gate.thread!=c.thread ||
+     gate.client!=c.client || gate.base!=context.owner[0] || gate.context!=context.client_context ||
+     gate.world_generation!=context.world_generation || gate.world_context!=world_layers_runtime().context ||
+     context.phase!=surface_probe::Phase::client || !surface_scope_current(c,context,false))return false;
+  NoBailSkater owner{};const auto sample=control_observer::sample(owner);
+  if(owner!=c.owner){c.failure="native_owner";return false;}
+  const auto now=GetTickCount64();
+  const auto observation=local_surface_scope::Observation::from_frame(control_observer::correlate(now,owner,sample));
+  c.failure="native_observation";
+  if(!local_surface_scope::continues(context.native,observation,now))return false;
+  c.failure="current";return true;
+ }catch(...){return false;}
+}
+}
+namespace local_surface_scope {
+ClientScope::ClientScope(std::uintptr_t client,bool ready) noexcept {
+ try {
+  auto& local=local_runtime();std::lock_guard lock(local.native_mutex);
+  if(query_client_scope.serial || !ready || !client || !local.active ||
+     cosmetic_runtime().update_thread!=GetCurrentThreadId() || next_query_client_scope==UINT64_MAX)return;
+  auto& world=world_layers_runtime();std::lock_guard lifetime(world.lifetime_mutex);
+  if(!world.model.ready || !world.root_generation)return;
+  auto& placements=placements_runtime();std::uintptr_t type{},actual{};
+  std::array<std::uintptr_t,2> context{};
+  if(!placements.context || !memory::read(client,type) || type!=local.base+addr::engine::client_vtable ||
+     !memory::read(client+addr::engine::client_context,actual) || !actual)return;
+  placements.context(context.data());if(context[0]!=actual)return;
+  serial_=++next_query_client_scope;
+  query_client_scope={client,local.base,actual,GetCurrentThreadId(),serial_,world.root_generation,world.context};
+ }catch(...){}
+}
+ClientScope::~ClientScope() {
+ try {
+  std::lock_guard lock(local_runtime().native_mutex);
+  if(serial_ && query_client_scope.serial==serial_)query_client_scope={};
+ }catch(...){}
+}
+bool visit(const skater_control::Frame& original,Visitor visitor,void* user) noexcept {
+ PreserveError preserve;
+ try {
+  if(!visitor)return false;
+  auto& local=local_runtime();std::unique_lock native(local.native_mutex);
+  auto& world=world_layers_runtime();std::unique_lock lifetime(world.lifetime_mutex);
+  const auto gate=query_client_scope;const auto& e=park_editor_detail::editor_state();
+  if(!gate.serial || gate.thread!=GetCurrentThreadId() || gate.base!=local.base || !local.active ||
+     cosmetic_runtime().update_thread!=gate.thread || !world.model.ready || !world.root_generation ||
+     gate.world_generation!=world.root_generation || gate.world_context!=world.context ||
+     !e.surface_api.ready || !e.picking_api.ready || !surface_self_ready(local.base))return false;
+  NoBailSkater owner{};const auto sample=control_observer::sample(owner);
+  const auto now=GetTickCount64();
+  const auto observation=Observation::from_frame(control_observer::correlate(now,owner,sample));
+  if(!continues(Observation::from_frame(original),observation,now) || owner.base!=local.base ||
+     observation.owner!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig})return false;
+  SurfaceSelf self;if(!read_surface_self(gate.context,owner,self))return false;
+  const auto physics_world=e.surface_api.world(gate.context);if(!physics_world)return false;
+  Context context{{owner.base,owner.entity,owner.core,owner.context,owner.rig},observation,
+      gate.context,physics_world,world.root_generation,self.entity,observation.owner_generation,surface_probe::Phase::client};
+  ControlSurfaceCallback callback{native,lifetime,gate.thread,gate.client,owner,self,context,
+      e.surface_api,e.picking_api,true,"not_checked",gate.serial};
+  Api api;api.base=local.base;api.surface=e.surface_api;
+  api.picking={e.picking_api.hit_body,e.picking_api.body_valid,e.picking_api.body_entity,true};
+  api.user=&callback;api.now=[](void*)noexcept->std::uint64_t{return GetTickCount64();};
+  api.current=&control_surface_current;api.read_bytes=&memory::read_bytes;
+  api.current_failure=[](void* value)noexcept{return static_cast<ControlSurfaceCallback*>(value)->failure;};
+  api.static_world_owner=[](void*,const surface_probe::Shape& shape,surface_probe::OwnerStamp& stamp)noexcept {
+   return native_contacts::detail::static_world_owner(shape,stamp);
+  };
+  api.local_component_owner=[](void*,const Context& scope,const surface_probe::Shape& shape,surface_probe::OwnerStamp& stamp)noexcept {
+   return native_contacts::detail::local_component_owner(shape,scope.owner[1],stamp);
+  };
+  if(!surface_probe::current(api,context))return false;
+  const bool result=visitor(user,api,context);
+  const bool current=surface_probe::current(api,context);callback.entered=false;
+  return result && current;
+ }catch(...){return false;}
+}
+}
+
 void query_arcade_wallplant_collision_geometry() noexcept {update_arcade_surface_geometry(0,true);}
 
 // Scope/table/selected-pose reuse: davad00/ReSkate (GPL-3.0),

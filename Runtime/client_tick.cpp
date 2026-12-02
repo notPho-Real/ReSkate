@@ -49,6 +49,7 @@
 #include "Extension/Skater/ai_skaters.h"
 #include "Extension/World/world_entities.h"
 #include "Extension/World/owned_bodies.h"
+#include "Extension/World/local_surface_scope.h"
 #include "Extension/Skater/client_source_spawn.h"
 #include "Extension/Skater/skater_slot_override.h"
 #include "Extension/Throwdowns/native_throwdowns.h"
@@ -1224,8 +1225,11 @@ void update_model(std::uintptr_t client, TickState& frame) {
         // level request is loading).
         dingosdk::owned_bodies::tick(r.base, client, named_context_ready && !debug_busy);
         dingosdk::skater_movement::set_client(client);
-        dingosdk::plugins::on_client_tick();
-        dingosdk::plugins::tick_plugin_settings();
+        {
+            const dingosdk::local_surface_scope::ClientScope query_scope(client,named_context_ready && !debug_busy);
+            dingosdk::plugins::on_client_tick();
+            dingosdk::plugins::tick_plugin_settings();
+        }
         // A teleport a plugin asked for this tick starts this tick (the features' update, every 500 ms,
         // was all that sent one).
         dingosdk::send_waiting_teleport();
