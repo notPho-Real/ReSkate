@@ -52,6 +52,9 @@ bool start(std::uintptr_t base,Client client) noexcept;
 // The caller serializes its commit object and supplies the original transaction
 // serial. A publication receipt is evidence of one native property only.
 std::optional<bool> read_bool(const Job&,const char* name,const NativePropertyGuid&) noexcept;
+// Occupied Boolean readback retains the supplying view. Callers requiring a
+// local commitment must compare that view with this job's authenticated view.
+std::optional<NativeBoolObservation> read_occupied_bool(const Job&,const char* name,const NativePropertyGuid&) noexcept;
 // Read-only occupied graph control with its supplying view. An inherited
 // value is identified explicitly; neither absence nor an asset default is zero.
 std::optional<NativeFloatObservation> read_occupied_float(const Job&,const char* name,const NativePropertyGuid&) noexcept;

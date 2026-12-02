@@ -178,6 +178,10 @@ std::optional<bool> read_bool(const Job& job,const char* name,const NativeProper
     return read_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},
         [&]{return current_job(job);},[&]{return find_resident(name);},runtime().base,job.native.view,guid);
 }
+std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
+    return read_native_resident_occupied_bool([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return current_job(job);},[&]{return find_resident(name);},runtime().base,job.native.view,guid);
+}
 std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     return read_native_resident_float([](auto at,auto& value){return memory::peek(at,value);},
         [&]{return current_job(job);},[&]{return find_resident(name);},runtime().base,job.native.view,guid);

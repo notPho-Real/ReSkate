@@ -1587,3 +1587,34 @@ values represented by rig defaults, this policy reverses the foot transition
 while preserving board basis. This supports testing the interface; it does not
 establish what the actual original native job supplies for inactive channels.
 The frozen S21 observation must still be analyzed before a new hardware request.
+
+
+### Regular source admission and occupied native Boolean observations
+
+Candidate6a866c46 passed Windows runtime and all57 targeted suites in
+CI46862088200. It remains unaccepted natively and production RT is unavailable.
+
+S21 attempt4 successfully launched the unchanged0ab9922a candidate but refused
+before the trial push or clip request. Saved/native preferred stance was Regular;
+the occupied local values were Mirrored=true, BoardBackwards=true,
+RidingFakie=false and IsRidingSwitch=false. Named feet were left-leading along
+fixed board reference8 by0.342533m. The stationary, non-atomic read does not
+establish travel lead, physical support or a successful transition. Exact capture
+SHA256:60faead255190807f9e5979a102890e10a524954289536f610e7c4c56e8c199b.
+Core restored the prior source and profile exactly and preserved204 rollbacks.
+
+The frozen selector's false/false and preferred-XOR-Mirrored assumptions were
+incorrect for this observed initialization. Its private correction retains the
+exact occupied tuple and model ownership, selects the raw clip by measured foot
+geometry, and still requires moving travel and first-original-step corroboration.
+Independent Core review reproduced176 checks; input timing, clip profile, DLL,
+bounds and restoration remain unchanged. No general stance formula follows.
+
+The runtime now has a read-only occupied Boolean operation beside the existing
+native job property APIs. It returns the supplying view, refuses asset defaults,
+and validates descriptor residency, key, occupied cell, value and complete parent
+path under the current job. A new local shadow also invalidates an inherited
+sample even if parent pointers remain unchanged. This supplies the provenance
+needed by source admission and later local commitment verification; it publishes
+no property and grants no physical or consumer authority. The existing value-only
+reader retains its behavior. Exact Windows validation of this addition is pending.
