@@ -1506,6 +1506,14 @@ public:
     input::PadHistory::Page input_history(unsigned controller, std::optional<input::PadHistory::Cursor> cursor) override {
         return input::pad_history().read(controller, cursor, GetTickCount64(), input_allowed());
     }
+    InputProgramPreparation prepare_input_program() override {
+        tricks::prepare_trick_gestures();
+        // Read completion first: its acquire observes the preceding catalog
+        // publication. A concurrent successful load must not look like failure.
+        const bool finished=tricks::native_gestures_finished();
+        if(tricks::native_gesture_catalog())return InputProgramPreparation::ready;
+        return finished?InputProgramPreparation::unavailable:InputProgramPreparation::loading;
+    }
     std::string configure_input_program(std::string_view plugin,std::optional<control_program::Definition> definition) override {
         if(motion_receipt_ && motion_receipt_->plugin==plugin)motion_receipt_.reset();
         if(clearance_ && clearance_->plugin==plugin) {

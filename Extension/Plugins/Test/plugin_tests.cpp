@@ -1294,6 +1294,11 @@ struct FakeGame final : Game {
         if(result && claim)result->claimed=true;
         return result;
     }
+    InputProgramPreparation input_preparation=InputProgramPreparation::ready;
+    unsigned input_preparation_calls{};
+    InputProgramPreparation prepare_input_program() override {
+        ++input_preparation_calls;return input_preparation;
+    }
     std::string configure_input_program(std::string_view plugin, std::optional<dingosdk::control_program::Definition> value) override {
         ++input_program_writes;
         input_program_owner = value ? std::string(plugin) : "";
@@ -7727,6 +7732,31 @@ void plugins_select_owned_held_actions() {
 }
 
 void plugins_compile_bounded_input_programs() {
+    {
+        TestEnvironment preparation_environment;
+        Host preparation_host(preparation_environment,Side::client);
+        using Preparation=Game::InputProgramPreparation;
+        for(const auto& [state,name]:std::array{
+                std::pair{Preparation::loading,"loading"},std::pair{Preparation::ready,"ready"},
+                std::pair{Preparation::unavailable,"unavailable"},
+                std::pair{static_cast<Preparation>(999),"unavailable"}}) {
+            preparation_environment.fake.input_preparation=state;
+            preparation_host.apply({script("prepare_program",
+                "assert(reskate.input.program_prepare()==\""+std::string(name)+"\")",
+                R"("input.write","skater.control")")});
+            running(preparation_host,"prepare_program",preparation_environment);
+        }
+        check(preparation_environment.fake.input_preparation_calls==4 &&
+              preparation_environment.fake.input_program_writes==0,
+              "preparing installed gestures exposes bounded readiness without claiming a controller");
+        for(const auto permissions:{R"("input.write")",R"("skater.control")",""}) {
+            preparation_host.apply({script("denied_preparation",
+                "assert(not pcall(reskate.input.program_prepare))",permissions)});
+            running(preparation_host,"denied_preparation",preparation_environment);
+        }
+        check(preparation_environment.fake.input_preparation_calls==4,
+              "either missing control permission refuses preparation before reaching the loader");
+    }
     TestEnvironment environment;
     Host host(environment, Side::client);
     dingosdk::control_program::Status receipt;

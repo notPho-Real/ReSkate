@@ -27,14 +27,60 @@ Verified candidate identities:
 The installer contains the exact runtime DLL. Its implementation matches the
 compiled source; all 804 fingerprint inputs and all 29 packaged plugin files
 match the candidate. Compiler provenance records a full integration build.
-The matching Luau package starts OFF. No DLL from this source has been installed
-or native-accepted; it is not owner-ready. The published updater is unchanged.
+The matching Luau package starts OFF. AC05 authenticated this exact loaded DLL
+and package, but first Enable failed before acquiring gameplay control. It is
+not native-accepted or owner-ready. The published updater is unchanged.
 
-Next: a bounded migrated-plugin activation/restoration and core gameplay check,
-followed by native banking, compound combos and ordinary-180 stance/steering.
+Next: compile the catalog-readiness correction below, verify activation and
+restoration on that exact candidate, then check native banking, compound combos
+and ordinary-180 stance/steering.
 Do not install the earlier 166785f1 runtime: it lacks the owned flip/grab steering
 correction. There is no open Deck session. Dedicated Switch remains independent;
 wallplant/Casper remain disabled in this Luau package.
+
+## AC05: first-enable catalog race and exact restoration
+
+AC05 used the d8caf364 DLL/package identities above on the authenticated test map.
+The plugin loaded through the normal permission UI. Enable then failed with
+`installed native gesture catalog is unavailable` before reserving input.
+All 135 retained physical samples were native state 100; the trial showed stock
+pushing, not a migrated Ollie or Kickflip. No gameplay acceptance is inferred.
+
+The first causal divergence is the synchronous configure call immediately after
+starting the existing asynchronous installed-asset loader. A null catalog was
+treated as final failure before the loader completed. This is a demonstrated
+activation defect, not evidence that the native flip actuator failed. The
+display-gesture loader later logged 36 definitions in 138 ms; that log alone
+does not prove completion of the separate strict execution catalog.
+
+The correction exposes bounded `input.program_prepare()` readiness through the
+existing permission-gated plugin API. Luau waits without acquiring a controller
+or requesting an action; it configures once after readiness and input ownership.
+OFF, unload and map replacement cancel pending enable. A completed load failure
+requires a fresh Enable. There is no fixed sleep, synthetic successful request,
+new loader or replacement input engine. Completion is read before the published
+catalog so a concurrent successful publication cannot be mistaken for failure.
+
+The actual Luau lifecycle suite passes loading/readiness/cancellation at
+30/60/120 Hz. API and host-test translation units compile with warnings as errors;
+host fixtures check each missing permission, all readiness states and no input
+reservation. Windows runtime compilation and native acceptance of this correction
+remain pending. The unchanged failed candidate was not retried.
+
+AC05 closed normally and restored the exact pre-session DLL, launcher settings,
+installation receipt, profile database and plugin metadata. The experimental
+package was archived in rollback storage; all 213 rollback sets remain intact.
+Preferences and score pack are unchanged; both game and launcher are stopped,
+and the hardware lease is revoked.
+
+| Restoration evidence | Identity |
+| --- | --- |
+| Restored Core source | 7c2cd2576b468baa6110f87058108fcf71fe6a6a |
+| Restored DLL SHA256 | 02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6 |
+| AC05 closure receipt SHA256 | 6d2fdc623d3aa46dd7457e594acb978d43599efa09e1423bf7c5f8f3326f1484 |
+
+Private physical captures and rollback receipts remain outside Git. Historical
+P50/P51 and AC01–AC03 acceptance remains preserved on their exact candidates.
 
 Follow-up ownership review identified a real migration mismatch: the launch
 admission gate rejects an initializing flip or active grab, whereas native

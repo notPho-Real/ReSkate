@@ -3,6 +3,14 @@
 Experimental client API. Requires both input.write and skater.control.
 This is the first limited native execution path, not the complete gameplay migration.
 
+reskate.input.program_prepare() starts the existing once-only installed-asset
+loader without reserving input or requesting an action. It returns loading,
+ready or unavailable. Both input.write and skater.control are required.
+This bounded readiness query is allowed while a menu owns input. A plugin may
+wait for ready before configuration; it must cancel its pending enable on OFF,
+unload or map replacement. Unavailable is a completed failure, not a retry signal.
+Ready establishes catalog availability, not native action or gameplay acceptance.
+
 reskate.input.program(definition) compiles an immutable binding program and reserves
 one original XInput controller (0–3). Recognition runs at the existing original
 controller capture, before replacements. No Luau callback runs on an input thread.

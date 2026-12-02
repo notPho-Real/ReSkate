@@ -3,7 +3,8 @@ local Program = require("native_program")
 local gameplay, startup_error
 local pending_enable = false
 local ready, value = pcall(function()
-    assert(type(reskate.input.program_clearance)=="function"
+    assert(type(reskate.input.program_prepare)=="function"
+        and type(reskate.input.program_clearance)=="function"
         and type(reskate.input.program_air_motion)=="function",
         "Install the matching experimental runtime to enable gameplay.")
     return Program.new(reskate.input,reskate.board,reskate.camera)
@@ -12,7 +13,19 @@ if ready then
     gameplay=value
     gameplay:bind(reskate.on)
     reskate.on("tick",function()
-        if not pending_enable or not reskate.input.allowed() then return end
+        if not pending_enable then return end
+        local preparation=reskate.input.program_prepare()
+        if preparation=="loading" then
+            startup_error="Preparing native controls."
+            return
+        end
+        if preparation~="ready" then
+            pending_enable=false
+            startup_error="Native controls could not be prepared from the installed game."
+            return
+        end
+        startup_error=nil
+        if not reskate.input.allowed() then return end
         pending_enable=false
         local ok,why=gameplay:start(0)
         startup_error=if ok then nil else tostring(why)

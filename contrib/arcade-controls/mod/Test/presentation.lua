@@ -104,7 +104,7 @@ print(tostring(checks).." Luau presentation checks passed")
 -- Actual entry point and native_program module: menu enable must wait until
 -- gameplay owns input, baseline once, and release on OFF/map/unload.
 local function fixture()
-    local f={events={},configures=0,releases=0,allowed=false,enabled=false}
+    local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0}
     local api={menu={},board={motion=function() return nil end}}
     api.on=function(event,callback)
         f.events[event]=f.events[event] or {}
@@ -115,6 +115,7 @@ local function fixture()
     end
     api.input={
         allowed=function() return f.allowed end,
+        program_prepare=function() f.prepares+=1;return f.preparation end,
         program=function(definition)
             if definition then
                 check(definition.controller==0 and definition.observe_motion and definition.observe_contacts,
@@ -164,4 +165,33 @@ check(f.releases>=3,"lost native ownership runs the actual cleanup path")
 f.emit("tick");check(f.configures==2,"owner loss never automatically reacquires held input")
 render({button="gameplay"});f.emit("unload");f.emit("tick")
 check(f.configures==2,"unload cancels pending enable and leaves stock controls")
+-- AC05: the first configuration used to race asynchronous native asset loading.
+-- Waiting does not acquire a controller, consume an edge or retry configuration.
+for _,hz in {30,60,120} do
+    f=fixture();f.preparation="loading";f.allowed=true
+    render({button="gameplay"})
+    for _=1,hz do f.emit("tick") end
+    check(f.configures==0 and f.releases==0,"asset preparation leaves native input untouched")
+    f.preparation="ready";f.allowed=false;f.emit("tick")
+    check(f.configures==0,"ready assets do not bypass menu/focus ownership")
+    f.allowed=true;f.emit("tick")
+    check(f.configures==1 and f.enabled,"completed preparation activates once without a fixed delay")
+    for _=1,hz do f.emit("tick") end
+    check(f.configures==1,"completed preparation cannot reinstall a held controller")
+end
+for _,cancel in {"disable","level_unloading","unload"} do
+    f=fixture();f.preparation="loading";f.allowed=true
+    render({button="gameplay"});f.emit("tick")
+    if cancel=="disable" then render({button="gameplay"}) else f.emit(cancel) end
+    f.preparation="ready";f.emit("tick")
+    check(f.configures==0,"cancelling preparation cannot enable after assets finish")
+end
+f=fixture();f.preparation="loading";f.allowed=true
+render({button="gameplay"});f.emit("tick")
+f.preparation="unavailable";f.emit("tick")
+local attempts=f.prepares
+f.preparation="ready";f.emit("tick")
+check(f.configures==0 and f.prepares==attempts,"failed preparation requires a fresh explicit enable")
+render({button="gameplay"});f.emit("tick")
+check(f.configures==1,"explicit enable may use subsequently available native assets")
 print(tostring(checks).." actual package presentation/lifecycle checks passed")

@@ -1357,6 +1357,8 @@ public:
     virtual std::string hold_gameplay_option(std::string_view, std::string_view, std::optional<bool>) { return unavailable; }
     virtual std::optional<PadInput> gamepad(int /*controller*/ = -1) { return std::nullopt; }
     virtual input::PadHistory::Page input_history(unsigned, std::optional<input::PadHistory::Cursor>) { return {}; }
+    enum class InputProgramPreparation { loading, ready, unavailable };
+    virtual InputProgramPreparation prepare_input_program() { return InputProgramPreparation::unavailable; }
     virtual std::string configure_input_program(std::string_view, std::optional<control_program::Definition>) { return unavailable; }
     virtual std::optional<control_program::Status> input_program_status(std::string_view) { return std::nullopt; }
     virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool,bool) { return std::nullopt; }

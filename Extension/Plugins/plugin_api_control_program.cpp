@@ -75,6 +75,15 @@ input::ControlToken token(lua_State* L,int table) {
     value.code=static_cast<std::int16_t>(number_field(L,table,"code",15,0,true));
     return value;
 }
+int prepare(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_prepare");
+    need(L,plugin,"skater.control","reskate.input.program_prepare");
+    const auto state=game_of(plugin).prepare_input_program();
+    const char* name=state==Game::InputProgramPreparation::ready?"ready":
+        state==Game::InputProgramPreparation::loading?"loading":"unavailable";
+    lua_pushstring(L,name);
+    return 1;
+}
 int configure(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program");
     need(L,plugin,"skater.control","reskate.input.program");
@@ -742,6 +751,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_steps",steps}});
+    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_steps",steps}});
 }
 }
