@@ -2339,3 +2339,22 @@ The focused transaction passes354 checks and the callback passes91730 checks wit
 strict warnings, AddressSanitizer and UndefinedBehaviorSanitizer. These fixtures
 do not establish native gameplay. A rebuilt Windows candidate and a coordinated
 native persistence result remain required.
+
+
+### Production travel and board coherence
+
+A separate coordinator regression reproduced acceptance of severe slowdown,
+acceleration or sideways travel because the previous check required only a
+positive direction dot product. Fixed board axes likewise admitted a large turn
+or roll short of inversion. The production coordinator now applies the existing
+endpoint gate's bounded acceptance limits: speed within five percent of the
+source and direction cosine greater than0.99. These are conservative transition
+limits, not recovered native provider semantics. They only cancel an incoherent
+transaction; they never adjust velocity or orientation. The checks apply to both
+the original commitment witness and fresh post-transition observations.
+
+Both preferred stances, both directions and30/60/120Hz cover the failures and an
+allowed small variation. A coherent later poll cannot repair an incoherent
+commitment witness. The production coordinator passes3381 strict sanitizer
+checks. S25 remains frozen atcc1aa6d7: its endpoint gate already has these limits
+and does not execute the production coordinator. Native acceptance remains open.

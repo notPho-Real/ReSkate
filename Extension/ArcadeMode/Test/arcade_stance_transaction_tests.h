@@ -445,6 +445,36 @@ inline unsigned run() {
         require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && !f.port.releases,
                 "a later upright board cannot repair an inverted commitment-boundary witness");
     }
+    // A positive direction dot product alone can accept a severe slowdown,
+    // acceleration or sideways turn. Keep momentum and both fixed board axes
+    // coherent during the owned transition and its persistence interval.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<7;++fault) {
+        Fixture f(preferred,relative);f.current.physical.board_reference_known=true;
+        f.reach_exit(1000/hz);
+        if(fault==0)f.current.physical.travel_velocity={0,0,.5f};
+        if(fault==1)f.current.physical.travel_velocity={0,0,8};
+        if(fault==2)f.current.physical.travel_velocity={3,0,2.6457513f};
+        if(fault==3)f.current.physical.board_axis={.75f,0,.6614378f};
+        if(fault==4)f.current.physical.board_up={.75f,.6614378f,0};
+        if(fault==5){f.current.physical.nose={.3f,0,.2645751f};f.current.physical.tail={-.3f,0,-.2645751f};}
+        if(fault==6)f.current.physical.travel_velocity={.2f,0,3.95f};
+        for(unsigned i=0;i<30 && f.transaction.owns_input();++i)f.advance(1000/hz,3,false);
+        require(fault==6 ? f.transaction.phase()==StanceTransactionPhase::completed :
+                f.port.cancels==1 && !f.port.releases,
+                "small travel variation is allowed; a large speed, travel or physical board change cannot complete");
+    }
+    for(unsigned fault=0;fault<3;++fault) {
+        Fixture f;f.current.physical.board_reference_known=true;require(f.start(),"commit momentum fixture");
+        f.advance(16,1);f.pose(f.transaction.plan().target.leading());f.sample(16,2,true,true);
+        auto& witness=*f.port.observation.committed_physical;
+        if(fault==0)witness.travel_velocity={0,0,.5f};
+        if(fault==1)witness.travel_velocity={0,0,8};
+        if(fault==2)witness.board_up={.75f,.6614378f,0};
+        f.poll();require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && !f.port.releases,
+            "a coherent later poll cannot repair incoherent physical evidence at the commit boundary");
+    }
     {Fixture f;require(f.start(),"support loss fixture");f.current.physical.native_support=false;f.advance(16,0);
      require(f.transaction.stop_reason()==StanceStop::support_lost,"support loss cancels without fabricating actor completion");}
     {Fixture f;require(f.start(),"travel reversal fixture");f.current.physical.travel_velocity={0,0,-4};f.advance(16,0);

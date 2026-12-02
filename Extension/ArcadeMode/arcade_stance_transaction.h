@@ -58,11 +58,19 @@ struct StancePhysicalObservation {
             (!nose_tail_known || (finite(nose) && finite(tail) && direction_known(nose_direction()))) &&
             direction_known(hips_axis_z) && finite(left_foot) && finite(right_foot);
     }
+    // Bounded transition acceptance limits, not native provider semantics.
+    // These match the physical endpoint gate: five percent speed variation and
+    // cosine greater than .99 for the fixed board/travel directions.
+    static double length_squared(const StanceVector& v) noexcept {
+        double result{};for(float x:v)result+=static_cast<double>(x)*x;return result;
+    }
+    static bool aligned(const StanceVector& a,const StanceVector& b) noexcept {
+        double dot{};for(unsigned i=0;i<3;++i)dot+=static_cast<double>(a[i])*b[i];
+        const auto product=length_squared(a)*length_squared(b);
+        return product>0 && dot>.99*std::sqrt(product);
+    }
     bool same_board_direction(const StancePhysicalObservation& before) const noexcept {
         if(!valid() || !before.valid())return false;
-        const auto aligned=[](const StanceVector& a,const StanceVector& b) {
-            double dot{};for(unsigned i=0;i<3;++i)dot+=static_cast<double>(a[i])*b[i];return dot>0;
-        };
         // Both fixed native axes detect heading reversal and inversion; the
         // longitudinal axis alone misses a roll. Their owner/source must stay
         // the same. Named nose/tail points retain an independent check when
@@ -82,8 +90,10 @@ struct StancePhysicalObservation {
     }
     bool same_travel_direction(const StancePhysicalObservation& before) const noexcept {
         if(!valid() || !before.valid())return false;
-        float dot{};for(unsigned i=0;i<3;++i)dot+=travel_velocity[i]*before.travel_velocity[i];
-        return std::isfinite(dot) && dot>0;
+        const auto source_speed2=length_squared(before.travel_velocity);
+        const auto speed2=length_squared(travel_velocity);
+        return source_speed2>0 && speed2>=source_speed2*.95*.95 &&
+            speed2<=source_speed2*1.05*1.05 && aligned(travel_velocity,before.travel_velocity);
     }
 };
 // A provider must authenticate each consumer against the resulting native
