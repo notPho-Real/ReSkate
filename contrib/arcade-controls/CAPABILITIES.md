@@ -201,9 +201,9 @@ and a partial footprint never reports clear. local_surface_clearance.h opens
 it only through the authenticated client scope and revokes results if that
 scope's closing fence fails. Geometry sampling and gameplay eligibility stay
 with the caller. This adds no public API, permission or action authority.
-The public permission/session binding and native AIR writer remain to connect.
-Production geometry and client-scope sanitizer fixtures pass; Windows integration
-for this checkpoint is pending.
+The public permission/session binding is connected below; native AIR submission
+remains unfinished. Production geometry and client-scope sanitizer fixtures pass.
+Windows tests, runtime and packaging passed in CI 46922175563.
 
 
 ## Read-only control clearance interface
@@ -217,4 +217,15 @@ post-query session checks, unload and reconfiguration prevent retained results
 from acquiring authority in another session. The interface grants no input
 claim, action or trajectory write. The complete API contract is in
 [plugin-input-program.md](../plugin-input-program.md#bounded-clearance-queries).
-The Luau caller and native AIR writer remain to connect.
+The Luau caller is connected in efbb807e. It preserves the complete footprint
+and original lifetime, staging only a complete matching receipt. Both triggers
+and 30/60/120 Hz continuation pass in the actual Luau VM. Windows host tests,
+runtime and packaging passed for the API in CI 46927550052. Native AIR
+submission remains unfinished; no query result authorizes movement.
+
+The existing preparation body is shared in Extension/Skater/native_trajectory.h
+for reuse by the native AIR writer. The accepted caller still performs original
+physics-phase and ownership admission. Preparation reads the current native rig;
+AIR does not consume pending work or use pop shaping. Production-composed
+wrapper and notification replay tests pass. This is internal reuse, with no new
+plugin API, new physics callback or native acceptance claim.

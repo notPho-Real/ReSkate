@@ -27,10 +27,32 @@ and 30/60/120 Hz continuation, cancellation and malformed receipts. The API and
 host-test translation units compile locally with warnings as errors; 104,117
 production geometry/query checks pass with ASan/UBSan. Host tests cover all six
 missing permissions, exact identities, malformed requests and shared budgets.
-Windows host execution and runtime compilation remain pending in
-[CI 46927550052](https://github.com/notPho-Real/ReSkate/actions/runs/46927550052).
-Local host linking still encounters the previously recorded macOS standard
-library floating-point `from_chars` limitation; no unrelated workaround was added.
+Windows host execution, runtime compilation and Deck packaging passed in
+[CI 46927550052](https://github.com/notPho-Real/ReSkate/actions/runs/46927550052)
+for `ba827dd96317fab03d883f11682969b36d4cc9a3`. Policy, targeted, Linux and macOS
+checks also passed. Separate Linux integration and publication were skipped.
+The Luau caller connection is published as `efbb807e99ad2b3a21e0a4bf218e2f741635f5b0`;
+it changes no compiled runtime and passed the focused Luau tests.
+
+| ba827dd9 archive | Artifact ID | Bytes | SHA256 |
+|---|---:|---:|---|
+| Deck installer | 15634110947 | 27,170,242 | `a54c078ef3b104dbf893f3bfb0c20dbae8ed0a4b31604f39796f888862056e94` |
+| Runtime | 15633486799 | 26,926,349 | `62b804a8b7e9cb862fdacb56273bd7a4f59b14160f9f3e3f9669986af49c5094` |
+| Launcher | 15634280415 | 3,229,393 | `8293692eb250b0aa03d1ed340b0a09e5f9756e4d9cac5c25aed3b426e51445c4` |
+
+These are archive hashes, not extracted DLL identities or native acceptance.
+Local host linking still encounters the recorded macOS standard library
+floating-point `from_chars` limitation; Windows executed the actual host suite.
+
+The existing native trajectory preparation is now shared in
+`Extension/Skater/native_trajectory.h`. The accepted launch/wallplant/vert caller
+delegates to the same preparation body, preserving native owner checks, query
+selection order, fresh rig parameters and closing read validation. AIR leaves
+both unfinished and ready queries to the native solver and never requests pop
+shaping. This internal bridge has no plugin entry point or action authority.
+The production-composed caller passes strict warnings and ASan/UBSan, including
+new AIR packet/ownership negatives; the existing AIR notification replay passes
+33 checks. Runtime compilation for this extraction remains to run.
 
 Native AIR submission and public package activation remain unfinished.
 No new Core DLL has been installed. This is not native gameplay acceptance

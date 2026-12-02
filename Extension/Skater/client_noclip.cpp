@@ -35,6 +35,7 @@
 #include "Extension/ArcadeMode/arcade_ground_rotation.h"
 #include "free_flight.h"
 #include "Extension/Trainer/trainer_jump.h"
+#include "native_trajectory.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
 #if defined(_MSC_VER)
@@ -1335,46 +1336,12 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
     }
     return false;
 }
-struct WallplantReleaseTrajectory {
-    std::uintptr_t object{};
-    trainer::NativeTrajectoryParameters parameters{};
-};
+using WallplantReleaseTrajectory = ::dingosdk::native_trajectory::Prepared;
 WallplantReleaseTrajectory wallplant_release_trajectory(std::uintptr_t base,
         const NoBailSkater& owner, const std::array<float,3>& velocity, SourceReader& reader,
         std::uintptr_t native_departure=0, bool air_update=false) {
-    namespace native = addr::trajectory;
-    WallplantReleaseTrajectory result;
-    result.object=reader.pointer(owner.core,native::core_object);
-    source_require(source_object(result.object) &&
-        reader.pointer(result.object,native::object_context)==owner.context &&
-        reader.pointer(owner.rig)==owner.context,"release_trajectory_owner");
-    if(native_departure) {
-        source_require(result.object==native_departure,"release_native_departure_owner");
-        reader.verify();
-        return result;
-    }
-    // The ordinary solver may leave a completed query awaiting selection at
-    // this callback. Let its own selector consume that result once, without
-    // clearing pending work or extending the hold when the result is not ready.
-    reader.verify();
-    // AIR updates leave pending work and its change notification to the native
-    // tick. submit_native_air_trajectory checks availability without selecting.
-    if(!air_update)source_require(trainer::consume_ready_native_trajectory(base,result.object),
-        "release_trajectory_busy");
-    reader.verify();
-    source_require(trainer::prepare_native_trajectory(base,owner.rig,result.parameters),
-        "release_trajectory_code");
-    // The native rig supplies both transforms and the current query origin.
-    // Only replace its requested launch, never a cached collision result.
-    const auto& values=result.parameters.values;
-    source_require(std::all_of(values.begin(),values.begin()+native::parameter_launch/sizeof(float),
-        [](float value){return std::isfinite(value);}) &&
-        std::all_of(velocity.begin(),velocity.end(),[](float value){return std::isfinite(value);}),
-        "release_trajectory_parameters");
-    std::copy(velocity.begin(),velocity.end(),result.parameters.values.begin()+native::parameter_velocity/sizeof(float));
-    reinterpret_cast<unsigned char*>(result.parameters.values.data())[native::parameter_launch]=air_update?0:1;
-    reader.verify();
-    return result;
+    return ::dingosdk::native_trajectory::prepare(base,owner,velocity,reader,native_departure,air_update,
+        source_object,source_require,trainer::consume_ready_native_trajectory,trainer::prepare_native_trajectory);
 }
 void arcade_wallplant_hold_step(std::uintptr_t core) noexcept {
     if(wallplant_hold_core.load(std::memory_order_acquire)!=core)return;
