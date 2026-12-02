@@ -8,8 +8,14 @@ The validated 840c245b integration remains preserved independently.
 
 Current SDK checkpoint is2fd0b1c287e55f523164d4e26765e9ad3e701aaa.
 [CI46819758131](https://github.com/notPho-Real/ReSkate/actions/runs/46819758131)
-has passed policy, targeted, Mac and Linux checks; Windows host tests and
-runtime packaging are running. No new DLL or installer identity is claimed yet.
+has passed policy, targeted, Mac, Linux and the Windows runtime build.
+Windows host tests and consolidated packaging remain pending. Runtime archive
+15574638762 is26,908,731 bytes, SHA256
+996b03c9897244c1abb3a693538a40e5960d8fe0da62dbffcf52ad7027a8c91f.
+Launcher archive15575412722 is3,229,393 bytes, SHA256
+9f696ebd29d66ca7e0873cffd91608bbc13038e5058b4520bd38a138eaf80005.
+These are archive identities, not an installed DLL or native acceptance.
+The Lua support-refusal correction is published in09dc0ce3334bf18045f9ec57950c7b4ff67fc706.
 
 The subsequent Lua-only correction reserves an eligible landing edge before
 attempting execution, even when geometry is already ready. A newer native
