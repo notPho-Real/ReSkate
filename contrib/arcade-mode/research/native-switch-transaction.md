@@ -1974,3 +1974,37 @@ established before invocation. No arbitrary board-heading write is authorized
 by this coordinate-frame result. The six target-reader pins were independently
 matched against supported executablefbce74d5. The actual production adapter
 also passes36 strict-warning ASan/UBSan checks.
+
+### Native parent-frame preparation
+
+Observeraa4e14a2 passed the test-only Windows run46924396135:150 tests passed.
+Core supplied the existing14386 configuration export offline, SHA62418dc3.
+It authenticates configuration40416a72-2219-d273-4041-6a722219d273, the deck
+root, five child fixups and the local board-backwards pose channel. No further
+hardware session or export was opened.
+
+The selected route now initializes an unpublished native wrapper descriptor
+through1036630, retains the existing configuration through3DC5BD0 and creates
+its real controller through103B3C0. Its child and tag collection stay empty.
+Native10576D0 resolves the parent, child indices and pose activity descriptor.
+The stock evaluator105BA40 is not called; its event-driven persistent Boolean
+and parity are not used as a stance actuator. Native controller and descriptor
+destructors balance ownership after the consuming original submission returns.
+Unknown runtime ownership is quarantined. No loaded asset is edited.
+
+The native conversion kernel requires an active parent rotation. A selective
+mapping transaction now builds two uncached native mappings with identical
+resource/provider/delta inputs, differing only in defaults policy. It retains
+native default values, copies authored activity and admits only the missing
+parent channel. Native487F4D0 authenticates the counted activity-byte array;
+120D17A/120D244 authenticate the defaults-policy writes. Both allocations must
+be unique and uncached, their counts must agree, and the requested parent must
+be inactive in the authored result and active in the native default result.
+No authored rotation is replaced. Partial failure discards the unpublished
+mapping; aliases or unknown ownership disable reuse.
+
+Strict-warning ASan/UBSan passes12088 focused checks, including687 selective
+mapping and84 configuration-lifetime checks. These test the production
+interfaces with native calls substituted; they do not execute the native
+configuration initializer or physics. Pose-job composition and integration
+into the bounded candidate remain in progress. Production RT stays unavailable.

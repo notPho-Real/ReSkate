@@ -1,6 +1,8 @@
 #pragma once
 #include "Engine/Game/Skater/native_animation_tag_binding.h"
 #include "Engine/Game/Build/20260929/native_actor.h"
+#include "Engine/Game/Skater/native_clip_parent_activity.h"
+#include <cstring>
 #if defined(_WIN32)
 #include <intrin.h>
 #endif
@@ -45,6 +47,19 @@ private:
         return reinterpret_cast<Build>(base_+a::clip_mapping_build)(
             &result,pair.data(),resource,mapping,delta,true,0,0,1)==&result;
     }
+    bool build_defaults(const std::array<std::uintptr_t,2>& pair,std::uintptr_t resource,
+                        std::uintptr_t mapping,bool delta,std::uintptr_t& result) const noexcept {
+        namespace a=game::build::v20260929::native_actor;
+        using Build=std::uintptr_t*(*)(std::uintptr_t*,const std::uintptr_t*,
+            std::uintptr_t,std::uintptr_t,bool,bool,std::uint32_t,std::uintptr_t,std::uint32_t);
+        return reinterpret_cast<Build>(base_+a::clip_mapping_build)(
+            &result,pair.data(),resource,mapping,delta,false,0,0,1)==&result;
+    }
+    bool activity(std::uintptr_t at,std::uint8_t value) const noexcept {
+        // The transaction validates the entire private allocation and unique
+        // ownership before this scoped write; shared maps are never accepted.
+        std::memcpy(reinterpret_cast<void*>(at),&value,sizeof(value));return true;
+    }
     bool exchange(std::uintptr_t controller,std::uintptr_t expected,std::uintptr_t replacement) const noexcept {
         namespace a=game::build::v20260929::native_actor;
         return _InterlockedCompareExchangePointer(
@@ -62,6 +77,8 @@ private:
     }
 #else
     bool build(const std::array<std::uintptr_t,2>&,std::uintptr_t,std::uintptr_t,bool,std::uintptr_t&) const=delete;
+    bool build_defaults(const std::array<std::uintptr_t,2>&,std::uintptr_t,std::uintptr_t,bool,std::uintptr_t&) const=delete;
+    bool activity(std::uintptr_t,std::uint8_t) const=delete;
     bool exchange(std::uintptr_t,std::uintptr_t,std::uintptr_t) const=delete;
     void release(std::uintptr_t) const=delete;
 #endif
@@ -70,18 +87,19 @@ private:
 class NativeClipMappingTransaction {
     // An unrecognized native result remains quarantined. Destruction on an
     // arbitrary thread must not call a native function or guess its ownership.
-    std::uintptr_t pending_{};
+    std::uintptr_t pending_{},authored_{};
 public:
     NativeClipMappingTransaction()=default;
     NativeClipMappingTransaction(const NativeClipMappingTransaction&)=delete;
     NativeClipMappingTransaction& operator=(const NativeClipMappingTransaction&)=delete;
-    bool empty() const noexcept {return pending_==0;}
+    bool empty() const noexcept {return pending_==0 && authored_==0;}
     template<class Reader,class Calls,class Current>
     bool apply(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t controller,
-               std::uintptr_t asset,const std::array<std::uintptr_t,2>& pair,Current&& current) noexcept {
+               std::uintptr_t asset,const std::array<std::uintptr_t,2>& pair,Current&& current,
+               std::optional<std::uint32_t> parent_rotation=std::nullopt) noexcept {
         namespace a=game::build::v20260929::native_actor;
         using native_tag_binding_detail::pointer;
-        if(pending_ || !calls.bound(base) || !pointer(controller) || !pointer(asset) ||
+        if(!empty() || !calls.bound(base) || !pointer(controller) || !pointer(asset) ||
            !pointer(pair[0]) || !pointer(pair[1]) || !current())return false;
         struct Inputs {
             std::uintptr_t type{},asset{},provider{},definition{},data{},resource{},mapping{},old{};
@@ -120,16 +138,36 @@ public:
         Inputs before{},after{};
         if(!inputs(before) || !valid_mapping(before.old,false) || !current() ||
            !inputs(after) || after!=before)return false;
-        const bool returned=calls.build(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
+        const bool returned=[&] {
+            if(!parent_rotation)return calls.build(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
+            if constexpr(requires {calls.build_defaults(pair,before.resource,before.mapping,false,pending_);})
+                return calls.build_defaults(pair,before.resource,before.mapping,(before.flags&1)!=0,pending_);
+            else return false;
+        }();
         if(!pending_)return false;
         // Even a known cached or aliased result is not ours to release under
         // the uncached allocation contract. Quarantine instead of guessing.
         if(pending_==before.old || !valid_mapping(pending_,true))return false;
         const auto abandon=[&] {
+            if(authored_) {const auto value=authored_;authored_=0;calls.release(value);}
             const auto value=pending_;pending_=0;calls.release(value);return false;
         };
         if(!returned || !current() || !inputs(after) || after!=before ||
            !valid_mapping(before.old,false))return abandon();
+        if(parent_rotation) {
+            if constexpr(requires {calls.activity(std::uintptr_t{},std::uint8_t{});}) {
+                const bool built=calls.build(pair,before.resource,before.mapping,(before.flags&1)!=0,authored_);
+                if(!authored_)return abandon();
+                // Neither a cached result nor an alias grants a second owned
+                // reference. Preserve the quarantine instead of guessing.
+                if(authored_==pending_ || authored_==before.old || !valid_mapping(authored_,true))return false;
+                if(!built || !current() || !inputs(after) || after!=before ||
+                   !select_native_clip_parent_activity(read,[&](auto at,auto value){return calls.activity(at,value);},
+                       current,base,pending_,authored_,*parent_rotation))return abandon();
+                const auto reference=authored_;authored_=0;calls.release(reference);
+                if(!current() || !inputs(after) || after!=before || !valid_mapping(pending_,true))return abandon();
+            } else return abandon();
+        }
         const auto replacement=pending_;
         if(!calls.exchange(controller,before.old,replacement))return abandon();
         pending_=0; // Transfer our retained reference to the owned controller.
