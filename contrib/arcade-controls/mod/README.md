@@ -39,7 +39,8 @@ They do not claim every listed feature is active or native-accepted in this
 package. One fixed controller scheme is provided.
 
 Permissions are limited to menu/overlay, original controller capture and
-replacement, skater control/observation, world queries and camera ownership.
+replacement, skater control/observation, original physics/contact observations,
+world queries and camera ownership.
 The package contains no native addresses, game assets or development captures.
 
 GPL-3.0; see LICENSE.

@@ -11158,6 +11158,7 @@ void thunderstore_says_which_packages_run_plugins() {
 #include "body_prepare_host_fixture.inc"
 #include "shape_categories_host_fixture.inc"
 #include "exclusion_facts_host_fixture.inc"
+#include "contrib/arcade-controls/mod/Test/host_fixture.inc"
 
 int main() {
     const auto run = [](void (*test)()) { test(); };
@@ -11253,6 +11254,7 @@ int main() {
         run(plugins_read_flip_state);
         run(plugins_read_original_control_state);
         run(plugins_compile_bounded_input_programs);
+        run(packaged_controls_use_declared_observation_permissions);
         run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);

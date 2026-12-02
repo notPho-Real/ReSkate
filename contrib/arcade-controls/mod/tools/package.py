@@ -12,7 +12,7 @@ modules=("main","catalog","native_program","bindings","selection","input_history
 allowed=("reskate-plugin.json","manifest.json","README.md","LICENSE")+tuple("plugin/"+name+".lua" for name in modules)
 assert json.loads((root/"reskate-plugin.json").read_text())["permissions"]==[
     "menu","overlay","input","input.write","skater.read","skater.control",
-    "world.raycast","world.physics.observe","camera"]
+    "events.physics","events.physics.geometry","world.raycast","world.physics.observe","camera"]
 for name in modules:
     dependencies=re.findall(r'require\(["\']([a-z_]+)["\']\)',(root/("plugin/"+name+".lua")).read_text())
     assert all(dependency in modules for dependency in dependencies),"missing packaged module"

@@ -6,6 +6,26 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+
+The activated package had an installation blocker: its original motion/contact
+subscription requires both `events.physics` and `events.physics.geometry`, but
+the manifest omitted them. Both are now declared. A host regression loads the
+actual shipped manifest and Luau definition through the API parser, with six
+missing-permission negative cases and unload cleanup. It compiles with warnings
+as errors; Windows execution is pending. The 19,387 actual-package
+presentation/lifecycle checks pass. This is a package correction, not native
+gameplay acceptance; the earlier package hash remains historical evidence.
+
+Full run [46959917696](https://github.com/notPho-Real/ReSkate/actions/runs/46959917696)
+now completed its Windows runtime build and complete integration tests
+successfully. Its separate generated preflight-fixture failure was fixed in
+`41cb4e9201625129de986bf2a18b9bee3c64a79e`.
+Corrected development run
+[46963412903](https://github.com/notPho-Real/ReSkate/actions/runs/46963412903)
+has passed policy, targeted and Linux/macOS checks; Windows runtime/preflight
+were still running at this checkpoint. No new candidate has been installed.
+
+
 Full integration run [46954079161](https://github.com/notPho-Real/ReSkate/actions/runs/46954079161)
 for `08032824abc783a6253d554c9e552b72ec5818d9` passed Linux integration,
 Linux/macOS checks and targeted tests. Windows preflight exposed a second
@@ -42,7 +62,7 @@ That fixture now compiles and verifies dispatch order, with 703 wrapper-order
 checks and the existing 894 controller-route checks passing. The production
 callback also explicitly yields to a qualified wallplant entry before its hold
 is published; a planted entry and generic AIR submission cannot share a callback.
-The full Windows build of the preceding source is still running. Corrected
+The full Windows build of the preceding source subsequently passed. Corrected
 development runtime/preflight validation is required before installation.
 
 The standalone gameplay package is from

@@ -1,0 +1,56 @@
+// Exercise the shipped manifest and actual Luau definition at the host API
+// boundary. A mock input.program in the presentation test cannot enforce this.
+void packaged_controls_use_declared_observation_permissions() {
+    const auto root=std::filesystem::path(RESKATE_SOURCE_DIR)/"contrib/arcade-controls/mod";
+    const auto read=[](const std::filesystem::path& path) {
+        std::ifstream stream(path,std::ios::binary);
+        check(static_cast<bool>(stream),"packaged controls fixture file is available");
+        return std::string(std::istreambuf_iterator<char>(stream),{});
+    };
+    std::map<std::string,std::string> files{{manifest_file,read(root/manifest_file)}};
+    for(const auto& entry:std::filesystem::directory_iterator(root/"plugin"))
+        if(entry.is_regular_file() && entry.path().extension()==".lua")
+            files.emplace("plugin/"+entry.path().filename().string(),read(entry.path()));
+    const auto declared=parse_manifest(files.at(manifest_file));
+    const std::string definition=R"(
+        local Program=require("native_program")
+        local definition=Program.definition(0)
+        assert(definition.observe_motion and definition.observe_contacts)
+    )";
+    {
+        TestEnvironment environment;
+        Host host(environment,Side::client);
+        files["plugin/main.lua"]=definition+R"(
+            assert(reskate.input.program(definition))
+        )";
+        host.apply({package("packaged_controls",files)});
+        running(host,"packaged_controls",environment);
+        check(environment.fake.input_program_writes==1 && environment.fake.input_program &&
+              environment.fake.input_program->observe_contacts && environment.fake.input_program->observe_motion &&
+              environment.fake.input_program->rules.size()>1,
+              "the actual packaged permissions admit its complete native input definition");
+        host.apply({});
+        check(!environment.fake.input_program,"unloading the packaged definition releases native input");
+    }
+    for(const std::string missing:{"input.write","skater.control","input","skater.read",
+                                  "events.physics","events.physics.geometry"}) {
+        TestEnvironment environment;
+        Host host(environment,Side::client);
+        std::string permissions;
+        for(const auto& permission:declared.permissions) {
+            // Geometry's manifest dependency must also go when removing physics.
+            if(permission==missing || (missing=="events.physics" && permission=="events.physics.geometry"))
+                continue;
+            if(!permissions.empty())permissions+=",";
+            permissions+="\""+permission+"\"";
+        }
+        files[manifest_file]=manifest(permissions);
+        files["plugin/main.lua"]=definition+R"(
+            assert(not pcall(reskate.input.program,definition))
+        )";
+        host.apply({package("denied_packaged_controls",files)});
+        running(host,"denied_packaged_controls",environment);
+        check(environment.fake.input_program_writes==0,
+              "missing packaged observation/control permission never reaches native configuration");
+    }
+}

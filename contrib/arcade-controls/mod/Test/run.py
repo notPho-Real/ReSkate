@@ -9,7 +9,7 @@ root=Path(__file__).resolve().parents[1]
 manifest=json.loads((root/"reskate-plugin.json").read_text())
 assert manifest==dict(api=1,side="client",entry="plugin/main.lua",permissions=[
     "menu","overlay","input","input.write","skater.read","skater.control",
-    "world.raycast","world.physics.observe","camera"])
+    "events.physics","events.physics.geometry","world.raycast","world.physics.observe","camera"])
 catalog=(root/"plugin/catalog.lua").read_text()
 main=(root/"plugin/main.lua").read_text()
 test=(root/"Test/presentation.lua").read_text()

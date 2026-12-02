@@ -9,6 +9,8 @@
     "input.write",
     "skater.read",
     "skater.control",
+    "events.physics",
+    "events.physics.geometry",
     "world.raycast",
     "world.physics.observe",
     "camera"
