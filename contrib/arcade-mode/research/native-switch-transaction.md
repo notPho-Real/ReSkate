@@ -1071,3 +1071,46 @@ The new initialization regression fails with the previous Boolean binder.
 Windows service tests and the changed runtime still require validation. Route C
 remains selected; physical animation advancement, support, persistent commitment
 and both preferred-stance gameplay round trips remain unverified.
+
+
+### S15 native physical submission and cancellation ownership
+
+1A47A5FA passed the Windows runtime build,57 targeted tests and149 preflight
+tests. Core ran DLL SHA-256
+26D57CF56B951FCC5A27D887A2379E3DF9BF1DCEA93AFFE64767679992F3E4DB
+after a normal mount and one ordinary push. Three owned native jobs constructed,
+advanced, composed and synchronously retired the selected tagless clip. Native
+ticks advanced10 to12 to14 to16 with weights0.125,0.25,0.25. The original physics
+steps then measured right-minus-left foot separation along world travel changing
+from0.34417m to0.27357m. Board longitudinal axis and travel remained coherent
+near4.97m/s. The leading foot did not exchange.
+
+This establishes physical influence through the native submission, not a full
+transition. The capture ended before the intended blend interval and recorded
+no original-graph restoration tail. Mirrored and relative riding stance remained
+false. FootToDeck values are IK controls, not independently authenticated contact.
+Hips axis Z is not anatomical forward. External and internal clocks have different
+epochs; their raw timestamps must not be compared. The worker's completed-window
+receipt establishes bounded invocation only, not authored trajectory completion.
+
+Source inspection found that production controller-route withdrawal also cancelled
+the OFF-only physical probe, although the probe owns no controller route. This
+coupling is removed; explicit mode reset still cancels both. The old capture cannot
+uniquely identify its end cause. The next candidate records elapsed native phase,
+explicit cancellation, deadline, level departure and whether the unmodified native
+submission returned at the end of the blend interval. None of those fields
+certifies physical completion or persistent stance.
+
+The actual probe controller passes2,331 sanitizer checks, including a three-job
+partial-run regression. The generated production Manual lifecycle passes702,486
+checks including explicit OFF restoration. Exact-source negative controls fail
+with the old cancellation coupling and when explicit OFF cancellation is removed.
+These local checks mock platform/native boundaries; Windows compilation and native
+trajectory validation remain necessary.
+
+Core restored the exact7C2CD257 installation, preferences and score data, verified
+all197 rollback snapshots, stopped both processes and revoked the session. Route C
+remains selected. The next bounded trial must retain the full native interval and
+original-graph restoration evidence before increasing blend strength or adding
+persistent commitment. Production RT remains unavailable; support, both toggle
+directions and downstream gameplay acceptance remain unresolved.

@@ -2086,6 +2086,9 @@ void disconnect_xinput_source(unsigned slot) noexcept {
 // Controller route binding_api publication end.
 
 void set_enabled(bool value, bool persist) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    stance_pose_probe::cancel();
+#endif
     native_stance::cancel();
     if(!value)vert_runtime::cancel();
     custom_flatland_runtime::cancel();

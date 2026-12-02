@@ -5,7 +5,9 @@
 #include <iostream>
 #include <vector>
 
-namespace dingosdk::arcade_mode::stance_pose_probe {void tick() noexcept{} void cancel() noexcept{}}
+namespace dingosdk::arcade_mode::stance_pose_probe {
+unsigned cancellations{};void tick() noexcept{} void cancel() noexcept{++cancellations;}
+}
 namespace fixture {
 unsigned checks{},calls{};
 bool owner_available=true;
@@ -451,6 +453,10 @@ int main() {
     check(!available(),"production Switch remains unavailable while any native operation is unbound");
     check(!native_port.operations().complete() && transaction.phase()==dingosdk::arcade_mode::StanceTransactionPhase::idle,
           "production port does not fabricate native capabilities or completion");
+    const auto probe_cancellations=dingosdk::arcade_mode::stance_pose_probe::cancellations;
+    cancel();
+    check(dingosdk::arcade_mode::stance_pose_probe::cancellations==probe_cancellations,
+          "production controller withdrawal cannot cancel an independently owned OFF-only physical probe");
     fixture::physical_source_checks();
     std::cout<<fixture::checks<<" native producer adapter checks passed\n";
 }

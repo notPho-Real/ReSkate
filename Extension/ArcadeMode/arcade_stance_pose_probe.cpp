@@ -75,7 +75,7 @@ struct Probe {
     std::atomic<std::uint64_t> until{};
     std::uint64_t started{},epoch{},level{};
     float elapsed{},strength{};
-    bool mirrored{},pending{},failed{},restore_only{};
+    bool mirrored{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
     NativeClipPoseSampler sampler;
     std::array<Row,256> rows{};
@@ -95,6 +95,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     }
     if(!p.level)p.level=job.level_epoch;
     const auto next=p.elapsed+job.native.delta;
+    bool finishing{};
     if(!p.restore_only && job.native.delta>0 && next<24.f) {
         row.weight=p.strength*std::clamp(std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
         row.attempted=true;
@@ -104,10 +105,20 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
            row.sample.constructed && row.sample.tagless && row.sample.advanced && row.sample.retired) {
             p.elapsed=row.sample.after-10.f;
         } else {p.failed=true;p.restore_only=true;}
-    } else if(next>=24.f)p.restore_only=true;
+    } else if(!p.restore_only && next>=24.f) {
+        p.restore_only=true;finishing=true;
+    }
     // These snapshots retain their original physics-step identity. Returning
     // from an animation job does not itself produce another physics observation.
-    if(!row.attempted)row.sample.submission=submission.finish();
+    if(!row.attempted) {
+        row.sample.submission=submission.finish();
+        // This records return from the unmodified native submission at the end
+        // of our blend interval, not authored actor or physical completion.
+        if(finishing) {
+            p.restoration_forwarded=row.sample.submission.native_result!=0;
+            if(!p.restoration_forwarded)p.failed=true;
+        }
+    }
     row.after=snapshot();row.reach_after=reach(job);row.restoring=p.restore_only;
     if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
 }
@@ -135,28 +146,32 @@ bool begin(unsigned strength,bool mirrored) noexcept {
        !native_animation_jobs::start(owner.base,{interested,visit}))return false;
     p.owner=owner;p.started=GetTickCount64();++p.epoch;p.level=0;
     p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;
-    p.count=p.drained=0;p.dropped=0;p.failed=p.restore_only=false;p.pending=true;
+    p.count=p.drained=0;p.dropped=0;
+    p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
     p.until.store(p.started+1500,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} authored_start=10 authored_span=24 wall_limit_ms=1500 persistent_commit=false.",
-        p.epoch,strength,mirrored);
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 persistent_commit=false.",
+        p.epoch,strength,mirrored,p.started,p.started+1500);
     return true;
 }
 void cancel() noexcept {
     auto& p=probe();p.until.store(0,std::memory_order_release);
     // Waiting here pairs OFF with any in-flight native submission and release.
-    std::lock_guard lock(p.mutex);p.restore_only=true;
+    std::lock_guard lock(p.mutex);p.restore_only=true;if(p.pending)p.cancelled=true;
 }
 void tick() noexcept {
     auto& p=probe();std::array<Row,256> rows{};std::size_t count{};
-    std::uint64_t epoch{};unsigned dropped{};bool ended{},failed{},retired{};
+    std::uint64_t epoch{},at{};unsigned dropped{};float elapsed{};
+    bool ended{},failed{},retired{},cancelled{},complete{},expired{},departed{};
     {
         std::lock_guard lock(p.mutex);
         if(!p.pending)return;
         const auto until=p.until.load(std::memory_order_acquire);
-        ended=!until || GetTickCount64()>until || !native_animation_jobs::level_available();
+        at=GetTickCount64();expired=until && at>until;departed=!native_animation_jobs::level_available();
+        ended=!until || expired || departed;
         if(ended)p.until.store(0,std::memory_order_release);
         epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty();
+        elapsed=p.elapsed;cancelled=p.cancelled;complete=p.restoration_forwarded && retired && !failed;
         while(p.drained<p.count)rows[count++]=p.rows[p.drained++];
         if(ended)p.pending=false;
     }
@@ -181,8 +196,8 @@ void tick() noexcept {
             a.left[0],a.left[1],a.left[2],a.right[0],a.right[1],a.right[2]);
     }
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE END: epoch={} failed={} retired={} dropped={} physical_acceptance=unverified persistent_commit=false.",
-        epoch,failed,retired,dropped);
+        "ARCADE STANCE POSE END: epoch={} at={} elapsed={} restoration_forwarded={} cancelled={} deadline_expired={} level_departed={} failed={} retired={} dropped={} physical_acceptance=unverified persistent_commit=false.",
+        epoch,at,elapsed,complete,cancelled,expired,departed,failed,retired,dropped);
 }
 }
 #endif

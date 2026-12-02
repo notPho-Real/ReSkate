@@ -632,9 +632,8 @@ void delivered(const NoBailSkater& skater,const InputNativeContext& native,Stanc
        control.phase!=5 || control.buttons || final_buttons))transaction.cancel(StanceStop::publication_mismatch,now,native_port);
 }
 void cancel() noexcept {
-#if defined(DINGOSDK_DEV_TOOLS)
-    stance_pose_probe::cancel();
-#endif
+    // This withdraws the original RT owner. The OFF-only physical probe has
+    // no controller route; its native owner and explicit mode reset govern it.
     std::lock_guard lock(mutex);physical_source.clear();
     transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
 }

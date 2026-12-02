@@ -114,7 +114,7 @@ int main() {
             check(original.calls==1,"every diagnostic frame forwards one original native submission");
             if(probe().restore_only)break;
         }
-        check(samples && probe().restore_only && !probe().failed && last_request.mirrored==mirrored,
+        check(samples && probe().restore_only && probe().restoration_forwarded && !probe().failed && last_request.mirrored==mirrored,
               "native phase reaches the original-graph restoration tail for either mirrored direction");
         const auto count=samples;
         for(unsigned i=0;i<3;++i) {Original original;client.visit(job,original);++job.serial;}
@@ -136,7 +136,7 @@ int main() {
         if(variant==9)probe().level=2;
         observe_physics(local_owner,1.f/60.f,false);
         Original original;client.visit(job,original);
-        check(probe().failed && probe().restore_only && original.calls==1,
+        check(probe().failed && probe().restore_only && !probe().restoration_forwarded && original.calls==1,
               "uncommitted, unretired, stale, changed-owner, bail, conflict and invalid-delta results restore the native path");
         const auto count=samples;Original later;client.visit(job,later);
         check(samples==count,"failure cannot retry native animation on a later poll");
@@ -159,6 +159,15 @@ int main() {
     Original original;client.visit(stale,original);
     check(probe().failed && probe().restore_only && original.calls==1,"stale physics during playback restores the original graph");
     cancel();tick();
+    observe_physics(local_owner,1.f/60.f,false);fault=0;
+    check(begin(25,false),"partial trajectory fixture starts one owned native window");
+    native_animation_jobs::Job partial{local_owner,{0,0,0,0,0,0,0,2.f},1,1};
+    for(unsigned i=0;i<3;++i) {Original forward;client.visit(partial,forward);++partial.serial;}
+    check(probe().elapsed==6.f && !probe().restoration_forwarded,
+          "three successful jobs do not certify the authored trajectory or restoration tail");
+    cancel();tick();
+    check(probe().cancelled && !probe().restoration_forwarded && !probe().pending,
+          "an early cancelled END remains distinct from completed animation");
     mode_on=true;check(!begin(25,false),"production Arcade input ownership excludes the diagnostic");
     mode_on=false;level_active=false;check(!begin(25,false),"closed resident lifetime excludes the diagnostic");
     std::printf("native pose probe: %u checks passed\n",checks);

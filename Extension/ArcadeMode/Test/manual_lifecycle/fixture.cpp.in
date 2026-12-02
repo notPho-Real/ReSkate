@@ -117,6 +117,9 @@ namespace dingosdk::profile_runtime{void set_local_preference(const char*,bool){
 // Nonactuating native service boundary; manual tests do not claim flip playback.
 namespace dingosdk::arcade_mode::native_flip {void cancel()noexcept{}}
 namespace dingosdk::arcade_mode::native_grab {void cancel()noexcept{}} // Nonactuating grab boundary.
+namespace dingosdk::arcade_mode::stance_pose_probe {
+unsigned cancellations{};bool live{};void cancel()noexcept{++cancellations;live=false;}
+}
 namespace dingosdk::arcade_mode::native_stance {
 unsigned cancellations{};bool live{};
 void cancel()noexcept{++cancellations;live=false;}
@@ -747,7 +750,14 @@ void controller_packet_dependencies(){
  check(playback_packets[2].sample(30,30,true)==31&&playback_packets[2].sample(30,30,true)==32,
        "separate historical source retains its own packet identity");
  native_stance::live=true;const auto stance_cancellations=native_stance::cancellations;
+#if defined(DINGOSDK_DEV_TOOLS)
+ stance_pose_probe::live=true;const auto probe_cancellations=stance_pose_probe::cancellations;
+#endif
  set_enabled(false,false);
+#if defined(DINGOSDK_DEV_TOOLS)
+ check(!stance_pose_probe::live && stance_pose_probe::cancellations==probe_cancellations+1,
+       "explicit OFF stops the independent physical probe as well as the RT transaction");
+#endif
  check(!native_stance::live&&native_stance::cancellations==stance_cancellations+1,
        "actual Arcade OFF cancels pending native Switch before another input delivery");
  check(!controller_route.accepts(1,clock_ms)&&controller_route.generation()!=generation,
