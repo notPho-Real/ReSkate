@@ -1527,3 +1527,42 @@ Offline validation:9428 stance/reader assertions and6802 actual probe lifecycle
 assertions pass strict clang warnings plus ASan/UBSan. The portable probe boundary
 uses host memory reads, not native execution. Windows validation and the bounded
 native trajectory observation are pending. Production Switch remains unavailable.
+
+### Authored-channel mapping interface while S21 is prepared
+
+Windows validation of0ab9922a succeeded in run46845918245. Its frozen S21
+candidate remains unchanged while Core prepares a naturally initialized Regular
+source. The stopped-process preference helper passed106 offline checks, including
+committed WAL recovery and exact DB/WAL/SHM restoration; it does not initialize
+or prove gameplay stance. Core retains exclusive hardware control.
+
+Route C now has an optional native authored-channel mapping operation. Supported
+constructor10e47fe invokes120ac90 with the actual provider/definition, primary
+resource, mapping, delta flag and OnlyActivateModifiedDofs policy. Mode1 selects
+uncached120c360. That builder derives default-channel activity from the second
+Boolean; it does not remove authored board motion. Constructor10e4803 transfers
+the retained mapping into controller+70 and releases the previous reference.
+Both clip evaluators consume that slot. Mapping type61b0870 uses counted release
+through120aea0; uncached destruction is120a490. Entry bytes and dispatch slots
+are authenticated against the retained supported executable.
+
+The implementation requests authored-only activity for a newly constructed,
+uniquely owned clip before any evaluation. It preserves the original resource,
+definition, provider and delta policy; no shared asset or cached map is edited.
+An uncached native result is validated before one compare/exchange transfers its
+reference. Refusal releases only authenticated owned allocations. Unknown or
+aliased results remain quarantined and disable sampler reuse; they are not
+reported as retired. A failed attempt cannot evaluate or retry on that actor.
+
+This is an actuator interface, not a physical toggle or a default runtime change.
+No console request or production RT route selects it yet. The S21 trajectory
+observation still determines whether default activity is relevant to the observed
+placement change. Board-authored channels, support and persistent native stance
+remain separate unresolved dependencies. The offline body-only reflection model
+is not a native composition contract.
+
+Focused strict-warning ASan/UBSan tests cover both clip runtime types, both delta
+policies, unique ownership, changed source/mapping, invalid allocation bounds,
+failed construction, failed transfer, quarantine, pre-evaluation-only use and
+the actual sampler at30/60/120Hz. Windows compilation of this new interface and
+native behavior remain pending; the passing0ab9922a CI does not validate it.

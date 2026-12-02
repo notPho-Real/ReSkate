@@ -4,6 +4,7 @@
 #include "Engine/Game/Skater/native_actor_tag_retirement.h"
 #include "Engine/Game/Skater/native_pose_blend.h"
 #include "Engine/Game/Skater/native_pose_mirror.h"
+#include "Engine/Game/Skater/native_clip_mapping.h"
 #if defined(_WIN32)
 #include <intrin.h>
 #endif
@@ -115,6 +116,8 @@ class NativeActorExecution {
     std::uintptr_t last_pose_{},last_context_{},last_builder_{};
     std::array<std::uint32_t,4> guid_{};
     NativeActorExecutionState state_{NativeActorExecutionState::empty};
+    NativeClipMappingTransaction mapping_;
+    bool mapping_attempted_{};
     template<class Reader>
     bool current(Reader& read) const noexcept {
         using namespace native_actor_execution_detail;
@@ -136,13 +139,14 @@ public:
     NativeActorExecution(const NativeActorExecution&)=delete;
     NativeActorExecution& operator=(const NativeActorExecution&)=delete;
     NativeActorExecutionState state() const noexcept {return state_;}
+    bool reusable() const noexcept {return state_==NativeActorExecutionState::empty && mapping_.empty();}
     std::uintptr_t controller() const noexcept {return actor_;}
     std::uintptr_t view() const noexcept {return view_;}
     template<class Reader,class Calls>
     bool create(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t asset,
                 std::uintptr_t context,std::uintptr_t expected_view) noexcept {
         using namespace native_actor_execution_detail;
-        if(state_!=NativeActorExecutionState::empty || !calls.bound(base) ||
+        if(!reusable() || !calls.bound(base) ||
            !pointer(base) || !pointer(asset) || !pointer(context) || !pointer(expected_view))return false;
         std::uintptr_t type{},secondary{},function{},owner{},provider{},definition{},view{},parameters{},after{};
         if(!read(asset,type) || (type!=base+c::actor_type && type!=base+a::clip_asset_type))return false;
@@ -183,6 +187,19 @@ public:
            !read(actor_+a::controller_provider,provider_) || !pointer(provider_) ||
            !read(actor_+a::controller_definition,definition_) || !pointer(definition_) || !current(read))return false;
         state_=NativeActorExecutionState::ready;return true;
+    }
+    // Select native authored-channel activity before any evaluation. This
+    // changes the private controller's mapping, never its shared source asset.
+    // A failed attempt prevents evaluation and cannot be retried on this actor.
+    template<class Reader,class Calls>
+    bool use_authored_clip_channels(Reader&& read,Calls& calls) noexcept {
+        if(state_!=NativeActorExecutionState::ready || last_step_ || mapping_attempted_ ||
+           !current(read))return false;
+        mapping_attempted_=true;
+        const bool applied=mapping_.apply(read,calls,base_,actor_,asset_,
+            std::array<std::uintptr_t,2>{provider_,definition_},[&]{return current(read);});
+        if(!applied)state_=NativeActorExecutionState::fault;
+        return applied;
     }
     template<class Reader,class Calls>
     std::optional<NativeActorPoseResult> evaluate(Reader&& read,Calls& calls,std::uintptr_t context,
@@ -299,7 +316,8 @@ public:
            native_actor_tag_retirement(read,base_,actor_)!=NativeTagRetirement::retired)return false;
         const auto actor=actor_;actor_=0;state_=NativeActorExecutionState::empty;
         calls.release(actor);base_=asset_=asset_type_=type_=view_=owner_=provider_=definition_=0;
-        last_step_=last_blend_step_=last_mirror_step_=0;last_pose_=last_context_=last_builder_=0;return true;
+        last_step_=last_blend_step_=last_mirror_step_=0;last_pose_=last_context_=last_builder_=0;
+        mapping_attempted_=false;return true;
     }
 };
 }

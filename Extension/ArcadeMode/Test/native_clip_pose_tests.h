@@ -1,5 +1,6 @@
 #pragma once
 #include "native_actor_execution_tests.h"
+#include "native_clip_mapping_tests.h"
 #include "native_pose_channel_exclusion_tests.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
 #include "Engine/Game/Skater/native_pose_job.h"
@@ -86,8 +87,9 @@ struct Calls {
     PoseCalls construction;
     BlendCalls blend;
     MirrorCalls mirror;
+    native_clip_mapping_test::MapCalls mapping;
     bool available{true};
-    explicit Calls(Memory& memory):actor{memory},construction{&memory},blend{memory},mirror{memory} {}
+    explicit Calls(Memory& memory):actor{memory},construction{&memory},blend{memory},mirror{memory},mapping{memory} {}
     bool bound(std::uintptr_t value) const {return available && value==base;}
 };
 inline unsigned run() {
@@ -218,6 +220,33 @@ inline unsigned run() {
             }
             phase=result.after;
         }
+    }
+    // Exercise the actual sampler boundary at each supported native cadence.
+    // Mapping failures must forward the original job and retire the actor;
+    // an unknown allocation must additionally prevent later sampler reuse.
+    for(bool mirrored:{false,true})for(float delta:{.5f,1.f,2.f})for(unsigned fault:{0u,1u,2u,6u,10u,11u}) {
+        auto memory=seed();native_clip_mapping_test::seed(memory,false);
+        auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"mapping sampler binds physical submission");
+        Calls calls(memory);calls.mapping.fault=fault;NativeClipPoseSampler sampler;
+        calls.blend.expected_second=mirrored?calls.mirror.output:pose;
+        unsigned originals{};
+        auto original=[&](auto o,auto,auto job,auto,auto,auto) {
+            ++originals;check(job==(fault?original_job:calls.blend.output),
+                "mapping refusal forwards the original physical job");
+            check(calls.actor.releases==0,"mapping path holds actor through synchronous submission");return o;
+        };
+        auto current=[](){return true;};
+        NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
+            NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
+        NativeClipPoseRequest request{{1,2,3,4},10,.5f,mirrored};
+        request.authored_channels_only=true;
+        const auto result=sampler.sample(read,calls,base,view,delta,1,request,continuation,[]{return asset;});
+        check(result.submission.composed==(fault==0) && result.advanced==(fault==0) &&
+              originals==1 && result.retired==(fault!=2) && calls.actor.releases==1,
+              "native mapping completes or refuses before evaluation with exact cleanup");
+        check(calls.actor.evaluates==(fault?0u:1u) && calls.mapping.builds==1 &&
+              sampler.empty()==(fault!=2),"quarantined native mapping cannot be reused");
     }
     for(unsigned fault=0;fault<34;++fault) {
         auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};

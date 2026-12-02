@@ -17,6 +17,9 @@ struct NativeClipPoseRequest {
     // Omit the two native sets before clip/mapping construction. Mutually
     // exclusive with the older weighted-mask experiment; neither is acceptance.
     bool exclude_trajectory{};
+    // Native mapping policy: unanimated defaults stay inactive. This alone
+    // does not preserve authored board channels or establish a stance change.
+    bool authored_channels_only{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -34,13 +37,14 @@ struct NativeClipPoseFunctions {
     NativePoseConstructionFunctions construction;
     NativePoseBlendFunctions blend;
     NativePoseMirrorFunctions mirror;
+    NativeClipMappingFunctions mapping;
     std::uintptr_t image{};
     template<class Reader>
     bool bind(Reader&& read,std::uintptr_t base) noexcept {
         image=0;
         if(!actor.bind_clip(read,base) || !parameters.bind(read,base) ||
            !construction.bind(read,base) || !blend.bind(read,base) || !mirror.bind(read,base))return false;
-        image=base;return true;
+        mapping.bind(read,base);image=base;return true;
     }
     bool bound(std::uintptr_t base) const noexcept {return image && image==base;}
 };
@@ -61,7 +65,7 @@ class NativeClipPoseSampler {
     NativeActorExecution execution_;
     std::uint64_t last_serial_{};
 public:
-    bool empty() const noexcept {return execution_.state()==NativeActorExecutionState::empty;}
+    bool empty() const noexcept {return execution_.reusable();}
     template<class Reader,class Calls,class Submission,class Resolve>
     NativeClipPoseResult sample(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t view,
             float delta,std::uint64_t serial,const NativeClipPoseRequest& request,
@@ -129,7 +133,10 @@ public:
                     result.stage=3;
                     const bool made=execution_.create(constructing,calls.actor,base,result.asset,context,view);
                     result.controller=execution_.controller();
-                    return made;
+                    if(!made || !request.authored_channels_only)return made;
+                    if constexpr(requires {calls.mapping;}) {
+                        return execution_.use_authored_clip_channels(constructing,calls.mapping);
+                    } else return false;
                 },request.exclude_trajectory);
             });
             result.constructed=initialized;
@@ -169,7 +176,9 @@ public:
         // The synchronous original submission has now consumed the pose job.
         // Releasing before finish returned would invalidate its retained inputs.
         execution_.stop();
-        result.retired=empty() || execution_.release_reference(read,calls.actor);
+        const bool actor_retired=execution_.state()==NativeActorExecutionState::empty ||
+            execution_.release_reference(read,calls.actor);
+        result.retired=actor_retired && empty();
         return result;
     }
 };
