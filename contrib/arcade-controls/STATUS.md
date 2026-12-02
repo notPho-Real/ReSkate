@@ -7,22 +7,34 @@ The validated 840c245b integration remains preserved independently.
 ## Current development connection
 
 Latest runtime source: d8caf364f3a099cdb213d983caee1f23e5b7360a.
-As of 2026-12-02 21:42 UTC, full integration
-[46974796255](https://github.com/notPho-Real/ReSkate/actions/runs/46974796255)
-has passed targeted, policy, Linux/macOS and Linux integration checks; Windows
-preflight and the full runtime build remain in progress. No DLL from this source
-has been installed or native-accepted. The matching Luau package is assembled,
-default OFF, with SHA256
-791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a.
-Its plugin bytes match the preceding 166785f1 package; this follow-up changes the
-native ownership boundary and engineering documentation.
+Full integration [46974796255](https://github.com/notPho-Real/ReSkate/actions/runs/46974796255)
+completed successfully on 2026-12-02 at 22:09 UTC: 174 Windows preflight tests,
+170 Windows integration tests, targeted checks, Linux/macOS checks, runtime
+compilation and Deck packaging. The production plugin host executed successfully,
+including the actual package manifest/program and permission-denial fixtures.
 
-Next: inspect the Windows host/runtime results, verify the exact DLL and installer,
-then run a bounded migrated-plugin activation/restoration and core gameplay check.
-Native banking, compound combos and ordinary-180 stance/steering remain gates.
-Do not install the earlier 166785f1 runtime for these tests: it lacks the owned
-flip/grab steering correction. There is no open Deck session. Dedicated Switch
-remains independent; wallplant/Casper remain disabled in this Luau package.
+Verified candidate identities:
+
+| Component | Identity |
+| --- | --- |
+| Runtime artifact | 15658894805 |
+| DLL | 50,164,736 bytes; SHA256 eeff33e52501a122a0f723eec8a19f951c87639f6db96b36681b5365d03b89a5 |
+| Deck artifact | 15660402073 |
+| Installer | SHA256 02d15f34c36bd9ba6f63e97794631024e61645cb85e4703ff7912066f6269d3c |
+| Luau package | 29 files; SHA256 791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a |
+| Gameplay source fingerprint | 27ef4e1b1b77b17812fa1e5932bb43abf7cd8eb32e40f782825a7ed5e01a81b3 |
+
+The installer contains the exact runtime DLL. Its implementation matches the
+compiled source; all 804 fingerprint inputs and all 29 packaged plugin files
+match the candidate. Compiler provenance records a full integration build.
+The matching Luau package starts OFF. No DLL from this source has been installed
+or native-accepted; it is not owner-ready. The published updater is unchanged.
+
+Next: a bounded migrated-plugin activation/restoration and core gameplay check,
+followed by native banking, compound combos and ordinary-180 stance/steering.
+Do not install the earlier 166785f1 runtime: it lacks the owned flip/grab steering
+correction. There is no open Deck session. Dedicated Switch remains independent;
+wallplant/Casper remain disabled in this Luau package.
 
 Follow-up ownership review identified a real migration mismatch: the launch
 admission gate rejects an initializing flip or active grab, whereas native
@@ -36,12 +48,12 @@ The corrected production service passes 73,700 checks, including a submitted
 flip parent and trigger-only versus directional grabs. The actual native actor
 admission implementation passes 44 checks, including foreign sessions/tickets,
 missing properties and replaced animation blocks. The preceding source
-166785f1bdc083ab2cd31f22fe5d3bcf981c34bd is undergoing full integration in
+166785f1bdc083ab2cd31f22fe5d3bcf981c34bd was submitted for full integration in
 [46972711676](https://github.com/notPho-Real/ReSkate/actions/runs/46972711676);
 it is not the corrected ownership candidate and has not been installed.
 Its matching Luau archive SHA256 is
 791ab16c60e058717e3259d529cebea7def8446bc0d928f0818194558a7ee74a.
-A new exact runtime build is required for this causal ownership correction.
+The green d8caf364 runtime above contains this causal ownership correction.
 
 The fixed Luau program now declares LB/RB preparation and airborne rotation
 through bounded native left-stick mappings in the existing input engine.
@@ -56,8 +68,8 @@ long holds, immediate AIR presses, strict preparation boundaries, rejected-edge
 retirement, cancellation and complete stock-packet restoration. All four affected
 actual-Luau suites pass. The API and included host fixture compile with warnings
 as errors; the latter tests malformed declarations and independent permission
-denial. Windows host execution and exact-candidate native rotation/stance
-acceptance remain pending. This migration does not reopen the accepted historical baseline.
+denial. Windows host execution now passes in d8caf364. Exact-candidate native
+rotation/stance acceptance remains pending. This migration does not reopen the accepted historical baseline.
 
 
 The activated package had an installation blocker: its original motion/contact
@@ -65,7 +77,7 @@ subscription requires both `events.physics` and `events.physics.geometry`, but
 the manifest omitted them. Both are now declared. A host regression loads the
 actual shipped manifest and Luau definition through the API parser, with six
 missing-permission negative cases and unload cleanup. It compiles with warnings
-as errors; Windows execution is pending. The 19,387 actual-package
+as errors; Windows host execution now passes in d8caf364. The 19,387 actual-package
 presentation/lifecycle checks pass. This is a package correction, not native
 gameplay acceptance; the earlier package hash remains historical evidence.
 
