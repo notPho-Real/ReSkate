@@ -6,25 +6,35 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-The next connection exposes read-only `input.program_clearance` through the
-existing input-program permissions plus world query permissions. It binds each
-complete footprint to the caller's session/epoch, original press and native
-step. Polling uses an opaque ticket; every call spends both existing logical-ray
-and native-cast budgets, including failed calls. No input is consumed and no
-native action is authorized. Closing-scope, binding and original-deadline checks
-can revoke even an otherwise completed query.
+Source `ba827dd96317fab03d883f11682969b36d4cc9a3` exposes read-only
+`input.program_clearance` through the existing input-program permissions plus
+world query permissions. Each complete footprint binds to the caller's
+session/epoch, original press and native step. Polling uses an opaque ticket.
+Every call spends the existing logical-ray and native-cast budgets, including
+failed calls. Closing ownership and original-deadline checks can revoke a
+completed query. No input is consumed and no native action is authorized.
 
-The actual API and plugin-host test translation units compile locally with
-warnings treated as errors. The production geometry fixture passes 104,117
-ASan/UBSan checks, including separate logical-ray and native self-retry budgets.
-Host tests cover all six missing permissions, exact identities, complete
-footprints, malformed vectors/receipts and shared-budget exhaustion. Their
-execution awaits Windows: local linking hits the previously recorded missing
-floating-point `from_chars` in the installed macOS standard library. No unrelated
-toolchain or production console workaround was added.
+The Luau flight controller now connects to this API. It retains the existing
+72-ray, .2-second immediate footprint and original 50 ms plan lifetime. Partial,
+expired, obstructed or mismatched results cannot stage a plan. A completed
+matching receipt stages geometry only; it does not release native flight,
+submit AIR, renew the trigger or manufacture a takeoff. The original trigger
+and session identity survive continuation across callbacks.
 
-Native AIR submission and the Luau caller/package activation remain unfinished.
-This is not a native gameplay acceptance or an owner-ready package.
+Verification: the three focused takeoff, composed-program and clearance CTest
+suites pass with the actual Luau VM. The new connection exercises both triggers
+and 30/60/120 Hz continuation, cancellation and malformed receipts. The API and
+host-test translation units compile locally with warnings as errors; 104,117
+production geometry/query checks pass with ASan/UBSan. Host tests cover all six
+missing permissions, exact identities, malformed requests and shared budgets.
+Windows host execution and runtime compilation remain pending in
+[CI 46927550052](https://github.com/notPho-Real/ReSkate/actions/runs/46927550052).
+Local host linking still encounters the previously recorded macOS standard
+library floating-point `from_chars` limitation; no unrelated workaround was added.
+
+Native AIR submission and public package activation remain unfinished.
+No new Core DLL has been installed. This is not native gameplay acceptance
+or an owner-ready package.
 
 
 Source `73b3f500f5890b8097e13ae9c8beb75998e53f7f` adds a bounded internal

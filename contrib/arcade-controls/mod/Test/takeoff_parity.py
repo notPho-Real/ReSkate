@@ -14,7 +14,7 @@ source="local Landing=(function()\n"+(root/"plugin/vert_landing.lua").read_text(
 source+="local Flight=(function()\n"+(root/"plugin/vert_flight.lua").read_text()+"\nend)()\n"
 source+="local Trigger=(function()\n"+(root/"plugin/vert_trigger.lua").read_text()+"\nend)()\n"
 source+="local Ramp=(function()\n"+(root/"plugin/ramp_support.lua").read_text()+"\nend)()\n"
-source+="local function require(name) return ({vert_takeoff=Takeoff,ramp_support=Ramp,vert_trigger=Trigger})[name] end\n"
+source+="local function require(name) return ({vert_takeoff=Takeoff,ramp_support=Ramp,vert_trigger=Trigger,vert_flight=Flight})[name] end\n"
 source+="local VertInput=(function()\n"+(root/"plugin/vert_input.lua").read_text()+"\nend)()\n"
 source+="local cases=(function()\n"+reference+"\nend)()\n"
 source+="""
@@ -196,6 +196,67 @@ for case,scenario in cases do
                             assert(driver:poll({}) and not driver.flight and driver.controller.phase=="native_air"
                                 and claims==1 and turns==0,"expiry preserves flight without renewing or executing")
                             checks+=3
+                            for _,hz in {30,60,120} do
+                            for _,fault in {"none","obstruction","partial","ticket","count","expired"} do
+                                local observed=clone(original)
+                                observed.current.state=201;observed.current.contacts=0
+                                observed.current.flip_known=true;observed.current.flip_id=-1
+                                local query_calls,cancels=0,0
+                                local held_request
+                                local query=function(request)
+                                    if not request then cancels+=1;return {status="cancelled"} end
+                                    query_calls+=1
+                                    if request.operation=="begin" then
+                                        held_request=clone(request)
+                                        assert(request.session=="7" and request.epoch=="8"
+                                            and request.sequence==original.sequence and request.control==control)
+                                        assert(#request.rays==72 and request.valid_until==math.min(original.at+150,
+                                            observed.current.sampled_at+50),"complete footprint and original deadlines")
+                                        if fault=="obstruction" then return nil,"blocked" end
+                                        return {status="pending",ticket="9",completed=64,count=72,native_casts=64,rays=64}
+                                    end
+                                    assert(request.ticket=="9" and held_request,"poll exact SDK transaction")
+                                    return {status="clear",ticket=if fault=="ticket" then "10" else "9",
+                                        completed=if fault=="partial" then 64 else 72,
+                                        count=if fault=="count" then 71 else 72,native_casts=8,rays=8}
+                                end
+                                local staged=VertInput.new(reader,function() error("query cannot turn") end,"0",query,
+                                    {session="7",epoch="8"})
+                                staged.controller=clone(controller)
+                                assert(staged.controller:request(observed.current,observed.observed_at,observed.at,observed.sequence))
+                                staged.controller.previous={native=clone(observed.current),position={0,3,0},
+                                    velocity={6,2,0},seconds=1/60}
+                                staged.controller.travel_direction={1,0,0}
+                                staged.flight={control=control,sequence=original.sequence,deadline=original.at+150}
+                                assert(staged:query_flight(observed))
+                                if fault=="obstruction" then
+                                    assert(not staged.clearance and cancels==1 and staged.controller.phase=="requested")
+                                    assert(staged:query_flight(observed) and query_calls==1,"no retry on unchanged native step")
+                                else
+                                    assert(staged.clearance and not staged.clearance.ready and not staged.controller.plan,
+                                        "partial geometry cannot stage a flight plan")
+                                    if fault=="expired" then observed.observed_at=held_request.valid_until
+                                    else
+                                        observed.observed_at+=math.floor(1000/hz)
+                                        observed.current.sampled_at=observed.observed_at
+                                        -- This representative fixture uses a small exact native step.
+                                        observed.current.step=tostring(tonumber(observed.current.step)+1)
+                                    end
+                                    local ok=staged:query_flight(observed)
+                                    local malformed=fault=="partial" or fault=="ticket" or fault=="count"
+                                    assert(ok~=malformed,"malformed completion cannot become clearance")
+                                    if fault=="none" then
+                                        assert(staged.clearance.ready and staged.controller.plan.clear
+                                            and staged.controller.phase=="requested","clearance stages but never submits native AIR")
+                                        assert(staged:query_flight(observed) and query_calls==2,"completed query is not repeated")
+                                    elseif fault=="expired" then
+                                        assert(not staged.clearance and cancels==1 and query_calls==1,
+                                            "expired geometry is cancelled without a new clock")
+                                    end
+                                end
+                                checks+=6
+                            end
+                            end
                         elseif not invalid then
                             assert(not driver.flight and driver.controller.phase=="native_air",
                                 "changed context consumes no native action")

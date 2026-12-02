@@ -118,7 +118,8 @@ function Program:start(controller)
         acquired=true;self.active=true
         local status=self:status()
         if not status then return false,"native input ownership was lost" end
-        self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor)
+        self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor,
+            self.input.program_clearance,status.physics_cursor)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)

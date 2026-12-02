@@ -3,13 +3,19 @@
 local Takeoff=require("vert_takeoff")
 local Ramp=require("ramp_support")
 local Trigger=require("vert_trigger")
+local Flight=require("vert_flight")
 local Input={}
 Input.__index=Input
 local function later(a,b) return #a>#b or (#a==#b and a>b) end
-function Input.new(read,turn,cursor)
+function Input.new(read,turn,cursor,query,binding)
     assert(type(read)=="function" and type(turn)=="function" and type(cursor)=="string",
         "original input and supported-turn APIs are required")
-    return setmetatable({read=read,turn=turn,controller=Takeoff.new(),
+    assert(query==nil or (type(query)=="function" and type(binding)=="table"
+        and type(binding.session)=="string" and type(binding.epoch)=="string"),
+        "clearance requires the original input session")
+    return setmetatable({read=read,turn=turn,query=query,
+        binding=if binding then {session=binding.session,epoch=binding.epoch} else nil,
+        controller=Takeoff.new(),
         cursors={[16]=cursor,[17]=cursor},pending=nil,completed=nil,flight=nil},Input)
 end
 function Input:observe(rows)
@@ -82,6 +88,88 @@ function Input:request_flight(receipt)
         return false,"original flight context is unavailable"
     end
     self.flight={control=claimed.control,sequence=claimed.sequence,deadline=decision.deadline}
+    self.query_attempted_step=nil
+    return true
+end
+-- A completed SDK ray transaction is still only geometry evidence. Staging
+-- never changes flight to released/native_owned or invokes a movement writer.
+function Input:cancel_clearance()
+    if self.query then
+        local result=self.query(nil)
+        if not result or result.status~="cancelled" then return false,"native clearance cleanup failed" end
+    end
+    self.clearance=nil
+    return true
+end
+local function identity(value)
+    return type(value)=="string" and value:match("^[1-9]%d*$")~=nil
+        and (#value<20 or (#value==20 and value<="18446744073709551615"))
+end
+function Input:query_flight(snapshot)
+    if not self.query then return true end
+    local controller,flight=self.controller,self.flight
+    local now=snapshot.observed_at
+    local held=self.clearance
+    if held and (not flight or held.sequence~=flight.sequence or now>=held.deadline
+        or not controller:pending(snapshot.current,now)) then
+        controller.plan=nil
+        local ok,why=self:cancel_clearance()
+        if not ok then return false,why end
+        held=nil
+    end
+    if not flight or not controller:pending(snapshot.current,now) then return true end
+    if held and held.ready then return true end
+    local request
+    if held then request={operation="poll",ticket=held.ticket}
+    else
+        local previous=controller.previous
+        if not previous or not previous.native or not previous.native.flip_known
+            or previous.native.flip_id~=-1 or previous.native.state~=201
+            or previous.native.contacts~=0 or previous.native.rail_family
+            or previous.native.step~=snapshot.current.step
+            or self.query_attempted_step==previous.native.step then return true end
+        self.query_attempted_step=previous.native.step
+        local source={native=table.clone(previous.native),position=table.clone(previous.position),
+            velocity=table.clone(previous.velocity),seconds=previous.seconds}
+        local direction=controller:direction()
+        local plan=Flight.level_out(source.velocity,direction)
+        local gravity=controller:gravity()
+        if not plan then return true end
+        -- Retain the accepted immediate .2-second footprint, including at apex
+        -- when gravity is not measured. Do not extrapolate a guessed landing.
+        local rays=Flight.clearance_segments(source.position,plan.velocity,gravity,.2,direction)
+        local deadline=math.min(flight.deadline,source.native.sampled_at+50)
+        if not rays or now>=deadline then return true end
+        held={sequence=flight.sequence,source=source,plan=plan,gravity=gravity,
+            count=#rays,completed=0,deadline=deadline}
+        self.clearance=held
+        request={operation="begin",session=self.binding.session,epoch=self.binding.epoch,
+            control=flight.control,sequence=flight.sequence,step=source.native.step,
+            valid_until=deadline,rays=rays}
+    end
+    local result=self.query(request)
+    if not result then
+        -- Obstruction, expired geometry or a busy publisher withdraws only this
+        -- proposal. Another original step may retry within the same input clock.
+        controller.plan=nil
+        return self:cancel_clearance()
+    end
+    local completed=result.completed
+    if not identity(result.ticket) or (held.ticket and held.ticket~=result.ticket)
+        or result.count~=held.count or type(completed)~="number" or completed%1~=0
+        or completed<held.completed or completed>held.count
+        or (result.status~="pending" and result.status~="clear")
+        or (result.status=="clear")~=(completed==held.count) then
+        return false,"native clearance receipt changed"
+    end
+    held.ticket=result.ticket;held.completed=completed
+    if result.status=="clear" then
+        held.plan.clear=true
+        if not controller:stage(held.plan,held.source,now,held.gravity) then
+            return self:cancel_clearance()
+        end
+        held.ready=true
+    end
     return true
 end
 function Input:poll(rows)
@@ -142,6 +230,8 @@ function Input:poll(rows)
             end
         end
     end
+    local ok,why=self:query_flight(snapshot)
+    if not ok then return false,why end
     return true,nil,snapshot
 end
 return Input
