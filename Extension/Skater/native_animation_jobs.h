@@ -74,5 +74,5 @@ bool level_available() noexcept;
 // accepts only a matching tagless clip owned by Static or Game, never a streamed asset.
 // It neither caches a native asset pointer nor commits the player's stance.
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,
-                                const char* name,const NativeClipPoseRequest&) noexcept;
+                                const char* name,const NativeClipPoseRequest&,const char* parent_config_name=nullptr) noexcept;
 }

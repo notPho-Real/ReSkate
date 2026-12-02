@@ -63,9 +63,13 @@ std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const c
     return NativeFloatObservation{left?.75f:.25f,job.native.view};
 }
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submission& submission,
-                                const char* name,const NativeClipPoseRequest& request) noexcept {
+                                const char* name,const NativeClipPoseRequest& request,const char* parent_config_name) noexcept {
     using namespace pose_fixture;
     ++samples;last_request=request;
+    check((!parent_config_name && request.parent_guid==std::array<std::uint32_t,4>{}) ||
+          (parent_config_name && std::string_view(parent_config_name)=="Animation/Dingo/BoardBackwards_Config" &&
+           request.parent_guid==std::array<std::uint32_t,4>{0x40416a72,0xd2732219,0x726a4140,0x73d21922}),
+          "optional conversion keeps the exact existing native configuration identity");
     check(std::string_view(name)=="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01",
           "only the selected existing clip is requested");
     check(job.owner==local_owner && request.lookup_compartment==6 && request.weight>0 && request.weight<=1 && request.start>=10 && request.start<34,
@@ -74,6 +78,7 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
     result.submission=submission.finish();result.submission.composed=fault!=1;
     result.submission.source_current_after_return=fault!=2;
     result.constructed=result.tagless=true;result.advanced=fault!=3;result.retired=fault!=4;
+    result.parent_prepared=parent_config_name && fault!=5;result.parent_converted=parent_config_name && fault!=6;
     result.before=request.start;result.after=request.start+job.native.delta;
     return result;
 }
@@ -140,11 +145,12 @@ int main() {
         }
     }
     property_mode=0;
-    for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(bool authored_channels_only:{false,true}) {
+    for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(bool authored_channels_only:{false,true})for(bool convert_parent:{false,true}) {
+        if(convert_parent && (channel_profile!=2 || !authored_channels_only))continue;
         const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;
         samples=0;fault=0;
         observe_physics(local_owner,1.f/60.f,false);
-        check(begin(100,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only) && client.interested(),"explicit valid diagnostic acquires one bounded request");
+        check(begin(100,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent) && client.interested(),"explicit valid diagnostic acquires one bounded request");
         check(!begin(25,false),"pending pose work cannot be replaced or extended");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,delta},1,1};
         {
@@ -158,13 +164,29 @@ int main() {
             check(original.calls==1,"every diagnostic frame forwards one original native submission");
             if(probe().restore_only)break;
         }
-        check(samples && probe().restore_only && probe().restoration_forwarded && !probe().failed && last_request.mirrored==mirrored && last_request.preserve_trajectory==preserve_trajectory && last_request.exclude_trajectory==exclude_trajectory && last_request.authored_channels_only==authored_channels_only,
+        check(samples && probe().restore_only && probe().restoration_forwarded && !probe().failed && last_request.mirrored==mirrored && last_request.preserve_trajectory==preserve_trajectory && last_request.exclude_trajectory==exclude_trajectory && last_request.authored_channels_only==authored_channels_only &&
+              (last_request.parent_guid!=std::array<std::uint32_t,4>{})==convert_parent,
               "native phase reaches the original-graph restoration tail for either mirrored direction");
         const auto count=samples;
         for(unsigned i=0;i<3;++i) {Original original;client.visit(job,original);++job.serial;}
         check(samples==count,"passive tail never constructs another clip");
         cancel();tick();check(!client.interested() && !probe().pending,"explicit stop drains and permits a later request");
     }
+    for(bool excluded:{false,true})for(bool authored:{false,true}) {
+        if(excluded && authored)continue;
+        check(!begin(100,false,false,excluded,authored,true),"conversion requires the authored-only trajectory-excluded profile");
+    }
+    for(unsigned conversion_fault:{5u,6u}) {
+        samples=0;fault=conversion_fault;observe_physics(local_owner,1.f/60.f,false);
+        check(begin(100,false,false,true,true,true),"explicit conversion starts one diagnostic");
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
+        observe_physics(local_owner,1.f/60.f,false);Original original;client.visit(job,original);
+        check(samples==1 && original.calls==1 && probe().failed && probe().restore_only,
+              "missing configuration or conversion cannot masquerade as a successful clip");
+        Original later;client.visit(job,later);check(samples==1 && later.calls==1,"conversion failure only forwards the original tail");
+        cancel();tick();
+    }
+    fault=0;
     check(!begin(100,false,true,true),"conflicting trajectory profiles cannot acquire a diagnostic");
     for(unsigned variant=0;variant<10;++variant) {
         samples=0;fault=0;mode_on=false;level_active=true;owner_available=true;

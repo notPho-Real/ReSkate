@@ -7,7 +7,7 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
 // One fixed existing-clip round trip to the original native graph, Arcade OFF.
 // Strength is 25,50 or100 percent; zero cancels. No persistent stance is written.
 bool begin(unsigned strength,bool mirrored,bool preserve_trajectory=false,bool exclude_trajectory=false,
-           bool authored_channels_only=false) noexcept;
+           bool authored_channels_only=false,bool convert_parent=false) noexcept;
 void cancel() noexcept;
 void tick() noexcept;
 }

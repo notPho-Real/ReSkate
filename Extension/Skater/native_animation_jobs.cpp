@@ -146,7 +146,7 @@ void before_level_transition(unsigned next) noexcept {
 }
 bool level_available() noexcept {return runtime().lifetime.open();}
 NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,Submission& submission,
-                                const char* name,const NativeClipPoseRequest& request) noexcept {
+                                const char* name,const NativeClipPoseRequest& request,const char* parent_config_name) noexcept {
     auto& r=runtime();
     if(!name || !*name || !current_job(job)) {
         NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
@@ -168,11 +168,16 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,S
     if(!assets.acquired()) {
         NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
     }
+    std::uintptr_t parent_config{};
+    if(request.parent_guid!=std::array<std::uint32_t,4>{} && parent_config_name && *parent_config_name) {
+        const auto find=game::native_data().find_asset;
+        if(current_job(job) && find)parent_config=find(request.lookup_compartment,parent_config_name);
+    }
     return sampler.sample([](auto at,auto& value){return memory::peek(at,value);},
         r.clips,r.base,job.native.view,job.native.delta,job.serial,request,submission,[&]() {
             const auto find=game::native_data().find_asset;
             return current_job(job) && find?find(request.lookup_compartment,name):std::uintptr_t{};
-        });
+        },parent_config);
 }
 std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     return read_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},

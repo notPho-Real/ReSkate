@@ -2008,3 +2008,37 @@ mapping and84 configuration-lifetime checks. These test the production
 interfaces with native calls substituted; they do not execute the native
 configuration initializer or physics. Pose-job composition and integration
 into the bounded candidate remain in progress. Production RT stays unavailable.
+
+### Scoped native parent conversion candidate
+
+The sampler now owns a real native parent configuration beside the clip for one
+physical submission. Native construction resolves its parent and child indices
+from the existing configuration and source definition. The descriptor base chain
+initializes only its own storage; its empty native name requires no allocation.
+The non-deleting destructor releases its retained fields and leaves that private
+storage with the sampler. Constructor/destructor chain pins are checked.
+
+The native builder registers the clip input through11E2570, retains the resolved
+configuration through11E6CC0, schedules104F650 through11E4590 and finalizes its
+opaque pose job through11E28B0. The result uses the existing native job type.
+The stock wrapper evaluator and its persistent Boolean event are not invoked.
+Composition refuses a busy builder, repeated serial, changed view, changed
+configuration or a missing/aliased result. A clip with selective parent activity
+cannot blend until this conversion succeeds. Controller/configuration ownership
+lasts through the original synchronous physical submission and retires afterward.
+
+The existing bounded dev diagnostic exposes this profile only when trajectory
+exclusion and authored-channel mapping are both requested. It records parent
+initialization/conversion independently of animation advancement. Its sixth
+argument opts in; existing profiles keep their earlier behavior. Production
+RT remains unavailable, and no native persistent stance commitment is claimed.
+
+Strict-warning ASan/UBSan passes12970 focused checks, including174 configuration/job
+checks and792 actual-sampler
+checks across30/60/120Hz, both mirror profiles, repeat jobs, duplicate polling,
+source loss, unsupported configuration, failed conversion and retirement. The
+actual diagnostic controller passes30374 checks with clock/memory/logging test
+boundaries. Native execution, Windows ABI and physical acceptance remain separate.
+The88515704 Windows targeted run46928144133 exposed a selective-mapping test
+failure that passes on macOS. The test now reports its exact case; this must be
+resolved before deployment. No additional hardware session has occurred.

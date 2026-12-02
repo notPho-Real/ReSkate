@@ -118,7 +118,7 @@ struct Probe {
     std::atomic<std::uint64_t> until{};
     std::uint64_t started{},epoch{},level{},admitted_step{};
     float elapsed{},strength{};
-    bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
+    bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},convert_parent{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
     NativeClipPoseSampler sampler;
     std::array<Row,256> rows{};
@@ -151,9 +151,12 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(!p.restore_only && !row.waiting_physics && job.native.delta>0 && next<24.f) {
         row.weight=p.strength*std::clamp(std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
         row.attempted=true;
-        const NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory,p.exclude_trajectory,p.authored_channels_only};
-        row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request);
+        NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory,p.exclude_trajectory,p.authored_channels_only};
+        if(p.convert_parent)request.parent_guid={0x40416a72,0xd2732219,0x726a4140,0x73d21922};
+        row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request,
+            p.convert_parent?"Animation/Dingo/BoardBackwards_Config":nullptr);
         if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
+           (!p.convert_parent || (row.sample.parent_prepared && row.sample.parent_converted)) &&
            row.sample.constructed && row.sample.tagless && row.sample.advanced && row.sample.retired) {
             p.elapsed=row.sample.after-10.f;
         } else {p.failed=true;p.restore_only=true;}
@@ -189,9 +192,9 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
     auto& source=observation();std::lock_guard lock(source.mutex);
     value.sequence=++source.sequence;source.latest=value;
 }
-bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only) noexcept {
+bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent) noexcept {
     if(!strength){cancel();return true;}
-    if((preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
+    if((convert_parent && (!authored_channels_only || !exclude_trajectory)) || (preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
        !native_animation_jobs::level_available())return false;
     const auto admission=snapshot();
     NoBailSkater owner{};if(!no_bail_skater(owner) || !riding(owner,admission,GetTickCount64()))return false;
@@ -199,13 +202,13 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     if(p.pending || !p.sampler.empty() ||
        !native_animation_jobs::start(owner.base,{interested,visit}))return false;
     p.owner=owner;p.started=GetTickCount64();++p.epoch;p.level=0;p.admitted_step=admission.sequence;
-    p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;p.authored_channels_only=authored_channels_only;
+    p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;p.authored_channels_only=authored_channels_only;p.convert_parent=convert_parent;
     p.count=p.drained=0;p.dropped=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
     p.until.store(p.started+1500,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} persistent_commit=false.",
-        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,p.started,p.started+1500,p.admitted_step);
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} persistent_commit=false.",
+        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+1500,p.admitted_step);
     return true;
 }
 void cancel() noexcept {
@@ -282,6 +285,10 @@ void tick() noexcept {
                 left[0],left[1],left[2],left[3],right[0],right[1],right[2],right[3]);
         };
         log_feet("before",b);log_feet("after",a);
+
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE PARENT FRAME: epoch={} job={} prepared={} converted={} parent_index={} persistent_commit=false.",
+            epoch,row.serial,row.sample.parent_prepared,row.sample.parent_converted,row.sample.parent_index);
 
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} waiting_physics={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_axis_z={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
