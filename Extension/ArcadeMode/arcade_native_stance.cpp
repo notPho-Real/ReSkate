@@ -44,6 +44,8 @@ struct NativeStancePort {
         if(const auto* pose=physical_source.current(
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now)) {
             result.owner.board=pose->board_physics;
+            result.publication=physical_source.publication(
+                {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now);
             result.physical.physics_step=native.physics_step;
             result.physical.travel_velocity=pose->travel_velocity;
             result.physical.board_axis={pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
@@ -604,9 +606,11 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
     }
     const auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
                                           skater.base,skater.core,skater.rig);
+    const auto publication=read_native_riding_publication([](auto at,auto& value){return memory::peek(at,value);},
+                                                         skater.core,skater.context);
     NoBailSkater after{};
     if(!no_bail_skater(after) || after!=skater){physical_source.clear();return;}
-    physical_source.publish({skater.base,skater.entity,skater.core,skater.context,skater.rig},native,pose);
+    physical_source.publish({skater.base,skater.entity,skater.core,skater.context,skater.rig},native,pose,publication);
 }
 bool available() noexcept {
     std::lock_guard lock(mutex);

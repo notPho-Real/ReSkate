@@ -1,5 +1,6 @@
 #pragma once
 #include "arcade_trigger_input.h"
+#include "Engine/Game/Skater/native_riding_publication.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -87,6 +88,8 @@ struct StanceTransactionFrame {
     StancePhysicalObservation physical{};
     unsigned verified_consumers{};
     bool stance_authoritative{},interpretation_authoritative{},ordinary_forward{},competing_action{},gameplay{},enabled{};
+    // Original-step propagation readback only; does not grant consumer authority.
+    std::optional<NativeRidingPublication> publication{};
 };
 struct StanceTransactionPlan {
     TriggerPress original{};

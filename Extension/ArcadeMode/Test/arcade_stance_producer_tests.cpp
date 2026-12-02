@@ -29,10 +29,17 @@ void physical_source_checks() {
     const auto saved_owner=owner;
     for(unsigned mode:{0u,1u}) {
     std::vector<unsigned char> core_bytes(0x500),rig_bytes(0x3000),rig_physics(0x30),
+        context_bytes(0x1900),packet(0x20),state_root(0x80),exported(0xb0),
         rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
     const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
     const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
-    owner={0x140000000,0x20000,address(core_bytes),0x30000,address(rig_bytes)};
+    owner={0x140000000,0x20000,address(core_bytes),address(context_bytes),address(rig_bytes)};
+    namespace a=dingosdk::game::build::v20260929::animation_values;
+    put(core_bytes,a::frame_source,address(packet));put(core_bytes,a::state_root,address(state_root));
+    put(state_root,a::export_state,address(exported));
+    put(packet,a::frame_flags,std::array<std::uint8_t,5>{0,0,0,1,0});
+    put(exported,a::exported_flags,std::array<std::uint8_t,3>{0,0,1});
+    put(context_bytes,a::preferred_mirroring_context,a::preferred_mirroring_mask);
     put(rig_bytes,state::rig_physics_offset,address(rig_physics));
     put(rig_physics,0,owner.base+state::rig_physics_vtable);put(rig_physics,state::physics_bodies_offset,address(rig_bodies));
     put(rig_bodies,0,state::rig_body_count);put(core_bytes,state::board_holder_offset,address(holder));
@@ -53,6 +60,8 @@ void physical_source_checks() {
     check(frame.owner.board==address(board_physics) && frame.physical.physics_step==1 &&
           frame.physical.left_foot[2]==.3f && frame.physical.right_foot[2]==-.3f && frame.physical.travel_velocity[2]==4,
           "actual port consumes owned native body data from the original physics callback");
+    check(frame.publication && frame.publication->packet==address(packet) && frame.publication->matches(false,false,false,false),
+          "actual port retains original-step native input propagation without granting stance authority");
     check(!frame.physical.valid() && !frame.physical.native_body_pose && !frame.physical.native_support &&
           !frame.physical.nose_tail_known && !frame.stance_authoritative && !frame.interpretation_authoritative &&
           !available(),"raw native bodies cannot synthesize support, pose authority, stance or consumer commitment");

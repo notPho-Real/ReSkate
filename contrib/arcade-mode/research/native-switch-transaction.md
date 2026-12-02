@@ -1184,3 +1184,21 @@ enabling or retiring another feature's contact owner. The imported files are
 unchanged; only runtime/test wiring is adapted to this branch. Strict and
 address/undefined-behavior sanitizer runs each pass49 checks. This extraction
 does not establish foot-sole contact or enable the unavailable RT actuator.
+
+
+### Native input publication readback
+
+The original-step stance cache now retains a read-only animation-to-physics
+publication snapshot. The existing packet, context and export copies must agree
+and remain unchanged across the read. The supported producer maps board-relative
+polarity to BoardBackwards XOR Mirrored, mirroring directly, preferred polarity
+to Goofy ? Mirrored : !Mirrored, and fakie independently. All201 retained S16
+external samples agree with this mapping; their non-atomic reads corroborate the
+contract but do not establish current-step authority. These are correlated
+publications, not independent physical or downstream trick confirmations.
+
+Strict and sanitizer checks pass828 orientation cases and6,462 stance cases.
+The extracted actual callback/port/reader fixture passes26 sanitizer checks;
+removing the port propagation makes that fixture fail. Platform boundaries are
+stubbed locally. Windows validation remains pending for this checkpoint. No
+commit write, native consumer authority or ground RT availability is added.

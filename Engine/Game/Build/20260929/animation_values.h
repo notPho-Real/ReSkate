@@ -7,6 +7,11 @@ inline constexpr std::uintptr_t frame_source = 0x3c8, frame_flags = 0x10;
 inline constexpr std::uintptr_t frame_context = 0x13dc, basis_context = 0x13c4;
 inline constexpr std::uint32_t native_mask = 1u << 11, basis_mask = 1u << 13;
 inline constexpr std::uintptr_t state_root = 0x3b8, export_state = 0x60, exported_flags = 0xa3;
+// FEBA50 publishes independent configured animation inputs.47D7AC0 consumes
+// packet+12/+13 into these context fields. They corroborate propagation, not
+// physical stance, contact or successful execution of a trick.
+inline constexpr std::uintptr_t mirrored_context = 0x13d0, preferred_mirroring_context = 0x13cc;
+inline constexpr std::uint32_t mirrored_mask = 1u << 12, preferred_mirroring_mask = 1u << 26;
 // Occupied per-rider animation graph properties, build 20260929. The descriptor carries
 // its inline name and an encoded byte offset, not an array index. Boolean defaults
 // are readable only through the authenticated zero-key-type contract below.

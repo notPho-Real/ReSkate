@@ -77,9 +77,12 @@ inline unsigned run() {
         InputNativeContext n{true,true,{1,1,1},step,at};n.flip={true,-1,0xa00000,100,0,0,step};return n;
     };
     for(unsigned interval:{8u,17u,33u}) for(unsigned mode:{0u,1u}) {
-        StancePhysicsSource source;auto n=context(100,1);n.flip.mode=mode;source.publish(owner,n,result);
+        const NativeRidingPublication publication{0xb00000,false,false,true,false};
+        StancePhysicsSource source;auto n=context(100,1);n.flip.mode=mode;source.publish(owner,n,result,publication);
+        check(source.publication(owner,n,100)->matches(false,false,false,false),"native publication keeps the original physics step");
         check(source.current(owner,n,100)!=nullptr,"physics source accepts the original input step");
-        auto duplicate=*result;duplicate.left_foot[14]=9;source.publish(owner,n,duplicate);
+        auto duplicate=*result;duplicate.left_foot[14]=9;source.publish(owner,n,duplicate,NativeRidingPublication{0xc00000,true,true,false,false});
+        check(source.publication(owner,n,100)->packet==publication.packet,"duplicate poll cannot replace original publication");
         check(source.current(owner,n,100)->left_foot[14]==.3f,"duplicate publication cannot replace original-step physical evidence");
         check(!source.current(owner,n,100+InputTiming::native_sample_lease_ms+1),"input polls cannot renew a physics source lease");
         auto next=context(100+interval,2);next.flip.mode=mode;
@@ -109,7 +112,9 @@ inline unsigned run() {
             selected.publish(owner,other,fault==6?std::nullopt:result);
             check(!selected.current(owner,next,next.sampled_at),"unreadable or competing native context revokes the prior source");
         }
-        source.clear();check(!source.current(owner,next,next.sampled_at),"OFF/menu cancellation clears physical observation");
+        check(!source.publication(owner,n,100+InputTiming::native_sample_lease_ms+1),"publication cannot outlive the physics source lease");
+        source.clear();check(!source.publication(owner,next,next.sampled_at),"OFF clears publication with physical evidence");
+        check(!source.current(owner,next,next.sampled_at),"OFF/menu cancellation clears physical observation");
     }
     return checks;
 }
