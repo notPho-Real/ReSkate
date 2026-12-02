@@ -51,11 +51,13 @@ struct NativeStancePort {
             result.physical.board_axis={pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
             result.physical.left_foot={pose->left_foot[12],pose->left_foot[13],pose->left_foot[14]};
             result.physical.right_foot={pose->right_foot[12],pose->right_foot[13],pose->right_foot[14]};
+            result.physical.hips_axis_z={pose->hips[8],pose->hips[9],pose->hips[10]};
+            result.physical.rigid_body_pose_known=true;result.physical.board_reference_known=true;
         }
-        // Raw native body transforms are now bound to the original step. Their
-        // on-board animation ownership, physical sole support and anatomical
-        // forward/nose-tail conventions still require native correlation. Keep
-        // those validity flags false; derived stance bits cannot supply them.
+        // These are authenticated rigid-body transforms, including the fixed
+        // board reference8 and hips bone basis. They do not name anatomical
+        // forward or nose/tail. Support and native stance/consumer authority
+        // still require independent evidence and remain unavailable.
         return result;
     }
     bool request(const StanceTransactionPlan&) noexcept {return false;}

@@ -47,8 +47,8 @@ struct Fixture {
         current.ordinary_forward=current.gameplay=current.enabled=true;
         current.verified_consumers=stance_all_consumers;
         current.physical.travel_velocity={0,0,4};current.physical.board_axis={0,0,1};
-        current.physical.nose={0,0,0.4f};current.physical.tail={0,0,-0.4f};current.physical.body_forward={1,0,0};
-        current.physical.native_support=current.physical.native_body_pose=current.physical.nose_tail_known=true;
+        current.physical.nose={0,0,0.4f};current.physical.tail={0,0,-0.4f};current.physical.hips_axis_z={1,0,0};
+        current.physical.native_support=current.physical.rigid_body_pose_known=current.physical.nose_tail_known=true;
         current.physical.physics_step=1;pose(current.stance.leading());edge();
     }
     void pose(RidingFoot foot) {
@@ -268,11 +268,22 @@ inline unsigned run() {
      for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,3,false);
      require(f.transaction.phase()==StanceTransactionPhase::completed,
              "axis convention changes alone do not imply a physical nose-tail turn");}
+    for(unsigned fault=0;fault<4;++fault) {
+        Fixture f;f.current.physical.nose_tail_known=false;f.current.physical.nose=f.current.physical.tail={};
+        f.current.physical.board_reference_known=true;f.reach_exit();
+        if(fault==1)f.current.physical.board_axis={0,0,-1};
+        if(fault==2)f.current.physical.board_reference_known=false;
+        if(fault==3)f.current.physical.hips_axis_z={};
+        for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,3,false);
+        require(fault==0 ? f.transaction.phase()==StanceTransactionPhase::completed :
+                f.port.cancels==1 && !f.port.releases,
+                "a fixed physical board reference checks direction without fabricated nose/tail or anatomical forward");
+    }
     for(unsigned degenerate=0;degenerate<3;++degenerate) {
         Fixture f;
         if(degenerate==0)f.current.physical.nose=f.current.physical.tail;
         if(degenerate==1)f.current.physical.board_axis={};
-        if(degenerate==2)f.current.physical.body_forward={};
+        if(degenerate==2)f.current.physical.hips_axis_z={};
         require(!f.start() && !f.port.requests,"unknown physical directions cannot establish stance support");
     }
     {Fixture f;require(f.start(),"support loss fixture");f.current.physical.native_support=false;f.advance(16,0);

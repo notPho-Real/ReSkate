@@ -1225,3 +1225,21 @@ cover intervening physics steps, native exit persistence and stale receipts.
 Private negative controls fail when either the physical boundary is removed or
 the old synchronous-step requirement is restored. These are coordinator tests,
 not native acceptance; no actuator is enabled and the frozen S17 DLL is unchanged.
+
+
+### Explicit physical coordinate frames
+
+The port now carries the authenticated body8 board reference and physical hips
+axis Z from the original-step reader. The coordinator can check board direction
+against that fixed owned reference without inventing nose/tail labels. Optional
+named nose/tail observations retain their separate check; neither source may
+change convention during a transaction. Hips axis Z is explicitly a bone basis,
+not anatomical forward. Left/right leading foot remains measured along world
+travel, not inferred from board-local ordering.
+
+Support and native stance/consumer authority are still separate unavailable
+gates. The focused suite passes6,889 strict/sanitizer checks and the extracted
+actual port fixture passes28 sanitizer checks. The source reader already checks
+physical owners, body types/counts and finite orthonormal transforms; copying
+those measured frames grants no animation or stance completion. S17 remains
+frozen on its prior exact DLL.

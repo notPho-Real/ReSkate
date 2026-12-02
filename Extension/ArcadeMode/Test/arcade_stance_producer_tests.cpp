@@ -62,9 +62,12 @@ void physical_source_checks() {
           "actual port consumes owned native body data from the original physics callback");
     check(frame.publication && frame.publication->packet==address(packet) && frame.publication->matches(false,false,false,false),
           "actual port retains original-step native input propagation without granting stance authority");
-    check(!frame.physical.valid() && !frame.physical.native_body_pose && !frame.physical.native_support &&
+    check(frame.physical.rigid_body_pose_known && frame.physical.board_reference_known &&
+          frame.physical.hips_axis_z==std::array<float,3>{0,0,1},
+          "actual port retains the authenticated physical reference and hips basis without naming anatomical forward");
+    check(!frame.physical.valid() && !frame.physical.native_support &&
           !frame.physical.nose_tail_known && !frame.stance_authoritative && !frame.interpretation_authoritative &&
-          !available(),"raw native bodies cannot synthesize support, pose authority, stance or consumer commitment");
+          !available(),"raw native bodies cannot synthesize support, nose/tail identity, stance or consumer commitment");
     check(!native_port.frame(owner,native,100+InputTiming::native_sample_lease_ms+1).owner.board,
           "actual adapter rejects expired physics without a polling refresh");
     auto next=native;++next.physics_step;++next.sampled_at;next.flip.step=next.physics_step;

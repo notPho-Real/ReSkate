@@ -34,9 +34,9 @@ using StanceVector=std::array<float,3>;
 // All vectors are world-space. Board axis and physical nose/tail identity are
 // retained separately; no board-local bone order defines relative stance.
 struct StancePhysicalObservation {
-    StanceVector travel_velocity{},board_axis{},nose{},tail{},body_forward{},left_foot{},right_foot{};
+    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{};
     std::uint64_t physics_step{};
-    bool native_support{},nose_tail_known{},native_body_pose{};
+    bool native_support{},nose_tail_known{},rigid_body_pose_known{},board_reference_known{};
     static bool finite(const StanceVector& v) noexcept {
         for(auto x:v)if(!std::isfinite(x))return false;
         return true;
@@ -50,17 +50,23 @@ struct StancePhysicalObservation {
         return length2>1e-8;
     }
     bool valid() const noexcept {
-        return physics_step && native_support && nose_tail_known && native_body_pose &&
-            finite(travel_velocity) && direction_known(board_axis) && finite(nose) && finite(tail) &&
-            direction_known(nose_direction()) && direction_known(body_forward) && finite(left_foot) && finite(right_foot);
+        return physics_step && native_support && rigid_body_pose_known &&
+            (nose_tail_known || board_reference_known) && finite(travel_velocity) && direction_known(board_axis) &&
+            (!nose_tail_known || (finite(nose) && finite(tail) && direction_known(nose_direction()))) &&
+            direction_known(hips_axis_z) && finite(left_foot) && finite(right_foot);
     }
     bool same_board_direction(const StancePhysicalObservation& before) const noexcept {
         if(!valid() || !before.valid())return false;
-        const auto current=nose_direction(),source=before.nose_direction();
-        double dot{};for(unsigned i=0;i<3;++i)dot+=static_cast<double>(current[i])*source[i];
-        // Use identified physical nose/tail points. The unpolarized board axis
-        // and left/right bone ordering cannot establish a board half-turn.
-        return dot>0;
+        const auto aligned=[](const StanceVector& a,const StanceVector& b) {
+            double dot{};for(unsigned i=0;i<3;++i)dot+=static_cast<double>(a[i])*b[i];return dot>0;
+        };
+        // A fixed native body reference can detect a physical board turn without
+        // inventing nose/tail labels. Its owner and source must remain the same.
+        // An unpolarized axis alone remains insufficient; named nose/tail points
+        // retain their independent check when that separate observation exists.
+        if(board_reference_known!=before.board_reference_known || nose_tail_known!=before.nose_tail_known)return false;
+        return (!board_reference_known || aligned(board_axis,before.board_axis)) &&
+            (!nose_tail_known || aligned(nose_direction(),before.nose_direction()));
     }
     RidingFoot leading() const noexcept {
         if(!valid())return RidingFoot::unknown;
