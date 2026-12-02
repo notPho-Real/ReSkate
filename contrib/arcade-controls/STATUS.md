@@ -17,12 +17,22 @@ The actual production-source fixture passes 103 contact/query checks and 15
 missing-capability checks with strict warnings, ASan and UBSan. Both focused
 CTest suites pass. This completes another internal dependency for the Luau
 clearance connection; it adds no plugin memory access and does not connect or
-authorize native AIR execution. Windows verification of this extraction is
-pending in [CI 46901926746](https://github.com/notPho-Real/ReSkate/actions/runs/46901926746)
-for source `0c125bc96b2d29c1d5436d358ff3e9ae72e972dc`; the green packaged source
-below remains preserved.
+authorize native AIR execution. Full verification passed in
+[CI 46901926746](https://github.com/notPho-Real/ReSkate/actions/runs/46901926746)
+for source `0c125bc96b2d29c1d5436d358ff3e9ae72e972dc`: policy, targeted tests,
+Linux tests, macOS lab, Windows tests, runtime build and Deck packaging.
+No resulting DLL has been installed or native-accepted.
 
-Latest green packaged source checkpoint:
+| Current archive | Artifact ID | Bytes | SHA256 |
+|---|---:|---:|---|
+| Deck installer | 15619260923 | 27,157,578 | `1b185e9352bcee1f73106b96e1589c74b1ba4c1f28b7f6239fe9a878ae7b1652` |
+| Runtime | 15617182202 | 26,908,721 | `7e905fd16fb642dbd26a7edca6b9b8c2cc2e530991f0237c61488f81cda377c3` |
+| Launcher | 15616757533 | 3,229,392 | `e436928de0ae48b310097a54c7c4b8eb5345b03d3121f607d015fe523e6d845e` |
+
+These are archive identities. The full native query scope, AIR writer and public
+Luau activation remain incomplete; the package is not owner-ready.
+
+Previous green packaged source checkpoint:
 `3822a39127a72376d910cab235ca50617d009ab4`, following Luau lifecycle correction
 `95d021b87293a85382fd2c9c361ee0b7eaa584c1`.
 [Full integration CI 46889128758](https://github.com/notPho-Real/ReSkate/actions/runs/46889128758)
@@ -470,6 +480,33 @@ Both processes are stopped and diagnostic authority is revoked. Closure SHA256:
 d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
 The Switch engineer continues source-admission analysis offline. No hardware
 trial is queued; Core continues the Luau integration.
+
+### S21 attempt 8 — completed native diagnostic; restored
+
+The frozen diagnostic source `0ab9922a0a6f5aa0baffda94c51662384d620adc`,
+DLL `1b7978a8aea1eb91e9473775758e48608b8b28e3a7af422b4f4ddd393509a27e`,
+and reviewed worker `907e9db74f3765718efab8b067c1070af8756185f3ecc6ee54f1af1685d98ba9`
+completed one bounded positive window after native map, focus, loaded-DLL,
+normal mount, stationary negative and prepared-source checks.
+There were 268 observations and 72 preparation observations; no worker error.
+Original-physics source corroboration passed. The retained native interval was
+10..32 and restoration forwarding was observed. Physical stance completion and
+persistent stance commitment are **not accepted**; separate skeleton/contact
+analysis belongs to the Switch engineer. No production actuator is integrated.
+
+Capture SHA256:
+`b3332f7264ec1e17714f09f973649fc6fb28d441b8f7ebfe438e36ee60f87817`.
+Exact transported receipt SHA256:
+`09b9727a2c869847c27ff018fd361f07508b6ef05972a044944fdcc687971afc`.
+Closure SHA256:
+`25358d0bf55550874d45a55e88544cd08db1a8777d9b6fb71e1fdb0c81308e29`.
+
+Source `7c2cd2576b468baa6110f87058108fcf71fe6a6a` and DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`
+were restored exactly. Profile DB/WAL/SHM, preferences, scores and all 207
+prior rollback records are preserved; there are 208 records after this session.
+Both processes are stopped and exclusive authority is revoked. This diagnostic
+does not alter the accepted Core baseline or prove migrated Luau gameplay.
 
 ### S21 attempt 7 — bounded preparation refused; exact failure sample missing
 
