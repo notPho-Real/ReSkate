@@ -24,6 +24,7 @@ struct Calls {
         if(fault==6 && count==2)memory.put(page+5,std::uint8_t{0});
         if(fault==7 && count==1)memory.put(descriptors[1]+a::key,std::uint32_t{0x01007000});
         if(fault==8 && count==1)memory.put(page+a::occupied,std::uint32_t{1u<<6});
+        if(fault==9 && count==1)memory.put(view+n::view_pages,parent);
         return (fault==1 && count==1) || (fault==2 && count==2)?parent:page+5+index;
     }
 };
@@ -64,7 +65,7 @@ inline unsigned run() {
             first=!first;second=!second;
         }
     }
-    for(unsigned fault=1;fault<=8;++fault) {
+    for(unsigned fault=1;fault<=9;++fault) {
         auto m=fixture();bool owned=true;Calls calls{m,owned};calls.fault=fault;NativeBoolPairCommit pair;
         auto read=[&](auto at,auto& value){return m.read(at,value);};
         const std::array<NativeBoolChange,2> change{{{guids[0],false,true},{guids[1],false,true}}};

@@ -1706,3 +1706,26 @@ checks, including all paired source polarities, repeated round trips, duplicate
 serials, unsupported/inherited/aliased sources, partial setters, changed ownership
 and clobbered readback. Exact Windows compilation of the paired adapter remains
 pending. Synthetic publication receipts do not establish a working Switch.
+
+### Source readiness and stable paired cells
+
+Source ae5c3624 passes all 58 targeted Windows suites in CI 46883953025.
+S21 attempt 6 ended before the positive pose request: push intent was released,
+but the returning foot was still raised and crossed the selected source order.
+Nine retained post-release samples remain unsuitable. This attempt provides no
+animation-actuator result. Core restored the original installation/profile and
+preserved all 206 rollback records.
+
+The private worker now has a bounded source-preparation check awaiting review.
+It retains the original input recipe, DLL, native command and source selection,
+and additionally requires both measured ankles near the exact stationary source
+in board coordinates over multiple fresh external observations. This is posture
+preparation, not a native contact assertion or atomic admission. The original
+physics source remains separately corroborated by the existing receipt.
+
+Paired publication now also pins both occupied local cell addresses through both
+setters. A replaced view page after the first setter prevents the second write
+and quarantines the partial attempt. Focused strict-warning ASan/UBSan validation
+passes 10396 checks, including this page replacement regression. Production RT
+remains unavailable pending native physical crossing, support and persistent
+commitment; none of these offline checks establishes gameplay acceptance.

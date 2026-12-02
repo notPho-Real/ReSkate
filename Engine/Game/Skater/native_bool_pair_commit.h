@@ -53,9 +53,11 @@ public:
         const auto identity=[&] {
             if(!current())return false;
             for(std::size_t i=0;i<2;++i) {
-                std::uint32_t key{};
+                std::uint32_t key{};std::uintptr_t page{};
                 if(!native_resident_bool_identity(read,base,descriptors[i],changes[i].guid) ||
-                   !read(descriptors[i]+a::key,key) || key!=keys[i])return false;
+                   !read(descriptors[i]+a::key,key) || key!=keys[i] ||
+                   !read(view+n::view_pages+(key&0xfff)*sizeof(std::uintptr_t),page) ||
+                   !native_tag_binding_detail::pointer(page) || page+((key>>12)&0x7ff)!=cells[i])return false;
             }
             return current();
         };
