@@ -1808,3 +1808,32 @@ read-only receipt analyzer reproduces the retained S20 result:11 advancing
 composed jobs, unchanged travel/board direction, no physical leading-foot
 crossing. It separately classifies S21 attempt6 as no native pose transaction.
 Neither analyzer result infers support, persistent stance or input acceptance.
+
+### Original physical commitment receipt
+
+Source8fa8645f passed all58 targeted Windows suites in CI46896740051.
+Session7 restored the original installation and exact preferences/score state,
+preserving all206 historical rollback records plus record207. It retained79
+external samples and12 unready posture observations, but no positive pose begin.
+The terminal contact/basis row was not retained; nearby passing collector rows
+cannot establish what failed. No animation-actuator result follows.
+
+The bounded pre-request preparation loop now preserves hard-refused rows and
+resets readiness on every unready contact/basis observation, including duplicate
+timestamps. Its positive selectors, posture tolerance, native command, input
+events and all time limits are unchanged. Core independently passes136 supplied
+preparation checks,22 focus checks and64 additional rate/contact/order checks.
+The frozen907e9db7 worker awaits Core's next exclusive hardware boundary.
+
+The production transaction now requires a commitment receipt to retain the
+exact original-physics source used at that boundary. The source must match the
+receipt's physics step, follow admission, already show the target leading foot,
+and preserve support, travel and board direction. A later polling frame with
+the target feet cannot retroactively validate an early property publication.
+
+Strict-warning ASan/UBSan validation passes11275 stance-input checks and32
+extracted actual-adapter checks. Both preferred stances, both directions and
+30/60/120Hz reject missing, backdated, unsupported, side-by-side or incoherent
+commit sources. Existing asynchronous valid commitments and repeated toggles
+still pass. This closes an evidence gap in the coordinator; the native actuator,
+support authority and gameplay acceptance remain unavailable.

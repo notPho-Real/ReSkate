@@ -37,6 +37,7 @@ struct StancePhysicalObservation {
     StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{};
     std::uint64_t physics_step{};
     bool native_support{},nose_tail_known{},rigid_body_pose_known{},board_reference_known{};
+    bool operator==(const StancePhysicalObservation&) const=default;
     static bool finite(const StanceVector& v) noexcept {
         for(auto x:v)if(!std::isfinite(x))return false;
         return true;
@@ -126,6 +127,9 @@ struct StanceNativeObservation {
     std::uintptr_t clip_asset{};
     std::uint64_t job_serial{};
     bool instance_retired{};
+    // Exact original-physics source used at the native commitment boundary.
+    // A later polling frame cannot retroactively validate a premature write.
+    std::optional<StancePhysicalObservation> committed_physical{};
     bool operator==(const StanceNativeObservation&) const=default;
 };
 enum class StanceCleanup { pending,restored,native_owner_released,unavailable };
@@ -221,6 +225,12 @@ public:
         if(observation.commit_event) {
             if(!advanced_ || !actor_ || observation.actor!=actor_ || observation.graph!=graph_ ||
                observation.source_snapshot!=plan_.source || observation.committed_stance!=plan_.target ||
+               !observation.committed_physical ||
+               observation.committed_physical->physics_step!=observation.physics_step ||
+               observation.committed_physical->physics_step<=plan_.start_step ||
+               observation.committed_physical->leading()!=plan_.target.leading() ||
+               !observation.committed_physical->same_board_direction(plan_.physical_source) ||
+               !observation.committed_physical->same_travel_direction(plan_.physical_source) ||
                frame.physical.leading()!=plan_.target.leading()) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;
             }

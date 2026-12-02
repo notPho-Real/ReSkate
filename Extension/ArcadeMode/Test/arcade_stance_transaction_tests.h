@@ -64,6 +64,7 @@ struct Fixture {
         now+=dt;++current.native.physics_step;current.native.sampled_at=now;current.physical.physics_step=current.native.physics_step;
         port.observation={current.owner,transaction.plan().serial,current.native.physics_step,now,0x50000,0x60000,tick,
             transaction.plan().source,transaction.plan().target,active,commit,exit,false};
+        if(commit)port.observation.committed_physical=current.physical;
     }
     void poll() {transaction.update(current,now,port);}
     void advance(unsigned dt,float tick,bool active=true,bool commit=false,bool exit=false) {sample(dt,tick,active,commit,exit);poll();}
@@ -141,6 +142,31 @@ inline unsigned run() {
             f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1 && !f.port.releases,
             "a native commit requires measured target feet; a label or side-by-side feet cannot supply it");
     }
+    // Polling can arrive after a physical exchange. It must not certify an
+    // earlier commitment made while the original source foot still led.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<7;++fault) {
+        Fixture f(preferred,relative);const auto dt=1000/hz;
+        require(f.start(),"commit-source fixture admits one original RT");f.advance(dt,10);f.advance(dt,11);
+        const auto source_pose=f.current.physical;
+        f.pose(f.transaction.plan().target.leading());f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        f.sample(dt,12,true,true);
+        auto& receipt=f.port.observation.committed_physical;
+        if(fault==0)receipt.reset();
+        if(fault==1){receipt=source_pose;f.port.observation.physics_step=source_pose.physics_step;}
+        if(fault==2)--receipt->physics_step;
+        if(fault==3)receipt->native_support=false;
+        if(fault==4)receipt->left_foot=receipt->right_foot;
+        if(fault==5)for(auto& x:receipt->board_axis)x=-x;
+        if(fault==5)std::swap(receipt->nose,receipt->tail);
+        if(fault==6)for(auto& x:receipt->travel_velocity)x=-x;
+        // Fresh target geometry at the later polling step cannot repair this receipt.
+        f.now+=dt;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+        f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+        require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence &&
+            f.port.cancels==1 && !f.port.releases,"missing, backdated or incoherent commit-source geometry is refused");
+    }
     // Native jobs borrow the most recent original physics observation. Polls
     // after the next physics callback must not relabel that source or cancel it.
     for(const unsigned hz:{30u,60u,120u})for(unsigned gap:{1u,2u,3u}) {
@@ -152,6 +178,7 @@ inline unsigned run() {
         const auto job=[&](float tick,bool commit=false,bool exit=false) {
             f.port.observation={f.current.owner,f.transaction.plan().serial,f.current.native.physics_step,f.now,
                 0x50000,0x60000,tick,f.transaction.plan().source,f.transaction.plan().target,true,commit,exit};
+            if(commit)f.port.observation.committed_physical=f.current.physical;
             f.port.observation.clip_asset=0x70000;
             // Each actual job gets a new serial; consumer polls keep it unchanged.
             f.port.observation.job_serial=static_cast<std::uint64_t>(tick)+1;
