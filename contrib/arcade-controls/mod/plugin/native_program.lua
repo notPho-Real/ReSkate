@@ -108,19 +108,34 @@ function Program.new(input,board,camera)
 end
 
 function Program:start(controller)
+    if self.cleanup_pending then return false, "previous native ownership has not been released" end
     if self.active then return false, "the input program is already active" end
-    local ok, why = self.input.program(Program.definition(controller))
-    self.active = ok == true
-    if self.active then
+    local definition=Program.definition(controller)
+    local acquired=false
+    local called,ok,why=pcall(function()
+        local accepted,reason=self.input.program(definition)
+        if accepted~=true then return false,reason end
+        acquired=true;self.active=true
         local status=self:status()
-        if not status then self.input.program(nil); return false,"native input ownership was lost" end
+        if not status then return false,"native input ownership was lost" end
         self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
         self.launch_input=LaunchInput.new(self.input.program_press,self.input.program_decide,status.activation_cursor)
+        return true
+    end)
+    if not called then
+        self.failure=tostring(ok)
+        self:stop()
+        return false,self.failure
     end
-    return ok, why
+    if not ok then
+        if acquired then self:stop() end
+        return false,why
+    end
+    self.failure=nil
+    return true
 end
 
 function Program:status()
@@ -197,12 +212,46 @@ function Program:draw(draw)
     return BalanceHud.draw(draw,self:balance())
 end
 
+-- Bind once to the host's existing events. Polling stays on the client thread;
+-- physics policies consume original journal rows, never callback delta time.
+-- A host may report an ordinary Lua error without immediately unloading the
+-- plugin. Stop on the first failed gameplay callback instead of leaving its
+-- capture or camera lease alive until the host's repeated-error threshold.
+function Program:bind(on)
+    assert(type(on)=="function" and not self.bound,"one host event binding is required")
+    assert(not self.active,"bind host cleanup before acquiring native input")
+    self.bound=true
+    local function guarded(callback,...)
+        if not self.active then return end
+        local ok,why=pcall(callback,self,...)
+        if not ok then
+            self.failure=tostring(why)
+            self:stop()
+        end
+    end
+    on("tick",function() guarded(self.poll) end)
+    on("draw",function(draw) guarded(self.draw,draw) end)
+    on("level_unloading",function() self:stop() end)
+    on("unload",function() self:stop() end)
+end
+
 function Program:stop()
-    -- Releasing is always idempotent and scoped to this plugin by the host.
-    if self.camera_input then self.camera_input:stop() end
-    local ok, why = self.input.program(nil)
-    if ok then self.active = false; self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.vert_input=nil end
-    return ok, why
+    -- Do not let a failed camera release prevent input restoration. Both
+    -- releases are idempotent and host-scoped. An unresolved release blocks
+    -- reacquisition; an explicit stop/unload may retry it, never a tick.
+    self.active=false
+    self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.vert_input=nil
+    local camera_ok,camera_why=true,nil
+    if self.camera_input then camera_ok,camera_why=pcall(self.camera_input.stop,self.camera_input) end
+    local called,ok,why=pcall(self.input.program,nil)
+    self.cleanup_pending=not camera_ok or not called or ok~=true
+    if self.cleanup_pending then
+        local problem=if not camera_ok then tostring(camera_why)
+            elseif not called then tostring(ok) else (why or "native input release refused")
+        self.failure=self.failure or problem
+        return false,problem
+    end
+    return true
 end
 
 return Program

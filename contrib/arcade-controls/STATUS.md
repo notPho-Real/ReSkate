@@ -6,6 +6,21 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+
+The development Luau program now binds to the host's tick, draw, map-unload
+and plugin-unload events. It releases ownership on the first gameplay callback
+error; the host normally logs ordinary errors before its repeated-error stop.
+Failed startup after native acquisition also releases input. Camera cleanup
+and input cleanup run independently, and a failed release prevents another
+enable until explicit cleanup succeeds. Ticks never auto-enable after a map,
+owner or error cancellation.
+
+Verification: the real Luau composed-program suite passes, including startup
+observation failure, tick/draw faults, map/unload, repeated callbacks, camera
+release failure and refused/thrown input cleanup. This is source/offline
+verification only. Public entrypoint activation remains gated on the native
+query/AIR dependencies below; no new DLL or native acceptance is claimed.
+
 The live Luau adapter now claims eligible original LT/RT flight edges through
 the existing permission-gated SDK journal and starts the retained bounded
 request policy. It requalifies the returned native context after the atomic
@@ -384,6 +399,24 @@ exclusive lease is revoked. Closure SHA256:
 4bd00d665b3674c194bf80de6484c07fca1b1a650c79076eb623f1525ea0eb7b.
 This is a setup/observation failure, not an actuator result. Core work resumes
 on the Luau integration; no additional Switch slot is queued.
+
+### S21 attempt 6 — physical source refused after stock push
+
+The same frozen diagnostic source 0ab9922a and DLL
+1b7978a8aea1eb91e9473775758e48608b8b28e3a7af422b4f4ddd393509a27e
+passed startup, exact loaded-image/map checks, measured focus and stationary
+source admission. The stationary negative control did not start a pose job.
+After the normal push, the measured left-leading source requirement failed;
+the worker refused the positive pose request. All 68 samples are retained.
+This is a source-preparation refusal, not evidence of actuator success or failure.
+No retry occurred.
+
+Exact original source 7c2cd257 and DLL 02a21a49, raw database/WAL/SHM,
+preferences, score package and all 206 rollback records are verified restored.
+Both processes are stopped and diagnostic authority is revoked. Closure SHA256:
+d187eaf964954f3092eb1e8cfeb13aa6064926e3e6a06a449ba4fc81d82b2cd3.
+The Switch engineer continues source-admission analysis offline. No hardware
+trial is queued; Core continues the Luau integration.
 
 ## Isolated Switch handoff S20 — closed
 

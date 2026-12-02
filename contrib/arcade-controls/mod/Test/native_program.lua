@@ -145,3 +145,115 @@ do
     assert(game:stop() and game:balance()==nil and not game:draw(draw))
 end
 print("Composed setup, physics, balance and push poll checks passed")
+
+-- Host callbacks must release native ownership on the first error, before the
+-- host's repeated-error shutdown. These drive the real composed Program.
+do
+    local function fixture()
+        local f={events={},configures=0,releases=0,reads=0,steps=0,camera_releases=0}
+        local native={
+            program=function(definition)
+                if definition then f.configures+=1
+                else
+                    f.releases+=1
+                    if f.release_throw then error("input release fault") end
+                    if f.release_refused then return false,"input release refused" end
+                end
+                return true
+            end,
+            program_status=function()
+                f.reads+=1
+                if f.read_throw then error("observation fault") end
+                if f.owner_lost then return nil end
+                return {enabled=true,activation_cursor="0",
+                    physics_cursor={session="1",epoch="1",after="0"}}
+            end,
+            program_steps=function()
+                f.steps+=1
+                if f.step_throw then error("physics callback fault") end
+                return {status="ready",lost="0",rows={},
+                    cursor={session="1",epoch="1",after="0"}}
+            end,
+            program_press=function() return {capture={known=false}} end,
+            program_decide=function() error("no physical command") end,
+            program_hold=function() return true end,
+            program_end_balance=function() error("no balance endpoint") end,
+            program_turn=function() error("no landing input") end,
+        }
+        f.game=Program.new(native,{motion=function() return nil end})
+        f.game:bind(function(event,callback)
+            assert(f.events[event]==nil,"one callback per lifecycle event")
+            f.events[event]=callback
+        end)
+        return f
+    end
+    local f=fixture()
+    assert(not pcall(f.game.bind,f.game,function() end),"duplicate binding refused")
+    f.events.tick(1000);f.events.draw({})
+    assert(f.reads==0 and f.steps==0 and f.configures==0 and f.releases==0)
+    assert(f.game:start(0))
+    f.events.tick(1000)
+    assert(f.game.active and f.steps==1,"tick consumes original history, not supplied callback duration")
+    f.events.level_unloading("old-map")
+    assert(not f.game.active and f.releases==1 and not f.game.cleanup_pending)
+    for _=1,120 do f.events.tick(8.333);f.events.draw({}) end
+    assert(f.configures==1 and f.steps==1,"map change cannot reacquire held input")
+    assert(f.game:start(0),"only explicit enable reacquires input")
+    f.events.unload()
+    assert(not f.game.active and f.releases==2)
+    f.events.unload()
+    assert(f.releases==3,"host cleanup is idempotent")
+
+    for _,failure in {"read_throw","owner_lost"} do
+        f=fixture();f[failure]=true
+        local ok,why=f.game:start(0)
+        assert(not ok and why and not f.game.active and f.releases==1,
+            "failure after native acquisition must release before returning")
+        f.events.tick(16.667)
+        assert(f.configures==1 and f.steps==0)
+        f[failure]=false
+        assert(f.game:start(0))
+        f.events.unload()
+    end
+
+    for _,source in {"tick","draw"} do
+        f=fixture();assert(f.game:start(0))
+        f.step_throw=source=="tick";f.read_throw=source=="draw"
+        f.events[source]({})
+        assert(not f.game.active and f.releases==1 and f.game.failure~=nil)
+        assert(f.game.launch_input==nil and f.game.vert_input==nil and f.game.balance_input==nil)
+        local reads,steps=f.reads,f.steps
+        for _=1,120 do f.events.tick(16.667);f.events.draw({}) end
+        assert(f.reads==reads and f.steps==steps and f.releases==1 and f.configures==1,
+            "a failed callback cannot leave repeated actions or automatic release retries")
+        f.read_throw=false;f.step_throw=false
+        assert(f.game:start(0) and f.game.failure==nil)
+        f.events.unload()
+    end
+
+    for _,failure in {"release_throw","release_refused"} do
+        f=fixture();assert(f.game:start(0));f[failure]=true
+        local ok,why=f.game:stop()
+        assert(not ok and why and not f.game.active and f.game.cleanup_pending)
+        assert(not f.game:start(0) and f.configures==1,"failed cleanup blocks reacquisition")
+        f.events.tick(16.667)
+        assert(f.releases==1,"no automatic cleanup retry every tick")
+        f[failure]=false;f.events.unload()
+        assert(not f.game.cleanup_pending and f.releases==2)
+    end
+
+    f=fixture();assert(f.game:start(0))
+    -- A native camera release error must not skip the independent input release.
+    f.game.camera_input={stop=function()
+        f.camera_releases+=1
+        if f.camera_fault then error("camera release fault") end
+    end}
+    f.camera_fault=true
+    local ok,why=f.game:stop()
+    assert(not ok and string.find(why,"camera release fault",1,true))
+    assert(f.releases==1 and f.camera_releases==1 and f.game.cleanup_pending and not f.game.active)
+    assert(not f.game:start(0))
+    f.camera_fault=false;f.events.unload()
+    assert(f.releases==2 and f.camera_releases==2 and not f.game.cleanup_pending)
+end
+print("Gameplay host lifecycle, first-error cleanup and explicit reacquisition checks passed")
