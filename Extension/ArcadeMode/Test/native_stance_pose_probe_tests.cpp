@@ -10,6 +10,7 @@ using namespace dingosdk;
 using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
+unsigned property_mode{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
 NativeClipPoseRequest last_request;
@@ -32,6 +33,23 @@ namespace dingosdk::native_animation_jobs {
 bool level_available() noexcept {return pose_fixture::level_active;}
 bool start(std::uintptr_t base,Client input) noexcept {
     pose_fixture::client=input;return base==pose_fixture::local_owner.base;
+}
+std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
+    using namespace pose_fixture;
+    // These expected identities are independent of the diagnostic's table.
+    const std::array<BooleanProperty,5> expected{{
+    {"Animation/Dingo/Bool.Style.SkaterGoofy",{0xab489c1e,0x3df20423,0x1e9c48ab,0xf23d2304}},
+    {"Animation/Dingo/Bool.Anim.Mirrored",{0x7b522e46,0x62e736fa,0x462e527b,0xe762fa36}},
+    {"Animation/Dingo/Bool.Anim.BoardBackwards",{0x4b27d366,0x7bd69a2a,0x66d3274b,0xd67b2a9a}},
+    {"Animation/Dingo/Bool.Physics.RidingFakie",{0xf9a95db4,0xf765e022,0xb45da9f9,0x65f722e0}},
+    {"Animation/Dingo/Bool.Intent.IsRidingSwitch",{0x712f0f68,0x4f037bce,0x680f2f71,0x034fce7b}}
+    }};
+    const auto found=std::find_if(expected.begin(),expected.end(),
+        [&](const auto& property){return std::string_view(property.name)==name && property.guid==guid;});
+    check(found!=expected.end(),"riding property names retain exact supported asset identities");
+    if(!property_mode)return std::nullopt;
+    const bool value=std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored";
+    return NativeBoolObservation{value,property_mode==1?job.native.view:job.native.view+0x1000};
 }
 std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     using namespace pose_fixture;
@@ -108,6 +126,18 @@ int main() {
           known_reach.right->value==.25f && known_reach.left->view==reach_job.native.view,
           "support observations preserve values and their supplying view");
     reach_available=false;
+    for(property_mode=0;property_mode<3;++property_mode) {
+        const auto properties=riding_properties_at(reach_job);
+        for(std::size_t i=0;i<properties.size();++i) {
+            check(properties[i].has_value()==(property_mode!=0),"absent Boolean properties remain unknown");
+            if(properties[i]) {
+                check(properties[i]->value==(i==1),"false occupied values are retained");
+                check(properties[i]->view==reach_job.native.view+(property_mode==2?0x1000:0),
+                      "inherited or foreign views remain explicit without becoming local commitment");
+            }
+        }
+    }
+    property_mode=0;
     for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(bool authored_channels_only:{false,true}) {
         const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;
         samples=0;fault=0;

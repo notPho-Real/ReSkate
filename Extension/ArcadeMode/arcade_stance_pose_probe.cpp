@@ -66,6 +66,21 @@ Reach reach(const native_animation_jobs::Job& job) noexcept {
         native_animation_jobs::read_occupied_float(job,"Animation/Dingo/Float.IK.Physics.FootToDeck.Right.Reach",
             {0xffdff150,0xbbb58a22,0x50f1dfff,0xb5bb228a})};
 }
+struct BooleanProperty {const char* name;NativePropertyGuid guid;};
+constexpr std::array<BooleanProperty,5> riding_properties{{
+    {"Animation/Dingo/Bool.Style.SkaterGoofy",{0xab489c1e,0x3df20423,0x1e9c48ab,0xf23d2304}},
+    {"Animation/Dingo/Bool.Anim.Mirrored",{0x7b522e46,0x62e736fa,0x462e527b,0xe762fa36}},
+    {"Animation/Dingo/Bool.Anim.BoardBackwards",{0x4b27d366,0x7bd69a2a,0x66d3274b,0xd67b2a9a}},
+    {"Animation/Dingo/Bool.Physics.RidingFakie",{0xf9a95db4,0xf765e022,0xb45da9f9,0x65f722e0}},
+    {"Animation/Dingo/Bool.Intent.IsRidingSwitch",{0x712f0f68,0x4f037bce,0x680f2f71,0x034fce7b}}
+}};
+using RidingProperties=std::array<std::optional<NativeBoolObservation>,riding_properties.size()>;
+RidingProperties riding_properties_at(const native_animation_jobs::Job& job) noexcept {
+    RidingProperties result;
+    for(std::size_t i=0;i<riding_properties.size();++i)
+        result[i]=native_animation_jobs::read_occupied_bool(job,riding_properties[i].name,riding_properties[i].guid);
+    return result;
+}
 struct Trajectory {
     std::optional<NativePoseSource> source;
     std::optional<NativePoseTrajectoryObservation> pose;
@@ -88,6 +103,8 @@ struct Row {
     NativeClipPoseResult sample{};
     Physical before{},after{};
     Reach reach_before{},reach_after{};
+    RidingProperties properties_before{},properties_after{};
+    std::uintptr_t property_job_view{};
     Trajectory trajectory_before{},trajectory_after{};
     bool attempted{},restoring{},waiting_physics{};
 };
@@ -111,6 +128,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(!until || now>until)return;
     Row row;row.at=now;row.serial=job.serial;row.level=job.level_epoch;row.delta=job.native.delta;
     row.before=snapshot();row.elapsed=p.elapsed;row.reach_before=reach(job);row.trajectory_before=trajectory(job);
+    row.property_job_view=job.native.view;row.properties_before=riding_properties_at(job);
     if(enabled() || job.owner!=p.owner || (p.level && p.level!=job.level_epoch) ||
        !riding_geometry(job.owner,row.before) || now<row.before.at ||
        !std::isfinite(job.native.delta) || job.native.delta<0 || job.native.delta>2.5f) {
@@ -150,6 +168,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         }
     }
     row.after=snapshot();row.reach_after=reach(job);row.trajectory_after=trajectory(job);row.restoring=p.restore_only;
+    row.properties_after=riding_properties_at(job);
     if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
 }
 }
@@ -208,6 +227,16 @@ void tick() noexcept {
     }
     for(std::size_t i=0;i<count;++i) {
         const auto& row=rows[i];const auto& b=row.before;const auto& a=row.after;const auto& s=row.sample;
+        const auto log_properties=[&](const char* phase,const RidingProperties& properties) {
+            for(std::size_t j=0;j<properties.size();++j) {
+                const auto& value=properties[j];
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE STANCE PROPERTY: epoch={} job={} phase={} name={} known={} value={} job_view=0x{:x} source_view=0x{:x} physical_authority=false.",
+                    epoch,row.serial,phase,riding_properties[j].name,value.has_value(),value?value->value:false,
+                    row.property_job_view,value?value->view:0);
+            }
+        };
+        log_properties("before",row.properties_before);log_properties("after",row.properties_after);
         const auto log_reach=[&](const char* phase,const Reach& value) {
             logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE STANCE REACH: epoch={} job={} phase={} left_known={} left={} left_view=0x{:x} right_known={} right={} right_view=0x{:x} contact_verified=false.",

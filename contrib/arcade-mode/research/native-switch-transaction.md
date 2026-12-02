@@ -1618,3 +1618,19 @@ sample even if parent pointers remain unchanged. This supplies the provenance
 needed by source admission and later local commitment verification; it publishes
 no property and grants no physical or consumer authority. The existing value-only
 reader retains its behavior. Exact Windows validation of this addition is pending.
+
+The same bounded development transaction now records these occupied values
+before and after its existing animation submission: preferred stance, Mirrored,
+BoardBackwards, RidingFakie and IsRidingSwitch. Every row retains the exact job
+and supplying view; absent and inherited observations remain explicit. This
+resolves a selected-actuator dependency: external polls cannot establish which
+native property state accompanied a particular composed pose. No added hook,
+property write, input route or relaxed admission is introduced. The existing
+S21 candidate and source-only trial remain frozen.
+
+Focused strict-warning ASan/UBSan validation passes10244 stance/native-reader
+assertions and25154 assertions through the actual bounded controller with its
+existing portable native-memory/logging boundary. These tests include missing,
+local and inherited property observations, Boolean false values and both clip
+policies at30/60/120Hz; they do not execute a native clip or prove stance support.
+Exact Windows compilation of these additions remains pending.
