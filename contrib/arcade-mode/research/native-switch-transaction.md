@@ -1566,3 +1566,24 @@ policies, unique ownership, changed source/mapping, invalid allocation bounds,
 failed construction, failed transfer, quarantine, pre-evaluation-only use and
 the actual sampler at30/60/120Hz. Windows compilation of this new interface and
 native behavior remain pending; the passing0ab9922a CI does not validate it.
+
+The existing OFF-only bounded clip diagnostic now accepts an optional fifth
+Boolean, authored_channels_only. Its default is false, so the frozen S21 request
+and candidate remain unchanged. This selects the implemented native mapping
+policy; it adds no independent playback loop, persistent commit or input route.
+BEGIN records the choice. The same owner, lifetime, original-step admission,
+native interval, cancellation and restoration rules apply.
+
+Strict-warning ASan/UBSan validation passes10025 stance/sampler assertions and
+12994 assertions through the actual bounded diagnostic with its existing
+portable memory/logging boundary. The latter exercises both policy values,
+both mirror choices, all existing trajectory profiles and30/60/120Hz. It does
+not execute a native mapping or prove support.
+
+The conditional offline model now restricts native mode0 reflection to the
+selected clip's authenticated authored channels. Its Reference, board quaternion
+and truck transforms are not authored. With trajectory excluded and inactive
+values represented by rig defaults, this policy reverses the foot transition
+while preserving board basis. This supports testing the interface; it does not
+establish what the actual original native job supplies for inactive channels.
+The frozen S21 observation must still be analyzed before a new hardware request.
