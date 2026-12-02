@@ -2123,3 +2123,32 @@ including3186 through native parent-conversion boundaries. Sourceb140bd3c passed
 all58 targeted Windows suites in run46956468610. The subsequent bounded-endpoint
 addition still needs its own Windows validation; native hold/endpoint execution
 and a working stance toggle remain unverified.
+
+
+### Original physics board-contact evidence
+
+Sourceb3be3000 passed all58 targeted Windows suites in run46957967619.
+The precedingb140bd3c also passed the Windows runtime and preflight jobs.
+Neither result establishes native execution of endpoint hold or stance acceptance.
+
+The transaction now retains a qualified native board-surface contact from the
+existing shared contact service alongside the original rigid-body observation.
+Owner, native state before/after, worker identity and original physics delta must
+match. The contact serial, source timestamp and observing input step remain
+separate; neither a new physics frame nor duplicate input polling renews the
+contact lease. OFF and owner replacement release the subscription. Native hook
+startup runs outside the transaction and physics-publication locks.
+
+This evidence does not set native_support or enable the actuator. Board-ground
+contact, actual rigid foot placement and sustained native riding must be evaluated
+together; solver enablement and animation reach are not foot-to-deck contact.
+Static tracing ofFE6130 identified forward, foot and wide-foot raycast queries.
+Its record70 flag derives from eligibility and movement, and record72 marks a
+fallback raycast adjustment. Neither flag was promoted to physical support.
+
+The full strict-warning ASan/UBSan stance-input suite passes18553 checks; the
+focused physics/coordinator driver passes2641. Coverage includes source clocks,
+owner replacement, duplicate polls, OFF, cross-worker refusal, malformed contacts
+and30/60/120Hz observation. Exact
+Windows adapter validation and the queued frozen3309 native experiment remain
+pending; the production Switch operation is still unavailable.

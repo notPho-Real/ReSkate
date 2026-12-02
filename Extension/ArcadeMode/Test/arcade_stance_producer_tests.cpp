@@ -10,6 +10,18 @@
 namespace dingosdk::arcade_mode::stance_pose_probe {
 unsigned cancellations{};void tick() noexcept{} void cancel() noexcept{++cancellations;}
 }
+namespace dingosdk::native_contacts {
+unsigned acquisitions{},releases{};
+std::uint64_t token{};
+Snapshot test_snapshot{};
+bool start(std::uintptr_t base) noexcept{return base!=0;}
+std::uint64_t acquire(Listener) noexcept {return token=++acquisitions;}
+void release(std::uint64_t selected) noexcept {if(selected){++releases;if(token==selected)token=0;}}
+Snapshot riding_support(std::uint64_t selected,const NoBailSkater& owner,std::uint64_t) noexcept {
+    if(!selected || selected!=token || test_snapshot.owner!=owner)return {};
+    auto result=test_snapshot;result.physics_thread=GetCurrentThreadId();return result;
+}
+}
 namespace fixture {
 unsigned checks{},calls{};
 bool owner_available=true;
@@ -92,16 +104,32 @@ void physical_source_checks() {
     },owner.base),"actual adapter fixture authenticates its solver reader without calling native functions");
     InputNativeContext native{true,true,{1,1,1},1,100};native.flip={true,-1,0xa0000,100,mode,0,1};
     tick(owner.base,true);
+    check(contact_subscription && contact_owner==owner,"actual port acquires one owner-scoped native contact subscription");
+    const auto acquired=native_contacts::acquisitions;tick(owner.base,true);
+    check(native_contacts::acquisitions==acquired,"repeated client ticks reuse the existing native subscription");
+    const auto original_subscription=contact_subscription,original_entity=owner.entity;
+    const auto released=native_contacts::releases;
+    ++owner.entity;tick(owner.base,true);
+    check(native_contacts::releases==released+1 && contact_subscription!=original_subscription && contact_owner==owner,
+          "owner replacement retires the old subscription before acquiring another");
+    owner.entity=original_entity;tick(owner.base,true);
+    auto& contact=native_contacts::test_snapshot;contact={};
+    contact.owner=owner;contact.source=native_contacts::Source::board;contact.valid=contact.after_valid=true;
+    contact.state=contact.state_after=100;contact.serial=contact.source_serial=7;
+    contact.sampled_at=99;contact.seconds=1.f/60;contact.count=1;
+    contact.contacts[0].bone=1;contact.contacts[0].identity_valid=contact.contacts[0].static_body=contact.contacts[0].categories_known=true;
     {
         // Model a coordinator waiting for native work: the actual original
         // physics callback must publish without acquiring that waiting lock.
         std::lock_guard coordinator_lock(mutex);
-        auto observed=std::async(std::launch::async,[&]{observe_physics(owner,native,true);});
+        auto observed=std::async(std::launch::async,[&]{observe_physics(owner,native,true,1.f/60);});
         check(observed.wait_for(std::chrono::seconds(2))==std::future_status::ready,
               "original physics can publish while the coordinator waits for native submission");
         observed.get();
     }
     auto frame=native_port.frame(owner,native,100);
+    check(frame.board_contact && frame.board_contact->source_serial==7 && frame.board_contact->sampled_at==99 &&
+          !frame.physical.native_support,"actual physics adapter retains board contacts without inventing foot support");
     const auto* cached=physical_source.current({owner.base,owner.entity,owner.core,owner.context,owner.rig},native,100);
     check(cached && cached->drives && cached->drives->core==owner.core &&
           cached->drives->joints[0].enabled && cached->drives->anchor.world==address(world),
@@ -138,7 +166,8 @@ void physical_source_checks() {
         check(!native_port.frame(owner,native,100).owner.board,"actual cancellation/unreadable/owner-change path clears the source");
         owner_available=true;tick(owner.base,true);
     }
-    cancel();owner=saved_owner;drive_reader=saved_drive_reader;
+    cancel();check(!contact_subscription && !native_contacts::token,"OFF releases the native contact subscription");
+    native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;
     }
 }
 void commit_route_checks() {

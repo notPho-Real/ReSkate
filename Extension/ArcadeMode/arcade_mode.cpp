@@ -1344,7 +1344,7 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
             const auto frame = native_input_state.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation);
             wallplant_runtime::observe_physics(frame);
             native_stance::observe_physics(owner,InputNativeContext::from_frame(frame),
-                                           enabled() && skater_physics::available());
+                                           enabled() && skater_physics::available(),seconds);
             (void)motion_cleanup_state.observe(now,input_owner(owner),sample,flip,wipeout);
             capture_native_frame=frame;capture_native_words=sample.words;capture_physics_dt=seconds;
             capture_manual_pivot_motion={};

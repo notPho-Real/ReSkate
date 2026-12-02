@@ -1,6 +1,7 @@
 #pragma once
 #include "arcade_native_input_state.h"
 #include "arcade_input_policy.h"
+#include "arcade_stance_contacts.h"
 #include "Engine/Game/Skater/native_riding_pose.h"
 #include "Engine/Game/Skater/native_riding_publication.h"
 
@@ -9,7 +10,7 @@ namespace dingosdk::arcade_mode {
 // engine or an animation clock. A consumer can never renew its source lease.
 class StancePhysicsSource {
 public:
-    void clear() noexcept {pose_.reset();publication_.reset();native_={};owner_={};}
+    void clear() noexcept {pose_.reset();publication_.reset();board_contact_.reset();native_={};owner_={};}
     static bool accepts_ground_observation(const InputNativeContext& native) noexcept {
         // Ordinary native riding uses mode1 (also accepted by the transaction
         // admission). Retaining its measured pose grants no stance authority;
@@ -19,7 +20,8 @@ public:
             !native.airborne && !native.rail_family;
     }
     void publish(NativeInputOwner owner,const InputNativeContext& native,
-                 std::optional<NativeRidingPose> pose,std::optional<NativeRidingPublication> publication={}) noexcept {
+                 std::optional<NativeRidingPose> pose,std::optional<NativeRidingPublication> publication={},
+                 std::optional<StanceBoardContactObservation> board_contact={}) noexcept {
         if(!owner.valid() || !accepts_ground_observation(native) || !pose) {clear();return;}
         if(owner==owner_ && native.generations.owner==native_.generations.owner) {
             if(native.physics_step<native_.physics_step || native.sampled_at<native_.sampled_at ||
@@ -27,6 +29,9 @@ public:
             if(native.physics_step==native_.physics_step)return;
         }
         owner_=owner;native_=native;pose_=pose;publication_=publication;
+        board_contact_=board_contact && board_contact->owner==NoBailSkater{owner.base,owner.entity,owner.core,owner.context,owner.rig} &&
+            board_contact->observed_step==native.physics_step &&
+            board_contact->sampled_at<=native.sampled_at?board_contact:std::nullopt;
     }
     const NativeRidingPose* current(NativeInputOwner owner,const InputNativeContext& native,
                                    std::uint64_t now) const noexcept {
@@ -36,7 +41,13 @@ public:
                                                      std::uint64_t now) const noexcept {
         return current(owner,native,now)?publication_:std::nullopt;
     }
+    std::optional<StanceBoardContactObservation> board_contact(NativeInputOwner owner,const InputNativeContext& native,
+                                                             std::uint64_t now) const noexcept {
+        return current(owner,native,now) && board_contact_ && now>=board_contact_->sampled_at &&
+            now-board_contact_->sampled_at<=InputTiming::native_sample_lease_ms?board_contact_:std::nullopt;
+    }
 private:
+    std::optional<StanceBoardContactObservation> board_contact_;
     NativeInputOwner owner_{};
     InputNativeContext native_{};
     std::optional<NativeRidingPose> pose_;

@@ -11,7 +11,7 @@ namespace native_stance {
 void tick(std::uintptr_t image,bool gameplay) noexcept;
 // Original local physics callback only; readable means the existing physics
 // reader has authenticated the supported body-transform contract.
-void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable) noexcept;
+void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable,float seconds=0) noexcept;
 bool available() noexcept;
 bool request(const NoBailSkater&,const InputRequest&,const InputNativeContext&,std::uint64_t now) noexcept;
 StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t now,std::uint64_t tick) noexcept;

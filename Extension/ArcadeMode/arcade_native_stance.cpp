@@ -37,6 +37,11 @@ bool permitted{},physical_permitted{};
 StanceTransaction transaction;
 StancePhysicsSource physical_source;
 NativeRidingDriveReader drive_reader;
+std::uint64_t contact_subscription{};
+NoBailSkater contact_owner{};
+void release_contacts() noexcept {
+    native_contacts::release(contact_subscription);contact_subscription=0;contact_owner={};
+}
 // The coordinator is production code, but no complete native actuator has yet
 // passed the supported-build ownership/physical contract. Do not fall back to
 // the failed EAT predicate, B delivery, a pose override or raw stance bits.
@@ -51,6 +56,8 @@ struct NativeStancePort {
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now)) {
             result.owner.board=pose->board_physics;
             result.publication=physical_source.publication(
+                {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now);
+            result.board_contact=physical_source.board_contact(
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now);
             result.physical.physics_step=native.physics_step;
             result.physical.travel_velocity=pose->travel_velocity;
@@ -598,6 +605,9 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
     drain_producers();
     stance_pose_probe::tick();
 #endif
+    // Hook startup may synchronize game threads. Hold no transaction or
+    // physics-publication lock while starting the shared contact service.
+    const bool contacts_ready=gameplay && base && native_contacts::start(base);
     std::lock_guard lock(mutex);
     permitted=gameplay && base && (!image || image==base);
     {
@@ -607,14 +617,24 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
             image=base;
             drive_reader.bind([](auto at,auto& value){return memory::peek(at,value);},base);
         }
+        NoBailSkater owner{};
+        const bool owned=physical_permitted && no_bail_skater(owner) && owner.base==base;
+        if(!owned || (contact_subscription && owner!=contact_owner)) {
+            release_contacts();physical_source.clear();
+        }
+        if(owned && !contact_subscription && contacts_ready) {
+            contact_subscription=native_contacts::acquire();
+            if(contact_subscription)contact_owner=owner;
+        }
         if(!physical_permitted)physical_source.clear();
     }
     if(!permitted)
         transaction.cancel(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
     if(transaction.phase()==StanceTransactionPhase::cleanup)transaction.update({},GetTickCount64(),native_port);
 }
-void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable) noexcept {
+void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable,float seconds) noexcept {
     std::lock_guard lock(physics_mutex);
+    if(contact_subscription && skater!=contact_owner)release_contacts();
     if(!physical_permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
         physical_source.clear();return;
     }
@@ -634,9 +654,12 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
     }
     const auto publication=read_native_riding_publication([](auto at,auto& value){return memory::peek(at,value);},
                                                          skater.core,skater.context);
+    const auto contact=contact_subscription && contact_owner==skater?
+        observe_stance_board_contact(native_contacts::riding_support(contact_subscription,skater,native.sampled_at),
+                                     skater,native,seconds,GetCurrentThreadId()):std::nullopt;
     NoBailSkater after{};
-    if(!no_bail_skater(after) || after!=skater){physical_source.clear();return;}
-    physical_source.publish({skater.base,skater.entity,skater.core,skater.context,skater.rig},native,pose,publication);
+    if(!no_bail_skater(after) || after!=skater){physical_source.clear();release_contacts();return;}
+    physical_source.publish({skater.base,skater.entity,skater.core,skater.context,skater.rig},native,pose,publication,contact);
 }
 bool available() noexcept {
     std::lock_guard lock(mutex);
@@ -665,7 +688,7 @@ void cancel() noexcept {
     std::lock_guard lock(mutex);
     {
         std::lock_guard physics_lock(physics_mutex);
-        physical_source.clear();
+        physical_source.clear();release_contacts();
     }
     transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
 }

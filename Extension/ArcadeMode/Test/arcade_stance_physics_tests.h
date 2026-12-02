@@ -136,6 +136,65 @@ inline unsigned run() {
         source.clear();check(!source.publication(owner,next,next.sampled_at),"OFF clears publication with physical evidence");
         check(!source.current(owner,next,next.sampled_at),"OFF/menu cancellation clears physical observation");
     }
+    // Actual native board contacts retain their own source clock. They are
+    // observation inputs, not a substitute for physical stance/support proof.
+    for(unsigned hz:{30u,60u,120u}) {
+        const float seconds=1.f/static_cast<float>(hz);
+        const NoBailSkater skater{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        auto n=context(100,1);
+        native_contacts::Snapshot contact;
+        contact.owner=skater;contact.source=native_contacts::Source::board;
+        contact.serial=contact.source_serial=7;contact.sampled_at=90;contact.physics_thread=11;
+        contact.seconds=seconds;contact.state=contact.state_after=100;
+        contact.valid=contact.after_valid=true;contact.count=1;
+        contact.contacts[0].identity_valid=contact.contacts[0].static_body=contact.contacts[0].categories_known=true;
+        contact.contacts[0].bone=1;contact.contacts[0].shape={0x100000,3,5};
+        contact.contacts[0].normal={0,1,0};
+        const auto observed=observe_stance_board_contact(contact,skater,n,seconds,11);
+        check(observed && observed->source_serial==7 && observed->sampled_at==90 &&
+              observed->observed_step==1 && observed->contact==contact.contacts[0],
+              "board contact keeps exact native record, original source clock and borrowing physics step");
+        for(unsigned fault=0;fault<25;++fault) {
+            auto bad=contact;auto input=n;auto thread=11u;float dt=seconds;
+            if(fault==0)bad.valid=false;
+            if(fault==1)bad.after_valid=false;
+            if(fault==2)++bad.owner.entity;
+            if(fault==3)bad.source=native_contacts::Source::rig;
+            if(fault==4)bad.serial=0;
+            if(fault==5)bad.source_serial=0;
+            if(fault==6)thread=12;
+            if(fault==7)bad.state_after=200;
+            if(fault==8)bad.sampled_at=101;
+            if(fault==9){input.sampled_at=200;bad.sampled_at=1;}
+            if(fault==10)dt=std::numeric_limits<float>::quiet_NaN();
+            if(fault==11)dt=0;
+            if(fault==12)bad.seconds=seconds/2;
+            if(fault==13)bad.count=0;
+            if(fault==14)bad.count=65;
+            if(fault==15)bad.contacts[0].bone=4;
+            if(fault==16)bad.contacts[0].identity_valid=false;
+            if(fault==17)bad.contacts[0].static_body=false;
+            if(fault==18)bad.contacts[0].categories_known=false;
+            if(fault>=19 && fault<=22)bad.contacts[0].kind=std::array<unsigned,4>{4,5,8,11}[fault-19];
+            if(fault==23)input.airborne=true;
+            if(fault==24)input.rail_family=true;
+            check(!observe_stance_board_contact(bad,skater,input,dt,thread),
+                  "foreign, stale, cross-worker, different-step clock and non-riding contacts stay unavailable");
+        }
+        StancePhysicsSource source;source.publish(owner,n,result,{},observed);
+        check(source.board_contact(owner,n,100)==observed,"physics cache retains qualified board contact");
+        auto replacement=*observed;replacement.contact_serial=8;
+        source.publish(owner,n,result,{},replacement);
+        check(source.board_contact(owner,n,100)==observed,"duplicate physics publication cannot replace contact evidence");
+        check(!source.board_contact(owner,n,90+InputTiming::native_sample_lease_ms+1),
+              "newer input physics lease cannot extend the original contact lease");
+        auto next=context(101,2);source.publish(owner,next,result,{},observed);
+        check(!source.board_contact(owner,next,101),"earlier borrowing step cannot be attached to a later physical frame");
+        replacement.observed_step=3;++replacement.owner.core;
+        source.publish(owner,context(102,3),result,{},replacement);
+        check(!source.board_contact(owner,context(102,3),102),"foreign contact owner cannot be retained with physical pose");
+        source.clear();check(!source.board_contact(owner,n,100),"OFF releases retained board evidence");
+    }
     return checks;
 }
 }
