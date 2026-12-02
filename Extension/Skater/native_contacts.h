@@ -2,6 +2,7 @@
 #include "no_bail.h"
 #include "Engine/Game/Skater/contact_sample.h"
 #include "Engine/Game/World/body_hit_identity.h"
+#include "Engine/Game/World/surface_probe.h"
 #include <array>
 
 // Authenticated native contact observations. No action, collision response,
@@ -72,6 +73,12 @@ skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkat
 // Internal shared authenticated readers, also used by the rig-contact adapter.
 namespace detail {
 bool qualify(Contact&) noexcept;
+// Internal query readers: copied native identities only, never plugin handles.
+// Every call requalifies shape/body generations and the complete owner stamp.
+// Local exclusions additionally require fingerprinted reciprocal component ownership.
+bool static_world_owner(const surface_probe::Shape&,surface_probe::OwnerStamp&) noexcept;
+bool local_component_owner(const surface_probe::Shape&,std::uintptr_t entity,
+    surface_probe::OwnerStamp&) noexcept;
 bool capture_raw(Snapshot&,std::uintptr_t vector,std::size_t body_count) noexcept;
 bool begin_snapshot(Snapshot&,const NoBailSkater&,float seconds,Source) noexcept;
 std::uintptr_t owned_board(const NoBailSkater&) noexcept;

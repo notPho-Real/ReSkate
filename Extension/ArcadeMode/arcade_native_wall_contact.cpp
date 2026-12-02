@@ -4,8 +4,7 @@
 #include "Extension/Profile/local_profile_runtime.h"
 #include "Extension/Skater/client_source_spawn.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
-#include "arcade_static_world_owner.h"
-#include "Engine/Game/World/physics_component_owner.h"
+#include "Engine/Game/Build/20260929/physics_owner.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Core/Log/logging.h"
@@ -623,46 +622,9 @@ bool current(const Contact& contact,std::uintptr_t expected_world) noexcept {
         again.categories_known==contact.categories_known&&again.categories==contact.categories;
 }
 bool static_world_owner(const SurfaceGeometryBody& shape,SurfaceGeometryWorldOwner& out) noexcept {
-    out={};
-    try {
-        Contact first{};first.shape={shape.world,shape.index,shape.generation};
-        if(!qualify(first) || !first.static_body || !first.categories_known)return false;
-        const auto current_owner=[&] {
-            auto again=first;
-            return qualify(again) && again.static_body && again.categories_known &&
-                again.world_store==first.world_store && again.body==first.body && again.categories==first.categories;
-        };
-        return static_world_owner_detail::observe(shape,
-            SurfaceGeometryBody{first.body.world,first.body.index,first.body.generation},first.world_store,
-            [](auto at,auto& value){return read(at,value);},current_owner,out,true);
-    } catch(...) {out={};return false;}
+    return native_contacts::detail::static_world_owner(shape,out);
 }
 bool local_component_owner(const SurfaceGeometryBody& shape,std::uintptr_t entity,SurfaceGeometryWorldOwner& out) noexcept {
-    out={};
-    try {
-        NoBailSkater local{};
-        if(!no_bail_skater(local) || local.base!=image || local.entity!=entity)return false;
-        Contact first{};first.shape={shape.world,shape.index,shape.generation};
-        if(!qualify(first))return false;
-        const auto current_owner=[&] {
-            NoBailSkater again{};auto contact=first;
-            return no_bail_skater(again) && again==local && qualify(contact) &&
-                contact.world_store==first.world_store && contact.body==first.body &&
-                contact.categories_known==first.categories_known && contact.categories==first.categories;
-        };
-        const auto reader=[](auto at,auto& value){return read(at,value);};
-        const auto observe=[&](SurfaceGeometryWorldOwner& stamp) {
-            return static_world_owner_detail::observe(shape,
-                SurfaceGeometryBody{first.body.world,first.body.index,first.body.generation},first.world_store,
-                reader,current_owner,stamp) &&
-                (physics_component_owner::belongs_to(image,entity,stamp.value,
-                    Handle{shape.world,stamp.index,stamp.generation},reader,current_owner) ||
-                 physics_component_owner::belongs_to_board(image,entity,stamp.value,
-                    Handle{shape.world,stamp.index,stamp.generation},reader,current_owner));
-        };
-        SurfaceGeometryWorldOwner before{},after{};
-        if(!observe(before) || !observe(after) || before!=after || !current_owner())return false;
-        out=before;return true;
-    }catch(...){out={};return false;}
+    return native_contacts::detail::local_component_owner(shape,entity,out);
 }
 }

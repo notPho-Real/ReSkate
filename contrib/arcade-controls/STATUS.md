@@ -6,6 +6,20 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
+The native contact service now owns the existing static-world and local
+skater/board component query readers. Legacy geometry delegates to these shared
+readers. Shape/body/owner generations, reciprocal component registration and
+double-read checks are retained; local exclusions require a separately
+authenticated component capability. Missing component fingerprints do not
+disable basic contact observations or static owner qualification.
+
+The actual production-source fixture passes 103 contact/query checks and 15
+missing-capability checks with strict warnings, ASan and UBSan. Both focused
+CTest suites pass. This completes another internal dependency for the Luau
+clearance connection; it adds no plugin memory access and does not connect or
+authorize native AIR execution. Windows verification of this extraction is
+pending; the green packaged source below remains preserved.
+
 Current source checkpoint:
 `3822a39127a72376d910cab235ca50617d009ab4`, following Luau lifecycle correction
 `95d021b87293a85382fd2c9c361ee0b7eaa584c1`.

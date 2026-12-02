@@ -5,6 +5,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <string_view>
 #include <vector>
 namespace test_io {
 using namespace dingosdk;
@@ -14,6 +15,7 @@ std::uint64_t clock=1000;std::uint32_t thread=1;
 bool owner_available=true,image_matches=true;
 unsigned native_calls{},reads{},prepares{},enables{};
 std::function<void()> during_original;
+std::function<void(std::uintptr_t)> during_read;
 using Processor=void(*)(std::uintptr_t,float,const void*);
 Processor callback{};
 template<class T> void put(std::uintptr_t at,const T& value) {
@@ -25,7 +27,9 @@ void original(std::uintptr_t,float,const void*) {
 }
 namespace dingosdk::memory {
 template<class T> bool peek(std::uintptr_t at,T& value) noexcept {
-    ++test_io::reads;const auto found=test_io::bytes.find(at);
+    ++test_io::reads;
+    if(test_io::during_read){auto action=test_io::during_read;action(at);}
+    const auto found=test_io::bytes.find(at);
     if(found==test_io::bytes.end() || found->second.size()!=sizeof(T))return false;
     std::memcpy(&value,found->second.data(),sizeof(T));return true;
 }
@@ -83,11 +87,12 @@ void receive(std::uint64_t token,const service::Snapshot& value) noexcept {
     check(service::riding_support(token,test_io::owner,test_io::clock).serial==value.serial,
         "completed callback can reenter without deadlock");
 }
-void fingerprints() {
+void fingerprints(bool components) {
     using test_io::put;const auto base=test_io::owner.base;
     for(const auto& pin:c::board_contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:b::contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:game::build::v20260929::physics_owner::contracts)put(base+pin.rva,pin.bytes);
+    if(components)for(const auto& pin:game::build::v20260929::physics_owner::component_contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:{game::build::v20260929::remote_collision::shape_valid,
             game::build::v20260929::remote_collision::body_valid,r::shape_in_categories,c::motion_fixed_contract})
         put(base+pin.rva,pin.bytes);
@@ -118,19 +123,125 @@ void fixture() {
     put(state+c::keyframed_bits,std::uintptr_t{0x726000});put(0x726000,std::uint8_t{0});
     put(state+r::shape_categories,std::uintptr_t{0x727000});put(0x727008,std::uint32_t{32});
 }
+void owner_fixture() {
+    namespace po=game::build::v20260929::physics_owner;
+    test_io::put(state+p::body_owner_offset,std::uintptr_t{0x730000});
+    test_io::put(state+p::owner_kind_offset,std::uintptr_t{0x731000});
+    test_io::put(state+p::owner_value_offset,std::uintptr_t{0x732000});
+    test_io::put(world+po::generations_begin,std::uintptr_t{0x733000});
+    test_io::put(world+po::generations_end,std::uintptr_t{0x733040});
+    test_io::put(0x730008,std::uint32_t{7});test_io::put(0x73301c,std::uint32_t{9});
+    test_io::put(0x731000,std::uint8_t{128});test_io::put(0x732038,std::uint64_t{0x123456780000});
 }
-int main() {
+void query_owner_checks(bool components) {
+    using test_io::put;
+    namespace po=game::build::v20260929::physics_owner;
+    namespace e=game::build::v20260929::engine;
+    const auto saved=test_io::bytes;const auto original_owner=test_io::owner;
+    owner_fixture();
+    const surface_probe::Shape shape{world,2,3};
+    surface_probe::OwnerStamp stamp{};
+    const auto empty=surface_probe::OwnerStamp{};
+    check(service::detail::static_world_owner(shape,stamp) && stamp.kind==0 &&
+        stamp.index==7 && stamp.generation==9 && stamp.body==surface_probe::Shape{world,4,5},
+        "query carries complete non-ECS owner incarnation");
+    put(0x731000,std::uint8_t{0});
+    check(service::detail::static_world_owner(shape,stamp) && stamp.kind==1,
+        "query preserves authenticated entity owner kind");
+    put(0x732038,std::uint64_t{0});
+    check(!service::detail::static_world_owner(shape,stamp) && stamp==empty,
+        "unknown owner clears prior query result");
+    owner_fixture();
+    put(0x725000,std::uint8_t{16});
+    check(!service::detail::static_world_owner(shape,stamp) && stamp==empty,
+        "dynamic body cannot become a static surface");
+    put(0x725000,std::uint8_t{0});put(0x726000,std::uint8_t{16});
+    check(!service::detail::static_world_owner(shape,stamp),"keyframed body is not static");
+    put(0x726000,std::uint8_t{0});
+    test_io::during_read=[](std::uintptr_t at) {
+        if(at!=0x732038)return;test_io::during_read={};
+        test_io::put(0x73301c,std::uint32_t{10});
+    };
+    check(!service::detail::static_world_owner(shape,stamp) && stamp==empty,
+        "owner recycled between query snapshots is refused");
+    owner_fixture();
+    test_io::during_read=[](std::uintptr_t at) {
+        if(at!=0x732038)return;test_io::during_read={};
+        test_io::put(0x721002,std::uint8_t{4});
+    };
+    check(!service::detail::static_world_owner(shape,stamp),"shape recycled during query is refused");
+    put(0x721002,std::uint8_t{3});
+    constexpr std::uintptr_t component=0x740000,collection=0x750000;
+    put(0x732038,std::uint64_t{component});
+    put(component,test_io::owner.base+po::component_vtable);
+    put(component+po::component_collection,collection);
+    put(test_io::owner.entity+po::entity_collection,collection);
+    put(component+po::component_slot,std::uint8_t{2});
+    put(collection+po::collection_entries+2*po::collection_entry_size,component);
+    put(component+po::component_world,world);
+    put(component+po::component_owner_handle,surface_probe::Shape{world,7,9});
+    check(service::detail::local_component_owner(shape,test_io::owner.entity,stamp)==components,
+        "local exclusion requires the separate component fingerprint capability");
+    if(components) {
+        check(stamp.value==component && stamp.kind==0,"local exclusion retains the owner stamp");
+        put(collection+po::collection_entries+2*po::collection_entry_size,std::uintptr_t{0});
+        check(!service::detail::local_component_owner(shape,test_io::owner.entity,stamp) && stamp==empty,
+            "unregistered component cannot be excluded");
+        put(collection+po::collection_entries+2*po::collection_entry_size,component);
+        check(!service::detail::local_component_owner(shape,test_io::owner.entity+1,stamp),
+            "foreign skater cannot borrow local exclusion");
+        test_io::during_read=[](std::uintptr_t at) {
+            if(at!=0x732038)return;test_io::during_read={};++test_io::owner.context;
+        };
+        check(!service::detail::local_component_owner(shape,test_io::owner.entity,stamp) && stamp==empty,
+            "rider replacement during query cancels local exclusion");
+        test_io::owner=original_owner;
+        constexpr std::uintptr_t skater_component=0x760000,board_component=0x770000,
+            board_collection=0x780000,board_entity=0x790000;
+        const auto skater=test_io::owner.entity,base=test_io::owner.base;
+        put(skater,base+e::skater_entity_vtable);put(skater+po::entity_context,test_io::owner.context);
+        put(skater+po::skater_component,skater_component);
+        put(collection,skater);
+        put(skater_component,base+e::skater_component_vtable);
+        put(skater_component+po::component_collection,collection);
+        put(skater_component+po::component_slot,std::uint8_t{1});
+        put(collection+po::collection_entries+po::collection_entry_size,skater_component);
+        put(skater_component+po::skater_board_component,board_component);
+        put(board_component,base+e::board_component_vtable);
+        put(board_component+po::board_skater_component,skater_component);
+        put(board_component+po::component_collection,board_collection);
+        put(board_component+po::component_slot,std::uint8_t{1});
+        put(board_collection+po::collection_entries+po::collection_entry_size,board_component);
+        put(board_collection,board_entity);put(board_entity,base+e::board_entity_vtable);
+        put(board_entity+po::entity_context,test_io::owner.context);
+        put(board_entity+po::entity_collection,board_collection);
+        put(component+po::component_collection,board_collection);
+        put(board_collection+po::collection_entries+2*po::collection_entry_size,component);
+        check(service::detail::local_component_owner(shape,skater,stamp),
+            "authenticated reciprocal board component is a local exclusion");
+        put(board_entity+po::entity_context,test_io::owner.context+1);
+        check(!service::detail::local_component_owner(shape,skater,stamp) && stamp==empty,
+            "board from another context is not a local exclusion");
+    } else check(stamp==empty,"missing component capability exposes no stale owner");
+    test_io::bytes=saved;test_io::owner=original_owner;test_io::during_read={};
+}
+}
+int main(int argc,char** argv) {
     using namespace dingosdk;
     check(!service::acquire(),"unstarted observer refuses subscription");
     test_io::image_matches=false;
     check(!service::start(test_io::owner.base) && !test_io::prepares,"wrong executable cannot hook");
     test_io::image_matches=true;
     check(!service::start(test_io::owner.base) && !test_io::prepares,"missing fingerprints cannot hook");
-    fingerprints();
+    const bool components=argc==1;
+    check(components || (argc==2 && std::string_view(argv[1])=="--missing-component-contracts"),"known test mode");
+    fingerprints(components);
     check(service::start(test_io::owner.base) && service::start(test_io::owner.base) &&
         test_io::prepares==1 && test_io::enables==1,"one authenticated original board hook");
     check(!service::start(test_io::owner.base+1),"one supported image");
-    fixture();test_io::reads=0;test_io::callback(board,1.f/60,nullptr);
+    fixture();query_owner_checks(components);
+    if(!components){std::cout<<checks<<" owner capability checks passed\n";return 0;}
+    test_io::reads=0;test_io::callback(board,1.f/60,nullptr);
     check(test_io::native_calls==1 && !test_io::reads,"unsubscribed callback performs one native call and no contact reads");
     auto passive=service::acquire();watched=service::acquire(receive);
     check(passive && watched && passive!=watched,"independent passive and legacy subscriptions");
@@ -150,14 +261,7 @@ int main() {
         observed.contacts[0].world_group==1 && observed.contacts[0].shape_group==1 &&
         !observed.contacts[0].owner_known && !observed.contacts[0].owner_group,
         "pointer-free sample keeps missing native owner explicitly unknown");
-    namespace po=game::build::v20260929::physics_owner;
-    test_io::put(state+p::body_owner_offset,std::uintptr_t{0x730000});
-    test_io::put(state+p::owner_kind_offset,std::uintptr_t{0x731000});
-    test_io::put(state+p::owner_value_offset,std::uintptr_t{0x732000});
-    test_io::put(world+po::generations_begin,std::uintptr_t{0x733000});
-    test_io::put(world+po::generations_end,std::uintptr_t{0x733040});
-    test_io::put(0x730008,std::uint32_t{7});test_io::put(0x73301c,std::uint32_t{9});
-    test_io::put(0x731000,std::uint8_t{128});test_io::put(0x732038,std::uint64_t{0x123456780000});
+    owner_fixture();
     observed=service::sample(passive,test_io::owner,1000);
     check(observed.known && observed.contacts[0].owner_known && observed.contacts[0].owner_group==1,
         "allocated static-world owner becomes an opaque group rather than an exported address");

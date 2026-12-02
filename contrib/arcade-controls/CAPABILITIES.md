@@ -32,6 +32,13 @@ world, shape/body ownership, local exclusions and result cleanup. This is a B
 dependency, not a new Lua API or completion of SDK group 5. The generic
 permission-gated client scope and full clearance transaction remain to connect.
 
+The native contact service also supplies the shared static-world and local
+component owner readers used by this backend. They preserve full owner
+incarnations and reciprocal skater/board registration; local exclusions have
+an independent native fingerprint gate. Legacy callers delegate to the same
+implementation. The actual production reader is covered by recycled-identity,
+foreign-owner, missing-capability and board-association tests.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;

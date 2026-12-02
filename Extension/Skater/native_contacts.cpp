@@ -1,6 +1,7 @@
 #include "native_contacts.h"
 #include "Engine/Game/World/contact_provider.h"
 #include "Engine/Game/World/contact_owner_read.h"
+#include "Engine/Game/World/physics_component_owner.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/20260929/arcade_wall_contact.h"
@@ -26,16 +27,10 @@ namespace s=game::build::v20260929::skater_state;
 using Handle=body_hit_identity::NativeHandle;
 using BoardProcess=void(*)(std::uintptr_t,float,const void*);
 BoardProcess original_board{};
-std::atomic<bool> ready{},owners_ready{};
+std::atomic<bool> ready{},owners_ready{},components_ready{};
 std::uintptr_t image{};
 std::mutex mutex,start_mutex;
-struct WorldOwner {
-    Handle body{};
-    std::uintptr_t store{};
-    std::uint32_t index{},generation{},kind{};
-    std::uint64_t value{};
-    bool operator==(const WorldOwner&) const = default;
-};
+using WorldOwner=surface_probe::OwnerStamp;
 struct Surface {
     Handle shape{};
     WorldOwner owner{};
@@ -226,6 +221,10 @@ bool start(std::uintptr_t base) noexcept {
     for(const auto& contract:game::build::v20260929::physics_owner::contracts)
         owner_contracts=owner_contracts && fingerprint(contract);
     owners_ready.store(owner_contracts,std::memory_order_release);
+    bool component_contracts=owner_contracts;
+    for(const auto& contract:game::build::v20260929::physics_owner::component_contracts)
+        component_contracts=component_contracts && fingerprint(contract);
+    components_ready.store(component_contracts,std::memory_order_release);
     void* relay{};
     auto* target=reinterpret_cast<void*>(base+c::board_process);
     if(hook_prepare(target,reinterpret_cast<void*>(&hooked_board),&relay)!=HookOk)return false;
@@ -293,6 +292,42 @@ bool world_owner(const Contact& contact,WorldOwner& out) noexcept {
     return contact_owner_read::observe(contact.shape,contact.body,contact.world_store,
         [](auto at,auto& value){return read(at,value);},[&]{return current(contact);},out,true);
 }
+}
+bool detail::static_world_owner(const surface_probe::Shape& shape,WorldOwner& out) noexcept {
+    out={};
+    try {
+        Contact first{};first.shape=shape;
+        return qualify(first) && world_owner(first,out);
+    } catch(...) {out={};return false;}
+}
+bool detail::local_component_owner(const surface_probe::Shape& shape,std::uintptr_t entity,surface_probe::OwnerStamp& out) noexcept {
+    out={};
+    try {
+        if(!components_ready.load(std::memory_order_acquire))return false;
+        NoBailSkater local{};
+        if(!no_bail_skater(local) || local.base!=image || local.entity!=entity)return false;
+        Contact first{};first.shape={shape.world,shape.index,shape.generation};
+        if(!qualify(first))return false;
+        const auto current_owner=[&] {
+            NoBailSkater again{};auto contact=first;
+            return no_bail_skater(again) && again==local && qualify(contact) &&
+                contact.world_store==first.world_store && contact.body==first.body &&
+                contact.categories_known==first.categories_known && contact.categories==first.categories;
+        };
+        const auto reader=[](auto at,auto& value){return read(at,value);};
+        const auto observe=[&](surface_probe::OwnerStamp& stamp) {
+            return contact_owner_read::observe(shape,
+                surface_probe::Shape{first.body.world,first.body.index,first.body.generation},first.world_store,
+                reader,current_owner,stamp) &&
+                (physics_component_owner::belongs_to(image,entity,stamp.value,
+                    Handle{shape.world,stamp.index,stamp.generation},reader,current_owner) ||
+                 physics_component_owner::belongs_to_board(image,entity,stamp.value,
+                    Handle{shape.world,stamp.index,stamp.generation},reader,current_owner));
+        };
+        surface_probe::OwnerStamp before{},after{};
+        if(!observe(before) || !observe(after) || before!=after || !current_owner())return false;
+        out=before;return true;
+    }catch(...){out={};return false;}
 }
 skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
     const auto unavailable=[&] {
