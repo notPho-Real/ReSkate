@@ -23,6 +23,10 @@ struct NativeClipPoseRequest {
     bool authored_channels_only{};
     // Optional existing native parent-frame configuration; supplied under the same asset scope.
     std::array<std::uint32_t,4> parent_guid{};
+    // Evaluate the requested authored pose with zero clip delta while the
+    // original native job keeps its own clock. A hold is not advancement,
+    // completion, a persistent actor or a stance commitment.
+    bool hold_sample{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -32,7 +36,7 @@ struct NativeClipPoseResult {
     std::uintptr_t asset_type{},asset_tags{};
     std::array<std::uint32_t,4> actual_guid{};
     std::uint16_t asset_compartment{};
-    bool parent_prepared{},parent_converted{};
+    bool parent_prepared{},parent_converted{},held{};
     std::int32_t parent_index=-1;
     // Attempted operation: source1, parameters2, factory3, evaluate4, mirror5,
     // blend6, parent initialization7, parent conversion8.
@@ -197,11 +201,13 @@ public:
                 return native_clip_pose_detail::local_read(address,value,at,sizeof(context)) || read(address,value);
             };
             result.stage=4;
-            const auto pose=execution_.evaluate(evaluating,calls.actor,at,delta,serial);
+            const auto pose=execution_.evaluate(evaluating,calls.actor,at,request.hold_sample?0.f:delta,serial);
             if(!pose)return std::nullopt;
             result.before=pose->before_tick;result.after=pose->after_tick;
             result.advanced=pose->advanced && result.before==request.start;
-            if(!result.advanced || !current_asset() || !current_profile() ||
+            result.held=request.hold_sample && !pose->advanced &&
+                result.before==request.start && result.after==result.before;
+            if((request.hold_sample?!result.held:!result.advanced) || !current_asset() || !current_profile() ||
                !read(execution_.controller()+a::controller_tag_bundle,tags) || tags)return std::nullopt;
             if(request.mirrored) {
                 result.stage=5;

@@ -14,7 +14,7 @@ struct ActorCalls {
     Memory& memory;
     unsigned creates{},evaluates{},releases{},fault{};
     bool arguments_valid{true};
-    float initialized{};
+    float initialized{},evaluated_delta{};
     std::uintptr_t replacement_provider{};
     bool bound(std::uintptr_t value) const {return value==base;}
     bool create(std::uintptr_t function,std::uintptr_t input,std::uintptr_t at,std::uintptr_t& out) {
@@ -38,11 +38,11 @@ struct ActorCalls {
         out=fault==1?0:actor;return fault!=1;
     }
     bool evaluate(std::uintptr_t function,std::uintptr_t instance,std::uintptr_t at,float delta,std::uintptr_t& out) {
-        ++evaluates;std::array<std::uintptr_t,3> values{};
+        ++evaluates;evaluated_delta=delta;std::array<std::uintptr_t,3> values{};
         std::memcpy(values.data(),reinterpret_cast<const void*>(at),sizeof(values));
         arguments_valid&=(function==base+a::clip_evaluate || function==base+a::extended_clip_evaluate) &&
             instance==actor && values==std::array<std::uintptr_t,3>{builder,view,0};
-        memory.put(actor+c::actor_time,initialized+(fault==2?0.f:delta));
+        memory.put(actor+c::actor_time,initialized+(fault==2?0.f:delta)+(fault==7?1.f:0.f));
         if(fault==3)memory.put(asset+a::asset_tag_collection,bundle);
         if(fault==5)memory.put(provider+game::build::v20260929::native_pose::provider_channels+2,std::uint8_t{0xff});
         out=pose;return true;
@@ -171,14 +171,14 @@ inline unsigned run() {
         memory.put(profile,base+p::submit_profile_type);
         memory.put(0x46000000,std::uint32_t{1});memory.put(0x49000000,std::uint32_t{1});return memory;
     };
-    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(float delta:{.5f,1.f,2.f}) {
+    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(float delta:{.5f,1.f,2.f})for(bool hold_sample:{false,true}) {
         const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;
         auto memory=seed(extended);memory.put(asset+e::asset_compartment,compartment);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"physical submission authenticates");
         Calls calls(memory);NativeClipPoseSampler sampler;
         calls.construction.prepare_exclusion=exclude_trajectory;
         calls.blend.expected_second=mirrored?calls.mirror.output:pose;
-        float phase=10;
+        float phase=hold_sample?34.f:10.f;
         for(std::uint64_t serial=1;serial<=3;++serial) {
             if(exclude_trajectory && serial==2) {
                 calls.actor.replacement_provider=foreign;calls.actor.fault=6;
@@ -198,12 +198,14 @@ inline unsigned run() {
             NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
                 NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
             NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,static_cast<std::uint16_t>(compartment==6?6:5),preserve_trajectory,exclude_trajectory};
+            request.hold_sample=hold_sample;
             const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,[&]{++resolves;return asset;});
-            check(result.constructed && result.tagless && result.advanced && result.retired && sampler.empty() &&
+            check(result.constructed && result.tagless && result.advanced==!hold_sample && result.held==hold_sample && result.retired && sampler.empty() &&
                   result.submission.composed && result.submission.source_current_after_return,
                   "complete native clip transaction retires all owned references within the job");
-            check(result.before==phase && result.after==phase+delta && originals==1 && resolves==1 &&
-                  calls.actor.releases==releases_before+1,"native phase advances before physical submission and releases afterward");
+            check(result.before==phase && result.after==phase+(hold_sample?0.f:delta) &&
+                  calls.actor.evaluated_delta==(hold_sample?0.f:delta) && originals==1 && resolves==1 &&
+                  calls.actor.releases==releases_before+1,"native phase advances or holds exactly as requested and releases after physical submission");
             check(calls.actor.arguments_valid && calls.construction.arguments_valid && calls.blend.arguments_valid &&
                   calls.parameters.constructs==serial && calls.parameters.destroys==serial,
                   "native construction, typed parameters, pose and provider use their verified lifecycles");
@@ -248,10 +250,11 @@ inline unsigned run() {
         check(calls.actor.evaluates==(fault?0u:1u) && calls.mapping.builds==1 &&
               sampler.empty()==(fault!=2),"quarantined native mapping cannot be reused");
     }
-    for(unsigned fault=0;fault<34;++fault) {
+    for(bool hold_sample:{false,true})for(unsigned fault=0;fault<34;++fault) {
         auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission binds");
         Calls calls(memory);NativeClipPoseSampler sampler;NativeClipPoseRequest request{{1,2,3,4},10,.5f,false};
+        request.hold_sample=hold_sample;
         if(fault==0)memory.put(asset+e::asset_compartment,std::uint16_t{6});
         if(fault==1)memory.put(asset+a::asset_tag_collection,bundle);
         if(fault==2)++request.guid[0];
@@ -260,7 +263,7 @@ inline unsigned run() {
         if(fault==5)request.weight=1.01f;
         if(fault==6)calls.available=false;
         if(fault==7)calls.actor.fault=1;
-        if(fault==8)calls.actor.fault=2;
+        if(fault==8)calls.actor.fault=hold_sample?7:2;
         if(fault==9)calls.actor.fault=3;
         if(fault==10)calls.construction.fail=true;
         if(fault==11)calls.parameters.wrong_type=true;

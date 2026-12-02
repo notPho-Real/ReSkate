@@ -2065,3 +2065,46 @@ The compiled S23 candidate remains frozen at2a494ed8, without this later fix.
 Its targeted Windows run46932683652 passes58/58. Full run46933024662 is pending;
 its early crash-report fixture failed with a partial-copy error writing a
 minidump, separately from the passing stance tests. No S23 hardware lease opened.
+
+
+### S23 source observation and endpoint ownership
+
+Exact source3309eb23 completed Windows validation and produced candidate
+DLL6ea642dc. Both bounded S23 sessions ended before moving-pose invocation.
+The first source snapshot was explicitly torn; the second timed out during
+source qualification. Neither session supplies a parent-conversion result.
+Core restored exact7c2cd257/DLL02a21a49 and closed hardware ownership with211
+rollback records. The unchanged candidate remains frozen for the next trial.
+
+Offline inspection found a source-observer defect: it subtracted an earlier
+physical board origin from later animation feet. Five retained collector poses
+show one cached physics step of origin skew, within35 micrometres of velocity
+multiplied by cached delta. The corrected private runner measures feet against
+the board origin in the same stable pose and keeps the original physical board
+axes. It preserves the existing posture tolerance, deadline, input recipe and
+native admission checks. Exact successful/unready admission snapshots were not
+retained in session2, so the collector correlation is not proof of each rejected
+admission row. The correction retains every source snapshot and passes201
+observer controls. Core review and the next exclusive slot remain pending.
+
+The native sampler now supports an explicit zero-delta endpoint sample while
+leaving the original native submission clock intact. Native evaluation at10ECD40
+still produces its pose job with unchanged authored time for this case; the
+sampler requires exact before/start/after agreement and no advancement. It keeps
+the same owner, asset, tagless, mapping, parent conversion, original-submission
+and retirement checks. Unexpected movement refuses composition. This is neither
+an actor completion event nor a persistent stance write.
+
+The production coordinator accepts a held receipt only for an already advanced
+scoped clip at the same phase. Initial holds, phase jumps, relabelled duplicate
+jobs, unscoped holds and forged exit receipts are rejected. Commitment still
+requires the exact original-physics witness of target feet; completion still
+requires native exit and persistent support, stance and consumer observations.
+The implementation enables a future actuator to retain its endpoint while
+waiting for those observations. No runtime caller selects this mode yet, and
+production RT remains unavailable pending the physical/native contracts.
+
+Strict-warning ASan/UBSan passes9432 affected sampler/coordinator checks,
+including both preferred stances, both directions,30/60/120Hz, held-receipt
+duplication, OFF, owner changes and premature publication. Windows validation
+and native execution of the held sampler remain pending.

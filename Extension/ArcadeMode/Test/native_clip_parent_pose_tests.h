@@ -111,7 +111,7 @@ inline unsigned run() {
     const auto check=[&](bool value,const char* why) {
         ++checks;if(!value){std::fprintf(stderr,"FAIL parent clip transaction: %s\n",why);std::exit(1);}
     };
-    for(unsigned hz:{30u,60u,120u})for(bool mirrored:{false,true})for(unsigned fault=0;fault<=14;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(bool mirrored:{false,true})for(bool hold_sample:{false,true})for(unsigned fault=0;fault<=14;++fault) {
         auto m=seed();Calls calls(m);NativeClipPoseSampler sampler;
         auto read=[&](auto at,auto& value){return m.read(at,value);};
         NativePoseSubmissionBinding binding;
@@ -122,11 +122,11 @@ inline unsigned run() {
         if(fault==3)m.put(config_asset-c::asset_guid_prefix,std::array<std::uint32_t,4>{1,1,1,1});
         if(fault==4)calls.parent.fault=1;
         if(fault==5)calls.mapping.fault=11;
-        if(fault==6)calls.actor.fault=2;
+        if(fault==6)calls.actor.fault=hold_sample?7:2;
         if(fault>=7 && fault<=10)calls.parent_job.fault=fault-6;
         if(fault==11)calls.blend.fail=true;
         if(fault==12)m.put(builder+f::scratch_cursor,builder+8);
-        float phase=10;
+        float phase=hold_sample?34.f:10.f;
         for(std::uint64_t serial=1;serial<=(fault?1u:3u);++serial) {
             auto actor_releases=calls.actor.releases,parent_releases=calls.parent.releases;
             unsigned originals{};std::uintptr_t submitted{};
@@ -143,6 +143,7 @@ inline unsigned run() {
             NativePoseContinuation continuation(read,original,current,binding,base,
                 base+p::submit_call_sites[0]+5,view,{output,builder,original_job,owner,view,profile});
             NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,6,false,true,true,config_guid};
+            request.hold_sample=hold_sample;
             if(fault==14)request.authored_channels_only=false;
             const float delta=60.f/static_cast<float>(hz);
             const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,
@@ -162,7 +163,8 @@ inline unsigned run() {
                   "construction and conversion use the same source definition, owner and native inputs");
             if(!fault) {
                 check(result.parent_prepared && result.parent_converted && result.parent_index==5 &&
-                      result.constructed && result.advanced && result.tagless && result.after==phase+delta,
+                      result.constructed && result.advanced==!hold_sample && result.held==hold_sample &&
+                      result.tagless && result.after==phase+(hold_sample?0.f:delta),
                       "native conversion follows positive clip advancement before submission");
                 check(calls.parent.creates==serial && calls.parent.releases==serial && calls.parent.destroys==serial &&
                       calls.parent_job.converts==serial && calls.construction.derives==2*serial,

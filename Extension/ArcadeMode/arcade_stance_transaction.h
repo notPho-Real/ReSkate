@@ -127,6 +127,9 @@ struct StanceNativeObservation {
     std::uintptr_t clip_asset{};
     std::uint64_t job_serial{};
     bool instance_retired{};
+    // A sampled endpoint retains a previously advanced phase; it cannot prove
+    // progress or supply a new phase by initializing another scoped controller.
+    bool held_sample{};
     // Exact original-physics source used at the native commitment boundary.
     // A later polling frame cannot retroactively validate a premature write.
     std::optional<StancePhysicalObservation> committed_physical{};
@@ -155,7 +158,7 @@ public:
         capabilities_=capabilities;phase_=StanceTransactionPhase::requested;
         last_poll_=now;last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
         last_observation_step_=last_observation_at_=0;exit_receipt_={};
-        graph_=actor_=clip_asset_=0;job_serial_=0;instance_retired_=false;advanced_=committed_=exited_=false;native_tick_=0;
+        graph_=actor_=clip_asset_=0;job_serial_=0;instance_retired_=held_sample_=false;advanced_=committed_=exited_=false;native_tick_=0;
         commit_step_=exit_step_=settled_at_=settled_step_=stable_steps_=0;
         cleanup_completion_=false;return true;
     }
@@ -205,21 +208,25 @@ public:
                 (!actor_ || (job_serial_ && instance_retired_ && clip_asset_==observation.clip_asset &&
                     observation.job_serial>=job_serial_ &&
                     (observation.job_serial!=job_serial_ ||
-                     (observation.actor==actor_ && observation.animation_tick==native_tick_))));
-            const bool persistent_valid=!scoped && !observation.clip_asset && !observation.instance_retired && !job_serial_ &&
+                     (observation.actor==actor_ && observation.animation_tick==native_tick_ &&
+                      observation.held_sample==held_sample_))));
+            const bool persistent_valid=!scoped && !observation.held_sample && !observation.clip_asset && !observation.instance_retired && !job_serial_ &&
                 (!actor_ || actor_==observation.actor);
-            if(!observation.graph || !observation.actor || (!scoped_valid && !persistent_valid) ||
+            const bool hold_valid=!observation.held_sample ||
+                (scoped_valid && actor_ && advanced_ && observation.animation_tick==native_tick_);
+            if(!hold_valid || !observation.graph || !observation.actor || (!scoped_valid && !persistent_valid) ||
                (actor_ && graph_!=observation.graph) || (actor_ && observation.animation_tick<native_tick_)) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;
             }
-            if(actor_ && observation.animation_tick>native_tick_)advanced_=true;
+            if(!observation.held_sample && actor_ && observation.animation_tick>native_tick_)advanced_=true;
             graph_=observation.graph;actor_=observation.actor;native_tick_=observation.animation_tick;
             clip_asset_=observation.clip_asset;job_serial_=observation.job_serial;instance_retired_=observation.instance_retired;
+            held_sample_=observation.held_sample;
             if(phase_==StanceTransactionPhase::requested)phase_=StanceTransactionPhase::animating;
         }
         if((observation.commit_event || observation.animation_exited) &&
            (observation.clip_asset!=clip_asset_ || observation.job_serial!=job_serial_ ||
-            observation.instance_retired!=instance_retired_)) {
+            observation.instance_retired!=instance_retired_ || observation.held_sample!=held_sample_)) {
             cancel(StanceStop::invalid_native_evidence,now,port);return;
         }
         if(observation.commit_event) {
@@ -318,7 +325,7 @@ private:
     std::uint64_t last_observation_step_{},last_observation_at_{};
     std::uintptr_t graph_{},actor_{},clip_asset_{};
     std::uint64_t job_serial_{};
-    bool instance_retired_{};
+    bool instance_retired_{},held_sample_{};
     float native_tick_{};
     bool advanced_{},committed_{},exited_{},cleanup_completion_{};
 };

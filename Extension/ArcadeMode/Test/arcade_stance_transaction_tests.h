@@ -111,6 +111,66 @@ inline unsigned run() {
         for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,13,false);
         require(f.transaction.phase()==StanceTransactionPhase::completed,"scoped execution still requires persistent physical and consumer proof");
     }
+    // Endpoint sampling keeps native ownership until fresh physical evidence
+    // reaches the commit boundary. Holding alone never supplies progress.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u}) {
+        Fixture f(preferred,relative);const auto dt=1000/hz;
+        require(f.start(),"held endpoint admits original request");
+        const auto sample=[&](float tick,std::uint64_t serial,bool held,bool commit=false,bool exit=false) {
+            f.sample(dt,tick,true,commit,exit);f.port.observation.clip_asset=0x70000;
+            f.port.observation.job_serial=serial;f.port.observation.instance_retired=true;
+            f.port.observation.held_sample=held;f.poll();
+        };
+        sample(33,20,false);sample(34,21,false);sample(34,22,true);
+        const auto held=f.port.observation;
+        f.now+=dt;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+        f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+        require(f.port.observation==held && f.transaction.phase()==StanceTransactionPhase::animating,
+                "duplicate held receipt retains its actual native source and cannot commit");
+        f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        f.pose(f.transaction.plan().target.leading());sample(34,23,true,true);sample(34,24,true,false,true);
+        require(f.transaction.phase()==StanceTransactionPhase::settling,"held endpoint commits only with measured target stance and real exit");
+        for(unsigned i=0;i<30 && f.transaction.owns_input();++i) {
+            f.now+=dt;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+            f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+        }
+        require(f.transaction.phase()==StanceTransactionPhase::completed && f.port.releases==1,
+                "held endpoint still requires persistent physical support and downstream consumers");
+    }
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<3;++fault) {
+        Fixture f;const auto dt=1000/hz;require(f.start(),"held cancellation fixture admits request");
+        for(unsigned i=0;i<3;++i) {
+            f.sample(dt,i?34.f:33.f);f.port.observation.clip_asset=0x70000;
+            f.port.observation.job_serial=20+i;f.port.observation.instance_retired=true;
+            f.port.observation.held_sample=i==2;f.poll();
+        }
+        if(fault==0)f.current.enabled=false;
+        if(fault==1)++f.current.owner.generation;
+        if(fault==2)f.current.stance=f.transaction.plan().target;
+        f.now+=dt;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+        f.current.physical.physics_step=f.current.native.physics_step;f.poll();
+        require(f.port.cancels==1 && !f.port.releases &&
+            f.transaction.stop_reason()==(fault==0?StanceStop::off:fault==1?StanceStop::owner_changed:StanceStop::premature_publication),
+            "holding does not prevent OFF or owner cancellation or authorize premature stance publication");
+    }
+    for(unsigned fault=0;fault<6;++fault) {
+        Fixture f;require(f.start(),"invalid hold fixture admits request");
+        const auto setup=[&](float tick,std::uint64_t serial) {
+            f.sample(16,tick);f.port.observation.clip_asset=0x70000;
+            f.port.observation.job_serial=serial;f.port.observation.instance_retired=true;
+        };
+        if(fault!=0){setup(33,20);f.poll();}
+        if(fault>1){setup(34,21);f.poll();}
+        setup(fault==2?35.f:fault==1?33.f:34.f,22);f.port.observation.held_sample=true;
+        if(fault==3)f.port.observation.job_serial=21;
+        if(fault==4){f.port.observation.job_serial=0;f.port.observation.clip_asset=0;f.port.observation.instance_retired=false;}
+        if(fault==5){f.port.observation.animation_active=false;f.port.observation.animation_exited=true;}
+        f.poll();
+        require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && f.port.cancels==1,
+                "initial, unadvanced, jumped, relabelled, unscoped or forged exit holds are refused");
+    }
     for(unsigned fault=0;fault<8;++fault) {
         Fixture f;require(f.start(),"scoped identity negative admits original RT");
         f.sample(16,10);f.port.observation.clip_asset=0x70000;f.port.observation.job_serial=20;
