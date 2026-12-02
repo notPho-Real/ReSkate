@@ -14,6 +14,9 @@ struct NativeClipPoseRequest {
     bool mirrored{};
     std::uint16_t lookup_compartment=5;
     bool preserve_trajectory{};
+    // Omit the two native sets before clip/mapping construction. Mutually
+    // exclusive with the older weighted-mask experiment; neither is acceptance.
+    bool exclude_trajectory{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -68,7 +71,8 @@ public:
         namespace e=game::build::v20260929::effects;
         NativeClipPoseResult result;
         const auto eligible=[&] {
-            return empty() && calls.bound(base) && native_tag_binding_detail::pointer(view) &&
+            return empty() && !(request.preserve_trajectory && request.exclude_trajectory) &&
+                calls.bound(base) && native_tag_binding_detail::pointer(view) &&
                 serial && serial>last_serial_ && std::isfinite(delta) && delta>0 && delta<=8 &&
                 std::isfinite(request.start) && request.start>=0 &&
                 std::isfinite(request.weight) && request.weight>0 && request.weight<=1 &&
@@ -126,7 +130,7 @@ public:
                     const bool made=execution_.create(constructing,calls.actor,base,result.asset,context,view);
                     result.controller=execution_.controller();
                     return made;
-                });
+                },request.exclude_trajectory);
             });
             result.constructed=initialized;
             std::uintptr_t tags{};

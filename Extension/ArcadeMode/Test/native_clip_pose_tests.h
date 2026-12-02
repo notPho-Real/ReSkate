@@ -1,5 +1,6 @@
 #pragma once
 #include "native_actor_execution_tests.h"
+#include "native_pose_channel_exclusion_tests.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
 #include "Engine/Game/Skater/native_pose_job.h"
 #include "Engine/Game/Skater/native_pose_lifetime.h"
@@ -35,13 +36,29 @@ struct ActorCalls {
     void release(std::uintptr_t value) {++releases;arguments_valid&=value==actor;}
 };
 struct PoseCalls {
+    Memory* memory{};
+    bool prepare_exclusion{};
+    unsigned exclusions{},fail_exclusion_write{};
     unsigned retains{},derives{},pair_releases{},pose_releases{};
     bool arguments_valid{true},fail{};
     bool bound(std::uintptr_t value) const {return value==base;}
     void retain_pose(std::uintptr_t value){++retains;arguments_valid&=value==owner;}
     bool derive(std::uintptr_t input,std::array<std::uintptr_t,2>& pair) {
         ++derives;arguments_valid&=input==definition && retains==pose_releases+1;
-        pair={provider,definition};return !fail;
+        pair={provider,definition};
+        if(prepare_exclusion)native_pose_channel_exclusion_test::seed(*memory);
+        return !fail;
+    }
+    template<class Reader>
+    bool exclude_trajectory(Reader&& read,std::uintptr_t image,
+            const std::array<std::uintptr_t,2>& pair) {
+        ++exclusions;
+        NativePoseChannelExclusion filter;unsigned writes{};
+        const auto write=[&](auto at,const auto& value) {
+            if(++writes==fail_exclusion_write)return false;
+            memory->put(at,value);return true;
+        };
+        return memory && filter.bind(read,image) && filter.exclude_trajectory(read,write,image,pair);
     }
     void release_pair(std::array<std::uintptr_t,2>& pair) {
         ++pair_releases;arguments_valid&=pair==std::array<std::uintptr_t,2>{provider,definition};
@@ -57,7 +74,7 @@ struct Calls {
     BlendCalls blend;
     MirrorCalls mirror;
     bool available{true};
-    explicit Calls(Memory& memory):actor{memory},blend{memory},mirror{memory} {}
+    explicit Calls(Memory& memory):actor{memory},construction{&memory},blend{memory},mirror{memory} {}
     bool bound(std::uintptr_t value) const {return available && value==base;}
 };
 inline unsigned run() {
@@ -139,10 +156,12 @@ inline unsigned run() {
         memory.put(profile,base+p::submit_profile_type);
         memory.put(0x46000000,std::uint32_t{1});memory.put(0x49000000,std::uint32_t{1});return memory;
     };
-    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(bool preserve_trajectory:{false,true})for(float delta:{.5f,1.f,2.f}) {
+    for(auto compartment:std::array<std::uint16_t,3>{1,5,6})for(bool extended:{false,true})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(float delta:{.5f,1.f,2.f}) {
+        const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;
         auto memory=seed(extended);memory.put(asset+e::asset_compartment,compartment);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"physical submission authenticates");
         Calls calls(memory);NativeClipPoseSampler sampler;
+        calls.construction.prepare_exclusion=exclude_trajectory;
         calls.blend.expected_second=mirrored?calls.mirror.output:pose;
         float phase=10;
         for(std::uint64_t serial=1;serial<=3;++serial) {
@@ -155,7 +174,7 @@ inline unsigned run() {
             auto current=[](){return true;};
             NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,view,
                 NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
-            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,static_cast<std::uint16_t>(compartment==6?6:5),preserve_trajectory};
+            NativeClipPoseRequest request{{1,2,3,4},phase,.5f,mirrored,static_cast<std::uint16_t>(compartment==6?6:5),preserve_trajectory,exclude_trajectory};
             const auto result=sampler.sample(read,calls,base,view,delta,serial,request,continuation,[&]{++resolves;return asset;});
             check(result.constructed && result.tagless && result.advanced && result.retired && sampler.empty() &&
                   result.submission.composed && result.submission.source_current_after_return,
@@ -168,10 +187,18 @@ inline unsigned run() {
             check(calls.blend.masked_blends==(preserve_trajectory?serial:0) &&
                   calls.blend.blends==(preserve_trajectory?0:serial),
                   "clip request selects exactly the requested native composition profile");
+            check(calls.construction.exclusions==(exclude_trajectory?serial:0),
+                  "the requested provider exclusion occurs before each new clip factory");
+            if(exclude_trajectory) {
+                std::array<std::uint8_t,4> active{};
+                check(memory.read(provider+p::provider_channels,active) &&
+                      active==std::array<std::uint8_t,4>{0xff,0,0,0xff},
+                      "clip construction receives only the selected authored channels");
+            }
             phase=result.after;
         }
     }
-    for(unsigned fault=0;fault<28;++fault) {
+    for(unsigned fault=0;fault<31;++fault) {
         auto memory=seed();auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"negative submission binds");
         Calls calls(memory);NativeClipPoseSampler sampler;NativeClipPoseRequest request{{1,2,3,4},10,.5f,false};
@@ -202,6 +229,12 @@ inline unsigned run() {
         if(fault==25)memory.put(clip_data+a::clip_data_mapping,foreign);
         if(fault==26)memory.put(clip_resource+a::clip_resource_runtime,std::uintptr_t{});
         if(fault==27)memory.put(clip_resource+a::clip_resource_runtime,foreign);
+        if(fault==28)request.preserve_trajectory=request.exclude_trajectory=true;
+        if(fault==29)request.exclude_trajectory=true;
+        if(fault==30) {
+            request.exclude_trajectory=true;calls.construction.prepare_exclusion=true;
+            calls.construction.fail_exclusion_write=2;
+        }
         unsigned originals{};
         auto original=[&](auto o,auto,auto job,auto,auto,auto) {
             ++originals;check(job==original_job,"unavailable clip operation preserves the original physical pose");return o;
@@ -212,8 +245,10 @@ inline unsigned run() {
         const auto result=sampler.sample(read,calls,base,view,fault==13?0.f:1.f,1,request,continuation,[]{return asset;});
         check(!result.submission.composed && originals==1 && result.retired && sampler.empty(),
               "invalid input, streamed/tagged/stale asset and failed advancement cannot become a pose transaction");
-        if(fault>=18)check(!calls.actor.creates && !calls.actor.evaluates &&
+        if(fault>=18 && fault<=28)check(!calls.actor.creates && !calls.actor.evaluates &&
               !calls.construction.retains,"incomplete clip dependencies never enter native construction");
+        if(fault>=29)check(!calls.actor.creates && !calls.actor.evaluates,
+            "unavailable or failed exclusion never publishes a clip controller");
         check(calls.parameters.constructs==calls.parameters.destroys &&
               calls.construction.retains==calls.construction.pose_releases &&
               calls.construction.derives==calls.construction.pair_releases,

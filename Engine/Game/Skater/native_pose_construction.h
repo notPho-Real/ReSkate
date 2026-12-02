@@ -1,9 +1,15 @@
 #pragma once
 #include "Engine/Game/Skater/native_pose_submission.h"
+#include "Engine/Game/Skater/native_pose_channel_exclusion.h"
+#include <cstring>
 
 namespace dingosdk {
+template<class Reader,class Calls,class Use>
+bool with_native_pose_construction(Reader&&,Calls&,std::uintptr_t,
+    const NativePoseSource&,std::uintptr_t,Use&&,bool exclude_trajectory=false) noexcept;
 class NativePoseConstructionFunctions {
     std::uintptr_t base_{};
+    NativePoseChannelExclusion exclusion_;
 public:
     template<class Reader>
     bool bind(Reader&& read,std::uintptr_t base) noexcept {
@@ -17,14 +23,22 @@ public:
            !matches(base+a::construction_pair_release,a::construction_pair_release_prefix) ||
            !matches(base+a::construction_pose_retain,a::construction_pose_retain_prefix) ||
            !matches(base+a::construction_pose_release,a::construction_pose_release_prefix))return false;
-        base_=base;return true;
+        exclusion_.bind(read,base);base_=base;return true;
     }
     bool bound(std::uintptr_t base) const noexcept {return base_ && base_==base;}
 private:
     template<class Reader,class Calls,class Use>
     friend bool with_native_pose_construction(Reader&&,Calls&,std::uintptr_t,
-        const NativePoseSource&,std::uintptr_t,Use&&) noexcept;
+        const NativePoseSource&,std::uintptr_t,Use&&,bool) noexcept;
 #if defined(_WIN32)
+    template<class Reader>
+    bool exclude_trajectory(Reader&& read,std::uintptr_t base,
+            const std::array<std::uintptr_t,2>& pair) const noexcept {
+        const auto write=[](std::uintptr_t at,const auto& value) noexcept {
+            std::memcpy(reinterpret_cast<void*>(at),&value,sizeof(value));return true;
+        };
+        return exclusion_.exclude_trajectory(read,write,base,pair);
+    }
     bool derive(std::uintptr_t definition,std::array<std::uintptr_t,2>& pair) const noexcept {
         namespace a=game::build::v20260929::native_pose;
         using Derive=std::uintptr_t*(*)(std::uintptr_t*,std::uintptr_t,std::uintptr_t,std::uintptr_t);
@@ -59,7 +73,7 @@ private:
 // any returned controller, even if a later source recheck rejects the result.
 template<class Reader,class Calls,class Use>
 bool with_native_pose_construction(Reader&& read,Calls& calls,std::uintptr_t base,
-        const NativePoseSource& source,std::uintptr_t parameters,Use&& use) noexcept {
+        const NativePoseSource& source,std::uintptr_t parameters,Use&& use,bool exclude_trajectory) noexcept {
     using native_tag_binding_detail::pointer;
     const auto current=[&]() {
         const auto value=read_native_pose_source(read,base,source.view);
@@ -79,6 +93,11 @@ bool with_native_pose_construction(Reader&& read,Calls& calls,std::uintptr_t bas
         ~PairCleanup(){calls.release_pair(pair);}
     } pair_cleanup{calls,pair};
     if(!derived || !pointer(pair[0]) || pair[1]!=source.definition || !current())return false;
+    if(exclude_trajectory) {
+        if constexpr(requires {calls.exclude_trajectory(read,base,pair);}) {
+            if(!calls.exclude_trajectory(read,base,pair) || !current())return false;
+        } else return false;
+    }
     const std::array<std::uintptr_t,5> context{source.pose,pair[0],pair[1],parameters,source.view};
     const bool result=use(reinterpret_cast<std::uintptr_t>(context.data()));
     return current() && result;

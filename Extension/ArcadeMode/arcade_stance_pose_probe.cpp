@@ -78,7 +78,7 @@ struct Probe {
     std::atomic<std::uint64_t> until{};
     std::uint64_t started{},epoch{},level{},admitted_step{};
     float elapsed{},strength{};
-    bool mirrored{},preserve_trajectory{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
+    bool mirrored{},preserve_trajectory{},exclude_trajectory{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
     NativeClipPoseSampler sampler;
     std::array<Row,256> rows{};
@@ -110,7 +110,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(!p.restore_only && !row.waiting_physics && job.native.delta>0 && next<24.f) {
         row.weight=p.strength*std::clamp(std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
         row.attempted=true;
-        const NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory};
+        const NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory,p.exclude_trajectory};
         row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request);
         if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
            row.sample.constructed && row.sample.tagless && row.sample.advanced && row.sample.retired) {
@@ -147,9 +147,9 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
     auto& source=observation();std::lock_guard lock(source.mutex);
     value.sequence=++source.sequence;source.latest=value;
 }
-bool begin(unsigned strength,bool mirrored,bool preserve_trajectory) noexcept {
+bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory) noexcept {
     if(!strength){cancel();return true;}
-    if((strength!=25 && strength!=50 && strength!=100) || enabled() ||
+    if((preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
        !native_animation_jobs::level_available())return false;
     const auto admission=snapshot();
     NoBailSkater owner{};if(!no_bail_skater(owner) || !riding(owner,admission,GetTickCount64()))return false;
@@ -157,13 +157,13 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory) noexcept {
     if(p.pending || !p.sampler.empty() ||
        !native_animation_jobs::start(owner.base,{interested,visit}))return false;
     p.owner=owner;p.started=GetTickCount64();++p.epoch;p.level=0;p.admitted_step=admission.sequence;
-    p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;
+    p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;
     p.count=p.drained=0;p.dropped=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
     p.until.store(p.started+1500,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} persistent_commit=false.",
-        p.epoch,strength,mirrored,preserve_trajectory,p.started,p.started+1500,p.admitted_step);
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} persistent_commit=false.",
+        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,p.started,p.started+1500,p.admitted_step);
     return true;
 }
 void cancel() noexcept {

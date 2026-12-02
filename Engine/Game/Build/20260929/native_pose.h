@@ -42,8 +42,9 @@ inline constexpr std::uintptr_t blend_pair=0x10d50a0;
 inline constexpr std::array<unsigned char,16> blend_pair_prefix{
     0x48,0x89,0x6c,0x24,0x20,0x56,0x57,0x41,0x57,0x48,0x83,0xec,0x70,0x48,0x8b,0x05};
 
-// Native composition10e1cc3..10e1da3 keeps the original trajectory by
-// assigning zero second-input weight to the definition's two trajectory sets.
+// Native composition10e1cc3..10e1da3 assigns zero second-input weight to
+// two native sets. This only preserves channels active in both inputs:
+// 4886df8/4886e24 copies a solely active input without consulting its weight.
 // 487c9b0 constructs this definition; its B8/C0 getters copy20-byte descriptors.
 // 1122510 copies the four mask parameters into the scheduled job before return;
 // the stack mask is then destroyed. No pose or persistent property is written.
@@ -51,6 +52,16 @@ inline constexpr std::uintptr_t trajectory_definition_type=0x65ed528;
 inline constexpr std::array<std::uintptr_t,2> trajectory_descriptor_slots{0xb8,0xc0};
 inline constexpr std::array<std::uintptr_t,2> trajectory_descriptor_fields{0x140,0x154};
 inline constexpr std::uintptr_t provider_channel_count=0x18,provider_channels=0x30;
+// Native provider allocation and exclusion: 4882720 owns definition+10,
+// reference count+8, set count+18 and summary mode+1c. 487e137 clears mode
+// bit0 and a selected set byte before clip mapping construction120c360.
+inline constexpr std::uintptr_t provider_type=0x65ed4b8;
+inline constexpr std::uintptr_t provider_definition=0x10,provider_references=8,provider_mode=0x1c;
+inline constexpr std::uintptr_t provider_allocate=0x4882720,provider_exclude_store=0x487e137;
+inline constexpr std::array<unsigned char,16> provider_allocate_prefix{
+    0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x30,0x48};
+inline constexpr std::array<unsigned char,9> provider_exclude_store_prefix{
+    0x83,0x61,0x1c,0xfe,0xc6,0x44,0x08,0x30,0x00};
 inline constexpr std::size_t mask_size=0x18;
 inline constexpr std::uintptr_t mask_type=0x6197248,mask_evaluate_slot=8,mask_kind_slot=0x10;
 inline constexpr std::uintptr_t mask_kind=0x1fe380;

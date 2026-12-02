@@ -1324,3 +1324,80 @@ and native execution are still required. The next useful native question is
 whether preserving placement allows this authored mirrored trajectory to exchange
 the actual leading foot. Support, persistent commitment and downstream gesture
 acceptance remain missing. Production ground RT remains unavailable.
+
+### S19 validation and ordinary-ground commitment ownership
+
+Exact candidate9988e3b0 passed Windows runtime build,57 targeted tests and150
+Windows preflight tests in CI46819790045; packaging also passed. DLL SHA-256
+813bb3357ed52c1bc63691af4b2d5a9963038bcf1080e0d71f0d5bd675b2a1a4
+is50,460,672 bytes. Core completed the single S19 diagnostic; its authored
+workers remain frozen. This establishes build validity, not a working toggle.
+
+The automatic foot-derived stance publisher is not an ordinary-ground
+commitment mechanism. At47daa98 the native publisher asks core+3b0, virtual
+slot40, for the active physics state. Classifier481bec0 reduces it to its
+hundred-family (capped at700);47dab1a writes the result to animation
+output+18. The existing47d837c import copies that family to context+1418.
+Consequently theff5aa8 requirement of500 excludes ordinary riding100.
+It must not be bypassed by changing the family or invoking the gated helper.
+
+Route C therefore requires explicit native property commitment under its
+existing animation-job owner after physical transition verification. The native
+Boolean setter is authenticated, but target property values, physical support
+and the commitment boundary still require evidence. The foot classifier also
+consumes evaluated animation-joint positions (fec5f3/fec61e to input packet
+320/330, then47d8966/47d8984 to context8a0/8b0), not the independently
+observed rigid-body feet. Those coordinate sources remain distinct.
+
+### S19 result and native channel exclusion
+
+S19 closed without physical acceptance. All11 native compositions constructed,
+advanced, submitted and retired, with46 original physics rows and a forwarded
+restoration job. Physical right-minus-left lead along travel remained positive
+(+0.00635..+0.38964m); external AITrajectory placement reached179.996 degrees.
+Mirrored, BoardBackwards and relative-switch publication remained false.
+Core restored7c2cd257, verified201 rollback records, stopped both processes
+and revoked the transport. Capture SHA-256
+413e647701cd1fcbbc0a73d660992b23ce71e4fb5ff9f13e869add4701d8e105;
+closure69935cb3e3dd91b2e7cd1edd52b1c6dd591bdefe4bc95f857fc346cfe989c88b.
+These results do not establish atomic support or a persistent stance change.
+
+Static follow-up found a qualification missing from the weighted-mask contract.
+Native4886dbe weights translations only when both inputs mark the channel
+active;4886df8 copies a solely active second input without reading its weight.
+Rotation has the same branch at4886e0d..4886e36. Zero mask weight therefore
+does not unconditionally preserve a channel. S19 did not capture the inputs'
+activity bytes or the selected sets' named membership, so this is a possible
+mechanism, not a proven explanation of that capture.
+
+Route C remains selected. A second opt-in profile now excludes the two native
+sets from a newly derived provider before native clip/mapping construction.
+Allocation4882720 establishes definition+10, reference count+8, set count+18
+and activity bytes+30. Exclusion487e137 clears the all-active summary and the
+selected set byte. The implementation requires the authenticated concrete
+definition, distinct active indices, exactly one provider reference, mode1,
+all active bytes and unchanged ownership before writing. It changes only the
+private provider's summary and two activity bytes. A partial failure retires
+the scoped pair before any factory publication. Cached/shared providers refuse.
+
+Clip construction10e47fe supplies that provider to120ac90/120b3e0.
+Mapping construction120c360 consumes its active-set bytes; cache equality4880b80
+compares those bytes for mode0. No persistent property, pose, board heading or
+velocity is written. Native disposal and original-submission fallback remain
+the existing sampler's responsibility. The older mask profile and exclusion
+are mutually exclusive. The existing development command accepts exclusion
+as its fourth Boolean argument; production RT remains unavailable.
+
+Strict warnings, ASan and UBSan pass9295 stance/sampler checks and6800 actual
+bounded-probe checks. Coverage includes30/60/120Hz, both mirrored requests,
+repeated construction, corrupt byte contracts, shared/wrong owners, unsupported
+operations, partial writes, conflicting profiles and restoration. These are
+offline interface checks, not gameplay acceptance. Windows validation and
+native evaluation of this profile remain outstanding.
+
+A separate bounded read-only helper for Core's next justified loaded-game
+session resolves the actual native definition's selected set names and channels.
+It requires no candidate install or controller input. Until that evidence is
+available, do not assume the selected sets cover AITrajectory or claim that
+exclusion fixes S19. Physical foot exchange, coherent support, persistent native
+commitment and downstream gesture acceptance remain required.

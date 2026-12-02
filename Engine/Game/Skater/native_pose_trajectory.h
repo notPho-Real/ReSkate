@@ -35,7 +35,7 @@ std::optional<NativePoseTrajectorySets> read_native_pose_trajectory_sets(
     };
     const auto first=snapshot(),second=snapshot();
     // Partial descriptors are legal elsewhere in native code, but insufficient
-    // to promise preservation of both placement and delta trajectory here.
+    // to identify both active native trajectory sets here.
     return first && second && *first==*second?first:std::nullopt;
 }
 }

@@ -98,10 +98,11 @@ int main() {
           known_reach.right->value==.25f && known_reach.left->view==reach_job.native.view,
           "support observations preserve values and their supplying view");
     reach_available=false;
-    for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true})for(bool preserve_trajectory:{false,true}) {
+    for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u}) {
+        const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;
         samples=0;fault=0;
         observe_physics(local_owner,1.f/60.f,false);
-        check(begin(100,mirrored,preserve_trajectory) && client.interested(),"explicit valid diagnostic acquires one bounded request");
+        check(begin(100,mirrored,preserve_trajectory,exclude_trajectory) && client.interested(),"explicit valid diagnostic acquires one bounded request");
         check(!begin(25,false),"pending pose work cannot be replaced or extended");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,delta},1,1};
         {
@@ -115,13 +116,14 @@ int main() {
             check(original.calls==1,"every diagnostic frame forwards one original native submission");
             if(probe().restore_only)break;
         }
-        check(samples && probe().restore_only && probe().restoration_forwarded && !probe().failed && last_request.mirrored==mirrored && last_request.preserve_trajectory==preserve_trajectory,
+        check(samples && probe().restore_only && probe().restoration_forwarded && !probe().failed && last_request.mirrored==mirrored && last_request.preserve_trajectory==preserve_trajectory && last_request.exclude_trajectory==exclude_trajectory,
               "native phase reaches the original-graph restoration tail for either mirrored direction");
         const auto count=samples;
         for(unsigned i=0;i<3;++i) {Original original;client.visit(job,original);++job.serial;}
         check(samples==count,"passive tail never constructs another clip");
         cancel();tick();check(!client.interested() && !probe().pending,"explicit stop drains and permits a later request");
     }
+    check(!begin(100,false,true,true),"conflicting trajectory profiles cannot acquire a diagnostic");
     for(unsigned variant=0;variant<10;++variant) {
         samples=0;fault=0;mode_on=false;level_active=true;owner_available=true;
         put(context,stance::physics_state,std::uint32_t{100});
