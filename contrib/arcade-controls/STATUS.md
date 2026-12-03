@@ -27,8 +27,9 @@ packaged files match source. The gameplay fingerprint excludes plugin source;
 its equality with an earlier build does not transfer native acceptance.
 The matching package starts OFF. The accepted updater remains unchanged.
 
-**Owner-ready: no.** AC06/AC07 did not exercise a valid automatic-push prerequisite
-and therefore did not establish migrated gameplay activation or failure.
+**Owner-ready: no.** AC08 confirmed standalone plugin acquisition, but forward
+input did not produce pushing; A/X was withheld. AC06/AC07 used an invalid
+neutral-only push prerequisite and established neither activation nor failure.
 Historical P50/P51 and AC01–AC03 acceptance remains on its exact preserved
 candidates; it is not acceptance of the Luau implementation. Dedicated ground
 Switch is independent and deferred. Wallplants and Casper are **mandatory**
@@ -52,6 +53,41 @@ controllable physical balance, exit and trick/Manual continuation. Both require
 native combo/scoring evidence, conflicting-action cancellation and stock
 restoration with historical C++ mode disabled. Direct ground RT Switch is the
 only agreed major-mechanic deferral. No owner-ready package may omit either.
+
+## AC08: native acquisition confirmed; push admission correction
+
+Runtime 37f8140f / DLL e1a885a8 (full identity above) was paired with plugin
+5a9831229db0dd4eec0741e5eb334b22521bac6a, package SHA256
+0183afb64f7aec46ecc83ee6ead97f022d3ad487fc4847615f5a4b2c04facff0.
+Normal approval, native map/owner verification, supported ground and both 30 Hz
+physics clocks passed. The plugin emitted its successful acquisition receipt;
+no stop was logged before menu reopening. The corrected forward-input trial
+remained stationary across 121 physical samples, so A/X was withheld.
+
+A separate controller-only capture, with gameplay translation OFF, retained
+2,649 of 2,649 events with zero drops and complete=true. Forward input reached
+slot 0 (150 records at left-Y 23998); slot 1 remained neutral. This rules out the
+suspected slot mismatch. It does not establish push or trick execution.
+
+The retained native observation has a zero binding key for IsGrabbing.
+The generic gesture admission guard previously required an allocated property
+cell. This revision reuses the SDK's authenticated native Boolean-default
+contract for those exact GUID-authenticated action descriptors. Both true and
+false defaults are preserved. Missing allocated cells, invalid bytes, changed
+getter fingerprints and recycled identities still refuse admission; no rider
+property is written. The production-reader fixture and existing action-owner
+and actual-Luau regressions pass (five targeted suites). Windows compilation and
+native confirmation of this correction remain pending. Do not infer that it
+resolves every possible push blocker from these tests.
+
+AC08 closed normally and independently restored exact Core 7c2cd257 / DLL
+02a21a49, profile database/WAL/SHM, settings/receipt, plugin metadata and score
+pack. All 217 rollback sets remain intact; both processes are stopped and the
+lease is revoked. Closure SHA256:
+a4526396705205f8e6ede1a5fa389237ddb992de761a26283b637c1f78f8d909.
+
+Wallplant and Casper migrations remain mandatory and unaccepted on the standalone
+plugin. The separate Switch diagnostic is queued between Core hardware sessions.
 
 ## AC07: invalid push prerequisite identified; no gameplay failure inferred
 

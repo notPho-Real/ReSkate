@@ -1,0 +1,79 @@
+// Exercise the production property reader, including the unbound AC08 shape.
+// All addresses and contents below are constructed; no game data is embedded.
+#include "Engine/Game/Build/20260929/flip_transition.h"
+#include "Engine/Game/Skater/native_bool_default.h"
+#include <cstring>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <vector>
+namespace {
+using namespace dingosdk;
+namespace contract=game::build::v20260929::flip_transition;
+namespace layout=game::build::v20260929::animation_values;
+using Guid=std::array<std::uint8_t,16>;
+constexpr std::uintptr_t image=0x140000000,descriptor=0x20000,table=0x30000,model=0x40000,page=0x50000;
+std::map<std::uintptr_t,std::vector<unsigned char>> cells;
+template<class T> void put(std::uintptr_t at,const T& value) {
+    auto& bytes=cells[at];bytes.resize(sizeof(T));std::memcpy(bytes.data(),&value,sizeof(T));
+}
+template<class T> bool read(std::uintptr_t at,T& value) noexcept {
+    const auto found=cells.find(at);
+    if(found==cells.end() || found->second.size()!=sizeof(T))return false;
+    std::memcpy(&value,found->second.data(),sizeof(T));return true;
+}
+std::uintptr_t pointer(std::uintptr_t at) noexcept {std::uintptr_t value{};return read(at,value)?value:0;}
+bool guid_is(std::uintptr_t object,const Guid& expected) noexcept {
+    Guid value{};return object>=contract::minimum_asset &&
+        read(object-contract::asset_guid_before,value) && value==expected;
+}
+struct Lease {std::uintptr_t block{};};
+struct Asset {Guid guid{};std::uintptr_t object{};};
+std::array<Asset,1> assets{{{Guid{1},descriptor}}};
+@native_flip_state_source@
+unsigned checks{};
+void check(bool pass,const char* why) {++checks;if(!pass){std::cerr<<why<<'\n';std::exit(1);}}
+void defaults(bool value) {
+    cells.clear();
+    put(descriptor-contract::asset_guid_before,assets[0].guid);
+    put(descriptor+layout::type,image+layout::bool_type);
+    put(descriptor+layout::secondary_type,image+layout::bool_secondary);
+    put(descriptor+layout::key,std::uint32_t{0});
+    put(descriptor,table);put(table+layout::bool_default_slot,image+layout::bool_default_getter);
+    put(image+layout::bool_default_getter,layout::bool_default_getter_prefix);
+    put(descriptor+layout::bool_default,static_cast<std::uint8_t>(value));
+}
+}
+int main() {
+    const Lease owner{model};
+    for(const bool expected:{false,true}) {
+        defaults(expected);const auto original=cells;bool value=!expected;
+        check(state(owner,0,value) && value==expected,"zero-key native default is read, including true");
+        check(cells==original,"observation never allocates or writes a rider property");
+        check(!state_address(owner,0),"zero-key descriptor cannot address an unrelated page-zero cell");
+        for(const auto& [at,bytes]:original) {
+            (void)bytes;cells=original;cells.erase(at);value=!expected;
+            check(!state(owner,0,value) && value!=expected,"missing authentication cannot invent a Boolean");
+        }
+        cells=original;put(descriptor+layout::key,std::uint32_t{0x01004001});
+        check(!state(owner,0,value),"allocated missing page must not inherit an asset default");
+        put(model+contract::block_pages+contract::pointer_stride,page);
+        put(page+contract::page_occupied,std::uint32_t{0});
+        put(page+4,static_cast<std::uint8_t>(expected));
+        check(!state(owner,0,value),"allocated unoccupied property remains unknown");
+        put(page+contract::page_occupied,std::uint32_t{1u<<4});
+        check(state(owner,0,value) && value==expected,"occupied current-model Boolean remains available");
+        put(page+4,std::uint8_t{2});
+        check(!state(owner,0,value),"invalid native Boolean cannot grant action admission");
+        cells=original;put(descriptor+layout::bool_default,std::uint8_t{2});
+        check(!state(owner,0,value),"invalid default remains unknown");
+        cells=original;put(table+layout::bool_default_slot,image+layout::bool_default_getter+1);
+        check(!state(owner,0,value),"unverified default getter is refused");
+        cells=original;auto prefix=layout::bool_default_getter_prefix;prefix[0]^=1;
+        put(image+layout::bool_default_getter,prefix);
+        check(!state(owner,0,value),"changed getter bytes are refused");
+        cells=original;put(descriptor-contract::asset_guid_before,Guid{2});
+        check(!state(owner,0,value),"recycled descriptor identity is refused");
+    }
+    std::cout<<checks<<" native Boolean property admission checks passed\n";
+}

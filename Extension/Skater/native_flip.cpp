@@ -1,6 +1,7 @@
 #include "native_flip.h"
 #include "Engine/Game/Skater/flip_motion_entry.h"
 #include "Engine/Game/Skater/native_assets.h"
+#include "Engine/Game/Skater/native_bool_default.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
@@ -78,7 +79,7 @@ std::uintptr_t state_block(const NoBailSkater& owner) noexcept {
 }
 std::uintptr_t state_address(const Lease& l,unsigned index) noexcept {
     const auto& asset=assets[index]; std::uint32_t handle{},valid{};
-    if (!guid_is(asset.object,asset.guid) || !read(asset.object+contract::asset_handle,handle)) return 0;
+    if (!guid_is(asset.object,asset.guid) || !read(asset.object+contract::asset_handle,handle) || !(handle>>24)) return 0;
     const auto page=pointer(l.block+contract::block_pages+contract::pointer_stride*(handle&contract::page_mask));
     const auto offset=(handle>>contract::page_shift)&contract::offset_mask;
     if (!page || !read(page+contract::page_occupied+contract::occupied_stride*(offset>>contract::occupied_shift),valid) || !(valid&(1u<<(offset&contract::occupied_mask)))) return 0;
@@ -86,6 +87,23 @@ std::uintptr_t state_address(const Lease& l,unsigned index) noexcept {
 }
 template<class T> bool state(const Lease& l,unsigned index,T& value) noexcept {
     const auto at=state_address(l,index); return at && read(at,value);
+}
+bool state(const Lease& l,unsigned index,bool& value) noexcept {
+    const auto& asset=assets[index];
+    if (!guid_is(asset.object,asset.guid)) return false;
+    // These exact native action descriptors are authenticated by GUID. The
+    // native Boolean getter uses its asset default before allocating a model
+    // cell. AC08 retained a zero key for IsGrabbing during supported riding.
+    // An allocated but absent cell remains unknown; never guess false or write
+    // the default into the rider. Owner/block checks remain with the caller.
+    const auto inherited=read_native_bool_default(
+        [](auto at,auto& out) noexcept { return read(at,out); },image,asset.object);
+    if (inherited) { value=*inherited;return true; }
+    std::uint8_t raw{};
+    const auto at=state_address(l,index);
+    if (!at || !read(at,raw) || raw>1) return false;
+    value=raw!=0;
+    return true;
 }
 bool write_intent(const Lease& l,std::int32_t value) noexcept {
     const auto at=state_address(l,1); if (!at || at%alignof(std::int32_t)) return false;
