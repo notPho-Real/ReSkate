@@ -902,12 +902,7 @@ bool wallplant_physical_target(WallplantDriveFrame frame,const std::array<float,
         if(!valid_flight_transform(matrix))return false;
     if(frame==WallplantDriveFrame::board) { target=reference;return true; }
     if(frame!=WallplantDriveFrame::entity)return false;
-    std::array<float,3> local{};
-    for(unsigned row=0;row<3;++row)for(unsigned axis=0;axis<3;++axis)
-        local[row]+=(entry_board[12+axis]-entry_entity[12+axis])*entry_entity[row*4+axis];
-    auto out=reference;
-    for(unsigned axis=0;axis<3;++axis)for(unsigned row=0;row<3;++row)
-        out[12+axis]+=local[row]*reference[row*4+axis];
+    const auto out=game::orientation_target::offset_origin(entry_entity,entry_board,reference);
     if(!valid_flight_transform(out))return false;
     target=out;
     return true;

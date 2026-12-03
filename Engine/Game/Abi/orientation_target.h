@@ -49,6 +49,20 @@ inline Matrix compose_basis(const Matrix& inner,const Matrix& outer) noexcept {
     }
     return result;
 }
+// Carry a measured child-origin offset into a replacement parent frame.
+// Only translation changes: the caller chooses the target orientation and
+// independently authenticates transforms, body ownership and native limits.
+// Passing an already composed child target here would apply the offset twice.
+inline Matrix offset_origin(const Matrix& parent,const Matrix& child,
+        const Matrix& reference) noexcept {
+    std::array<float,3> local{};
+    for(unsigned row=0;row<3;++row)for(unsigned axis=0;axis<3;++axis)
+        local[row]+=(child[12+axis]-parent[12+axis])*parent[row*4+axis];
+    auto out=reference;
+    for(unsigned axis=0;axis<3;++axis)for(unsigned row=0;row<3;++row)
+        out[12+axis]+=local[row]*reference[row*4+axis];
+    return out;
+}
 inline Matrix inverse_basis(Matrix m) noexcept {
     for(unsigned row=0;row<3;++row)for(unsigned axis=0;axis<row;++axis)
         std::swap(m[4*row+axis],m[4*axis+row]);

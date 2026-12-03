@@ -1033,6 +1033,37 @@ void run(){
          "invalid physical reference is rejected without publishing a partial target");
   }
  }
+ // Equivalent rigidly transformed scenes must carry the same measured offset.
+ // Test the generic helper through the actual production admission wrapper.
+ for(unsigned offset_axis=0;offset_axis<3;++offset_axis)for(int turn_index=-3;turn_index<=3;++turn_index) {
+  namespace orientation=dingosdk::game::orientation_target;
+  const double half_angle=double(turn_index)*.37;
+  orientation::Quaternion offset_rotation{};offset_rotation[offset_axis]=std::sin(half_angle);
+  offset_rotation[3]=std::cos(half_angle);
+  const auto rigid_rotation=orientation::rotation(offset_rotation);
+  const std::array<float,3> translation{124,-87,315};
+  const auto transformed=[&](const orientation::Matrix& original) {
+   auto moved=orientation::compose_basis(original,rigid_rotation);
+   for(unsigned component=0;component<3;++component) {
+    moved[12+component]=translation[component];
+    for(unsigned row=0;row<3;++row)moved[12+component]+=original[12+row]*rigid_rotation[row*4+component];
+   }
+   return moved;
+  };
+  const orientation::Matrix original_parent{0,0,-1,0, 0,1,0,0, 1,0,0,0, 10,20,30,1};
+  auto original_child=original_parent;original_child[12]+=3;original_child[13]-=2;original_child[14]-=1;
+  const orientation::Matrix original_reference{-1,0,0,0, 0,1,0,0, 0,0,-1,0, 100,200,300,1};
+  orientation::Matrix original_result{},moved_result{};
+  check(wallplant_physical_target(WallplantDriveFrame::entity,original_parent,original_child,
+        original_reference,original_result),"original offset composition remains admitted");
+  check(wallplant_physical_target(WallplantDriveFrame::entity,transformed(original_parent),
+        transformed(original_child),transformed(original_reference),moved_result),
+        "rotated and translated offset composition remains admitted");
+  const auto expected_result=transformed(original_result);
+  for(unsigned component=0;component<16;++component)
+   check(std::abs(moved_result[component]-expected_result[component])<.0001f,
+         "generic origin composition is invariant under equivalent scene rotation and translation");
+ }
  // Independent quarter-turn composition with a translated local root.
  const std::array<float,16> local_root{0,0,-1,0, 0,1,0,0, 1,0,0,0, 1,2,3,1};
  const std::array<float,16> local_target{0,0,-1,0, 0,1,0,0, 1,0,0,0, 4,5,6,1};
