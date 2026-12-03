@@ -122,3 +122,13 @@ by Wallplants is extracted into the existing generic orientation helper, with
 production wrapper invariants. Neither grants a new plugin writer; native
 animation/physical ownership and gameplay connections remain unfinished in this
 same initial contribution scope.
+
+## Generic animation join dependency
+
+Expose the existing Animation Studio phase-join operation through
+`reskate.animation.join`, using the existing `skater.animation` permission,
+clip cache, quota and cleanup. Existing edit/trim APIs cannot join from a
+sampled source pose without reproducing this math in the plugin. The new
+operation only prepares a clip; it grants no playback or physical authority.
+See [the contract and minimal example](CAPABILITIES.md#generic-clip-phase-join).
+Actual plugin regression cases are implemented; Windows execution is pending.

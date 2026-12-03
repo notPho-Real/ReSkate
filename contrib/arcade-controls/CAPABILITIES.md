@@ -72,6 +72,36 @@ composition helper. The original admission checks and calculated targets are
 unchanged; production wrapper fixtures verify rigid scene transformations.
 This internal extraction grants no plugin physics authority.
 
+## Generic clip phase join
+
+`reskate.animation.join(destination, source, at[, seconds])` reuses the existing
+Animation Studio phase-join helper. Permission: `skater.animation`. It returns
+a new cached clip, preserving destination timing, marks and the tail after the
+lead-in; both input clips remain immutable. The lead-in defaults to 0.1 seconds
+and must be positive and at most 2 seconds. Source time must be finite and within
+the source clip; joint counts must match. A source board track blends into an
+existing destination board track, without inventing a missing track.
+
+Existing clip memory limits are checked before allocation. Forget/unload uses
+the existing cache cleanup. This operation starts no playback and grants no
+physical support, input, scoring or native animation ownership. It enables
+Luau to prepare continuous exits without duplicating the existing join math.
+
+A minimal animation-editor example (permission declared in its manifest):
+
+```lua
+local joined = reskate.animation.join(exit_clip, held_clip, held_time, 0.1)
+local info = reskate.animation.info(joined)
+assert(info.duration == reskate.animation.info(exit_clip).duration)
+reskate.animation.forget(joined)
+```
+
+The actual plugin fixture now covers source/board continuity, immutable inputs,
+destination timing, invalid arguments, quota/release and permission denial.
+Windows execution is pending. Local compilation stops in unchanged console
+code because the installed macOS standard library lacks floating-point
+`std::from_chars`; no SDK workaround is introduced for that toolchain.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;

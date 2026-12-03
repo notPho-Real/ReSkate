@@ -9037,6 +9037,23 @@ void plugins_edit_clips() {
         assert(many[8].rotation[4] == one.rotation[4] and many[8].scale == one.scale and many[394] ~= nil, "as one at a time")
         assert(many.board == nil and next(reskate.animation.sample(work, {}, 0)) == nil, "the board left out of a clip without it")
         assert(not pcall(reskate.animation.sample, work, {7, "nose"}, 0), "a joint that is not one")
+        local joined = reskate.animation.join(rec, work, 0.5, 0.3)
+        local joined_start = reskate.animation.sample(joined, "hips", 0)
+        assert(math.abs(joined_start.position.y - 0.5) < 1e-4 and math.abs(joined_start.rotation[3] - 0.70711) < 1e-3,
+            "the new lead-in starts at the selected source pose")
+        assert(reskate.animation.sample(joined, "hips", 0.5).position.y == 0, "the destination tail is preserved")
+        assert(reskate.animation.sample(rec, "hips", 0).position.y == 0
+            and math.abs(reskate.animation.sample(work, "hips", 0.5).position.y - 0.5) < 1e-4, "both source clips are immutable")
+        local joined_info = reskate.animation.info(joined)
+        assert(joined_info.frames == i.frames and joined_info.duration == i.duration
+            and joined_info.takeoff == i.takeoff and joined_info.landing == i.landing, "destination timing and marks survive")
+        assert(not pcall(reskate.animation.join, rec, work, -0.1)
+            and not pcall(reskate.animation.join, rec, work, 0.6)
+            and not pcall(reskate.animation.join, rec, work, 0/0), "a finite source sample within the clip")
+        for _,bad in {0, -1, 2.1, math.huge, 0/0, 1e-100} do
+            assert(not pcall(reskate.animation.join, rec, work, 0.5, bad), "bounded nonzero lead-in")
+        end
+        reskate.animation.forget(joined)
         assert(reskate.animation.edit(rec, {}, {name = "work"}) == "edit:work", "the same name again")
         assert(reskate.animation.sample("edit:work", 7, 0.5).rotation[4] == 1, "replaces it")
         local list = reskate.animation.joints()
@@ -9072,6 +9089,41 @@ void plugins_edit_clips() {
     )"}})});
     ticks(host, environment, 1);
     check(environment.logged("[sneaky] false false"), "files is needed for data clips\n" + environment.all());
+    host.apply({script("nojoin", R"(
+        local ok, why = pcall(reskate.animation.join, "missing", "missing", 0)
+        assert(not ok and why:find("skater.animation"), tostring(why))
+        reskate.log("join denied")
+    )")});
+    ticks(host, environment, 1);
+    check(environment.logged("[nojoin] join denied"), "joining requires the animation permission before reading clips\n" + environment.all());
+
+    TestEnvironment limited_environment;
+    dingosdk::anim_studio::Clip board_clip;
+    board_clip.joints = dingosdk::anim_studio::skeleton_joints;
+    board_clip.times = {0, 0.5f};
+    board_clip.frames.resize(board_clip.times.size() * board_clip.joints);
+    board_clip.board.resize(2);
+    board_clip.board[1].position[1] = 1;
+    const auto board_bytes = dingosdk::anim_studio::clip_bytes(board_clip);
+    Limits join_limits;
+    join_limits.clip_bytes = 2 * (board_clip.times.size() * board_clip.joints * 40 + board_clip.board.size() * 40);
+    Host limited_host(limited_environment, Side::client, join_limits);
+    limited_host.apply({package("joiner", {{manifest_file, manifest(R"("skater.animation")")}, {"plugin/main.lua", R"(
+        local joined = reskate.animation.join("source.fas", "source.fas", 0.25)
+        assert(reskate.animation.sample(joined, "board", 0).position.y == 0.5, "the sampled source board pose starts the lead-in")
+        assert(reskate.animation.sample(joined, "board", 0.5).position.y == 1, "the destination board tail remains")
+        assert(reskate.animation.sample("source.fas", "board", 0).position.y == 0, "source board remains unchanged")
+        local ok, why = pcall(reskate.animation.join, "source.fas", "source.fas", 0.25)
+        assert(not ok and why:find("clips hold"), tostring(why))
+        reskate.animation.forget(joined)
+        assert(reskate.animation.join("source.fas", "source.fas", 0.25), "forget releases the quota")
+        reskate.log("joined within quota")
+    )"}, {"source.fas", std::string(board_bytes.begin(), board_bytes.end())}})});
+    ticks(limited_host, limited_environment, 1);
+    running(limited_host, "joiner", limited_environment);
+    check(limited_environment.logged("[joiner] joined within quota"), "joins obey existing clip memory accounting\n" + limited_environment.all());
+    check(std::none_of(limited_environment.fake.calls.begin(), limited_environment.fake.calls.end(),
+        [](const auto& call) { return call.starts_with("play "); }), "preparing a join never starts native playback");
 }
 
 void plugins_draw_on_the_overlay() {

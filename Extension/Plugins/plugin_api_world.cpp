@@ -2,6 +2,7 @@
 #include "plugin_game.h"
 #include "plugin_bodies.h"
 #include "plugin_session_feed.h"
+#include "Extension/AnimationStudio/motion_authoring.h"
 #include "Extension/Multiplayer/Remote/cosmetics.h"
 #include "Extension/Multiplayer/Remote/stand_ins.h"
 #include "Engine/Game/Build/addresses.h"
@@ -1516,6 +1517,30 @@ struct WorldApi {
         plugin.clip_bytes_ += pose_bytes(*clip);
         plugin.clips_.emplace(name, std::move(clip));
         lua_pushlstring(L, name.data(), name.size());
+    }
+    // join(destination, source, at[, seconds]): a new destination clip whose
+    // lead-in starts at the sampled source pose. This prepares data only; it
+    // neither starts playback nor grants physical support or an animation lease.
+    static int animation_join(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.join");
+        const auto destination = clip_at(L, plugin, 1);
+        const auto source = clip_at(L, plugin, 2);
+        const double at = luaL_checknumber(L, 3);
+        const double seconds = luaL_optnumber(L, 4, 0.1);
+        if (!std::isfinite(at) || at < 0 || at > source->duration())
+            luaL_argerror(L, 3, "a time within the source clip");
+        if (!std::isfinite(seconds) || seconds <= 0 || seconds > 2 || static_cast<float>(seconds) <= 0)
+            luaL_argerror(L, 4, "a positive lead-in of at most 2 seconds");
+        if (source->joints != destination->joints)
+            luaL_error(L, "joined clips need the same joint count");
+        // Check the existing clip quota before copying the destination.
+        if (pose_bytes(*destination) > plugin.limits_.clip_bytes -
+                std::min(plugin.clip_bytes_, plugin.limits_.clip_bytes))
+            luaL_error(L, "a plugin's clips hold at most %d MB of poses", static_cast<int>(plugin.limits_.clip_bytes >> 20));
+        auto clip = std::make_shared<anim_studio::Clip>(anim_studio::motion_authoring::joined(
+            *destination, *source, static_cast<float>(at), static_cast<float>(seconds)));
+        keep_clip(L, plugin, "clip:" + std::to_string(++plugin.recordings_), std::move(clip));
+        return 1;
     }
     // trim(clip, from, to): the frames between those seconds as a new clip ("clip:<n>"), from 0.
     static int animation_trim(lua_State* L) {
@@ -4254,6 +4279,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                    {"record", animation_record}, {"recorded", animation_recorded}, {"forget", animation_forget}, {"trick", animation_trick},
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
                                    {"sample", animation_sample}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
+                                   {"join", animation_join},
                                    {"save", animation_save}, {"game_clips", animation_game_clips},
                                    {"mirror", animation_mirror}, {"preload", animation_preload}});
     add_functions(L, "outfit", {{"set", outfit_set}, {"clear", outfit_clear}, {"find", outfit_find}, {"slots", outfit_slots}, {"status", outfit_status}, {"stand_ins", outfit_stand_ins}});

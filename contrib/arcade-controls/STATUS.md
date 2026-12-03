@@ -81,8 +81,9 @@ physical Wallplant and Casper SDK connections.
 ## Mandatory migration checkpoint
 
 The activation candidate remains pinned to da36a698e74865fdcefe11d333ac7e797b7423c1,
-development CI 47019573494. Subsequent migration source is separate from that
-candidate and has not been native-tested.
+development CI 47019573494. Its 177 Windows preflight tests and targeted/portable
+checks pass; runtime packaging remains pending. Subsequent migration source is
+separate from that candidate and has not been native-tested.
 
 Wallplant physical target origin composition now lives in the existing generic
 orientation helper. The retained native wrapper keeps all admission checks and
@@ -94,6 +95,13 @@ policy. The retained C++ comparison covers 30/60/120 Hz, materials, fast arrival
 native slowdown, stops and invalid/interrupted steps: 4,320 comparisons pass.
 It grants no native write, scoring or animation receipt. Physical execution and
 both mandatory standalone feature acceptance gates remain unfinished.
+
+A generic `animation.join` API exposes the existing phase-join helper under
+`skater.animation`, preserving the clip quota and starting no playback. The
+plugin fixture adds continuity, board, quota and permission-denial cases; their
+Windows execution remains pending. Local full-plugin compilation is blocked in
+unchanged console code by missing floating-point `std::from_chars` support.
+This is a build-tool limitation, not a native gameplay result.
 
 ## AC09: native push restored; ownership and capture failures isolated
 
