@@ -26,20 +26,23 @@ namespace dingosdk::arcade_mode::stance_jobs {
 bool start(std::uintptr_t,Owner) noexcept {return false;}
 }
 namespace dingosdk::native_animation_jobs {
+// Keep unexpected native calls fatal at runtime without making the compiler
+// infer that the surrounding production path can never return (MSVC C4702).
+void (*volatile unexpected_native_call)()=std::abort;
 std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph&,const std::array<std::uint32_t,4>&) noexcept {return {};}
 std::optional<NativeBoolObservation> read_occupied_bool(const Job&,const char*,const NativePropertyGuid&) noexcept {return {};}
 NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&,const Graph&,
-    const NativeStateFlowMirrorBinding&,std::uint64_t,bool) noexcept {std::abort();}
+    const NativeStateFlowMirrorBinding&,std::uint64_t,bool) noexcept {unexpected_native_call();return {};}
 NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job&,const std::array<const char*,2>&,
-    const std::array<NativeBoolChange,2>&,std::uint64_t) noexcept {std::abort();}
+    const std::array<NativeBoolChange,2>&,std::uint64_t) noexcept {unexpected_native_call();return {};}
 NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit&,const Job&,const std::array<const char*,2>&,
-    const std::array<NativeBoolChange,2>&,std::uint64_t) noexcept {std::abort();}
+    const std::array<NativeBoolChange,2>&,std::uint64_t) noexcept {unexpected_native_call();return {};}
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,const char*,
-    const NativeClipPoseRequest&,const char*) noexcept {std::abort();}
+    const NativeClipPoseRequest&,const char*) noexcept {unexpected_native_call();return {};}
 ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler&,NativePoseLiveReflection&,
-    const Job&,Submission&,const char*,const NativeClipPoseRequest&,const char*,const NativePropertyGuid&) noexcept {std::abort();}
+    const Job&,Submission&,const char*,const NativeClipPoseRequest&,const char*,const NativePropertyGuid&) noexcept {unexpected_native_call();return {};}
 NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job&,Submission&,
-    const char*,const NativePropertyGuid&,std::uint16_t) noexcept {std::abort();}
+    const char*,const NativePropertyGuid&,std::uint16_t) noexcept {unexpected_native_call();return {};}
 bool observe_graphs(std::uintptr_t,GraphObserver) noexcept{return false;}
 }
 namespace fixture {
@@ -165,6 +168,28 @@ void physical_source_checks() {
         check(poll.wait_for(std::chrono::seconds(2))==std::future_status::ready,
               "controller receipt reads never wait for the animation worker that may need original physics");
         check(poll.get().owner.board==address(board_physics),"nonblocking controller reads retain independently measured bodies");
+        // A queued action cancellation may be promoted by OFF while the same
+        // native worker is occupied. Preserve its original request and clock.
+        StanceTransactionPlan queued;queued.serial=91;
+        queued.owner={owner.entity,owner.core,address(board_physics),0x123000,1};
+        const auto saved_publication=native_port.published;
+        native_port.published.owner=queued.owner;native_port.published.serial=queued.serial;
+        auto cancel_poll=std::async(std::launch::async,[&] {
+            check(native_port.cancel(queued,StanceStop::manual_or_action)==StanceCleanup::pending,
+                  "busy native worker queues known action cancellation");
+            const auto began=native_port.pending_cancel->at;
+            check(native_port.cancel(queued,StanceStop::off)==StanceCleanup::pending &&
+                  native_port.pending_cancel->reason==StanceStop::off &&
+                  native_port.pending_cancel->at==began &&
+                  native_port.pending_cancel->plan.serial==queued.serial,
+                  "queued OFF promotes the same request without extending cleanup");
+            check(native_port.cancel(queued,StanceStop::manual_or_action)==StanceCleanup::pending &&
+                  native_port.pending_cancel->reason==StanceStop::off,
+                  "later action cancellation cannot downgrade queued OFF");
+        });
+        check(cancel_poll.wait_for(std::chrono::seconds(2))==std::future_status::ready,
+              "OFF promotion never waits on the native worker");
+        cancel_poll.get();native_port.pending_cancel.reset();native_port.published=saved_publication;
     }
     auto frame=native_port.frame(owner,native,100);
     check(frame.board_contact && frame.board_contact->source_serial==7 && frame.board_contact->sampled_at==99 &&

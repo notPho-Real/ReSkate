@@ -341,6 +341,12 @@ public:
     template<class Port>
     void restore(StanceStop reason,std::uint64_t now,Port& port) noexcept {
         if(owns_input()){cancel(reason,now,port);return;}
+        if(phase_==StanceTransactionPhase::cleanup && stop_!=StanceStop::off &&
+           stop_!=StanceStop::menu && stop_!=StanceStop::owner_changed) {
+            // Escalate the existing cancellation to full owner restoration.
+            // Neither the original input nor its cleanup timeout is renewed.
+            stop_=reason;cleanup_completion_=false;finish_cleanup(port.cancel(plan_,reason));return;
+        }
         if(!pose_retained_)return;
         pose_retained_=false;stop_=reason;cleanup_completion_=false;
         start_cleanup(now,port.cancel(plan_,reason));

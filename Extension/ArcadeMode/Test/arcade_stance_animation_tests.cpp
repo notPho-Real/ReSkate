@@ -107,7 +107,7 @@ struct Port {
     }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
-void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0) {
+void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,bool cancel_first=false) {
     stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
     f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
     Calls::samples=Calls::commits=Calls::retains=Calls::fault=0;
@@ -157,6 +157,10 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
         for(unsigned step=0;step<hz*2 && input.busy() && input.phase()!=StanceTransactionPhase::faulted;++step) {
             native(true);
             if(toggle==1 && off_phase && !early_off && port.execution.elapsed()>=static_cast<float>(off_phase)) {
+                if(cancel_first) {
+                    input.cancel(StanceStop::manual_or_action,f.now,port);
+                    check(input.phase()==StanceTransactionPhase::cleanup,"competing action starts source restoration");
+                }
                 input.restore(StanceStop::off,f.now,port);early_off=true;
             }
         }
@@ -210,7 +214,7 @@ int main() {
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
-    for(unsigned phase:{2u,20u,24u})scenario(hz,preferred,source,0,phase);
+    for(unsigned phase:{2u,20u,24u})for(bool cancel_first:{false,true})scenario(hz,preferred,source,0,phase,cancel_first);
     {
         using namespace dingosdk::arcade_mode;
         stance_transaction_test::Fixture f;
@@ -228,6 +232,16 @@ int main() {
         bad.transaction.cancel(StanceStop::off,bad.now,bad.port);
         check(bad.transaction.phase()==StanceTransactionPhase::faulted,
               "retained source cannot masquerade as full OFF restoration");
+        stance_transaction_test::Fixture timed;check(timed.start(),"cleanup promotion timeout source");
+        timed.port.cleanup=StanceCleanup::pending;
+        const auto began=timed.now;
+        timed.transaction.cancel(StanceStop::manual_or_action,began,timed.port);
+        timed.transaction.restore(StanceStop::off,began+900,timed.port);
+        timed.transaction.restore(StanceStop::off,began+950,timed.port);
+        check(timed.port.cancels==2,"OFF promotes one existing cancellation exactly once");
+        timed.transaction.update({},began+1001,timed.port);
+        check(timed.transaction.phase()==StanceTransactionPhase::faulted,
+              "late OFF cannot restart the original cleanup deadline");
     }
     {
         using namespace dingosdk::arcade_mode;

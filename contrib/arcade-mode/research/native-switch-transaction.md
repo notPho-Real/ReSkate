@@ -3074,3 +3074,23 @@ port, cleanup integration, support reader and bounded native push path change
 compiled runtime code, and the prior2447ce35 binary cannot exercise them.
 Existing targeted tests precede the runtime build; hardware follows only a
 verified artifact and coordinated handoff.
+
+### OFF promotes an existing cancellation without extending its deadline
+
+A competing action may already be settling an interrupted second toggle when
+OFF arrives. The input owner now promotes that exact cancellation to full native
+restoration. The worker finishes its admitted source and, if needed, invokes the
+same opposite authored transaction to restore the original native convention.
+Both parts retain the first cleanup deadline. Repeated OFF cannot renew it.
+
+The actual adapter likewise promotes a queued cancellation while its animation
+worker is busy; a later action cancellation cannot downgrade OFF. The composed
+lifecycle passes28,946 checks and the actual adapter passes304 checks under strict
+ASan/UBSan. These include both preferences, both initial relative stances,
+30/60/120Hz, early/middle/endpoint interruption and nonblocking queue promotion.
+
+Windows run47074625885 exposed MSVC C4702 in test-only aborting ABI stubs. The
+stubs now call a volatile fatal function pointer, keeping unexpected native
+calls fatal without telling the compiler that production continuation is
+unreachable. Warning policy and production native operations are unchanged.
+A corrected Windows build is required; no failed artifact is eligible for HIL.

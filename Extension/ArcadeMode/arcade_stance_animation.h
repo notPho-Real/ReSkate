@@ -236,9 +236,14 @@ public:
                    !profile_->matches(Actuator::read_properties(job),true)) {fail();return;}
                 if(!restore_step_) {restore_step_=after.native.physics_step;restore_at_=after.native.sampled_at;}
                 else if(after.native.physics_step>restore_step_ && after.native.sampled_at-restore_at_>=50) {
-                    restored_owned_=binding_->mirrored!=binding_->evaluation_mirrored;
-                    if(!restored_owned_)actuator.pose_owner.withdraw();
-                    phase_=Phase::restored;
+                    if(restore_native_after_source_) {
+                        const auto previous=*profile_;
+                        if(!return_to_native(after,previous,at,cleanup_deadline_))fail();
+                    } else {
+                        restored_owned_=binding_->mirrored!=binding_->evaluation_mirrored;
+                        if(!restored_owned_)actuator.pose_owner.withdraw();
+                        phase_=Phase::restored;
+                    }
                 }
             }
             return;
@@ -295,7 +300,13 @@ public:
            now>=requested_at+1000)return StanceCleanup::unavailable;
         if(plan.serial!=plan_.serial || plan.owner!=plan_.owner)return StanceCleanup::unavailable;
         if(phase_==Phase::restored)return cleanup();
-        if(phase_==Phase::restoring || restoration_transition_)return StanceCleanup::pending;
+        if(phase_==Phase::restoring || restoration_transition_) {
+            if(off) {
+                const auto destination=restoration_transition_?plan_.target:plan_.source;
+                restore_native_after_source_=destination!=native_source_;
+            }
+            return StanceCleanup::pending;
+        }
         if(phase_==Phase::failed || now>std::numeric_limits<std::uint64_t>::max()-1000)return StanceCleanup::unavailable;
         if(!profile_ && !retained_source_ && elapsed_==0) {
             phase_=Phase::restored;return StanceCleanup::native_owner_released;
@@ -317,7 +328,7 @@ public:
                 if(goal!=plan_.target || commit_serial_==std::numeric_limits<std::uint64_t>::max())return StanceCleanup::unavailable;
                 ++commit_serial_;profile_.reset();elapsed_=0;
                 endpoint_at_=endpoint_step_=stable_at_=stable_step_=0;
-                graph_job_=0;commit_pending_=false;restoration_transition_=true;
+                graph_job_=0;commit_pending_=false;restoration_transition_=true;cleanup_deadline_=plan_.deadline;
                 observation_.cancelled=true;phase_=Phase::requested;return StanceCleanup::pending;
             }
             profile_=StancePoseProfile{source,source.opposite(),previous.view,previous.target_mirrored(),previous.board_backwards};

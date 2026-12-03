@@ -221,6 +221,8 @@ struct NativeStancePort {
         // Only the current journal transaction can queue this withdrawal.
         // A repeated poll cannot change its source, serial or cleanup deadline.
         if(!pending_cancel)pending_cancel=Cancellation{plan,reason,GetTickCount64()};
+        else if(reason==StanceStop::off || reason==StanceStop::menu || reason==StanceStop::owner_changed)
+            pending_cancel->reason=reason;
         return StanceCleanup::pending;
     }
     void consume_cancel() noexcept {
