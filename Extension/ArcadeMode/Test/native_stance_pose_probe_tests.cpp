@@ -187,7 +187,7 @@ ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& s
         const Job& job,Submission& submission,const char* name,const NativeClipPoseRequest& request,
         const char* parent,const NativePropertyGuid& source_guid,NativePoseParentPolicy policy) noexcept {
     using namespace pose_fixture;++reverse_samples;
-    check(policy==NativePoseParentPolicy::inherit,"paired return inherits the native parent frame");
+    check(policy==probe().actuator.pose_owner.parent_policy(),"return preserves its exact owned parent policy");
     check(source_guid==NativePropertyGuid{0x40416a72,0xd2732219,0x726a4140,0x73d21922} &&
           request.mirrored==probe().profile->clip_mirrored() &&
           (request.parent_guid!=NativePropertyGuid{})==probe().profile->clip_parent_conversion(),
