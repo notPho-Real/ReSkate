@@ -2782,3 +2782,9 @@ registers a callback10E9620 that reports70/71/72; it does not commit them.
 The interface slot18 reaches the deleting destructor10E6A00, not a stance
 setter. These paths therefore do not supply an authenticated physical handback.
 No new wrapper writes or hooks were added.
+
+The actual production adapter also passes254 ASan/UBSan checks with only OS,
+logging and unused profile-declaration boundaries. It retains the exact
+airborne owner step while its ground frame remains unavailable, accepts new
+landing evidence and withdraws both receipts on OFF. The existing test's mixed
+auto declaration was separated for different pointer/integer widths.

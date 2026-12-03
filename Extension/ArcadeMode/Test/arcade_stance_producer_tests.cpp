@@ -111,7 +111,8 @@ void physical_source_checks() {
     check(contact_subscription && contact_owner==owner,"actual port acquires one owner-scoped native contact subscription");
     const auto acquired=native_contacts::acquisitions;tick(owner.base,true);
     check(native_contacts::acquisitions==acquired,"repeated client ticks reuse the existing native subscription");
-    const auto original_subscription=contact_subscription,original_entity=owner.entity;
+    const auto original_subscription=contact_subscription;
+    const auto original_entity=owner.entity;
     const auto released=native_contacts::releases;
     ++owner.entity;tick(owner.base,true);
     check(native_contacts::releases==released+1 && contact_subscription!=original_subscription && contact_owner==owner,
@@ -183,8 +184,26 @@ void physical_source_checks() {
     ++epoch.physics_step;++epoch.sampled_at;epoch.flip.step=epoch.physics_step;observe_physics(owner,epoch,true,1.f/60);
     check(native_port.frame(owner,epoch,epoch.sampled_at).board_contact.has_value(),
           "new owner epoch requires a new subscription and later original physics observation");
-    cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token,
-                   "OFF releases the native contact subscription and owner epoch");
+    auto airborne=epoch;++airborne.physics_step;++airborne.sampled_at;
+    airborne.airborne=true;airborne.flip.state=200;airborne.flip.step=airborne.physics_step;
+    observe_physics(owner,airborne,true,1.f/60);
+    const NativeInputOwner clock_owner{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+    check(physical_source.owner_observation(clock_owner,airborne.generations.owner,airborne.sampled_at)==airborne,
+          "actual original callback retains the exact owner clock through a native airborne action");
+    const auto airborne_frame=native_port.frame(owner,airborne,airborne.sampled_at);
+    check(!airborne_frame.owner.board && !airborne_frame.board_contact && !airborne_frame.physical.native_support,
+          "retained airborne ownership cannot populate a ground transaction frame");
+    check(!physical_source.owner_observation(clock_owner,airborne.generations.owner,
+          airborne.sampled_at+InputTiming::native_sample_lease_ms+1),
+          "actual owner receipt expires without another native step");
+    auto landing=airborne;++landing.physics_step;++landing.sampled_at;
+    landing.airborne=false;landing.flip.state=100;landing.flip.step=landing.physics_step;
+    observe_physics(owner,landing,true,1.f/60);
+    check(native_port.frame(owner,landing,landing.sampled_at).owner.board==address(board_physics),
+          "new original landing restores separately measured grounded evidence");
+    cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token &&
+                   !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at),
+                   "OFF releases contacts and both ground and native-action owner observations");
     native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;
     }
 }
