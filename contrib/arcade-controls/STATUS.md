@@ -155,6 +155,19 @@ the retained compiled C++ tables in the actual Luau VM; all three generator test
 pass and the historical C++ output is unchanged. No new motion or game asset is
 introduced. This migrates data, not live pose solving or physical support.
 
+The existing animation sampler now exposes placement-relative native rig
+composition for the pose policy, without duplicating the skeleton in Luau or
+changing recorded root data. API and host-fixture compilation passes; Windows
+fixture execution is pending for this subsequent dependency. The running
+9746b73f build does not include this later sampler addition.
+
+The next authoring dependency exposes the existing two-bone reach, support-height
+fit, composed turns and phase baker through bounded `animation.solve` and
+`animation.bake` operations. Placement and limb lengths remain protected; both
+use the existing animation permission and clip cache. Production/API and actual
+host fixtures compile with warnings as errors. Host execution and the new
+runtime build remain pending; this is not live Casper or physical acceptance.
+
 Next connections remain live pose authoring, physical balance/drag and native
 scoring for Casper, plus physical query/plant/hold/rebound for Wallplants. Both
 must run in the standalone plugin with historical C++ mode OFF before owner testing.

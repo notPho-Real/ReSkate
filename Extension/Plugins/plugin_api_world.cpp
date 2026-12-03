@@ -1491,12 +1491,18 @@ struct WorldApi {
         lua_pushnumber(L, (joint.scale[0] + joint.scale[1] + joint.scale[2]) / 3);
         lua_setfield(L, -2, "scale");
     }
-    // sample(clip, joint, seconds): the joint in its parent's frame at that time, {position, rotation, scale}.
-    // sample(clip, {joint, ...}, seconds): {[joint] = {position, rotation, scale}, ...} from one sampling of the
+    // sample(clip, joint, seconds[, space]): {position, rotation, scale}.
+    // space defaults to "parent"; "placement" composes the native rig with its
+    // root/placement removed, for pose authoring. The board already uses that
+    // frame. Neither form changes the cached clip or its native owner.
+    // sample(clip, {joint, ...}, seconds[, space]): {[joint] = {position, rotation, scale}, ...} from one sampling of the
     // clip, keyed by each joint as given; a joint the clip does not hold is left out.
     static int animation_sample(lua_State* L) {
         auto& plugin = animating(L, "reskate.animation.sample");
         const auto clip = clip_at(L, plugin, 1);
+        const std::string space = luaL_optstring(L, 4, "parent");
+        if (space != "parent" && space != "placement") luaL_argerror(L, 4, "parent or placement space");
+        const bool placement = space == "placement";
         const bool many = lua_istable(L, 2);
         std::vector<std::uint16_t> joints;
         if (many) {
@@ -1531,8 +1537,13 @@ struct WorldApi {
                 sampled = true;
                 pose.resize(clip->joints);
                 clip->sample(at, pose);
+                if (placement) {
+                    if (clip->joints != anim_studio::skeleton_joints)
+                        luaL_argerror(L, 1, "placement sampling needs the native skater rig");
+                    pose[0] = pose[anim_studio::placement_joint] = anim_studio::Joint{};
+                }
             }
-            out = pose[joint];
+            out = placement ? anim_studio::world(pose, joint) : pose[joint];
             return true;
         };
         anim_studio::Joint out;
@@ -1605,6 +1616,183 @@ struct WorldApi {
         }
         lua_pushnumber(L, sample->age); lua_setfield(L, -2, "age");
         return 2;
+    }
+    // solve(clip, at, operations): a new two-frame pose clip, using the existing
+    // native-rig authoring solver. Commands act in the placement frame; native
+    // root/placement and bone lengths remain unchanged. This grants no playback.
+    static int animation_solve(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.solve");
+        const auto source = clip_at(L, plugin, 1);
+        const double at = luaL_checknumber(L, 2);
+        if (source->joints != anim_studio::skeleton_joints || source->empty())
+            luaL_argerror(L, 1, "a clip with the native skater rig");
+        if (!std::isfinite(at) || at < 0 || at > source->duration())
+            luaL_argerror(L, 2, "a time within the source clip");
+        luaL_checktype(L, 3, LUA_TTABLE);
+        const auto count = lua_objlen(L, 3);
+        if (count > 64) luaL_argerror(L, 3, "at most 64 pose operations");
+        constexpr std::size_t bytes = 2 * (anim_studio::skeleton_joints + 1) * 40;
+        if (bytes > plugin.limits_.clip_bytes - std::min(plugin.clip_bytes_, plugin.limits_.clip_bytes))
+            luaL_error(L, "not enough room in the plugin's clip cache");
+        namespace author = anim_studio::motion_authoring;
+        std::vector<anim_studio::Joint> pose(source->joints);
+        source->sample(static_cast<float>(at), pose);
+        const auto root = pose[0], placement = pose[anim_studio::placement_joint];
+        pose[0] = pose[anim_studio::placement_joint] = anim_studio::Joint{};
+        anim_studio::Joint board;
+        const bool has_board = source->sample_board(static_cast<float>(at), board);
+        const auto vector_field = [&](int table, const char* name) {
+            lua_getfield(L, table, name);
+            const auto v = position_of(L, lua_gettop(L), name); lua_pop(L, 1);
+            for (const auto component : v) if (std::abs(component) > 10)
+                luaL_error(L, "pose coordinates are at most 10 m on each axis");
+            return v;
+        };
+        const auto rotation_field = [&](int table) {
+            lua_getfield(L, table, "rotation");
+            const auto q = quaternion_at(L, lua_gettop(L)); lua_pop(L, 1);
+            float norm = 0;
+            for (const auto component : q) norm += component * component;
+            if (!std::isfinite(norm) || norm < .5f || norm > 1.5f)
+                luaL_error(L, "a pose rotation must normalize to a finite unit quaternion");
+            return q;
+        };
+        const auto joint_field = [&](int table) {
+            lua_getfield(L, table, "joint"); const auto joint = clip_joint(L, lua_gettop(L)); lua_pop(L, 1);
+            if (joint == 0 || joint == anim_studio::placement_joint ||
+                (joint != anim_studio::board_joint && joint >= pose.size()))
+                luaL_error(L, "pose operations cannot edit placement or absent joints");
+            if (joint == anim_studio::board_joint && !has_board)
+                luaL_error(L, "the source has no board track");
+            return joint;
+        };
+        const auto chain_field = [&](int table) {
+            lua_getfield(L, table, "chain"); luaL_checktype(L, -1, LUA_TTABLE);
+            if (lua_objlen(L, -1) != 3) luaL_error(L, "a limb has three joints");
+            std::array<std::uint16_t, 3> chain{};
+            for (int j = 0; j < 3; ++j) {
+                lua_rawgeti(L, -1, j + 1); chain[j] = joint_of(L, lua_gettop(L)); lua_pop(L, 1);
+                if (chain[j] < 2 || chain[j] >= pose.size()) luaL_error(L, "a limb needs body joints");
+            }
+            lua_pop(L, 1);
+            if (anim_studio::parent(chain[2]) != chain[1] || anim_studio::parent(chain[1]) != chain[0])
+                luaL_error(L, "a limb follows the native parent hierarchy");
+            return chain;
+        };
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, 3, static_cast<int>(i)); luaL_checktype(L, -1, LUA_TTABLE);
+            const int op = lua_gettop(L);
+            lua_getfield(L, op, "op"); const std::string name = luaL_checkstring(L, -1); lua_pop(L, 1);
+            if (name == "move") {
+                const auto joint = joint_field(op);
+                // Only the existing movable editor joints may translate; limbs
+                // keep their native lengths even through unreachable targets.
+                const auto* editable = anim_studio::editable(joint);
+                if (joint != anim_studio::board_joint && (!editable || !editable->moves))
+                    luaL_error(L, "only movable editor joints take offsets");
+                auto& target = joint == anim_studio::board_joint ? board : pose[joint];
+                target.position = author::add(target.position, vector_field(op, "offset"));
+            } else if (name == "turn" || name == "rotation") {
+                const auto joint = joint_field(op); const auto q = rotation_field(op);
+                if (joint == anim_studio::board_joint)
+                    board.rotation = name == "turn" ? anim_studio::normalised(anim_studio::multiply(q, board.rotation)) : q;
+                else if (name == "turn") author::turn(pose, joint, q);
+                else pose[joint].rotation = q; // Parent-local restoration, e.g. a solved wrist.
+            } else if (name == "reach") {
+                const auto chain = chain_field(op);
+                const auto target = vector_field(op, "target"), pole = vector_field(op, "pole");
+                const auto rotation = rotation_field(op);
+                try { (void)author::reach(pose, chain, target, pole, rotation); }
+                catch (const std::invalid_argument& e) { luaL_error(L, "%s", e.what()); }
+            } else if (name == "lower") {
+                const auto joint = joint_field(op);
+                const auto* editable = anim_studio::editable(joint);
+                if (!editable || !editable->moves || joint == anim_studio::board_joint)
+                    luaL_error(L, "support fitting needs a movable body joint");
+                const auto limit = static_cast<float>(number_option(L, op, "limit", 0, 0, .5));
+                lua_getfield(L, op, "targets"); luaL_checktype(L, -1, LUA_TTABLE);
+                const int list = lua_gettop(L); const auto targets = lua_objlen(L, list);
+                if (targets < 1 || targets > 8) luaL_error(L, "support fitting needs one to eight limbs");
+                std::vector<author::ReachTarget> fit;
+                for (int t = 1; t <= targets; ++t) {
+                    lua_rawgeti(L, list, static_cast<int>(t)); luaL_checktype(L, -1, LUA_TTABLE);
+                    const int item = lua_gettop(L);
+                    fit.push_back({chain_field(item), vector_field(item, "target")}); lua_pop(L, 1);
+                }
+                lua_pop(L, 1);
+                (void)author::lower_for_reach(pose, joint, fit, limit);
+            } else luaL_error(L, "unknown pose operation");
+            lua_pop(L, 1);
+        }
+        pose[0] = root; pose[anim_studio::placement_joint] = placement;
+        auto clip = std::make_shared<anim_studio::Clip>();
+        clip->joints = source->joints; clip->times = {0, 1};
+        clip->frames = pose; clip->frames.insert(clip->frames.end(), pose.begin(), pose.end());
+        if (has_board) clip->board = {board, board};
+        clip->joint_weights = source->joint_weights; clip->turned_only = source->turned_only;
+        for (const auto& value : pose) if (!anim_studio::finite(value)) luaL_error(L, "pose solve produced an invalid joint");
+        if (has_board && !anim_studio::finite(board)) luaL_error(L, "pose solve produced an invalid board");
+        keep_clip(L, plugin, "clip:" + std::to_string(++plugin.recordings_), std::move(clip));
+        return 1;
+    }
+    // bake({{clip, at, time, weight}, ...}[, {hz, ease}]): immutable sampled
+    // poses baked by Animation Studio. Only its editable-joint mask participates
+    // in playback. This creates data, never a second animation player.
+    static int animation_bake(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.bake");
+        luaL_checktype(L, 1, LUA_TTABLE);
+        const int count = lua_objlen(L, 1);
+        if (count < 2 || count > 64) luaL_argerror(L, 1, "two to 64 pose keys");
+        const auto hz_value = number_option(L, 2, "hz", 120, 1, 240);
+        if (std::floor(hz_value) != hz_value) luaL_error(L, "a whole-number bake rate");
+        const auto hz = static_cast<unsigned>(hz_value);
+        bool ease = true;
+        if (!lua_isnoneornil(L, 2)) {
+            luaL_checktype(L, 2, LUA_TTABLE); lua_getfield(L, 2, "ease");
+            if (!lua_isnil(L, -1)) {
+                const std::string name = luaL_checkstring(L, -1);
+                if (name != "smooth" && name != "linear") luaL_error(L, "smooth or linear easing");
+                ease = name == "smooth";
+            }
+            lua_pop(L, 1);
+        }
+        struct SourceKey {std::shared_ptr<const anim_studio::Clip> clip; float at, time, weight;};
+        std::vector<SourceKey> sources;
+        std::size_t frames = 1;
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, 1, i); luaL_checktype(L, -1, LUA_TTABLE); const int key = lua_gettop(L);
+            lua_getfield(L, key, "clip"); const auto source = clip_at(L, plugin, lua_gettop(L)); lua_pop(L, 1);
+            if (source->joints != anim_studio::skeleton_joints || source->empty() || source->board.empty())
+                luaL_error(L, "pose keys need the native skater rig and board track");
+            const auto at = static_cast<float>(number_option(L, key, "at", 0, 0, source->duration()));
+            const auto time = static_cast<float>(number_option(L, key, "time", 0, 0, 15));
+            const auto weight = static_cast<float>(number_option(L, key, "weight", 1, 0, 1));
+            if (sources.empty()) { if (time != 0) luaL_error(L, "a baked phase starts at zero"); }
+            else {
+                if (time <= sources.back().time) luaL_error(L, "pose times increase after float conversion");
+                frames += static_cast<std::size_t>(std::ceil((time - sources.back().time) * static_cast<float>(hz)));
+            }
+            sources.push_back({source, at, time, weight}); lua_pop(L, 1);
+        }
+        const std::size_t bytes = frames * ((anim_studio::skeleton_joints + 1) * 40 + 8)
+            + anim_studio::skeleton_joints * sizeof(float);
+        if (frames > 20000 || bytes > plugin.limits_.clip_bytes - std::min(plugin.clip_bytes_, plugin.limits_.clip_bytes))
+            luaL_error(L, "not enough room in the plugin's clip cache");
+        anim_studio::motion_authoring::Phase phase;
+        phase.name = "Plugin pose phase"; phase.ease = ease;
+        phase.joint_weights.assign(anim_studio::skeleton_joints, 0);
+        for (const auto& joint : anim_studio::editable_joints())
+            if (joint.index < phase.joint_weights.size()) phase.joint_weights[joint.index] = 1;
+        for (const auto& source : sources) {
+            anim_studio::motion_authoring::PoseKey key;
+            key.time = source.time; key.weight = source.weight; key.pose.resize(source.clip->joints);
+            source.clip->sample(source.at, key.pose);
+            if (!source.clip->sample_board(source.at, key.board)) luaL_error(L, "pose key has no board sample");
+            phase.keys.push_back(std::move(key));
+        }
+        auto clip = std::make_shared<anim_studio::Clip>(anim_studio::motion_authoring::bake(phase, hz));
+        keep_clip(L, plugin, "clip:" + std::to_string(++plugin.recordings_), std::move(clip));
+        return 1;
     }
     // join(destination, source, at[, seconds]): a new destination clip whose
     // lead-in starts at the sampled source pose. This prepares data only; it
@@ -4369,7 +4557,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
     add_functions(L, "animation", {{"play", animation_play}, {"stop", animation_stop}, {"playing", animation_playing}, {"replace", animation_replace},
                                    {"record", animation_record}, {"recorded", animation_recorded}, {"forget", animation_forget}, {"trick", animation_trick},
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
-                                   {"sample", animation_sample}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
+                                   {"sample", animation_sample}, {"solve", animation_solve}, {"bake", animation_bake}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
                                    {"join", animation_join}, {"snapshot", animation_snapshot}, {"begin_controlled", animation_begin_controlled},
                                    {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
                                    {"end_controlled", animation_end_controlled},

@@ -7,6 +7,15 @@ in the PR; it is not a prerequisite to preparing the implementation.
 Not submitted. Based on official main `086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa`.
 The historical integration branch is a working reference, not the PR diff.
 
+## Mandatory pose-authoring dependency
+
+The animation SDK group additionally exposes existing bounded pose solving and
+phase baking. Luau selects targets and keys; native Animation Studio retains rig
+composition, limb solving, support-height fit and clip interpolation. Existing
+animation permission, placement protection and clip quota apply. Actual host
+fixtures compile; Windows execution remains pending. This enables mandatory
+Casper migration but does not itself complete physical balance or scoring.
+
 ## Mandatory contribution and playtest scope
 
 The single Arcade Controls contribution and separately installable plugin include

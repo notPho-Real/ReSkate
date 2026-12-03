@@ -29,6 +29,12 @@ requests, bounded native AIR handoff and LB/RB preparation/airborne rotation. So
 cover these connections. They still require exact-package native acceptance;
 a queued request or submission receipt is not proof of successful gameplay.
 
+The pending animation-authoring dependency adds placement-space sampling,
+bounded limb/support solving and native phase baking. These prepare Casper's
+pose data through the existing SDK; they do not yet connect physical balance,
+material drag or scoring. Both required mechanics remain unavailable for owner
+acceptance until their complete standalone gameplay paths are native-tested.
+
 Wallplants and Casper are mandatory in the owner-playtest package and initial
 public POC. Their policy migration is unfinished, and they are temporarily
 disabled only to isolate native activation. This development package is not the

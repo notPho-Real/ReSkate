@@ -1184,6 +1184,13 @@ struct FakeGame final : Game {
         auto clip=std::make_shared<dingosdk::anim_studio::Clip>();
         clip->joints=dingosdk::anim_studio::skeleton_joints;
         clip->times={0,seconds};clip->frames.resize(2*clip->joints);clip->board.resize(2);
+        for(std::size_t frame=0;frame<2;++frame) {
+            const auto first=frame*clip->joints;
+            clip->frames[first].position={13,0,0};
+            clip->frames[first+dingosdk::anim_studio::placement_joint].position={17,0,0};
+            clip->frames[first+dingosdk::anim_studio::hips_joint].position={0,2,0};
+            clip->board[frame].position={0,.1f,0};
+        }
         return PoseSnapshot{clip,9007199254740993ULL,9007199254740995ULL,9007199254740997ULL,9007199254740999ULL,.01};
     }
     std::string leased_clip_owner;
@@ -10065,15 +10072,110 @@ void plugins_animate_the_skater() {
     running(host, "dancer", environment);
 }
 
+void plugins_solve_and_bake_native_pose_data() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    dingosdk::anim_studio::Clip seed;
+    seed.joints=dingosdk::anim_studio::skeleton_joints;
+    seed.times={0,1};seed.frames.resize(seed.joints*2);seed.board.resize(2);
+    for(std::size_t f=0;f<2;++f) {
+        const auto first=f*seed.joints;
+        seed.frames[first].position={13,0,0};seed.frames[first+1].position={17,0,0};
+        seed.frames[first+7].position={0,1,0};seed.frames[first+8].position={.1f,0,0};
+        seed.frames[first+9].position={0,-.4f,.01f};seed.frames[first+10].position={0,-.4f,-.01f};
+    }
+    const auto bytes=dingosdk::anim_studio::clip_bytes(seed);
+    const std::string script=R"(
+        local a=reskate.animation
+        local identity={0,0,0,1}
+        local solved=a.solve("seed.fas",0,{
+            {op="move",joint=7,offset=vector.create(0,-.1,0)},
+            {op="reach",chain={8,9,10},target=vector.create(.1,.25,.1),pole=vector.create(0,0,1),rotation=identity},
+            {op="move",joint="board",offset=vector.create(0,.25,.1)},
+        })
+        local foot=a.sample(solved,10,0,"placement")
+        assert(vector.magnitude(foot.position-vector.create(.1,.25,.1))<.001,"existing native limb solver")
+        assert(a.sample(solved,0,0).position.x==13 and a.sample(solved,1,0).position.x==17,"placement untouched")
+        assert(a.sample(solved,9,0).position==a.sample("seed.fas",9,0).position,"bone lengths retained")
+        assert(a.sample("seed.fas",7,0).position.y==1,"source immutable")
+        local lower=a.solve("seed.fas",0,{{op="lower",joint=7,limit=.15,
+            targets={{chain={8,9,10},target=vector.create(.1,0,0)}}}})
+        local hips=a.sample(lower,7,0,"placement").position.y
+        assert(hips>=.84999 and hips<1,"bounded support height fit")
+        local turned=a.solve("seed.fas",0,{{op="turn",joint=7,rotation={0,1,0,0}}})
+        assert(math.abs(a.sample(turned,8,0,"placement").position.x+.1)<.00001,"placement-space turn")
+        local reset=a.solve(turned,0,{{op="rotation",joint=7,rotation=identity}})
+        assert(math.abs(a.sample(reset,8,0,"placement").position.x-.1)<.00001,"parent-local rotation restoration")
+        for _,ops in {
+            {{op="move",joint=0,offset=vector.zero}},
+            {{op="turn",joint=1,rotation=identity}},
+            {{op="move",joint=9,offset=vector.create(1,0,0)}},
+            {{op="reach",chain={8,10,9},target=vector.zero,pole=vector.zero,rotation=identity}},
+            {{op="lower",joint=7,limit=.51,targets={}}},
+            {{op="turn",joint=7,rotation={1e100,0,0,1}}},
+            {{op="unknown"}},table.create(65,{op="rotation",joint=7,rotation=identity}),
+        } do assert(not pcall(a.solve,"seed.fas",0,ops),"invalid solve must refuse") end
+        assert(not pcall(a.solve,"seed.fas",2,{}),"sample time bounded")
+        local baked=a.bake({{clip="seed.fas",time=0},{clip=solved,time=.5,weight=0}},{hz=120})
+        assert(a.info(baked).frames==61 and a.info(baked).duration==.5,"existing 120 Hz phase baker")
+        local end_foot=a.sample(baked,10,.5,"placement")
+        assert(vector.magnitude(end_foot.position-foot.position)<.00001,"baked endpoint")
+        local middle=a.sample(baked,7,.25).position.y
+        assert(math.abs(middle-.95)<.00001,"baked easing")
+        for _,keys in {{},{ {clip=solved,time=1},{clip=solved,time=2} },
+            {{clip=solved,time=0},{clip=solved,time=0}},
+            {{clip=solved,time=0},{clip=solved,time=16}},
+            {{clip=solved,time=0},{clip=solved,time=1,weight=2}}} do
+            assert(not pcall(a.bake,keys),"invalid bake must refuse")
+        end
+        for _,id in {solved,lower,turned,reset,baked} do a.forget(id) end
+        assert(not pcall(a.sample,solved,7,0),"ordinary cache lifetime")
+        assert(not a.playing(),"authoring never starts playback")
+        reskate.log("pose authoring passed")
+    )";
+    host.apply({package("author",{{manifest_file,manifest(R"("skater.animation")")},{"plugin/main.lua",script},
+        {"seed.fas",std::string(bytes.begin(),bytes.end())}})});
+    check(environment.logged("[author] pose authoring passed"),"bounded existing pose solver and baker\n"+environment.all());
+    host.apply({package("denied",{{manifest_file,manifest("")},{"plugin/main.lua",R"(
+        local ok,why=pcall(reskate.animation.solve,"seed.fas",0,{})
+        assert(not ok and why:find("skater.animation"),tostring(why))
+        ok,why=pcall(reskate.animation.bake,{})
+        assert(not ok and why:find("skater.animation"),tostring(why))
+        reskate.log("authoring denied")
+    )"}})});
+    check(environment.logged("[denied] authoring denied"),"pose authoring permission required\n"+environment.all());
+
+    TestEnvironment limited_environment;
+    Limits limits;limits.clip_bytes=2*(seed.times.size()*seed.joints*40+seed.board.size()*40);
+    Host limited(limited_environment,Side::client,limits);
+    limited.apply({package("limited",{{manifest_file,manifest(R"("skater.animation")")},{"plugin/main.lua",R"(
+        local a=reskate.animation
+        local pose=a.solve("seed.fas",0,{})
+        local ok,why=pcall(a.solve,"seed.fas",0,{})
+        assert(not ok and why:find("clip cache"),"solve checks quota before allocation")
+        ok,why=pcall(a.bake,{{clip="seed.fas",time=0},{clip="seed.fas",time=1}})
+        assert(not ok and why:find("clip cache"),"bake checks quota before dense allocation")
+        a.forget(pose)
+        assert(a.solve("seed.fas",0,{}),"forget releases pose quota")
+        reskate.log("pose quota passed")
+    )"},{"seed.fas",std::string(bytes.begin(),bytes.end())}})});
+    check(limited_environment.logged("[limited] pose quota passed"),"pose cache quota and cleanup\n"+limited_environment.all());
+}
+
 void plugins_snapshot_native_animation() {
     TestEnvironment environment;
     Host host(environment, Side::client);
+    dingosdk::anim_studio::Clip partial;
+    partial.joints=1;partial.times={0,1};partial.frames.resize(2);partial.board.resize(2);
+    const auto partial_bytes=dingosdk::anim_studio::clip_bytes(partial);
     const std::string main=R"(
         local a=reskate.animation
         reskate.console.command("snapshot", "sample", function()
             for _,seconds in {0,-1,16,math.huge,0/0} do
                 assert(not pcall(a.snapshot,seconds),"bounded duration")
             end
+            assert(not pcall(a.sample,"partial.fas",0,0,"placement"),"unknown rig cannot use native hierarchy")
+            assert(a.sample("partial.fas","board",0,"placement"),"board already has a placement frame")
             for i=1,20 do
                 local clip,sample=assert(a.snapshot(15))
                 assert(sample.sequence=="9007199254740993" and sample.owner_episode=="9007199254740995")
@@ -10081,6 +10183,13 @@ void plugins_snapshot_native_animation() {
                 local info=a.info(clip)
                 assert(info.duration==15 and info.frames==2 and info.board)
                 assert(a.sample(clip,"board",0).scale==1)
+                local placed=a.sample(clip,{0,7,10,343,"board"},0,"placement")
+                assert(placed[0].position.x==0 and placed[7].position.y==2)
+                assert(placed[10].position.x==0 and placed[10].position.y==2 and placed[343].position.y==2)
+                assert(math.abs(placed.board.position.y-.1)<.000001,"board stays placement-relative")
+                assert(a.sample(clip,0,0).position.x==13,"query never changes the recorded root")
+                assert(a.sample(clip,10,0,"parent").position.y==0,"default parent-space contract survives")
+                assert(not pcall(a.sample,clip,10,0,"world"),"explicit supported coordinate spaces")
                 a.forget(clip)
                 assert(not pcall(a.info,clip),"snapshot follows ordinary clip lifetime")
             end
@@ -10094,7 +10203,8 @@ void plugins_snapshot_native_animation() {
             reskate.log("missing passed")
         end)
     )";
-    host.apply({package("snapshot", {{manifest_file,manifest(R"("console", "skater.animation")")},{"plugin/main.lua",main}})});
+    host.apply({package("snapshot", {{manifest_file,manifest(R"("console", "skater.animation")")},{"plugin/main.lua",main},
+        {"partial.fas",std::string(partial_bytes.begin(),partial_bytes.end())}})});
     host.run_console("snapshot");
     check(environment.logged("[snapshot] snapshot passed"),"snapshot format, duration and budget\n"+environment.all());
     environment.now+=1001;environment.fake.snapshot_available=false;
@@ -10103,6 +10213,7 @@ void plugins_snapshot_native_animation() {
     const auto calls=std::count(environment.fake.calls.begin(),environment.fake.calls.end(),"snapshot");
     host.apply({package("denied", {{manifest_file,manifest(R"("console")")},{"plugin/main.lua",R"(
         assert(not pcall(reskate.animation.snapshot),"animation permission required")
+        assert(not pcall(reskate.animation.sample,"game:sample",10,0,"placement"),"sampling permission first")
         reskate.log("snapshot denied")
     )"}})});
     check(environment.logged("[denied] snapshot denied") && std::count(environment.fake.calls.begin(),environment.fake.calls.end(),"snapshot")==calls,
@@ -11555,6 +11666,7 @@ int main() {
         run(plugins_server_copies_show_cards_and_polls);
         run(plugins_animate_the_skater);
         run(plugins_snapshot_native_animation);
+        run(plugins_solve_and_bake_native_pose_data);
         run(plugins_borrow_controlled_animation);
         run(plugins_preload_clips_and_sounds);
         run(plugins_play_their_own_sounds);

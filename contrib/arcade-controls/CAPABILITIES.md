@@ -102,6 +102,32 @@ The SDK receipt accepts a bounded caller-selected duration; the plugin will own
 the gameplay choice. This internal extraction exposes no new Luau writer and
 does not establish migrated physical Wallplant acceptance.
 
+## Generic pose solving and phase baking
+
+`animation.solve(clip, at, operations)` samples an immutable native-rig clip into
+a new two-frame pose clip. At most 64 ordered operations reuse Animation Studio:
+`move` (existing movable editor joints only), `turn` (placement-space delta),
+`rotation` (parent-local replacement), `reach` (authenticated rig chain, fixed
+bone lengths), and `lower` (one to eight chains, at most 0.5 m support fit).
+Root and placement cannot be edited and are restored unchanged. Targets and
+offsets are finite and bounded to 10 m per axis. These are authored pose values,
+not native contacts or physical support. A missing board track cannot be invented.
+
+`animation.bake({{clip, at, time, weight}, ...}, {hz, ease})` reuses the existing
+phase baker. Two to 64 keys start at zero and increase within 15 seconds; rate is
+1–240 Hz (default 120), easing is smooth or linear. It preserves the SDK's
+editable-joint mask and bounded weight envelope. Every source needs the native
+rig and board track. Dense allocation is checked against the existing clip quota
+first. Both calls require `skater.animation`; returned clips use ordinary
+forget/unload cleanup. Neither call starts playback or grants game-state writes.
+
+The actual host fixtures cover reach, support fit, turns, parent restoration,
+immutable input/root, native bone lengths, baked endpoints, invalid chains and
+arguments, cache refusal/release and permission denial. API and fixture compile
+locally with warnings as errors; Windows execution is pending. Casper selection
+and key construction remain plugin responsibilities, with physical support and
+score authority separately authenticated.
+
 ## Generic clip phase join
 
 `reskate.animation.join(destination, source, at[, seconds])` reuses the existing
@@ -196,6 +222,18 @@ remain to wire. The actual production bridge now passes 43 checks, including
 owner replacement, nonfinite/incomplete poses and independent clip lifetime.
 The API and plugin host fixture compile with warnings as errors. Full Windows
 host execution and native plugin use remain pending.
+
+## Placement-relative pose sampling
+
+The existing `animation.sample` accepts an optional fourth argument:
+`"parent"` (unchanged default) or `"placement"`. Placement sampling reuses the
+native rig composition with recorded root/placement removed, as the retained
+Casper authoring path already does. The board is already in that frame.
+Cached clips remain unchanged. Body composition requires the supported native
+rig; unknown clip hierarchies are refused instead of guessed. Permission remains
+`skater.animation`. API and host-fixture compilation passes with warnings as
+errors; full Windows fixture execution is pending. This supplies pose data,
+not physical support or a new animation player.
 
 ## Capability matrix
 
