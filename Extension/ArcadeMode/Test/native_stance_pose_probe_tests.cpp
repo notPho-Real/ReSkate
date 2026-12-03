@@ -691,6 +691,46 @@ int main() {
         mode_on=false;changed_property=0;cancel();tick();
     }
     using namespace dingosdk::arcade_mode;
+    // S35 entered before a fresh graph observation. The old Regular-only
+    // fallback cancelled Goofy while the explicit source profile was absent.
+    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true}) {
+        pose_fixture::original_clock=10000;mode_on=false;level_active=true;property_mode=3;changed_property=0;
+        target[0]=1;put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
+        put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+        pair_published=false;graph_publishes_property=false;graph_mirrored=false;
+        fault=live_fault=graph_fault=commit_fault=retention_fault=0;
+        samples=graph_commits=commits=reverse_samples=0;off_during_pair=false;
+        probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;
+        probe().commit_quarantined=false;
+        const RidingStance initial{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
+            relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+        const bool mirrored=goofy?relative:!relative;
+        explicit_properties=std::array<bool,5>{goofy,mirrored,mirrored,false,relative};
+        pose(rig_bodies,address(rig_physics),16,initial.leading()==RidingFoot::left?.3f:-.3f);
+        pose(rig_bodies,address(rig_physics),20,initial.leading()==RidingFoot::left?-.3f:.3f);
+        observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observation().latest.at=GetTickCount64()-93;
+        check(begin(100,false,false,true,true,true,true,true,true,true),"S35 admits the original fresh source");
+        const auto deadline=probe().until.load(),admitted=probe().admitted_step;
+        pose_fixture::original_clock+=74; // The same original sample is now167ms old.
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
+        for(unsigned poll=0;poll<3;++poll) {
+            client.graph(graph_job(job));Original pre_source_submission;client.visit(job,pre_source_submission);++job.serial;
+            check(pre_source_submission.calls==1 && !samples && !commits && !graph_commits &&
+                  !probe().profile && !probe().graph_source_known && !probe().failed && !probe().restore_only &&
+                  probe().elapsed==0 && probe().until.load()==deadline && probe().admitted_step==admitted &&
+                  probe().rows[probe().count-1].waiting_physics,
+                  "pre-profile polling cannot apply the legacy Regular tuple or extend admission");
+        }
+        pose_fixture::original_clock+=1000/hz;
+        observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
+        client.graph(graph_job(job));Original fresh_source_submission;client.visit(job,fresh_source_submission);
+        check(fresh_source_submission.calls==1 && samples==1 && !probe().failed && probe().profile &&
+              probe().profile->source==initial && probe().profile->target==initial.opposite() &&
+              probe().graph_source_known && probe().until.load()==deadline && !commits && !graph_commits,
+              "the first fresh graph captures the actual source and starts the authored clip once");
+        cancel();tick();explicit_properties.reset();
+    }
     // Native results and physical poses here are fixture inputs, not native
     // acceptance. The actual controller must wait for each original physical
     // endpoint before committing, keep its source through the reverse blend,

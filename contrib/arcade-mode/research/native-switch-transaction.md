@@ -3539,3 +3539,42 @@ Private capture SHA256:
 474b5cdea928712fe4ae7c693a7c9e39d07f59133df139fcabdd70d9a8ce36bc.
 Closure SHA256:
 1cae888427a10a8c30473003a99918a07f7eaf3e64eb9f71a6288a89b626a9d7.
+
+### S35 defers source matching until the explicit profile exists
+
+The exact4b39a316 development DLL (SHA256
+665b77e9107ceeaaf012ef6433a4debafa7600b15ad8e0d0fcc31fb53d6b9f67)
+passed CI47160662536:60 targeted and150 Windows preflight tests. A coordinated
+single Goofy trial verified the loaded DLL, selected native level and local
+owner. The stationary negative passed. All250 current/default source-root
+observations succeeded, including the unnamed channels; this closes the
+reader availability question without establishing a stance actuator.
+
+The moving request produced125 original pose and125 graph records, but zero
+profile captures, clip attempts or commitments. Its first physics observation
+was167ms old, so the existing pre-execution wait correctly forwarded native
+work. The following source check nevertheless used the legacy Regular-only
+fallback before a profile existed. It rejected Goofy and latched restoration,
+preventing subsequent fresh graph callbacks from capturing the source. The
+conditional destination push was withheld. No timing window was enlarged.
+
+The profile-driven experiment now waits for its fresh owned graph profile
+before checking that profile's source tuple. The legacy one-direction path
+retains its existing check. Owner/view, geometry, post-start freshness,
+cancellation and the original deadline remain enforced. A production-path
+regression reproduces the167ms pre-profile delay for both preferences and both
+directions at30/60/120Hz: it fails before the fix and passes afterward.
+The full focused diagnostic reports721712 checks under strict warnings,
+ASan and UBSan. These fixtures do not establish native gameplay.
+
+RouteC remains selected; its shared authored-clip and paired native commitment
+interfaces are unchanged. The next required compiled trial tests actual
+admission/advancement and the physical commitment/push result. Production RT
+and downstream consumer qualification remain unavailable.
+
+S35 closed normally with exact installation, preferences, score pack and plugin
+metadata restored. All233 prior rollback sets plus the new snapshot remain.
+Closure SHA25631afe11a4e053d31745cbac1274d32856cee0970674afcbcd4ea33333016b381;
+final preservation SHA2563d1db044edfd9d6d0023ed61856168b561418d4ff5af7b55995f287595132ea1.
+The retained capture review and build necessity are under
+S35-owned-source-frame in the private Switch evidence directory.

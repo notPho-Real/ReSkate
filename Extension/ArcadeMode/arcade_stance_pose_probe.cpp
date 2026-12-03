@@ -398,8 +398,11 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
        ((p.commit_requested && !p.graph_source_known) || row.before.sequence<=p.admitted_step || !riding(job.owner,row.before,now)))row.waiting_physics=true;
     else if(!p.restore_only && !riding(job.owner,row.before,now)) {p.failed=true;p.restore_only=true;}
     if(!p.level)p.level=job.level_epoch;
+    // The profile transaction must first capture its explicit source in a
+    // fresh owned graph callback. Its pre-execution wait cannot use the
+    // legacy single-direction experiment's Regular-only fallback.
     if(p.commit_requested && !p.committed &&
-       (!p.source_matches(row.properties_before,job.native.view) ||
+       (((!p.round_trip || p.profile) && !p.source_matches(row.properties_before,job.native.view)) ||
         (p.source_view && p.source_view!=job.native.view))) {p.failed=true;p.restore_only=true;}
     const auto next=p.elapsed+job.native.delta;
     bool finishing=p.commit_requested && p.committed && !p.restoration_forwarded;
