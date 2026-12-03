@@ -38,6 +38,8 @@ the historical C++ mode disabled.
 The Wallplant qualification/response policy has been ported and compared offline
 with the retained implementation. It is not connected to native plant/hold/rebound
 execution yet and is excluded from the activation-isolation ZIP until connected.
+The native hold/return ownership mechanism has been extracted for reuse without
+changing the historical 160 ms hold or its physical publication checks.
 Casper balance admission, material selection, per-step drag and branch selection
 match the retained policy in 5,040 offline comparisons. Native slowdown is credited rather than
 compensated by acceleration. They are not yet connected to the owned native

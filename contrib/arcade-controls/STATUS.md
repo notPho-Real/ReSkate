@@ -121,6 +121,16 @@ preserved. Both processes are stopped and the hardware lease is revoked.
 Closure SHA256:
 76f47323022483fad47355d1f47cc6f39dc2374007b93c21e5e1c4fda8aee6ca.
 
+## Native contact hold migration checkpoint
+
+The existing physical hold/return continuity now lives in the generic native
+`ContactHoldContinuity` helper. The Wallplant wrapper still supplies its accepted
+160 ms duration and preserves its complete command. Native owner, original-step,
+stance/selection, contact-to-AIR generations, release grace and cancellation
+checks are unchanged. The helper admits neither input nor geometry or physical
+writes. Retained hold, runtime, combo, controller-publication and Luau-policy
+fixtures pass. The plugin query/plant/rebound connection is still required.
+
 ## Casper Luau and native-pose checkpoint
 
 Luau phase migration is committed in 6ede32256c9ec8697462f8cf5805d426ae23e3c2.
@@ -151,9 +161,15 @@ Full Windows compilation passed in CI 47032351722 on 2bd1eda7. The production
 bridge test passed; 173 of 174 integration tests passed. The host fixture failed
 because its shortened test clip retained only one sample. The fixture now includes
 an intermediate sample, preserving the existing minimum-two-frame trim contract.
-This is a test-data correction; runtime source is unchanged. Requalification
-on 5ad94f9dbd31adaf2bd7288ce5735ea74dd1aff7 is running in CI 47038170242.
-Targeted, macOS and Linux checks passed; Windows compilation/tests remain pending.
+This is a test-data correction; runtime source is unchanged. Development
+CI 47038170242 passed on 5ad94f9dbd31adaf2bd7288ce5735ea74dd1aff7:
+runtime compilation, 177 Windows preflight tests, targeted/macOS/Linux checks
+and Deck packaging. It skipped full integration tests and release eligibility;
+the corrected host fixture still needs that gate. Runtime artifact 15688104156
+and Deck artifact 15688435207 are development outputs, not owner candidates.
+
+The new snapshot and generic native contact-continuity changes are batched for
+a full integration run. No hardware trial is needed for this extraction alone.
 
 Casper branch selection is now in Luau too: Manual entry, held flip exit and
 direct return preserve the retained branch/context/generation checks. The actual

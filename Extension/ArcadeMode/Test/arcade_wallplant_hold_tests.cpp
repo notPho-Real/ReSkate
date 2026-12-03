@@ -126,5 +126,30 @@ int main() {
     check(!wallplant_hold_anchor_current(anchored,{std::numeric_limits<float>::quiet_NaN(),0,0}),"nonfinite root rejects");
     anchored.anchor_verified=false;
     check(!wallplant_hold_anchor_current(anchored,{0,0,0}),"unverified anchor rejects");
+    // Callers choose bounded hold duration; the native ownership proof stays
+    // identical. The historical wallplant wrapper continues to choose 160 ms.
+    for(const auto duration:{50ULL,160ULL,300ULL})for(const auto hz:{30,60,120}) {
+        dingosdk::skater_control::ContactHoldContinuity generic;
+        auto receipt=dingosdk::skater_control::ContactHoldReceipt{true,c.native,c.input_sequence,c.contact,c.issued_at};
+        receipt.native.physics_seconds=1.f/static_cast<float>(hz);
+        check(generic.begin(receipt,1000,duration),"bounded caller-selected duration");
+        check(generic.deadline()==1000+duration,"native service does not choose gameplay duration");
+        const auto grace=static_cast<std::uint64_t>(std::ceil(receipt.native.physics_seconds*1000.0));
+        check(generic.target_expiry()==1000+duration+grace,"original cadence determines dispatch grace");
+        // Renew observation, never the fixed deadline, throughout a longer hold.
+        auto frame=receipt.native;
+        for(std::uint64_t offset=25;offset<=duration;offset+=25) {
+            frame.physics_step++;frame.sampled_at=1000+offset;
+            check(generic.observe(frame,1000+offset),"current original owner during hold");
+            check(generic.deadline()==1000+duration,"observation cannot renew target duration");
+        }
+        check(generic.release_due(1000+duration),"one original release boundary");
+        generic.cancel("off");check(!generic.active()&&!generic.command(),"cancel clears generic receipt");
+        check(!generic.begin(receipt,1000,0)&&!generic.begin(receipt,1000,1001),"unbounded duration refused");
+        receipt.submitted=false;check(!generic.begin(receipt,1000,duration),"no hold from an unsubmitted request");
+    }
+    check(hold.begin(c,1000),"legacy command cleanup setup");
+    auto wrong=c.native;wrong.owner.entity++;
+    check(!hold.observe(wrong,1000)&&!hold.command(),"legacy receipt clears on generic rejection");
     std::cout<<checks<<" wallplant hold checks passed\n";
 }

@@ -62,6 +62,14 @@ It reuses the current permission, cache quota, call budget and observation lease
 editors can use it without gameplay policy or a second recording slot. Production
 bridge checks pass; full Windows and native plugin validation remain pending.
 
+The existing physical hold/return continuity now lives in the generic native
+`ContactHoldContinuity` helper. The Wallplant wrapper still supplies its accepted
+160 ms duration and preserves its complete command. Native owner, original-step,
+stance/selection, contact-to-AIR generations, release grace and cancellation
+checks are unchanged. The helper admits neither input nor geometry or physical
+writes. Retained hold, runtime, combo, controller-publication and Luau-policy
+fixtures pass. The plugin query/plant/rebound connection is still required.
+
 ## Architecture cover note
 
 Alternative control systems need physical input history and native action

@@ -88,6 +88,20 @@ composition helper. The original admission checks and calculated targets are
 unchanged; production wrapper fixtures verify rigid scene transformations.
 This internal extraction grants no plugin physics authority.
 
+## Generic native contact continuity
+
+The existing physical hold/return continuity now lives in the generic native
+`ContactHoldContinuity` helper. The Wallplant wrapper still supplies its accepted
+160 ms duration and preserves its complete command. Native owner, original-step,
+stance/selection, contact-to-AIR generations, release grace and cancellation
+checks are unchanged. The helper admits neither input nor geometry or physical
+writes. Retained hold, runtime, combo, controller-publication and Luau-policy
+fixtures pass. The plugin query/plant/rebound connection is still required.
+
+The SDK receipt accepts a bounded caller-selected duration; the plugin will own
+the gameplay choice. This internal extraction exposes no new Luau writer and
+does not establish migrated physical Wallplant acceptance.
+
 ## Generic clip phase join
 
 `reskate.animation.join(destination, source, at[, seconds])` reuses the existing
