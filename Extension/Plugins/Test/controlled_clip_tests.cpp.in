@@ -28,6 +28,7 @@ bool local_throwdown_active() { return throwdown; }
 namespace dingosdk::skater_animation {
 std::optional<NativePose> seed;
 std::optional<NativePose> native_pose() { return seed; }
+std::optional<PoseObservation> pose_observation() { return {}; }
 std::optional<Play> active;
 std::optional<PlaybackFrame> sampled;
 std::uint64_t serial{}, ticket{};
@@ -159,6 +160,27 @@ int main() {
         const auto final=bridge.begin_controlled_clip("new",first,.15f,0,false,why);
         bridge.stop_clip("new");
         check(final && !player::active,"stop/unload releases current borrowed player");
+        // The same player also carries a physical contact's clip. Ordinary
+        // playback and unload must respect that distinct owner and ticket.
+        player::play(player::Play{first});
+        const auto contact=player::ticket;
+        bridge.contact_clip_=plugins::Bridge::ContactClip{"contact",{},7,contact,1160,40,first};
+        check(!bridge.play_clip("other",second,1,.15f,false,0,false,false).empty(),
+            "ordinary playback cannot steal a foreign contact clip");
+        bridge.stop_clip("other");
+        bridge.end_contact_clip("contact",contact+1);
+        check(player::active && player::ticket==contact && bridge.contact_clip_,
+            "foreign or mismatched release preserves the planted clip");
+        bridge.stop_clip("contact");
+        check(!player::active && !bridge.contact_clip_,"owner unload releases its planted clip");
+        player::play(player::Play{first});
+        bridge.contact_clip_=plugins::Bridge::ContactClip{"contact",{},8,player::ticket,1160,40,first};
+        player::play(player::Play{second});
+        const auto successor=player::ticket;
+        bridge.stop_clip("contact");
+        check(player::active && player::ticket==successor && !bridge.contact_clip_,
+            "expired contact cleanup cannot cancel a successor player");
+        player::play(std::nullopt);
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
     std::cout<<checks<<" production controlled-clip bridge checks passed\n";
 }

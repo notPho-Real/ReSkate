@@ -7,11 +7,20 @@ CI `47102853518`; standalone plugin ZIP SHA-256
 `59e5970eb222b8fa8e7a584e21e3bc7c7a2759a72abb2c851f537d4588d63300`.
 Wallplant physical dispatch and native contact-aligned clip ownership are now
 connected alongside Casper. Policy, targeted, Linux integration, macOS and
-Windows gameplay preflight pass. The runtime build's early `crash_report` gate
-fails; the preceding `b753ba05` run reproduced the same failure even though its
-runtime compiled and the other 174 integration tests passed. A focused fixture
-diagnostic distinguishes startup/exit failures from actual handler chaining.
-No native acceptance or owner-ready candidate is claimed.
+Windows gameplay preflight pass. The runtime DLL also compiled, but packaging
+was blocked by two integration-test failures: the crash fixture exited before
+its expected handler result, and the controlled-clip fixture accidentally
+extracted unrelated new contact methods without their dependencies.
+
+The controlled-clip fixture now has explicit source boundaries, includes the
+shared contact cleanup, and passes 47 actual-bridge ownership checks locally.
+Windows preflight now builds/runs it so this failure cannot hide until full
+integration. The 10 CI-policy checks and build-target contract also pass locally.
+No gameplay runtime change was needed for that correction.
+Test-only diagnostic commit `b7075e03` passed focused Windows run `47107401652`,
+including three crash-test repeats. This does not establish the cause of the
+earlier crash-fixture failure; its exact exit/stage will be retained if it recurs.
+No new native acceptance or owner-ready candidate is claimed.
 
 The earlier physical-adapter source `42f46fdf` passed full CI `47095666792`.
 The disabled-runtime Windows-header regression in `b753ba05` is fixed in
