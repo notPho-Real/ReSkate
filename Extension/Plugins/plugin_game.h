@@ -1437,7 +1437,7 @@ public:
         prepared_contact_motion::Receipt physical;
     };
     virtual std::optional<InputContactReceipt> input_contact_motion(
-        std::string_view,const InputContactMotion&) { return std::nullopt; }
+        std::string_view,const InputContactMotion&,std::string& why) { why=unavailable;return std::nullopt; }
     virtual std::string support_input_turn(std::string_view,control_program::SupportTurnRequest) { return unavailable; }
     virtual std::string end_input_balance(std::string_view,std::uint64_t,bool) { return "native balance is unavailable"; }
     virtual std::string decide_input_program(std::string_view,control_program::Decision) { return unavailable; }

@@ -1659,32 +1659,39 @@ public:
         }
     }
     std::optional<InputContactReceipt> input_contact_motion(std::string_view plugin,
-            const InputContactMotion& request) override {
+            const InputContactMotion& request,std::string& why) override {
+        why.clear();
+        const auto refuse=[&](std::string reason)->std::optional<InputContactReceipt> {
+            why=std::move(reason);return std::nullopt;
+        };
         using Operation=InputContactMotion::Operation;
         if(request.operation==Operation::cancel) {
             cancel_contact_motion(plugin);return InputContactReceipt{};
         }
-        if(!input_allowed() || !boost_refusal().empty()) {
-            cancel_contact_motion(plugin);return std::nullopt;
+        if(!input_allowed()) {
+            cancel_contact_motion(plugin);return refuse("gameplay input is unavailable");
+        }
+        if(auto denied=boost_refusal();!denied.empty()) {
+            cancel_contact_motion(plugin);return refuse(std::move(denied));
         }
         const auto now=GetTickCount64();
         const auto binding=control_program::binding(plugin,now);
-        if(!binding){cancel_contact_motion(plugin);return std::nullopt;}
+        if(!binding){cancel_contact_motion(plugin);return refuse("native contact program binding is unavailable");}
         if(request.operation==Operation::submit) {
             if(request.session!=binding->session || request.epoch!=binding->epoch ||
-               !request.parameters.valid())return std::nullopt;
+               !request.parameters.valid())return refuse("native contact request does not match its program binding");
             // Queueing requires the already claimed physical edge. It never
             // manufactures a press or changes the caller's original deadline.
             control_program::PreparedMotionRequest input{*binding,request.control,request.sequence,
                 request.step,request.valid_until,request.cancel_controls};
-            if(!control_program::queue_prepared_motion(plugin,input,request.parameters,now).empty())
-                return std::nullopt;
+            if(auto denied=control_program::queue_prepared_motion(plugin,input,request.parameters,now);!denied.empty())
+                return refuse(std::move(denied));
             contact_receipt_=MotionReceipt{std::string(plugin),*binding,0,request.sequence};
-        } else if(request.operation!=Operation::poll)return std::nullopt;
+        } else if(request.operation!=Operation::poll)return refuse("invalid native contact operation");
         if(!contact_receipt_ || contact_receipt_->plugin!=plugin ||
-           contact_receipt_->binding!=*binding || contact_receipt_->sequence!=request.sequence)return std::nullopt;
+           contact_receipt_->binding!=*binding || contact_receipt_->sequence!=request.sequence)return refuse("native contact receipt ownership changed");
         const auto input=control_program::air_motion_receipt(plugin);
-        if(!input || input->sequence!=request.sequence)return std::nullopt;
+        if(!input || input->sequence!=request.sequence)return refuse("native contact input receipt changed");
         auto physical=prepared_contact_motion::receipt(*binding,request.sequence);
         // Submission is published only after physical hold acquisition. If
         // that owner has since withdrawn, report cancellation rather than an

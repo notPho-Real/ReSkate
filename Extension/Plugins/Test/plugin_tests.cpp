@@ -1329,11 +1329,12 @@ struct FakeGame final : Game {
         return input_air_result;
     }
     unsigned input_contact_calls{};
-    std::string input_contact_owner;
+    std::string input_contact_owner,input_contact_refusal;
     InputContactMotion input_contact_request{};
     std::optional<InputContactReceipt> input_contact_result;
     std::optional<InputContactReceipt> input_contact_motion(
-            std::string_view owner,const InputContactMotion& request) override {
+            std::string_view owner,const InputContactMotion& request,std::string& why) override {
+        why=input_contact_refusal;
         ++input_contact_calls;input_contact_owner=owner;
         if(request.operation==InputContactMotion::Operation::submit)input_contact_request=request;
         return input_contact_result;
@@ -7923,6 +7924,13 @@ void plugins_request_owned_contact_motion() {
             assert(value==nil and type(why)=="string")
         )",permissions)});running(host,"bad_contact",environment);
     }
+    environment.fake.input_contact_result=std::nullopt;
+    environment.fake.input_contact_refusal="native gesture still owns motion";
+    host.apply({script("contact_refusal",request+R"(
+        local value,why=reskate.input.program_contact_motion(request())
+        assert(value==nil and why=="native gesture still owns motion")
+    )",permissions)});running(host,"contact_refusal",environment);
+
 }
 void plugins_request_owned_support_turns() {
     TestEnvironment environment;

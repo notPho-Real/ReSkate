@@ -514,6 +514,26 @@ void air_motion_cases() {
         result.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
         result.hold_ms=160;return result;
     };
+    // Preserve the first refusal through the plugin boundary. This distinguishes
+    // stale evidence from a competing native action without relaxing admission.
+    for(unsigned fault=0;fault<5;++fault) {
+        auto motion=prepare();
+        program::PreparedMotionRequest request{motion.binding,motion.control,motion.sequence,
+            motion.step,motion.valid_until,motion.cancel_controls};
+        const char* expected{};
+        auto at=120u;
+        if(fault==0){at=160;expected="original motion input expired";}
+        if(fault==1){++request.binding.epoch;expected="motion program binding changed";}
+        if(fault==2){fixture::gesture_permitted=false;expected="native action service refused motion";}
+        if(fault==3){request.step=999;expected="original motion observation is unavailable";}
+        if(fault==4){fixture::observed.contacts=0xc000;expected="native motion requires unselected flight";}
+        check(program::queue_prepared_motion("flight",request,prepared_parameters(),at)==expected,
+            "contact rejection identifies the first unchanged admission boundary");
+        const auto receipt=program::air_motion_receipt("flight");
+        check(!receipt || receipt->state!=program::AirMotionReceipt::State::pending,
+            "reported rejection never queues physical work");
+        fixture::gesture_permitted=true;
+    }
     // Both native operations share one reservation, watermark and cancellation
     // path. A callback from the other physics boundary must leave it untouched.
     for(unsigned fault=0;fault<20;++fault) {

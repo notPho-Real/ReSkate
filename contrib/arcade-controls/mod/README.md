@@ -2,6 +2,14 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
+The exact `c380bb88` build passed full CI `47111569584`. AC13 proved
+standalone activation and lossless controller capture, but did not accept
+Wallplant or Casper gameplay: contact admission was refused, and the Casper
+runner stopped at its balance-observation prerequisite. Both remain mandatory
+enabled, physical, standalone-plugin acceptance gates. See [current evidence](../STATUS.md)
+for exact DLL/package identities and the distinction between runtime and harness
+failures. Ground RT Switch is the only agreed mechanic deferral.
+
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
 deferred. The historical C++ mode stays disabled in the migrated package.

@@ -777,8 +777,9 @@ int contact_motion(lua_State* L) {
             }
         } else if(operation!="cancel")luaL_error(L,"contact operation is submit, poll or cancel");
     }
-    const auto receipt=game_of(plugin).input_contact_motion(plugin.id(),request);
-    if(!receipt)return failed(L,"owned native contact motion is unavailable");
+    std::string why;
+    const auto receipt=game_of(plugin).input_contact_motion(plugin.id(),request,why);
+    if(!receipt)return failed(L,why.empty()?"owned native contact motion is unavailable":why);
     constexpr const char* states[]{"none","pending","submitted","refused"};
     constexpr const char* phases[]{"none","holding","released","cancelled"};
     const auto state=static_cast<unsigned>(receipt->input.state);

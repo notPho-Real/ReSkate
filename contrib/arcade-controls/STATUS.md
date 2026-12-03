@@ -2,32 +2,48 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
-Published mechanic source: `b7fed215bab56611362eb7804cf41acadc7aefd8`,
-CI `47102853518`; standalone plugin ZIP SHA-256
+**Owner-playtest readiness: blocked. Wallplants and Casper are mandatory.**
+
+Exact native-tested source: `c380bb883642cea2c83ff3874f81ae55ef06bb5e`.
+[Full CI 47111569584](https://github.com/notPho-Real/ReSkate/actions/runs/47111569584)
+passed, including Windows runtime/integration and experimental packaging.
+Runtime artifact: `15726964869`; DLL SHA-256
+`c6cbd74037da9548da48cc395732540219797b518179e2bfdf04938f3adcaaa7`
+(50,390,528 bytes). Experimental installer SHA-256:
+`911567e45ba45ecdeb58caea3c46bee74003090a0e73a98dd2baf230c5b1e774`.
+Public plugin ZIP SHA-256:
 `59e5970eb222b8fa8e7a584e21e3bc7c7a2759a72abb2c851f537d4588d63300`.
-Wallplant physical dispatch and native contact-aligned clip ownership are now
-connected alongside Casper. Policy, targeted, Linux integration, macOS and
-Windows gameplay preflight pass. The runtime DLL also compiled, but packaging
-was blocked by two integration-test failures: the crash fixture exited before
-its expected handler result, and the controlled-clip fixture accidentally
-extracted unrelated new contact methods without their dependencies.
+AC13 used that gameplay package plus bounded read-only observation
+(`8c3b2a3af6eca5987e8de67ee2696c2efd4ce6b06e55287d1d2f09c31ae3768f`).
+The historical C++ mode remained OFF.
 
-The controlled-clip fixture now has explicit source boundaries, includes the
-shared contact cleanup, and passes 47 actual-bridge ownership checks locally.
-Windows preflight now builds/runs it so this failure cannot hide until full
-integration. The 10 CI-policy checks and build-target contract also pass locally.
-No gameplay runtime change was needed for that correction.
-Test-only diagnostic commit `b7075e03` passed focused Windows run `47107401652`,
-including three crash-test repeats. This does not establish the cause of the
-earlier crash-fixture failure; its exact exit/stage will be retained if it recurs.
-No new native acceptance or owner-ready candidate is claimed.
+| AC13 operation | Native result | Classification / next action |
+|---|---|---|
+| Initial Wallplant approach | All 10,598 input records retained; approach timed out before A | Runner assumed a faster approach. Recorded speed was about 4.6 m/s; corrected starting distance offline. |
+| Corrected Wallplant approach | Both approach gates passed; native AIR201 observed; jump height reached 1.209 m. Fresh airborne A reached Lua, but no physical hold was admitted. All 10,598 records retained, zero drops/overflow. | Actual standalone contact request refusal: `owned native contact motion is unavailable`. Preserve the failing trace and expose the underlying queue rejection; no physical thresholds changed. |
+| First Casper recipe | Plugin activated; runner rejected three guarded phases before gameplay | Harness allowed only two phases. Fixed its validator and error cleanup, preserving the total time bound. |
+| Corrected Casper recipe | Native Manual support appeared; all 6,502 input records retained, zero drops/overflow. Feedback stopped before X/Y because a fresh balance-meter record was unavailable. | Observer prerequisite failure, not a demonstrated Casper animation failure. Seed refusal on the first supported step is insufficient evidence of a lasting pose defect. Require fresh meter admission before feedback/entry, then evaluate Casper. |
+| Session cleanup | Normal close succeeded after closing the plugin menu; exact prior DLL, preferences, score pack and plugin metadata restored. All 229 rollback snapshots preserved. | Experimental package archived and inactive; hardware authority revoked before the separate Switch handoff. |
 
-The earlier physical-adapter source `42f46fdf` passed full CI `47095666792`.
-The disabled-runtime Windows-header regression in `b753ba05` is fixed in
-`b7fed215`. Mandatory native Wallplant/Casper trials reuse the retained physical
-reference and lossless controller capture; test-only balance feedback and
-read-only observation are checked offline. Exact DLL verification and the
-exclusive hardware handoff remain prerequisites for those trials.
+Private AC13 closure SHA-256:
+`d411bc7ebe725ef602dc991acc59fe82ea2719b73ffd4f56d85500bcfb9db2be`.
+Independent final preservation receipt:
+`2a53240ec480e98435d9339c7158f754e6081e231bfba490510c38fb4af24ef1`.
+Restored DLL SHA-256:
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`
+(source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`).
+Raw captures remain private; no game assets or local paths are published here.
+
+The contact API now preserves the native queue's specific refusal through its
+existing permission boundary. Ownership, expiry and physical admission predicates
+are unchanged. Focused host validation passes 75,898 production input-program
+checks and 47 actual controlled-player bridge checks. Changed API/test objects
+compile with warnings as errors. The updated runtime still requires Windows
+compilation; these checks do not resolve or accept Wallplant gameplay.
+
+The previous generated controlled-player fixture defect is fixed. The exact
+`c380bb88` full run passed; the earlier intermittent crash-fixture cause remains
+unestablished. It is not a current failing gate on that compiled candidate.
 
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
