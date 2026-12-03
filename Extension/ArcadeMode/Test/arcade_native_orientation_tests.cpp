@@ -9,6 +9,7 @@
 #include <limits>
 #include "Engine/Game/Skater/native_push_frame.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
+#include "Extension/ArcadeMode/arcade_stance_profile.h"
 #include <vector>
 using namespace dingosdk;
 namespace layout=game::build::v20260929::animation_values;
@@ -28,14 +29,14 @@ struct Memory {
 void animation_root_frames() {
     namespace a=game::build::v20260929::animation_root_frame;
     constexpr std::uintptr_t base=0x140000000,core=0x10000,rig=0x20000,skeleton=0x30000,
-        records=0x40000,record=0x41000,node=0x50000,view=0x60000,matrices=0x70000;
+        records=0x40000,record=0x41000,node=0x50000,view=0x60000,matrices=0x70000,locals=0x90000;
     using Transform=NativeAnimationRootFrame::Transform;
     const auto yaw=[](float angle) {
         Transform result{};const float c=std::cos(angle),s=std::sin(angle);
         result[0]=c;result[2]=-s;result[5]=1;result[8]=s;result[10]=c;result[15]=1;
         result[12]=2;result[13]=3;result[14]=4;return result;
     };
-    for(float parent_angle:{-1.1f,0.f,2.7f})for(float local_angle:{-1.570796327f,1.570796327f}) {
+    for(float physics_angle:{-1.1f,0.f,2.7f})for(float local_angle:{-1.570796327f,1.570796327f}) {
         Memory memory;
         for(const auto& pin:a::contracts)memory.put(base+pin.rva,pin.bytes);
         memory.put(rig+a::skeleton,skeleton);memory.put(skeleton,base+a::skeleton_type);
@@ -49,29 +50,42 @@ void animation_root_frames() {
         memory.put(record,a::root_name);memory.put(record+a::record_rotation,std::array<float,4>{0,0,0,1});
         memory.put(record+a::record_translation,std::array<float,4>{});
         memory.put(skeleton+a::tree_root,node);memory.put(node+a::tree_key,std::int32_t{380});
-        memory.put(node+a::tree_parent,std::int32_t{2});memory.put(node+8,std::uintptr_t{});
+        memory.put(node+a::tree_parent,std::int32_t{1});memory.put(node+8,std::uintptr_t{});
         memory.put(core+a::core_rig,rig);memory.put(core+a::core_input,view);
+        memory.put(core+a::core_skeleton,skeleton);
         memory.put(core+a::core_joint_count,std::int32_t{395});
         memory.put(view+a::input_joint_count,std::int32_t{395});
         memory.put(rig+a::evaluated_view,view);memory.put(view,matrices);
-        memory.put(matrices+380*a::transform_size,yaw(parent_angle+local_angle));
-        memory.put(matrices+2*a::transform_size,yaw(parent_angle));
+        // Composed physics coordinates and local authored coordinates differ.
+        // Parent1 is not in the named map and has no published matrix here.
+        memory.put(matrices+380*a::transform_size,yaw(physics_angle));
+        memory.put(view+a::input_local_matrices,locals);
+        memory.put(locals+380*a::transform_size,yaw(local_angle));
         auto identity=yaw(0);identity[12]=identity[13]=identity[14]=0;
         identity[11]=1;identity[15]=0; // Captured native SIMD padding is not a homogeneous matrix.
         memory.put(rig+a::inverse_calibration,identity);
-        memory.put(rig+a::calibrated_root,yaw(parent_angle+local_angle));
+        memory.put(rig+a::calibrated_root,yaw(physics_angle));
         const auto read=[&](auto address,auto& value){return memory.read(address,value);};
         const auto result=read_native_animation_root_frame(read,[]{return true;},base,core,rig);
-        check(result && result->root==380 && result->count==395 && result->mapping_count==27 && result->parent==2 && result->parent_node==node);
+        check(result && result->root==380 && result->count==395 && result->mapping_count==27 && result->parent==1 && result->parent_node==node);
         check(std::abs(result->local_z[0]-(local_angle>0?1.f:-1.f))<.00001f &&
               std::abs(result->local_z[2])<.00001f && std::abs(result->local_y[1]-1)<.00001f);
+        using namespace dingosdk::arcade_mode;
+        StancePoseProfile profile;
+        profile.source={PreferredRidingStance::regular,RelativeRidingStance::natural};
+        profile.target=profile.source.opposite();profile.view=view;profile.root_frame=result;
+        check(profile.clip_parent_conversion()==(local_angle<0));
         check(!read_native_animation_root_frame(read,[]{return false;},base,core,rig));
         const auto original=memory;
+        // Even an allocated parent cell contains no authoritative local frame.
+        memory.put(matrices+a::transform_size,yaw(2.1f));
+        check(read_native_animation_root_frame(read,[]{return true;},base,core,rig)==result);
+        memory=original;
         for(const auto& [address,bytes]:original.cells) {
             (void)bytes;memory=original;memory.cells.erase(address);
             check(!read_native_animation_root_frame(read,[]{return true;},base,core,rig));
         }
-        for(unsigned fault=0;fault<22;++fault) {
+        for(unsigned fault=0;fault<26;++fault) {
             memory=original;
             if(fault==0)memory.put(node+8,node);
             if(fault==1)memory.put(node+a::tree_key,std::int32_t{379});
@@ -81,9 +95,9 @@ void animation_root_frames() {
             if(fault==5)memory.put(records+8,record+23*a::record_size);
             if(fault==6)memory.put(record+a::record_rotation,std::array<float,4>{0,1,0,0});
             if(fault==7){auto invalid=identity;invalid[0]=-1;memory.put(rig+a::inverse_calibration,invalid);}
-            if(fault==8)memory.put(rig+a::calibrated_root,yaw(parent_angle+local_angle+.1f));
-            if(fault==9){auto invalid=yaw(parent_angle);invalid[0]=std::numeric_limits<float>::quiet_NaN();
-                memory.put(matrices+2*a::transform_size,invalid);}
+            if(fault==8)memory.put(rig+a::calibrated_root,yaw(physics_angle+.1f));
+            if(fault==9){auto invalid=yaw(physics_angle);invalid[0]=std::numeric_limits<float>::quiet_NaN();
+                memory.put(locals+380*a::transform_size,invalid);}
             if(fault==10)memory.put(base+a::skeleton_type+a::skeleton_parent_slot,base+a::skeleton_parent+1);
             if(fault==11)memory.put(view+a::input_joint_count,std::int32_t{27});
             if(fault==12)memory.put(skeleton+a::skeleton_count,std::int32_t{26});
@@ -99,11 +113,15 @@ void animation_root_frames() {
                 memory.put(view+a::input_joint_count,std::int32_t{27});
                 memory.put(core+a::core_joint_count,std::int32_t{27});
             }
+            if(fault==22)memory.put(core+a::core_skeleton,skeleton+16);
+            if(fault==23)memory.put(view+a::input_local_matrices,matrices);
+            if(fault==24)memory.put(view+a::input_local_matrices,std::uintptr_t{});
+            if(fault==25){auto invalid=yaw(local_angle);invalid[5]=2;memory.put(locals+380*a::transform_size,invalid);}
             check(!read_native_animation_root_frame(read,[]{return true;},base,core,rig));
         }
         // Exercise every spatial and non-coordinate lane independently.
         // An unchanged fourth-lane payload is preserved, never interpreted.
-        for(const auto address:{matrices+380*a::transform_size,matrices+2*a::transform_size,
+        for(const auto address:{matrices+380*a::transform_size,locals+380*a::transform_size,
                                 rig+a::inverse_calibration,rig+a::calibrated_root})
             for(unsigned lane=0;lane<16;++lane)
                 for(float nonfinite:{std::numeric_limits<float>::quiet_NaN(),
@@ -116,7 +134,7 @@ void animation_root_frames() {
                     if(observed) {
                         const auto& actual=address==rig+a::inverse_calibration?observed->calibration:
                             address==rig+a::calibrated_root?observed->calibrated:
-                            address==matrices+380*a::transform_size?observed->evaluated:observed->parent_frame;
+                            address==matrices+380*a::transform_size?observed->evaluated:observed->local_root;
                         check(std::bit_cast<std::uint32_t>(actual[lane])==std::bit_cast<std::uint32_t>(nonfinite));
                     }
                 }

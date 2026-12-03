@@ -3358,3 +3358,42 @@ of non-coordinate payloads and changes between reads.101 offline snapshot-helper
 checks also pass; failed spatial reads retain raw bytes and explicit nonfinite
 markers. Core has been offered one bounded read-only snapshot during AC14 if it
 fits its session; Switch retains no concurrent hardware access.
+
+
+### S33 source capture distinguishes local and physics coordinates
+
+Core collected one read-only grounded snapshot during its AC14 session using
+sourcef4551ac1. Its SHA256 is
+a8006ff6ee49292ca4a055cc472eb93edecbc2466f38af97124bb7e2e824454a.
+The snapshot has395 allocated joints,27 sparse mappings, root380 and parent1.
+Only calibrated matrix lane15 is nonfinite. All retained overlapping bytes
+agree. Offline replay through939fc85a's production reader succeeds; this is
+external, non-atomic source evidence, not a native stance acceptance result.
+
+The observed physics root is approximately identity relative to the allocated
+parent matrix, so the quarter-turn clip admission still refuses. Static tracing
+identifies the error:1015700 visits core+640's sparse named map, which contains
+root380 but not parent1. It writes composed transforms to input+0; unvisited
+entries retain constructor initialization.1016019..10160B8 separately converts
+the direct local pose SRT into input+8. Deriving a local root from an unpopulated
+parent entry is invalid even when both indices lie within the allocation.
+
+The reader now checks the writer-map owner against the rig mapping and reads
+the named root's local matrix from input+8. It preserves the composed physics
+root and calibration as separate observations. Neither array is written.
+Eight additional supported-build byte contracts authenticate this source path.
+The existing diagnostic identifies both arrays and no longer labels an
+unpublished parent matrix as an evaluated animation frame.
+
+Strict warnings, ASan and UBSan pass4,318 focused reader checks. They exercise
+independent composed/local coordinates, an absent or unrelated parent entry,
+local-array aliasing, writer-map mismatch and malformed or changing reads.
+The actual local-array values still require one bounded source observation.
+The next observer can reuse the restored baseline DLL; no new runtime build is
+justified before that frame check.939fc85a passed60 targeted and150 preflight
+Windows tests plus its development runtime build, but remains held from hardware
+because it retains the disproven parent-frame calculation.
+
+RouteC remains selected. Physical paired commitment, both preferences/directions,
+downstream native gameplay and OFF restoration remain unaccepted; production RT
+and native consumer authority remain unavailable.

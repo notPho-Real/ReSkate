@@ -41,8 +41,9 @@ struct StancePoseProfile {
     // acceptance remains required for each direction and preferred stance.
     bool clip_mirrored() const noexcept {return target.leading()==RidingFoot::left;}
     // The existing clip's inactive root default is +90 degrees about Y; its
-    // native mirror is -90. Compare the actual evaluated parent-relative frame.
-    // Neither preferred stance nor BoardBackwards establishes this coordinate.
+    // native mirror is -90. Compare the published local root from the native
+    // pose input, not the separately composed physics matrix. Neither preferred
+    // stance nor BoardBackwards establishes this coordinate.
     std::optional<bool> clip_parent_conversion() const noexcept {
         if(!root_frame)return std::nullopt;
         const auto axis_matches=[](const auto& axis,const std::array<float,3>& expected) {
