@@ -702,6 +702,17 @@ int main() {
                   "both preferred/source profiles finish the native return schedule");
             check(graph_commits==2 && commits==2 && !graph_mirrored && reverse_samples>0,
                   "return uses a separate verified commit and reflected-source clip before native handback");
+            unsigned reflected_receipts{},original_receipts{};
+            for(std::size_t i=0;i<probe().count;++i)if(probe().rows[i].live_attempted) {
+                const auto& row=probe().rows[i];
+                check(row.live_current && row.live_retired && row.live_submission.native_result &&
+                      row.live_submission.source_current_after_return,
+                      "each retained route exposes its actual native return receipt");
+                if(row.live_route==native_animation_jobs::MirrorPoseRoute::original)++original_receipts;
+                if(row.live_route==native_animation_jobs::MirrorPoseRoute::reflected)++reflected_receipts;
+            }
+            check(reflected_receipts && original_receipts,
+                  "reflected retention and native handback have separate observed submission evidence");
             check((*explicit_properties)[1]==!relative && (*explicit_properties)[4]==relative &&
                   physical_lead(snapshot())==initial.leading(),"native property and measured foot fixture return to the original configuration");
         } else check(interrupted && probe().failed && !probe().round_trip_complete && graph_commits==1 && commits==1,

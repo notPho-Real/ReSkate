@@ -149,6 +149,8 @@ struct Row {
     float elapsed{},delta{},weight{};
     NativeClipPoseResult sample{};
     NativePoseLiveReflectionResult live_pose{};
+    NativePoseSubmissionResult live_submission{};
+    bool live_current{},live_retired{};
     bool live_attempted{},reverse{};
     native_animation_jobs::MirrorPoseRoute live_route{};
     NativePoseLiveReflectionResult transition_source{};
@@ -422,6 +424,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
                     "Animation/Dingo/BoardBackwards_Config",{0x40416a72,0xd2732219,0x726a4140,0x73d21922});
             });
             row.live_pose=owned.reflection;row.live_route=owned.route;
+            row.live_submission=owned.submission;row.live_current=owned.current;row.live_retired=owned.retired;
             const bool completed=owned.current && owned.retired;
             if(completed)p.live_elapsed+=job.native.delta;
             else p.failed=true;
@@ -569,10 +572,11 @@ void tick() noexcept {
             static_cast<unsigned>(row.live_route),row.transition_source.prepared,row.transition_source.submission.composed,
             row.transition_source.submission.source_current_after_return,row.transition_source.retired);
         if(row.live_attempted)logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE LIVE POSE: epoch={} job={} elapsed={} prepared={} mirrored={} parent_converted={} composed={} source_current={} retired={} physical_acceptance=unverified.",
+            "ARCADE STANCE LIVE POSE: epoch={} job={} elapsed={} prepared={} mirrored={} parent_converted={} composed={} source_current={} retired={} route={} native_result=0x{:x} owner_current={} physical_acceptance=unverified.",
             epoch,row.serial,row.live_elapsed,row.live_pose.prepared,row.live_pose.mirrored,
-            row.live_pose.parent_converted,row.live_pose.submission.composed,
-            row.live_pose.submission.source_current_after_return,row.live_pose.retired);
+            row.live_pose.parent_converted,row.live_submission.composed,
+            row.live_submission.source_current_after_return,row.live_retired,
+            static_cast<unsigned>(row.live_route),row.live_submission.native_result,row.live_current);
         if(row.commit_requested)logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE COMMIT GATE: epoch={} job={} held={} physical_ready={} endpoint_returned_at={} endpoint_source_step={} stable_at={} stable_step={} physics_step={} physics_at={} board_up={},{},{} support_verified=false.",
             epoch,row.serial,s.held,row.physical_ready,row.endpoint_returned_at,row.endpoint_source_step,

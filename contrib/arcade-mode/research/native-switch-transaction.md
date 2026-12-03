@@ -2718,3 +2718,9 @@ through pushing/steering/tricks, repeated RT toggles and OFF restoration.
 Production RT remains unavailable. Core's AC12 closure is the hardware predecessor;
 all224 existing rollback sets must be retained. No hardware authority transfers
 from this offline implementation.
+
+The handback receipt also records the actual original submission result,
+current-owner readback and retired scope when native evaluation owns the returned
+basis. An empty reflection receipt cannot stand in for that original path.
+The actual-controller regression now passes309,672 sanitizer checks; both
+reflected and original routes expose distinct real return receipts.
