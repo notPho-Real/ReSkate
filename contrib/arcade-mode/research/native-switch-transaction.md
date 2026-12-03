@@ -2836,3 +2836,19 @@ Strict C++20 sanitizer checks pass24,786 stance checks,309,692 actual diagnostic
 controller checks and665 actual worker checks. The next consolidated Windows
 candidate includes this fix and the original owner-clock/retained restoration
 changes. No hardware session or native acceptance has occurred for these changes.
+
+### Production physical endpoint retains the measured board-relative height
+
+The production observation now carries the authenticated fixed board-reference
+center with its up axis. At commitment and during resulting-stance persistence,
+the coordinator compares both rigid ankle heights to the admitted source range
+with the existing diagnostic's0.05m tolerance. A current pose cannot repair a
+bad commitment-boundary pose. Common board/foot translation remains valid;
+world Y and a guessed foot-contact plane are not used.
+
+Focused sanitizer checks pass25,246 stance checks and256 actual production
+adapter checks, including both preferred stances and directions at30/60/120Hz.
+The actual adapter test supplies a nonzero board center. This additional geometry
+check does not create native support or consumer evidence and does not enable RT.
+It is an offline production follow-up; frozen native candidate09c1b12e and its
+S28 protocol remain unchanged while Windows qualification runs.

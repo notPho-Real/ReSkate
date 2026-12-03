@@ -35,7 +35,7 @@ using StanceVector=std::array<float,3>;
 // All vectors are world-space. Board axis and physical nose/tail identity are
 // retained separately; no board-local bone order defines relative stance.
 struct StancePhysicalObservation {
-    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{},board_up{};
+    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{},board_up{},board_center{};
     std::uint64_t physics_step{};
     bool native_support{},nose_tail_known{},rigid_body_pose_known{},board_reference_known{};
     bool operator==(const StancePhysicalObservation&) const=default;
@@ -54,7 +54,7 @@ struct StancePhysicalObservation {
     bool valid() const noexcept {
         return physics_step && native_support && rigid_body_pose_known &&
             (nose_tail_known || board_reference_known) && finite(travel_velocity) && direction_known(board_axis) &&
-            (!board_reference_known || direction_known(board_up)) &&
+            (!board_reference_known || (direction_known(board_up) && finite(board_center))) &&
             (!nose_tail_known || (finite(nose) && finite(tail) && direction_known(nose_direction()))) &&
             direction_known(hips_axis_z) && finite(left_foot) && finite(right_foot);
     }
@@ -87,6 +87,22 @@ struct StancePhysicalObservation {
         if(!std::isfinite(speed2) || !std::isfinite(projection) || speed2<0.0625f ||
            std::abs(projection)<0.05f*std::sqrt(speed2))return RidingFoot::unknown;
         return projection>0?RidingFoot::left:RidingFoot::right;
+    }
+    // The fixed physical board reference supplies a deck-relative height.
+    // Compare to the admitted source, not world Y or a guessed sole plane.
+    // This preserves the diagnostic's measured endpoint bound; it is not a
+    // force/contact detector and does not make native_support available.
+    bool same_riding_height(const StancePhysicalObservation& before) const noexcept {
+        if(!valid() || !before.valid() || board_reference_known!=before.board_reference_known)return false;
+        if(!board_reference_known)return true;
+        const auto height=[](const StanceVector& foot,const StancePhysicalObservation& pose) {
+            double value{};for(unsigned i=0;i<3;++i)value+=static_cast<double>(foot[i]-pose.board_center[i])*pose.board_up[i];
+            return value/std::sqrt(length_squared(pose.board_up));
+        };
+        const auto a=height(before.left_foot,before),b=height(before.right_foot,before);
+        const auto low=(a<b?a:b)-.05,high=(a>b?a:b)+.05;
+        const auto left=height(left_foot,*this),right=height(right_foot,*this);
+        return std::isfinite(left) && std::isfinite(right) && left>=low && left<=high && right>=low && right<=high;
     }
     bool same_travel_direction(const StancePhysicalObservation& before) const noexcept {
         if(!valid() || !before.valid())return false;
@@ -256,6 +272,8 @@ public:
                observation.committed_physical->leading()!=plan_.target.leading() ||
                !observation.committed_physical->same_board_direction(plan_.physical_source) ||
                !observation.committed_physical->same_travel_direction(plan_.physical_source) ||
+               !observation.committed_physical->same_riding_height(plan_.physical_source) ||
+               !frame.physical.same_riding_height(plan_.physical_source) ||
                frame.physical.leading()!=plan_.target.leading()) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;
             }
@@ -273,7 +291,8 @@ public:
         if(!exited_)return;
         if(last_step_<=exit_step_ || last_step_<=commit_step_)return;
         if(!frame.stance_authoritative || frame.stance!=plan_.target ||
-           frame.physical.leading()!=plan_.target.leading() || !frame.interpretation_authoritative ||
+           frame.physical.leading()!=plan_.target.leading() || !frame.physical.same_riding_height(plan_.physical_source) ||
+           !frame.interpretation_authoritative ||
            frame.interpretation!=plan_.target || (frame.verified_consumers&stance_all_consumers)!=stance_all_consumers) {
             cancel(StanceStop::publication_mismatch,now,port);return;
         }

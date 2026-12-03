@@ -71,7 +71,7 @@ void physical_source_checks() {
         put(pool,index*state::physics_body_size+body::body_transform_offset,transform);
     };
     pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
-    pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,0);
+    pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,.7f);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
     namespace drive=dingosdk::game::build::v20260929::riding_drives;
@@ -150,7 +150,8 @@ void physical_source_checks() {
           "actual port retains original-step native input propagation without granting stance authority");
     check(frame.physical.rigid_body_pose_known && frame.physical.board_reference_known &&
           frame.physical.hips_axis_z==std::array<float,3>{0,0,1} &&
-          frame.physical.board_up==std::array<float,3>{0,1,0},
+          frame.physical.board_up==std::array<float,3>{0,1,0} &&
+          frame.physical.board_center==std::array<float,3>{0,0,.7f},
           "actual port retains the authenticated physical reference and hips basis without naming anatomical forward");
     check(!frame.physical.valid() && !frame.physical.native_support &&
           !frame.physical.nose_tail_known && !frame.stance_authoritative && !frame.interpretation_authoritative &&

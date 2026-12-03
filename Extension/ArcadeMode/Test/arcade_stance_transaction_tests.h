@@ -490,6 +490,35 @@ inline unsigned run() {
         require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && !f.port.releases,
                 "a later upright board cannot repair an inverted commitment-boundary witness");
     }
+    // A correct lead and support label cannot hide feet above/below the
+    // measured deck-relative source range, including at the actual commit.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<5;++fault) {
+        Fixture f(preferred,relative);f.current.physical.board_reference_known=true;
+        const auto dt=1000/hz;
+        require(f.start(),"physical height fixture admits source");
+        f.advance(dt,0);f.advance(dt,1);f.pose(f.transaction.plan().target.leading());
+        f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        f.sample(dt,2,true,true);
+        if(fault==0)f.port.observation.committed_physical->left_foot[1]+=1.f;
+        if(fault==1)f.port.observation.committed_physical->right_foot[1]-=1.f;
+        if(fault==2)f.current.physical.left_foot[1]+=1.f;
+        // Translation of board and feet together is not a support change.
+        if(fault==3)for(auto* pose:{&f.current.physical,&*f.port.observation.committed_physical}) {
+            pose->board_center[1]+=3.f;pose->left_foot[1]+=3.f;pose->right_foot[1]+=3.f;
+        }
+        f.poll();
+        if(fault<3)require(f.port.cancels==1 && !f.port.releases,"bad endpoint height cannot commit");
+        else {
+            f.advance(dt,3,true,false,true);
+            if(fault==4)f.current.physical.right_foot[1]+=1.f;
+            for(unsigned i=0;i<30 && f.transaction.owns_input();++i)f.advance(dt,3,false);
+            require(fault==3 ? f.transaction.phase()==StanceTransactionPhase::completed :
+                    f.port.cancels==1 && !f.port.releases,
+                    "fresh persistence retains measured riding height while allowing common world translation");
+        }
+    }
     // A positive direction dot product alone can accept a severe slowdown,
     // acceleration or sideways turn. Keep momentum and both fixed board axes
     // coherent during the owned transition and its persistence interval.
