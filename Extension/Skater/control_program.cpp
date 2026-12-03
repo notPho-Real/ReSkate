@@ -87,6 +87,8 @@ bool baselined{};
 Status progress{};
 std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
+enum class MotionBoundary { velocity,preparation };
+MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
 std::uint64_t last_air_motion_sequence{};
 std::atomic<bool> resistance_active{};
@@ -1150,8 +1152,9 @@ std::optional<MotionAuthority> motion_authority(const Binding& expected,
     // during native publication gaps is not permission to execute an action.
     return MotionAuthority{expected,captured,observed.binding,observed.action};
 }
-std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+namespace {
+std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& request,
+        MotionBoundary boundary,std::uint64_t now) {
     if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
        request.sequence<=last_air_motion_sequence || air_motion_pending.load(std::memory_order_relaxed) ||
        request.cancel_controls>0x3ffffu)return "no available owned motion request";
@@ -1173,17 +1176,29 @@ std::string queue_air_motion(std::string_view owner,const AirMotionRequest& requ
         source->seconds,source->frame.physics_step};
     // Bounds limit the native request format; the plugin selects its tighter
     // gameplay tolerances and the original deadline.
-    if(request.gravity>60 || request.limits.elapsed>.15f || request.limits.cadence>.1f ||
+    if(boundary==MotionBoundary::velocity && (request.gravity>60 || request.limits.elapsed>.15f || request.limits.cadence>.1f ||
        request.limits.velocity>100 || request.limits.position>10 ||
        !std::all_of(request.velocity.begin(),request.velocity.end(),
            [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
-       !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits))
+       !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits)))
         return "invalid bounded motion request";
-    air_motion={source->frame,copied,request};
+    air_motion={source->frame,copied,request};motion_boundary=boundary;
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
     air_motion_pending.store(true,std::memory_order_release);
     return {};
+}
+}
+std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    return queue_motion_locked(owner,request,MotionBoundary::velocity,now);
+}
+std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    AirMotionRequest input{};
+    input.binding=request.binding;input.control=request.control;input.sequence=request.sequence;
+    input.step=request.step;input.valid_until=request.valid_until;input.cancel_controls=request.cancel_controls;
+    return queue_motion_locked(owner,input,MotionBoundary::preparation,now);
 }
 std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept {
     std::lock_guard lock(mutex);
@@ -1199,7 +1214,8 @@ void cancel_air_motion(std::string_view owner,std::uint64_t now) noexcept {
 void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept {
     if(!air_motion_pending.load(std::memory_order_acquire))return;
     std::lock_guard lock(mutex);
-    if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core)return;
+    if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core ||
+       motion_boundary!=MotionBoundary::velocity)return;
     const auto pending=air_motion;
     // One attempt only. Failure and partial native publication never rearm the
     // original input, and a later caller cannot reuse its geometry deadline.
@@ -1213,6 +1229,33 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
         [](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
     air_receipt={AirMotionReceipt::State::submitted,pending.request.sequence,now,observed.action,applied};
+}
+void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
+        std::uint64_t now,PreparedMotionWriter writer,void* user) noexcept {
+    if(!air_motion_pending.load(std::memory_order_acquire))return;
+    std::lock_guard lock(mutex);
+    if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core ||
+       rig!=rider.rig || !caller || motion_boundary!=MotionBoundary::preparation)return;
+    const auto pending=air_motion;
+    air_motion_pending.store(false,std::memory_order_release);air_motion={};
+    air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
+    NoBailSkater owner{};const auto observed=frame(now,owner);
+    if(!writer || !air_motion_owner(pending.request,observed.action,owner,now) ||
+       !same_air_motion(pending.frame,observed.action))return;
+    const auto& request=pending.request;
+    const PreparedMotionExecution execution{observed.action,pending.source,
+        {request.binding,request.control,request.sequence,request.step,request.valid_until,request.cancel_controls}};
+    // Keep the program reservation serialized through the fixed native
+    // transaction. The writer must not call back into control_program.
+    const auto result=writer(execution,rig,caller,user);
+    if(result==PreparedMotionResult::waiting) {
+        // No physical operation was attempted. Preserve the original source,
+        // input and deadline; a later preparation rechecks every owner again.
+        air_motion=pending;
+        air_receipt={AirMotionReceipt::State::pending,request.sequence,now,pending.frame,{}};
+        air_motion_pending.store(true,std::memory_order_release);
+    } else if(result==PreparedMotionResult::submitted)
+        air_receipt={AirMotionReceipt::State::submitted,request.sequence,now,observed.action,{}};
 }
 namespace {
 bool resistance_owner(const ResistanceRequest& request,const skater_control::Frame& current,

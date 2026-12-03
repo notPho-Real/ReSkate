@@ -58,6 +58,16 @@ values. Existing native-transaction tests and independent Luau policy parity
 pass, including separate caller-selected response values and invalid operands.
 The standalone physical dispatch is still unfinished.
 
+The unified input program now reserves original-AIR preparation work through
+the same motion queue, consumed-input watermark and cancellation path as native
+trajectory requests. Wrong-boundary callbacks cannot execute or spend it. A
+no-contact query may wait only until the original physical-edge deadline;
+reconfiguration, conflicts, landing and native refusal cannot replay that edge.
+Focused production tests pass, including 30/60/120 Hz waiting/expiry. The shared
+wall/floor/anchor query now composes the retained geometry checks, with all
+104,407 geometry checks passing under address/undefined sanitizers. These
+internal bridges do not yet enable the standalone physical hold.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 

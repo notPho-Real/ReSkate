@@ -48,6 +48,47 @@ bool revalidate(const surface_probe::Api<Context>& api, const Context& ctx,
         return true;
     } catch (...) { return false; }
 }
+// Five downward samples retain the caller's footprint and actual static
+// owner incarnations. This is a measured floor patch, not skater support.
+template<class Context>
+Sample<Context> query_floor(const surface_probe::Api<Context>& api,const Context& ctx,
+        const std::array<surface_probe::Segment,5>& segments,Trace* trace=nullptr) noexcept {
+    const auto fail=[&](const char* reason) -> Sample<Context> {if(trace)trace->reason=reason;return {};};
+    if(trace)*trace={};
+    try {
+        if (!current(api,ctx,trace)) return fail("query_context");
+        Sample<Context> sample;
+        sample.context = ctx; sample.queried_at = api.now(api.user);
+        for (const auto& segment : segments) {
+            const auto delta = sub(segment.end,segment.start);
+            if (!finite(segment.start) || !finite(segment.end) || delta[1] >= 0 || delta[1] < -20 ||
+                std::abs(delta[0]) > .00001f || std::abs(delta[2]) > .00001f) return fail("ground_segment");
+            const auto offset = sub(segment.start,segments[0].start);
+            if (offset[0]*offset[0]+offset[2]*offset[2] > 4) return fail("ground_footprint");
+        }
+        Exclusions excluded;
+        std::array<surface_probe::Vec,5> points{};
+        std::array<surface_probe::Vec,5> independent_normals{};
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if(trace)trace->ray=static_cast<unsigned>(i);
+            const auto hit = cast(api,ctx,segments[i],excluded,trace,nullptr,false,i?&sample.world_owner:nullptr);
+            if (!hit) return {};
+            if(!i) {
+                sample.body=hit->body;sample.body_owner=hit->owner;sample.world_owner=hit->world_owner;
+            } else if(!retain_adjacent(sample,*hit))return fail("ground_shape_seam");
+            if(hit->world_owner!=sample.world_owner)independent_normals[i]=hit->normal;
+            points[i]=hit->point;
+        }
+        if (!plane(points,sample.query_normal)) return fail("ground_plane");
+        for(auto normal:independent_normals)
+            if(normal!=surface_probe::Vec{} && (!unit(normal) || dot(normal,sample.query_normal)<.995f))
+                return fail("ground_piece_normal");
+        sample.point = points[0]; sample.valid = true;
+        if (!exclusions_current(api,ctx,excluded,trace) || !revalidate(api,ctx,sample,trace)) return fail("ground_revalidation");
+        if(trace)trace->reason="ground_valid";
+        return sample;
+    } catch (...) { return fail("ground_exception"); }
+}
 template<class Context>
 Sample<Context> query_patch(const surface_probe::Api<Context>& api,const Context& ctx,
         surface_probe::Shape body,surface_probe::Vec point,surface_probe::Vec normal,
@@ -231,5 +272,47 @@ Anchor query_anchor(const surface_probe::Api<Context>& api,const Context& ctx,
             return fail("anchor_revalidation");
         result.valid=true;if(trace)trace->reason="anchor_rays_clear";return result;
     } catch(...) {return fail("anchor_exception");}
+}
+
+// Same-stack geometric admission shared by native anchored motion consumers.
+// Every query and the closing fence uses the immutable original scope.
+template<class Context>
+ContactSample<Context> query_contact(const surface_probe::Api<Context>& api,const Context& ctx,
+        surface_probe::Vec root,surface_probe::Vec board_offset,surface_probe::Vec up,
+        surface_probe::Vec velocity,float seconds,std::span<const surface_probe::Vec> supports,
+        const ContactRequest& request,const Sample<Context>& retained_floor={},
+        Trace* trace=nullptr,const char** phase=nullptr) noexcept {
+    const auto note=[&](const char* value){if(phase)*phase=value;};
+    note("contact_request");
+    if(!request.valid() || !finite(root) || !finite(board_offset) ||
+       supports.empty() || supports.size()>32 || !api.static_world_owner ||
+       !api.surface.contact_ready || ctx.phase!=surface_probe::Phase::motion_admission)return {};
+    try {
+        auto board=root;for(unsigned i=0;i<3;++i)board[i]+=board_offset[i];
+        note("motion_wall");
+        ContactSample<Context> result;
+        result.wall=query_motion(api,ctx,board,up,velocity,seconds,request.motion,trace);
+        if(!result.wall.valid)return {};
+        note("wall_identity");
+        if(!revalidate(api,ctx,result.wall,trace))return {};
+        note("clearance");result.floor=retained_floor;
+        if(!result.floor.fresh_for(ctx,api.now(api.user)) || !revalidate(api,ctx,result.floor,trace)) {
+            auto rays=request.floor;
+            for(auto& ray:rays)for(unsigned i=0;i<3;++i){ray.start[i]+=root[i];ray.end[i]+=root[i];}
+            result.floor=query_floor(api,ctx,rays,trace);
+        }
+        result.clearance=root[1]-result.floor.point[1];
+        if(!result.floor.valid || !revalidate(api,ctx,result.floor,trace) ||
+           !std::isfinite(result.clearance) || result.clearance<request.minimum_clearance)return {};
+        note("anchor");
+        result.anchor=query_anchor(api,ctx,result.wall.body,result.wall.point,result.wall.query_normal,
+            root,board_offset,supports,request.anchor,trace);
+        if(!result.anchor.valid || !revalidate(api,ctx,result.wall,trace))return {};
+        note("contact_publication");
+        const auto now=api.now(api.user);
+        if(!current(api,ctx,trace) || !result.wall.fresh_for(ctx,now) ||
+           !result.floor.fresh_for(ctx,now))return {};
+        result.valid=true;return result;
+    } catch(...) {note("contact_exception");return {};}
 }
 }

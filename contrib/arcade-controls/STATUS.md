@@ -59,6 +59,16 @@ values. Existing native-transaction tests and independent Luau policy parity
 pass, including separate caller-selected response values and invalid operands.
 The standalone physical dispatch is still unfinished.
 
+The unified input program now reserves original-AIR preparation work through
+the same motion queue, consumed-input watermark and cancellation path as native
+trajectory requests. Wrong-boundary callbacks cannot execute or spend it. A
+no-contact query may wait only until the original physical-edge deadline;
+reconfiguration, conflicts, landing and native refusal cannot replay that edge.
+Focused production tests pass, including 30/60/120 Hz waiting/expiry. The shared
+wall/floor/anchor query now composes the retained geometry checks, with all
+104,407 geometry checks passing under address/undefined sanitizers. These
+internal bridges do not yet enable the standalone physical hold.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 
@@ -97,8 +107,10 @@ The existing Wallplant test now compiles the real public/native header order
 Wallplant suites pass locally. Hold/authority source 78e309d2 and these compile
 corrections are included in source 5bdfd0a1 and
 [CI 47084351732](https://github.com/notPho-Real/ReSkate/actions/runs/47084351732),
-currently running. The subsequent response-helper extraction is not in that
-DLL. Exact-candidate native Wallplant/Casper acceptance remains outstanding.
+passed all required jobs, including full Windows integration and Deck installer
+verification. The subsequent response-helper and preparation-bridge changes
+are not in that DLL. Exact-candidate native Wallplant/Casper acceptance remains
+outstanding; a green build does not close those gates.
 
 ## Retained compiled dependency checkpoints
 

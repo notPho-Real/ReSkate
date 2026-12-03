@@ -108,7 +108,7 @@ struct Fixture {
     unsigned self_vector_fault{},vector_reads{};
     bool zero_fraction{};SurfaceGeometryVector self_position_offset{};
     unsigned component_calls{}, reject_component_at{};
-    bool wall{}, upper_gap{}, lower_gap{};
+    bool wall{}, upper_gap{}, lower_gap{},contact_scene{};
     bool partitioned_wall{}, partitioned_ground{};
     std::uint32_t partition_shape{1}, rejected_partition_shape{};
     std::uint32_t missing_ground_shape{};
@@ -207,6 +207,14 @@ struct Fixture {
     }
     static void* ray(std::uintptr_t world_value,editor::NativeSurfaceResult* result,const editor::NativeSurfaceRay* ray_value,const char*) {
         auto& f=*running; ++f.calls; f.time+=f.delay;
+        if(f.contact_scene) {
+            const SurfaceGeometryVector delta{ray_value->end[0]-ray_value->start[0],
+                ray_value->end[1]-ray_value->start[1],ray_value->end[2]-ray_value->start[2]};
+            const bool floor=std::abs(delta[0])<.00001f && std::abs(delta[2])<.00001f && delta[1]<0;
+            f.anchor=!floor && surface_geometry_detail::dot(delta,f.wall_normal)>0;
+            f.wall=!floor && !f.anchor;
+            f.first=f.anchor?0u:3u;
+        }
         if(ray_value->start[0]==ray_value->end[0] && ray_value->start[2]==ray_value->end[2]) {
             f.time+=f.vertical_delay;++f.vertical_calls;
         } else {
@@ -513,6 +521,49 @@ void generic_patch_checks() {
             "invalid stand-off distance cannot issue a clearance query");
     }
 }
+void prepared_contact_checks() {
+    using namespace dingosdk;
+    surface_patch::ContactRequest request;
+    request.motion={{24.f*.0254f,24.f*.0254f,.1f},8.1f*.0254f,10.f*.0254f,.1f};
+    request.anchor={27.6f*.0254f,27.6f*.0254f,.1f};
+    request.minimum_clearance=24.f*.0254f;
+    constexpr std::array<std::array<float,2>,5> offsets{{{0,0},{-.25f,0},{.25f,0},{0,-.25f},{0,.25f}}};
+    for(unsigned i=0;i<5;++i)request.floor[i]={{offsets[i][0],.75f,offsets[i][1]},
+        {offsets[i][0],-5.f,offsets[i][1]}};
+    const std::array<surface_probe::Vec,1> supports{{{0,0,0}}};
+    for(unsigned fault=0;fault<13;++fault) {
+        Fixture f;f.contact_scene=true;f.allow_world_owner=true;f.unknown=true;
+        f.live.phase=surface_probe::Phase::motion_admission;f.live.native.airborne=true;
+        auto selected=request;auto api=f.api();auto root=surface_probe::Vec{0,1.3f,.4f};
+        if(fault==1)selected.minimum_clearance=2;
+        if(fault==2)f.wall_half_width=.3f;
+        if(fault==3)f.anchor_block_at=12;
+        if(fault==4)f.changed_owner=true;
+        if(fault==5)f.time=1151;
+        if(fault==6)f.changing_world_owner=true;
+        if(fault==7)selected.floor[0].end[1]=21;
+        if(fault==8)selected.anchor.maximum_displacement=.1f;
+        if(fault==9)api.static_world_owner=nullptr;
+        if(fault==10)api.surface.contact_ready=false;
+        if(fault==11)f.delay=20;
+        if(fault==12)root[0]=std::numeric_limits<float>::quiet_NaN();
+        const char* phase{};surface_patch::Trace trace;
+        const auto sample=surface_patch::query_contact(api,f.live,root,{0,0,0},{0,1,0},{0,0,-10},
+            1.f/30.f,supports,selected,{},&trace,&phase);
+        check(sample.valid==(fault==0),"composed native contact preparation keeps wall, floor, anchor and ownership gates");
+        if(sample.valid) {
+            check(sample.wall.valid && sample.floor.valid && sample.anchor.valid &&
+                sample.wall.context==f.live && sample.floor.context==f.live &&
+                std::abs(sample.clearance-1.3f)<.00001f &&
+                std::abs(sample.anchor.target[2]-.70104f)<.00001f &&
+                sample.anchor.checked_rays==3 && std::string_view(phase)=="contact_publication",
+                "contact transaction retains actual query/anchor evidence without changing accepted dimensions");
+        }
+        check(f.calls==f.pops && f.calls==f.frees,"composed query releases all native result scopes");
+        if(fault==7 || fault==9 || fault==10 || fault==12)
+            check(!f.calls,"malformed contact request or unauthenticated API refuses before native queries");
+    }
+}
 void clearance_batch_checks() {
     using Batch=surface_probe::ClearanceBatch<SurfaceGeometryContext>;
     using State=Batch::State;
@@ -621,6 +672,7 @@ void clearance_batch_checks() {
 }
 int main() {
     generic_patch_checks();
+    prepared_contact_checks();
     clearance_batch_checks();
     vert_runtime_scene_checks();
     { Fixture f;f.allow_world_owner=f.unknown=f.self=f.native_self=true;f.contact_ready=false;

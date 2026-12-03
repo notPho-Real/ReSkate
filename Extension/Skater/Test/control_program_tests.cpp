@@ -506,6 +506,116 @@ void air_motion_cases() {
         check(!program::queue_air_motion("flight",request,126).empty(),"retired input cannot rearm the native transaction");
         fixture::actor_permitted=true;
     }
+    // Both native operations share one reservation, watermark and cancellation
+    // path. A callback from the other physics boundary must leave it untouched.
+    for(unsigned fault=0;fault<20;++fault) {
+        auto motion=prepare();
+        program::PreparedMotionRequest request{motion.binding,motion.control,motion.sequence,
+            motion.step,motion.valid_until,motion.cancel_controls};
+        struct Capture {
+            unsigned calls{};bool accept{true};
+            program::PreparedMotionExecution execution{};
+            std::uintptr_t rig{},caller{};
+        } capture;
+        const auto writer=+[](const program::PreparedMotionExecution& execution,
+                std::uintptr_t rig,std::uintptr_t caller,void* user) noexcept {
+            auto& result=*static_cast<Capture*>(user);
+            ++result.calls;result.execution=execution;result.rig=rig;result.caller=caller;
+            return result.accept?program::PreparedMotionResult::submitted:program::PreparedMotionResult::refused;
+        };
+        check(program::queue_prepared_motion("flight",request,120).empty(),
+            "original input queues a preparation reservation without a native write");
+        check(!program::queue_air_motion("flight",motion,120).empty(),
+            "trajectory cannot compete with the same program preparation reservation");
+        air_writer_calls=0;
+        program::execute_air_motion(3,121,air_writer);
+        check(!air_writer_calls && program::air_motion_receipt("flight")->state==
+            program::AirMotionReceipt::State::pending,
+            "post-velocity callback neither executes nor spends original-preparation work");
+        if(fault==1)program::release("flight");
+        if(fault==2)program::tick(121,false);
+        if(fault==3)fixture::actor_permitted=false;
+        if(fault==4){fixture::observed.state=100;fixture::observed.airborne=false;fixture::observed.contacts=0xc000;}
+        if(fault==5)fixture::observed.flip_id=2;
+        if(fault==6)++fixture::observed.owner_generation;
+        if(fault==7)--fixture::observed.physics_step;
+        if(fault==8)capture.accept=false;
+        if(fault==9){auto conflict=trigger;conflict.buttons=0x2000;program::observe(0,conflict,121,true);}
+        if(fault==10){program::observe(0,neutral,121,true);program::observe(0,trigger,122,true);}
+        if(fault==11){auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+            check(program::configure("flight",def,121).empty(),"reconfigure cancels preparation reservation");}
+        if(fault==12)program::cancel_air_motion("flight",124);
+        if(fault==13)program::cancel_air_motion("foreign",124);
+        if(fault==14)program::tick(160,true);
+        if(fault>=17) {
+            program::execute_prepared_motion(fault==17?99:3,fault==18?99:5,fault==19?0:77,121,writer,&capture);
+            check(!capture.calls && program::air_motion_receipt("flight")->state==
+                program::AirMotionReceipt::State::pending,
+                "foreign core/rig or missing callsite cannot spend the local preparation");
+        }
+        const auto at=fault==15?160u:fault==16?271u:125u;
+        program::execute_prepared_motion(3,5,77,at,writer,&capture);
+        const bool accepted=fault==0 || fault==13 || fault>=17;
+        const auto receipt=program::air_motion_receipt("flight");
+        check(capture.calls==((accepted || fault==8)?1u:0u),
+            "preparation writer requires unchanged native phase, captured input and ownership");
+        check(accepted?(receipt && receipt->state==program::AirMotionReceipt::State::submitted):
+            (!receipt || receipt->state!=program::AirMotionReceipt::State::submitted),
+            "preparation submission never substitutes for a refused writer");
+        if(capture.calls) {
+            const auto& seen=capture.execution;
+            check(seen.request.sequence==request.sequence && seen.request.step==request.step &&
+                seen.request.valid_until==160 && seen.request.binding==request.binding &&
+                seen.request.cancel_controls==request.cancel_controls && seen.source.step==2 &&
+                seen.source.position==std::array<float,3>{44,55,66} && seen.source.velocity==fixture::motion_velocity &&
+                capture.rig==5 && capture.caller==77,
+                "fixed preparation consumer receives immutable original request, motion and callsite");
+        }
+        program::execute_prepared_motion(3,5,77,at+1,writer,&capture);
+        check(capture.calls==((accepted || fault==8)?1u:0u),"preparation cannot replay after writer failure or success");
+        check(!program::queue_prepared_motion("flight",request,126).empty(),
+            "spent input cannot rearm the preparation after native refusal");
+        fixture::actor_permitted=true;
+    }
+    for(const unsigned hz:{30u,60u,120u}) {
+        const auto motion=prepare();
+        program::PreparedMotionRequest request{motion.binding,motion.control,motion.sequence,
+            motion.step,motion.valid_until,motion.cancel_controls};
+        struct Waiting {
+            unsigned calls{};
+            std::uint64_t until{},original_step{};
+        } waiting{0,request.valid_until,request.step};
+        const auto query=+[](const program::PreparedMotionExecution& execution,
+                std::uintptr_t,std::uintptr_t,void* user) noexcept {
+            auto& value=*static_cast<Waiting*>(user);++value.calls;
+            check(execution.request.valid_until==value.until && execution.source.step==value.original_step,
+                "geometry wait cannot renew the edge deadline or replace the original motion source");
+            return program::PreparedMotionResult::waiting;
+        };
+        check(program::queue_prepared_motion("flight",request,120).empty(),"prepared query waits for actual geometry");
+        for(unsigned at=121;at<160;at+=1000/hz) {
+            fixture::step(at);
+            program::execute_prepared_motion(3,5,77,at,query,&waiting);
+            check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::pending,
+                "no-contact query preserves the original buffered request without executing");
+        }
+        const auto count=waiting.calls;
+        program::execute_prepared_motion(3,5,77,160,query,&waiting);
+        check(count>0 && waiting.calls==count &&
+            program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::refused,
+            "30/60/120 Hz geometry waits stop at the same original deadline");
+        check(!program::queue_prepared_motion("flight",request,161).empty(),
+            "query exhaustion cannot replay its consumed original input");
+    }
+    {
+        auto motion=prepare();air_writer_calls=0;air_writer_fault=0;
+        check(program::queue_air_motion("flight",motion,120).empty(),"trajectory reservation remains available");
+        program::execute_prepared_motion(3,5,77,121,nullptr,nullptr);
+        check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::pending,
+            "AIR preparation cannot consume an unrelated velocity transaction");
+        program::execute_air_motion(3,125,air_writer);
+        check(air_writer_calls==1,"existing native trajectory still executes at its original boundary");
+    }
     for(unsigned fault=0;fault<14;++fault) {
         auto request=prepare();air_writer_calls=0;
         if(fault==0)++request.binding.epoch;

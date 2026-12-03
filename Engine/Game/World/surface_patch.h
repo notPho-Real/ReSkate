@@ -30,6 +30,29 @@ struct AnchorRequest {
             std::isfinite(maximum_normal_y) && maximum_normal_y>=0 && maximum_normal_y<1;
     }
 };
+// Caller-selected geometry for an anchored motion transaction. No input,
+// response velocity, balance state or gameplay binding is selected here.
+struct ContactRequest {
+    MotionRequest motion{};
+    AnchorRequest anchor{};
+    std::array<surface_probe::Segment,5> floor{}; // Relative to the measured root.
+    float minimum_clearance{};
+    bool valid() const noexcept {
+        if(!motion.valid() || !anchor.valid() || !std::isfinite(minimum_clearance) ||
+           minimum_clearance<0 || minimum_clearance>20)return false;
+        for(const auto& ray:floor) {
+            for(unsigned i=0;i<3;++i)
+                if(!std::isfinite(ray.start[i]) || !std::isfinite(ray.end[i]) ||
+                   std::abs(ray.start[i])>20 || std::abs(ray.end[i])>20)return false;
+            const float dy=ray.end[1]-ray.start[1];
+            if(dy>=0 || dy< -20 || std::abs(ray.end[0]-ray.start[0])>.00001f ||
+               std::abs(ray.end[2]-ray.start[2])>.00001f)return false;
+            const float x=ray.start[0]-floor[0].start[0],z=ray.start[2]-floor[0].start[2];
+            if(x*x+z*z>4)return false;
+        }
+        return true;
+    }
+};
 struct Anchor {
     surface_probe::Vec target{};
     float displacement{};
@@ -62,6 +85,12 @@ template<class Context> struct Sample {
             context.native.air_episode() == current.native.air_episode() &&
             context.native.airborne == current.native.airborne;
     }
+};
+template<class Context> struct ContactSample {
+    Sample<Context> wall{},floor{};
+    Anchor anchor{};
+    float clearance{};
+    bool valid{};
 };
 struct Trace : surface_probe::Trace {
     // Anchor operands survive individual clearance-ray diagnostics.

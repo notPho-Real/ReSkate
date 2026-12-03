@@ -284,6 +284,17 @@ struct AirMotionReceipt {
     skater_control::Frame frame{};
     std::array<float,3> velocity{};
 };
+// Input reservation for a bounded native operation at original AIR position
+// preparation. The fixed C++ consumer must validate its own geometry, measured
+// anchor and physical writer; this request supplies none of those authorities.
+struct PreparedMotionRequest {
+    Binding binding{};
+    unsigned control{};
+    std::uint64_t sequence{},step{},valid_until{};
+    std::uint32_t cancel_controls{};
+};
+std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,
+    std::uint64_t now);
 // Queueing grants no physical result. This service never executes a native
 // operation on the client or controller thread.
 std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now);
@@ -301,6 +312,21 @@ struct AirMotionExecution {
 // True from the fixed writer means trajectory/body submission, not adoption.
 using AirMotionWriter=bool (*)(const AirMotionExecution&,std::array<float,3>&) noexcept;
 void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept;
+struct PreparedMotionExecution {
+    skater_control::Frame frame{};
+    body_motion::Sample source{};
+    PreparedMotionRequest request{};
+};
+// The existing preparation hook supplies rig and its authenticated return
+// address. No plugin supplies a callback, pointer or native address. A query
+// may wait within the unchanged physical-edge deadline; once any physical
+// operation is attempted, failure must refuse rather than return waiting.
+enum class PreparedMotionResult { waiting,refused,submitted };
+using PreparedMotionWriter=PreparedMotionResult (*)(const PreparedMotionExecution&,std::uintptr_t rig,
+    std::uintptr_t caller,void* user) noexcept;
+void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
+    std::uint64_t now,PreparedMotionWriter writer,void* user) noexcept;
+
 // Client-thread configuration/maintenance. Parsing and permissions belong to the
 // plugin host. Unsupported actions and conflicting native/output owners refuse.
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now);

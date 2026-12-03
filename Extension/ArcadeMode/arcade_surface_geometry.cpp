@@ -84,41 +84,7 @@ bool query_vert_clearance(const SurfaceGeometryNativeApi& api,const SurfaceGeome
 }
 SurfaceGeometrySample query_surface_geometry(const SurfaceGeometryNativeApi& api, const SurfaceGeometryContext& ctx,
                                              const SurfaceGeometryRequest& request, SurfaceGeometryTrace* trace) noexcept {
-    const auto fail=[&](const char* reason) -> SurfaceGeometrySample {if(trace)trace->reason=reason;return {};};
-    if(trace)*trace={};
-    try {
-        if (!current(api,ctx,trace)) return fail("query_context");
-        SurfaceGeometrySample sample;
-        sample.context = ctx; sample.queried_at = api.now(api.user);
-        for (const auto& segment : request.segments) {
-            const auto delta = sub(segment.end,segment.start);
-            if (!finite(segment.start) || !finite(segment.end) || delta[1] >= 0 || delta[1] < -20 ||
-                std::abs(delta[0]) > .00001f || std::abs(delta[2]) > .00001f) return fail("ground_segment");
-            const auto offset = sub(segment.start,request.segments[0].start);
-            if (offset[0]*offset[0]+offset[2]*offset[2] > 4) return fail("ground_footprint");
-        }
-        Exclusions excluded;
-        std::array<SurfaceGeometryVector,5> points{};
-        std::array<SurfaceGeometryVector,5> independent_normals{};
-        for (std::size_t i = 0; i < points.size(); ++i) {
-            if(trace)trace->ray=static_cast<unsigned>(i);
-            const auto hit = cast(api,ctx,request.segments[i],excluded,trace,nullptr,false,i?&sample.world_owner:nullptr);
-            if (!hit) return {};
-            if(!i) {
-                sample.body=hit->body;sample.body_owner=hit->owner;sample.world_owner=hit->world_owner;
-            } else if(!retain_adjacent(sample,*hit))return fail("ground_shape_seam");
-            if(hit->world_owner!=sample.world_owner)independent_normals[i]=hit->normal;
-            points[i]=hit->point;
-        }
-        if (!plane(points,sample.query_normal)) return fail("ground_plane");
-        for(auto normal:independent_normals)
-            if(normal!=SurfaceGeometryVector{} && (!unit(normal) || dot(normal,sample.query_normal)<.995f))
-                return fail("ground_piece_normal");
-        sample.point = points[0]; sample.valid = true;
-        if (!exclusions_current(api,ctx,excluded,trace) || !revalidate(api,ctx,sample,trace)) return fail("ground_revalidation");
-        if(trace)trace->reason="ground_valid";
-        return sample;
-    } catch (...) { return fail("ground_exception"); }
+    return surface_patch::query_floor(api,ctx,request.segments,trace);
 }
 SurfaceGeometrySample query_motion_wall(const SurfaceGeometryNativeApi& api,const SurfaceGeometryContext& ctx,
         SurfaceGeometryVector board,SurfaceGeometryVector up,SurfaceGeometryVector velocity,float seconds,
