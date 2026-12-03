@@ -1,3 +1,10 @@
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
+#include <cstdint>
+namespace pose_fixture {inline std::uint64_t original_clock=10000;}
+static std::uint64_t pose_probe_test_time() noexcept {return pose_fixture::original_clock;}
+#define GetTickCount64 pose_probe_test_time
 // Test the actual bounded pose-test controller with native job results supplied
 // by a fixture. This does not execute a game clip or establish physical success.
 #include "Extension/ArcadeMode/arcade_stance_pose_probe.cpp"
@@ -13,7 +20,8 @@ unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
 unsigned property_mode{},commits{},commit_fault{},changed_property{},graph_commits{},graph_fault{};
 bool graph_mirrored=true,graph_publishes_property{};
-unsigned retention_fault{},live_calls{},live_fault{};
+unsigned retention_fault{},live_calls{},live_fault{},reverse_samples{};
+std::optional<std::array<bool,5>> explicit_properties;
 bool pair_published{},off_during_pair{};
 bool contacts_started=true,contacts_available=true,retire_contact_during_read{};
 std::uint64_t next_contact_reader{},active_contact_reader{};
@@ -31,7 +39,7 @@ void check(bool value,const char* message) {
 struct Original final:native_animation_jobs::Submission {
     unsigned calls{};
     NativePoseSubmissionResult finish(void*,native_animation_jobs::Compose) noexcept override {
-        ++calls;return {0x90000,false,false};
+        ++calls;return {0x90000,false,true};
     }
 };
 }
@@ -69,13 +77,13 @@ std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph& graph,
     check(guid==std::array<std::uint32_t,4>{0xcfffa0ab,0x4a181229,0xaba0ffcf,0x184a2912},
           "graph handoff selects the independently decoded on-board asset");
     return NativeStateFlowMirrorBinding{graph.observed.controller,graph.observed.asset,graph.observed.child,
-        0x160000,0,graph.context,graph.job.native.view,guid,graph_mirrored};
+        0x160000,0,graph.context,graph.job.native.view,guid,graph_mirrored,false,0x170000};
 }
 NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&,const Graph& graph,
         const NativeStateFlowMirrorBinding& binding,std::uint64_t serial,bool target) noexcept {
     using namespace pose_fixture;++graph_commits;
     check(client.interested() && probe().publishing && graph.job.owner==local_owner &&
-          graph.job.native.view==0x80000 && serial==probe().epoch && target!=graph_mirrored,
+          graph.job.native.view==0x80000 && serial==probe().commit_serial && target!=graph_mirrored,
           "graph handoff retains exact owner, view, request and explicit observed source");
     NativeStateFlowMirrorReceipt receipt;receipt.serial=serial;receipt.before=binding;
     receipt.attempted=true;receipt.owner_current=graph_fault!=3;
@@ -97,6 +105,7 @@ std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const cha
     const auto found=std::find_if(expected.begin(),expected.end(),
         [&](const auto& property){return std::string_view(property.name)==name && property.guid==guid;});
     check(found!=expected.end(),"riding property names retain exact supported asset identities");
+    if(explicit_properties)return NativeBoolObservation{(*explicit_properties)[static_cast<std::size_t>(found-expected.begin())],job.native.view};
     if(!property_mode)return std::nullopt;
     bool value=property_mode>=3?(((!pair_published && std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored") ||
         std::string_view(name)=="Animation/Dingo/Bool.Anim.BoardBackwards")):std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored";
@@ -164,17 +173,30 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
     }
     return result;
 }
+ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& sampler,NativePoseLiveReflection&,
+        const Job& job,Submission& submission,const char* name,const NativeClipPoseRequest& request,
+        const char* parent,const NativePropertyGuid& source_guid) noexcept {
+    using namespace pose_fixture;++reverse_samples;
+    check(source_guid==request.parent_guid && request.mirrored==probe().profile->clip_mirrored(),
+          "return keeps the owned source parent and destination authored polarity");
+    ReflectedClipResult result;
+    result.clip=sample_clip(sampler,job,submission,name,request,parent);
+    result.source.prepared=result.source.mirrored=result.source.parent_converted=result.source.retired=true;
+    result.source.submission=result.clip.submission;
+    return result;
+}
 NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit& publisher,const Job& job,
         const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
         std::uint64_t serial) noexcept {
     using namespace pose_fixture;++commits;
     namespace pair=arcade_mode::native_bool_pair_commit_test;
-    check(job.owner==local_owner && job.native.view==0x80000 && serial==probe().epoch &&
+    check(job.owner==local_owner && job.native.view==0x80000 && serial==probe().commit_serial &&
           graph_commits==1 && pair_published && probe().publishing,
           "retention follows the exact successful graph operation within its owned callback");
     check(std::string_view(names[0])=="Animation/Dingo/Bool.Anim.Mirrored" &&
           std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
-          !changes[0].source && !changes[0].target && changes[1].source && changes[1].target,
+          (!explicit_properties || changes[0].source==(*explicit_properties)[1]) &&
+          changes[0].source==changes[0].target && changes[1].source==changes[1].target,
           "graph-owned target selects explicit read-only pair verification");
     auto memory=pair::fixture(false,true);bool owned=retention_fault!=1;pair::Calls calls{memory,owned};
     for(unsigned i=0;i<2;++i)memory.put(pair::descriptors[i]-pair::c::asset_guid_prefix,changes[i].guid);
@@ -194,11 +216,11 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
         std::uint64_t serial) noexcept {
     using namespace pose_fixture;
     ++commits;
-    check(job.owner==local_owner && job.native.view==0x80000 && serial==probe().epoch,
+    check(job.owner==local_owner && job.native.view==0x80000 && serial==probe().commit_serial,
           "paired publication retains the exact native job owner and transaction serial");
     check(std::string_view(names[0])=="Animation/Dingo/Bool.Anim.Mirrored" &&
           std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
-          changes[0].source && !changes[0].target && changes[1].source && changes[1].target,
+          changes[0].source!=changes[0].target && changes[1].source==changes[1].target,
           "mirroring changes while the occupied board property is retained without a setter");
     if(off_during_pair) {
         // Execute the real paired-publication algorithm against the existing
@@ -221,14 +243,18 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
         check(calls.count==1 && receipt.complete==(commit_fault==0) &&
               receipt.quarantined==(commit_fault==2),
               "OFF preserves an owned pair, but actual native owner loss still stops and quarantines it");
-        pair_published=receipt.complete;return receipt;
+        pair_published=receipt.complete;
+        if(explicit_properties && receipt.complete)(*explicit_properties)[1]=changes[0].target;
+        return receipt;
     }
     NativeBoolPairCommitReceipt receipt;receipt.serial=serial;receipt.prepared=true;receipt.owner_current=true;
     receipt.complete=commit_fault==0;receipt.quarantined=commit_fault==2;
     receipt.retained[1]=true;receipt.target_verified={receipt.complete,receipt.complete};
     receipt.properties[0].attempted=commit_fault!=1;
     receipt.properties[0].published=receipt.complete || commit_fault==2;
-    pair_published=receipt.complete;return receipt;
+    pair_published=receipt.complete;
+    if(explicit_properties && receipt.complete)(*explicit_properties)[1]=changes[0].target;
+    return receipt;
 }
 }
 namespace dingosdk::logging {
@@ -592,6 +618,15 @@ int main() {
         std::swap(observation().latest.left,observation().latest.right);++observation().latest.sequence;
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
         job.native.view=0x80000;
+        graph_mirrored=false;
+        const auto source_graph=graph_job(job);
+        NativeStateFlowMirrorReceipt owner_commit;owner_commit.serial=probe().commit_serial;
+        owner_commit.before=*native_animation_jobs::graph_mirroring(source_graph,onboard_graph_guid);
+        owner_commit.after=owner_commit.before;owner_commit.after.mirrored=true;
+        owner_commit.attempted=owner_commit.owner_current=owner_commit.graph_and_node_updated=true;
+        check(probe().live_owner.adopt(job,owner_commit,observation().latest.sequence,
+              observation().latest.at,GetTickCount64()),"tail fixture adopts the actual committed graph/evaluation distinction");
+        graph_mirrored=true;
         if(variant==1)mode_on=true;
         if(variant==2)++job.owner.entity;
         if(variant==3)++job.native.view;
@@ -605,6 +640,7 @@ int main() {
         if(variant>=11 && variant<=18)live_fault=variant-10;
         if(variant==19)job.native.delta=std::numeric_limits<float>::quiet_NaN();
         for(unsigned step=0;step<64 && !probe().restoration_forwarded;++step) {
+            client.graph(graph_job(job));
             Original forward;client.visit(job,forward);++job.serial;
             check(forward.calls==1,"every live tail or restoration forwards one original submission");
             if(variant && probe().failed) {
@@ -618,6 +654,59 @@ int main() {
               "fresh physical target admits only a fixed 12 native-tick live tail");
         if(!variant)check(probe().live_elapsed==12.f,"30/60/120Hz use the same native duration");
         mode_on=false;changed_property=0;cancel();tick();
+    }
+    using namespace dingosdk::arcade_mode;
+    // Native results and physical poses here are fixture inputs, not native
+    // acceptance. The actual controller must wait for each original physical
+    // endpoint before committing, keep its source through the reverse blend,
+    // and eventually return graph/property ownership to its initial values.
+    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<7;++interruption) {
+        pose_fixture::original_clock=10000;mode_on=false;level_active=true;property_mode=3;changed_property=0;
+        pair_published=false;graph_publishes_property=false;graph_mirrored=false;
+        fault=live_fault=graph_fault=commit_fault=retention_fault=0;
+        graph_commits=commits=reverse_samples=0;off_during_pair=false;
+        probe().publisher={};probe().graph_publisher={};probe().commit_quarantined=false;
+        const RidingStance initial{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
+            relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+        explicit_properties=std::array<bool,5>{goofy,!relative,true,false,relative};
+        const auto set_feet=[&](RidingFoot lead) {
+            pose(rig_bodies,address(rig_physics),16,lead==RidingFoot::left?.3f:-.3f);
+            pose(rig_bodies,address(rig_physics),20,lead==RidingFoot::left?-.3f:.3f);
+        };
+        set_feet(initial.leading());observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        check(begin(100,false,false,true,true,true,true,true,true),"explicit profile starts one bounded native round trip");
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
+        job.native.view=0x80000;
+        bool interrupted{};
+        for(unsigned step=1;step<=hz*3 && !probe().restoration_forwarded && !probe().failed;++step) {
+            pose_fixture::original_clock=10000+1000*step/hz;
+            if(probe().profile && probe().elapsed==24.f)set_feet(probe().profile->target.leading());
+            if(probe().committed && probe().profile)
+                (*explicit_properties)[4]=probe().profile->target.relative==RelativeRidingStance::switch_stance;
+            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            auto graph=graph_job(job);
+            if(interruption && !interrupted && probe().reverse && !probe().committed) {
+                interrupted=true;
+                if(interruption==1){++graph.observed.child;}
+                if(interruption==2){observation().latest.at=pose_fixture::original_clock-101;}
+                if(interruption==3){(*explicit_properties)[4]=!(*explicit_properties)[4];}
+                if(interruption==4){fault=1;}
+                if(interruption==5){++job.owner.entity;graph.job=job;}
+                if(interruption==6){mode_on=true;}
+            }
+            client.graph(graph);Original original;client.visit(job,original);++job.serial;
+            check(original.calls==1,"forward, retained, reverse and restored routes each submit once");
+        }
+        if(!interruption) {
+            check(!probe().failed && probe().round_trip_complete && probe().restoration_forwarded,
+                  "both preferred/source profiles finish the native return schedule");
+            check(graph_commits==2 && commits==2 && !graph_mirrored && reverse_samples>0,
+                  "return uses a separate verified commit and reflected-source clip before native handback");
+            check((*explicit_properties)[1]==!relative && (*explicit_properties)[4]==relative &&
+                  physical_lead(snapshot())==initial.leading(),"native property and measured foot fixture return to the original configuration");
+        } else check(interrupted && probe().failed && !probe().round_trip_complete && graph_commits==1 && commits==1,
+                     "source replacement, stale physics, wrong stance, clip refusal, owner loss and mode change cannot publish return completion");
+        mode_on=false;cancel();tick();explicit_properties.reset();
     }
     property_mode=0;fault=0;pair_published=false;graph_publishes_property=false;
     pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);

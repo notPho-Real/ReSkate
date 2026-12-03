@@ -2626,3 +2626,95 @@ nose/tail identity, body support and momentum. Logs distinguish authored jobs,
 live-original jobs and unmodified restoration. Changed mirroring or input labels
 alone cannot pass. Both preferred stances, reverse direction, repeated toggles,
 downstream actions and clean production OFF are still acceptance blockers.
+
+### S27 native result: live physical configuration survives while composed
+
+Source b43b3c1ac1cc4ffd3300245c54b20f176bda3241, development Windows run
+47030445712, DLL SHA256
+5ac0caee6c050f3cd37a064b631062b5c19692ef5efacef5fc7cc8dc5eaffeac.
+The targeted58 and preflight150 Windows suites and runtime build passed.
+One exclusive1500ms reference was run after the Core handoff; there was no retry.
+
+The live-original reflection, existing parent conversion and trajectory-preserving
+blend all executed successfully on jobs17–22, spanning12 native ticks. Every
+operation retained current ownership and retired its private native references.
+The capture contains1570 log rows and273 external samples, with no reported
+native-window, observer or transport error. Foreign views remain in the record.
+
+Four settled original-physics observations during live composition retain
+left-minus-right foot lead between -0.349m and -0.344m along world travel.
+Ankle heights remain near the source riding range; board reference/up and travel
+alignment exceed0.999999, and speed ratios range0.999999–1.000044.
+Independent native board-surface contact correlation passes with no unattributed
+rows. These measurements establish a changed physical riding configuration in
+this interval; they do not independently establish foot contact force or all
+downstream behavior.
+
+The original graph resumes without composition at job23. By job25 physical foot
+lead is +0.365m, returning toward +0.346m. Thus graph/property commitment alone
+still does not retain the pose. The graph's desired mirror remains1 while its
+child evaluation basis remains0; the child's runtime table is image+618CA18.
+The actual occupied Mirrored publication and input producer change, but neither
+substitutes for physical evidence. The later OFF sample returns to the original
+publication; no clean production OFF contract is inferred.
+
+Route C is preferred: retain the live native pose operation for the owned riding
+configuration, with explicit graph/evaluation basis and lifetime checks. A reverse
+shuffle must blend from that reflected source pose, rather than reverting to the
+untouched original during its entrance blend. Implementation can now close this
+composition and ownership path without another stock-recovery experiment.
+Source/target profiles, persistent ownership, reverse/preferred directions,
+repeated RT, downstream actions and production OFF still need implementation and
+native acceptance. Production ground RT remains unavailable.
+
+The exact Core installation, raw profile main/WAL/SHM, plugin metadata and score
+pack were restored. All222 predecessor rollback sets and the new set survive;
+game and launcher are stopped. Private session S27-session1-b43b3c1a closure
+SHA256 e30620622d2e262e18fe26b0a339cadf9489db466c60ded7b2bb36923291c19f
+pins the raw receipt, analysis and restoration evidence. Hardware authority was
+revoked and returned to Core.
+
+### S28 implementation: retain the native pose and compose its return
+
+S27 selects route C: use the existing authored crossing interval, authenticated
+native pose composition and actual graph/property publication. The stock recovery
+sequence remains unsuitable evidence for a forward toggle.
+
+The generic pose session now retains exact owner, level, view, graph, node and
+child identities across original jobs. Only original physics renews its100ms
+lease. Desired graph mirroring remains distinct from the child's observed
+evaluation basis; same-child native takeover removes the extra reflection.
+A changed child or expired lease refuses. No native object reference survives
+a job. Withdrawing this owner is not a claimed physical restoration.
+
+The return clip entrance blends from the owned reflected original. Both native
+operations share one original submission and keep separate composition and
+retirement receipts. A refused source cannot execute the clip; a refused clip
+retains the source pose for that submission without claiming clip success.
+
+Source/target profiles require agreement between physical foot lead in world
+travel and the occupied local preferred/relative stance properties. Mirroring
+and board-backward values are recorded separately; the latter remains unchanged.
+IsRidingSwitch is observed, never written. The authored return polarity is a
+candidate until native validation, including both preferred profiles.
+
+The existing bounded dev controller can run one forward-and-back window with
+arcadestancecommit true true: maximum3000ms, authored ticks10–34 per direction,
+50ms of fresh endpoint physics before each commit, and30 native ticks of
+retained original pose at each destination. Each direction has its own serial.
+The exact source graph/child must still own the return before publication.
+The controller retains foreign graph/view observations and distinct reflected
+source receipts; log draining uses heap storage for the longer bounded window.
+
+Focused strict Clang ASan/UBSan checks pass:23,071 stance checks and308,820
+actual-controller checks, including both preferred/relative profiles,
+30/60/120Hz, duplicate jobs, stale physics, replaced graph children, refused
+composition, owner loss and mode changes. The unchanged actual worker adapter
+previously passed665 checks. Fixtures establish control flow, not native motion.
+
+Remaining acceptance: native return trajectory and full handback, persistent
+production coordinator integration, physical support and native interpretation
+through pushing/steering/tricks, repeated RT toggles and OFF restoration.
+Production RT remains unavailable. Core's AC12 closure is the hardware predecessor;
+all224 existing rollback sets must be retained. No hardware authority transfers
+from this offline implementation.

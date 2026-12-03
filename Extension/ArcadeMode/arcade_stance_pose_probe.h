@@ -10,7 +10,7 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
 // observed physical exchange. Its receipt is not full Switch acceptance.
 bool begin(unsigned strength,bool mirrored,bool preserve_trajectory=false,bool exclude_trajectory=false,
            bool authored_channels_only=false,bool convert_parent=false,bool commit_endpoint=false,
-           bool retain_live_pose=false) noexcept;
+           bool retain_live_pose=false,bool round_trip=false) noexcept;
 void cancel() noexcept;
 void tick() noexcept;
 }
