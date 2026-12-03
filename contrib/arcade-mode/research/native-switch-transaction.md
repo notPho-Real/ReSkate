@@ -2962,3 +2962,33 @@ The actual controller and shared actuator pass336,480 ASan/UBSan checks,
 including direct invalid-phase/foreign-view refusal and both preferred/source
 profiles at30/60/120Hz. Windows validation of this extraction remains pending;
 the S29 result belongs to the exact pre-extraction2447ce35 candidate.
+
+### Original RT now composes with the native animation executor offline
+
+StanceAnimationTransaction implements the animation-worker lifecycle behind
+the existing StanceTransaction. It retains the exact request/owner, invokes the
+shared actuator, waits for positively advanced authored phases, checks later
+original physical endpoints before graph commitment, and transfers to the
+bounded native pose owner. A repeated request preserves that existing pose
+while waiting for its first fresh physical successor.
+
+Cancellation before commitment requires returned native submissions and later
+physical source persistence. After commitment, OFF uses the opposite authored
+transaction. A partially sampled return first settles its existing source and
+then returns to the original convention, sharing one cleanup deadline. Native
+owner/property/geometry failures remain unavailable; no restoration receipt is
+manufactured from a withdrawn flag. The coordinator distinguishes a physically
+restored source that still owns a pose from complete OFF release.
+
+The composed production input/animation/profile/pose-owner test passes17,579
+strict ASan/UBSan checks, including three independent bidirectional requests,
+duplicate polling, interruptions and early/middle/endpoint OFF at30/60/120Hz.
+Its native ABI boundary is a fixture; this is not hardware acceptance.
+The new test is in the existing targeted and full CMake suites.
+
+Runtime integration must use the existing MotionCleanupProof observer because
+OFF invalidates gameplay input continuity. StanceRestorationBinding links those
+distinct clocks only through a matching original callback and exact local owner.
+It cannot rebind an active owner or revive an expired cleanup generation.
+The actual runtime port and cleanup publication are still being connected;
+production RT remains unavailable until support and consumer contracts qualify.

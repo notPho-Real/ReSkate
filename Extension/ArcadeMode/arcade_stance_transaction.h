@@ -175,7 +175,7 @@ struct StanceNativeObservation {
 // Releasing a completed RT transaction may transfer its pose to the bounded,
 // independently renewed native pose owner. That is distinct from releasing all
 // native ownership, and cannot acknowledge cancellation/OFF restoration.
-enum class StanceCleanup { pending,restored,native_owner_released,owned_pose_retained,unavailable };
+enum class StanceCleanup { pending,restored,native_owner_released,owned_pose_retained,source_pose_restored,unavailable };
 enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
     native_cancelled,invalid_native_evidence,premature_publication,support_lost,board_direction_changed,publication_mismatch,motion_target_changed };
 enum class StanceTransactionPhase { idle,requested,animating,committed,settling,cleanup,completed,cancelled,faulted };
@@ -368,6 +368,14 @@ private:
     void finish_cleanup(StanceCleanup receipt) noexcept {
         if(receipt==StanceCleanup::restored || receipt==StanceCleanup::native_owner_released)
             phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::cancelled;
+        else if(receipt==StanceCleanup::source_pose_restored) {
+            // Cancellation returned to the admitted source while its existing
+            // pose owner remains necessary. Keep OFF restoration reachable.
+            const bool retained=!cleanup_completion_ && stop_!=StanceStop::off &&
+                stop_!=StanceStop::menu && stop_!=StanceStop::owner_changed;
+            pose_retained_=retained;
+            phase_=retained?StanceTransactionPhase::cancelled:StanceTransactionPhase::faulted;
+        }
         else if(receipt==StanceCleanup::owned_pose_retained) {
             pose_retained_=cleanup_completion_;
             phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::faulted;

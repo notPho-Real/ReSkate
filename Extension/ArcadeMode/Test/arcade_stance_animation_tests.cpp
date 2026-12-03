@@ -1,0 +1,236 @@
+#include "Extension/ArcadeMode/arcade_stance_animation.h"
+#include "arcade_stance_transaction_tests.h"
+#include "Extension/ArcadeMode/arcade_stance_restoration.h"
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+using namespace dingosdk;
+using namespace dingosdk::arcade_mode;
+unsigned checks{};
+void check(bool value,const char* message) {
+    ++checks;if(!value){std::fprintf(stderr,"stance animation: %s\n",message);std::exit(1);}
+}
+struct Submission final:native_animation_jobs::Submission {
+    unsigned calls{};
+    NativePoseSubmissionResult finish(void*,native_animation_jobs::Compose) noexcept override {
+        ++calls;return {0x90000,false,true};
+    }
+};
+// Native ABI boundary only. The production animation transaction, input
+// coordinator, profile and retained-pose owner execute unchanged.
+struct Calls {
+    inline static StanceProperties values{};
+    inline static unsigned samples{},commits{},retains{},fault{};
+    native_animation_jobs::MirrorPoseSession pose_owner;
+    bool available() const noexcept {return true;}
+    static StanceProperties read_properties(const native_animation_jobs::Job&) noexcept {return values;}
+    StanceClipReceipt sample(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission,
+            const StancePoseProfile& profile,float elapsed,bool retained,std::uint64_t now) noexcept {
+        ++samples;const auto request=StanceNativeActuator::request(profile,elapsed,job.native.delta);
+        check(request.has_value(),"executor requests a real bounded recipe");
+        const auto make=[&](auto& target) {
+            NativeClipPoseResult out;out.submission=target.finish();out.submission.composed=fault!=1;
+            out.asset=0x60000;out.controller=0x51000+job.serial*8;
+            out.before=request->start;out.after=std::min(34.f,out.before+(request->hold_sample?0:job.native.delta));
+            out.constructed=out.tagless=out.retired=true;out.held=request->hold_sample;out.advanced=!out.held;
+            return out;
+        };
+        StanceClipReceipt result;
+        if(retained) {
+            const auto receipt=pose_owner.transition(job,submission,now,make,[&](auto& target) {
+                native_animation_jobs::ReflectedClipResult out;out.clip=make(target);
+                out.source.prepared=out.source.mirrored=out.source.parent_converted=out.source.retired=true;
+                out.source.submission=out.clip.submission;return out;
+            });
+            result.clip=receipt.sample.clip;result.source=receipt.sample.source;result.route=receipt.route;
+            result.current=receipt.current;
+        } else {result.clip=make(submission);result.current=fault!=1;}
+        return result;
+    }
+    StanceCommitReceipt commit(const native_animation_jobs::Graph&,const NativeStateFlowMirrorBinding& binding,
+            const StancePoseProfile& profile,std::uint64_t serial) noexcept {
+        ++commits;StanceCommitReceipt out;
+        out.graph.serial=serial;out.graph.before=binding;out.graph.after=binding;out.graph.after.mirrored=!binding.mirrored;
+        out.graph.attempted=true;out.graph.owner_current=out.graph.graph_and_node_updated=fault!=2;
+        out.complete=fault!=2;out.quarantined=fault==2;
+        if(out.complete) {
+            values[1]->value=profile.target_mirrored();
+            values[4]->value=profile.target.relative==RelativeRidingStance::switch_stance;
+        }
+        return out;
+    }
+    native_animation_jobs::MirrorPoseReceipt retain(const native_animation_jobs::Job& job,
+            native_animation_jobs::Submission& submission,std::uint64_t now) noexcept {
+        ++retains;
+        return pose_owner.submit(job,submission,now,[](auto& target) {
+            NativePoseLiveReflectionResult out;out.submission=target.finish();out.submission.composed=true;
+            out.prepared=out.mirrored=out.parent_converted=out.retired=true;return out;
+        });
+    }
+};
+struct Port {
+    StanceAnimationTransaction<Calls> execution;
+    NoBailSkater owner{0x140000000,0x10000,0x20000,0x90000,0xa0000};
+    std::uint64_t now{};
+    StanceNativeOperations operations() const noexcept {return {true,true,true,true,true,true,true,2000,1000};}
+    bool request(const StanceTransactionPlan& plan) noexcept {return execution.request(plan,owner,now);}
+    StanceNativeObservation observe(const StanceTransactionPlan&) const noexcept {return execution.observation();}
+    StanceCleanup release(const StanceTransactionPlan& plan) const noexcept {return execution.release(plan);}
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason) noexcept {return execution.cancel(plan,now,reason==StanceStop::off);}
+    StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
+};
+void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0) {
+    stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
+    Calls::samples=Calls::commits=Calls::retains=Calls::fault=0;
+    for(std::size_t i=0;i<Calls::values.size();++i)Calls::values[i]=NativeBoolObservation{false,f.current.owner.animation};
+    Calls::values[0]->value=preferred==PreferredRidingStance::goofy;
+    Calls::values[1]->value=source==RelativeRidingStance::natural;
+    Calls::values[2]->value=true;Calls::values[4]->value=source==RelativeRidingStance::switch_stance;
+    bool graph_mirrored=false;std::uint64_t job_serial=1;
+    for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
+        f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
+        const auto native=[&](bool fresh) {
+            if(fresh){f.now+=1000/hz;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+                f.current.physical.physics_step=f.current.native.physics_step;}
+            port.now=f.now;
+            if(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restoring)
+                f.pose(port.execution.plan().source.leading());
+            if(port.execution.elapsed()==24 && port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restoring)f.pose(port.execution.plan().target.leading());
+            native_animation_jobs::Job job{port.owner,{0,0,0,0,f.current.owner.animation,0,0,60.f/static_cast<float>(hz)},job_serial++,1};
+            NativeStateFlowMirrorBinding binding{0x400000,0x410000,0x420000,0x430000,0,0x440000,
+                job.native.view,stance_graph_guid,graph_mirrored,false,0x450000};
+            native_animation_jobs::Graph graph{job,{binding.controller,binding.asset,binding.node,binding.view,
+                stance_graph_guid,static_cast<std::uint8_t>(binding.mirrored)},binding.context,job.native.delta};
+            const auto before_commits=Calls::commits;
+            if(interruption && Calls::samples>=3) {
+                if(interruption==1)f.current.physical.motion_target_known=true;
+                if(interruption==2)++graph.observed.view;
+                if(interruption==3)f.current.native.airborne=true;
+                if(interruption==4)Calls::fault=1;
+                if(interruption==5)++job.owner.entity;
+            }
+            port.execution.graph(graph,binding,f.current,f.now);
+            if(Calls::commits>before_commits && Calls::fault!=2)graph_mirrored=!graph_mirrored;
+            Submission submission;port.execution.visit(job,submission,[&]{return f.current;},[&]{return f.now;});
+            check(submission.calls==1,"each original job is submitted exactly once");
+            f.current.stance=f.current.interpretation={preferred,Calls::values[4]->value?
+                RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+            input.update(f.current,f.now,port);
+            const auto samples=Calls::samples,commits=Calls::commits;
+            for(unsigned poll=0;poll<5;++poll)input.update(f.current,f.now,port);
+            check(samples==Calls::samples && commits==Calls::commits,"duplicate input polling cannot invoke native operations");
+        };
+        const auto initial_samples=Calls::samples;native(false);
+        check(Calls::samples==initial_samples && !port.execution.observation().animation_active,
+            "initial original-physics wait cannot fabricate advancement");
+        bool early_off=false;
+        for(unsigned step=0;step<hz*2 && input.busy() && input.phase()!=StanceTransactionPhase::faulted;++step) {
+            native(true);
+            if(toggle==1 && off_phase && !early_off && port.execution.elapsed()>=static_cast<float>(off_phase)) {
+                input.restore(StanceStop::off,f.now,port);early_off=true;
+            }
+        }
+        if(early_off) {
+            check(input.phase()==StanceTransactionPhase::cancelled && !input.retains_pose(),
+                  "OFF during a partial return closes through the native source then opposite transaction");
+            check(f.current.stance==RidingStance{preferred,source} && f.current.physical.leading()==f.current.stance.leading() &&
+                  !port.execution.actuator.pose_owner.active(),"partial-return OFF restores original physical and native state");
+            return;
+        }
+        if(interruption) {
+            check(input.phase()!=StanceTransactionPhase::completed && Calls::commits==0,
+                "changed motion, foreign view, air, sample failure and owner loss cannot commit");
+            return;
+        }
+        check(input.phase()==StanceTransactionPhase::completed && input.retains_pose(),"native exit and original physics settle the input transaction");
+        check(Calls::commits==toggle+1 && f.current.stance==input.plan().target,"one native commitment per RT");
+        check(f.current.physical.leading()==f.current.stance.leading(),"physical endpoint agrees with native relative stance");
+        if(toggle==2) {
+            input.restore(StanceStop::off,f.now,port);
+            check(input.phase()==StanceTransactionPhase::cleanup,"OFF waits for native opposite restoration");
+            for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step)native(true);
+            check(input.phase()==StanceTransactionPhase::cancelled && !input.retains_pose() &&
+                  port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restored &&
+                  !port.execution.actuator.pose_owner.active(),"OFF restores the original native convention and releases pose ownership");
+            check(f.current.stance==RidingStance{preferred,source} && f.current.physical.leading()==f.current.stance.leading(),
+                  "OFF returns both native state and physical lead");
+        }
+        f.sequence+=2;
+    }
+}
+}
+int main() {
+    for(unsigned hz:{30u,60u,120u})
+    for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
+    for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
+    for(unsigned interruption=0;interruption<6;++interruption)scenario(hz,preferred,source,interruption);
+    for(unsigned hz:{30u,60u,120u})
+    for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
+    for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
+    for(unsigned phase:{2u,20u,24u})scenario(hz,preferred,source,0,phase);
+    {
+        using namespace dingosdk::arcade_mode;
+        stance_transaction_test::Fixture f;
+        check(f.start(),"cancel test admits original RT");
+        f.port.cleanup=StanceCleanup::source_pose_restored;
+        f.transaction.cancel(StanceStop::manual_or_action,f.now,f.port);
+        check(f.transaction.phase()==StanceTransactionPhase::cancelled && f.transaction.retains_pose(),
+              "restored source retains its real pose owner after input cancellation");
+        f.port.cleanup=StanceCleanup::restored;
+        f.transaction.restore(StanceStop::off,f.now+1,f.port);
+        check(!f.transaction.retains_pose() && f.port.cancels==2,
+              "OFF still reaches a pose retained by cancelled input");
+        stance_transaction_test::Fixture bad;check(bad.start(),"OFF negative admits");
+        bad.port.cleanup=StanceCleanup::source_pose_restored;
+        bad.transaction.cancel(StanceStop::off,bad.now,bad.port);
+        check(bad.transaction.phase()==StanceTransactionPhase::faulted,
+              "retained source cannot masquerade as full OFF restoration");
+    }
+    {
+        using namespace dingosdk::arcade_mode;
+        stance_transaction_test::Fixture f;Port port;
+        NativeInputFrame clean;
+        clean.valid=clean.flip_known=true;
+        clean.owner={port.owner.base,port.owner.entity,port.owner.core,port.owner.context,port.owner.rig};
+        clean.owner_generation=9;clean.physics_step=17;clean.sampled_at=f.now;
+        clean.state=f.current.native.flip.state;clean.mode=f.current.native.flip.mode;
+        clean.stance_and_push=f.current.native.flip.stance;clean.selection_object=f.current.native.flip.object;
+        StanceRestorationBinding binding;
+        check(binding.bind(f.current.owner,port.owner,f.current.native,MotionCleanupProof{clean}),
+              "same original callback links distinct input and cleanup clocks");
+        check(binding.generation()==9 && binding.step()==17 && binding.owner().generation==1,
+              "cleanup never renames the original input generation");
+        for(unsigned duplicate=0;duplicate<8;++duplicate)
+            check(binding.observe(port.owner,MotionCleanupProof{clean},f.now),"duplicate cleanup observation retains its original timestamp");
+        check(!binding.observe(port.owner,MotionCleanupProof{clean},f.now+101),
+              "polling cannot extend the cleanup lease");
+        for(unsigned fault=0;fault<9;++fault) {
+            StanceRestorationBinding linked;
+            check(linked.bind(f.current.owner,port.owner,f.current.native,MotionCleanupProof{clean}),"cleanup source fixture binds");
+            auto changed=clean;auto owner=port.owner;changed.physics_step++;changed.sampled_at++;
+            if(fault==0)++changed.owner_generation;
+            if(fault==1)++changed.owner.core;
+            if(fault==2)++owner.rig;
+            if(fault==3)changed.valid=false;
+            if(fault==4)changed.physics_step=16;
+            if(fault==5)changed.sampled_at=f.now;
+            if(fault==6)changed.physics_step=17;
+            if(fault==7)changed.sampled_at=f.now+200;
+            MotionCleanupProof proof{changed};if(fault==8)proof.inspected=false;
+            check(!linked.observe(owner,proof,f.now+1),"cleanup cannot adopt a foreign, stale, mixed or unavailable observation");
+        }
+        StanceRestorationBinding successor;
+        check(successor.bind(f.current.owner,port.owner,f.current.native,MotionCleanupProof{clean}),"independent cleanup owner binds once");
+        check(!successor.bind(f.current.owner,port.owner,f.current.native,MotionCleanupProof{clean}),"an active cleanup owner cannot be rebound");
+        ++clean.physics_step;++clean.sampled_at;
+        check(!binding.observe(port.owner,MotionCleanupProof{clean},clean.sampled_at),"expired cleanup ownership cannot revive");
+        check(successor.observe(port.owner,MotionCleanupProof{clean},clean.sampled_at),
+              "an original successor can advance cleanup without re-enabling input");
+        auto mixed=clean;++mixed.sampled_at;
+        StanceRestorationBinding refused;
+        check(!refused.bind(f.current.owner,port.owner,f.current.native,MotionCleanupProof{mixed}),
+              "different callbacks cannot establish cleanup lineage");
+    }
+    std::printf("stance animation: %u checks passed\n",checks);
+}
