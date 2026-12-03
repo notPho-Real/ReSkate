@@ -15,7 +15,7 @@ using NativeInputOwner = skater_control::Owner;
 using NativeRequestSample = skater_control::Sample;
 struct MotionCleanupProof;
 using NativeInputCorrelation = skater_control::Correlation;
-struct WallplantExecutionProof;
+using WallplantExecutionProof = skater_control::contact_motion::ExecutionProof;
 struct GroundWriterEvidence;
 struct AngularWriterEvidence;
 AngularWriterEvidence begin_angular_writer_observation(std::uint64_t now,const NativeInputOwner& owner,

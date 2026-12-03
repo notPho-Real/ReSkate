@@ -6,6 +6,7 @@ namespace dingosdk::skater_control {
 struct Owner;
 struct Frame;
 struct Correlation;
+namespace contact_motion { struct ExecutionProof; }
 // Internal snapshots only. These values are neither script handles nor commands.
 struct Sample {
     bool valid{};

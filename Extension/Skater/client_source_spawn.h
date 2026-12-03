@@ -5,7 +5,7 @@
 #include <string>
 #include "Extension/UI/Overlay/overlay.h"
 
-namespace dingosdk::arcade_mode { struct NativeManualContact; using NativeInputFrame = skater_control::Frame; struct GroundControl; struct SpinCommand; struct LaunchDescriptor; struct GroundTurnCommand; struct WallplantExecutionProof; }
+namespace dingosdk::arcade_mode { struct NativeManualContact; using NativeInputFrame = skater_control::Frame; struct GroundControl; struct SpinCommand; struct LaunchDescriptor; struct GroundTurnCommand; using WallplantExecutionProof = skater_control::contact_motion::ExecutionProof; }
 namespace dingosdk {
 // Binds the native camera functions the debug controls use. Installs no hooks.
 void initialize_client_source_spawn(std::uintptr_t base);

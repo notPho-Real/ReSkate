@@ -1,3 +1,9 @@
+// Compile the real public/native forward declarations before their definition.
+// This is the same order that exposed the Windows runtime alias conflict.
+#if defined(_WIN32)
+#include "Extension/Skater/client_source_spawn.h"
+#endif
+#include "Extension/ArcadeMode/arcade_mode.h"
 #include "Extension/ArcadeMode/arcade_wallplant.h"
 #include "Extension/ArcadeMode/arcade_wallplant_visual.h"
 #include <cstdlib>

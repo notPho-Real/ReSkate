@@ -74,6 +74,23 @@ match. Neither artifact was installed or native-tested. Follow-up source
 39cb9a9e and the generic surface-query extraction are not in this DLL.
 AC12 remains the latest native-tested standalone pairing; owner readiness is false.
 
+## Corrected integration failures
+
+Surface-query source 97726c86 failed full
+[CI 47077805654](https://github.com/notPho-Real/ReSkate/actions/runs/47077805654).
+Windows preflight passed, but full runtime compilation exposed two stale
+forward declarations of the extracted contact proof. They now alias the shared
+native proof. The original-AIR scope fixture also shadowed a global helper under
+MSVC /W4 /WX; its local name is corrected without weakening warnings.
+The full integration run passed 173 tests; the missing scope executable could
+not run. No qualified DLL or installer was produced from that failed run.
+
+The existing Wallplant test now compiles the real public/native header order
+(the Windows client header is checked on Windows). The corrected scope and
+Wallplant suites pass locally. Hold/authority source 78e309d2 and these compile
+corrections are batched for the next full integration build. Exact-candidate
+native Wallplant/Casper acceptance remains outstanding.
+
 ## Retained compiled dependency checkpoints
 
 Commit 518474bb1a049aa1a05c326d9ca17791d86e4d80 passed full

@@ -180,12 +180,12 @@ bool query(const skater_control::Frame& original) {return local_surface_scope::v
 }
 void prepared_motion_checks() {
  using namespace dingosdk;using namespace fixture;
- const auto motion_visitor=+[](void*,const local_surface_scope::Api& api,const local_surface_scope::Context& context,
+ const auto motion_visitor=+[](void*,const local_surface_scope::Api& api,const local_surface_scope::Context& scoped_context,
          const local_surface_scope::PreparedMotion& motion)noexcept {
-  if(context.phase!=surface_probe::Phase::motion_admission || motion.root!=surface_probe::Vec{1,3,2} ||
+  if(scoped_context.phase!=surface_probe::Phase::motion_admission || motion.root!=surface_probe::Vec{1,3,2} ||
      motion.board_offset!=surface_probe::Vec{0,-1,0} || motion.up!=live_board.up ||
      motion.velocity!=live_board.velocity)return false;
-  return visitor(nullptr,api,context);
+  return visitor(nullptr,api,scoped_context);
  };
  const auto call=[&](const skater_control::Frame& original) {
   return local_surface_scope::visit_prepared_motion(original,owner.rig,
