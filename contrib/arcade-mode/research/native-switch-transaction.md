@@ -3719,3 +3719,52 @@ final preservation SHA256
 f40b8ce437e6fa25737fae24b9025e2a5e64468f400a40fdb819d1220891b6ed.
 Private capture review and focused receipts are retained under
 S38-motion-target and S39-push-frame.
+
+### S39 observes the physical return; S40 isolates admission read races
+
+Source9cf3c0dc / DLL88c6c41d passed Windows CI47194170480, including60
+targeted tests,150 preflight tests and the development runtime/package build.
+This also compiles the current-motion OFF correction; native OFF acceptance
+remains open.
+
+S39 observed Goofy right-foot lead(-.344m) become left-foot lead(+.344m)
+and return to right-foot lead(-.344m), measured along world travel.
+Native graph and paired properties committed at jobs17 and77. Forty-five
+destination and15 return original submissions retained current ownership.
+Physical board/travel alignment stayed above.99999986. These measurements
+do not assign board nose/tail identity or derive body facing from an animated
+target. The independent target reader returned180 usable observations and one
+explicit unavailable observation; no foreign graph/view was observed.
+
+The destination push was never sent. A104ms-old readiness scan exceeded the
+runner's100ms input limit while neutral. The misleading exception said the
+game exited; the same authenticated process remained live and closed normally.
+Cleanup marked the native interval cancelled, so uninterrupted return,
+pushing and full acceptance remain false. RouteC remains selected.
+
+The source already contained neutral prerequisite refresh from734cba72; the
+frozen worker had retained its predecessor. The worker now uses the exact
+current replay, readiness and session functions. Fifty-nine offline tests,
+including the captured104ms case, preserve the100ms input limit, failed-owner
+latch, active-input refusal and original prerequisite deadline. No DLL change.
+
+S40 then refused moving admission on a changing physical-board8 read:
+repeated_bytes_stable=false. Its stationary source was stable. Only the stock
+approach ran; no moving stance request or destination push was admitted.
+The narrow offline correction records that current read as unavailable and
+resets the existing admission streak, without interpreting its coordinates.
+An unstable baseline, owner/state loss and invalid native properties still
+abort. Three fresh observations spanning two cached periods and the original
+1.5s deadline remain mandatory. Eighty-five checks cover the retained failure,
+unchanged successful S39 admission, duplicate reads and30/60/120Hz. The next
+informative trial reuses the same validated DLL; no consumer is qualified.
+
+Both sessions closed normally and restored exact installation, preferences,
+score pack and plugin metadata. S40 preserved all242 prior rollback sets,
+243 total, and revoked transport before Core's next session. S39 closure SHA256
+d3c59427772db2e0999eb30e1aef73ae0b6c1a9bb2374d6043f2091efa5d64d7;
+S40 closure SHA256
+18bf3b068a26b6d209bd2e599fdc5d79aa38be498871931cd8e2a073ede0c6d6.
+Private evidence and runner tests remain under S40-readiness and
+S41-source-observation. Production RT, both-preference push/trick behavior,
+repeated toggles, camera and OFF acceptance remain unavailable.
