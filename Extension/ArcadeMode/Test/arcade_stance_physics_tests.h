@@ -136,6 +136,58 @@ inline unsigned run() {
         source.clear();check(!source.publication(owner,next,next.sampled_at),"OFF clears publication with physical evidence");
         check(!source.current(owner,next,next.sampled_at),"OFF/menu cancellation clears physical observation");
     }
+    // Persistent stance ownership uses the existing physics clock even when
+    // an action makes ground support unavailable. It cannot renew from polls.
+    for(unsigned interval:{8u,17u,33u}) {
+        StancePhysicsSource source;
+        auto ground=context(100,1);source.publish(owner,ground,result);
+        auto action=context(100+interval,2);action.airborne=true;action.flip.state=200;
+        source.publish(owner,action,result);
+        check(source.owner_observation(owner,1,action.sampled_at)==action,
+              "native flight retains original owner and clock without ground authority");
+        check(!source.current(owner,action,action.sampled_at) &&
+              !source.publication(owner,action,action.sampled_at) &&
+              !source.board_contact(owner,action,action.sampled_at),
+              "action owner receipt cannot stand in for ground pose, publication or contact");
+        for(unsigned poll=0;poll<200;++poll)
+            check(source.owner_observation(owner,1,action.sampled_at)==action,
+                  "duplicate consumer polls keep the original physics timestamp");
+        check(!source.owner_observation(owner,1,action.sampled_at+InputTiming::native_sample_lease_ms+1),
+              "native owner observation expires without an original successor");
+        check(!source.owner_observation(owner,2,action.sampled_at),
+              "new owner generation cannot borrow a retained stance clock");
+        auto changed_owner=owner;++changed_owner.context;
+        check(!source.owner_observation(changed_owner,1,action.sampled_at),
+              "changed local context cannot borrow a retained stance clock");
+        auto landing=context(100+2*interval,3);
+        check(source.publish_owner(owner,landing),"original landing refreshes owner receipt");
+        source.publish(owner,landing,result);
+        check(source.current(owner,landing,landing.sampled_at)!=nullptr,
+              "same original landing callback can add its separately measured ground pose");
+        for(unsigned fault=0;fault<7;++fault) {
+            StancePhysicsSource rejected;rejected.publish(owner,landing,result);
+            auto bad=landing;
+            if(fault==0)--bad.physics_step;
+            if(fault==1)--bad.sampled_at;
+            if(fault==2)++bad.sampled_at;
+            if(fault==3)++bad.physics_step;
+            if(fault==4)bad.generations.owner=0;
+            if(fault==5)bad.required=false;
+            if(fault==6)bad.valid=false;
+            check(!rejected.publish_owner(owner,bad),"invalid original owner clock refuses publication");
+            check(!rejected.owner_observation(owner,1,landing.sampled_at) &&
+                  !rejected.current(owner,landing,landing.sampled_at),
+                  "invalid clock withdraws both retained ownership and ground evidence");
+        }
+        ++landing.physics_step;landing.sampled_at+=interval;++landing.generations.owner;
+        source.publish_owner(changed_owner,landing);
+        check(!source.owner_observation(owner,1,landing.sampled_at) &&
+              source.owner_observation(changed_owner,2,landing.sampled_at)==landing,
+              "fresh owner publication never extends the prior owner's transaction");
+        source.clear();
+        check(!source.owner_observation(changed_owner,2,landing.sampled_at),
+              "OFF clears owner clock independently of ground state");
+    }
     // Actual native board contacts retain their own source clock. They are
     // observation inputs, not a substitute for physical stance/support proof.
     for(unsigned hz:{30u,60u,120u}) {

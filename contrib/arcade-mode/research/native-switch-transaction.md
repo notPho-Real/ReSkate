@@ -2759,3 +2759,26 @@ shadow warnings promoted to errors;23,073 stance and309,692 actual-controller
 sanitizer checks pass, including the initial mismatched-basis negative control.
 The corrected Windows candidate includes the conservative child-basis correction
 above. No failed candidate has been installed and no hardware lease is active.
+
+### Original physics owner continuity for persistent stance
+
+The production source now preserves a separate original owner/clock receipt
+when native actions make a grounded pose unavailable. It uses the existing
+input journal's exact owner generation, step and timestamp; no polling clock
+or new input engine is introduced. Ground pose, publication and contact remain
+unavailable in those states. Owner changes, unreadable sources, contradictory
+duplicate observations, time reversal and OFF withdraw the prior evidence.
+A later original landing callback can add separately measured ground evidence.
+
+The affected sanitized stance suite passes23,742 checks, including30/60/120Hz
+native-action continuity, duplicate polls, expiry, replacement owners and
+ground re-entry. This is production infrastructure, not proof of reflection
+compatibility with a native action or a grant of support/consumer authority.
+The frozen S28 candidate remains4e3f0933 in CI47043006783; this follow-up is
+not part of that DLL and does not trigger another full build.
+
+The observed wrapper's remaining slots48/50 only forward to the child. Slot60
+registers a callback10E9620 that reports70/71/72; it does not commit them.
+The interface slot18 reaches the deleting destructor10E6A00, not a stance
+setter. These paths therefore do not supply an authenticated physical handback.
+No new wrapper writes or hooks were added.

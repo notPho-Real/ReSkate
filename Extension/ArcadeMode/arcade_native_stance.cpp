@@ -638,8 +638,19 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
     if(contact_subscription && (skater!=contact_owner ||
        (contact_owner_generation && native.generations.owner && native.generations.owner!=contact_owner_generation)))
         release_contacts();
-    if(!physical_permitted || !readable || skater.base!=image || !StancePhysicsSource::accepts_ground_observation(native)) {
+    if(!physical_permitted || !readable || skater.base!=image) {
         physical_source.clear();return;
+    }
+    const NativeInputOwner input_owner{skater.base,skater.entity,skater.core,skater.context,skater.rig};
+    if(!StancePhysicsSource::accepts_ground_observation(native)) {
+        NoBailSkater current{};
+        if(!no_bail_skater(current) || current!=skater) {
+            physical_source.clear();release_contacts();return;
+        }
+        // Preserve only the existing original owner/clock through native actions.
+        // This cannot admit a ground toggle or supply its missing physical pose.
+        physical_source.publish(input_owner,native,std::nullopt);
+        return;
     }
     // Pointer equality alone cannot carry a contact subscription across an
     // original-input owner epoch. Reacquisition starts with an empty snapshot.
@@ -665,7 +676,7 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
                                      skater,native,seconds,GetCurrentThreadId()):std::nullopt;
     NoBailSkater after{};
     if(!no_bail_skater(after) || after!=skater){physical_source.clear();release_contacts();return;}
-    physical_source.publish({skater.base,skater.entity,skater.core,skater.context,skater.rig},native,pose,publication,contact);
+    physical_source.publish(input_owner,native,pose,publication,contact);
 }
 bool available() noexcept {
     std::lock_guard lock(mutex);
