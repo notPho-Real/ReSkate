@@ -1,6 +1,7 @@
 #include "Extension/Plugins/plugin_camera_binding.h"
 #include "Extension/Skater/control_program.h"
 #include "Extension/Skater/control_observer.h"
+#include "Extension/Skater/contact_motion_receipt.h"
 #include "Extension/Skater/native_flip.h"
 #include "Extension/Skater/native_grab.h"
 #include "Extension/Skater/native_held_flip.h"
@@ -104,6 +105,18 @@ skater_control::ContactSample sample(std::uint64_t token,const NoBailSkater& own
     ++contact_fixture::reads;
     return contact_fixture::active.contains(token) && owner==fixture::rider?
         contact_fixture::value:skater_control::ContactSample{};
+}
+}
+namespace motion_receipt_fixture {
+dingosdk::prepared_contact_motion::Receipt value;
+dingosdk::control_program::Binding binding;
+unsigned reads{};
+}
+namespace dingosdk::prepared_contact_motion {
+Receipt receipt(const control_program::Binding& binding,std::uint64_t sequence) noexcept {
+    ++motion_receipt_fixture::reads;
+    return binding==motion_receipt_fixture::binding && sequence==motion_receipt_fixture::value.sequence?
+        motion_receipt_fixture::value:Receipt{};
 }
 }
 namespace dingosdk::tricks {
@@ -409,6 +422,14 @@ void air_stick_cases() {
     program::cancel_all();
 }
 
+dingosdk::control_program::PreparedMotionParameters prepared_parameters() {
+        dingosdk::control_program::PreparedMotionParameters result;
+        result.geometry.motion={{.6096f,.6096f,.1f},.20574f,.254f,.1f};
+        result.geometry.anchor={.70104f,.70104f,.1f};result.geometry.minimum_clearance=.6096f;
+        for(auto& ray:result.geometry.floor)ray={{0,.75f,0},{0,-5,0}};
+        result.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
+        result.hold_ms=160;return result;
+}
 void air_motion_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -520,14 +541,6 @@ void air_motion_cases() {
         check(!program::queue_air_motion("flight",request,126).empty(),"retired input cannot rearm the native transaction");
         fixture::actor_permitted=true;
     }
-    const auto prepared_parameters=[] {
-        program::PreparedMotionParameters result;
-        result.geometry.motion={{.6096f,.6096f,.1f},.20574f,.254f,.1f};
-        result.geometry.anchor={.70104f,.70104f,.1f};result.geometry.minimum_clearance=.6096f;
-        for(auto& ray:result.geometry.floor)ray={{0,.75f,0},{0,-5,0}};
-        result.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
-        result.hold_ms=160;return result;
-    };
     // AC14: a controller edge follows its source step. A full edge lifetime
     // would extend the separate snapshot lifetime; cap both, never renew either.
     {
@@ -727,6 +740,115 @@ void air_motion_cases() {
         check(air_writer_calls==0,"rejected client request created native work");
     }
     program::cancel_all();
+}
+}
+namespace {
+void prepared_followup_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    using Receipt=prepared_contact_motion::Receipt;
+    const auto saved_catalog=fixture::catalog;
+    for(const unsigned rate:{30u,60u,120u})for(const bool nollie:{false,true})
+        for(const bool retired:{false,true})for(unsigned fault=0;fault<18;++fault) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::motion_available=true;fixture::motion_missing=fixture::motion_state_mismatch=fixture::motion_owner_changed=false;
+        fixture::motion_state_override=0;fixture::root_missing=fixture::root_nonfinite=fixture::publication_available=false;
+        fixture::actor_fault=0;fixture::delivery={};fixture::actor_trick.reset();
+        fixture::observed.flip_id=-1;
+        const auto* identity=program::flip_identity(program::Action::kickflip);
+        const auto id=nollie?identity->nollie:identity->ordinary;
+        fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+        fixture::catalog->prepared.emplace_back(identity->ordinary,false,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,-20000,-24000},{18,23000,24000},{21,0,0},{55,0,0}});
+        fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+        if(nollie)fixture::catalog->prepared.emplace_back(id,true,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,-20000,-24000},{18,23000,24000},{21,0,0},{55,0,0}});
+        if(fault==8) {
+            fixture::catalog->prepared.back().air_steps.clear();
+            fixture::catalog->prepared.back().ready_air_steps.clear();
+        }
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        def.capture_buttons|=0x2000;def.control_order.push_back(13);
+        def.rules[0].repeat_limit=2;def.rules[0].repeat_ms=200;def.rules[0].cancel_controls=0x2000;
+        check(program::configure("contact-followup",def,100).empty(),"contact follow-up configures existing native catalog");
+        input::PadOutput pad{};
+        program::observe(0,pad,100,true);fixture::step(110,rate);
+        pad.right_trigger=255;program::observe(0,pad,120,true);
+        const auto press=program::press("contact-followup",17,0,false,120);
+        check(press.has_value(),"contact uses an original captured trigger");
+        check(program::press("contact-followup",17,press->sequence,true,120)->claimed,"contact owns its original edge");
+        const auto binding=*program::binding("contact-followup",120);
+        program::PreparedMotionRequest request{binding,17,press->sequence,fixture::observed.physics_step,160,0x2000};
+        check(program::queue_prepared_motion("contact-followup",request,prepared_parameters(),120).empty(),
+            "physical contact uses production preparation queue");
+        const auto writer=+[](const program::PreparedMotionExecution&,std::uintptr_t,std::uintptr_t,void*) noexcept {
+            return program::PreparedMotionResult::submitted;
+        };
+        program::execute_prepared_motion(3,5,77,125,writer,nullptr);
+        check(program::air_motion_receipt("contact-followup")->state==program::AirMotionReceipt::State::submitted,
+            "preparation submission is distinct from physical completion");
+        motion_receipt_fixture::binding=binding;
+        motion_receipt_fixture::value={Receipt::State::released,press->sequence,9,125,135,fixture::observed};
+        auto& receipt=motion_receipt_fixture::value;
+        if(fault==1)receipt.state=Receipt::State::holding;
+        if(fault==2)receipt.state=Receipt::State::cancelled;
+        if(fault==3)receipt.finished_at=141;
+        if(fault==4)receipt.finished_at=124;
+        if(fault==5)++receipt.sequence;
+        if(fault==6)++receipt.frame.airborne_episode;
+        if(fault==7)++motion_receipt_fixture::binding.session;
+        if(fault==9)receipt.started_at=0;
+        if(fault==10)receipt.contact=0;
+        if(fault==11)++receipt.frame.owner_generation;
+        if(fault==12)receipt.frame.stance_and_push^=0x20;
+        fixture::observed.flip_id=retired?-1:nollie?16:1;
+        if(retired)fixture::actor_trick=nollie?16:1;
+        pad.right_trigger=0;program::observe(0,pad,136,true);fixture::step(139,rate);
+        const auto native_requests=fixture::requests;
+        pad.buttons=0x4000;program::observe(0,pad,140,true);
+        const bool admitted=fault==0 || fault>=13;
+        auto status=program::status("contact-followup");
+        check(status && status->requests==(admitted?1u:0u) && fixture::requests==native_requests,
+            "only completed same-owner contact admits authored AIR input, never the expired launch evaluator");
+        if(admitted)check(status->gesture.native_id==id && status->gesture.pressed_at==140 &&
+            status->gesture.press_sequence && !status->gesture.release_sequence,
+            "air gesture preserves exact native identity and original press without inventing release");
+        // Refused receipts cannot turn the same held X into a later request.
+        receipt.state=Receipt::State::released;receipt.finished_at=135;
+        program::observe(0,pad,141,true);
+        check(program::status("contact-followup")->requests==(admitted?1u:0u),"receipt recovery cannot replay a consumed press");
+        if(fault==13)program::release("contact-followup");
+        if(fault==14){fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.contacts=0xc000;}
+        if(fault==15)++fixture::observed.airborne_episode;
+        if(fault==16)pad.buttons|=0x2000;
+        if(fault==17)fixture::gesture_permitted=false;
+        bool saw_setup{},saw_endpoint{};
+        for(unsigned index=0;index<40;++index) {
+            const auto at=150u+index*1000u/rate;
+            if(at>=220)pad.buttons=static_cast<std::uint16_t>(pad.buttons&~0x4000u);
+            fixture::step(at,rate);program::observe(0,pad,at,true);
+            auto output=pad;program::mask(0,output);
+            saw_setup=saw_setup || output.right_y==-24000;
+            saw_endpoint=saw_endpoint || output.right_y==24000;
+            if(!admitted || fault>=13)check(!output.right_x && !output.right_y,
+                "refused/cancelled AIR gestures do not emit deferred native stick input");
+        }
+        if(fault==0) {
+            status=program::status("contact-followup");
+            check(saw_setup && saw_endpoint && status &&
+                status->gesture.phase==program::GestureDelivery::Phase::delivered,
+                "same native authored setup/flick completes at 30/60/120 Hz");
+            check(status->requests==1 && fixture::requests==native_requests,
+                "completed AIR input is not another jump or claimed native actor acceptance");
+            // A release during playback remains the physical release; output
+            // scheduling never synthesizes it or restarts the authored flick.
+            if(status->gesture.release_sequence)check(status->gesture.released_at>=220,
+                "AIR gesture release provenance comes only from original physical input");
+        }
+    }
+    program::cancel_all();fixture::catalog=saved_catalog;fixture::gesture_permitted=true;
+    motion_receipt_fixture::value={};motion_receipt_fixture::binding={};
 }
 }
 int main(){
@@ -3023,6 +3145,7 @@ int main(){
     }
     program::cancel_all();
     air_motion_cases();
+    prepared_followup_cases();
     air_stick_cases();
     // AC18: a rebound can retain the authenticated native jump actor after
     // the separate selection object retires to -1. Neither -1 nor a displayed

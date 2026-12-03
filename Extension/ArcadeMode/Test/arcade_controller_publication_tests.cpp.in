@@ -934,7 +934,19 @@ void run(){
         for(unsigned fault=0;fault<10;++fault){
             setup(slot);std::uint64_t at=1017;
             if(fault==0)live_sample.valid=false;
-            if(fault==1)live_sample.state=0;
+            if(fault==1){
+                live_sample.state=0;
+                const auto gap=production_proof(at);
+                require(gap.valid&&!motion_cleanup_state.correlate(at,live_owner,live_sample).valid,
+                    "readable unpublished action retains transport only, never native action authority");++checks;
+                observe(controller_route,slot,{true,at,0,0,0,0,0,0,0});
+                controller_route.select(at,15,true,gap);
+                require(controller_route.accepts(slot,at),
+                    "original fresh owner survives a client action publication gap");++checks;
+                // An actual invalid physics publication still revokes the
+                // owner; it is different from an uncorrelated client read.
+                motion_cleanup_state.observe(at,live_owner,live_sample,{true,-1,0x300000});
+            }
             if(fault==2)++live_owner.rig;
             if(fault==3)motion_cleanup_state.invalidate();
             if(fault==4)at=1151;

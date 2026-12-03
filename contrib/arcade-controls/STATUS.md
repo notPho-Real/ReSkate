@@ -1,5 +1,49 @@
 # Arcade Controls integration status
-## Current mandatory mechanic checkpoint — AC20, 2026-12-03
+## Current source checkpoint — contact continuation, 2026-12-03
+
+**Wallplants and Casper remain mandatory in the standalone Luau plugin, with
+historical C++ gameplay OFF. Only direct ground RT Switch is deferred. The
+package is not owner-ready.** AC19/AC20 native receipts below remain unchanged.
+
+The AC20 Flip divergence is now corrected in source: after an authenticated
+completed physical contact hold/rebound, a fresh original Flip press uses the
+existing native authored airborne gesture through the same deterministic stick
+owner. It does not resubmit the exhausted jump-transition evaluator. Bindings
+and trick selection stay in Luau; the SDK chooses the authenticated execution
+route. Immediate Ollie/Nollie-to-Flip retains its existing native launch route.
+No new animations, input delays, collision exemptions or physics thresholds.
+
+Physical completion must precede the original press, match the program binding
+and flight, and identify an actual contact. Holding/cancelled, foreign or future
+receipts cannot fall back to a launch request or replay the input. Native action
+conflicts, landing, changed flight/stance, owner loss and OFF cancel delivery.
+An input-delivery receipt still does not prove native trick execution.
+
+Focused offline results: **89,450 production control-program checks**, including
+30/60/120 Hz, Ollie/Nollie identity, retired selection, physical release, stale
+receipts and cancellation; production controller-route regression passes
+(including 894 route checks); 240 shared native-observation checks pass.
+
+Parent 7841e6b01b0d40d4e04c811866911c1a76b3a197 CI 47206562323
+compiled its Windows preflight, then failed one obsolete controller-route test:
+it still expected a readable unpublished client action to revoke transport.
+The fixture now distinguishes that action-authority gap from an actually invalid
+physics publication, which still revokes ownership. Do not describe the parent
+as green. The consolidated follow-up requires fresh full CI and native testing.
+
+Next native experiment: verify sustained Casper ownership and natural pre-OFF
+banking after the shared transport correction, then measure the actual Wallplant
+foot/hip/contact geometry and native airborne continuation. A bounded private
+read-only joint observer is prepared; no reach or clearance threshold is relaxed.
+The physical contact-pose reach deficit remains unresolved. Both complete native
+mechanic gates and integrated lifecycle regressions remain mandatory.
+
+Switch S40 ended without an admitted moving stance transaction. Its exact stock
+DLL/settings/preferences/score/plugin metadata restoration was independently
+verified, with all 242 prior rollback sets preserved (243 total), plugin absent
+and processes stopped. Core retains the next exclusive hardware slot.
+
+## Previous mandatory mechanic checkpoint — AC20, 2026-12-03
 
 **Not owner-ready. Wallplants and Casper are mandatory, enabled standalone Luau
 features; historical C++ gameplay remains OFF. Only direct ground RT Switch is

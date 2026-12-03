@@ -1,23 +1,23 @@
 # Single Arcade Controls PR preparation
-## Current mandatory mechanic checkpoint — AC20, 2026-12-03
+## Current mandatory mechanic checkpoint — contact continuation
 
-Wallplants and Casper remain mandatory and enabled in the standalone Luau
-package with historical C++ gameplay OFF. Ground RT Switch alone is deferred.
+Wallplants and Casper are mandatory, enabled standalone Luau features with
+historical C++ gameplay OFF. Only direct ground RT Switch is deferred.
 This is not yet an owner-playtest package.
 
-Green `ad5cefc4` / CI `47193651085` produced a complete 10,597-record native
-Wallplant capture. It isolated an actual 0.371 m minimum contact-pose reach
-deficit, a follow-up Flip intent with no advancing native launch evaluation,
-and a later unpublished-action transport cancellation. The latter now has a
-focused source correction with passing ownership, expiry and input-replay
-regressions; native verification is pending. Reach/collision thresholds and
-existing hold/rebound timing remain unchanged. AC19 Casper evidence is retained.
+Source now restores the existing native airborne stick gesture after a proven
+physical contact release, preserving Luau selection policy and the single
+deterministic input owner. The ordinary immediate Ollie/Nollie-to-Flip native
+route remains unchanged. Physical completion, original-edge provenance, binding,
+flight, conflict and cancellation checks prevent stale or duplicate execution.
 
-The contribution still includes both mechanics through generic native
-capabilities and Lua policy. Finish their native physical/animation and combo
-acceptance before packaging for the owner. See [current evidence](STATUS.md) for
-exact DLL, installer, package, restoration identities and remaining gates.
-
+The shared activation/ownership correction and contact routing pass focused
+offline tests. Parent CI exposed one outdated transport-ownership test, now
+corrected without weakening action correlation or invalid-physics cancellation.
+A new full build and exact-candidate native verification are still required.
+Contact-pose reach and uninterrupted Casper banking/animation remain open;
+both mechanics must pass before delivery. See [current evidence](STATUS.md)
+for exact prior DLL/package identities and remaining gates.
 
 ## Previous mandatory mechanic checkpoint — AC19, 2026-12-03
 
