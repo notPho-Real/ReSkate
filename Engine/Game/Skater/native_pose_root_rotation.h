@@ -58,7 +58,11 @@ std::optional<NativePoseRotationPair> read_native_pose_rotation_pair(
            static_cast<std::int32_t>(index)<header[0] || static_cast<std::int32_t>(index)>header[1])return std::nullopt;
         for(auto* rotation:{&out.current,&out.defaults}) {
             std::uint64_t tagged{};std::uint16_t relative{};
-            if(!read(rotation->pose+a::pose_layout,tagged) || (tagged>>60)>1 ||
+            // 487C35C stores the owning definition in every native pose,
+            // including the default constructed by 487FA80. A shared layout
+            // alone does not establish that ownership.
+            if(!read(rotation->pose+a::pose_definition,definition) || definition!=source.definition ||
+               !read(rotation->pose+a::pose_layout,tagged) || (tagged>>60)>1 ||
                !read(rotation->pose+a::pose_data_relative,relative) || !relative)return std::nullopt;
             const auto low=static_cast<std::int64_t>(tagged<<4)>>4;
             const auto resolved=(tagged>>60)?static_cast<std::int64_t>(rotation->pose+a::pose_layout)+low:low;

@@ -3438,3 +3438,40 @@ Private capture SHA256:
 8eb09c956f826438c60e0300e5472130c9896994403b5fabc120e9eb46230f7d.
 Closure SHA256:
 681197209996904485a2224ec2cc61ca5ce35684b15c57cf0f1d58e97f1b77d5.
+
+### Runtime default ownership and initialization
+
+Source51656649 passed all60 targeted Windows suites in run47148177872.
+This validation intentionally did not build or install a DLL.
+
+The supported definition initializer487E190 calls487FA80 at487E58D, then
+installs that returned pose into definition+138 at487E59C.487FA80 constructs
+the pose with487C340;487C35C records its definition at pose+20. The root reader
+now checks that owner on both current and default poses, rather than treating
+a common layout as sufficient. Missing, foreign and changing default owners
+refuse the observation. Strict ASan/UBSan passes4600 reader checks and720560
+actual bounded-diagnostic checks.
+
+The same default constructor fills rotation-type channels from constant6083DA0,
+whose pinned executable value is(0,0,0,1), through487FC33. This is a type default,
+not the extracted skeletal rest transform. The separate extracted quarter-turn
+and the final render-relative quarter-turn therefore cannot be substituted for
+this initialization contract. The observed S33 physics local root remains near
+identity. These static facts do not prove that a particular live default has not
+subsequently changed, or that clip parent conversion is now qualified.
+
+The frozen S34 v2 observer already captures both poses' definition links and
+their current/default values. It is unchanged; Core retains exclusive hardware
+ownership. The offline replay preserves all captured reads and rejects conflicts
+without filling missing bytes from static images. The next actuator policy must
+use the authenticated live source/default relationship and actual native mapping
+activity. The existing quarter-turn gate is unchanged pending that correlation;
+no stance, consumer or hardware acceptance is claimed.
+
+Private supported-image evidence:
+487E190 disassembly SHA256
+d7c96f7ae988c5c5694761c80f75bd030061e8592a12edb4838422676db59b62;
+487FA80 disassembly SHA256
+22c66fc786e78ada61b4d29e9c737ab3f082e344fabd6c34833e8f5ef1154494;
+487C340 disassembly SHA256
+adc7ed631c777fcc98a1280c01de8ec87dfccb88419170ad649df441930b5fe9.

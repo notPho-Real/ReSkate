@@ -53,6 +53,7 @@ void pose_root_rotations() {
         constexpr char name[]="fixture_native_root.q";
         for(unsigned i=0;i<sizeof(name);++i)memory.put(table+header[4]+i,name[i]);
         for(auto at:{pose,defaults}) {
+            memory.put(at+a::pose_definition,definition);
             const std::uint64_t tagged=field_relative?
                 (std::uint64_t{1}<<60)|((table-at-a::pose_layout)&((std::uint64_t{1}<<60)-1)):table;
             memory.put(at+a::pose_layout,tagged);memory.put(at+a::pose_data_relative,relative);
@@ -71,7 +72,7 @@ void pose_root_rotations() {
         for(const auto& [address,bytes]:original.cells) {
             (void)bytes;memory=original;memory.cells.erase(address);check(!get());
         }
-        for(unsigned fault=0;fault<14;++fault) {
+        for(unsigned fault=0;fault<15;++fault) {
             memory=original;
             if(fault==0)memory.put(definition+r::default_pose,pose);
             if(fault==1)memory.put(defaults+a::pose_layout,table+8);
@@ -87,8 +88,14 @@ void pose_root_rotations() {
             if(fault==11){auto h=header;h[0]=h[1]=-1;memory.put(table,h);}
             if(fault==12){auto h=header;h[5]=1;memory.put(table,h);}
             if(fault==13)memory.put(pose+a::pose_definition,definition+8);
+            if(fault==14)memory.put(defaults+a::pose_definition,definition+8);
             check(!get());
         }
+        memory=original;unsigned owner_reads{};
+        check(!read_native_pose_rotation_pair([&](auto at,auto& value) {
+            if(at==defaults+a::pose_definition && ++owner_reads==2)memory.put(at,definition+8);
+            return memory.read(at,value);
+        },[]{return true;},base,source,joint));
         memory=original;unsigned reads{};
         const auto changing=[&](auto at,auto& value) {
             if(at==defaults+relative+offset && ++reads==2)memory.put(at,quarter);
