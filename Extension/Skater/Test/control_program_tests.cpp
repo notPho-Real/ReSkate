@@ -2008,6 +2008,9 @@ int main(){
             program::observe(0,up,at,true);
             check(program::hold("test",program::Hold::balance,true,at,identity).empty(),
                 "same recognized request renews only its controller lease");
+            // Native publication can advance between original capture and
+            // final output. The latter must not rewind the push observer.
+            if(elapsed>=167 && elapsed<267)fixture::step(at+1,hz);
             masked=up;program::mask(0,masked);
             check(masked.right_y==-20000 && !(masked.buttons&0x4000),
                 "native push recovery retains balance pressure without sending another push");

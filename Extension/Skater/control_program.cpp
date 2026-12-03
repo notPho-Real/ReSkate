@@ -103,6 +103,8 @@ void reset_resistance() noexcept {
     resistance_lease={};resistance_budget.reset();resistance_previous={};resistance_material=0;
 }
 Capture captured{};
+// Same original capture as the output packet; never repoll older native history in mask().
+bool captured_push_contact{};
 struct AirStickHold {
     std::uint64_t sequence{},prepared_at{},flight{};
     skater_control::Frame origin{};
@@ -493,7 +495,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_push_contact=false;reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;rail_release.reset();retired_rail_controls=0;
@@ -937,7 +939,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};reset_push();
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};captured_push_contact=false;reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=false;rail_release.reset();retired_rail_controls=0;
@@ -1647,6 +1649,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
+    captured_push_contact=supported;
     if(conflict || !supported)push_until=0;
     // Right-stick balance preparation cannot inherit a previous push's brief
     // one-truck recovery. A captured launch button is handled below instead.
@@ -2046,7 +2049,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             program->definition.axis_projection->sample({captured.pad.buttons,captured.pad.left_x,
                 captured.pad.left_y,captured.pad.left_trigger,captured.pad.right_trigger})==receipt.direction;
         const auto value=balance->output(captured.origin,physical_at,
-            actor::permits_gesture(session,rider),balance_conflict(),held,push_support(captured.origin));
+            actor::permits_gesture(session,rider),balance_conflict(),held,captured_push_contact);
         if(balance->reserve_vertical()) {
             output.left_y=0;
             if(balance_entry_direction && captured.controls.direction==balance_entry_direction)output.left_x=0;

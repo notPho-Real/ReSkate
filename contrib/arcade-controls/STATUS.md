@@ -30,6 +30,14 @@ Closure `fe058efcf51385bb93f0f3b52921ed9e4f057d9b5976a55e09f7627bf15bbe74`;
 final preservation `49b1bcc3a0ca0879bc098fff3e471e713e8fad7d2065caa0f5e365db39b9f066`.
 Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
 `02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+A further production replay publishes a physics step between original capture
+and final controller output. Re-polling the shared push observer with the older
+captured frame reproduced loss of recovery authority. Output now retains the
+proof from that original capture, with reset on program replacement/cleanup.
+The same 79,410 controller checks and 15,649 support-turn checks pass.
+Superseded full CI `47172353745` for `316cb247` was deliberately cancelled
+to avoid completing a candidate missing this correction; it is not a test failure.
+
 Ground RT Switch alone remains deferred. Next: corrected native Wallplant rebound
 and Casper's push-to-Manual acquisition, then sustained pose, continuation and banking.
 
