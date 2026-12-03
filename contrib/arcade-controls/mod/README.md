@@ -24,6 +24,11 @@ native combo settlement and restoration still require gameplay acceptance.
 Wallplant's generic query/plant/rebound connection and migrated native acceptance
 are still implementation gates, not authorized deferrals.
 
+The native query dependency now supports the standalone original-AIR scope and
+the retained map-independent wall/anchor geometry. Physical plant/hold/rebound
+dispatch is still being connected. A green dependency DLL or packaged Lua
+policy does not constitute Wallplant or Casper gameplay acceptance.
+
 
 Alternative control and gameplay system for ReSkate.
 

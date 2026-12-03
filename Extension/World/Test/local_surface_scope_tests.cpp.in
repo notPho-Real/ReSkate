@@ -4,6 +4,8 @@
 #include "Extension/Skater/no_bail.h"
 #include "Extension/Skater/control_observer.h"
 #include "Engine/Game/Build/20260929/engine.h"
+#include "Engine/Game/Build/20260929/client_source_spawn.h"
+#include "Engine/Game/Skater/contact_motion.h"
 #include <algorithm>
 #include <cstring>
 #include <functional>
@@ -12,6 +14,7 @@
 #include <mutex>
 #include <cstdlib>
 #include <vector>
+#include <limits>
 using DWORD=std::uint32_t;
 namespace dingosdk {
 struct PreserveError {~PreserveError() {}};
@@ -20,10 +23,16 @@ constexpr std::uintptr_t client=0x1000000,context=0x1100000,physics_world=0x1200
 std::uint64_t query_clock=1000;DWORD thread=1;
 NoBailSkater owner{0x100000,0x200000,0x300000,0x400000,0x500000};
 skater_control::Frame frame;
-bool owner_ready=true,self_ready=true,contracts_ready=true;
+bool owner_ready=true,self_ready=true,contracts_ready=true,worker_ready=true,board_ready=true,pose_ready=true;
 std::uintptr_t client_link=context,client_type=owner.base+addr::engine::client_vtable;
 unsigned visits{},owner_queries{};
 std::function<void()> during_visit;
+}
+std::uintptr_t __readgsqword(unsigned) noexcept{return 0x4000;}
+namespace physics_query_context {
+template<class Read> bool current(std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t,Read&&) {
+ return fixture::worker_ready;
+}
 }
 DWORD GetCurrentThreadId() noexcept {return fixture::thread;}
 std::uint64_t GetTickCount64() noexcept{return fixture::query_clock;}
@@ -80,11 +89,19 @@ struct World {
 World& world_layers_runtime(){static World value;return value;}
 struct Cosmetic {DWORD update_thread=1;};
 Cosmetic& cosmetic_runtime(){static Cosmetic value;return value;}
-struct Placements {void(*context)(std::uintptr_t*)=[](std::uintptr_t* result){result[0]=fixture::context;};};
+struct Placements {
+ void(*context)(std::uintptr_t*)=[](std::uintptr_t* result){result[0]=fixture::context;};
+ float*(*pose)(float*,const std::uint64_t*)=[](float* result,const std::uint64_t*) {
+  result[8]=1;result[9]=3;result[10]=2;return fixture::pose_ready?result:nullptr;
+ };
+};
 Placements& placements_runtime(){static Placements value;return value;}
 namespace park_editor_detail {
 struct Editor {editor::NativeSurfaceApi surface_api;editor::NativePickingApi picking_api;};
 Editor& editor_state(){static Editor value;return value;}
+}
+namespace editor {
+NativeSurfaceApi surface_api(std::uintptr_t,bool) {return park_editor_detail::editor_state().surface_api;}
 }
 bool no_bail_skater(NoBailSkater& result)noexcept {result=fixture::owner;return fixture::owner_ready;}
 namespace control_observer {
@@ -114,6 +131,15 @@ bool read_surface_self(std::uintptr_t context,const NoBailSkater& owner,SurfaceS
  result=live_self;return fixture::self_ready && context==fixture::context && owner==fixture::owner;
 }
 bool surface_self_ready(std::uintptr_t base){return fixture::contracts_ready && base==fixture::owner.base;}
+struct SurfaceBoardSupport {
+ std::uintptr_t wrapper=10,physics=20,parts=30;
+ surface_probe::Vec point{1,2,2},up{0,1,0},velocity{0,2,-8};
+ bool operator==(const SurfaceBoardSupport&)const=default;
+};
+SurfaceBoardSupport live_board;
+bool read_surface_board_support(const NoBailSkater& owner,SurfaceBoardSupport& result)noexcept {
+ result=live_board;return fixture::board_ready && owner==fixture::owner;
+}
 @client_scope_state@
 @client_scope_fences@
 }
@@ -128,7 +154,8 @@ void reset() {
  check(!query_client_scope.serial,"previous query scope has been released");
  query_clock=1000;thread=1;owner={0x100000,0x200000,0x300000,0x400000,0x500000};
  owner_ready=self_ready=contracts_ready=true;client_link=context;client_type=owner.base+addr::engine::client_vtable;
- visits=owner_queries=0;during_visit={};live_self={};
+ visits=owner_queries=0;during_visit={};live_self={};live_board={};
+ worker_ready=board_ready=pose_ready=true;query_motion_gate={};check(!query_motion_active,"motion scope retired");
  auto& local=local_runtime();local.active=true;local.base=owner.base;
  auto& world=world_layers_runtime();world.root_generation=1;world.model.ready=true;world.context=context;world.nodes={{1,{}}};
  cosmetic_runtime().update_thread=1;placements_runtime()={};
@@ -139,7 +166,7 @@ void reset() {
  e.picking_api={[](const void*,void* v){return v;},[](const void*){return true;},[](void* v,const void*){return v;},true};
  frame={};frame.valid=true;frame.owner={owner.base,owner.entity,owner.core,owner.context,owner.rig};
  frame.owner_generation=frame.contact_generation=frame.action_generation=frame.physics_step=1;
- frame.sampled_at=query_clock;frame.state=201;frame.airborne=true;frame.airborne_episode=2;frame.air_departure=1;
+ frame.sampled_at=query_clock;frame.physics_seconds=1.f/60.f;frame.state=201;frame.airborne=true;frame.airborne_episode=2;frame.air_departure=1;
 }
 bool visitor(void*,const local_surface_scope::Api& api,const local_surface_scope::Context& context)noexcept {
  ++fixture::visits;
@@ -150,6 +177,80 @@ bool visitor(void*,const local_surface_scope::Api& api,const local_surface_scope
  return true;
 }
 bool query(const skater_control::Frame& original) {return local_surface_scope::visit(original,&visitor,nullptr);}
+}
+void prepared_motion_checks() {
+ using namespace dingosdk;using namespace fixture;
+ const auto motion_visitor=+[](void*,const local_surface_scope::Api& api,const local_surface_scope::Context& context,
+         const local_surface_scope::PreparedMotion& motion)noexcept {
+  if(context.phase!=surface_probe::Phase::motion_admission || motion.root!=surface_probe::Vec{1,3,2} ||
+     motion.board_offset!=surface_probe::Vec{0,-1,0} || motion.up!=live_board.up ||
+     motion.velocity!=live_board.velocity)return false;
+  return visitor(nullptr,api,context);
+ };
+ const auto call=[&](const skater_control::Frame& original) {
+  return local_surface_scope::visit_prepared_motion(original,owner.rig,
+      owner.base+game::build::v20260929::client_source_spawn::air_position_return,motion_visitor,nullptr);
+ };
+ reset();check(!call(frame) && !visits,"worker cannot invent a client/world binding");
+ {local_surface_scope::ClientScope scope(client,true);}
+ thread=2;check(call(frame) && visits==1,"original AIR worker can query after the client scope closes");
+ check(!query(frame),"worker receipt does not reopen a client query scope");
+ check(!local_surface_scope::visit_prepared_motion(frame,owner.rig+1,
+     owner.base+game::build::v20260929::client_source_spawn::air_position_return,motion_visitor,nullptr),
+     "prepared motion cannot use a foreign rig");
+ check(!local_surface_scope::visit_prepared_motion(frame,owner.rig,
+     owner.base+game::build::v20260929::client_source_spawn::air_position_return+1,motion_visitor,nullptr),
+     "prepared motion requires the pinned original callsite");
+ for(unsigned fault=0;fault<19;++fault)for(bool after:{false,true}) {
+  reset();const auto original=frame;
+  {local_surface_scope::ClientScope scope(client,true);}
+  thread=2;
+  auto change=[fault] {
+   switch(fault) {
+   case 0:worker_ready=false;break;
+   case 1:frame.physics_step++;frame.sampled_at++;query_clock++;break;
+   case 2:frame.state=100;frame.airborne=false;break;
+   case 3:frame.owner_generation++;break;
+   case 4:world_layers_runtime().root_generation++;break;
+   case 5:world_layers_runtime().context++;break;
+   case 6:client_link++;break;
+   case 7:query_clock+=151;break;
+   case 8:board_ready=false;break;
+   case 9:live_board.parts++;if(!visits)board_ready=false;break;
+   case 10:live_board.point[1]+=.01f;if(!visits)board_ready=false;break;
+   case 11:live_board.velocity[2]+=1;if(!visits)board_ready=false;break;
+   case 12:self_ready=false;break;
+   case 13:local_runtime().active=false;break;
+   case 14:query_motion_gate.client.serial++;if(!visits)query_motion_gate={};break;
+   case 15:query_motion_gate.sampled_at=query_clock+1;break;
+   case 16:frame.contact_generation++;break;
+   case 17:frame.action_generation++;break;
+   case 18:frame.air_departure++;break;
+   }
+  };
+  if(after)during_visit=change;else change();
+  check(!call(original),"motion query revokes changed native/worker/world/board facts at both fences");
+  check(visits==(after?1u:0u),"invalid motion facts cannot execute an early visitor");
+ }
+ for(unsigned hz:{30u,60u,120u})for(unsigned over:{0u,1u}) {
+  reset();frame.physics_seconds=1.f/static_cast<float>(hz);
+  {local_surface_scope::ClientScope scope(client,true);}
+  during_visit=[&] {query_clock+=static_cast<std::uint64_t>(std::ceil(double(frame.physics_seconds)*1000))+over;};
+  thread=2;check(call(frame)==!over,"query work spends the original physics interval without renewing it");
+ }
+ for(float seconds:{0.f,-.01f,.101f,std::numeric_limits<float>::quiet_NaN()}) {
+  reset();frame.physics_seconds=seconds;{local_surface_scope::ClientScope scope(client,true);}
+  thread=2;check(!call(frame)&&!visits,"invalid original timestep cannot create a query budget");
+ }
+ reset();{local_surface_scope::ClientScope scope(client,true);}
+ pose_ready=false;thread=2;check(!call(frame)&&!visits,"unreadable root cannot become an invented anchor origin");
+ reset();{local_surface_scope::ClientScope scope(client,true);}
+ during_visit=[&] {check(!call(frame),"nested motion queries cannot borrow outer authority");};
+ thread=2;check(call(frame),"nested refusal preserves outer original scope");
+ check(!query_motion_active,"motion scope retires after its final fence");
+ reset();{local_surface_scope::ClientScope scope(client,true);}
+ {local_surface_scope::ClientScope stopped(client,false);}
+ thread=2;check(!call(frame),"unready client update revokes the retained worker binding");
 }
 int main() {
  using namespace dingosdk;using namespace fixture;
@@ -231,5 +332,6 @@ int main() {
  {local_surface_scope::ClientScope scope(client,true);
   contracts_ready=false;check(!query(frame)&&!visits,"missing self contracts refuse before visitor");
  }
- std::cout<<checks<<" client query scope checks passed\n";
+ prepared_motion_checks();
+ std::cout<<checks<<" client and native-motion query scope checks passed\n";
 }

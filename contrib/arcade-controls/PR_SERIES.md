@@ -32,6 +32,16 @@ Neither internal proof nor copied geometry is accepted from a plugin table.
 These dependencies pass the retained physical/ownership tests; the final
 permission-bound plant/hold/rebound connection remains required.
 
+The existing wall search, broad static patch and measured support-ray anchor
+queries now use reusable SDK geometry, with caller-selected bounded dimensions.
+Historical callers retain the exact accepted dimensions and thresholds. The
+standalone original-AIR query scope reuses native/world ownership, worker TLS,
+measured board/root data and the original one-step time budget; no Lua callback
+runs on the physics thread. Geometry runs 104,254 retained/new checks under
+address/undefined sanitizers. Actual extracted scope tests cover owner/world/
+board changes, nested queries and 30/60/120 Hz expiry. This is query plumbing,
+not a connected plant actuator or new native gameplay acceptance.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 

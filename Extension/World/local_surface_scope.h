@@ -44,4 +44,13 @@ public:
 };
 using Visitor=bool (*)(void*,const Api&,const Context&) noexcept;
 bool visit(const skater_control::Frame& original,Visitor visitor,void* user) noexcept;
+// Internal original-AIR preparation seam. The existing hook authenticates its
+// callsite; this query independently checks it, worker TLS, native/world locks,
+// original observation and measured board/root positions. No Lua runs here.
+struct PreparedMotion {
+    surface_probe::Vec root{},board_offset{},up{},velocity{};
+};
+using MotionVisitor=bool (*)(void*,const Api&,const Context&,const PreparedMotion&) noexcept;
+bool visit_prepared_motion(const skater_control::Frame& original,std::uintptr_t rig,
+    std::uintptr_t caller,MotionVisitor visitor,void* user) noexcept;
 }

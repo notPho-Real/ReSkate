@@ -33,6 +33,16 @@ contact_motion header. Historical Wallplant adapters use the same predicates;
 physical transaction, hold, runtime and callback suites pass. This does not yet
 connect the standalone Wallplant plant/rebound actuator.
 
+The existing wall search, broad static patch and measured support-ray anchor
+queries now use reusable SDK geometry, with caller-selected bounded dimensions.
+Historical callers retain the exact accepted dimensions and thresholds. The
+standalone original-AIR query scope reuses native/world ownership, worker TLS,
+measured board/root data and the original one-step time budget; no Lua callback
+runs on the physics thread. Geometry runs 104,254 retained/new checks under
+address/undefined sanitizers. Actual extracted scope tests cover owner/world/
+board changes, nested queries and 30/60/120 Hz expiry. This is query plumbing,
+not a connected plant actuator or new native gameplay acceptance.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 
@@ -41,6 +51,21 @@ This migration branch is experimental; the owner candidate must include Luau gam
 The validated 840c245b integration remains preserved independently.
 
 ## Latest compiled dependency checkpoint
+
+The composed Casper source **7ea93b4a3193ee32f24770c6ec63929f30c29749**
+passed all required jobs in
+[CI 47068296505](https://github.com/notPho-Real/ReSkate/actions/runs/47068296505),
+including Windows preflight/full integration and installer verification.
+Runtime artifact **15702851336**, Deck artifact **15701399802**.
+DLL SHA256 **7f4dfff2a97ec0f76af96d051256936a7b42426cfc790ab2a393aa93590aaeb1**
+(50,263,552 bytes); installer SHA256
+**b9ca0be50ac87e999d191209a5b2f64a0a27fb20a9eee285b4df5b7d31e4940c**.
+Downloaded archive digests, source/run metadata and embedded installer DLL all
+match. Neither artifact was installed or native-tested. Follow-up source
+39cb9a9e and the generic surface-query extraction are not in this DLL.
+AC12 remains the latest native-tested standalone pairing; owner readiness is false.
+
+## Retained compiled dependency checkpoints
 
 Commit 518474bb1a049aa1a05c326d9ca17791d86e4d80 passed full
 [CI 47047880665](https://github.com/notPho-Real/ReSkate/actions/runs/47047880665):
@@ -69,10 +94,8 @@ fixture lacked the new can_play stub. Supported-resistance source a5ad88fc also
 failed CI 47061420054: the callback fixture lacked its resistance dispatch seam.
 Both fixture omissions are corrected and their extracted-production tests pass
 locally. Neither failed run produced a qualified installable candidate.
-The composed Casper source is published at
-7ea93b4a3193ee32f24770c6ec63929f30c29749, with full
-[CI 47068296505](https://github.com/notPho-Real/ReSkate/actions/runs/47068296505)
-running. No exact DLL/installer identity is available until it passes.
+The corrected composed Casper build subsequently passed; its exact identities
+are recorded in the current compiled checkpoint above.
 
 The next Wallplant dependency corrects an observation gap: the shared original
 contact feed previously discarded AIR publications. It now exposes completed

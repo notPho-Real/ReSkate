@@ -1,6 +1,7 @@
 #include "Extension/ArcadeMode/arcade_surface_geometry_native.h"
 #include "Engine/Game/World/physics_component_owner.h"
 #include "Extension/World/local_surface_clearance.h"
+#include "Extension/World/surface_patch.h"
 #include "Engine/Game/World/physics_query_context.h"
 #include <cstring>
 #include <cstdlib>
@@ -455,6 +456,63 @@ bool surface_geometry_test_read(std::uintptr_t at,void* out,std::size_t size) no
 }
 
 #include "arcade_vert_runtime_scenarios.h"
+void generic_patch_checks() {
+    // The extracted implementation accepts the standalone control observation,
+    // not an Arcade input history or a mode-enabled flag.
+    using Context=local_surface_scope::Context;
+    const auto context=[](const Fixture& f) {
+        Context c;c.owner=f.live.owner;c.client_context=f.live.client_context;c.world=f.live.world;
+        c.world_generation=f.live.world_generation;c.self_entity=f.live.self_entity;
+        c.self_generation=f.live.self_generation;c.phase=f.live.phase;
+        auto& n=c.native;n.valid=true;n.required=true;
+        n.owner={c.owner[0],c.owner[1],c.owner[2],c.owner[3],c.owner[4]};
+        n.owner_generation=1;n.contact_generation=2;n.action_generation=3;
+        n.generations={1,2,3};n.physics_step=1;n.sampled_at=1000;
+        n.airborne=true;n.airborne_episode=1;n.air_departure=1;return c;
+    };
+    for(float extent:{.2f,24.f*.0254f,1.1f})for(unsigned fault=0;fault<8;++fault) {
+        Fixture f;f.wall=true;f.live.phase=SurfaceGeometryPhase::motion_admission;
+        const auto c=context(f);const auto original=f.api();
+        surface_probe::Api<Context> api;
+        api.base=original.base;api.surface=original.surface;
+        api.picking={original.picking.hit_body,original.picking.body_valid,original.picking.body_entity,true};
+        api.user=&f;api.now=original.now;api.read_bytes=original.read_bytes;
+        api.current=[](void* value,const Context& scope)noexcept {
+            const auto& fixture=*static_cast<Fixture*>(value);
+            return !fixture.no_context && scope.world_generation==fixture.live.world_generation;
+        };
+        surface_patch::PatchRequest request{extent,extent,.1f};
+        if(fault==1)request.half_width=0;
+        if(fault==2)request.half_height=std::numeric_limits<float>::quiet_NaN();
+        if(fault==3)request.half_width=2.01f;
+        if(fault==4)request.maximum_normal_y=1;
+        if(fault==5)f.upper_gap=true;
+        if(fault==6)f.changed_context=true;
+        if(fault==7)f.time=1151;
+        const auto result=surface_patch::query_patch(api,c,{7,1,9},f.wall_point,
+            f.wall_normal,{0,0,-1},1.f/30.f,request);
+        check(result.valid==(fault==0),"standalone context supports bounded patch selection and retains invalidation");
+        if(result.valid) {
+            check(result.context==c && result.queried_at==1000 && result.body==surface_probe::Shape{7,1,9},
+                "generic patch retains original observation and complete native shape identity");
+            check(std::abs(f.wall_segments[1].start[0]-extent)<.00001f &&
+                std::abs(f.wall_segments[3].start[1]-(f.wall_point[1]-extent))<.00001f,
+                "caller footprint controls both axes without changing measured plane");
+        }
+        if(fault>=1 && fault<=4)check(f.calls==0,"invalid geometric policy cannot reach a native cast");
+        check(f.calls==f.pops && f.calls==f.frees,"generic patch always releases native results");
+    }
+    const float bad=std::numeric_limits<float>::infinity();
+    for(float value:{-1.f,0.f,2.01f,bad}) {
+        Fixture f;f.wall=true;auto motion=surface_patch::MotionRequest{{.6f,.6f,.1f},.2f,value,.1f};
+        check(!surface_patch::query_motion(f.api(),f.live,{0,1.3f,.4f},{0,1,0},{0,0,-10},
+            1.f/30.f,motion).valid && !f.calls,"invalid forward reach cannot issue a query");
+        const std::array<surface_probe::Vec,1> supports{{{0,0,0}}};
+        check(!surface_patch::query_anchor(f.api(),f.live,{7,1,9},f.wall_point,f.wall_normal,
+            {0,1.5f,.2f},{0,0,0},supports,{value,.7f,.1f}).valid && !f.calls,
+            "invalid stand-off distance cannot issue a clearance query");
+    }
+}
 void clearance_batch_checks() {
     using Batch=surface_probe::ClearanceBatch<SurfaceGeometryContext>;
     using State=Batch::State;
@@ -562,6 +620,7 @@ void clearance_batch_checks() {
     }
 }
 int main() {
+    generic_patch_checks();
     clearance_batch_checks();
     vert_runtime_scene_checks();
     { Fixture f;f.allow_world_owner=f.unknown=f.self=f.native_self=true;f.contact_ready=false;

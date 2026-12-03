@@ -33,6 +33,8 @@
 #include "Engine/Game/Build/20260929/world_layers.h"
 #include "Extension/World/local_world_layers.h"
 #include "Engine/Game/World/physics_query_context.h"
+#include "Engine/Game/Skater/contact_motion.h"
+#include "Engine/Game/Build/20260929/client_source_spawn.h"
 #include <intrin.h>
 
 namespace dingosdk {
@@ -231,6 +233,9 @@ struct QueryClientScope {
 };
 QueryClientScope query_client_scope; // Synchronous client scope, under native_mutex.
 std::uint64_t next_query_client_scope{};
+struct QueryMotionGate {QueryClientScope client;std::uint64_t sampled_at{};};
+QueryMotionGate query_motion_gate; // Most recent authenticated client/world binding, under native_mutex.
+thread_local bool query_motion_active{}; // A query cannot nest or escape its original preparation callback.
 bool surface_self_ready(std::uintptr_t base) {
  static std::uintptr_t validated_base{};static bool ready{};
  if(validated_base!=base) {
@@ -536,21 +541,35 @@ struct ControlSurfaceCallback {
  DWORD thread{};std::uintptr_t client{};NoBailSkater owner;SurfaceSelf self;
  local_surface_scope::Context context;editor::NativeSurfaceApi surface;editor::NativePickingApi picking;
  bool entered{};const char* failure{"not_checked"};std::uint64_t serial{};
+ bool motion{};SurfaceBoardSupport board_support{};std::uint64_t motion_started{};
 };
 bool control_surface_current(void* user,const local_surface_scope::Context& context) noexcept {
  try {
   auto& c=*static_cast<ControlSurfaceCallback*>(user);
-  const auto& gate=query_client_scope;c.failure="client_scope";
-  if(!gate.serial || gate.serial!=c.serial || gate.thread!=c.thread ||
+  auto now=GetTickCount64();
+  const auto& gate=c.motion?query_motion_gate.client:query_client_scope;c.failure="client_scope";
+  if(!gate.serial || gate.serial!=c.serial || (!c.motion && gate.thread!=c.thread) ||
      gate.client!=c.client || gate.base!=context.owner[0] || gate.context!=context.client_context ||
      gate.world_generation!=context.world_generation || gate.world_context!=world_layers_runtime().context ||
-     context.phase!=surface_probe::Phase::client || !surface_scope_current(c,context,false))return false;
+     context.phase!=(c.motion?surface_probe::Phase::motion_admission:surface_probe::Phase::client) ||
+     !surface_scope_current(c,context,c.motion))return false;
+  if(c.motion) {
+   c.failure="motion_worker";
+   if(!query_motion_active || now<query_motion_gate.sampled_at || now-query_motion_gate.sampled_at>150 ||
+      now<c.motion_started || double(now-c.motion_started)>std::ceil(double(context.native.physics_seconds)*1000) ||
+      !physics_query_context::current(context.owner[0],c.client,
+       static_cast<std::uintptr_t>(__readgsqword(0x58)),context.client_context,context.world,
+       []<class T>(std::uintptr_t address,T& value){return memory::read(address,value);}))return false;
+   SurfaceBoardSupport board;c.failure="motion_board";
+   if(!read_surface_board_support(c.owner,board) || board!=c.board_support)return false;
+  }
   NoBailSkater owner{};const auto sample=control_observer::sample(owner);
   if(owner!=c.owner){c.failure="native_owner";return false;}
-  const auto now=GetTickCount64();
+  now=GetTickCount64();
   const auto observation=local_surface_scope::Observation::from_frame(control_observer::correlate(now,owner,sample));
   c.failure="native_observation";
-  if(!local_surface_scope::continues(context.native,observation,now))return false;
+  if(!local_surface_scope::continues(context.native,observation,now) ||
+     (c.motion && !skater_control::contact_motion::same_observation(context.native,observation)))return false;
   c.failure="current";return true;
  }catch(...){return false;}
 }
@@ -559,7 +578,9 @@ namespace local_surface_scope {
 ClientScope::ClientScope(std::uintptr_t client,bool ready) noexcept {
  try {
   auto& local=local_runtime();std::lock_guard lock(local.native_mutex);
-  if(query_client_scope.serial || !ready || !client || !local.active ||
+  if(query_client_scope.serial)return;
+  query_motion_gate={};
+  if(!ready || !client || !local.active ||
      cosmetic_runtime().update_thread!=GetCurrentThreadId() || next_query_client_scope==UINT64_MAX)return;
   auto& world=world_layers_runtime();std::lock_guard lifetime(world.lifetime_mutex);
   if(!world.model.ready || !world.root_generation)return;
@@ -570,6 +591,7 @@ ClientScope::ClientScope(std::uintptr_t client,bool ready) noexcept {
   placements.context(context.data());if(context[0]!=actual)return;
   serial_=++next_query_client_scope;
   query_client_scope={client,local.base,actual,GetCurrentThreadId(),serial_,world.root_generation,world.context};
+  query_motion_gate={query_client_scope,GetTickCount64()};
  }catch(...){}
 }
 ClientScope::~ClientScope() {
@@ -614,6 +636,79 @@ bool visit(const skater_control::Frame& original,Visitor visitor,void* user) noe
   };
   if(!surface_probe::current(api,context))return false;
   const bool result=visitor(user,api,context);
+  const bool current=surface_probe::current(api,context);callback.entered=false;
+  return result && current;
+ }catch(...){return false;}
+}
+bool visit_prepared_motion(const skater_control::Frame& original,std::uintptr_t rig,
+        std::uintptr_t caller,MotionVisitor visitor,void* user) noexcept {
+ PreserveError preserve;
+ if(!visitor || query_motion_active)return false;
+ try {
+  // Never wait on the client/world while inside a native motion preparation.
+  auto& local=local_runtime();std::unique_lock native(local.native_mutex,std::try_to_lock);
+  if(!native.owns_lock())return false;
+  auto& world=world_layers_runtime();std::unique_lock lifetime(world.lifetime_mutex,std::try_to_lock);
+  if(!lifetime.owns_lock())return false;
+  const auto gate=query_motion_gate;const auto now=GetTickCount64();
+  const auto& e=park_editor_detail::editor_state();
+  if(!gate.client.serial || !gate.client.client || gate.client.base!=local.base || !local.active ||
+     now<gate.sampled_at || now-gate.sampled_at>150 || !world.model.ready ||
+     !world.root_generation || gate.client.world_generation!=world.root_generation ||
+     gate.client.world_context!=world.context || !e.surface_api.ready || !e.picking_api.ready ||
+     !surface_self_ready(local.base))return false;
+  NoBailSkater owner{};const auto sample=control_observer::sample(owner);
+  const auto observation=Observation::from_frame(control_observer::correlate(now,owner,sample));
+  if(owner.base!=local.base || owner.rig!=rig ||
+     caller!=owner.base+game::build::v20260929::client_source_spawn::air_position_return ||
+     !observation.fresh(now) || observation.state!=201 ||
+     !std::isfinite(observation.physics_seconds) || observation.physics_seconds<.001f ||
+     observation.physics_seconds>.1f || observation.physics_seconds!=original.physics_seconds ||
+     !skater_control::contact_motion::same_observation(original,observation) ||
+     observation.owner!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig})return false;
+  const auto physics_world=e.surface_api.world(gate.client.context);
+  if(!physics_world || !physics_query_context::current(local.base,gate.client.client,
+       static_cast<std::uintptr_t>(__readgsqword(0x58)),gate.client.context,physics_world,
+       []<class T>(std::uintptr_t address,T& value){return memory::read(address,value);}))return false;
+  SurfaceSelf self;if(!read_surface_self(gate.client.context,owner,self))return false;
+  SurfaceBoardSupport board;if(!read_surface_board_support(owner,board))return false;
+  // Use the same fingerprinted native contact-vector API as the existing
+  // preparation query. Missing normals cannot be replaced by ray positions.
+  static std::uintptr_t validated_base{};
+  static editor::NativeSurfaceApi motion_api{};
+  if(validated_base!=local.base){motion_api=editor::surface_api(local.base,true);validated_base=local.base;}
+  if(!motion_api.ready || !motion_api.contact_ready ||
+     motion_api.world!=e.surface_api.world || motion_api.ray!=e.surface_api.ray ||
+     motion_api.scope_allocator!=e.surface_api.scope_allocator || motion_api.release!=e.surface_api.release)return false;
+  Context context{{owner.base,owner.entity,owner.core,owner.context,owner.rig},observation,
+      gate.client.context,physics_world,world.root_generation,self.entity,observation.owner_generation,
+      surface_probe::Phase::motion_admission};
+  context.self_binding={self.collection,self.component,self.query[1],self.query[2]};
+  ControlSurfaceCallback callback{native,lifetime,GetCurrentThreadId(),gate.client.client,owner,self,context,
+      motion_api,e.picking_api,true,"not_checked",gate.client.serial,true,board,now};
+  Api api;api.base=local.base;api.surface=motion_api;
+  api.picking={e.picking_api.hit_body,e.picking_api.body_valid,e.picking_api.body_entity,true};
+  api.user=&callback;api.now=[](void*)noexcept->std::uint64_t{return GetTickCount64();};
+  api.current=&control_surface_current;api.read_bytes=&memory::read_bytes;
+  api.current_failure=[](void* value)noexcept{return static_cast<ControlSurfaceCallback*>(value)->failure;};
+  api.static_world_owner=[](void*,const surface_probe::Shape& shape,surface_probe::OwnerStamp& stamp)noexcept {
+   return native_contacts::detail::static_world_owner(shape,stamp);
+  };
+  api.local_component_owner=[](void*,const Context& scope,const surface_probe::Shape& shape,surface_probe::OwnerStamp& stamp)noexcept {
+   return native_contacts::detail::local_component_owner(shape,scope.owner[1],stamp);
+  };
+  query_motion_active=true;
+  struct Exit {~Exit(){query_motion_active=false;}} exit;
+  if(!surface_probe::current(api,context))return false;
+  auto& placements=placements_runtime();alignas(16) std::array<float,12> pose{};
+  if(!placements.pose || placements.pose(pose.data(),self.query.data())!=pose.data())return false;
+  PreparedMotion motion;motion.root={pose[8],pose[9],pose[10]};motion.up=board.up;motion.velocity=board.velocity;
+  for(unsigned axis=0;axis<3;++axis) {
+   if(!std::isfinite(motion.root[axis]) || std::abs(motion.root[axis])>100000)return false;
+   motion.board_offset[axis]=board.point[axis]-motion.root[axis];
+  }
+  if(!surface_probe::current(api,context))return false;
+  const bool result=visitor(user,api,context,motion);
   const bool current=surface_probe::current(api,context);callback.entered=false;
   return result && current;
  }catch(...){return false;}

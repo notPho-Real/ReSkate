@@ -44,12 +44,7 @@ SurfaceGeometrySample query_wall_geometry(const SurfaceGeometryNativeApi&, const
 // board_offset is the separately validated part0 origin relative to the entity
 // root. The wall distance applies to that body; target is the entity translation
 // which preserves this offset. Clearance always checks both origins.
-struct SurfaceGeometryAnchor {
-    SurfaceGeometryVector target{};
-    float displacement{};
-    unsigned checked_rays{};
-    bool valid{};
-};
+using SurfaceGeometryAnchor=surface_patch::Anchor;
 SurfaceGeometryAnchor query_wallplant_anchor(const SurfaceGeometryNativeApi&, const SurfaceGeometryContext&,
     SurfaceGeometryBody contacted_shape, SurfaceGeometryVector contact_point, SurfaceGeometryVector normal,
     SurfaceGeometryVector root, SurfaceGeometryVector board_offset,
