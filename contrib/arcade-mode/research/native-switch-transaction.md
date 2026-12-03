@@ -2402,3 +2402,92 @@ S25 remains frozen atcc1aa6d7. Full Windows run46997305368 passed58 targeted,
 inputs match its source and provenance. Core received its qualified bounded
 handoff. This later read-only contact connection is not in that artifact and does
 not change S25's selected persistence question. Production Switch remains off.
+
+
+### S25 release result and graph handoff interface
+
+S25 ran the frozen cc1aa6d7 candidate in one exclusive session handed over by
+Core. The exact wire payload and retained JSON agree; 1,490 log rows and 271
+external samples returned without observer errors. Job16 published Mirrored
+true to false through the native setter while retaining BoardBackwards true.
+Twelve positively advancing jobs and three held jobs preceded publication.
+Original graph submission resumed and all owned clip controllers retired.
+
+The physical result failed. After release, left-foot lead returned to the source
+configuration, approximately +0.345m along world travel by the last original
+physics observation. Attributed native motion targets, physical board axes and
+travel remained aligned; speed remained within the endpoint bound. Two earlier
+waiting-job motion rows have excessive source age and remain explicitly
+unattributed. These observations explain why the former two-property transaction
+reversed its motion frame, but retaining that frame does not preserve the
+required physical stance. Mirrored and relative intent remained changed through
+the native tail. A later external OFF sample showed Mirrored restored; its
+producer and timing are not yet attributed. No physical or downstream acceptance
+is granted.
+
+The exact Core predecessor DLL, launcher settings, install receipt and raw
+profile main/WAL/SHM were restored. All218 rollback sets were verified, both
+processes stopped and the lease revoked before Core resumed hardware.
+
+RouteC remains selected, with an explicit native graph handoff now required.
+Static supported-build inspection identifies a separate graph mirroring operation:
+StateFlow interface+58 slot10 calls12A37F0, updates graph+A3 and forwards the target
+to active node+78. Node method12A3890 updates node+AE and, unless node+B0 suppresses
+propagation, forwards through the active controller's77C7888E interface and its
+optional native pipeline. This is an existing native operation distinct from
+writing Bool.Anim.Mirrored. Its live physical effect is still unverified.
+
+The new general SDK interface authenticates both methods and interface tables,
+borrows the exact graph/active-child/evaluation-view identity, requires matching
+source mirroring, and invokes the native graph operation at most once per serial.
+The initially supported graph shape has no MirroredSignal or OutputCurrentMirrored
+asset binding. Changed children, suppression, cancellation and unsupported shapes
+refuse before invocation. An incomplete attempted operation stays quarantined;
+no compensating call or completion flag is synthesized. Readback confirms only
+graph/node state. It cannot grant physical support, persistent stance or native
+trick acceptance. Focused strict sanitizer coverage passes103 checks.
+
+Runtime connection must borrow the graph during its original evaluation, preserve
+the current model's ownership and cancellation, and hand the measured physical
+endpoint to that operation. The graph itself must be independently identified;
+an arbitrary actor or a foreign view cannot substitute. The separate original-step
+board-contact observation and corrected trajectory reader remain pending live
+verification. Ground RT continues to refuse while these operations are unqualified.
+
+
+### S26 original graph handoff candidate
+
+The measured endpoint now queues a handoff to the next original evaluation of
+the independently identified on-board StateFlow graph. The shared SDK graph hook
+replaces the feature-owned hook without discarding the producer observer's parent
+scope or foreign views. Its mutation callback borrows the authenticated model job,
+local view and resident lifetime; the lease ends before original graph evaluation
+can submit its pose. Recursion, copied graph tickets and foreign views cannot
+obtain graph mutation authority.
+
+The bounded experiment observes the graph's actual source mirroring before any
+clip advances. At the held physical endpoint it requires the same graph identity,
+source mirror, original physical observations and property view. The native graph
+setter propagates to its active node; only verified propagation proceeds to the
+occupied Mirrored/retained BoardBackwards publication. Child publication may
+already have supplied the target Mirrored value, so the Boolean transaction reads
+that actual occupied source. It never infers graph mirroring from that property.
+Changed local graphs cancel; incomplete attempted graph/property transactions
+remain quarantined. No cached controller is dereferenced outside its own callback.
+
+This changed candidate answers whether native graph propagation preserves the
+measured exchanged riding configuration after original pose submission resumes
+without reversing board or travel. S25 cannot answer it because it invoked only
+the Boolean setter. RouteC remains preferred. There is still no production RT
+acceptance, bidirectional acceptance or demonstrated physical support from this
+new operation. Windows compilation and one exact-candidate native observation
+are required before selecting the next gameplay implementation step.
+
+Offline validation of the connected candidate passes127,260 actual controller
+checks, including30/60/120Hz, both observed graph mirror polarities, duplicate
+callbacks, missing/changed source graphs, foreign views, owner/level changes,
+zero/nonfinite graph time, stale physical support, cancellation and partial
+graph/property propagation. The actual SDK worker adapter passes617 checks;
+its native call boundaries remain unexecuted in these fixtures. Strict warnings,
+address/undefined sanitizers and compile-time log-format checks pass. These
+results do not qualify the native actuator or the resulting riding stance.

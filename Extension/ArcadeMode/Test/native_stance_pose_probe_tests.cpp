@@ -11,7 +11,8 @@ using namespace dingosdk;
 using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
-unsigned property_mode{},commits{},commit_fault{},changed_property{};
+unsigned property_mode{},commits{},commit_fault{},changed_property{},graph_commits{},graph_fault{};
+bool graph_mirrored=true;
 bool pair_published{},off_during_pair{};
 bool contacts_started=true,contacts_available=true,retire_contact_during_read{};
 std::uint64_t next_contact_reader{},active_contact_reader{};
@@ -19,6 +20,10 @@ native_contacts::Snapshot contact_snapshot{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
 NativeClipPoseRequest last_request;
+native_animation_jobs::Graph graph_job(const native_animation_jobs::Job& job) {
+    return {job,{0x120000,0x130000,0x140000,job.native.view,
+        {0xcfffa0ab,0x4a181229,0xaba0ffcf,0x184a2912},static_cast<std::uint8_t>(graph_mirrored)},0x150000,job.native.delta};
+}
 void check(bool value,const char* message) {
     ++checks;if(!value){std::fprintf(stderr,"FAIL pose probe: %s\n",message);std::exit(1);}
 }
@@ -55,6 +60,28 @@ namespace dingosdk::native_animation_jobs {
 bool level_available() noexcept {return pose_fixture::level_active;}
 bool start(std::uintptr_t base,Client input) noexcept {
     pose_fixture::client=input;return base==pose_fixture::local_owner.base;
+}
+std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph& graph,
+        const std::array<std::uint32_t,4>& guid) noexcept {
+    using namespace pose_fixture;
+    if(graph_fault==1 || graph.observed.view!=graph.job.native.view || graph.job.owner!=local_owner)return std::nullopt;
+    check(guid==std::array<std::uint32_t,4>{0xcfffa0ab,0x4a181229,0xaba0ffcf,0x184a2912},
+          "graph handoff selects the independently decoded on-board asset");
+    return NativeStateFlowMirrorBinding{graph.observed.controller,graph.observed.asset,graph.observed.child,
+        0x160000,0,graph.context,graph.job.native.view,guid,graph_mirrored};
+}
+NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&,const Graph& graph,
+        const NativeStateFlowMirrorBinding& binding,std::uint64_t serial,bool target) noexcept {
+    using namespace pose_fixture;++graph_commits;
+    check(client.interested() && probe().publishing && graph.job.owner==local_owner &&
+          graph.job.native.view==0x80000 && serial==probe().epoch && target!=graph_mirrored,
+          "graph handoff retains exact owner, view, request and explicit observed source");
+    NativeStateFlowMirrorReceipt receipt;receipt.serial=serial;receipt.before=binding;
+    receipt.attempted=true;receipt.owner_current=graph_fault!=3;
+    receipt.graph_and_node_updated=graph_fault==0;receipt.quarantined=graph_fault!=0;
+    receipt.after=binding;receipt.after.mirrored=target;
+    if(!graph_fault)graph_mirrored=target;
+    return receipt;
 }
 std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     using namespace pose_fixture;
@@ -401,15 +428,27 @@ int main() {
         tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
                      "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
     }
-    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<28;++variant) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<43;++variant) {
         if(variant==27 && hz!=120)continue;
-        mode_on=false;off_during_pair=false;property_mode=3;changed_property=0;pair_published=false;commits=0;commit_fault=variant==27?2:(variant==10?1:0);fault=0;
+        mode_on=false;off_during_pair=false;property_mode=3;changed_property=0;pair_published=false;commits=0;
+        graph_commits=graph_fault=0;graph_mirrored=variant!=28;probe().commit_quarantined=false;
+        probe().publisher={};probe().graph_publisher={};commit_fault=variant==27?2:(variant==10?1:0);fault=0;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
         observe_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(begin(100,false,false,true,true,true,true),"captured Regular endpoint experiment starts");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
         // Name the view explicitly; the aggregate above retains the native argument layout.
         job.native.view=0x80000;
+        if(variant==32) {
+            graph_fault=1;client.graph(graph_job(job));
+            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            const auto before_samples=samples;Original waiting;client.visit(job,waiting);++job.serial;
+            check(!probe().graph_source_known && !graph_commits && samples==before_samples && !probe().elapsed,
+                  "unsupported source graph cannot start a physical clip or publish a stance");
+            graph_fault=0;
+        }
+        client.graph(graph_job(job));
+        check(probe().graph_source_known && !graph_commits,"capture the graph source before any native trajectory");
         while(probe().elapsed<24.f && !probe().restore_only) {
             observe_physics(local_owner,1.f/static_cast<float>(hz),false);
             Original forward;client.visit(job,forward);++job.serial;
@@ -450,10 +489,38 @@ int main() {
         if(variant>=17 && variant<=25)fault=variant-8;
         off_during_pair=variant==26 || variant==27;
         {Original forward;client.visit(job,forward);++job.serial;
-         const bool attempted=variant==0 || variant==25 || variant==26 || variant==10 || variant==27;
+         check(!commits && !graph_commits,"pose endpoint only queues graph handoff; it cannot publish stance");
+         auto graph=graph_job(job);
+         if(variant==29)graph.observed.view+=8;
+         if(variant==30)graph.observed.controller+=8;
+         if(variant==31)graph_mirrored=!graph_mirrored;
+         if(variant==32)graph_fault=1;
+         if(variant==33)graph_fault=2;
+         if(variant==34)graph_fault=3;
+         if(variant==35)cancel();
+         if(variant==36)probe().until.store(GetTickCount64()-1);
+         if(variant==37)++graph.job.owner.entity;
+         if(variant==38)++graph.job.level_epoch;
+         if(variant==39)graph.delta=0;
+         if(variant==40)graph.delta=std::numeric_limits<float>::quiet_NaN();
+         if(variant==41)std::swap(observation().latest.left,observation().latest.right);
+         if(variant==42)observation().latest.at=GetTickCount64()-101;
+         client.graph(graph);
+         const bool attempted=variant==0 || variant==25 || variant==26 || variant==10 || variant==27 || variant==28;
          check(commits==(attempted?1u:0u),"only fresh coherent persistent physical exchange can request the setters");
-         check(probe().committed==(variant==0 || variant==25 || variant==26),"a refused pair never becomes a commitment receipt");}
-        if(variant==0 || variant==25) {
+         check(probe().committed==(variant==0 || variant==25 || variant==26 || variant==28),"a refused pair never becomes a commitment receipt");
+         if(variant==30 || variant==31 || variant==32)
+             check(probe().failed && probe().restore_only && !probe().graph_pending,
+                   "changed or unsupported local graph cancels a queued handoff immediately");
+         if(variant==29)check(!probe().graphs[probe().graph_count-1].local_view && !graph_commits,
+              "foreign on-board graph is retained explicitly without native mutation");
+         if(variant==33 || variant==34)check(graph_commits==1 && !commits && probe().commit_quarantined,
+              "partial graph propagation or owner loss refuses property publication and quarantines");
+         if(variant>=29 && variant!=33 && variant!=34)check(!graph_commits,
+              "cancelled, stale or unsupported graph handoff never invokes the native setter");
+         if(variant==10)check(probe().commit_quarantined,"graph propagation followed by refused property publication stays quarantined");}
+        if(variant==0 || variant==25 || variant==28) {
+            client.graph(graph_job(job));check(graph_commits==1,"duplicate graph evaluation cannot repeat the original request");
             Original forward;client.visit(job,forward);++job.serial;
             check(commits==1 && forward.calls==1 && probe().restoration_forwarded,
                   "a committed endpoint releases to one unmodified native submission without republishing");
