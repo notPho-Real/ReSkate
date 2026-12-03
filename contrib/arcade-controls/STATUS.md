@@ -2,14 +2,23 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
-Published physical-dispatch checkpoint: `b753ba05cb97e1d2edfde889438eaba6a9a58fb9`,
-CI `47099322621`; plugin ZIP SHA-256
-`8efcfb7209a857dbb36929affff6cdab5ae425105ea084509dbc01ad6c837fda`.
-Its targeted and Linux integration jobs exposed the disabled runtime importing
-the Windows preparation header. This follow-up restores the enabled-only include
-and passes the real disabled-runtime compile/link under strict portable warnings.
-The contact-pose follow-up is not in that package. No new native trial is claimed.
+Published mechanic source: `b7fed215bab56611362eb7804cf41acadc7aefd8`,
+CI `47102853518`; standalone plugin ZIP SHA-256
+`59e5970eb222b8fa8e7a584e21e3bc7c7a2759a72abb2c851f537d4588d63300`.
+Wallplant physical dispatch and native contact-aligned clip ownership are now
+connected alongside Casper. Policy, targeted, Linux integration, macOS and
+Windows gameplay preflight pass. The runtime build's early `crash_report` gate
+fails; the preceding `b753ba05` run reproduced the same failure even though its
+runtime compiled and the other 174 integration tests passed. A focused fixture
+diagnostic distinguishes startup/exit failures from actual handler chaining.
+No native acceptance or owner-ready candidate is claimed.
 
+The earlier physical-adapter source `42f46fdf` passed full CI `47095666792`.
+The disabled-runtime Windows-header regression in `b753ba05` is fixed in
+`b7fed215`. Mandatory native Wallplant/Casper trials reuse the retained physical
+reference and lossless controller capture; test-only balance feedback and
+read-only observation are checked offline. Exact DLL verification and the
+exclusive hardware handoff remain prerequisites for those trials.
 
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is

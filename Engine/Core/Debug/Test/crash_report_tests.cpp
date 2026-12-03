@@ -332,8 +332,19 @@ void crash_check(const std::filesystem::path& root, Mode mode) {
     check(CreateProcessW(child_path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE, "Cannot start crash fixture");
     Handle child(process.hProcess), thread(process.hThread);
     check(WaitForSingleObject(child.value, 30000) == WAIT_OBJECT_0, "Crash fixture timed out");
-    DWORD code{}; GetExitCodeProcess(child.value, &code);
-    check(code == 42, "Previous exception handler was not preserved");
+    DWORD code{};
+    check(GetExitCodeProcess(child.value, &code) != FALSE, "Cannot read crash fixture exit code");
+    if (code != 42) {
+        // A child that failed to initialize never exercised exception chaining.
+        // Keep that distinction in CI without dumping process memory or logs.
+        std::cerr << std::format("Crash fixture mode={} exit=0x{:08x}\n",
+            static_cast<unsigned>(mode), code);
+        std::ifstream file(root / L"fixture-stage.txt", std::ios::binary);
+        std::array<char, 512> stage{};
+        file.read(stage.data(), static_cast<std::streamsize>(stage.size()));
+        std::cerr.write(stage.data(), file.gcount());
+    }
+    check(code == 42, "Crash fixture did not reach its previous exception handler");
     const auto log = read(root / L"ReSkate.log");
     check(log.find("Crash reporting enabled") != std::string::npos, "Helper did not start");
     // The bounded logger keeps last-chance evidence separate from the rotating
@@ -544,6 +555,11 @@ int wmain(int argc, wchar_t** argv) {
                 std::wstring_view(argv[1]) == L"--fatal-crash")) {
             const bool fatal = std::wstring_view(argv[1]) == L"--fatal-crash";
             const bool native = fatal || std::wstring_view(argv[1]) == L"--native-crash";
+            const auto stage = [&](const char* value) {
+                std::ofstream(std::filesystem::path(argv[2]) / L"fixture-stage.txt",
+                    std::ios::binary | std::ios::trunc) << value << '\n';
+            };
+            stage("entered crash fixture");
             if (native) {
                 const auto local = std::filesystem::path(argv[2]) / L"local";
                 SetEnvironmentVariableW(L"LOCALAPPDATA", local.c_str());
@@ -554,7 +570,9 @@ int wmain(int argc, wchar_t** argv) {
             SetEnvironmentVariableW(L"RESKATE_CRASH_REPORT_URL", L"https://127.0.0.1:1/test/minidump");
             SetUnhandledExceptionFilter(finish_child);
             logging::Options options; options.directory = argv[2]; options.truncate_file = true;
+            stage("initializing fixture logging");
             check(logging::initialize(options), "Fixture logging failed");
+            stage("fixture logging initialized");
             if (native) SetUnhandledExceptionFilter(fatal ? fatal_child_handler : native_child_handler); // Reproduce the game's later handler registration.
             set_destination(L"Levels/Game/DingoLevel_Root/DingoLevel_Root + levels/game/dingolevel_reskate_lsc_b2/dingolevel_reskate_lsc_b2 @ DefaultStartPoint");
             set_gpu(L"Fixture GPU", L"32.0.21025.1");
@@ -564,6 +582,7 @@ int wmain(int argc, wchar_t** argv) {
             // The exception handler blocks only this thread. Capture must retain
             // both its original exception context and the independent worker.
             std::jthread worker([](std::stop_token stop) { while (!stop.stop_requested()) Sleep(10); });
+            stage("raising the synthetic exception");
             RaiseException(test_exception, EXCEPTION_NONCONTINUABLE, 1, arguments);
             return 3;
         }
