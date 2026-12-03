@@ -51,6 +51,13 @@ authority without renewing input, merging transport with action validity, or
 granting a physical writer. OFF, ownership changes and conflicts revoke it.
 These are connection dependencies; standalone Wallplant dispatch remains unfinished.
 
+The accepted horizontal reflection and speed-loss arithmetic now uses a shared
+bounded response helper. Callers supply the coefficients; it grants no contact,
+input or physical hold authority. Historical Wallplant calls retain their exact
+values. Existing native-transaction tests and independent Luau policy parity
+pass, including separate caller-selected response values and invalid operands.
+The standalone physical dispatch is still unfinished.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 

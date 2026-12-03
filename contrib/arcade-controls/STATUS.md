@@ -52,6 +52,13 @@ authority without renewing input, merging transport with action validity, or
 granting a physical writer. OFF, ownership changes and conflicts revoke it.
 These are connection dependencies; standalone Wallplant dispatch remains unfinished.
 
+The accepted horizontal reflection and speed-loss arithmetic now uses a shared
+bounded response helper. Callers supply the coefficients; it grants no contact,
+input or physical hold authority. Historical Wallplant calls retain their exact
+values. Existing native-transaction tests and independent Luau policy parity
+pass, including separate caller-selected response values and invalid operands.
+The standalone physical dispatch is still unfinished.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 
@@ -88,8 +95,10 @@ not run. No qualified DLL or installer was produced from that failed run.
 The existing Wallplant test now compiles the real public/native header order
 (the Windows client header is checked on Windows). The corrected scope and
 Wallplant suites pass locally. Hold/authority source 78e309d2 and these compile
-corrections are batched for the next full integration build. Exact-candidate
-native Wallplant/Casper acceptance remains outstanding.
+corrections are included in source 5bdfd0a1 and
+[CI 47084351732](https://github.com/notPho-Real/ReSkate/actions/runs/47084351732),
+currently running. The subsequent response-helper extraction is not in that
+DLL. Exact-candidate native Wallplant/Casper acceptance remains outstanding.
 
 ## Retained compiled dependency checkpoints
 

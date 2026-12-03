@@ -51,6 +51,35 @@ struct Fixture {
 };
 }
 int main() {
+    {
+        namespace response=dingosdk::body_motion;
+        const response::HorizontalResponse selected{.2f,0,2,0,.2f,.0001f,.00001f};
+        const auto reflected=response::horizontal_response(selected,{1,0,0},{-12,-2,5},{-12,-2,5},false);
+        check(reflected && near(reflected.velocity[0],12) && near(reflected.velocity[1],0) &&
+              near(reflected.velocity[2],5),"generic caller selects its own response without gameplay defaults");
+        auto reduced=selected;reduced.speed_loss=100;reduced.vertical_speed=3;
+        const auto bounded=response::horizontal_response(reduced,{1,0,0},{-12,-2,5},{-12,-2,5},false);
+        check(bounded && near(std::hypot(bounded.velocity[0],bounded.velocity[2]),2) &&
+              near(bounded.velocity[1],3),"response floor and vertical component are independently selected");
+        for(unsigned fault=0;fault<11;++fault) {
+            auto bad=selected;std::array<float,3> normal{1,0,0},incoming{-12,-2,5},current=incoming;
+            switch(fault) {
+            case 0:bad.minimum_incidence=NAN;break;
+            case 1:bad.speed_loss=-1;break;
+            case 2:bad.minimum_speed=1000;break;
+            case 3:bad.vertical_speed=INFINITY;break;
+            case 4:bad.maximum_normal_y=1;break;
+            case 5:bad.minimum_approach_speed=0;break;
+            case 6:bad.zero_horizontal_speed=0;break;
+            case 7:normal={0,1,0};break;
+            case 8:normal={0,0,0};break;
+            case 9:incoming[0]=NAN;break;
+            case 10:current[1]=1000;break;
+            }
+            check(!response::horizontal_response(bad,normal,incoming,current,false),
+                  "malformed response or native operands cannot produce a selected velocity");
+        }
+    }
     for(unsigned fault=0;fault<12;++fault) {
         Fixture f;f.frame.native.state=201;f.sync();
         f.frame.now=1030;f.contact.sampled_at=1028;f.press.pressed_at=1010;

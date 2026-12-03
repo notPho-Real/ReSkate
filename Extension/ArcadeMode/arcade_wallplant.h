@@ -2,6 +2,7 @@
 #include "arcade_air_motion.h"
 #include "arcade_surface_geometry.h"
 #include "Engine/Game/Skater/contact_motion.h"
+#include "Engine/Game/Skater/plane_response.h"
 #include <utility>
 
 namespace dingosdk::arcade_mode {
@@ -176,48 +177,35 @@ public:
         if(used_ && (!separated_ || contact.identity==used_contact_ || frame.now<used_at_ ||
                     frame.now-used_at_<parameters_.repeat_ms || contact.sampled_at<=used_at_))return reject("policy_repeat");
 
-        auto normal=contact.normal;
-        const float length=std::hypot(normal[0],normal[1],normal[2]);
-        if(!std::isfinite(length) || std::abs(length-1)> .01f)return reject("policy_normal");
-        for(float& v:normal)v/=length;
-        if(std::abs(normal[1])>parameters_.maximum_normal_y)return reject("policy_wall_normal");
-        // Reflect about the horizontal wall normal; the independently bounded
-        // upward kick must not turn a slightly sloping wall into speed gain.
-        normal[1]=0;
-        const float horizontal_length=std::hypot(normal[0],normal[2]);
-        normal[0]/=horizontal_length;normal[2]/=horizontal_length;
-        const auto dot=[&](SurfaceGeometryVector v){return v[0]*normal[0]+v[2]*normal[2];};
-        const float incoming=-dot(contact.approach_velocity);
-        const float approach_speed=std::hypot(contact.approach_velocity[0],contact.approach_velocity[2]);
-        const float current_normal=dot(frame.velocity);
         const bool reconstructed=reconstruction && reconstruction->matches(frame.native,press.sequence,contact.identity,frame.now);
         const bool collided=collision && collision->matches(frame.native,press.sequence,contact,frame.now);
-        const bool response=reconstructed || collided;
-        if(diagnostic){diagnostic->current_normal=current_normal;diagnostic->reconstruction=reconstructed;diagnostic->collision_response=collided;}
-        if(std::hypot(contact.approach_velocity[0],contact.approach_velocity[1],contact.approach_velocity[2])<
-               .01f*GameplayProfile::metres_per_inch || !(incoming>0) || !(approach_speed>0) ||
-           incoming/approach_speed<parameters_.minimum_approach_sine)return reject("policy_approach");
-        if(current_normal>0 && !response)return reject("policy_outward_unproven");
-        // Reflect the independently recorded incoming vector, not the solver's
-        // already-resolved velocity. The transaction below applies only the
-        // difference from the current body velocity, so it cannot reflect twice.
-        const SurfaceGeometryVector reflected{contact.approach_velocity[0]+2*incoming*normal[0],0,
-                                               contact.approach_velocity[2]+2*incoming*normal[2]};
-        const float reflected_speed=std::hypot(reflected[0],reflected[2]);
-        const float exit_speed=std::max(parameters_.minimum_exit_speed,reflected_speed-parameters_.normal_speed_loss);
-        constexpr float zero_speed=.0001f*GameplayProfile::metres_per_inch;
-        const SurfaceGeometryVector direction=reflected_speed>zero_speed ?
-            SurfaceGeometryVector{reflected[0]/reflected_speed,0,reflected[2]/reflected_speed} :
-            SurfaceGeometryVector{-contact.approach_velocity[0]/approach_speed,0,-contact.approach_velocity[2]/approach_speed};
-        const float exit_normal=exit_speed*dot(direction);
-        if(diagnostic)diagnostic->target_normal=exit_normal;
-        if(current_normal>0 && current_normal>=exit_normal)return reject("policy_exit_already_reached");
+        const body_motion::HorizontalResponse response{
+            parameters_.minimum_approach_sine,parameters_.normal_speed_loss,parameters_.minimum_exit_speed,
+            parameters_.vertical_exit_speed,parameters_.maximum_normal_y,
+            .01f*GameplayProfile::metres_per_inch,.0001f*GameplayProfile::metres_per_inch};
+        const auto selected=body_motion::horizontal_response(response,contact.normal,
+            contact.approach_velocity,frame.velocity,reconstructed || collided);
+        if(diagnostic && selected.approach_evaluated) {
+            diagnostic->current_normal=selected.current_normal;
+            diagnostic->reconstruction=reconstructed;diagnostic->collision_response=collided;
+            if(selected.target_evaluated)diagnostic->target_normal=selected.target_normal;
+        }
+        if(!selected) {
+            using Status=body_motion::PlaneResponseStatus;
+            switch(selected.status) {
+            case Status::normal:return reject("policy_normal");
+            case Status::slope:return reject("policy_wall_normal");
+            case Status::approach:return reject("policy_approach");
+            case Status::unproven_response:return reject("policy_outward_unproven");
+            case Status::already_reached:return reject("policy_exit_already_reached");
+            default:return reject("policy_result");
+            }
+        }
         WallplantCommand result{};
         result.native=frame.native;result.geometry=frame.geometry;result.body=contact.body;
-        result.point=contact.point;result.normal=normal;result.contact_normal=contact.normal;result.before=frame.velocity;
-        result.incoming=contact.approach_velocity;result.reflected=reflected;result.hold_forward=direction;
-        result.after={direction[0]*exit_speed,parameters_.vertical_exit_speed,direction[2]*exit_speed};
-        if(!finite_velocity(result.after))return reject("policy_result");
+        result.point=contact.point;result.normal=selected.normal;result.contact_normal=contact.normal;result.before=frame.velocity;
+        result.incoming=contact.approach_velocity;result.reflected=selected.reflected;result.hold_forward=selected.direction;
+        result.after=selected.velocity;
         result.motion.ready=true;result.motion.vertical=true;result.motion.horizontal=true;
         result.motion.velocity_y=result.after[1];result.motion.delta_x=result.after[0]-frame.velocity[0];
         result.motion.delta_z=result.after[2]-frame.velocity[2];
