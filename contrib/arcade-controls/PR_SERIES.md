@@ -198,3 +198,9 @@ sampled source pose without reproducing this math in the plugin. The new
 operation only prepares a clip; it grants no playback or physical authority.
 See [the contract and minimal example](CAPABILITIES.md#generic-clip-phase-join).
 Actual plugin regression cases are implemented; Windows execution is pending.
+
+Casper input connection: casper_input.lua now selects the existing X/Y phases
+from exact original native-journal presses, retaining physical balance episode,
+owner, contact/action identity, expiry and exclusive claims. It is staged until
+support/drag and contextual trigger arbitration are connected; no native
+acceptance is inferred. Both mandatory mechanics remain in the initial POC.

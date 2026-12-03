@@ -252,3 +252,7 @@ support is still required before Revert execution. Manual/Pivot provenance,
 reservation cancellation and common-prefix launch handling are tested offline.
 The generic native AIR handoff, approach queries and exact-package gameplay
 acceptance remain incomplete; the public entrypoint stays presentation-only.
+
+The staged Casper selector preserves X→Y entry/return and X→X Flip timing in
+the shared input journal. It is not yet connected to live physical execution.
+Casper and Wallplants remain mandatory for the owner-playtest package.

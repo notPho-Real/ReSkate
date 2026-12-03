@@ -458,3 +458,9 @@ validation and relative-motion preservation without another physics model.
 It stages copied values only; no addresses, plugin API or new writer are exposed.
 Existing air-motion, vert and ownership tests pass under sanitizers. The next
 integrated runtime build must include this extraction before native acceptance.
+
+Casper input connection: casper_input.lua now selects the existing X/Y phases
+from exact original native-journal presses, retaining physical balance episode,
+owner, contact/action identity, expiry and exclusive claims. It is staged until
+support/drag and contextual trigger arbitration are connected; no native
+acceptance is inferred. Both mandatory mechanics remain in the initial POC.

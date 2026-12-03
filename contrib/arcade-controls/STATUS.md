@@ -21,6 +21,28 @@ was performed. AC12 remains the latest native-tested DLL/package.
 This qualifies the controlled-animation, native snapshot and contact-continuity
 dependencies. Subsequent pose-authoring SDK and Luau changes need their own build.
 
+## Mandatory mechanic connection checkpoint
+
+The package allowlist and manifest correction is published as 26958a18. The
+development ZIP includes all staged Wallplant/Casper modules and their animation
+permission; it is not an owner candidate.
+
+Casper's existing X→Y entry/return and X→X Flip policies now read and claim the
+shared native input journal. Original sequence order, balance episode, owner,
+contact/action identity and 300/200 ms windows are retained. Original presses
+retire across phase changes, cancellation and lost history. Focused actual-Luau
+checks cover 30/60/120 Hz polling, quick input and refused claims. This selector
+is staged until the physical coordinator is connected; it grants no animation,
+support, movement or scoring by itself.
+
+The next concrete connection issue is controller arbitration: the current
+standalone balance definition cancels on Y and dispatches balanced RT directly
+to Pivot. Casper needs its existing X→Y branch and held-trigger rotation
+ownership without allowing either control to cancel support or run a second
+contextual action. The native support/drag and scoring connections remain
+required. Wallplant still needs its geometry/hold/rebound service connection.
+Both remain mandatory enabled native acceptance gates, with the old mode OFF.
+
 ## Current development connection
 
 Latest native-tested runtime: f616d7eb86a2db8da9a9b754ba8bc303bcd80017 (AC12 below).
