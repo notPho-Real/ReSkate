@@ -54,6 +54,20 @@ native combo/scoring evidence, conflicting-action cancellation and stock
 restoration with historical C++ mode disabled. Direct ground RT Switch is the
 only agreed major-mechanic deferral. No owner-ready package may omit either.
 
+## Wallplant migration checkpoint
+
+The Luau qualification/response policy now mirrors retained C++ decisions in
+8,870 comparisons: rotated/translated fixtures, original input expiry and
+generation mismatches, clearance/approach boundaries, outward solver response,
+repeat separation, cancellation and 64-bit identities above Luau's exact
+integer range. Binary32 response arithmetic retains the original trajectory.
+
+This module is not wired into gameplay or included in the activation-isolation
+ZIP yet. The existing native geometry admission, single-use transaction, planted
+hold/rebound and cancellation must be exposed through the generic ownership
+service and connected before native acceptance. No native mechanism or accepted
+C++ baseline changed. Casper migration is still outstanding and mandatory.
+
 ## AC08: native acquisition confirmed; push admission correction
 
 Runtime 37f8140f / DLL e1a885a8 (full identity above) was paired with plugin

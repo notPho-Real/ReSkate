@@ -34,6 +34,11 @@ disabled only to isolate native activation. This development package is not the
 intended owner deliverable. Both must be enabled and native-tested here with
 the historical C++ mode disabled.
 
+The Wallplant qualification/response policy has been ported and compared offline
+with the retained implementation. It is not connected to native plant/hold/rebound
+execution yet and is excluded from the activation-isolation ZIP until connected.
+This is a development staging boundary, not a feature deferral.
+
 Wallplants must preserve physical entry, planted hold, rebound, map-independent
 eligibility and trick/combo continuation. Casper must preserve authenticated
 animation, sustained controllable physical balance, exit, trick/Manual continuity

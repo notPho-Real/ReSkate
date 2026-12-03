@@ -3,7 +3,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(control_mod "${PROJECT_SOURCE_DIR}/contrib/arcade-controls/mod")
 add_executable(dingosdk_control_plugin_vm "${control_mod}/Test/luau_test.cpp")
 target_link_libraries(dingosdk_control_plugin_vm PRIVATE dingosdk_luau)
-foreach(policy setup push binding manual camera ramp landing takeoff)
+foreach(policy setup push binding manual camera ramp landing takeoff wallplant)
     add_executable(dingosdk_control_${policy}_reference "${control_mod}/Test/${policy}_reference.cpp")
     target_include_directories(dingosdk_control_${policy}_reference PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME control_plugin_${policy} COMMAND "${Python3_EXECUTABLE}" -I -B
@@ -78,3 +78,10 @@ add_test(NAME control_plugin_clearance COMMAND "${Python3_EXECUTABLE}" -I -B
     --luau-runner $<TARGET_FILE:dingosdk_control_plugin_vm>
     --output "${CMAKE_CURRENT_BINARY_DIR}/control-plugin-tests/clearance")
 set_tests_properties(control_plugin_clearance PROPERTIES TIMEOUT 30)
+
+# Keep response arithmetic in the retained binary32 order.
+if(MSVC)
+    target_compile_options(dingosdk_control_wallplant_reference PRIVATE /fp:strict)
+else()
+    target_compile_options(dingosdk_control_wallplant_reference PRIVATE -ffp-contract=off)
+endif()

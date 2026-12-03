@@ -56,6 +56,12 @@ Rendered pose, velocity impulse, request receipt or a historical native capture
 cannot substitute for migrated physical gameplay. Direct ground RT Switch
 remains the sole agreed major-mechanic deferral.
 
+The first Wallplant policy port is implemented in wallplant_policy.lua and
+offline-compared with the retained C++ policy. It consumes owner/episode-bound
+facts; it cannot authenticate geometry or write physics. The native adapter
+must preserve existing query/contact admission and one-shot hold/rebound
+ownership. It remains unconnected and unaccepted; no new SDK API is claimed.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;

@@ -109,3 +109,12 @@ completed script capability or a submission-ready controller-session PR. No
 plugin authority exists yet, so no new permission is declared. Session ownership,
 permission-denial and unload tests and a working plugin example must accompany
 the later API boundary; they must not be claimed from these C++ fixtures.
+
+## Wallplant policy extraction checkpoint
+
+The Luau qualification and response-selection port has 8,870 comparisons against
+the retained C++ policy, including cancellation and repeat input. It is an
+unconnected migration component, not a playable Wallplant implementation.
+Generic native contact/hold/rebound integration and actual standalone native
+acceptance remain mandatory. Casper's physical migration remains in this same
+initial contribution scope.
