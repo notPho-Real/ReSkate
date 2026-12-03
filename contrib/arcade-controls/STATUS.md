@@ -138,6 +138,15 @@ preserved. Both processes are stopped and the hardware lease is revoked.
 Closure SHA256:
 76f47323022483fad47355d1f47cc6f39dc2374007b93c21e5e1c4fda8aee6ca.
 
+## Mandatory package contents
+
+The package allowlist now includes Wallplant policy and all Casper balance,
+phase, motion and pose modules. The standalone manifest declares the existing
+animation permission, and the shipped-manifest host fixture checks access.
+Native activation is already resolved; these mechanics remain unconnected while
+physical migration proceeds, not deferred from the deliverable. No owner-ready
+package is claimed from source inclusion.
+
 ## Current pose-migration qualification
 
 Luau pose source 518474bb1a049aa1a05c326d9ca17791d86e4d80 is published; full

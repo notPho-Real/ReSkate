@@ -16,6 +16,8 @@ void packaged_controls_use_declared_observation_permissions() {
         local Program=require("native_program")
         local definition=Program.definition(0)
         assert(definition.observe_motion and definition.observe_contacts)
+        assert(type(require("wallplant_policy").new)=="function")
+        assert(type(require("casper_pose").build)=="function")
     )";
     {
         TestEnvironment environment;
@@ -82,4 +84,18 @@ void packaged_controls_use_declared_observation_permissions() {
         check(environment.fake.input_program_writes==0,
               "missing packaged observation/control permission never reaches native configuration");
     }
+    {
+        TestEnvironment environment;
+        Host host(environment,Side::client);
+        files[manifest_file]=read(root/manifest_file);
+        files["plugin/main.lua"]=R"(
+            assert(#reskate.animation.joints()>0,"packaged animation permission")
+            assert(type(require("casper_pose").build)=="function")
+            reskate.log("packaged pose dependency available")
+        )";
+        host.apply({package("packaged_pose",files)});
+        check(environment.logged("[packaged_pose] packaged pose dependency available"),
+            "actual standalone manifest admits required animation operations\n"+environment.all());
+    }
+
 }

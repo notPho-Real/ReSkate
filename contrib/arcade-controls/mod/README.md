@@ -38,14 +38,16 @@ material drag or scoring. Both required mechanics remain unavailable for owner
 acceptance until their complete standalone gameplay paths are native-tested.
 
 Wallplants and Casper are mandatory in the owner-playtest package and initial
-public POC. Their policy migration is unfinished, and they are temporarily
-disabled only to isolate native activation. This development package is not the
+public POC. Native activation is resolved; their remaining physical migration
+is still unfinished, so they are not yet enabled. This development package is not the
 intended owner deliverable. Both must be enabled and native-tested here with
 the historical C++ mode disabled.
 
 The Wallplant qualification/response policy has been ported and compared offline
 with the retained implementation. It is not connected to native plant/hold/rebound
-execution yet and is excluded from the activation-isolation ZIP until connected.
+execution yet. All Wallplant and Casper policy/pose modules are now explicitly
+included in the package allowlist, with the required animation permission.
+Packaging their source does not establish live execution or native acceptance.
 The native hold/return ownership mechanism has been extracted for reuse without
 changing the historical 160 ms hold or its physical publication checks.
 Casper balance admission, material selection, per-step drag and branch selection
@@ -56,7 +58,8 @@ A generic SDK connection to the existing expiring, exclusively owned clip player
 is now source-implemented for the Casper migration. Its Luau phase coordinator
 preserves entry, indefinite hold, exits, spin and renderer-acknowledged completion
 in 8,820 original-step comparisons. It is not yet connected to the live entry
-point, pose authoring, physical balance/drag or authoritative scoring.
+point, physical balance/drag or authoritative scoring. Pose construction is
+source-implemented separately as described above.
 The SDK also supplies a bounded fresh native-pose snapshot for live seed
 preparation. It observes the body and board without taking the recording slot,
 starting playback or claiming physical support. Live preparation and physical
