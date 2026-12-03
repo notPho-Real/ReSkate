@@ -1326,6 +1326,12 @@ struct FakeGame final : Game {
         ++input_endpoint_calls;input_endpoint_owner=owner;input_endpoint_sequence=sequence;input_endpoint_bail=bail;
         return {};
     }
+    unsigned input_resistance_calls{};
+    std::string input_resistance_owner;
+    std::optional<dingosdk::control_program::ResistanceRequest> input_resistance_request;
+    std::string input_resistance(std::string_view owner,std::optional<dingosdk::control_program::ResistanceRequest> request) override {
+        ++input_resistance_calls;input_resistance_owner=owner;input_resistance_request=request;return {};
+    }
     std::string hold_input_program(std::string_view owner,dingosdk::control_program::Hold action,bool active,std::uint64_t sequence) override {
         input_hold_action=action;input_hold_sequence=sequence;
         ++input_hold_calls;input_hold_active=active;input_hold_owner=owner;return {};
@@ -7535,6 +7541,57 @@ void plugins_lease_supported_input_reservations() {
     }
     check(environment.fake.input_hold_calls==2,"all four permissions precede reservation lease and cancellation");
 }
+void plugins_lease_supported_resistance() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    host.apply({script("resistance_owner",R"(
+        local request={input_sequence="18446744073709551615",balance_episode="9007199254740993",
+            soft_limit=22.86,hard_limit=27.94,linear=6,quadratic=.0236,above_limit=.236}
+        for _,id in {0,"0","01","-1","18446744073709551616"} do
+            for _,key in {"input_sequence","balance_episode"} do
+                local bad=table.clone(request);bad[key]=id
+                assert(not pcall(reskate.input.program_resistance,bad))
+            end
+        end
+        for _,key in {"soft_limit","hard_limit","linear","quadratic","above_limit"} do
+            for _,value in {-1,math.huge,0/0,101,"6"} do
+                local bad=table.clone(request);bad[key]=value
+                assert(not pcall(reskate.input.program_resistance,bad))
+            end
+        end
+        local bad=table.clone(request);bad.soft_limit=0
+        assert(not pcall(reskate.input.program_resistance,bad))
+        bad=table.clone(request);bad.hard_limit=10
+        assert(not pcall(reskate.input.program_resistance,bad))
+        for i=1,120 do assert(reskate.input.program_resistance(request)) end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"resistance_owner",environment);
+    check(environment.fake.input_resistance_calls==120 &&
+        environment.fake.input_resistance_owner=="resistance_owner" &&
+        environment.fake.input_resistance_request->input_sequence==UINT64_MAX &&
+        environment.fake.input_resistance_request->balance_episode==9007199254740993ULL &&
+        environment.fake.input_resistance_request->curve.linear==6,
+        "exact support identities and bounded coefficients cross the sandbox without rate-induced lease loss");
+    host.apply({script("resistance_release",R"(
+        assert(reskate.input.program_resistance(nil))
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"resistance_release",environment);
+    check(environment.fake.input_resistance_calls==121 && !environment.fake.input_resistance_request,
+        "explicit resistance cancellation reaches only the authenticated plugin owner");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_resistance",R"(
+            assert(not pcall(reskate.input.program_resistance,{
+                input_sequence="1",balance_episode="2",soft_limit=20,hard_limit=30,
+                linear=6,quadratic=.02,above_limit=.2}))
+            assert(not pcall(reskate.input.program_resistance,nil))
+        )",permissions)});
+        running(host,"denied_resistance",environment);
+    }
+    check(environment.fake.input_resistance_calls==121,
+        "all four permissions precede native resistance renewal and cancellation");
+}
 void plugins_query_owned_clearance() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -11844,6 +11901,7 @@ int main() {
         run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);
         run(plugins_lease_supported_input_reservations);
+        run(plugins_lease_supported_resistance);
         run(plugins_request_owned_support_turns);
         run(plugins_query_owned_clearance);
         run(plugins_request_owned_air_motion);

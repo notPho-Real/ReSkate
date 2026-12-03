@@ -44,6 +44,27 @@ int main() {
         resistance.reset(); resistance.step(dt,10,crouched);
         check(resistance.step(dt,0,crouched)==0, "collision or native stop never receives a reverse or compensating impulse");
     }
+    // The generic callback evaluator preserves the retained supported drag
+    // law after the plugin converts its coefficients to SI units.
+    for(float dt:{1.f/30,1.f/60,1.f/120})for(float deceleration:{.75f,3.f,6.f,8.f})
+    for(float initial:{0.f,5.f,22.85f,30.f}) {
+        const float rolling=deceleration/(60*.0254f);
+        dingosdk::skater_control::ResistanceCurve curve{
+            profile.soft_speed(),profile.hard_speed(),rolling*.0254f*60,
+            .00001f/.0254f*60,.0001f/.0254f*60};
+        check(curve.valid(),"caller-authored supported resistance coefficients are bounded");
+        GroundResistance retained;
+        dingosdk::skater_control::ResistanceBudget generic;
+        float speed=initial;
+        for(unsigned step=0;step<48;++step) {
+            const float reference=retained.step(dt,speed,false,false,true,{true,true,rolling});
+            const float actual=generic.step(dt,speed,curve.soft_limit,curve.hard_limit,false,
+                [&](float value,bool known){return curve.select(value,dt,known);});
+            check(near(reference,actual) && actual<=0,
+                "generic physics-rate curve retains supported drag without adding speed");
+            speed=std::max(0.f,speed+reference+(step%4==0?-.7f:step%4==1?.2f:0.f));
+        }
+    }
     for (float invalid : {0.0f,.2f,-.1f}) {
         GroundResistance resistance; resistance.step(1.0f/60,10,false);
         check(resistance.step(invalid,10,false)==0 && resistance.step(1.0f/60,40,false)==0,

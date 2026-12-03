@@ -44,17 +44,22 @@ function Phase.new(animation)
 end
 function Phase:cancel()
     local ticket,joined=self.ticket,self.joined
-    self.ticket,self.joined,self.clip,self.context=nil,nil,nil,nil
+    self.clip,self.context=nil,nil
     self.phase="manual";self.elapsed=0;self.at=0;self.turn=0
     self.range_weight=0;self.motion_time=0;self.finish_wait=0;self.credited=false
     self.drag:reset()
     -- Keep the original-step receipt across cancellation and OFF/ON.
     local stopped,why=true,nil
     if ticket then stopped,why=pcall(self.animation.end_controlled,ticket) end
+    if stopped then self.ticket=nil end
     local released,release_why=true,nil
-    if joined then released,release_why=pcall(self.animation.forget,joined) end
-    if not stopped then error(why) end
-    if not released then error(release_why) end
+    -- A failed stop retains both the native ticket and its joined clip. The
+    -- next explicit cleanup can retry; a fresh trick cannot hide the owner.
+    if stopped and joined then released,release_why=pcall(self.animation.forget,joined) end
+    if stopped and released then self.joined=nil end
+    self.cleanup_pending=if not stopped then tostring(why)
+        elseif not released then tostring(release_why) else nil
+    if self.cleanup_pending then error(self.cleanup_pending) end
 end
 function Phase:display_turn()
     if (self.phase=="flip_exit" or self.phase=="direct_exit") and self.duration>0 then
@@ -86,6 +91,7 @@ function Phase:refresh_pending_entry(context,clips)
     return true
 end
 function Phase:request(context,request,clips)
+    if self.cleanup_pending then return false,"cleanup_pending" end
     local chosen,result=Policy.select(self.phase,context,request,clips)
     if not chosen then return false,result end
     if chosen=="manual" then self:cancel();return true end

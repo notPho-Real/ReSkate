@@ -731,6 +731,22 @@ int end_balance(lua_State* L) {
     const auto sequence=exact_field(L,2,"input_sequence",true);
     return result(L,game_of(plugin).end_input_balance(plugin.id(),sequence,outcome=="bail"));
 }
+int resistance(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_resistance");
+    need(L,plugin,"skater.control","reskate.input.program_resistance");
+    need(L,plugin,"input","reskate.input.program_resistance");
+    need(L,plugin,"skater.read","reskate.input.program_resistance");
+    if(lua_isnoneornil(L,1))return result(L,game_of(plugin).input_resistance(plugin.id(),std::nullopt));
+    luaL_checktype(L,1,LUA_TTABLE);
+    control_program::ResistanceRequest request;
+    request.input_sequence=exact_field(L,1,"input_sequence",true);
+    request.balance_episode=exact_field(L,1,"balance_episode",true);
+    request.curve={bounded_number(L,1,"soft_limit",100),bounded_number(L,1,"hard_limit",100),
+        bounded_number(L,1,"linear",100),bounded_number(L,1,"quadratic",1),bounded_number(L,1,"above_limit",1)};
+    if(!request.curve.valid())luaL_error(L,"resistance needs finite coefficients and ordered positive speed limits");
+    // Same O(1), 100ms lease as held balance. No native operation runs here.
+    return result(L,game_of(plugin).input_resistance(plugin.id(),request));
+}
 int hold(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_hold");
     need(L,plugin,"skater.control","reskate.input.program_hold");
@@ -776,6 +792,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_steps",steps}});
+    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_steps",steps}});
 }
 }

@@ -89,6 +89,14 @@ std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
 AirMotionReceipt air_receipt{};
 std::uint64_t last_air_motion_sequence{};
+std::atomic<bool> resistance_active{};
+ResistanceExecution resistance_lease{};
+skater_control::ResistanceBudget resistance_budget;
+skater_control::Frame resistance_previous{};
+void reset_resistance() noexcept {
+    resistance_active.store(false,std::memory_order_release);
+    resistance_lease={};resistance_budget.reset();resistance_previous={};
+}
 Capture captured{};
 struct AirStickHold {
     std::uint64_t sequence{},prepared_at{},flight{};
@@ -475,7 +483,7 @@ void clear_locked() noexcept {
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};
+    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -907,7 +915,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};
+    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -1186,6 +1194,75 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
         [](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
     air_receipt={AirMotionReceipt::State::submitted,pending.request.sequence,now,observed.action,applied};
+}
+namespace {
+bool resistance_owner(const ResistanceRequest& request,const skater_control::Frame& current,
+        const NoBailSkater& owner,std::uint64_t now) noexcept {
+    if(!program || !current_locked() || !same_rider(current,owner) || !balance ||
+       !balance_until || now>=balance_until || !balance->supported(current,now) ||
+       !current.valid || current.state!=100 || current.mode!=1 || current.airborne || current.rail_family ||
+       (current.contacts!=0x4000u && current.contacts!=0x8000u) || (current.stance_and_push&0x40u) ||
+       !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
+       gesture_playback.busy() || pending_decision.active || repeat_input.live || grab_input.active ||
+       rail_input.active || pending_balance.match || reserved_turn.sequence ||
+       air_motion_pending.load(std::memory_order_relaxed) || !actor::permits_gesture(session,rider))return false;
+    const auto receipt=balance->receipt(now);
+    return receipt.holding && !receipt.releasing && receipt.input_sequence==request.input_sequence &&
+        receipt.episode==request.balance_episode;
+}
+bool same_resistance_support(const skater_control::Frame& a,const skater_control::Frame& b) noexcept {
+    return a.valid && b.valid && a.owner==b.owner && a.owner_generation==b.owner_generation &&
+        a.contact_generation==b.contact_generation && a.action_generation==b.action_generation &&
+        a.mode_generation==b.mode_generation && a.contacts==b.contacts &&
+        a.stance_and_push==b.stance_and_push;
+}
+}
+std::string resistance(std::string_view owner,std::optional<ResistanceRequest> request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner)return "no owned resistance program";
+    if(!request) {reset_resistance();return {};}
+    if(!request->input_sequence || !request->balance_episode || !request->curve.valid())
+        return "invalid bounded resistance request";
+    NoBailSkater native{};const auto observed=frame(now,native);
+    if(!resistance_owner(*request,observed.action,native,now)) {
+        reset_resistance();return "supported resistance ownership changed";
+    }
+    if(!resistance_active.load(std::memory_order_relaxed) || now>=resistance_lease.valid_until ||
+       resistance_lease.request.input_sequence!=request->input_sequence ||
+       resistance_lease.request.balance_episode!=request->balance_episode ||
+       !same_resistance_support(resistance_lease.frame,observed.action)) {
+        resistance_budget.reset();resistance_previous={};
+    }
+    // Changing the selected coefficient must not erase native loss accounting.
+    resistance_lease={observed.action,*request,now+input::PadOutputs::lifetime_ms};
+    resistance_active.store(true,std::memory_order_release);
+    return {};
+}
+void execute_resistance(std::uintptr_t core,std::uint64_t now,ResistanceWriter writer) noexcept {
+    if(!resistance_active.load(std::memory_order_acquire))return;
+    std::lock_guard lock(mutex);
+    if(!resistance_active.load(std::memory_order_relaxed) || core!=rider.core)return;
+    NoBailSkater native{};const auto observed=frame(now,native);
+    const auto current=observed.action;
+    if(!writer || now>=resistance_lease.valid_until ||
+       !resistance_owner(resistance_lease.request,current,native,now) ||
+       !same_resistance_support(resistance_lease.frame,current)) {reset_resistance();return;}
+    if(resistance_previous.valid && current.physics_step==resistance_previous.physics_step) {
+        if(current!=resistance_previous)reset_resistance();
+        return;
+    }
+    if(resistance_previous.valid && (current.physics_step<resistance_previous.physics_step ||
+       current.sampled_at<resistance_previous.sampled_at)) {reset_resistance();return;}
+    if(resistance_previous.valid &&
+       (!same_resistance_support(resistance_previous,current) ||
+        current.physics_step!=resistance_previous.physics_step+1 ||
+        current.sampled_at<resistance_previous.sampled_at ||
+        current.sampled_at-resistance_previous.sampled_at>150))resistance_budget.reset();
+    // A refused writer cannot leave a speculative post-write speed in the budget.
+    auto next=resistance_budget;
+    auto execution=resistance_lease;execution.frame=current;
+    if(!writer(execution,next)) {reset_resistance();return;}
+    resistance_budget=next;resistance_previous=current;
 }
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now) {
     std::lock_guard lock(mutex);

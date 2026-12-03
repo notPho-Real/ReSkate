@@ -1,6 +1,7 @@
 #pragma once
 #include "arcade_gameplay_profile.h"
 #include "arcade_input_events.h"
+#include "Engine/Game/Skater/resistance_budget.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -182,7 +183,7 @@ private:
 class GroundResistance {
 public:
     explicit GroundResistance(GameplayProfile profile = {}) noexcept : profile_(profile) {}
-    void reset() noexcept { primed_ = limits_known_ = false; previous_ = 0; }
+    void reset() noexcept { budget_.reset(); }
     float selected_speed(float speed, float dt, bool crouched, bool braking = false, bool limits_known = true, bool ground_friction = true, GroundFriction friction = {}) const noexcept {
         if (!std::isfinite(speed) || speed < 0 || !std::isfinite(dt) || dt <= 0 || dt > .1f) return speed;
         if (limits_known) speed = std::min(speed, profile_.hard_speed());
@@ -201,9 +202,7 @@ public:
     // Observe actual ordinary-ground speed without applying a second ground
     // budget. Air carries only known ordinary limits, not unknown fast arrivals.
     void observe_ordinary(float speed) noexcept {
-        if (!std::isfinite(speed) || speed < 0 || speed >= 1000) { reset(); return; }
-        limits_known_ = limits_known_ || speed <= profile_.soft_speed();
-        primed_ = true; previous_ = speed;
+        budget_.observe(speed,profile_.soft_speed());
     }
     float step_air(float dt, float speed) noexcept {
         return step_selected(dt,speed,false,false,false,false,{});
@@ -215,26 +214,14 @@ private:
     float step_selected(float dt, float speed, bool crouched, bool braking, bool manual, bool ground_friction, GroundFriction friction) noexcept {
         // Admitted basic balance coasts; it does not add kick or brake budget.
         if (manual) { crouched = false; braking = false; }
-        if (!std::isfinite(speed) || speed < 0 || speed >= 1000 ||
-            !std::isfinite(dt) || dt < .005f || dt > .04f) { reset(); return 0; }
-        if (!primed_) {
-            limits_known_ = speed <= profile_.soft_speed();
-            if (!limits_known_ && !braking) return 0;
-            previous_ = speed; primed_ = true; return 0;
-        }
-        if (speed <= profile_.soft_speed()) limits_known_ = true;
-        const float baseline = std::max(previous_, speed);
-        const float required_loss = std::max(0.0f, baseline - selected_speed(baseline, dt, crouched, braking, limits_known_, ground_friction,friction));
-        const float native_loss = std::max(0.0f, previous_ - speed);
-        const float extra_loss = std::max(0.0f, required_loss - native_loss);
-        const float target = std::min(limits_known_ ? profile_.hard_speed() : speed, std::max(0.0f, speed - extra_loss));
-        previous_ = target;
-        return target - speed;
+        return budget_.step(dt,speed,profile_.soft_speed(),profile_.hard_speed(),braking,
+            [&](float baseline,bool limits_known) noexcept {
+                return selected_speed(baseline,dt,crouched,braking,limits_known,ground_friction,friction);
+            });
     }
 private:
     GameplayProfile profile_;
-    float previous_{};
-    bool primed_{}, limits_known_{};
+    skater_control::ResistanceBudget budget_;
 };
 
 }

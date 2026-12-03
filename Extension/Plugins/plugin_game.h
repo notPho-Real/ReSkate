@@ -1394,6 +1394,7 @@ public:
     virtual std::optional<control_program::Status> input_program_status(std::string_view) { return std::nullopt; }
     virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool,bool) { return std::nullopt; }
     virtual std::optional<control_program::StepPage> input_program_steps(std::string_view,std::optional<control_program::StepCursor>) { return std::nullopt; }
+    virtual std::string input_resistance(std::string_view,std::optional<control_program::ResistanceRequest>) { return unavailable; }
     virtual std::string hold_input_program(std::string_view,control_program::Hold,bool,std::uint64_t) { return unavailable; }
     virtual control_clearance::Result input_program_clearance(std::string_view,
         const control_clearance::Request&,unsigned,unsigned) { return {}; }

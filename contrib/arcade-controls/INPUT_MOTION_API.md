@@ -119,3 +119,32 @@ retire the reservation. Release retires the terminal without ending the otherwis
 valid balance. A rejected or released held edge cannot be revived by renewing
 readiness; a consumed prefix cannot start another branch. The normal balance
 lease, physical support checks and original endpoint behavior remain unchanged.
+
+## Supported scalar resistance
+
+input.program_resistance(request) requires input.write, input, skater.control
+and skater.read. The request contains exact decimal string input_sequence and
+balance_episode, plus finite numbers soft_limit, hard_limit, linear, quadratic
+and above_limit. Limits are metres/second, linear loss is metres/second squared,
+and quadratic coefficients multiply speed squared and original-step seconds.
+Ordered positive limits are bounded by 100; linear by 100; quadratic coefficients
+by 1. Zero drag is permitted.
+
+The existing independently supported balance must still hold the exact input
+and episode. Renewal lasts 100 ms and does not renew or fabricate balance.
+nil revokes the caller's lease. Another plugin cannot revoke it. The same
+permission checks precede renewal and cancellation.
+
+The fixed original post-velocity callback applies the loss once per original
+step. It preserves vertical/articulated motion and heading, credits collision
+loss, never adds speed and never reverses travel. Unknown fast arrivals remain
+native-owned until speed falls below the supplied soft limit. Support,
+stance/action/owner changes, conflicts, stale original input, expiry and failed
+native publication revoke execution; unload discards the budget. A missed
+interval re-primes from actual velocity. Coefficient renewal preserves the
+budget, so a caller cannot repeatedly erase collision loss. A successful lease
+is not physical execution, trick completion or scoring evidence.
+
+This exposes the retained resistance accounting, not a custom trick actuator.
+The mandatory Casper caller still needs same-step surface selection and the
+controlled-phase/scoring handoff before gameplay activation.

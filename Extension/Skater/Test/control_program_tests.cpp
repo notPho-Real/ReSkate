@@ -1866,6 +1866,76 @@ int main(){
         program::release("test");masked=y;
         check(!program::mask(0,masked) && masked==y,"reservation unload restores the original packet");
     }
+    // A supported scalar lease executes once per original physics interval;
+    // input delivery, a script tick, or a stale pose never supplies that clock.
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<12;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        const auto base=3500000u+hz*10000u+fault*1000u;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
+        auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        check(program::configure("test",controlled,base).empty(),"supported resistance configures on existing balance");
+        program::observe(0,up,base,true);
+        auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
+        program::observe(0,first,base+1,true);program::observe(0,opposite,base+2,true);
+        masked=opposite;program::mask(0,masked);
+        fixture::observed.contacts=0x4000;++fixture::observed.contact_generation;
+        fixture::step(base+18,hz);program::observe(0,up,base+18,true);masked=up;program::mask(0,masked);
+        const auto initial=program::status("test")->balance;
+        check(initial.supported,"resistance requires actual single-truck balance");
+        check(program::hold("test",program::Hold::balance,true,base+18,initial.input_sequence).empty(),
+            "independent physical balance renews before resistance");
+        program::ResistanceRequest request{initial.input_sequence,initial.episode,{22.86f,27.94f,6,0,0}};
+        check(!program::resistance("foreign",request,base+18).empty(),"foreign plugin cannot lease resistance");
+        auto wrong=request;++wrong.balance_episode;
+        check(!program::resistance("test",wrong,base+18).empty(),"resistance cannot relabel a physical episode");
+        wrong=request;wrong.curve.linear=-1;
+        check(!program::resistance("test",wrong,base+18).empty(),"negative resistance never becomes propulsion");
+        check(program::resistance("test",request,base+18).empty(),"supported resistance leases coefficients");
+        static unsigned writes{};
+        static float current_speed{},last_change{};
+        static bool refuse{};
+        writes=0;current_speed=10;last_change=1;refuse=false;
+        const auto writer=+[](const program::ResistanceExecution& execution,skater_control::ResistanceBudget& budget) noexcept {
+            ++writes;
+            last_change=budget.step(execution.frame.physics_seconds,current_speed,
+                execution.request.curve.soft_limit,execution.request.curve.hard_limit,false,
+                [&](float speed,bool known){return execution.request.curve.select(speed,execution.frame.physics_seconds,known);});
+            return !refuse;
+        };
+        program::execute_resistance(fixture::rider.core+1,base+18,writer);
+        check(!writes,"another native core never consumes the lease");
+        program::execute_resistance(fixture::rider.core,base+18,writer);
+        check(writes==1 && last_change==0,"first original step establishes actual speed without stale drag");
+        program::execute_resistance(fixture::rider.core,base+18,writer);
+        check(writes==1,"duplicate callback cannot spend resistance twice");
+        const auto next=base+18+1000/hz;
+        fixture::step(next,hz);program::observe(0,up,next,true);masked=up;program::mask(0,masked);
+        (void)program::hold("test",program::Hold::balance,true,next,initial.input_sequence);
+        if(fault==1)program::resistance("test",std::nullopt,next);
+        if(fault==2)program::release("test");
+        if(fault==3)++fixture::observed.owner_generation;
+        if(fault==4)++fixture::observed.action_generation;
+        if(fault==5)fixture::observed.contacts=0xc000;
+        if(fault==6)fixture::gesture_permitted=false;
+        if(fault==7)program::hold("test",program::Hold::balance,false,next,initial.input_sequence);
+        if(fault==8)current_speed=8; // Collision already removed more than the selected budget.
+        if(fault==9)refuse=true;
+        if(fault==10)--fixture::observed.physics_step; // Same ID with changed publication.
+        program::execute_resistance(fixture::rider.core,fault==11?base+118:next,writer);
+        const bool attempted=fault==0 || fault==8 || fault==9;
+        check(writes==(attempted?2u:1u),"only continuing, unexpired original support reaches the native writer");
+        if(fault==0)check(std::abs(last_change+6.f/static_cast<float>(hz))<.00001f,
+            "resistance uses original physics seconds rather than client cadence");
+        if(fault==8)check(last_change==0,"native collision loss is never added back");
+        if(fault==9) {
+            program::execute_resistance(fixture::rider.core,next,writer);
+            check(writes==2,"a failed native writer retires its budget and lease");
+        }
+        program::release("test");fixture::gesture_permitted=true;
+    }
     // Every existing directional mapping keeps its exact native ordinary and
     // Nollie identity. Both analog and D-pad input use the same journal.
     struct FlipCase {std::int16_t direction;program::Action action;int ordinary,nollie;};

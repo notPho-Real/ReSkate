@@ -124,3 +124,38 @@ do
     end
     phase:cancel();assert(stops==1)
 end
+
+
+-- Failed native cleanup must remain retryable and block a second player.
+do
+    local stop_fails,forget_fails=true,true
+    local stopped,forgotten,starts=0,0,0
+    local phase=Phase.new({
+        begin_controlled=function() starts+=1;return "new" end,
+        controlled_frame=function() return nil end,
+        step_controlled=function() return false end,
+        end_controlled=function(ticket)
+            assert(ticket=="owned")
+            stopped+=1
+            if stop_fails then error("stop refused") end
+        end,
+        join=function() return "joined" end,
+        forget=function(clip)
+            assert(clip=="joined");forgotten+=1
+            if forget_fails then error("cache release refused") end
+        end,
+    })
+    phase.ticket="owned";phase.joined="joined";phase.phase="hold"
+    assert(not pcall(phase.cancel,phase))
+    assert(phase.ticket=="owned" and phase.joined=="joined" and forgotten==0)
+    local ok,why=phase:request({}, {}, {})
+    assert(not ok and why=="cleanup_pending" and starts==0)
+    stop_fails=false
+    assert(not pcall(phase.cancel,phase))
+    assert(phase.ticket==nil and phase.joined=="joined" and stopped==2 and forgotten==1)
+    forget_fails=false
+    phase:cancel()
+    assert(not phase.cleanup_pending and phase.joined==nil and stopped==2 and forgotten==2)
+    phase:cancel()
+    assert(stopped==2 and forgotten==2,"completed cleanup is idempotent")
+end

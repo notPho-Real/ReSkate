@@ -278,3 +278,12 @@ check prepares the existing player without taking animation ownership. The
 actual plugin prepares these resources during supported Manual and releases
 them on stop/map/owner cleanup. Gameplay phase dispatch remains staged until the
 physical drag/scoring connection is complete; this is not owner-ready.
+
+
+The matching SDK now also offers bounded, physics-rate supported resistance.
+It preserves collision slowdown instead of applying delayed client-side
+velocity deltas. Casper's live material/phase/scoring connection remains in
+progress; this development package still does not enable that incomplete path.
+Failed Casper player/cache cleanup retains ownership for retry and blocks
+fresh playback. Both Casper and Wallplants must be enabled and native-tested
+in this standalone package before owner playtesting.

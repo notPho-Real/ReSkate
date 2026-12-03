@@ -38,6 +38,7 @@
 #include "native_trajectory.h"
 #include "native_body_motion.h"
 #include "control_program.h"
+#include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
@@ -2209,6 +2210,79 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         return true;
     } catch(...) {return false;}
 }
+// The original post-velocity callback is the sole writer. Client callbacks
+// lease coefficients only; collision loss and each body's current velocity
+// are read here, so delayed scripts cannot restore speed lost to an obstacle.
+bool apply_input_resistance(const control_program::ResistanceExecution& execution,
+        skater_control::ResistanceBudget& budget) noexcept {
+    SourceLastError error;
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) ||
+       !state.velocity_guard_active.load(std::memory_order_acquire) ||
+       !state.velocity_update_original.load(std::memory_order_acquire) ||
+       state.busy.test_and_set(std::memory_order_acquire))return false;
+    SourceBusyScope busy{state.busy};
+    try {
+        const auto now=GetTickCount64();
+        source_require(now<execution.valid_until && !multiplayer_session_active() &&
+            !state.trial.debug.noclip && !state.trial.debug.park_editor,
+            "Supported resistance yields to expired or conflicting ownership.");
+        const auto& identity=push_speed();
+        source_require(now<identity.expires.load(std::memory_order_acquire),
+            "Supported resistance client identity expired.");
+        const auto client=identity.client.load(std::memory_order_relaxed);
+        const auto entity=identity.entity.load(std::memory_order_relaxed);
+        const auto bodies=debug_noclip_bodies(state.trial.base,client,entity);
+        NoBailSkater owner{};
+        source_require(no_bail_skater(owner) &&
+            execution.frame.owner==skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} &&
+            owner.base==state.trial.base && owner.entity==entity && bodies.core==owner.core &&
+            bodies.context==owner.context && bodies.rig_wrapper==owner.rig &&
+            !bodies.offboard && !bodies.wipeout && !bodies.parts.empty() && bodies.parts.size()<=32 &&
+            simulation_time::same_step(bodies.seconds,execution.frame.physics_seconds),
+            "Supported resistance body ownership or original clock changed.");
+        SourceReader reader;
+        source_require(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport)==0,
+            "Supported resistance yields to teleport.");
+        std::array<std::array<float,3>,32> velocities{},spins{};
+        std::array<std::uint32_t,32> flags{};
+        for(std::size_t i=0;i<bodies.parts.size();++i) {
+            velocities[i]=reader.value<std::array<float,3>>(bodies.parts[i],addr::skater_state::body_velocity_offset);
+            flags[i]=reader.value<std::uint32_t>(bodies.parts[i],addr::skater_state::body_pending_flags_offset);
+            for(float v:velocities[i])source_require(std::isfinite(v) && std::abs(v)<1000,
+                "Invalid supported resistance velocity.");
+        }
+        source_require(std::abs(velocities[0][1])<.3f,
+            "Supported resistance requires continuing physical ground support.");
+        const auto& curve=execution.request.curve;
+        const float speed=std::hypot(velocities[0][0],velocities[0][2]);
+        const float seconds=execution.frame.physics_seconds;
+        source_require(curve.valid() && seconds>=.005f && seconds<=.04f,
+            "Invalid supported resistance interval or coefficients.");
+        const float change=budget.step(seconds,speed,curve.soft_limit,curve.hard_limit,false,
+            [&](float value,bool known){return curve.select(value,seconds,known);});
+        source_require(std::isfinite(change) && change<=0 && change>=-speed,
+            "Supported resistance cannot add or reverse momentum.");
+        if(change<0 && speed>0) {
+            const float x=velocities[0][0]/speed*change,z=velocities[0][2]/speed*change;
+            for(std::size_t i=0;i<bodies.parts.size();++i) {
+                velocities[i][0]+=x;velocities[i][2]+=z;
+                for(float v:velocities[i])source_require(std::isfinite(v) && std::abs(v)<1000,
+                    "Invalid supported resistance result.");
+            }
+        }
+        NoBailSkater checked{};
+        const auto sample=control_observer::sample(checked);
+        const auto current=control_observer::correlate(GetTickCount64(),checked,sample);
+        source_require(checked==owner && current==execution.frame && GetTickCount64()<execution.valid_until,
+            "Supported resistance phase changed before publication.");
+        reader.verify();
+        if(change<0)
+            native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
+                [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
+        return true;
+    } catch(...) {return false;}
+}
 // ---- pump power --------------------------------------------------------------------------------
 // What a pump gains, times a factor. The game's trick scripts decide when the skater is pumping
 // (Bool.Intent.Pumping, read by the trainer) and the game's physics then speeds the skater up;
@@ -2863,8 +2937,10 @@ void noclip_physics_update(std::uintptr_t core) {
         trainer_transition(core);
         // A qualified planted-entry transaction owns this callback even before
         // its hold is published below. Do not admit a second flight writer.
-        if(!handoff.ticket.selected)
+        if(!handoff.ticket.selected) {
             control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
+            control_program::execute_resistance(core,GetTickCount64(),apply_input_resistance);
+        }
     }
     // Native100 entry 482c200 has reconstructed body velocities before this
     // existing +58 update. All ordinary writers finish before the single kick.

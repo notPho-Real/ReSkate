@@ -516,3 +516,22 @@ and releases them on stop/map/owner cleanup. X/Y reservation and playback remain
 disabled until the physical phase coordinator is connected.
 Physical drag/scoring and phase dispatch remain to connect; Wallplant's
 query/plant/rebound path also remains mandatory.
+
+## Supported resistance extraction
+
+The generic SDK now supplies input.program_resistance: a short, permission-
+gated lease on an existing physical balance input and episode. Luau chooses
+bounded coefficients; the original native physics callback credits collision
+slowdown and applies only the remaining horizontal loss. The historical mode
+reuses the extracted scalar accounting with unchanged policy. Native ownership,
+step ordering, cancellation and all four permission denials have regression
+fixtures; local portable replay passes and real-host fixtures compile.
+
+This belongs in the generic input/motion dependency group of the single PR.
+No Casper names, inputs, material classification or phase rules enter the SDK.
+The mandatory plugin connection still needs its live material/phase/scoring
+caller and exact-candidate native verification. Wallplant remains equally
+mandatory; neither feature is deferred from the owner POC.
+
+Casper cleanup now retains a failed native player/cache release and blocks a new
+phase until explicit cleanup succeeds. The actual Luau failure fixture passes.

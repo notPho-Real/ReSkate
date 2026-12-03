@@ -24,7 +24,11 @@ successfully. This qualifies pose construction and the generic animation
 dependencies offline, not physical Casper execution. Pivot/trigger-lifetime
 source 64dafedbe24a72c6c121f0096931e03a04984d34 is in
 [CI 47053457504](https://github.com/notPho-Real/ReSkate/actions/runs/47053457504);
-its Windows preflight now passes; runtime integration remains pending at this checkpoint.
+all required jobs now pass, including full Windows integration and Deck packaging.
+That later build has not been installed or native-tested. Live-pose preparation
+source 7f408d484c6293e542c0c3ea1cd4d58feacede91 is in
+[CI 47057896991](https://github.com/notPho-Real/ReSkate/actions/runs/47057896991);
+Windows preflight/runtime remain pending at this checkpoint.
 
 ## Mandatory mechanic connection checkpoint
 
@@ -85,6 +89,29 @@ and stop/map/owner cleanup releases them. It does not enable the X/Y reservation
 or begin playback until the physical phase coordinator is connected.
 Physical drag/scoring and phase dispatch remain to connect; Wallplant's
 query/plant/rebound path also remains mandatory.
+
+## Supported drag connection
+
+The SDK now leases bounded scalar resistance on an independently supported
+balance input/episode. The existing post-velocity physics callback evaluates
+caller-selected coefficients against current body velocities. Collision loss
+is credited once; no Lua callback writes a delayed velocity or changes heading.
+Original-step deduplication, support/action/owner changes, lease expiry,
+failed publication and OFF retire execution. No balance duration is imposed.
+
+Production replay passes at 30/60/120 Hz; the retained drag comparison passes
+2,304 intervals across four friction values and four starting speeds. The API
+and real-host permission-denial fixtures compile with warnings as errors;
+Windows execution and exact-DLL native observation remain pending. The retained
+mode delegates only its scalar budget to the extracted helper; its policy is
+unchanged. Casper's live phase/material/scoring caller remains to connect.
+
+Casper phase cancellation also retains failed native ticket/cache releases,
+blocks fresh playback, and retries cleanup without losing the original owner.
+Actual Luau regression and existing phase parity pass.
+
+Wallplant query/plant/rebound and Casper remain mandatory standalone native
+acceptance gates. This is a dependency checkpoint, not an owner-ready package.
 
 ## Current development connection
 

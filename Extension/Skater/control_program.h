@@ -9,6 +9,7 @@
 #include "Engine/Game/Skater/native_control_state.h"
 #include "Engine/Game/Skater/contact_sample.h"
 #include "Engine/Game/Skater/body_motion.h"
+#include "Engine/Game/Skater/resistance_budget.h"
 #include <array>
 #include <optional>
 #include <string>
@@ -195,6 +196,22 @@ enum class Hold : std::uint8_t { push, balance, balance_input };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);
+// A short resistance lease is tied to an independently supported balance
+// episode. The script selects coefficients, never a body velocity or heading.
+// Native collision loss is credited at the original physics rate.
+struct ResistanceRequest {
+    std::uint64_t input_sequence{},balance_episode{};
+    skater_control::ResistanceCurve curve{};
+};
+struct ResistanceExecution {
+    skater_control::Frame frame{};
+    ResistanceRequest request{};
+    std::uint64_t valid_until{};
+};
+// Null revokes only this owner's lease; renewal never extends balance itself.
+std::string resistance(std::string_view owner,std::optional<ResistanceRequest> request,std::uint64_t now);
+using ResistanceWriter=bool (*)(const ResistanceExecution&,skater_control::ResistanceBudget&) noexcept;
+void execute_resistance(std::uintptr_t core,std::uint64_t now,ResistanceWriter writer) noexcept;
 // Internal native lifetime binding for other bounded services. Reading it
 // consumes no input and grants no action admission. Epoch changes on reconfigure.
 struct Binding {
