@@ -31,6 +31,12 @@ final preservation `f17b07e09dea88aabc448bf0a04b731d44da9c06ee9ad1f4f185734e46f0
 Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
 `02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
 
+AC19 trial headers retained an old source label from the runner template. Both
+trials independently authenticated the exact loaded DLL above; originals remain
+unchanged, with a separate source-correspondence receipt. The next runner checks
+the installed commit before sending input. This is a metadata defect, not a
+different tested runtime.
+
 The next source change preserves the first failed native transport/read predicate.
 Development-only contact diagnostics retain the existing solver's scalar reach
 deficit; bounded Flip diagnostics distinguish delivered intent from advancing
@@ -38,7 +44,13 @@ actor evaluation and initialization. These changes do not alter admission,
 physical thresholds, expiry, native actor selection or cleanup.
 Focused checks pass: 79,670 production controller, 222 shared observation,
 38,989 contact-animation, 44 native Flip ticket and 38 property-admission checks.
-Windows compilation and changed-candidate native verification remain pending.
+Windows preflight on `74052516` exposed an overload collision with existing
+one-argument native consumers. The original observer signature is now retained;
+detailed failure reads use an explicit two-argument overload. Gameplay predicates
+are unchanged. The 47 controlled-clip, 457 local-surface-scope and 79,670
+production controller checks pass with the preserved interface. The superseded
+run was cancelled to avoid completing an unusable candidate. Windows compilation
+and native verification remain pending.
 Next: one focused Wallplant run on the compiled diagnostic candidate to identify
 these remaining causal gaps, then correct the demonstrated mechanism offline.
 Do not rerun the entire accepted baseline or declare either mandatory feature complete.

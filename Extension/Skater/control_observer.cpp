@@ -101,6 +101,9 @@ void before_level_transition(unsigned next) noexcept {
         steps_allowed = true;
     }
 }
+skater_control::Sample sample(NoBailSkater& validated_owner) noexcept {
+    return sample(validated_owner,nullptr);
+}
 skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal) noexcept {
     const auto failed=[&](const char* reason) {
         if(refusal)*refusal=reason;

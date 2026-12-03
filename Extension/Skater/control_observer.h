@@ -27,7 +27,9 @@ bool start(std::uintptr_t image_base) noexcept;
 bool add_listener(Listener listener) noexcept;
 void before_level_transition(unsigned next) noexcept;
 // Independent guarded reads, not an atomic physics snapshot or a new frame.
-skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal=nullptr) noexcept;
+skater_control::Sample sample(NoBailSkater& validated_owner) noexcept;
+// Detailed reads preserve the existing one-argument native consumer contract.
+skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal) noexcept;
 struct ControlFrames {
     skater_control::Frame binding, action;
     const char* refusal{}; // First failed transport check, never execution authority.
