@@ -706,6 +706,110 @@ int air_motion(lua_State* L) {
     lua_setfield(L,-2,"velocity");
     return 1;
 }
+int contact_motion(lua_State* L) {
+    constexpr auto api="reskate.input.program_contact_motion";
+    auto& plugin=permitted(L,"input.write",api);
+    for(const auto permission:{"skater.control","input","skater.read","world.raycast","world.physics.observe"})
+        need(L,plugin,permission,api);
+    Game::InputContactMotion request;
+    using Operation=Game::InputContactMotion::Operation;
+    if(!lua_isnoneornil(L,1)) {
+        luaL_checktype(L,1,LUA_TTABLE);
+        const auto operation=text_field(L,1,"operation");
+        if(operation=="submit" || operation=="poll") {
+            request.operation=operation=="submit"?Operation::submit:Operation::poll;
+            request.sequence=exact_field(L,1,"sequence",true);
+            if(request.operation==Operation::submit) {
+                request.session=exact_field(L,1,"session",true);
+                request.epoch=exact_field(L,1,"epoch",true);
+                request.step=exact_field(L,1,"step",true);
+                request.control=number_field(L,1,"control",17,0,true);
+                request.cancel_controls=number_field(L,1,"cancel_controls",0x3ffff,0,true);
+                lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
+                const auto until=lua_tonumber(L,-1);lua_pop(L,1);
+                if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+                    luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+                request.valid_until=static_cast<std::uint64_t>(until);
+                auto& parameters=request.parameters;
+                parameters.hold_ms=number_field(L,1,"hold_ms",1000,0,true);
+                lua_getfield(L,1,"patch");luaL_checktype(L,-1,LUA_TTABLE);const auto patch=lua_gettop(L);
+                parameters.geometry.motion.patch={bounded_number(L,patch,"half_width",2),
+                    bounded_number(L,patch,"half_height",2),bounded_number(L,patch,"maximum_normal_y",1)};
+                lua_pop(L,1);
+                lua_getfield(L,1,"probe");luaL_checktype(L,-1,LUA_TTABLE);const auto probe=lua_gettop(L);
+                parameters.geometry.motion.origin_offset=bounded_number(L,probe,"origin_offset",2);
+                parameters.geometry.motion.extension=bounded_number(L,probe,"extension",2);
+                lua_getfield(L,probe,"minimum_up_y");luaL_checktype(L,-1,LUA_TNUMBER);
+                const auto up=lua_tonumber(L,-1);lua_pop(L,1);
+                if(!std::isfinite(up) || up< -1 || up>1)luaL_error(L,"minimum_up_y must be between -1 and 1");
+                parameters.geometry.motion.minimum_up_y=static_cast<float>(up);lua_pop(L,1);
+                lua_getfield(L,1,"anchor");luaL_checktype(L,-1,LUA_TTABLE);const auto anchor=lua_gettop(L);
+                parameters.geometry.anchor={bounded_number(L,anchor,"distance",2),
+                    bounded_number(L,anchor,"maximum_displacement",2),bounded_number(L,anchor,"maximum_normal_y",1)};
+                lua_pop(L,1);
+                parameters.geometry.minimum_clearance=bounded_number(L,1,"minimum_clearance",20);
+                lua_getfield(L,1,"floor");array_size(L,-1,5,5,"floor footprint");
+                for(unsigned i=0;i<5;++i) {
+                    lua_rawgeti(L,-1,static_cast<int>(i+1));luaL_checktype(L,-1,LUA_TTABLE);
+                    for(const auto name:{"from","to"}) {
+                        lua_getfield(L,-1,name);array_size(L,-1,3,3,"relative footprint vector");
+                        auto& value=name==std::string_view("from")?parameters.geometry.floor[i].start:parameters.geometry.floor[i].end;
+                        for(unsigned axis=0;axis<3;++axis) {
+                            lua_rawgeti(L,-1,static_cast<int>(axis+1));luaL_checktype(L,-1,LUA_TNUMBER);
+                            const auto component=lua_tonumber(L,-1);lua_pop(L,1);
+                            if(!std::isfinite(component) || std::abs(component)>20)
+                                luaL_error(L,"relative footprint coordinate is out of range");
+                            value[axis]=static_cast<float>(component);
+                        }
+                        lua_pop(L,1);
+                    }
+                    lua_pop(L,1);
+                }
+                lua_pop(L,1);
+                lua_getfield(L,1,"response");luaL_checktype(L,-1,LUA_TTABLE);const auto response=lua_gettop(L);
+                parameters.response={bounded_number(L,response,"minimum_incidence",1),
+                    bounded_number(L,response,"speed_loss",999),bounded_number(L,response,"minimum_speed",999),
+                    bounded_number(L,response,"vertical_speed",999),bounded_number(L,response,"maximum_normal_y",1),
+                    bounded_number(L,response,"minimum_approach_speed",999),bounded_number(L,response,"zero_horizontal_speed",999)};
+                lua_pop(L,1);
+                if(!parameters.valid())luaL_error(L,"invalid bounded contact operation");
+                if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
+            }
+        } else if(operation!="cancel")luaL_error(L,"contact operation is submit, poll or cancel");
+    }
+    const auto receipt=game_of(plugin).input_contact_motion(plugin.id(),request);
+    if(!receipt)return failed(L,"owned native contact motion is unavailable");
+    constexpr const char* states[]{"none","pending","submitted","refused"};
+    constexpr const char* phases[]{"none","holding","released","cancelled"};
+    const auto state=static_cast<unsigned>(receipt->input.state);
+    const auto phase=static_cast<unsigned>(receipt->physical.state);
+    const auto& physical=receipt->physical;
+    if(state>=std::size(states) || phase>=std::size(phases) ||
+       (state && !receipt->input.sequence) || (phase && physical.sequence!=receipt->input.sequence) ||
+       ((phase==1 || phase==2) && (!physical.frame.valid || !physical.contact || !physical.started_at)) ||
+       (phase==2 && physical.finished_at<physical.started_at))
+        return failed(L,"invalid native contact receipt");
+    for(const auto& value:{physical.point,physical.normal,physical.anchor})
+        for(float component:value)if(!std::isfinite(component) || std::abs(component)>100000)
+            return failed(L,"invalid native contact geometry receipt");
+    lua_createtable(L,0,12);
+    lua_pushstring(L,states[state]);lua_setfield(L,-2,"status");
+    lua_pushstring(L,phases[phase]);lua_setfield(L,-2,"phase");
+    identity(L,"sequence",receipt->input.sequence);identity(L,"contact",physical.contact);
+    field_number(L,"at",static_cast<double>(receipt->input.at));
+    field_number(L,"started_at",static_cast<double>(physical.started_at));
+    field_number(L,"finished_at",static_cast<double>(physical.finished_at));
+    native_frame(L,physical.frame);lua_setfield(L,-2,"frame");
+    const auto vector=[&](const char* name,const auto& value) {
+        lua_createtable(L,3,0);
+        for(unsigned axis=0;axis<3;++axis) {
+            lua_pushnumber(L,value[axis]);lua_rawseti(L,-2,static_cast<int>(axis+1));
+        }
+        lua_setfield(L,-2,name);
+    };
+    vector("point",physical.point);vector("normal",physical.normal);vector("anchor",physical.anchor);
+    return 1;
+}
 int support_turn(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_turn");
     need(L,plugin,"skater.control","reskate.input.program_turn");
@@ -832,6 +936,6 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_steps",steps}});
+    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_contact_motion",contact_motion},{"program_steps",steps}});
 }
 }

@@ -36,6 +36,11 @@ namespace {
 // movement authority. It queues one bounded native AIR update against a completed,
 // owned clearance ticket and an already claimed original input. It exposes no
 // native address, arbitrary callback, persistent force or repeatable action handle.
+// input.program_contact_motion uses those same six permissions for an already
+// claimed physical input. Caller-selected bounded surface/response parameters
+// execute only at original native preparation, through one owned physical hold
+// and release. No raw shape, native callback or animation address is exposed.
+// Submission, physical hold and release receipts are not score/bank evidence.
 // "world.physics.observe" adds
 // probe_batch's passive diagnostics on top of those two: include_shape_categories (a read-time
 // category mask), include_hit_owner (an equality-only token for a hit shape's owner slot) and

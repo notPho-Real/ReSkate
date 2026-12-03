@@ -1,10 +1,10 @@
 #include "arcade_wallplant_runtime.h"
+#include "Extension/Skater/prepared_contact_motion.h"
 #if defined(DINGOSDK_ARCADE_WALLPLANTS)
 #include "arcade_surface_geometry_native.h"
 #include "arcade_native_wall_contact.h"
 #include "arcade_wallplant_animation.h"
 #include "arcade_wallplant_hold.h"
-#include "Extension/Skater/prepared_contact_motion.h"
 #include "Engine/Core/Log/logging.h"
 #include <Windows.h>
 #include <atomic>
@@ -27,7 +27,7 @@ struct Candidate {
 std::mutex mutex;
 std::atomic<bool> external_owner{};
 body_motion::HorizontalResponse external_response{};
-std::uint64_t external_hold_ms{},external_last_input{};
+std::uint64_t external_hold_ms{},external_last_input{},external_started{},external_finished{};
 control_program::Binding external_binding{};
 control_program::PreparedMotionRequest external_request{};
 WallplantPolicy policy;
@@ -304,11 +304,13 @@ bool external_input(control_program::PreparedMotionRequest& output) noexcept {
     if(!external_owner.load(std::memory_order_relaxed))return false;
     output=external_request;return true;
 }
-void cancel_external() noexcept {
-    std::lock_guard lock(mutex);
+static void cancel_external_locked() noexcept {
     if(!external_owner.load(std::memory_order_relaxed))return;
     permitted=false;withdraw("external_cancel");observed={};last_handled_input=0;receipt={};
-    external_response={};external_hold_ms=external_last_input=0;external_binding={};external_request={};external_owner.store(false,std::memory_order_release);
+    external_response={};external_hold_ms=external_last_input=external_started=external_finished=0;external_binding={};external_request={};external_owner.store(false,std::memory_order_release);
+}
+void cancel_external() noexcept {
+    std::lock_guard lock(mutex);cancel_external_locked();
 }
 void cancel() noexcept {
     {std::lock_guard lock(mutex);
@@ -496,6 +498,7 @@ std::uint64_t adopt_prepared(const prepared_contact_motion::Prepared& prepared,
     external_response=request.response;external_hold_ms=request.hold_ms;
     motion_scope={++motion_serial,prepared.started_at,f};++contact_identity;
     external_binding=request.input.binding;external_last_input=request.input.sequence;external_request=request.input;
+    external_started=external_finished=0;receipt={};
     pending={InputNativeContext::from_frame(prepared.input.press_frame),request.input.sequence,
         prepared.input.pressed_at,true};
     pending_writer_input.store(pending.sequence,std::memory_order_release);
@@ -783,6 +786,7 @@ bool begin_hold(const WallplantCommand& command,std::uint64_t& now) noexcept {
        !same_command(command,in_flight,true) ||
        !candidate_current() || !hold.begin(command,now))return false;
     held_hit=candidate.hit;held_wall=candidate.wall;held_motion=candidate.contact.motion_query;in_flight={};
+    if(external_owner.load(std::memory_order_relaxed))external_started=now;
     hold_play=external_owner.load(std::memory_order_relaxed)?WallplantCommand{}:command;hold_play_started=now;
     combo_bridge.cancel();last_used_contact=command.contact;last_success_at=now;
     grind_exclusion=command;grind_exclusion_started=now;
@@ -808,6 +812,7 @@ void finish_hold(const WallplantCommand& command,bool released,std::uint64_t now
     std::lock_guard lock(mutex);
     now=GetTickCount64();
     if(!hold.active() || !same_command(command,hold.command(),true))return;
+    if(external_owner.load(std::memory_order_relaxed))external_finished=now;
     released=released && hold.release_due(now);
     if(released){receipt=hold.command();combo_bridge=hold;(void)combo_bridge.release_bridge(now);}
     hold_stop=hold.command();hold.cancel(released?"released":"cancelled");hold_play={};held_hit={};
@@ -964,3 +969,32 @@ void interrupt_animation() noexcept {}
 void cancel() noexcept {}
 }
 #endif
+
+namespace dingosdk::prepared_contact_motion {
+Receipt receipt(const control_program::Binding& binding,std::uint64_t sequence) noexcept {
+#if defined(DINGOSDK_ARCADE_WALLPLANTS)
+    namespace runtime=arcade_mode::wallplant_runtime;
+    std::lock_guard lock(runtime::mutex);
+    if(!runtime::external_owner.load(std::memory_order_relaxed) ||
+       binding!=runtime::external_binding || !sequence || sequence!=runtime::external_last_input)return {};
+    const auto held=runtime::hold.command();
+    const auto command=held?held:runtime::receipt;
+    const auto state=held?Receipt::State::holding:
+        (runtime::receipt && runtime::receipt.input_sequence==sequence)?Receipt::State::released:Receipt::State::cancelled;
+    return {state,sequence,command.contact,runtime::external_started,runtime::external_finished,
+        command.native,command.point,command.normal,command.anchor};
+#else
+    (void)binding;(void)sequence;return {};
+#endif
+}
+void cancel(const control_program::Binding& binding) noexcept {
+#if defined(DINGOSDK_ARCADE_WALLPLANTS)
+    namespace runtime=arcade_mode::wallplant_runtime;
+    std::lock_guard lock(runtime::mutex);
+    if(runtime::external_owner.load(std::memory_order_relaxed) && binding==runtime::external_binding)
+        runtime::cancel_external_locked();
+#else
+    (void)binding;
+#endif
+}
+}

@@ -17,6 +17,7 @@ local api = {
     program_hold = function() return true end,
     program_end_balance = function() error("no endpoint") end,
     program_turn = function() error("no landing input") end,
+    program_contact_motion=function(request) assert(request==nil);return {status="none",phase="none"} end,
     program_resistance=function(request) assert(request==nil);return true end,
     program_steps = function() return nil end,
 }
@@ -130,6 +131,7 @@ do
         end,
         program_end_balance=function() error("no endpoint") end,
         program_turn=function() error("no landing input") end,
+        program_contact_motion=function(request) assert(request==nil);return {status="none",phase="none"} end,
         program_resistance=function(request) assert(request==nil);return true end,
         program_steps=function(cursor)
             local rows=if cursor.after=="0" then {row} else {}
@@ -205,6 +207,7 @@ do
             program_hold=function() return true end,
             program_end_balance=function() error("no balance endpoint") end,
             program_turn=function() error("no landing input") end,
+        program_contact_motion=function(request) assert(request==nil);return {status="none",phase="none"} end,
         program_resistance=function(request) assert(request==nil);return true end,
         }
         f.game=Program.new(native,{motion=function() return nil end},nil,animation)

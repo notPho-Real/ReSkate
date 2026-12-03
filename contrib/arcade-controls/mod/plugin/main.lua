@@ -6,7 +6,8 @@ local reported_failure
 local ready, value = pcall(function()
     assert(type(reskate.input.program_prepare)=="function"
         and type(reskate.input.program_clearance)=="function"
-        and type(reskate.input.program_air_motion)=="function",
+        and type(reskate.input.program_air_motion)=="function"
+        and type(reskate.input.program_contact_motion)=="function",
         "Install the matching experimental runtime to enable gameplay.")
     return Program.new(reskate.input,reskate.board,reskate.camera,reskate.animation)
 end)
@@ -75,6 +76,7 @@ local function guide(ui)
     ui:info("LT tap", "Select Nollie setup, then charge and release A.")
     ui:info("LT hold", "Select Pressure setup; native Pressure execution is unavailable.")
     ui:info("X in the air", "Flip. Direction and repeated presses select the existing variations.")
+    ui:info("A beside a wall", "Press again during flight to plant, hold briefly and rebound.")
     ui:info("B in the air", "Hold a grab; release B to let go.")
     ui:info("Y near a rail", "Enter a compatible grind or slide.")
     ui:info("Up then Down", "Enter Manual; reverse the sequence for Nose Manual.")

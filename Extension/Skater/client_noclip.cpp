@@ -39,7 +39,6 @@
 #include "native_body_motion.h"
 #include "control_program.h"
 #include "prepared_contact_motion.h"
-#include "control_observer.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
 #include "native_contacts.h"

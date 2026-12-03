@@ -314,7 +314,7 @@ std::string queue_air_motion(std::string_view owner,const AirMotionRequest& requ
 std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept;
 // Revocation never restores the original input claim or permits its replay.
 // A foreign owner cannot cancel another plugin's queued transaction.
-void cancel_air_motion(std::string_view owner,std::uint64_t now) noexcept;
+void cancel_air_motion(std::string_view owner,std::uint64_t now,std::uint64_t expected_sequence=0) noexcept;
 struct AirMotionExecution {
     skater_control::Frame frame{};
     body_motion::Sample source{};

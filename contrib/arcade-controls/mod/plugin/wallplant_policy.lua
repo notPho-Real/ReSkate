@@ -1,5 +1,5 @@
 -- Gameplay qualification and response selection from the retained wallplant
--- policy. Not yet connected to native execution. Authenticated geometry facts
+-- policy. The live adapter selects these bounds for native execution. Authenticated geometry facts
 -- must come from the SDK; this module grants no body/animation/input ownership.
 -- geometry_current means a fresh owner/episode-bound query scope; contact.current
 -- means the existing collision-or-query, static surface, body and freshness checks
@@ -93,5 +93,25 @@ function Plant:step(frame,contact,press)
     return {normal=normal,after=after,reflected=reflected,hold_forward=direction,
         before=table.clone(frame.velocity),contact=contact.identity,input_sequence=press.sequence,issued_at=now,hold_ms=160},
         "command_ready"
+end
+-- Gameplay coefficients travel with the original input request. Native code
+-- performs the geometry and reflection at the authenticated AIR boundary using
+-- measured velocity, never a Lua frame's extrapolated board position.
+function Plant.parameters()
+    local inches=f(.0254)
+    local speed=f(f(450*inches)*f(1.77))
+    local reach=math.min(f(19.25),f(f(f(speed*speed)/f(2*f(1350*inches)))+f(24*inches)))
+    local floor={}
+    for _,offset in {{0,0},{-.25,0},{.25,0},{0,-.25},{0,.25}} do
+        table.insert(floor,{from={offset[1],.75,offset[2]},to={offset[1],-reach,offset[2]}})
+    end
+    return {hold_ms=160,minimum_clearance=f(24*inches),floor=floor,
+        patch={half_width=f(24*inches),half_height=f(24*inches),maximum_normal_y=f(.1)},
+        probe={origin_offset=f(f(8.1)*inches),extension=f(10*inches),minimum_up_y=f(.1)},
+        anchor={distance=f(f(27.6)*inches),maximum_displacement=f(f(27.6)*inches),maximum_normal_y=f(.1)},
+        response={minimum_incidence=f(math.sin(f(f(20*f(math.pi))/180))),
+            speed_loss=f(225*inches),minimum_speed=f(200*inches),vertical_speed=f(500*inches),
+            maximum_normal_y=f(.1),minimum_approach_speed=f(f(.01)*inches),
+            zero_horizontal_speed=f(f(.0001)*inches)}}
 end
 return Plant

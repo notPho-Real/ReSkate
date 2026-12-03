@@ -11,6 +11,7 @@ local CasperRuntime = require("casper_runtime")
 local Selection = require("selection")
 local CameraInput = require("camera_input")
 local VertInput = require("vert_input")
+local WallplantInput = require("wallplant_input")
 local Program = {}
 Program.__index = Program
 
@@ -125,6 +126,8 @@ function Program:start(controller)
         if not status then return false,"native input ownership was lost" end
         self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor,
             self.input.program_clearance,status.physics_cursor,self.input.program_air_motion)
+        self.wallplant=WallplantInput.new(self.input.program_press,self.input.program_contact_motion,
+            status.activation_cursor,status.physics_cursor)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.casper=CasperRuntime.new(self.input,self.animation,status.activation_cursor)
@@ -198,6 +201,8 @@ function Program:poll()
         if not status then return "unknown","native input ownership was lost" end
         local ok,why=self.balance_input:poll(rows,status,function(row,view) self.casper:sample(row,view) end)
         if not ok then self:fail(why);return "unknown",why end
+        local plant_ok,plant_why=self.wallplant:observe(rows)
+        if not plant_ok then self:fail(plant_why);return "unknown",plant_why end
         self.push_input:stop()
         return "unknown","original physics history is still draining"
     end
@@ -209,6 +214,8 @@ function Program:poll()
         local ok,balance_why=self.balance_input:poll(rows,status,function(row,view) self.casper:sample(row,view) end)
         if not ok then self:fail(balance_why);return "unknown",balance_why end
     end
+    local plant_ok,plant_why=self.wallplant:poll(rows,status,prefix)
+    if not plant_ok then self:fail(plant_why);return "unknown",plant_why end
     local view=self.balance_input and self.balance_input:snapshot(status)
     local casper_ok,casper_why=self.casper:poll(status,prefix,view)
     if not casper_ok then self:fail(casper_why);return "unknown",casper_why end
@@ -220,7 +227,7 @@ function Program:poll()
     end
     if self.push_input then
         local balance=status.balance
-        if balance and (balance.pending or balance.holding or balance.releasing) then self.push_input:stop()
+        if self.wallplant:busy() or (balance and (balance.pending or balance.holding or balance.releasing)) then self.push_input:stop()
         else self.push_input:poll() end
     end
     if self.camera_input then self.camera_input:poll(status) end
@@ -275,11 +282,14 @@ function Program:stop()
     if self.camera_input then camera_ok,camera_why=pcall(self.camera_input.stop,self.camera_input) end
     local casper_ok,casper_why=true,nil
     if self.casper then casper_ok,casper_why=pcall(self.casper.stop,self.casper) end
+    local plant_ok,plant_why=true,nil
+    if self.wallplant then plant_ok,plant_why=pcall(self.wallplant.stop,self.wallplant) end
     local called,ok,why=pcall(self.input.program,nil)
-    self.cleanup_pending=not camera_ok or not casper_ok or not called or ok~=true
+    self.cleanup_pending=not camera_ok or not casper_ok or not plant_ok or not called or ok~=true
     if self.cleanup_pending then
         local problem=if not camera_ok then tostring(camera_why)
             elseif not casper_ok then tostring(casper_why)
+            elseif not plant_ok then tostring(plant_why)
             elseif not called then tostring(ok) else (why or "native input release refused")
         self.failure=self.failure or problem
         return false,problem

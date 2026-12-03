@@ -398,6 +398,16 @@ void prepared_owner_checks() {
                 check(entered==(fault!=15),"query time and physical acquisition share the original step budget");
                 if(entered) {
                     end_motion(token);
+                    auto physical=prepared_contact_motion::receipt(req.input.binding,20);
+                    check(physical.state==prepared_contact_motion::Receipt::State::holding &&
+                        physical.sequence==20 && physical.started_at==1000 && physical.finished_at==0 &&
+                        physical.point==command.point && physical.anchor==command.anchor,
+                        "owned physical receipt describes the actual hold rather than queue admission");
+                    auto foreign=req.input.binding;++foreign.session;
+                    prepared_contact_motion::cancel(foreign);
+                    check(held_command() && prepared_contact_motion::receipt(foreign,20).sequence==0 &&
+                        prepared_contact_motion::receipt(req.input.binding,21).sequence==0,
+                        "another session or input cannot read or cancel the physical operation");
                     cancel();tick(1,false);
                     check(held_command() && external_active() && fixture::begins==0,
                         "historical mode OFF neither cancels the plugin hold nor starts its optional pose");
@@ -411,7 +421,11 @@ void prepared_owner_checks() {
                     check(latest_completed().input_sequence==20 && !held_command(),
                         "only completed physical hold reports a release receipt");
                     check(!adopt_prepared(prepared,req),"a completed input cannot replay after the scope ends");
-                    cancel_external();
+                    physical=prepared_contact_motion::receipt(req.input.binding,20);
+                    check(physical.state==prepared_contact_motion::Receipt::State::released &&
+                        physical.finished_at==1160 && physical.started_at==1000,
+                        "release receipt retains the physical hold's own clocks");
+                    prepared_contact_motion::cancel(req.input.binding);
                     check(!external_active() && !latest_completed() && !writer_probe().input,
                         "plugin cancellation removes its input, hold and completion ownership");
                 }

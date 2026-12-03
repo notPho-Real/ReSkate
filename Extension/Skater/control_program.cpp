@@ -1210,8 +1210,9 @@ std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexc
     if(!program || plugin!=owner || !current_locked())return std::nullopt;
     return air_receipt;
 }
-void cancel_air_motion(std::string_view owner,std::uint64_t now) noexcept {
+void cancel_air_motion(std::string_view owner,std::uint64_t now,std::uint64_t expected_sequence) noexcept {
     std::lock_guard lock(mutex);
+    if(expected_sequence && air_receipt.sequence!=expected_sequence)return;
     if(!program || plugin!=owner || !air_motion_pending.load(std::memory_order_relaxed))return;
     air_motion_pending.store(false,std::memory_order_release);air_motion={};
     air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;

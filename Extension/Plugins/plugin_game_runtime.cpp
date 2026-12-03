@@ -1515,6 +1515,7 @@ public:
         return finished?InputProgramPreparation::unavailable:InputProgramPreparation::loading;
     }
     std::string configure_input_program(std::string_view plugin,std::optional<control_program::Definition> definition) override {
+        cancel_contact_motion(plugin);
         if(motion_receipt_ && motion_receipt_->plugin==plugin)motion_receipt_.reset();
         if(clearance_ && clearance_->plugin==plugin) {
             control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
@@ -1545,7 +1546,7 @@ public:
         control_clearance::Result result;
         const auto cancel_owned=[&] {
             if(clearance_ && clearance_->plugin==plugin) {
-                control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
+                control_program::cancel_air_motion(plugin,GetTickCount64(),clearance_->sequence);clearance_.reset();
             }
         };
         if(request.operation==Operation::cancel) {
@@ -1576,7 +1577,7 @@ public:
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
                     std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
             next.ticket=++next_clearance_;
-            if(clearance_)control_program::cancel_air_motion(clearance_->plugin,now);
+            if(clearance_)control_program::cancel_air_motion(clearance_->plugin,now,clearance_->sequence);
             clearance_=std::move(next);
         } else if(request.operation!=Operation::poll || !clearance_ ||
                   clearance_->plugin!=plugin || request.ticket!=clearance_->ticket)return result;
@@ -1608,7 +1609,8 @@ public:
         using Operation=InputAirMotion::Operation;
         const auto now=GetTickCount64();
         if(request.operation==Operation::cancel) {
-            control_program::cancel_air_motion(plugin,now);
+            if(motion_receipt_ && motion_receipt_->plugin==plugin)
+                control_program::cancel_air_motion(plugin,now,motion_receipt_->sequence);
             return control_program::air_motion_receipt(plugin);
         }
         if(!input_allowed() || !boost_refusal().empty()) {
@@ -1634,7 +1636,7 @@ public:
         unsigned rays{};
         if(!local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays) ||
            query.batch.state()!=local_surface_scope::Clearance::State::clear) {
-            control_program::cancel_air_motion(plugin,GetTickCount64());return std::nullopt;
+            control_program::cancel_air_motion(plugin,GetTickCount64(),query.sequence);return std::nullopt;
         }
         const auto after=control_program::binding(plugin,GetTickCount64());
         if(!input_allowed() || !after || *after!=query.binding || GetTickCount64()>=query.deadline)
@@ -1645,6 +1647,51 @@ public:
         if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);
+    }
+    void cancel_contact_motion(std::string_view plugin) noexcept {
+        if(contact_receipt_ && contact_receipt_->plugin==plugin) {
+            prepared_contact_motion::cancel(contact_receipt_->binding);
+            control_program::cancel_air_motion(plugin,GetTickCount64(),contact_receipt_->sequence);
+            contact_receipt_.reset();
+        }
+    }
+    std::optional<InputContactReceipt> input_contact_motion(std::string_view plugin,
+            const InputContactMotion& request) override {
+        using Operation=InputContactMotion::Operation;
+        if(request.operation==Operation::cancel) {
+            cancel_contact_motion(plugin);return InputContactReceipt{};
+        }
+        if(!input_allowed() || !boost_refusal().empty()) {
+            cancel_contact_motion(plugin);return std::nullopt;
+        }
+        const auto now=GetTickCount64();
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding){cancel_contact_motion(plugin);return std::nullopt;}
+        if(request.operation==Operation::submit) {
+            if(request.session!=binding->session || request.epoch!=binding->epoch ||
+               !request.parameters.valid())return std::nullopt;
+            // Queueing requires the already claimed physical edge. It never
+            // manufactures a press or changes the caller's original deadline.
+            control_program::PreparedMotionRequest input{*binding,request.control,request.sequence,
+                request.step,request.valid_until,request.cancel_controls};
+            if(!control_program::queue_prepared_motion(plugin,input,request.parameters,now).empty())
+                return std::nullopt;
+            contact_receipt_=MotionReceipt{std::string(plugin),*binding,0,request.sequence};
+        } else if(request.operation!=Operation::poll)return std::nullopt;
+        if(!contact_receipt_ || contact_receipt_->plugin!=plugin ||
+           contact_receipt_->binding!=*binding || contact_receipt_->sequence!=request.sequence)return std::nullopt;
+        const auto input=control_program::air_motion_receipt(plugin);
+        if(!input || input->sequence!=request.sequence)return std::nullopt;
+        auto physical=prepared_contact_motion::receipt(*binding,request.sequence);
+        // Submission is published only after physical hold acquisition. If
+        // that owner has since withdrawn, report cancellation rather than an
+        // indefinitely pending hold with no physical receipt.
+        if(input->state==control_program::AirMotionReceipt::State::submitted &&
+           physical.state==prepared_contact_motion::Receipt::State::none) {
+            physical.state=prepared_contact_motion::Receipt::State::cancelled;
+            physical.sequence=request.sequence;
+        }
+        return InputContactReceipt{*input,physical};
     }
     std::string support_input_turn(std::string_view owner,control_program::SupportTurnRequest request) override {
         if(!input_allowed())return "the game does not have gameplay input";
@@ -2735,6 +2782,7 @@ public:
         return done > 32 ? std::string{} : std::string("the folder could not be opened");
     }
     void release(std::string_view plugin) override {
+        cancel_contact_motion(plugin);
         if(motion_receipt_ && motion_receipt_->plugin==plugin)motion_receipt_.reset();
         if(clearance_ && clearance_->plugin==plugin) {
             control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
@@ -3070,7 +3118,7 @@ private:
         control_program::Binding binding{};
         std::uint64_t ticket{},sequence{};
     };
-    std::optional<MotionReceipt> motion_receipt_;
+    std::optional<MotionReceipt> motion_receipt_,contact_receipt_;
     std::optional<ClearanceState> clearance_;
     std::uint64_t next_clearance_{};
     std::uintptr_t base_;

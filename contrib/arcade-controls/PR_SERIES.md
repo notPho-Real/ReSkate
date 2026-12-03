@@ -19,8 +19,21 @@ service now authenticates and reuses the same collector, impact and animation
 checks without enabling that mode or overriding a native collision result.
 Missing fingerprints refuse physical admission while preserving passive reads.
 
-The public permission-bound contact operation and live Luau Wallplant dispatch
-remain to connect; neither mechanic is native-accepted in this candidate.
+The permission-bound `input.program_contact_motion` operation is now connected
+to live Luau airborne-A selection. Lua supplies the retained geometry bounds,
+response coefficients, 160 ms hold, 150 ms original-edge expiry and one-second
+repeat policy. Repeat entry requires a subsequent measured separation; missing
+contacts do not prove separation. Native preparation independently validates
+local geometry, clearance, ownership and the actual approaching velocity.
+
+Queue submission and physical holding/released/cancelled receipts remain
+separate. Cancellation targets the original sequence and cannot cancel a newer
+vert request. Input release, OFF and unload share existing program cleanup.
+Six permission-denial cases cover submit, poll and cancel. Targeted API/test
+objects compile with warnings as errors; live Lua timing/receipt tests and the
+existing Casper composition pass offline. Neither mechanic is native-accepted
+in this candidate. The historical wallplant contact-aligned visual pose still
+needs its generic animation connection; the physical hold/rebound is connected.
 Wallplants and Casper remain mandatory owner-playtest and initial POC gates.
 
 Casper is now connected to the live Luau program: original X→Y entry/return and
@@ -38,8 +51,8 @@ A cancellation, duplicate-client callbacks and OFF at 30/60/120 Hz. Existing
 Casper parity/presentation tests pass. API/permission fixtures compile with
 warnings as errors. These are offline results: exact-candidate physical Casper,
 native combo settlement and restoration still require gameplay acceptance.
-Wallplant's generic query/plant/rebound connection and migrated native acceptance
-are still implementation gates, not authorized deferrals.
+The remaining Wallplant pose connection and both mechanics' migrated native
+acceptance are still implementation gates, not authorized deferrals.
 
 The generic native contact_motion checks now own original selection tickets,
 imported one-truck publication correlation and reconstruction authority. Existing

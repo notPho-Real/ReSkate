@@ -71,6 +71,7 @@ for _,hz in {30,60,120} do
             if kind=="balance_input" then ready=active end
             return true
         end,
+        program_contact_motion=function(request) assert(request==nil);return {status="none",phase="none"} end,
         program_resistance=function(request)
             if request then
                 assert(ticket and request.animation_ticket==ticket and request.balance_episode=="5"

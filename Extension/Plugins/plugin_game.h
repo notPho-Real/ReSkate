@@ -1,4 +1,5 @@
 #pragma once
+#include "Extension/Skater/contact_motion_receipt.h"
 #include "plugin_ui_values.h"
 #include "plugin_effects.h"
 #include "plugin_wave.h"
@@ -1411,6 +1412,20 @@ public:
     // A submitted receipt confirms native publication, not physical adoption.
     virtual std::optional<control_program::AirMotionReceipt> input_air_motion(
         std::string_view,const InputAirMotion&) { return std::nullopt; }
+    struct InputContactMotion {
+        enum class Operation {submit,poll,cancel};
+        Operation operation{Operation::cancel};
+        std::uint64_t session{},epoch{},sequence{},step{},valid_until{};
+        unsigned control{};
+        std::uint32_t cancel_controls{};
+        control_program::PreparedMotionParameters parameters{};
+    };
+    struct InputContactReceipt {
+        control_program::AirMotionReceipt input;
+        prepared_contact_motion::Receipt physical;
+    };
+    virtual std::optional<InputContactReceipt> input_contact_motion(
+        std::string_view,const InputContactMotion&) { return std::nullopt; }
     virtual std::string support_input_turn(std::string_view,control_program::SupportTurnRequest) { return unavailable; }
     virtual std::string end_input_balance(std::string_view,std::uint64_t,bool) { return "native balance is unavailable"; }
     virtual std::string decide_input_program(std::string_view,control_program::Decision) { return unavailable; }

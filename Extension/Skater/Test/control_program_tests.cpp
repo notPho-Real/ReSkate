@@ -545,6 +545,9 @@ void air_motion_cases() {
             "a duplicate request cannot replace pending response parameters");
         check(!program::queue_air_motion("flight",motion,120).empty(),
             "trajectory cannot compete with the same program preparation reservation");
+        program::cancel_air_motion("flight",120,request.sequence+1);
+        check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::pending,
+            "cleanup for another original input cannot cancel the pending contact operation");
         air_writer_calls=0;
         program::execute_air_motion(3,121,air_writer);
         check(!air_writer_calls && program::air_motion_receipt("flight")->state==

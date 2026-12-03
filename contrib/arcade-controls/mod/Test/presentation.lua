@@ -149,6 +149,7 @@ local function fixture()
         program_hold=function() return true end,
         program_end_balance=function() error("no physical balance") end,
         program_turn=function() error("no landing input") end,
+        program_contact_motion=function(request) assert(request==nil);return {status="none",phase="none"} end,
         program_resistance=function(request) assert(request==nil);return true end,
         program_clearance=function(request)
             check(request==nil,"empty input cannot request geometry")

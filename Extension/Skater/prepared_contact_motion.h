@@ -1,5 +1,5 @@
 #pragma once
-#include "control_program.h"
+#include "contact_motion_receipt.h"
 #include "Extension/World/local_surface_scope.h"
 #include "Extension/World/surface_patch.h"
 #include "Engine/Game/Skater/plane_response.h"

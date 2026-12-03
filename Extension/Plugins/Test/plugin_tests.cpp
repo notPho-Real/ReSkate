@@ -1312,6 +1312,16 @@ struct FakeGame final : Game {
         if(request.operation==InputAirMotion::Operation::submit)input_air_request=request;
         return input_air_result;
     }
+    unsigned input_contact_calls{};
+    std::string input_contact_owner;
+    InputContactMotion input_contact_request{};
+    std::optional<InputContactReceipt> input_contact_result;
+    std::optional<InputContactReceipt> input_contact_motion(
+            std::string_view owner,const InputContactMotion& request) override {
+        ++input_contact_calls;input_contact_owner=owner;
+        if(request.operation==InputContactMotion::Operation::submit)input_contact_request=request;
+        return input_contact_result;
+    }
     unsigned input_turn_calls{};
     std::string input_turn_owner;
     dingosdk::control_program::SupportTurnRequest input_turn_request{};
@@ -7801,6 +7811,103 @@ void plugins_request_owned_air_motion() {
         running(host,"bad_motion",environment);
     }
 }
+void plugins_request_owned_contact_motion() {
+    TestEnvironment environment;Host host(environment,Side::client);
+    using State=dingosdk::control_program::AirMotionReceipt::State;
+    using Phase=dingosdk::prepared_contact_motion::Receipt::State;
+    const auto permissions=R"("input.write","skater.control","input","skater.read","world.raycast","world.physics.observe")";
+    const std::string request=R"(
+        local function request()
+            local floor={}
+            for _,v in {{0,0},{-.25,0},{.25,0},{0,-.25},{0,.25}} do
+                table.insert(floor,{from={v[1],.75,v[2]},to={v[1],-5,v[2]}})
+            end
+            return {operation="submit",session="9007199254740993",epoch="7",
+                sequence="18446744073709551615",step="15",control=12,valid_until=1150,
+                hold_ms=160,cancel_controls=253999,minimum_clearance=.6096,
+                patch={half_width=.6096,half_height=.6096,maximum_normal_y=.1},
+                probe={origin_offset=.20574,extension=.254,minimum_up_y=.1},
+                anchor={distance=.70104,maximum_displacement=.70104,maximum_normal_y=.1},
+                floor=floor,response={minimum_incidence=.34202015,speed_loss=5.715,
+                    minimum_speed=5.08,vertical_speed=12.7,maximum_normal_y=.1,
+                    minimum_approach_speed=.000254,zero_horizontal_speed=.00000254}}
+        end
+    )";
+    Game::InputContactReceipt receipt;receipt.input={State::pending,UINT64_MAX,1000,{},{}};
+    environment.fake.input_contact_result=receipt;
+    host.apply({script("contact_owner",request+R"(
+        local r=reskate.input.program_contact_motion(request())
+        assert(r.status=="pending" and r.phase=="none" and r.sequence=="18446744073709551615")
+        assert(r.accepted==nil and r.banked==nil)
+        assert(reskate.input.program_contact_motion({operation="poll",sequence=r.sequence}).status=="pending")
+        assert(reskate.input.program_contact_motion(nil).status=="pending")
+        for _,change in {
+            function(d) d.session=1 end, function(d) d.epoch="0" end,
+            function(d) d.sequence="18446744073709551616" end, function(d) d.step="0" end,
+            function(d) d.control=18 end, function(d) d.valid_until=0/0 end,
+            function(d) d.valid_until=1150.5 end, function(d) d.hold_ms=0 end,
+            function(d) d.hold_ms=1001 end, function(d) d.cancel_controls=262144 end,
+            function(d) d.patch.half_width=0 end, function(d) d.patch.half_height=2.1 end,
+            function(d) d.patch.maximum_normal_y=1 end, function(d) d.probe.extension=0 end,
+            function(d) d.probe.minimum_up_y=-1.1 end, function(d) d.anchor.distance=.005 end,
+            function(d) d.floor[5]=nil end, function(d) d.floor[1].to[2]=1 end,
+            function(d) d.floor[1].to[1]=.1 end, function(d) d.floor[1].from[3]=math.huge end,
+            function(d) d.minimum_clearance=-1 end, function(d) d.response.minimum_speed=0 end,
+            function(d) d.response.minimum_incidence=1.1 end, function(d) d.response.speed_loss=0/0 end,
+            function(d) d.response.maximum_normal_y=1 end, function(d) d.operation="force" end,
+        } do local d=request();change(d);assert(not pcall(reskate.input.program_contact_motion,d)) end
+    )",permissions)});running(host,"contact_owner",environment);
+    const auto& received=environment.fake.input_contact_request;
+    check(environment.fake.input_contact_calls==3 && environment.fake.input_contact_owner=="contact_owner" &&
+        received.session==9007199254740993ULL && received.sequence==UINT64_MAX && received.step==15 &&
+        received.parameters.valid() && received.parameters.hold_ms==160 &&
+        received.parameters.geometry.floor[4].end==std::array<float,3>{0,-5,.25f},
+        "contact API preserves exact input and geometry; malformed requests never reach runtime");
+    for(const auto missing : {R"("skater.control","input","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","input","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","skater.read","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","input","world.raycast","world.physics.observe")",
+            R"("input.write","skater.control","input","skater.read","world.physics.observe")",
+            R"("input.write","skater.control","input","skater.read","world.raycast")"}) {
+        host.apply({script("denied_contact",request+R"(
+            assert(not pcall(reskate.input.program_contact_motion,request()))
+            assert(not pcall(reskate.input.program_contact_motion,{operation="poll",sequence="1"}))
+            assert(not pcall(reskate.input.program_contact_motion,nil))
+        )",missing)});running(host,"denied_contact",environment);
+    }
+    check(environment.fake.input_contact_calls==3,"all six permissions precede contact submit, poll and cancellation");
+    receipt.input.state=State::submitted;receipt.physical.state=Phase::holding;
+    receipt.physical.sequence=UINT64_MAX;receipt.physical.contact=99;receipt.physical.started_at=1010;
+    receipt.physical.frame.valid=true;receipt.physical.frame.physics_step=16;
+    receipt.physical.point={1,2,3};receipt.physical.normal={1,0,0};receipt.physical.anchor={1.7f,2,3};
+    environment.fake.input_contact_result=receipt;
+    host.apply({script("held_contact",request+R"(
+        local r=reskate.input.program_contact_motion(request())
+        assert(r.status=="submitted" and r.phase=="holding" and r.contact=="99")
+        assert(r.started_at==1010 and r.finished_at==0 and r.frame.step=="16")
+        assert(r.point[3]==3 and r.normal[1]==1 and r.accepted==nil and r.banked==nil)
+    )",permissions)});running(host,"held_contact",environment);
+    receipt.physical.state=Phase::released;receipt.physical.finished_at=1170;
+    environment.fake.input_contact_result=receipt;
+    host.apply({script("released_contact",request+R"(
+        local r=reskate.input.program_contact_motion(request())
+        assert(r.phase=="released" and r.finished_at==1170 and r.banked==nil)
+    )",permissions)});running(host,"released_contact",environment);
+    for(unsigned fault=0;fault<7;++fault) {
+        auto bad=receipt;
+        if(fault==0)bad.input.state=static_cast<State>(99);
+        if(fault==1)bad.physical.state=static_cast<Phase>(99);
+        if(fault==2)bad.physical.sequence=1;
+        if(fault==3)bad.physical.frame.valid=false;
+        if(fault==4)bad.physical.point[0]=std::numeric_limits<float>::quiet_NaN();
+        if(fault==5)bad.physical.finished_at=1000;
+        environment.fake.input_contact_result=fault==6?std::nullopt:std::optional<Game::InputContactReceipt>{bad};
+        host.apply({script("bad_contact",request+R"(
+            local value,why=reskate.input.program_contact_motion(request())
+            assert(value==nil and type(why)=="string")
+        )",permissions)});running(host,"bad_contact",environment);
+    }
+}
 void plugins_request_owned_support_turns() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -11938,6 +12045,7 @@ int main() {
         run(plugins_request_owned_support_turns);
         run(plugins_query_owned_clearance);
         run(plugins_request_owned_air_motion);
+        run(plugins_request_owned_contact_motion);
         run(plugins_select_owned_held_actions);
         run(plugins_claim_original_program_presses);
         run(plugins_read_frames_and_hold_gameplay_options);
