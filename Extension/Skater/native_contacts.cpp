@@ -1,4 +1,5 @@
 #include "native_contacts.h"
+#include "Engine/Game/Skater/contact_requests.h"
 #include "Engine/Game/World/contact_provider.h"
 #include "Engine/Game/World/contact_owner_read.h"
 #include "Engine/Game/World/physics_component_owner.h"
@@ -27,7 +28,7 @@ namespace s=game::build::v20260929::skater_state;
 using Handle=body_hit_identity::NativeHandle;
 using BoardProcess=void(*)(std::uintptr_t,float,const void*);
 BoardProcess original_board{};
-std::atomic<bool> ready{},owners_ready{},components_ready{},materials_ready{};
+std::atomic<bool> ready{},owners_ready{},components_ready{},materials_ready{},requests_ready{};
 std::uintptr_t image{};
 std::mutex mutex,start_mutex;
 using WorldOwner=surface_probe::OwnerStamp;
@@ -217,6 +218,14 @@ bool start(std::uintptr_t base) noexcept {
     for(const auto& contract:b::contracts)if(!fingerprint(contract))return false;
     if(!fingerprint(rc::shape_valid)||!fingerprint(rc::body_valid)||
        !fingerprint(r::shape_in_categories)||!fingerprint(c::motion_fixed_contract))return false;
+    bool request_contracts=true;
+    for(const auto& contract:c::collision_contracts)request_contracts=request_contracts && fingerprint(contract);
+    for(const auto& contract:c::impact_contracts)request_contracts=request_contracts && fingerprint(contract);
+    for(const auto& contract:game::build::v20260929::no_bail::body_contact_contracts)
+        request_contracts=request_contracts && fingerprint(contract);
+    // Missing request evidence refuses a physical admission, while unrelated
+    // passive contact/material subscribers remain usable.
+    requests_ready.store(request_contracts,std::memory_order_release);
     bool owner_contracts=true;
     for(const auto& contract:game::build::v20260929::physics_owner::contracts)
         owner_contracts=owner_contracts && fingerprint(contract);
@@ -237,6 +246,15 @@ bool start(std::uintptr_t base) noexcept {
     HookBatch batch;
     if(hook_enable(target)!=HookOk)return false;
     ready.store(true,std::memory_order_release);return true;
+}
+bool motion_uncontested(const NoBailSkater& owner) noexcept {
+    if(!ready.load(std::memory_order_acquire) || !requests_ready.load(std::memory_order_acquire) ||
+       owner.base!=image)return false;
+    NoBailSkater before{},after{};
+    return no_bail_skater(before) && before==owner &&
+        skater_control::contact_requests_clear([](auto at,auto& value){return read(at,value);},
+            owner,pointer(owner.core+c::core_causes)) &&
+        no_bail_skater(after) && after==owner;
 }
 std::uint64_t acquire(Listener listener) noexcept {
     std::lock_guard lock(mutex);

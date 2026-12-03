@@ -1,3 +1,4 @@
+#include "Engine/Game/Skater/contact_requests.h"
 #include "arcade_native_wall_contact.h"
 #include "arcade_mode.h"
 #include "arcade_wallplant_runtime.h"
@@ -145,17 +146,7 @@ bool consume_published_report(std::uintptr_t address) noexcept {
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 }
 bool requests_uncontested(const NoBailSkater& owner,std::uintptr_t collector) noexcept {
-    namespace bail=game::build::v20260929::no_bail;
-    std::array<std::uint8_t,c::collector_flag_count> flags{};
-    std::uint32_t count{},impact{},animation{};
-    return collector && pointer(owner.core+c::core_causes)==collector &&
-        pointer(collector+c::collector_context)==owner.context &&
-        read(collector+c::collector_flags,flags) &&
-        std::all_of(flags.begin(),flags.end(),[](auto flag){return flag==0;}) &&
-        read(collector+c::collector_count,count) && count==0 &&
-        read(owner.context+bail::body_contact_context_offset,impact) &&
-        !(impact&(bail::body_contact_context_mask|bail::impact_request_mask)) &&
-        read(owner.context+bail::animation_request_offset,animation) && !(animation&bail::animation_request_mask);
+    return skater_control::contact_requests_clear([](auto at,auto& value){return read(at,value);},owner,collector);
 }
 bool collision_uncontested(const CollisionScope& scope) noexcept {
     return scope.serial && requests_uncontested(scope.owner,scope.collector);

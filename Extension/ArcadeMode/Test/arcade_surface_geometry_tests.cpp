@@ -463,6 +463,37 @@ bool surface_geometry_test_read(std::uintptr_t at,void* out,std::size_t size) no
 }
 }
 
+#include "Extension/Skater/prepared_contact_motion.h"
+namespace {
+unsigned prepared_scope_calls{};
+bool prepared_scope_closes{true};
+}
+namespace dingosdk::local_surface_scope {
+// The actual native callback scope is covered by local_surface_scope_tests.
+// This fixture exercises the production input/query/response join and closing
+// fence without substituting the surface queries or their native result ABI.
+bool visit_prepared_motion(const skater_control::Frame& frame,std::uintptr_t rig,
+        std::uintptr_t caller,MotionVisitor visitor,void* user) noexcept {
+    ++prepared_scope_calls;
+    auto& fixture=*Fixture::running;
+    if(rig!=frame.owner.rig || caller!=77 || !frame.valid)return false;
+    Context scope;scope.owner=fixture.live.owner;scope.native=Observation::from_frame(frame);
+    scope.client_context=fixture.live.client_context;scope.world=fixture.live.world;
+    scope.world_generation=fixture.live.world_generation;scope.self_entity=fixture.live.self_entity;
+    scope.self_generation=fixture.live.self_generation;scope.phase=surface_probe::Phase::motion_admission;
+    const auto existing=fixture.api();
+    Api api;api.base=existing.base;api.surface=existing.surface;
+    api.picking={existing.picking.hit_body,existing.picking.body_valid,existing.picking.body_entity,true};
+    api.user=&fixture;api.now=existing.now;api.read_bytes=existing.read_bytes;
+    api.static_world_owner=existing.static_world_owner;
+    api.current=[](void* value,const Context& current)noexcept {
+        auto& f=*static_cast<Fixture*>(value);
+        return !f.changed_context && current.world_generation==f.live.world_generation;
+    };
+    const PreparedMotion measured{{0,1.3f,.4f},{0,0,0},{0,1,0},{0,0,-10},fixture.time};
+    return visitor(user,api,scope,measured) && prepared_scope_closes;
+}
+}
 #include "arcade_vert_runtime_scenarios.h"
 void generic_patch_checks() {
     // The extracted implementation accepts the standalone control observation,
@@ -563,6 +594,58 @@ void prepared_contact_checks() {
         if(fault==7 || fault==9 || fault==10 || fault==12)
             check(!f.calls,"malformed contact request or unauthenticated API refuses before native queries");
     }
+}
+void prepared_motion_bridge_checks() {
+    using namespace dingosdk;
+    using Result=prepared_contact_motion::Result;
+    for(unsigned fault=0;fault<12;++fault) {
+        Fixture fixture;fixture.contact_scene=true;fixture.allow_world_owner=true;fixture.unknown=true;
+        fixture.live.phase=surface_probe::Phase::motion_admission;fixture.live.native.airborne=true;
+        prepared_scope_calls=0;prepared_scope_closes=fault!=4;
+        control_program::PreparedMotionExecution execution;
+        execution.frame.valid=true;execution.frame.owner={1,2,3,4,5};execution.frame.owner_generation=1;
+        execution.frame.contact_generation=2;execution.frame.action_generation=3;
+        execution.frame.physics_step=1;execution.frame.sampled_at=1000;execution.frame.physics_seconds=1.f/30.f;
+        execution.frame.airborne=true;execution.frame.airborne_episode=1;execution.frame.air_departure=1;execution.frame.state=201;
+        execution.request={{1,1,1,0,{1,2,3,4,5}},12,1,1,1150,0x3e030};
+        execution.press_frame=execution.frame;execution.pressed_at=1000;
+        prepared_contact_motion::Request request;request.input=execution.request;
+        request.geometry.motion={{24.f*.0254f,24.f*.0254f,.1f},8.1f*.0254f,10.f*.0254f,.1f};
+        request.geometry.anchor={27.6f*.0254f,27.6f*.0254f,.1f};request.geometry.minimum_clearance=24.f*.0254f;
+        constexpr std::array<std::array<float,2>,5> offsets{{{0,0},{-.25f,0},{.25f,0},{0,-.25f},{0,.25f}}};
+        for(unsigned i=0;i<5;++i)request.geometry.floor[i]={{offsets[i][0],.75f,offsets[i][1]},
+            {offsets[i][0],-5.f,offsets[i][1]}};
+        request.response={.34202015f,225.f*.0254f,200.f*.0254f,500.f*.0254f,.1f,.01f*.0254f,.0001f*.0254f};
+        request.hold_ms=160;
+        if(fault==1)++request.input.binding.epoch;
+        if(fault==2)request.hold_ms=0;
+        if(fault==3)request.hold_ms=1001;
+        if(fault==5)fixture.time=1150;
+        if(fault==6)fixture.wall_half_width=.3f;
+        if(fault==7)request.response.minimum_speed=-1;
+        if(fault==8)fixture.delay=20;
+        if(fault==9)request.geometry.minimum_clearance=2;
+        if(fault==10)request.input.valid_until++;
+        prepared_contact_motion::Prepared output;output.hold_ms=999;
+        const auto result=prepared_contact_motion::prepare(execution,request,5,fault==11?78:77,output);
+        const auto expected=fault==0?Result::ready:
+            (fault==4 || fault==6 || fault==9 || fault==11)?Result::waiting:Result::refused;
+        check(result==expected,"preparation bridge distinguishes bounded geometry waits from malformed or expired requests");
+        if(result==Result::ready) {
+            check(output.context.native.physics_step==execution.frame.physics_step &&
+                output.hold_ms==160 && output.sampled_at==1000 && output.input.request.sequence==1 &&
+                output.geometry.anchor.valid && output.response &&
+                std::abs(output.response.velocity[1]-12.7f)<.00001f &&
+                std::abs(output.response.velocity[2]-5.08f)<.00001f,
+                "prepared transaction retains original input, actual anchor and caller-selected physical rebound");
+        } else check(!output.hold_ms && !output.geometry.valid && !output.response,
+            "failed closing scope cannot leak a partially prepared physical command");
+        if(fault==1 || fault==2 || fault==3 || fault==7 || fault==10)
+            check(!prepared_scope_calls,"changed request or malformed selection never opens native query scope");
+        check(fixture.calls==fixture.pops && fixture.calls==fixture.frees,
+            "preparation bridge releases query allocations even on expired or interrupted evidence");
+    }
+    prepared_scope_closes=true;
 }
 void clearance_batch_checks() {
     using Batch=surface_probe::ClearanceBatch<SurfaceGeometryContext>;
@@ -673,6 +756,7 @@ void clearance_batch_checks() {
 int main() {
     generic_patch_checks();
     prepared_contact_checks();
+    prepared_motion_bridge_checks();
     clearance_batch_checks();
     vert_runtime_scene_checks();
     { Fixture f;f.allow_world_owner=f.unknown=f.self=f.native_self=true;f.contact_ready=false;

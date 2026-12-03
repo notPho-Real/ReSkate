@@ -4,6 +4,7 @@
 #include "arcade_native_wall_contact.h"
 #include "arcade_wallplant_animation.h"
 #include "arcade_wallplant_hold.h"
+#include "Extension/Skater/prepared_contact_motion.h"
 #include "Engine/Core/Log/logging.h"
 #include <Windows.h>
 #include <atomic>
@@ -24,6 +25,11 @@ struct Candidate {
     bool valid{};
 };
 std::mutex mutex;
+std::atomic<bool> external_owner{};
+body_motion::HorizontalResponse external_response{};
+std::uint64_t external_hold_ms{},external_last_input{};
+control_program::Binding external_binding{};
+control_program::PreparedMotionRequest external_request{};
 WallplantPolicy policy;
 NativeInputFrame observed{};
 Raw raw{};
@@ -244,7 +250,7 @@ bool ready(std::uint64_t now,const NativeInputFrame& f) noexcept {
        now<candidate.contact.sampled_at || now-candidate.contact.sampled_at>InputTiming::native_sample_lease_ms ||
        now<candidate.wall.queried_at || now-candidate.wall.queried_at>InputTiming::native_sample_lease_ms ||
        now<candidate.ground.queried_at || now-candidate.ground.queried_at>InputTiming::native_sample_lease_ms)return false;
-    if(last_used_contact && (candidate.contact.identity==last_used_contact || !separated ||
+    if(!external_owner.load(std::memory_order_relaxed) && last_used_contact && (candidate.contact.identity==last_used_contact || !separated ||
        now<last_success_at || now-last_success_at<WallplantParameters::reference_prototype().repeat_ms))return false;
     return candidate_current();
 }
@@ -292,8 +298,22 @@ void motion_diagnostic(const MotionDiagnostic& diagnostic) noexcept {
         motion_queued.store(true,std::memory_order_release);
     } catch(...) {}
 }
+bool external_active() noexcept {return external_owner.load(std::memory_order_acquire);}
+bool external_input(control_program::PreparedMotionRequest& output) noexcept {
+    std::lock_guard lock(mutex);output={};
+    if(!external_owner.load(std::memory_order_relaxed))return false;
+    output=external_request;return true;
+}
+void cancel_external() noexcept {
+    std::lock_guard lock(mutex);
+    if(!external_owner.load(std::memory_order_relaxed))return;
+    permitted=false;withdraw("external_cancel");observed={};last_handled_input=0;receipt={};
+    external_response={};external_hold_ms=external_last_input=0;external_binding={};external_request={};external_owner.store(false,std::memory_order_release);
+}
 void cancel() noexcept {
-    {std::lock_guard lock(mutex);permitted=false;withdraw("cancel");observed={};last_handled_input=0;receipt={};}
+    {std::lock_guard lock(mutex);
+     if(external_owner.load(std::memory_order_relaxed))return;
+     permitted=false;withdraw("cancel");observed={};last_handled_input=0;receipt={};}
     interrupt.store(true,std::memory_order_release);
     native_wall_contact::enable(false);
 }
@@ -301,6 +321,9 @@ void interrupt_animation() noexcept {interrupt.store(true,std::memory_order_rele
 void tick(std::uintptr_t base,bool gameplay) noexcept {
     flush_retained_phases();
     flush_motion_diagnostics();
+    // The standalone owner supplies its own original observations and cleanup.
+    // The historical OFF tick cannot revoke that different input session.
+    if(external_active())return;
     const bool active=gameplay && native_wall_contact::start(base);
     native_wall_contact::enable(active);
     if(interrupt.exchange(false,std::memory_order_acq_rel)) {
@@ -342,9 +365,11 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
         (available?1ull:0ull)|(flight(f,observed)?2ull:0ull)|(animation_ready?4ull:0ull)|
         (fresh(f,diagnostic_now)?8ull:0ull)|(f.airborne?16ull:0ull));
 }
-void observe_physics(const NativeInputFrame& f) noexcept {
+static void observe_physics_impl(const NativeInputFrame& f,bool external) noexcept {
+    if(external_active()!=external)return;
     const auto contacts=f.valid ? native_wall_contact::observe(skater(f.owner),f.sampled_at) : Raw{};
     std::lock_guard lock(mutex);
+    if(external_owner.load(std::memory_order_relaxed)!=external)return;
     const bool same=observed.valid && f.valid && observed.owner==f.owner && observed.owner_generation==f.owner_generation &&
         f.physics_step>observed.physics_step && f.sampled_at>=observed.sampled_at &&
         f.sampled_at-observed.sampled_at<=InputTiming::native_sample_lease_ms;
@@ -397,6 +422,8 @@ void observe_physics(const NativeInputFrame& f) noexcept {
     retained_contact_hint.store(true,std::memory_order_release);
     retention(6,"retained");
 }
+void observe_physics(const NativeInputFrame& f) noexcept {observe_physics_impl(f,false);}
+void observe_external(const NativeInputFrame& f) noexcept {observe_physics_impl(f,true);}
 bool retain_collision_before_response(const NativeInputFrame&,std::uint64_t) noexcept {
     // Original collision processing is already under way. This branch plants
     // at motion preparation and never converts a pending bail into a plant.
@@ -420,6 +447,60 @@ void end_motion(std::uint64_t token) noexcept {
         candidate={};pending={};in_flight={};pending_writer_input.store(0,std::memory_order_release);
     }
     motion_scope={};
+}
+std::uint64_t adopt_prepared(const prepared_contact_motion::Prepared& prepared,
+        const prepared_contact_motion::Request& request) noexcept {
+    std::lock_guard lock(mutex);
+    const auto now=GetTickCount64();const auto& f=prepared.input.frame;
+    if(!request.valid() || !prepared_contact_motion::same_request(prepared.input.request,request.input) ||
+       prepared.hold_ms!=request.hold_ms || !prepared.geometry.valid || !prepared.geometry.anchor.valid ||
+       !prepared.geometry.wall.valid || !prepared.geometry.floor.valid || !prepared.response ||
+       !fresh(f,now) || f.state!=201 || !f.airborne || !f.airborne_started_known ||
+       f.owner!=request.input.binding.owner || f.owner_generation!=request.input.binding.owner_generation ||
+       !prepared.started_at || now<prepared.started_at || now<prepared.sampled_at ||
+       now>=request.input.valid_until || !std::isfinite(f.physics_seconds) ||
+       f.physics_seconds<.001f || f.physics_seconds>.1f ||
+       double(now-prepared.started_at)>std::ceil(double(f.physics_seconds)*1000) ||
+       (external_owner.load(std::memory_order_relaxed) &&
+        (external_binding!=request.input.binding || request.input.sequence<=external_last_input)) ||
+       !prepared.input.pressed_at || prepared.input.pressed_at<f.airborne_started_at ||
+       now<prepared.input.pressed_at || now-prepared.input.pressed_at>150 ||
+       !prepared.context.fresh(now) || prepared.geometry.wall.context!=prepared.context ||
+       prepared.geometry.floor.context!=prepared.context ||
+       !wallplant_same_observation(f,prepared.context.native) ||
+       motion_scope.serial || hold.active() || pending.sequence || in_flight ||
+       (permitted && !external_owner.load(std::memory_order_relaxed)) ||
+       motion_serial==UINT64_MAX || contact_identity==UINT64_MAX)return 0;
+    SurfaceGeometryContext ctx;
+    ctx.owner=prepared.context.owner;ctx.native=InputNativeContext::from_frame(f);
+    ctx.client_context=prepared.context.client_context;ctx.world=prepared.context.world;
+    ctx.world_generation=prepared.context.world_generation;ctx.self_entity=prepared.context.self_entity;
+    ctx.self_generation=prepared.context.self_generation;ctx.phase=prepared.context.phase;
+    ctx.self_binding=prepared.context.self_binding;
+    const auto copy=[&](const auto& source) {
+        SurfaceGeometrySample value;value.context=ctx;value.body=source.body;value.body_owner=source.body_owner;
+        value.queried_at=source.queried_at;value.point=source.point;value.query_normal=source.query_normal;
+        value.valid=source.valid;value.world_owner=source.world_owner;
+        value.adjacent_shapes=source.adjacent_shapes;value.adjacent_world_owners=source.adjacent_world_owners;
+        value.adjacent_shape_count=source.adjacent_shape_count;return value;
+    };
+    Candidate next;next.wall=copy(prepared.geometry.wall);next.ground=copy(prepared.geometry.floor);
+    if(!next.wall.fresh_for(ctx,now) || !next.ground.fresh_for(ctx,now) ||
+       !query_current(next.wall) || !query_current(next.ground))return 0;
+    next.root=prepared.measured.root;next.anchor=prepared.geometry.anchor;
+    next.clearance=prepared.geometry.clearance;next.published_at=now;next.valid=true;
+    next.contact={f,ctx,next.wall.body,next.wall.point,next.wall.query_normal,prepared.measured.velocity,
+        contact_identity+1,next.wall.queried_at,false,true,false,false,true};
+    next.motion=motion_serial+1;
+    candidate=next;observed=f;permitted=takeoff=true;
+    external_response=request.response;external_hold_ms=request.hold_ms;
+    motion_scope={++motion_serial,prepared.started_at,f};++contact_identity;
+    external_binding=request.input.binding;external_last_input=request.input.sequence;external_request=request.input;
+    pending={InputNativeContext::from_frame(prepared.input.press_frame),request.input.sequence,
+        prepared.input.pressed_at,true};
+    pending_writer_input.store(pending.sequence,std::memory_order_release);
+    external_owner.store(true,std::memory_order_release);
+    return motion_scope.serial;
 }
 void publish_motion_geometry(std::uint64_t token,const SurfaceGeometryNativeApi& supplied,
         const SurfaceGeometryContext& ctx,const NativeInputFrame& f,SurfaceGeometryVector root,
@@ -648,7 +729,25 @@ WallplantCommand consume(std::uint64_t now,const NativeInputFrame& f,SurfaceGeom
     }
     auto current_frame=frame(now,f,velocity);
     WallplantPolicyDecision decision{};
-    in_flight=policy.step(current_frame,candidate.contact,press,reconstruction,&decision,collision);
+    if(external_owner.load(std::memory_order_relaxed)) {
+        // Coefficients came from the owned request. Recompute from the actual
+        // pre-write body velocity, never a client-supplied target or old solver response.
+        const auto response=body_motion::horizontal_response(external_response,candidate.contact.normal,
+            candidate.contact.approach_velocity,velocity,false);
+        if(response && !reconstruction && !collision) {
+            in_flight={};in_flight.native=f;in_flight.geometry=candidate.contact.geometry;
+            in_flight.body=candidate.contact.body;in_flight.point=candidate.contact.point;
+            in_flight.normal=response.normal;in_flight.contact_normal=candidate.contact.normal;
+            in_flight.before=velocity;in_flight.after=response.velocity;in_flight.incoming=candidate.contact.approach_velocity;
+            in_flight.reflected=response.reflected;in_flight.hold_forward=response.direction;
+            in_flight.contact=candidate.contact.identity;in_flight.input_sequence=press.sequence;
+            in_flight.issued_at=now;in_flight.hold_duration_ms=external_hold_ms;
+            in_flight.motion.ready=in_flight.motion.vertical=in_flight.motion.horizontal=true;
+            in_flight.motion.velocity_y=response.velocity[1];
+            in_flight.motion.delta_x=response.velocity[0]-velocity[0];in_flight.motion.delta_z=response.velocity[2]-velocity[2];
+            decision.reason="prepared_response";
+        } else {in_flight={};decision.reason="prepared_response_refused";}
+    } else in_flight=policy.step(current_frame,candidate.contact,press,reconstruction,&decision,collision);
     if(in_flight) {
         in_flight.anchor=candidate.anchor.target;
         in_flight.anchor_verified=candidate.anchor.valid;
@@ -664,7 +763,9 @@ bool current(const WallplantCommand& command,std::uint64_t now,const NativeInput
     return permitted && candidate.valid && same_command(command,in_flight,true) &&
         flight(command.native,f) && fresh(f,now) &&
         candidate_current() &&
-        policy.current(command,frame(now,f,velocity),candidate.contact);
+        (external_owner.load(std::memory_order_relaxed)?
+            (command.before==velocity && wallplant_same_observation(command.native,f)):
+            policy.current(command,frame(now,f,velocity),candidate.contact));
 }
 void completed(const WallplantCommand& command,bool applied) noexcept {
     std::lock_guard lock(mutex);
@@ -681,7 +782,8 @@ bool begin_hold(const WallplantCommand& command,std::uint64_t& now) noexcept {
        !command.anchor_verified || !surface_geometry_detail::finite(command.anchor) ||
        !same_command(command,in_flight,true) ||
        !candidate_current() || !hold.begin(command,now))return false;
-    held_hit=candidate.hit;held_wall=candidate.wall;held_motion=candidate.contact.motion_query;in_flight={};hold_play=command;hold_play_started=now;
+    held_hit=candidate.hit;held_wall=candidate.wall;held_motion=candidate.contact.motion_query;in_flight={};
+    hold_play=external_owner.load(std::memory_order_relaxed)?WallplantCommand{}:command;hold_play_started=now;
     combo_bridge.cancel();last_used_contact=command.contact;last_success_at=now;
     grind_exclusion=command;grind_exclusion_started=now;
     separated=false;animation_ready=false;return true;
@@ -814,6 +916,11 @@ void writer_event(const WriterProbe& probe,unsigned stage,const char* reason,
 // A build with the experimental feature disabled has no contact hooks or input ownership,
 // geometry queries or rebound transactions. Enabling requires a new exact-source build.
 namespace dingosdk::arcade_mode::wallplant_runtime {
+bool external_active() noexcept {return false;}
+bool external_input(control_program::PreparedMotionRequest&) noexcept {return false;}
+std::uint64_t adopt_prepared(const prepared_contact_motion::Prepared&,const prepared_contact_motion::Request&) noexcept {return 0;}
+void observe_external(const NativeInputFrame&) noexcept {}
+void cancel_external() noexcept {}
 void tick(std::uintptr_t, bool) noexcept {}
 void observe_physics(const NativeInputFrame&) noexcept {}
 void motion_diagnostic(const MotionDiagnostic&) noexcept {}

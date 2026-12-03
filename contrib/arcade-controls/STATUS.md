@@ -6,6 +6,29 @@ Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
 deferred. The historical C++ mode stays disabled in the migrated package.
 
+The original-AIR physical adapter now carries immutable geometry/response/hold
+parameters with the unified input reservation, closes its borrowed query before
+physical writes, and adopts the result into the existing planted hold/rebound
+driver. Original press and callback deadlines are preserved. Plugin ownership
+is rechecked during hold, release and joint cleanup; historical mode OFF does
+not cancel a different program's hold. These are source/offline results.
+
+A concrete standalone blocker was removed: clean native request observation
+previously required the historical mode's enabled flag. The generic contact
+service now authenticates and reuses the same collector, impact and animation
+checks without enabling that mode or overriding a native collision result.
+Missing fingerprints refuse physical admission while preserving passive reads.
+
+Focused host checks pass for native contacts (including missing capability
+fingerprints), the unified program, original callback routing, physical hold/
+release/combo, unchanged animation and existing Wallplant/Casper Luau replays.
+The geometry bridge passes 104,547 checks under address/undefined sanitizers.
+These tests cannot establish real physical execution or native banking.
+
+The public permission-bound contact operation and live Luau Wallplant dispatch
+remain to connect; neither mechanic is native-accepted in this candidate.
+Wallplants and Casper remain mandatory owner-playtest and initial POC gates.
+
 Casper is now connected to the live Luau program: original X→Y entry/return and
 X→X Flip, existing controlled native clips, original-step animation timing,
 surface-dependent native resistance, the governing Manual balance and its HUD.
@@ -77,6 +100,18 @@ This migration branch is experimental; the owner candidate must include Luau gam
 The validated 840c245b integration remains preserved independently.
 
 ## Latest compiled dependency checkpoint
+
+The latest verified green dependency source is
+**5bdfd0a1cbe9667447c1572b4af180eebcea9ed5**, all required jobs passed in
+[CI 47084351732](https://github.com/notPho-Real/ReSkate/actions/runs/47084351732).
+Runtime artifact **15709237895**, Deck artifact **15708448933**.
+DLL SHA256 **2fcb122b2aa80f3e24ead5b75b8e3d33c7384773e8344f682e452a3dae999619**
+(50,283,520 bytes); installer SHA256
+**24e5656aea23ea5957ad37fbbef07a9c8336f4077f07abc5aaf89938083a4df2**.
+Source/DLL and embedded installer identity checks passed. It was not installed
+or native-tested. Subsequent prepared-contact source changes are not in this DLL.
+
+Earlier retained dependency:
 
 The composed Casper source **7ea93b4a3193ee32f24770c6ec63929f30c29749**
 passed all required jobs in

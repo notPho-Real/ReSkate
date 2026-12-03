@@ -10,6 +10,9 @@
 // Authenticated native contact observations. No action, collision response,
 // controller replacement or plugin memory access belongs to this service.
 namespace dingosdk::native_contacts {
+// Local request/impact observation, independent of any gameplay mode or subscription.
+// Does not override a cause, contact, animation request or collision result.
+bool motion_uncontested(const NoBailSkater&) noexcept;
 using Vec=std::array<float,3>;
 enum class Source : std::uint8_t { rig, board };
 struct Contact {

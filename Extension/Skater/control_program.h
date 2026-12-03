@@ -10,6 +10,8 @@
 #include "Engine/Game/Skater/contact_sample.h"
 #include "Engine/Game/Skater/body_motion.h"
 #include "Engine/Game/Skater/resistance_budget.h"
+#include "Engine/Game/Skater/plane_response.h"
+#include "Engine/Game/World/surface_patch.h"
 #include <array>
 #include <optional>
 #include <string>
@@ -293,8 +295,19 @@ struct PreparedMotionRequest {
     std::uint64_t sequence{},step{},valid_until{};
     std::uint32_t cancel_controls{};
 };
+// Caller-selected bounded contact operation. The physics consumer receives an
+// immutable copy alongside its original input; a second queue cannot replace
+// geometry/response parameters while an earlier operation is being executed.
+struct PreparedMotionParameters {
+    surface_patch::ContactRequest geometry{};
+    body_motion::HorizontalResponse response{};
+    std::uint64_t hold_ms{};
+    bool valid() const noexcept {
+        return geometry.valid() && response.valid() && hold_ms>0 && hold_ms<=1000;
+    }
+};
 std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,
-    std::uint64_t now);
+    const PreparedMotionParameters& parameters,std::uint64_t now);
 // Queueing grants no physical result. This service never executes a native
 // operation on the client or controller thread.
 std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now);
@@ -316,6 +329,10 @@ struct PreparedMotionExecution {
     skater_control::Frame frame{};
     body_motion::Sample source{};
     PreparedMotionRequest request{};
+    skater_control::Frame press_frame{};
+    std::uint64_t pressed_at{};
+    Capture input{};
+    PreparedMotionParameters parameters{};
 };
 // The existing preparation hook supplies rig and its authenticated return
 // address. No plugin supplies a callback, pointer or native address. A query

@@ -38,6 +38,8 @@
 #include "native_trajectory.h"
 #include "native_body_motion.h"
 #include "control_program.h"
+#include "prepared_contact_motion.h"
+#include "control_observer.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
 #include "native_contacts.h"
@@ -609,8 +611,52 @@ bool read_arcade_air(arcade_mode::AirMotionIntent& out, arcade_mode::NativeManua
     if (ground_turn) *ground_turn = candidate_turn;
     return true;
 }
+// The original-preparation writer executes under the program's arbitration
+// lock. Borrow its immutable authority only on that call stack; later physical
+// callbacks revalidate the retained binding through the current program.
+thread_local const control_program::PreparedMotionExecution* prepared_contact_execution{};
+std::optional<control_program::MotionAuthority> prepared_contact_authority(std::uint64_t& now) noexcept {
+    control_program::PreparedMotionRequest request;
+    if(!arcade_mode::wallplant_runtime::external_input(request))return std::nullopt;
+    if(const auto* execution=prepared_contact_execution) {
+        now=GetTickCount64();
+        if(!prepared_contact_motion::same_request(execution->request,request) ||
+           !execution->input.known || now<execution->input.at ||
+           now-execution->input.at>=input::PadOutputs::lifetime_ms)return std::nullopt;
+        return control_program::MotionAuthority{request.binding,execution->input,execution->frame,execution->frame};
+    }
+    now=GetTickCount64();
+    return control_program::motion_authority(request.binding,request.cancel_controls&~(1u<<request.control),now);
+}
+arcade_mode::NativeInputFrame wallplant_hold_context(const arcade_mode::NativeInputOwner& owner,
+        std::uint64_t& now) noexcept {
+    if(!arcade_mode::wallplant_runtime::external_active())
+        return arcade_mode::native_wallplant_hold_context(owner,now);
+    const auto authority=prepared_contact_authority(now);
+    if(!authority || !authority->action.valid || authority->action.owner!=owner ||
+       authority->action.owner_generation!=authority->binding.owner_generation)return {};
+    return authority->action;
+}
+bool wallplant_motion_uncontested(const NoBailSkater& owner) noexcept {
+    return arcade_mode::wallplant_runtime::external_active()?
+        native_contacts::motion_uncontested(owner):arcade_mode::native_wall_contact::motion_uncontested(owner);
+}
+bool wallplant_execution_authorized(const arcade_mode::NativeInputFrame& original,std::uint64_t& now) noexcept {
+    if(!arcade_mode::wallplant_runtime::external_active())
+        return arcade_mode::native_wallplant_execution_authorized(original,now);
+    const auto authority=prepared_contact_authority(now);
+    return authority && arcade_mode::wallplant_same_observation(original,authority->action);
+}
 void wallplant_read_current_intent(arcade_mode::AirMotionIntent& intent,std::uint64_t& now,
         std::uint64_t generation) {
+    if(arcade_mode::wallplant_runtime::external_active()) {
+        const auto authority=prepared_contact_authority(now);
+        source_require(authority.has_value(),"contact_motion_program_authority");
+        source_require(!generation || generation==authority->binding.session,"contact_motion_program_replaced");
+        source_require(!multiplayer_session_active(),"contact_motion_multiplayer");
+        intent={};intent.enabled=true;intent.sampled_at=authority->input.at;
+        intent.generation=authority->binding.session;return;
+    }
     source_require(read_arcade_air(intent,nullptr,nullptr),"wallplant_intent_publication_busy");
     // Input can publish after controller arbitration releases its lock. Compare
     // the completed snapshot against a subsequent clock read, never the clock
@@ -838,8 +884,10 @@ void wallplant_update_physical_drive(WallplantDriveFrame frame,const std::array<
 void wallplant_cleanup_physical_drive() noexcept {
     // A stale native query cannot extend a physical constraint indefinitely.
     // Read runtime permission before acquiring the native transaction lock.
+    auto now=GetTickCount64();
+    if(arcade_mode::wallplant_runtime::external_active() && !prepared_contact_authority(now))
+        arcade_mode::wallplant_runtime::cancel_external();
     const auto held=arcade_mode::wallplant_runtime::held_command();
-    const auto now=GetTickCount64();
     auto& state=source_state();
     if(state.busy.test_and_set(std::memory_order_acquire))return;
     SourceBusyScope scope{state.busy};
@@ -1069,7 +1117,7 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
         arcade_mode::wallplant_runtime::writer_event(handoff.probe,stage,reason,selected,selected!=0,core);
     };
     note(16,"reconstruction_writer_entry");
-    if(!arcade_mode::native_wallplant_execution_authorized(handoff.execution.native,now)) {
+    if(!wallplant_execution_authorized(handoff.execution.native,now)) {
         note(19,"reconstruction_controller_authority");return false;
     }
     auto& state=source_state();
@@ -1108,7 +1156,7 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
         if(handoff.motion_serial) {
             namespace bail=game::build::v20260929::no_bail;
             const auto animation=reader.value<std::uint32_t>(owner.context,bail::animation_request_offset);
-            source_require(arcade_mode::native_wall_contact::motion_uncontested(owner) &&
+            source_require(wallplant_motion_uncontested(owner) &&
                 !handoff.execution.imported_contact && live.state==201 &&
                 !(live.words[0]&(bail::body_contact_context_mask|bail::impact_request_mask)) &&
                 !(animation&bail::animation_request_mask) && handoff.probe.motion==handoff.motion_serial &&
@@ -1177,7 +1225,7 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
         source_require(arcade_mode::wallplant_runtime::current(command,now,handoff.execution.native,command.before),
             "Wall contact changed before hold entry.");
         source_require(!handoff.motion_serial ||
-            (arcade_mode::native_wall_contact::motion_uncontested(owner) &&
+            (wallplant_motion_uncontested(owner) &&
              arcade_mode::wallplant_runtime::motion_current(handoff.motion_serial,handoff.execution.native)),
             "Wallplant motion callback expired before hold entry.");
         source_require(!handoff.collision_serial ||
@@ -1248,7 +1296,7 @@ void arcade_wallplant_hold_step(std::uintptr_t core) noexcept {
     // original admitted AIR frame is never renewed to authorize a later step.
     const auto held=arcade_mode::wallplant_runtime::held_command();
     std::uint64_t now=GetTickCount64();
-    const auto frame=held?arcade_mode::native_wallplant_hold_context(held.native.owner,now):arcade_mode::NativeInputFrame{};
+    const auto frame=held?wallplant_hold_context(held.native.owner,now):arcade_mode::NativeInputFrame{};
     auto& state=source_state();
     if(state.busy.test_and_set(std::memory_order_acquire))return;
     SourceBusyScope scope{state.busy};
@@ -1410,7 +1458,7 @@ bool wallplant_released_native_departure(std::uintptr_t object,
     if(completed || !wallplant_released_core.load(std::memory_order_acquire))return false;
     const auto receipt=arcade_mode::wallplant_runtime::latest_completed();
     std::uint64_t now=GetTickCount64();
-    const auto frame=receipt?arcade_mode::native_wallplant_hold_context(receipt.native.owner,now):arcade_mode::NativeInputFrame{};
+    const auto frame=receipt?wallplant_hold_context(receipt.native.owner,now):arcade_mode::NativeInputFrame{};
     auto& state=source_state();
     if(state.busy.test_and_set(std::memory_order_acquire))return false;
     SourceBusyScope scope{state.busy};
@@ -1479,7 +1527,7 @@ bool wallplant_native_departure(std::uintptr_t object,
         return wallplant_released_native_departure(object,request,completed);
     const auto held=arcade_mode::wallplant_runtime::held_command();
     std::uint64_t now=GetTickCount64();
-    const auto frame=held?arcade_mode::native_wallplant_hold_context(held.native.owner,now):arcade_mode::NativeInputFrame{};
+    const auto frame=held?wallplant_hold_context(held.native.owner,now):arcade_mode::NativeInputFrame{};
     auto& state=source_state();
     if(state.busy.test_and_set(std::memory_order_acquire))return false;
     SourceBusyScope scope{state.busy};
@@ -2971,7 +3019,7 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     if(wallplant_hold_core.load(std::memory_order_acquire)) {
         const auto held=arcade_mode::wallplant_runtime::held_command();
         if(held && held.native.owner.rig==rig && held.native.owner.context==context)
-            hold_frame=arcade_mode::native_wallplant_hold_context(held.native.owner,hold_now);
+            hold_frame=wallplant_hold_context(held.native.owner,hold_now);
     }
     if (!state.initialized.load(std::memory_order_acquire) || !state.velocity_guard_active.load(std::memory_order_acquire) ||
         state.busy.test_and_set(std::memory_order_acquire)) return false;
@@ -3058,13 +3106,54 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
 // Called after the fingerprinted AIR position preparation and before its
 // caller publishes the reference or invokes the native drive. The query,
 // journaled A claim and existing physical hold commit share this call stack.
+void observe_prepared_contact(const control_observer::Observation& observation) noexcept {
+    arcade_mode::wallplant_runtime::observe_external(observation.frame);
+}
+control_program::PreparedMotionResult apply_prepared_contact(
+        const control_program::PreparedMotionExecution& execution,std::uintptr_t rig,
+        std::uintptr_t caller,void*) noexcept {
+    using Result=control_program::PreparedMotionResult;
+    if(prepared_contact_execution || arcade_mode::enabled() || competition_stock_physics())return Result::refused;
+    prepared_contact_motion::Request request;
+    static_cast<control_program::PreparedMotionParameters&>(request)=execution.parameters;
+    request.input=execution.request;
+    prepared_contact_motion::Prepared prepared;
+    const auto result=prepared_contact_motion::prepare(execution,request,rig,caller,prepared);
+    if(result==prepared_contact_motion::Result::waiting)return Result::waiting;
+    if(result!=prepared_contact_motion::Result::ready)return Result::refused;
+    // The query scope is closed before any physical operation. Validate the
+    // actual native state once more; no synthetic frame or live state override.
+    NoBailSkater owner{};
+    const auto sample=control_observer::sample(owner);
+    const arcade_mode::WallplantExecutionProof proof{execution.frame,sample,false};
+    if(!arcade_mode::wallplant_execution_current(proof,execution.frame.owner,sample,GetTickCount64()) ||
+       arcade_mode::NativeInputOwner{owner.base,owner.entity,owner.core,owner.context,owner.rig}!=execution.frame.owner ||
+       owner.rig!=rig ||
+       !control_observer::add_listener(observe_prepared_contact))return Result::refused;
+    const auto token=arcade_mode::wallplant_runtime::adopt_prepared(prepared,request);
+    if(!token)return Result::refused;
+    struct End {
+        std::uint64_t token;
+        ~End(){prepared_contact_execution=nullptr;arcade_mode::wallplant_runtime::end_motion(token);}
+    } end{token};
+    prepared_contact_execution=&execution;
+    const auto probe=arcade_mode::wallplant_runtime::writer_probe();
+    const WallplantHandoff handoff{proof,probe,{},execution.request.binding.session,0,token};
+    if(probe.motion==token && probe.input==execution.request.sequence &&
+       arcade_wallplant_enter_hold(handoff,owner.core))return Result::submitted;
+    arcade_mode::wallplant_runtime::cancel_external();
+    return Result::refused;
+}
 void wallplant_admit_motion(std::uintptr_t rig,std::uintptr_t caller) noexcept {
-    if(competition_stock_physics() || !arcade_mode::enabled() ||
-       wallplant_hold_core.load(std::memory_order_acquire))return;
+    if(competition_stock_physics() || wallplant_hold_core.load(std::memory_order_acquire))return;
     SourceLastError error;
     try {
         NoBailSkater owner{};
         if(!no_bail_skater(owner) || owner.rig!=rig || caller!=owner.base+spawn::air_position_return)return;
+        if(!arcade_mode::enabled()) {
+            control_program::execute_prepared_motion(owner.core,rig,caller,GetTickCount64(),apply_prepared_contact,nullptr);
+            return;
+        }
         arcade_mode::wallplant_runtime::MotionDiagnostic diagnostic{};
         struct Report {
             arcade_mode::wallplant_runtime::MotionDiagnostic& value;
@@ -3113,7 +3202,7 @@ void wallplant_prepared_target(std::uintptr_t rig,float seconds,bool world_refer
     const auto held=released?arcade_mode::wallplant_runtime::latest_completed():arcade_mode::wallplant_runtime::held_command();
     if(!held || held.native.owner.rig!=rig)return;
     std::uint64_t now=GetTickCount64();
-    const auto frame=arcade_mode::native_wallplant_hold_context(held.native.owner,now);
+    const auto frame=wallplant_hold_context(held.native.owner,now);
     auto& state=source_state();
     if(!state.initialized.load(std::memory_order_acquire) ||
        !state.velocity_guard_active.load(std::memory_order_acquire) ||
@@ -3290,7 +3379,7 @@ void wallplant_prepared_air_position(std::uintptr_t rig,std::uintptr_t caller) {
     if(!held || held.native.owner.rig!=rig ||
        caller!=held.native.owner.base+spawn::air_position_return)return;
     auto now=GetTickCount64();
-    const auto frame=arcade_mode::native_wallplant_hold_context(held.native.owner,now);
+    const auto frame=wallplant_hold_context(held.native.owner,now);
     if(!frame.valid || frame.state!=201)return;
     // AIR201 prepares its target from the authored flight curve, not through
     // ground preparation. Replace the same coherent triplet before the native
@@ -3317,7 +3406,7 @@ void wallplant_prepare_board_drive(std::uintptr_t rig,std::uintptr_t caller) noe
         caller!=held.native.owner.base+spawn::air_drive_return &&
         caller!=held.native.owner.base+spawn::air_position_drive_return))return;
     auto now=GetTickCount64();
-    const auto frame=arcade_mode::native_wallplant_hold_context(held.native.owner,now);
+    const auto frame=wallplant_hold_context(held.native.owner,now);
     auto& state=source_state();
     if(!state.initialized.load(std::memory_order_acquire) ||
        !state.velocity_guard_active.load(std::memory_order_acquire) ||

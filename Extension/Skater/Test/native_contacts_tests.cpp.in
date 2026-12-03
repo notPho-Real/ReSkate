@@ -87,9 +87,14 @@ void receive(std::uint64_t token,const service::Snapshot& value) noexcept {
     check(service::riding_support(token,test_io::owner,test_io::clock).serial==value.serial,
         "completed callback can reenter without deadlock");
 }
-void fingerprints(bool components) {
+void fingerprints(bool components,bool requests) {
     using test_io::put;const auto base=test_io::owner.base;
     for(const auto& pin:c::board_contracts)put(base+pin.rva,pin.bytes);
+    if(requests) {
+        for(const auto& pin:c::collision_contracts)put(base+pin.rva,pin.bytes);
+        for(const auto& pin:c::impact_contracts)put(base+pin.rva,pin.bytes);
+        for(const auto& pin:game::build::v20260929::no_bail::body_contact_contracts)put(base+pin.rva,pin.bytes);
+    }
     for(const auto& pin:b::contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:game::build::v20260929::contact_material::contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:game::build::v20260929::physics_owner::contracts)put(base+pin.rva,pin.bytes);
@@ -97,6 +102,33 @@ void fingerprints(bool components) {
     for(const auto& pin:{game::build::v20260929::remote_collision::shape_valid,
             game::build::v20260929::remote_collision::body_valid,r::shape_in_categories,c::motion_fixed_contract})
         put(base+pin.rva,pin.bytes);
+}
+void request_checks(bool authenticated) {
+    namespace bail=dingosdk::game::build::v20260929::no_bail;
+    using test_io::put;
+    const auto saved=test_io::bytes;const auto owner=test_io::owner;
+    constexpr std::uintptr_t collector=0x880000;
+    for(unsigned fault=0;fault<9;++fault) {
+        test_io::bytes=saved;test_io::owner=owner;test_io::owner_available=true;
+        put(owner.core+c::core_causes,collector);
+        put(collector+c::collector_context,owner.context);
+        std::array<std::uint8_t,c::collector_flag_count> flags{};
+        if(fault==1)flags[34]=1;
+        put(collector+c::collector_flags,flags);
+        put(collector+c::collector_count,std::uint32_t(fault==2?1:0));
+        put(owner.context+bail::body_contact_context_offset,std::uint32_t(
+            fault==3?bail::body_contact_context_mask:fault==4?bail::impact_request_mask:0));
+        put(owner.context+bail::animation_request_offset,std::uint32_t(fault==5?bail::animation_request_mask:0));
+        if(fault==6)put(collector+c::collector_context,owner.context+1);
+        if(fault==7)test_io::bytes.erase(collector+c::collector_flags);
+        if(fault==8)test_io::during_read=[&](std::uintptr_t at) {
+            if(at==owner.context+bail::animation_request_offset){test_io::during_read={};++test_io::owner.rig;}
+        };
+        check(service::motion_uncontested(owner)==(authenticated&&fault==0),
+            "generic admission observes current native causes, impact and animation without a historical mode");
+        test_io::during_read={};
+    }
+    test_io::bytes=saved;test_io::owner=owner;test_io::owner_available=true;
 }
 void fixture() {
     using test_io::put;const auto base=test_io::owner.base;
@@ -319,12 +351,14 @@ int main(int argc,char** argv) {
     check(!service::start(test_io::owner.base) && !test_io::prepares,"wrong executable cannot hook");
     test_io::image_matches=true;
     check(!service::start(test_io::owner.base) && !test_io::prepares,"missing fingerprints cannot hook");
-    const bool components=argc==1;
-    check(components || (argc==2 && std::string_view(argv[1])=="--missing-component-contracts"),"known test mode");
-    fingerprints(components);
+    const std::string_view mode=argc==2?argv[1]:"";
+    check(argc==1 || mode=="--missing-component-contracts" || mode=="--missing-request-contracts","known test mode");
+    const bool components=mode!="--missing-component-contracts",requests=mode!="--missing-request-contracts";
+    fingerprints(components,requests);
     check(service::start(test_io::owner.base) && service::start(test_io::owner.base) &&
         test_io::prepares==1 && test_io::enables==1,"one authenticated original board hook");
     check(!service::start(test_io::owner.base+1),"one supported image");
+    request_checks(requests);
     fixture();query_owner_checks(components);
     if(!components){std::cout<<checks<<" owner capability checks passed\n";return 0;}
     test_io::reads=0;test_io::callback(board,1.f/60,nullptr);

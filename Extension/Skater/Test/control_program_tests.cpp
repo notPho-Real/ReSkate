@@ -506,6 +506,14 @@ void air_motion_cases() {
         check(!program::queue_air_motion("flight",request,126).empty(),"retired input cannot rearm the native transaction");
         fixture::actor_permitted=true;
     }
+    const auto prepared_parameters=[] {
+        program::PreparedMotionParameters result;
+        result.geometry.motion={{.6096f,.6096f,.1f},.20574f,.254f,.1f};
+        result.geometry.anchor={.70104f,.70104f,.1f};result.geometry.minimum_clearance=.6096f;
+        for(auto& ray:result.geometry.floor)ray={{0,.75f,0},{0,-5,0}};
+        result.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
+        result.hold_ms=160;return result;
+    };
     // Both native operations share one reservation, watermark and cancellation
     // path. A callback from the other physics boundary must leave it untouched.
     for(unsigned fault=0;fault<20;++fault) {
@@ -521,10 +529,20 @@ void air_motion_cases() {
                 std::uintptr_t rig,std::uintptr_t caller,void* user) noexcept {
             auto& result=*static_cast<Capture*>(user);
             ++result.calls;result.execution=execution;result.rig=rig;result.caller=caller;
+            check(execution.parameters.hold_ms==160 && execution.parameters.response.vertical_speed==12.7f &&
+                execution.parameters.geometry.motion.patch.half_width==.6096f,
+                "original preparation receives immutable parameters from the same owned queue");
             return result.accept?program::PreparedMotionResult::submitted:program::PreparedMotionResult::refused;
         };
-        check(program::queue_prepared_motion("flight",request,120).empty(),
+        auto invalid=prepared_parameters();invalid.hold_ms=1001;
+        check(!program::queue_prepared_motion("flight",request,invalid,120).empty(),
+            "invalid contact parameters cannot spend original input");
+        auto parameters=prepared_parameters();
+        check(program::queue_prepared_motion("flight",request,parameters,120).empty(),
             "original input queues a preparation reservation without a native write");
+        parameters.hold_ms=200;parameters.response.vertical_speed=9;
+        check(!program::queue_prepared_motion("flight",request,parameters,120).empty(),
+            "a duplicate request cannot replace pending response parameters");
         check(!program::queue_air_motion("flight",motion,120).empty(),
             "trajectory cannot compete with the same program preparation reservation");
         air_writer_calls=0;
@@ -568,12 +586,14 @@ void air_motion_cases() {
                 seen.request.valid_until==160 && seen.request.binding==request.binding &&
                 seen.request.cancel_controls==request.cancel_controls && seen.source.step==2 &&
                 seen.source.position==std::array<float,3>{44,55,66} && seen.source.velocity==fixture::motion_velocity &&
+                seen.pressed_at==120 && seen.press_frame.owner==request.binding.owner &&
+                seen.press_frame.sampled_at==110 && seen.input.known && seen.input.at==120 &&
                 capture.rig==5 && capture.caller==77,
                 "fixed preparation consumer receives immutable original request, motion and callsite");
         }
         program::execute_prepared_motion(3,5,77,at+1,writer,&capture);
         check(capture.calls==((accepted || fault==8)?1u:0u),"preparation cannot replay after writer failure or success");
-        check(!program::queue_prepared_motion("flight",request,126).empty(),
+        check(!program::queue_prepared_motion("flight",request,prepared_parameters(),126).empty(),
             "spent input cannot rearm the preparation after native refusal");
         fixture::actor_permitted=true;
     }
@@ -592,7 +612,7 @@ void air_motion_cases() {
                 "geometry wait cannot renew the edge deadline or replace the original motion source");
             return program::PreparedMotionResult::waiting;
         };
-        check(program::queue_prepared_motion("flight",request,120).empty(),"prepared query waits for actual geometry");
+        check(program::queue_prepared_motion("flight",request,prepared_parameters(),120).empty(),"prepared query waits for actual geometry");
         for(unsigned at=121;at<160;at+=1000/hz) {
             fixture::step(at);
             program::execute_prepared_motion(3,5,77,at,query,&waiting);
@@ -604,7 +624,7 @@ void air_motion_cases() {
         check(count>0 && waiting.calls==count &&
             program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::refused,
             "30/60/120 Hz geometry waits stop at the same original deadline");
-        check(!program::queue_prepared_motion("flight",request,161).empty(),
+        check(!program::queue_prepared_motion("flight",request,prepared_parameters(),161).empty(),
             "query exhaustion cannot replay its consumed original input");
     }
     {

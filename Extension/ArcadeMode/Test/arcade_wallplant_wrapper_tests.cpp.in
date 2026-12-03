@@ -10,6 +10,7 @@
 #include "Engine/Game/Abi/orientation_target.h"
 #include "Extension/Trainer/trainer_jump.h"
 #include "Extension/Skater/native_trajectory.h"
+#include "Extension/Skater/control_program.h"
 #include <atomic>
 #include <algorithm>
 #include <cstring>
@@ -600,12 +601,16 @@ void run(){
 }
 }
 namespace physical_cleanup_route {
+bool program_live{},program_permitted=true;
+bool prepared_contact_authority(std::uint64_t&){return program_permitted;}
 namespace arcade_mode {
 using WallplantHoldContinuity=dingosdk::arcade_mode::WallplantHoldContinuity;
 using Command=dingosdk::arcade_mode::WallplantCommand;
 namespace wallplant_runtime {
 Command held;
 Command held_command(){return held;}
+bool external_active(){return program_live;}
+void cancel_external(){program_live=false;held={};}
 }
 }
 using NoBailSkater=dingosdk::arcade_mode::NativeInputOwner;
@@ -625,7 +630,7 @@ bool no_bail_skater(NoBailSkater& out){out=fixture_owner;return owner_present;}
 void wallplant_hold_cancel(const char* reason,std::uint64_t){cancelled=reason;drive.stop();fixture_hold={};}
 @wallplant_wrapper_physical_cleanup@
 void reset(){
- fixture_state.busy.clear();drive={};fixture_hold={};cancelled.clear();clock_ms=100;owner_present=true;
+ fixture_state.busy.clear();drive={};fixture_hold={};cancelled.clear();clock_ms=100;owner_present=true;program_live=false;program_permitted=true;
  fixture_owner={1,2,3,4,5};fixture_hold.owner=fixture_owner;fixture_hold.started=100;
  fixture_hold.command.motion.ready=true;fixture_hold.command.input_sequence=7;fixture_hold.command.contact=8;
  fixture_hold.command.native.physics_seconds=1.f/30.f;
@@ -649,6 +654,11 @@ void run(){
         "withdrawn, expired, stale-owner or invalid-clock hold removes its physical joint");
   wallplant_cleanup_physical_drive();check(drive.stops==1,"completed cleanup is not replayed");
  }
+ reset();program_live=true;program_permitted=false;wallplant_cleanup_physical_drive();
+ check(drive.stops==1&&!program_live&&!fixture_hold.command,
+       "lost plugin authority withdraws its runtime before removing the native joint");
+ reset();program_live=true;wallplant_cleanup_physical_drive();
+ check(drive.stops==0&&fixture_hold.command,"current plugin authority preserves the owned physical hold");
  reset();fixture_hold={};wallplant_cleanup_physical_drive();
  check(drive.stops==1,"entry failure without a fixture_hold still services owned-resource cleanup");
  reset();fixture_state.busy.test_and_set();clock_ms=400;wallplant_cleanup_physical_drive();
@@ -812,6 +822,9 @@ void original(std::uintptr_t,float seconds){++originals;passed_seconds=seconds;s
 void original_position(std::uintptr_t rig,const std::array<float,4>* position){
  check(rig==2&&position,"position preparation forwards native arguments");++originals;stored=prepared;}
 bool original_drive(std::uintptr_t rig){check(rig==2,"drive forwards same rig");++drives;consumed_target=board_target;return true;}
+auto wallplant_hold_context(const dingosdk::arcade_mode::NativeInputOwner& owner,std::uint64_t& now) {
+ return arcade_mode::native_wallplant_hold_context(owner,now);
+}
 void wallplant_read_current_intent(arcade_mode::AirMotionIntent&,std::uint64_t&,std::uint64_t generation){
  source_require(generation==1,"drive_intent");
 }
@@ -1653,6 +1666,7 @@ using dingosdk::arcade_mode::wallplant_release_velocity_current;
 struct AirMotionIntent{bool enabled{};std::uint64_t generation{},sampled_at{};};
 NativeInputFrame native_wallplant_hold_context(const NativeInputOwner&,std::uint64_t){return fixture_frame;}
 namespace wallplant_runtime {
+bool external_active(){return false;}
 Command held_command(){return fixture_hold.command;}
 Command latest_completed(){return fixture_release.release.command;}
 bool hold_current(const Command&,std::uint64_t&,const NativeInputFrame&,bool*){
@@ -1668,6 +1682,10 @@ bool read_arcade_air(arcade_mode::AirMotionIntent& out,void*,void*){
  return true;
 }
 bool multiplayer_session_active(){return session;}
+std::optional<dingosdk::control_program::MotionAuthority> prepared_contact_authority(std::uint64_t&){return std::nullopt;}
+auto wallplant_hold_context(const dingosdk::arcade_mode::NativeInputOwner& owner,std::uint64_t& now) {
+ return arcade_mode::native_wallplant_hold_context(owner,now);
+}
 @wallplant_wrapper_intent_snapshot@
 bool no_bail_skater(NoBailSkater& out){out={};if(!current_owner)out.context=99;return true;}
 struct SourceReader {
@@ -2012,11 +2030,22 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& h,std::uintptr_t core){
        "motion entry uses its actual callback fixture_token rather than a fabricated collision or chooser ticket");
  sequence.push_back("enter");++entries;return entry_result;
 }
+unsigned program_admissions{};
+std::uint64_t GetTickCount64(){return 1000;}
+void apply_prepared_contact(){}
+namespace control_program {
+void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
+        std::uint64_t now,void(*)(),void*) {
+ check(core==fixture_owner.core&&rig==fixture_owner.rig&&caller==fixture_owner.base+spawn::air_position_return&&now==1000,
+       "standalone dispatch retains exact native callback and owner");
+ ++program_admissions;
+}
+}
 @wallplant_wrapper_motion_admission@
 void run(){
  auto& last_report=arcade_mode::wallplant_runtime::last_report;
  for(unsigned fault=0;fault<24;++fault){
-  sequence.clear();entries=ends=reports=0;entry_result=true;query_throws=false;last_report={};stock=false;enabled=owner_valid=uncontested=authorized=readable=claim=true;
+  program_admissions=0;sequence.clear();entries=ends=reports=0;entry_result=true;query_throws=false;last_report={};stock=false;enabled=owner_valid=uncontested=authorized=readable=claim=true;
   fixture_animation=0;fixture_token=7;wallplant_hold_core=0;fixture_execution={};
   auto& f=fixture_execution.native;f.valid=f.airborne=true;f.owner={1,2,3,4,5};f.state=201;
   f.owner_generation=1;f.physics_step=10;f.sampled_at=1000;f.airborne_episode=1;
@@ -2046,6 +2075,7 @@ void run(){
   if(fault==22)query_throws=true;
   if(fault==23)probe.input=0;
   wallplant_admit_motion(rig,caller);
+  check(program_admissions==(fault==2?1u:0u),"legacy OFF routes only the authenticated callback to the owned program");
   check(entries==((fault==0 || fault==21)?1u:0u),"actual admission wrapper rejects foreign callers, faults, stale proof and missing fresh A");
   check(ends==((fault==0 || fault>=17)?1u:0u),"every begun callback scope retires even when input or entry validation fails");
   check(reports==((fault>=1 && fault<=6)?0u:1u),"only locally identified AIR callers enqueue an observation");

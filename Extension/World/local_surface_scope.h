@@ -49,6 +49,7 @@ bool visit(const skater_control::Frame& original,Visitor visitor,void* user) noe
 // original observation and measured board/root positions. No Lua runs here.
 struct PreparedMotion {
     surface_probe::Vec root{},board_offset{},up{},velocity{};
+    std::uint64_t started_at{}; // Original native scope entry; never renewed after queries.
 };
 using MotionVisitor=bool (*)(void*,const Api&,const Context&,const PreparedMotion&) noexcept;
 bool visit_prepared_motion(const skater_control::Frame& original,std::uintptr_t rig,

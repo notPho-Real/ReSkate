@@ -1,3 +1,4 @@
+#include "Engine/Game/Skater/contact_requests.h"
 // Compose the actual collector lifetime and response consumer. Native reads
 // are controlled here; these tests cannot establish gameplay acceptance.
 #include "Engine/Game/Build/20260929/no_bail.h"
@@ -29,6 +30,7 @@ namespace {
 using namespace dingosdk::arcade_mode;
 using namespace dingosdk::arcade_mode::native_wall_contact;
 using dingosdk::NoBailSkater;
+namespace skater_control=dingosdk::skater_control;
 namespace game=dingosdk::game;
 namespace c=dingosdk::game::build::v20260929::arcade_wall_contact;
 namespace b=dingosdk::game::build::v20260929::skater_body;

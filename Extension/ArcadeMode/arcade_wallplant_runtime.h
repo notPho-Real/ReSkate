@@ -4,9 +4,20 @@
 #include "arcade_wallplant_geometry_admission.h"
 
 namespace dingosdk::surface_probe { template<class Context> struct Api; }
+namespace dingosdk::control_program { struct PreparedMotionRequest; }
+namespace dingosdk::prepared_contact_motion { struct Prepared;struct Request; }
 namespace dingosdk::arcade_mode { using SurfaceGeometryNativeApi = surface_probe::Api<SurfaceGeometryContext>; }
 
 namespace dingosdk::arcade_mode::wallplant_runtime {
+// Private migration bridge into the one existing physical hold. Only the
+// fixed original-preparation consumer may supply this authenticated result;
+// plugins cannot construct native geometry or invoke these functions.
+bool external_active() noexcept;
+bool external_input(control_program::PreparedMotionRequest&) noexcept;
+std::uint64_t adopt_prepared(const prepared_contact_motion::Prepared&,
+    const prepared_contact_motion::Request&) noexcept;
+void observe_external(const NativeInputFrame&) noexcept;
+void cancel_external() noexcept;
 // Observation only. The caller fills this receipt without logging or taking a
 // diagnostic lock; enqueue only after its admission decision and scope teardown.
 struct MotionDiagnostic {

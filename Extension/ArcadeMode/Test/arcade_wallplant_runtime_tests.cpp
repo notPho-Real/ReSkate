@@ -109,7 +109,7 @@ using namespace dingosdk::arcade_mode;
 using namespace dingosdk::arcade_mode::wallplant_runtime;
 using fixture::check;
 WallplantCommand setup() {
-    cancel();fixture::now=1000;fixture::hit_current=true;fixture::race_cancel=false;
+    cancel_external();cancel();fixture::now=1000;fixture::hit_current=true;fixture::race_cancel=false;
     fixture::begins=fixture::releases=fixture::cancels=0;fixture::released_identity=0;
     std::lock_guard lock(mutex);
     interrupt.store(false);stop_pose.store(false);hold_stop={};hold_play={};
@@ -324,6 +324,103 @@ void motion_admission_checks() {
     }
     fixture::motion_geometry=fixture::geometry_mode=false;
 }
+void prepared_owner_checks() {
+    using namespace dingosdk;
+    for(unsigned fault=0;fault<16;++fault) {
+        setup();cancel();in_flight={};candidate={};pending={};raw={};
+        fixture::geometry_mode=fixture::motion_geometry=true;fixture::clearance_policy=false;
+        fixture::rejected_shape=0;fixture::changed_adjacent_owner=false;
+        NativeInputState tracker;NativeRequestSample sample{};sample.valid=true;
+        sample.state=100;sample.crouch_mode=1;sample.words[1]=0x8000;
+        tracker.observe(950,{1,2,3,4,5},sample,{},false,1.f/30);
+        sample.state=201;sample.crouch_mode=2;sample.words[1]=0;
+        auto f=tracker.observe(990,{1,2,3,4,5},sample,{},false,1.f/30);
+        check(f.airborne_started_known,"prepared fixture has an observed native takeoff");
+        prepared_contact_motion::Request req;
+        req.input={{1,1,f.owner_generation,0,f.owner},12,20,f.physics_step,1150,0x3e030};
+        req.geometry.motion={{.6096f,.6096f,.1f},.20574f,.254f,.1f};
+        req.geometry.anchor={.70104f,.70104f,.1f};req.geometry.minimum_clearance=.6096f;
+        for(auto& ray:req.geometry.floor)ray={{0,.75f,0},{0,-5,0}};
+        req.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
+        req.hold_ms=160;
+        prepared_contact_motion::Prepared prepared;
+        prepared.input.request=req.input;prepared.input.frame=f;
+        prepared.input.press_frame=f;prepared.input.pressed_at=1000;
+        prepared.context={{f.owner.base,f.owner.entity,f.owner.core,f.owner.context,f.owner.rig},skater_control::ControlObservation::from_frame(f),
+            8,7,1,9,f.owner_generation,surface_probe::Phase::motion_admission};
+        prepared.measured={{.4f,2,0},{0,0,0},{0,1,0},{-12,-2,0},1000};
+        prepared.started_at=prepared.sampled_at=1000;prepared.hold_ms=160;
+        auto& wall=prepared.geometry.wall;
+        wall.context=prepared.context;wall.valid=true;wall.queried_at=1000;wall.point={0,2,0};
+        wall.query_normal={1,0,0};wall.body={7,10,1};
+        wall.world_owner={{7,70,50331648},77,69,50331648,0,1234};
+        auto& floor=prepared.geometry.floor;floor=wall;floor.point={0,0,0};
+        floor.body={7,20,1};floor.body_owner=4321;
+        floor.world_owner={{7,80,50331648},88,79,50331648,1,4321};
+        fixture::wall.body=wall.body;fixture::wall.world_owner=wall.world_owner;
+        fixture::clearance_result.body=floor.body;fixture::clearance_owner=floor.world_owner;
+        prepared.geometry.valid=prepared.geometry.anchor.valid=true;
+        prepared.geometry.anchor.target=prepared.measured.root;prepared.geometry.clearance=2;
+        prepared.response=body_motion::horizontal_response(req.response,wall.query_normal,
+            prepared.measured.velocity,prepared.measured.velocity,false);
+        if(fault==1)++req.input.binding.epoch;
+        if(fault==2)fixture::now=1035;
+        if(fault==3)fixture::hit_current=false;
+        if(fault==4)++prepared.context.world_generation;
+        if(fault==5)prepared.input.frame.airborne_started_known=false;
+        if(fault==6)prepared.started_at=1001;
+        if(fault==7)prepared.input.pressed_at=989;
+        if(fault==8)++floor.world_owner.generation;
+        if(fault==9)++wall.world_owner.generation;
+        if(fault==10)permitted=true;
+        if(fault==11)prepared.hold_ms=159;
+        if(fault==12)prepared.geometry.anchor.valid=false;
+        if(fault==13)floor.queried_at=1001;
+        const auto token=adopt_prepared(prepared,req);
+        check(bool(token)==(fault==0 || fault>=14),"only authenticated unexpired preparation acquires the existing hold runtime");
+        if(token) {
+            const auto probe=writer_probe();
+            check(probe.motion==token && probe.input==20 && !probe.raw,
+                "adoption retains original input and motion identity without inventing a collision");
+            check(!adopt_prepared(prepared,req),"preparation cannot be replayed while its motion scope is active");
+            auto velocity=prepared.measured.velocity;if(fault==14)velocity={12,-2,0};
+            const auto command=consume(fixture::now,f,velocity,20);
+            check(bool(command)==(fault!=14),"outward actual body velocity cannot reuse a prepared inward response");
+            if(command) {
+                check(command.hold_duration_ms==160 && command.before==velocity &&
+                    std::abs(command.after[0]-6.285f)<.0001f && std::abs(command.after[1]-12.7f)<.0001f,
+                    "physical command retains selected hold and reflected native response");
+                check(current(command,fixture::now,f,velocity),"unchanged original callback authorizes the physical writer");
+                auto changed=command;changed.after[1]+=1;
+                check(!current(changed,fixture::now,f,velocity),"modified prepared response cannot acquire native drive");
+                if(fault==15)fixture::now=1035;
+                auto now=fixture::now;const bool entered=begin_hold(command,now);
+                check(entered==(fault!=15),"query time and physical acquisition share the original step budget");
+                if(entered) {
+                    end_motion(token);
+                    cancel();tick(1,false);
+                    check(held_command() && external_active() && fixture::begins==0,
+                        "historical mode OFF neither cancels the plugin hold nor starts its optional pose");
+                    for(std::uint64_t at=1033;at<=1132;at+=33) {
+                        ++f.physics_step;f.sampled_at=at;fixture::now=at;observe_external(f);
+                        check(bool(held_command()),"the sole external physics observation preserves physical hold continuity");
+                    }
+                    check(!hold.release_due(1159) && hold.release_due(1160),
+                        "prepared input does not renew the physical hold deadline");
+                    fixture::now=1160;finish_hold(command,true,1160);
+                    check(latest_completed().input_sequence==20 && !held_command(),
+                        "only completed physical hold reports a release receipt");
+                    check(!adopt_prepared(prepared,req),"a completed input cannot replay after the scope ends");
+                    cancel_external();
+                    check(!external_active() && !latest_completed() && !writer_probe().input,
+                        "plugin cancellation removes its input, hold and completion ownership");
+                }
+            }
+            end_motion(token);
+        } else check(!external_active() && !writer_probe().input,"rejected preparation leaves no physical ownership");
+        cancel_external();fixture::motion_geometry=fixture::geometry_mode=false;
+    }
+}
 void motion_scope_clock_checks() {
     // Native b661 attempt 17: previous publication 9450, current callback
     // 9479..9489. These are captured clock values; native geometry is mocked.
@@ -490,6 +587,7 @@ int main(){
     clearance_policy_checks(false);
     motion_diagnostic_checks();
     motion_admission_checks();
+    prepared_owner_checks();
     motion_scope_clock_checks();
     motion_geometry_diagnostic_checks();
     {

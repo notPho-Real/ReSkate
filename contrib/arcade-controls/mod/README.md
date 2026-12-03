@@ -6,6 +6,23 @@ Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
 deferred. The historical C++ mode stays disabled in the migrated package.
 
+The original-AIR physical adapter now carries immutable geometry/response/hold
+parameters with the unified input reservation, closes its borrowed query before
+physical writes, and adopts the result into the existing planted hold/rebound
+driver. Original press and callback deadlines are preserved. Plugin ownership
+is rechecked during hold, release and joint cleanup; historical mode OFF does
+not cancel a different program's hold. These are source/offline results.
+
+A concrete standalone blocker was removed: clean native request observation
+previously required the historical mode's enabled flag. The generic contact
+service now authenticates and reuses the same collector, impact and animation
+checks without enabling that mode or overriding a native collision result.
+Missing fingerprints refuse physical admission while preserving passive reads.
+
+The public permission-bound contact operation and live Luau Wallplant dispatch
+remain to connect; neither mechanic is native-accepted in this candidate.
+Wallplants and Casper remain mandatory owner-playtest and initial POC gates.
+
 Casper is now connected to the live Luau program: original X→Y entry/return and
 X→X Flip, existing controlled native clips, original-step animation timing,
 surface-dependent native resistance, the governing Manual balance and its HUD.

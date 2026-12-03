@@ -702,7 +702,7 @@ bool visit_prepared_motion(const skater_control::Frame& original,std::uintptr_t 
   if(!surface_probe::current(api,context))return false;
   auto& placements=placements_runtime();alignas(16) std::array<float,12> pose{};
   if(!placements.pose || placements.pose(pose.data(),self.query.data())!=pose.data())return false;
-  PreparedMotion motion;motion.root={pose[8],pose[9],pose[10]};motion.up=board.up;motion.velocity=board.velocity;
+  PreparedMotion motion;motion.started_at=now;motion.root={pose[8],pose[9],pose[10]};motion.up=board.up;motion.velocity=board.velocity;
   for(unsigned axis=0;axis<3;++axis) {
    if(!std::isfinite(motion.root[axis]) || std::abs(motion.root[axis])>100000)return false;
    motion.board_offset[axis]=board.point[axis]-motion.root[axis];

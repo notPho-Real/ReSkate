@@ -87,6 +87,7 @@ bool baselined{};
 Status progress{};
 std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
+PreparedMotionParameters prepared_parameters{};
 enum class MotionBoundary { velocity,preparation };
 MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
@@ -1193,12 +1194,16 @@ std::string queue_air_motion(std::string_view owner,const AirMotionRequest& requ
     std::lock_guard lock(mutex);
     return queue_motion_locked(owner,request,MotionBoundary::velocity,now);
 }
-std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,std::uint64_t now) {
+std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,
+        const PreparedMotionParameters& parameters,std::uint64_t now) {
     std::lock_guard lock(mutex);
     AirMotionRequest input{};
     input.binding=request.binding;input.control=request.control;input.sequence=request.sequence;
     input.step=request.step;input.valid_until=request.valid_until;input.cancel_controls=request.cancel_controls;
-    return queue_motion_locked(owner,input,MotionBoundary::preparation,now);
+    if(!parameters.valid())return "invalid bounded contact parameters";
+    auto error=queue_motion_locked(owner,input,MotionBoundary::preparation,now);
+    if(error.empty())prepared_parameters=parameters;
+    return error;
 }
 std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept {
     std::lock_guard lock(mutex);
@@ -1243,8 +1248,10 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
     if(!writer || !air_motion_owner(pending.request,observed.action,owner,now) ||
        !same_air_motion(pending.frame,observed.action))return;
     const auto& request=pending.request;
+    const auto& original=presses.get(request.control).press;
     const PreparedMotionExecution execution{observed.action,pending.source,
-        {request.binding,request.control,request.sequence,request.step,request.valid_until,request.cancel_controls}};
+        {request.binding,request.control,request.sequence,request.step,request.valid_until,request.cancel_controls},
+        original.origin,original.at,captured,prepared_parameters};
     // Keep the program reservation serialized through the fixed native
     // transaction. The writer must not call back into control_program.
     const auto result=writer(execution,rig,caller,user);
