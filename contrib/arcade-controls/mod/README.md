@@ -53,6 +53,9 @@ The SDK also supplies a bounded fresh native-pose snapshot for live seed
 preparation. It observes the body and board without taking the recording slot,
 starting playback or claiming physical support. Live preparation and physical
 execution remain to connect and native-test.
+casper_motion.lua carries the unchanged authored pose controls, generated from
+the same source as the preserved C++ tables. Its 238 scalar comparisons pass;
+this data does not supply physical support or completed native pose solving.
 These are development staging boundaries, not feature deferrals.
 
 Wallplants must preserve physical entry, planted hold, rebound, map-independent

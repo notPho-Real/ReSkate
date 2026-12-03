@@ -1,4 +1,5 @@
 #include "Extension/ArcadeMode/arcade_custom_flatland.h"
+#include "Extension/ArcadeMode/arcade_casper_motion.inl"
 #include <cstdio>
 #include <limits>
 using namespace dingosdk::arcade_mode;
@@ -265,5 +266,29 @@ int main() {
         }
         std::puts("}},");
     }
+    std::puts("},motion={");
+    const auto motion_phase=[](const char* name,std::span<const casper_motion::Key> keys) {
+        std::printf("%s={",name);
+        for(const auto& key:keys) {
+            std::printf("{");
+            std::printf("time=");number(key.time);std::printf(",");
+            std::printf("roll=");number(key.roll);std::printf(",");
+            std::printf("pitch=");number(key.pitch);std::printf(",");
+            std::printf("yaw=");number(key.yaw);std::printf(",");
+            std::printf("lift=");number(key.lift);std::printf(",");
+            std::printf("hip_drop=");number(key.hip_drop);std::printf(",");
+            std::printf("hip_back=");number(key.hip_back);std::printf(",");
+            std::printf("contact=");number(key.contact);std::printf(",");
+            std::printf("front_lift=");number(key.front_lift);std::printf(",");
+            std::printf("back_lift=");number(key.back_lift);std::printf(",");
+            std::printf("front_side=");number(key.front_side);std::printf(",");
+            std::printf("back_side=");number(key.back_side);std::printf(",");
+            std::printf("upper=");number(key.upper);std::printf(",");
+            std::printf("weight=");number(key.weight);std::printf(",");
+            std::printf("},");
+        }
+        std::puts("},");
+    };
+    motion_phase("entry",casper_motion::entry);motion_phase("hold",casper_motion::hold);motion_phase("flip",casper_motion::flip);
     std::puts("}}");
 }

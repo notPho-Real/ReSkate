@@ -12,6 +12,10 @@ class MotionDataTests(unittest.TestCase):
         target = Path(__file__).resolve().parents[3] / "Extension/ArcadeMode/arcade_casper_motion.inl"
         self.assertEqual(compile_motion(json.dumps(self.data)), target.read_text())
 
+    def test_luau_data_matches(self):
+        target = Path(__file__).resolve().parents[2] / "arcade-controls/mod/plugin/casper_motion.lua"
+        self.assertEqual(compile_motion(json.dumps(self.data), "luau"), target.read_text())
+
     def test_rejects_invalid_data(self):
         cases = []
         for value in (float("nan"), float("inf"), 10001):
@@ -24,8 +28,9 @@ class MotionDataTests(unittest.TestCase):
         d = copy.deepcopy(self.data); d["channels"][1] = "bad; identifier"; cases.append(d)
         d = copy.deepcopy(self.data); d["namespace"] = "bad{}"; cases.append(d)
         for data in cases:
-            with self.assertRaises(ValueError):
-                compile_motion(json.dumps(data))
+            for language in ("cpp", "luau"):
+                with self.assertRaises(ValueError):
+                    compile_motion(json.dumps(data), language)
 
 if __name__ == "__main__":
     unittest.main()

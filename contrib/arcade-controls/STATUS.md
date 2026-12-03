@@ -149,6 +149,12 @@ recording slot. The extended actual-production bridge passes 43 checks; API and
 host-fixture compilation passes with warnings as errors. Full Windows host
 execution is pending. This is a source dependency, not Casper gameplay acceptance.
 
+The existing authored pose controls are also generated into casper_motion.lua
+by the same bounded motion-data compiler. All 238 binary32 scalar values match
+the retained compiled C++ tables in the actual Luau VM; all three generator tests
+pass and the historical C++ output is unchanged. No new motion or game asset is
+introduced. This migrates data, not live pose solving or physical support.
+
 Next connections remain live pose authoring, physical balance/drag and native
 scoring for Casper, plus physical query/plant/hold/rebound for Wallplants. Both
 must run in the standalone plugin with historical C++ mode OFF before owner testing.

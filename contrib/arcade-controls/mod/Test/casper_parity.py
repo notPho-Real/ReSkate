@@ -14,7 +14,23 @@ source="local Casper=(function()\n"+(root/"plugin/casper_balance.lua").read_text
 source+="local function require(name) assert(name==\"casper_balance\");return Casper end\n"
 source+="local Phase=(function()\n"+(root/"plugin/casper_phase.lua").read_text()+"\nend)()\n"
 source+="local cases=(function()\n"+reference+"\nend)()\n"
+source+="local Motion=(function()\n"+(root/"plugin/casper_motion.lua").read_text()+"\nend)()\n"
 source+="""
+local scalar=buffer.create(4)
+local motion_checks=0
+for name,keys in cases.motion do
+    assert(#keys==#Motion[name] and table.isfrozen(Motion[name]))
+    for i,key in keys do
+        assert(table.isfrozen(Motion[name][i]))
+        for channel,value in key do
+            buffer.writef32(scalar,0,value)
+            assert(Motion[name][i][channel]==buffer.readf32(scalar,0),"unchanged pose control "..name.."/"..i.."/"..channel)
+            motion_checks+=1
+        end
+    end
+end
+assert(table.isfrozen(Motion))
+print(motion_checks.." authored Casper motion controls preserved; live pose solving remains separate")
 local checks=0
 for i,event in cases.admission do
     assert(Casper.supported(event.context)==event.supported,"support mismatch "..i)
