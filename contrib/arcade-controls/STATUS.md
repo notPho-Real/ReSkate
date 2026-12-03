@@ -6,31 +6,73 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Latest native-tested runtime: 565a3a54844836d0f754e7482f80a6c839ac0865.
-Development [CI 47012240408](https://github.com/notPho-Real/ReSkate/actions/runs/47012240408)
+Latest native-tested runtime: da36a698e74865fdcefe11d333ac7e797b7423c1.
+Development [CI 47019573494](https://github.com/notPho-Real/ReSkate/actions/runs/47019573494)
 passed runtime compilation, 177 Windows preflight tests, targeted/portable checks
 and Deck packaging. This is a development build, not a full integration gate.
 
 | Component | Identity |
 | --- | --- |
-| Runtime artifact | 15676585866 |
-| DLL | 50,164,736 bytes; SHA256 d4e3ad48dfe2ec671b7fe383529b226a44a027df4986676ae6e28e797d51676b |
-| Deck artifact | 15676308670 |
-| Installer | SHA256 2a2b6dccbadd21ec8248d5a550ddc6fb471e7c4602a9f5340c58889699b06b05 |
+| Runtime artifact | 15678943624 |
+| DLL | 50,164,736 bytes; SHA256 22958f116be52d4a19d97781a0e4a994c718712b8d83dd9a5694a7ac3c126d7b |
+| Deck artifact | 15679428358 |
+| Installer | SHA256 2c3e9a0d844738f566b68be8241115ece40b14e416421fa8bbe213fa76fa1a5a |
 | Tested Luau source | 5a9831229db0dd4eec0741e5eb334b22521bac6a |
 | Tested Luau package | 29 files; SHA256 0183afb64f7aec46ecc83ee6ead97f022d3ad487fc4847615f5a4b2c04facff0 |
-| Gameplay source fingerprint | 04a34ffac71180a51e1ad50b42560e13b53ce0b9027c5d31b94ad3a518a824d4 |
+| Gameplay source fingerprint | afb92bf2bfb24475973c9d2cbba3a530e7590d7c29c6986329f41ff32cf5172d |
 
 The installer contains the exact DLL; all 804 source fingerprint inputs were
 checked. The activation-isolation package remains unchanged from AC08/AC09.
 The accepted updater remains unchanged.
 
-**Owner-ready: no.** AC10 acquired the standalone program and pushed, but A/X
-produced no native launch or flip. Historical P50/P51 and AC01–AC03 acceptance
-remains on its exact preserved candidates, not this Luau package. Wallplants and
-Casper are mandatory owner-playtest and initial public POC gates: migrated,
-enabled and native-tested with historical C++ mode OFF. Direct grounded RT
-Switch alone remains deferred.
+**Owner-ready: no.** AC11 confirms standalone acquisition, supported push and
+native Ollie, but not the immediate Kickflip. Historical P50/P51 and AC01–AC03
+acceptance remains on its exact preserved candidates, not this Luau package.
+Wallplants and Casper are mandatory owner-playtest and initial public POC gates:
+migrated, enabled and native-tested with historical C++ mode OFF. Direct grounded
+RT Switch alone remains deferred.
+
+## AC11: native launch restored; follow-up ordering correction
+
+Exact loaded DLL, normal plugin approval, native custom-map identity, supported
+ground setup and both 30 Hz clocks passed with historical C++ gameplay OFF.
+All 6,359 controller events were produced, drained and retained with contiguous
+ordinals, zero drops and no overflow. A held approximately 250 ms and X arrived
+32 ms after release. Unlike AC10, the final controller packets now carry the
+native crouch and pop stick endpoints.
+
+Independent physical samples show 100 → 103 → 200 → 201 → 100, positive vertical
+velocity, approximately 1.115 m of vertical rise and supported return. Native
+selection reports Ollie identity 1; no Kickflip identity 2 was observed. The HUD
+shows Ollie and five points, but this does not establish authoritative combo
+banking. A later input-ownership loss message also remains to attribute; it must
+not be dismissed as menu cleanup without aligned timing evidence.
+
+The fully published native departure sequence passes production replay. Adding
+a temporary action-correlation gap or publication-before-listener ordering
+reproduces a separate dispatch defect: a valid original X was consumed before
+the owned launch listener could validate AIR. The correction retains that
+unconsumed footprint until existing native continuity checks catch up. It
+neither renews expiry nor permits execution with missing observations. Ordinary
+and Nollie identities and an owner-replacement negative control pass. This
+proves the ordering defect offline; AC11 lacks the internal program receipt
+needed to establish that it caused this particular native failure.
+
+Seven focused control/observer/native-request and actual-Luau suites pass.
+Exact-candidate native ascending Flip and continuing ownership remain required.
+Do not rerun the unchanged candidate merely to obtain the same failure.
+
+The worker returned intact plain JSON; the caller incorrectly selected envelope
+decoding. Offline strict decoding recovered the original receipt and screenshot
+without repeating input. This was an observation transport mismatch, not capture
+loss or a gameplay result.
+
+Normal close, first rollback and independent preservation checks passed:
+exact Core 7c2cd257 / DLL 02a21a49, raw profile database/WAL/SHM, launcher
+settings/receipt, plugin metadata and score pack restored; all 222 rollback sets
+preserved. Both processes are stopped and the hardware lease is revoked.
+Closure SHA256:
+76f47323022483fad47355d1f47cc6f39dc2374007b93c21e5e1c4fda8aee6ca.
 
 ## AC10: complete capture; push-to-launch admission isolated
 
@@ -61,7 +103,7 @@ output lease. Eleven focused input/ownership and actual-Luau suites pass.
 Development CI 47018643865 passed targeted Windows and portable checks, but
 Windows preflight rejected a shadowed local name in the new regression fixture
 under /W4 /WX. The test-only name is corrected; runtime behavior is unchanged.
-Windows compilation and native confirmation of this follow-up remain pending.
+Windows compilation passed on da36a698; AC11 confirms the native launch correction above.
 
 AC10 closed and restored exact Core 7c2cd257 / DLL 02a21a49, raw profile
 database/WAL/SHM, launcher settings/receipt, plugin metadata and score pack.
@@ -82,7 +124,7 @@ physical Wallplant and Casper SDK connections.
 
 The activation candidate remains pinned to da36a698e74865fdcefe11d333ac7e797b7423c1,
 development CI 47019573494. Its 177 Windows preflight tests and targeted/portable
-checks pass; runtime packaging remains pending. Subsequent migration source is
+checks, runtime compilation and Deck packaging pass. Subsequent migration source is
 separate from that candidate and has not been native-tested.
 
 Wallplant physical target origin composition now lives in the existing generic
@@ -99,7 +141,12 @@ both mandatory standalone feature acceptance gates remain unfinished.
 A generic `animation.join` API exposes the existing phase-join helper under
 `skater.animation`, preserving the clip quota and starting no playback. The
 plugin fixture adds continuity, board, quota and permission-denial cases; their
-Windows execution remains pending. Local full-plugin compilation is blocked in
+full plugin-fixture execution remains pending. Development CI 47023237977 on
+34a3552147576709423ac7a7dd28871496e26232 passed runtime compilation, 177 preflight
+tests and packaging; that preflight does not execute the full plugin fixture.
+The follow-up also rejects a destination clip whose timeline starts after zero,
+with a synthetic fixture. Both changed translation units compile locally.
+Local full-plugin linking is blocked in
 unchanged console code by missing floating-point `std::from_chars` support.
 This is a build-tool limitation, not a native gameplay result.
 
@@ -125,7 +172,7 @@ checks transport freshness under the observer lock at read time while action
 correlation retains the original physical timestamp. Future action frames remain
 unavailable; the 150 ms limits, owner/bail boundaries and input journal are
 unchanged. Eleven focused ownership, input and Luau suites pass. Exact-candidate
-Windows compilation and native confirmation of this follow-up remain pending.
+Windows compilation passed on da36a698; AC11 confirms the native launch correction above.
 
 Capture produced/drained 6,361 events with zero drops and complete=true, but the
 reader retained only 5,812: ordinals 912–1460 are missing during the blocking

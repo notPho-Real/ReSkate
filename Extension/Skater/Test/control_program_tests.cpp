@@ -1127,6 +1127,58 @@ int main(){
     }
     program::cancel_all();
     setup_ground();
+    // AC11: the native pop selection precedes crouch departure by several
+    // original 30 Hz publications. Replay that lifecycle, not immediate AIR.
+    for(const int pop_id:{1,16})for(unsigned publication_gap=0;publication_gap<4;++publication_gap) {
+        program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
+        skater_control::State native;
+        const std::uint64_t base=290000;
+        const auto publish=[&](unsigned offset,unsigned state,unsigned mode,int id,unsigned stance,unsigned contacts) {
+            skater_control::Sample sample{true,state,mode};
+            sample.words[0]=stance;sample.words[1]=contacts;
+            fixture::observed=native.observe(base+offset,{1,2,3,4,5},sample,{true,id,6},false,1.0f/30.0f);
+            if(publication_gap==3 && state==200)++fixture::observed.owner_generation;
+            if(fixture::listener && !(publication_gap>=2 && state==200))
+                fixture::listener({fixture::rider,{}, {},fixture::observed,base+offset,1.0f/30.0f,false});
+        };
+        publish(0,100,1,-1,0,0xc000);
+        auto combined=launch;combined.rules[0].action=program::Action::select_held;
+        auto follow=definition().rules[0];follow.pattern.required_tags=2;follow.after_release=true;
+        follow.pattern.window_ms=300;combined.rules.push_back(follow);
+        check(program::configure("test",combined,base).empty(),"retained native departure replay configures");
+        program::observe(0,up,base,true);
+        check(program::hold("test",program::Hold::push,true,base+1).empty(),"replay delivers its own push");
+        masked=up;program::mask(0,masked);
+        publish(33,100,1,-1,0x40,0xc000);program::observe(0,a_down,base+34,true);
+        const auto held=program::status("test")->gesture;
+        const program::Decision decision{held.press_sequence,0,held.press_sequence,0,
+            pop_id==16?program::Action::nollie:program::Action::ollie};
+        check(program::decide("test",decision,base+35).empty(),"replay selects the original launch");
+        masked=a_down;program::mask(0,masked);
+        const auto before=fixture::requests;
+        for(unsigned frame=2;frame<=18;++frame) {
+            const unsigned at=frame*33;
+            const unsigned state=at<396?100u:at<495?103u:at<528?200u:201u;
+            const unsigned mode=at<330?1u:at<528?0u:2u;
+            const int id=at<330?-1:pop_id;
+            const unsigned contacts=at<66?0x8000u:at<429?0xc000u:at<495?0x4000u:0u;
+            publish(at,state,mode,id,0,contacts);
+            const auto pad=at<297?a_down:at<330?up:at<429?down:up;
+            if(publication_gap==1 && state==200)fixture::action_published=false;
+            program::observe(0,pad,base+at,true);masked=pad;program::mask(0,masked);
+            if(state==200 && publication_gap) {
+                fixture::action_published=true;
+                if(publication_gap>=2)
+                    fixture::listener({fixture::rider,{}, {},fixture::observed,base+at,1.0f/30.0f,false});
+                program::observe(0,pad,base+at+1,true);masked=pad;program::mask(0,masked);
+            }
+        }
+        check(fixture::requests==before+(publication_gap==3?0u:1u),
+            "only the original owner's native departure may retain its ascending follow-up");
+        if(publication_gap!=3)check(fixture::selection==(pop_id==16?17:2),
+            "replayed follow-up preserves native launch identity");
+    }
+    program::cancel_all();setup_ground();
     check(program::configure("test",launch,300000).empty(),"physics interval fixture configures");
     const auto initial_cursor=program::status("test")->physics_cursor;
     auto page=program::steps("test",std::nullopt,300000);

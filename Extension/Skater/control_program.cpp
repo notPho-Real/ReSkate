@@ -1489,6 +1489,12 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         origin.owner==gesture_origin.owner && origin.owner_generation==gesture_origin.owner_generation &&
         held_stance(origin,true) &&
         origin.airborne_episode==gesture_origin.airborne_episode && origin.air_departure==gesture_origin.air_departure;
+    // A controller poll may see an original physics publication before this
+    // service's listener advances the owned launch. A temporary correlation
+    // gap likewise grants no execution. Keep the original unconsumed footprint
+    // until that callback validates continuity; never renew its input expiry.
+    if(follows_release && (!current.valid ||
+       (launch_release_sent && current.physics_step>launch_frame.physics_step)))return;
     const bool release_air=follows_release && launch_release_sent && launch_jump_observed &&
         current.valid && current.airborne && current.owner==gesture_origin.owner &&
         current.owner_generation==gesture_origin.owner_generation && current.physics_step==launch_frame.physics_step &&
