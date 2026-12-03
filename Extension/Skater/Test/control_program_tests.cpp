@@ -1133,12 +1133,12 @@ int main(){
         program::cancel_all();fixture::action_published=fixture::gesture_permitted=true;
         skater_control::State native;
         const std::uint64_t base=290000;
-        const auto publish=[&](unsigned offset,unsigned state,unsigned mode,int id,unsigned stance,unsigned contacts) {
-            skater_control::Sample sample{true,state,mode};
+        const auto publish=[&](unsigned offset,unsigned replay_state,unsigned mode,int id,unsigned stance,unsigned contacts) {
+            skater_control::Sample sample{true,replay_state,mode};
             sample.words[0]=stance;sample.words[1]=contacts;
             fixture::observed=native.observe(base+offset,{1,2,3,4,5},sample,{true,id,6},false,1.0f/30.0f);
-            if(publication_gap==3 && state==200)++fixture::observed.owner_generation;
-            if(fixture::listener && !(publication_gap>=2 && state==200))
+            if(publication_gap==3 && replay_state==200)++fixture::observed.owner_generation;
+            if(fixture::listener && !(publication_gap>=2 && replay_state==200))
                 fixture::listener({fixture::rider,{}, {},fixture::observed,base+offset,1.0f/30.0f,false});
         };
         publish(0,100,1,-1,0,0xc000);
@@ -1150,23 +1150,23 @@ int main(){
         check(program::hold("test",program::Hold::push,true,base+1).empty(),"replay delivers its own push");
         masked=up;program::mask(0,masked);
         publish(33,100,1,-1,0x40,0xc000);program::observe(0,a_down,base+34,true);
-        const auto held=program::status("test")->gesture;
-        const program::Decision decision{held.press_sequence,0,held.press_sequence,0,
+        const auto replay_gesture=program::status("test")->gesture;
+        const program::Decision decision{replay_gesture.press_sequence,0,replay_gesture.press_sequence,0,
             pop_id==16?program::Action::nollie:program::Action::ollie};
         check(program::decide("test",decision,base+35).empty(),"replay selects the original launch");
         masked=a_down;program::mask(0,masked);
         const auto before=fixture::requests;
         for(unsigned frame=2;frame<=18;++frame) {
             const unsigned at=frame*33;
-            const unsigned state=at<396?100u:at<495?103u:at<528?200u:201u;
+            const unsigned replay_state=at<396?100u:at<495?103u:at<528?200u:201u;
             const unsigned mode=at<330?1u:at<528?0u:2u;
             const int id=at<330?-1:pop_id;
             const unsigned contacts=at<66?0x8000u:at<429?0xc000u:at<495?0x4000u:0u;
-            publish(at,state,mode,id,0,contacts);
+            publish(at,replay_state,mode,id,0,contacts);
             const auto pad=at<297?a_down:at<330?up:at<429?down:up;
-            if(publication_gap==1 && state==200)fixture::action_published=false;
+            if(publication_gap==1 && replay_state==200)fixture::action_published=false;
             program::observe(0,pad,base+at,true);masked=pad;program::mask(0,masked);
-            if(state==200 && publication_gap) {
+            if(replay_state==200 && publication_gap) {
                 fixture::action_published=true;
                 if(publication_gap>=2)
                     fixture::listener({fixture::rider,{}, {},fixture::observed,base+at,1.0f/30.0f,false});

@@ -59,6 +59,10 @@ proves the ordering defect offline; AC11 lacks the internal program receipt
 needed to establish that it caused this particular native failure.
 
 Seven focused control/observer/native-request and actual-Luau suites pass.
+Consolidated CI 47028919600 reached Windows preflight but rejected two replay
+locals shadowing earlier fixture variables under /W4 /WX. Their names are
+corrected without runtime changes; the corrected fixture still passes 74,594
+production checks. The replacement consolidated CI remains pending.
 Exact-candidate native ascending Flip and continuing ownership remain required.
 Do not rerun the unchanged candidate merely to obtain the same failure.
 
