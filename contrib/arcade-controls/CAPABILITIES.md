@@ -39,6 +39,23 @@ an independent native fingerprint gate. Legacy callers delegate to the same
 implementation. The actual production reader is covered by recycled-identity,
 foreign-owner, missing-capability and board-association tests.
 
+## Mandatory POC mechanics
+
+Wallplants and Casper are required in the owner-playtest candidate and initial
+public POC. Temporary disabling is limited to activation isolation. Migrate
+existing gameplay policy into Luau and reuse proven native execution through the
+generic SDK; do not redesign either mechanic or weaken physical ownership.
+
+| Required mechanic | Lua ownership | Reused native capability | Required native gate |
+| --- | --- | --- | --- |
+| Wallplant | Qualification, selection and combo policy with existing controls/timing | Authenticated local contacts, map-independent geometry/clearance, trajectory, physical planted hold and rebound | Entry → plant → rebound → airborne trick → combo continuation; conflicts, cancellation and stock restoration |
+| Casper | Trick selection, balance dynamics and presentation with existing controls/scoring | Authenticated native animation, physically supported pose and exclusive balance/action ownership | Entry → sustained controllable balance → exit → trick/Manual continuation and legitimate combo scoring; cancellation and restoration |
+
+Both gates run in the actual standalone plugin with historical C++ mode OFF.
+Rendered pose, velocity impulse, request receipt or a historical native capture
+cannot substitute for migrated physical gameplay. Direct ground RT Switch
+remains the sole agreed major-mechanic deferral.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;
@@ -65,7 +82,8 @@ Complexity describes migration effort, not a delivery promise.
 | Native bool defaults: `native_bool_default.h`, `animation_values.h` | Upstream named descriptor discovery and occupied-page reading | A/B: retain discovery, authenticate defaults only for active-graph listed descriptors; optional provenance exposure | Defaults read-only; an unoccupied allocated page is unknown; globally discovered defaults are not rider observations | Low; observer correctness; SDK 1 |
 | Asset carrier/import and score-asset construction | Upstream boxed-value and mod-merge infrastructure | A/B: keep generic independent-type import only if tests demonstrate gap; C: presentation assets generated from owner install | No extracted game data shipped. Generic resource fixes separate from control APIs | Medium; merge correctness; separate resource PR |
 | HIL, capture queues, actor diagnostics, telemetry, fixture generation | Existing dev tools and test targets | D: private evidence/runner; useful generic diagnostics only behind dev guards, tests beside capability | No research capture on production hot path by default; release-build negative checks | Medium; runtime overhead/security; dev/test PR only |
-| Direct grounded stance-toggle experiment / unsupported Pressure execution | No verified complete actuator in accepted baseline | E: defer; preserve independent source. No fake toggle, ground Revert or unrelated flip | Correct ordinary native stance remains mandatory | Excluded initial POC |
+| Direct grounded stance-toggle experiment | No verified complete actuator in accepted baseline | E: agreed deferral; preserve independent source. No fake toggle or ground Revert | Correct ordinary native stance remains mandatory | Sole agreed major-mechanic deferral |
+| Pressure execution | Exact native mechanism remains unsupported | Preserve classified request and explicit unsupported result; never substitute another launch | Not permission to defer an implemented mechanic | Native mechanism limitation |
 | Historical release tooling, fork CI, local agent config, research/roadmap history | Upstream distribution and contribution rules | D/E: retain on development branch; exclude proposed SDK series and plugin ZIP | Never change accepted updater; package explicit allowlist only | Low; privacy/distribution; packaging only |
 | Unrelated launcher/crash, multiplayer, trainer, profile and editor fixes | Mixed generic changes already in the development history | E for this initial contribution; independently useful fixes may get separate PRs with their tests | Keep in recovery/integration until individually assessed; do not bulk-submit | Separate review; outside control series |
 

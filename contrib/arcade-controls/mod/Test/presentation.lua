@@ -104,11 +104,14 @@ print(tostring(checks).." Luau presentation checks passed")
 -- Actual entry point and native_program module: menu enable must wait until
 -- gameplay owns input, baseline once, and release on OFF/map/unload.
 local function fixture()
-    local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={}}
+    local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={},enabled_logs=0}
     local api={menu={},board={motion=function() return nil end}}
     api.log=function(message,level)
-        check(level=="warn","control refusal uses the normal plugin warning log")
-        table.insert(f.logs,message)
+        check(level=="info" or level=="warn","upstream log(message, level) contract")
+        if level=="info" then
+            check(message=="Controls enabled.","activation reports ownership, not native trick execution")
+            f.enabled_logs+=1
+        else table.insert(f.logs,message) end
     end
     api.on=function(event,callback)
         f.events[event]=f.events[event] or {}
@@ -155,7 +158,7 @@ f.emit("tick");check(f.configures==0 and f.releases==0,"loading the package leav
 render({button="gameplay"});f.emit("tick")
 check(f.configures==0,"menu focus cannot acquire gameplay input")
 f.allowed=true;f.emit("tick")
-check(f.configures==1 and f.enabled,"closing the menu enables the actual Luau program once")
+check(f.configures==1 and f.enabled and f.enabled_logs==1,"closing the menu enables and reports the actual Luau program once")
 f.emit("tick");check(f.configures==1,"ticks cannot reinstall or replay the controller baseline")
 render({button="gameplay"})
 check(not f.enabled and f.releases==1,"OFF releases original control ownership")

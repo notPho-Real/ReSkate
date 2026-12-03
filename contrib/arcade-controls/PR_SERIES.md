@@ -7,6 +7,26 @@ in the PR; it is not a prerequisite to preparing the implementation.
 Not submitted. Based on official main `086fb03ea3ffe416f858fe48c34fcf4bb7aab6aa`.
 The historical integration branch is a working reference, not the PR diff.
 
+## Mandatory contribution and playtest scope
+
+The single Arcade Controls contribution and separately installable plugin include
+Wallplants and Casper. Their migrations are release gates, not optional follow-ups.
+Current disabling is only for native activation isolation. Ground RT Switch is
+the sole agreed major-mechanic deferral.
+
+Wallplant qualification/selection belongs in Luau; existing contact, local
+geometry, trajectory, physical plant and rebound execution remain in reusable
+SDK capabilities. Casper selection, balance and presentation belong in Luau;
+reuse authenticated native animation, physical support and exclusive balance
+ownership. Preserve controls, timing, map independence, scoring and cancellation.
+
+Before owner-ready/public POC status, the actual plugin with historical C++ mode
+OFF must demonstrate physical wallplant and rebound into a trick/combo, plus
+sustained controllable Casper and exit into trick/Manual continuation. Verify
+native scoring, conflicting-action cancellation and stock restoration.
+No render-only pose or generic impulse substitutes for either mechanic.
+Preserve historical source/evidence and reuse its mechanisms without redesign.
+
 ## Architecture cover note
 
 Alternative control systems need physical input history and native action

@@ -28,11 +28,22 @@ requests, bounded native AIR handoff and LB/RB preparation/airborne rotation. So
 cover these connections. They still require exact-package native acceptance;
 a queued request or submission receipt is not proof of successful gameplay.
 
-Direct ground Switch and native Pressure execution are unavailable. Pressure
-requests never silently substitute another launch. Dedicated wallplant/Casper
-policy migration is unfinished; preserved historical
-implementations are not enabled by this package. Native banking, compound
-combos, steering and restoration must be rechecked on the integrated candidate.
+Wallplants and Casper are mandatory in the owner-playtest package and initial
+public POC. Their policy migration is unfinished, and they are temporarily
+disabled only to isolate native activation. This development package is not the
+intended owner deliverable. Both must be enabled and native-tested here with
+the historical C++ mode disabled.
+
+Wallplants must preserve physical entry, planted hold, rebound, map-independent
+eligibility and trick/combo continuation. Casper must preserve authenticated
+animation, sustained controllable physical balance, exit, trick/Manual continuity
+and legitimate native scoring. Both require conflict cancellation and stock
+restoration. Render-only poses and generic velocity impulses are insufficient.
+
+Direct ground RT Switch is the sole agreed major-mechanic deferral. Native
+Pressure execution remains unsupported; classified requests never silently
+substitute another launch. Native banking, compound combos, steering and
+restoration must be rechecked on the integrated candidate.
 
 The 116 Trickpedia entries and 178 recipes describe existing source mappings.
 They do not claim every listed feature is active or native-accepted in this

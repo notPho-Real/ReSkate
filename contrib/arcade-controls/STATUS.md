@@ -31,8 +31,27 @@ The matching package starts OFF. The accepted updater remains unchanged.
 and therefore did not establish migrated gameplay activation or failure.
 Historical P50/P51 and AC01–AC03 acceptance remains on its exact preserved
 candidates; it is not acceptance of the Luau implementation. Dedicated ground
-Switch is independent and deferred. Wallplant/Casper policy migration remains
-disabled in this package.
+Switch is independent and deferred. Wallplants and Casper are **mandatory**
+owner-playtest and initial public POC gates. Their temporary disabling isolates
+activation; it is not a scope deferral. Both must be migrated, enabled and
+native-tested in the standalone Luau package with historical C++ mode OFF.
+
+## Mandatory Wallplant and Casper completion
+
+After the current activation/runner blocker, migrate existing wallplant
+qualification/selection and Casper selection/balance/presentation into Luau.
+Reuse authenticated native contact, geometry, trajectory, planted hold/rebound,
+animation, physical pose and balance ownership through generic SDK interfaces.
+Preserve existing controls, timing, map-independent eligibility, scoring and
+the single input/animation owner. Historical source and native evidence remain
+intact; neither mechanic is replaced with a cosmetic pose or generic impulse.
+
+The actual standalone package must demonstrate wallplant entry, physical plant,
+rebound, airborne trick and combo continuation; Casper entry, sustained
+controllable physical balance, exit and trick/Manual continuation. Both require
+native combo/scoring evidence, conflicting-action cancellation and stock
+restoration with historical C++ mode disabled. Direct ground RT Switch is the
+only agreed major-mechanic deferral. No owner-ready package may omit either.
 
 ## AC07: invalid push prerequisite identified; no gameplay failure inferred
 
@@ -282,7 +301,8 @@ The next candidate validation gate is the exact compiled runtime and actual Luau
 package in game, including native banking, compound combos, ordinary-180 stance,
 steering and restoration. Wallplant/Casper policy migration remains unfinished
 and disabled in this package, with development implementations preserved.
-These optional features are not represented as migrated or accepted. The new API/backend and Luau handoff have no native
+These mandatory features are not yet migrated or accepted; their unfinished
+state blocks owner-playtest and initial public POC readiness. The new API/backend and Luau handoff have no native
 acceptance yet. Dedicated grounded Switch remains independent and is not the
 initial POC gate.
 

@@ -36,6 +36,7 @@ if ready then
         pending_enable=false
         local ok,why=gameplay:start(0)
         startup_error=if ok then nil else tostring(why)
+        if ok then reskate.log("Controls enabled.","info") end
     end)
     reskate.on("level_unloading",function() pending_enable=false end)
     reskate.on("unload",function() pending_enable=false end)
