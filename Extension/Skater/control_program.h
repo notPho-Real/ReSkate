@@ -142,6 +142,7 @@ struct StepPage {
 std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> cursor,std::uint64_t now) noexcept;
 struct Press {
     input::ControlToken control{};
+    std::int16_t direction{}; // Normalized direction at the original physical press.
     std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{},tail{};
     skater_control::Frame origin{},current{},release_origin{};
     Capture capture{};
@@ -169,6 +170,7 @@ struct SupportTurnRequest {
     std::uint64_t sequence{},valid_until{};
     skater_control::RevertSide side{};
     bool reserve{}; // Consume the original edge without starting native execution.
+    std::uint64_t balance_episode{}; // Exact original/current support episode; zero selects landing support.
 };
 // Atomically claims an original captured press and starts the existing bounded
 // native turn, or reserves only that edge until an explicit execution request.

@@ -35,11 +35,19 @@ checks cover 30/60/120 Hz polling, quick input and refused claims. This selector
 is staged until the physical coordinator is connected; it grants no animation,
 support, movement or scoring by itself.
 
-The next concrete connection issue is controller arbitration: the current
-standalone balance definition cancels on Y and dispatches balanced RT directly
-to Pivot. Casper needs its existing X→Y branch and held-trigger rotation
-ownership without allowing either control to cancel support or run a second
-contextual action. The native support/drag and scoring connections remain
+The standalone Pivot selector now runs in Luau. It submits the exact original
+RT sequence, original direction and physical balance episode to the existing
+native turn actuator; the competing automatic balanced-RT rule is removed.
+Production replay passes Manual, both Pivot directions, successor support,
+Ollie/Flip and OFF. Permission/parser fixtures compile locally; Windows and
+exact-candidate native acceptance remain pending.
+
+Casper's preheld-trigger veto and held rotation remainder through exit are now
+Luau policy, with original-input/phase regressions. The next input connection
+issue is Y: the current balance definition still cancels on it, so the X→Y
+branch must gain the original supported reservation before live integration.
+The staged Casper coordinator must also run before Pivot dispatch and preserve
+one contextual owner. The native support/drag and scoring connections remain
 required. Wallplant still needs its geometry/hold/rebound service connection.
 Both remain mandatory enabled native acceptance gates, with the old mode OFF.
 
@@ -2909,3 +2917,16 @@ Remaining: exclusive plugin/session admission through the original input journal
 permission-gated supported-action requests, full gameplay policy wiring, exact
 Windows compilation and native regression of the representative Luau package.
 The preserved native baseline remains untouched.
+
+
+## Exclusive hardware coordination: S28
+
+The independent Switch engineer completed one bounded diagnostic on source
+09c1b12e, DLL 6d24083fd1c2f7bc58c5cbb948a8b60ea7213dfb1f46e4c898964c4591f6eb8c.
+The forward state retained 30 native ticks; the reverse failed its source-profile
+guard after a coordinate-conversion discrepancy. No round-trip or production
+Switch acceptance is claimed. This does not alter the sole agreed mechanic
+deferral. Exact Core 7c2cd257 / DLL 02a21a49, preferences and score pack were
+restored, all 224 predecessors plus the new rollback were retained, both
+processes stopped and hardware authority revoked. Closure SHA256:
+a2cae93da13717ef4a7e882d2ba8f657e9ab41e64873222f237884aa7717abe9.

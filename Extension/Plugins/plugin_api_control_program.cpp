@@ -403,6 +403,7 @@ int press(lua_State* L) {
     field_number(L,"release_at",static_cast<double>(value->release_at));
     field_number(L,"observed_at",static_cast<double>(value->observed_at));
     field_number(L,"control",control);identity(L,"balance_episode",value->balance_episode);
+    field_number(L,"direction",value->direction);
     field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
@@ -690,6 +691,11 @@ int support_turn(lua_State* L) {
         static_cast<std::uint64_t>(until),
         side=="frontside"?skater_control::RevertSide::frontside:skater_control::RevertSide::backside,
         boolean_field(L,1,"reserve")};
+    lua_getfield(L,1,"balance_episode");
+    const bool balanced=!lua_isnil(L,-1);lua_pop(L,1);
+    if(balanced)request.balance_episode=exact_field(L,1,"balance_episode",true);
+    if(request.balance_episode && request.reserve)
+        luaL_argerror(L,1,"an established balance turn cannot reserve landing support");
     if(request.control<4)luaL_argerror(L,1,"turn input must be an original button or trigger");
     return result(L,game_of(plugin).support_input_turn(plugin.id(),request));
 }

@@ -204,3 +204,12 @@ from exact original native-journal presses, retaining physical balance episode,
 owner, contact/action identity, expiry and exclusive claims. It is staged until
 support/drag and contextual trigger arbitration are connected; no native
 acceptance is inferred. Both mandatory mechanics remain in the initial POC.
+
+
+Contextual balance turns now use the existing generic input.program_turn API
+with an exact balance_episode. Original direction is an observation field;
+fixed RT selection is Luau policy. The native actuator, physical support and
+exclusive input claim remain shared. This removes automatic Pivot dispatch
+from the standalone definition so Casper can own its contextual triggers.
+Y reservation, physical drag and the remaining mandatory connections are still
+open; this is source/replay progress, not standalone mechanic acceptance.

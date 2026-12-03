@@ -26,8 +26,46 @@ function Input.new(read,cursor)
 end
 function Input:cancel()
     self.first=nil;self.owner=nil;self.episode=nil;self.phase=nil
+    self.trigger_context=nil;self.held_triggers=0
     -- Subscription positions survive cancellation: held or previously seen
     -- buttons cannot become a fresh branch after a new balance episode.
+end
+-- Preserve the retained native trigger lifetime: preheld triggers veto entry;
+-- rotation triggers remain reserved through a normal exit until release. This
+-- is a request for input arbitration, never permission to write native input.
+function Input:observe_controls(context,phase,original)
+    local c=table.clone(context)
+    local n=c.native
+    local known=original and original.known and original.controls and original.controls.available
+        and original.at<=c.now and c.now-original.at<=150
+    local prior=self.trigger_context
+    if not known or not prior or prior.owner_episode~=n.owner_episode
+        or prior.manual_episode~=c.manual_episode or prior.request_flags~=n.request_flags
+        or prior.manual_pose~=c.manual_pose or c.now<prior.at or c.now-prior.at>150 then
+        self.held_triggers=0
+    end
+    if not known then
+        self.trigger_context=nil;c.enabled=false;c.spin_direction=0;c.branch_ready=false
+        return c,{branch_ready=false,reserve_controls=0}
+    end
+    local held=bit32.band(original.controls.triggers,3)
+    self.held_triggers=bit32.band(self.held_triggers or 0,held)
+    local active=phase~="manual" and phase~="direct_exit"
+    local finishing=not active and held~=0 and held==self.held_triggers
+    if not active and held~=0 and not finishing then c.enabled=false end
+    if not Policy.supported(c) then
+        self.held_triggers=0;self.trigger_context=nil;c.spin_direction=0;c.branch_ready=false
+        return c,{branch_ready=false,reserve_controls=0}
+    end
+    if active then self.held_triggers=held end
+    self.trigger_context={owner_episode=n.owner_episode,manual_episode=c.manual_episode,
+        request_flags=n.request_flags,manual_pose=c.manual_pose,at=c.now}
+    c.spin_direction=if active then (if bit32.band(held,1)~=0 then 1 else 0)
+        -(if bit32.band(held,2)~=0 then 1 else 0) else 0
+    local releasing=not active and self.held_triggers~=0
+    c.branch_ready=(phase=="manual" or phase=="hold") and not releasing
+    return c,{branch_ready=c.branch_ready,
+        reserve_controls=bit32.lshift(self.held_triggers,16),releasing=releasing}
 end
 function Input:poll(context,phase)
     if self.fault then return nil,self.fault end
@@ -51,9 +89,14 @@ function Input:poll(context,phase)
     end
     table.sort(rows,function(left,right) return later(right.sequence,left.sequence) end)
     local n=context.native
-    local ready=Policy.supported(context) and context.playback_available
+    local ready=Policy.supported(context) and context.playback_available and context.branch_ready~=false
         and (phase=="manual" or phase=="hold")
-    if not ready then self:cancel();return nil end
+    if not ready then
+        self.first=nil;self.owner=nil;self.episode=nil;self.phase=nil
+        -- A normal animation phase boundary retires branch prefixes while
+        -- preserving already owned rotation triggers until physical release.
+        return nil
+    end
     if self.owner~=n.owner_episode or self.episode~=context.manual_episode or self.phase~=phase then
         self.first=nil
         self.owner,self.episode,self.phase=n.owner_episode,context.manual_episode,phase

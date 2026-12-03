@@ -119,3 +119,66 @@ do
     input_checks+=1
 end
 print(input_checks.." original-journal Casper branch checks passed; physical connection remains separate")
+
+-- Trigger policy uses original sampled levels, never synthesized press edges.
+for _,trigger in {1,2,3} do
+    local c,rows,claims,add,poll,input=fixture()
+    local function sample(phase,held,at)
+        c.now=at;c.native.sampled_at=at
+        return input:observe_controls(c,phase,{known=true,at=at,
+            controls={available=true,triggers=held}})
+    end
+    local denied,view=sample("manual",trigger,1000)
+    assert(not denied.enabled and not view.branch_ready and view.reserve_controls==0,
+        "preheld trigger cannot start Casper")
+    local free,ready=sample("manual",0,1001)
+    assert(free.enabled and ready.branch_ready)
+    local spinning,owned=sample("hold",trigger,1010)
+    assert(spinning.enabled and owned.branch_ready and owned.reserve_controls==bit32.lshift(trigger,16))
+    assert(spinning.spin_direction==(if trigger==1 then 1 elseif trigger==2 then -1 else 0))
+    local exiting,retained=sample("direct_exit",trigger,1020)
+    assert(exiting.enabled and exiting.spin_direction==0 and retained.releasing and not retained.branch_ready)
+    local manual,release=sample("manual",trigger,1030)
+    assert(manual.enabled and release.releasing and not release.branch_ready,
+        "held rotation input cannot become a fresh Manual command")
+    local final,cleared=sample("manual",0,1040)
+    assert(final.enabled and cleared.branch_ready and cleared.reserve_controls==0)
+    input_checks+=1
+end
+for _,change in {"episode","owner","stance","pose","gap","missing"} do
+    local c,rows,claims,add,poll,input=fixture()
+    local original={known=true,at=1000,controls={available=true,triggers=2}}
+    input:observe_controls(c,"hold",original)
+    c.now=1010;c.native.sampled_at=1010;original.at=1010
+    if change=="episode" then c.manual_episode="999"
+    elseif change=="owner" then c.native.owner_episode="999"
+    elseif change=="stance" then c.native.request_flags=bit32.bxor(c.native.request_flags,0x20)
+    elseif change=="pose" then c.manual_pose="nose_manual"
+    elseif change=="gap" then c.now=1200;c.native.sampled_at=1200;original.at=1200
+    else original.known=false end
+    local context,view=input:observe_controls(c,"manual",original)
+    assert(not context.enabled and view.reserve_controls==0 and not view.branch_ready,
+        "trigger remainder cannot survive "..change)
+    input_checks+=1
+end
+print(input_checks.." total Casper journal/trigger ownership checks passed")
+
+-- Interleaving phase selection with level observation must not drop the
+-- rotation remainder during an authored exit.
+do
+    local c,rows,claims,add,poll,input=fixture()
+    for _,phase in {"hold","flip_exit","direct_exit","manual"} do
+        c.now+=10;c.native.sampled_at=c.now
+        local context,view=input:observe_controls(c,phase,{known=true,at=c.now,
+            controls={available=true,triggers=2}})
+        assert(view.reserve_controls==0x20000)
+        assert(input:poll(context,phase)==nil)
+        if phase=="manual" then
+            add(14,c.now);add(15,c.now+1);c.now+=2;c.native.sampled_at=c.now
+            context,view=input:observe_controls(c,phase,{known=true,at=c.now,
+                controls={available=true,triggers=2}})
+            assert(input:poll(context,phase)==nil and #claims==0,
+                "held rotation remainder blocks a fresh branch until release")
+        end
+    end
+end

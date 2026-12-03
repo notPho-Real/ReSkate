@@ -7202,6 +7202,7 @@ void plugins_claim_original_program_presses() {
     observed.tail=UINT64_MAX;observed.cursor=9007199254740993ULL;observed.sequence=9007199254740993ULL;observed.at=1000;observed.observed_at=1020;
     observed.released=true;observed.release_sequence=UINT64_MAX;observed.release_at=1010;
     observed.balance_episode=9007199254740993ULL;
+    observed.direction=4;
     observed.origin.valid=true;observed.origin.owner_generation=7;
     observed.origin.contact_generation=8;observed.origin.action_generation=9;
     observed.origin.physics_step=10;observed.origin.sampled_at=999;
@@ -7212,6 +7213,7 @@ void plugins_claim_original_program_presses() {
     host.apply({script("press_owner", R"(
         local p=reskate.input.program_press(16)
         assert(p.balance_episode=="9007199254740993")
+        assert(p.direction==4,"direction belongs to the original physical press")
         assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
         assert(p.cursor=="9007199254740993" and p.tail=="18446744073709551615" and not p.lost)
         assert(p.released and p.release_sequence=="18446744073709551615" and p.release_at==1010)
@@ -7689,6 +7691,8 @@ void plugins_request_owned_support_turns() {
         assert(reskate.input.program_turn(request()))
         local reserved=request();reserved.reserve=true
         assert(reskate.input.program_turn(reserved))
+        local balanced=request();balanced.balance_episode="18446744073709551615"
+        assert(reskate.input.program_turn(balanced))
         for _,change in {
             function(d) d.control=3 end,
             function(d) d.control=18 end,
@@ -7702,12 +7706,18 @@ void plugins_request_owned_support_turns() {
             function(d) d.side="switch" end,
             function(d) d.reserve=1 end,
             function(d) d.reserve="true" end,
+            function(d) d.balance_episode=1 end,
+            function(d) d.balance_episode="0" end,
+            function(d) d.balance_episode="01" end,
+            function(d) d.balance_episode="18446744073709551616" end,
+            function(d) d.balance_episode="1";d.reserve=true end,
         } do
             local d=request();change(d);assert(not pcall(reskate.input.program_turn,d))
         end
     )",R"("input.write","skater.control","input","skater.read")")});
     running(host,"turn_owner",environment);
-    check(environment.fake.input_turn_calls==2 && environment.fake.input_turn_request.reserve && environment.fake.input_turn_owner=="turn_owner" &&
+    check(environment.fake.input_turn_calls==3 && !environment.fake.input_turn_request.reserve &&
+        environment.fake.input_turn_request.balance_episode==UINT64_MAX && environment.fake.input_turn_owner=="turn_owner" &&
         environment.fake.input_turn_request.sequence==9007199254740993ULL &&
         environment.fake.input_turn_request.valid_until==1234 &&
         environment.fake.input_turn_request.side==dingosdk::skater_control::RevertSide::backside,
@@ -7719,10 +7729,12 @@ void plugins_request_owned_support_turns() {
             assert(not pcall(reskate.input.program_turn,request()))
             local reserved=request();reserved.reserve=true
             assert(not pcall(reskate.input.program_turn,reserved))
+            local balanced=request();balanced.balance_episode="1"
+            assert(not pcall(reskate.input.program_turn,balanced))
         )",permissions)});
         running(host,"denied_turn",environment);
     }
-    check(environment.fake.input_turn_calls==2,"all four permissions precede native turn admission");
+    check(environment.fake.input_turn_calls==3,"all four permissions precede native turn admission");
 }
 void plugins_select_owned_held_actions() {
     TestEnvironment environment;

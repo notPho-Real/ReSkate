@@ -1485,6 +1485,12 @@ int main(){
             turn.pattern.count=1;turn.pattern.steps[0]={input::ControlSource::triggers,1,input::ControlEdge::press};
             controlled.rules.push_back(turn);
         }
+        const bool script_turn=rate==60;
+        if(script_turn)controlled.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        if(script_turn)std::erase_if(controlled.rules,[](const auto& rule) {
+            return rule.action==program::Action::balance_turn_backside ||
+                rule.action==program::Action::balance_turn_frontside;
+        });
         check(program::configure("test",controlled,base).empty(),"Lua-declared balance and launch share one native input owner");
         program::observe(0,up,base,true);
         auto rt=up;rt.right_trigger=255;
@@ -1538,7 +1544,34 @@ int main(){
             const auto started=at+1;
             auto turn_pad=rt;turn_pad.left_x=backside?-20000:0;
             const auto requests=program::status("test")->requests;
-            program::observe(0,turn_pad,started,true);masked=turn_pad;program::mask(0,masked);
+            program::observe(0,turn_pad,started,true);
+            if(script_turn) {
+                const auto edge=program::press("test",17,0,false,started);
+                check(edge && edge->balance_episode==balance_identity.episode,
+                    "script receives the original physical balance episode");
+                program::SupportTurnRequest request{17,edge->sequence,started+150,
+                    backside?skater_control::RevertSide::backside:skater_control::RevertSide::frontside,
+                    false,balance_identity.episode};
+                auto wrong=request;wrong.balance_episode+=1;
+                check(!program::support_turn("test",wrong,started).empty(),
+                    "script cannot replace the original balance episode");
+                wrong=request;wrong.reserve=true;
+                check(!program::support_turn("test",wrong,started).empty(),
+                    "balance input cannot reserve the landing actuator");
+                check(!program::support_turn("other",request,started).empty(),
+                    "foreign plugin cannot turn another balance owner");
+                // Same physical support may advance before the client callback.
+                publish(started+1,100,nose?0x8000:0x4000);
+                const auto refusal=program::support_turn("test",request,started+1);
+                if(!refusal.empty())std::cerr<<"script turn: "<<refusal<<" episode="<<balance_identity.episode
+                    <<" current="<<program::status("test")->balance.episode<<" supported="
+                    <<program::status("test")->balance.supported<<"\n";
+                check(refusal.empty(),"original balanced input admits the existing actuator after an ordinary step");
+                check(!program::support_turn("test",request,started+1).empty(),
+                    "one script-owned trigger cannot start two turns");
+                program::observe(0,turn_pad,started+1,true);
+            }
+            masked=turn_pad;program::mask(0,masked);
             check(program::status("test")->requests==requests+1 && masked.left_x==((backside!=leading)?32767:-32767) &&
                 !masked.left_y && masked.right_y==(nose?20000:-20000) && !masked.right_trigger,
                 "original trigger direction chooses the mirrored native turn while retaining supported RS");
@@ -1575,7 +1608,12 @@ int main(){
         }
         if(!leading && !nose && rate==60) {
             const auto started=at+1;
-            program::observe(0,rt,started,true);masked=rt;program::mask(0,masked);
+            program::observe(0,rt,started,true);
+            const auto edge=program::press("test",17,0,false,started);
+            check(program::support_turn("test",{17,edge->sequence,started+150,
+                skater_control::RevertSide::frontside,false,balance_identity.episode},started).empty(),
+                "script turn retains the missing-observation negative control");
+            masked=rt;program::mask(0,masked);
             for(unsigned i=1;i<=60;++i) {
                 at=started+static_cast<std::uint64_t>(i)*1000/60;
                 fixture::motion_missing=i==5;

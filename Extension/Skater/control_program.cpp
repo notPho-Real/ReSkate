@@ -957,6 +957,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     }
     Press result;
     result.control=retained.press.token;result.sequence=retained.press.sequence;result.at=retained.press.at;
+    result.direction=retained.press.direction;
     result.release_sequence=retained.release.sequence;result.release_at=retained.release.at;result.observed_at=now;
     result.cursor=retained.press.sequence;result.tail=journal.tail_cursor().after;result.origin=retained.press.origin;result.current=observed.action;
     result.release_origin=retained.release.origin;result.capture=captured;
@@ -1123,7 +1124,7 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
     if(reserved_turn.sequence && !reserved)return "another supported-turn reservation owns the input";
     const auto& original=presses.get(request.control);
     if(original.press.sequence!=request.sequence || (reserved?original.owner!=2:original.owner!=0) ||
-       original.press.balance_episode ||
+       original.press.balance_episode!=request.balance_episode ||
        !original.press.origin.valid || now<original.press.at || request.valid_until<=now ||
        request.valid_until<original.press.at ||
        request.valid_until-original.press.at>definition.balance->air_request_ms)
@@ -1145,6 +1146,30 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
        gesture_playback.busy() || pending_decision.active || repeat_input.live || grab_input.active ||
        rail_input.active || pending_balance.match || !actor::permits_gesture(session,rider))
         return "native supported-turn ownership changed";
+    if(request.balance_episode) {
+        // A script may choose the side/context, but it cannot create balance
+        // authority or reuse a landing edge. Start from the current physical
+        // pose within the original 150 ms input window, preserving contact,
+        // action and stance ownership across intervening ordinary steps.
+        if(request.reserve || request.valid_until-original.press.at>150 ||
+           balance->receipt(now).episode!=request.balance_episode ||
+           !balance_until || now>=balance_until || balance_conflict() ||
+           origin.airborne || current.airborne || origin.state!=100 || current.state!=100 ||
+           origin.mode!=1 || current.mode!=1 || origin.contacts!=current.contacts ||
+           origin.contact_generation!=current.contact_generation ||
+           origin.action_generation!=current.action_generation ||
+           origin.stance_and_push!=current.stance_and_push ||
+           current.physics_step<origin.physics_step)
+            return "original supported balance changed";
+        auto next=*balance;
+        if(!next.start_turn(current,request.side,request.sequence,original.press.at,now))
+            return "native balance support is not available";
+        const auto consume=[&](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);};
+        if(!presses.claim(request.control,2,request.valid_until,now,consume))
+            return "original turn input was already consumed";
+        *balance=next;push_until=0;push_delivered=false;++progress.requests;
+        return {};
+    }
     // Do not suppress any unrelated held command to admit the new action.
     const auto held=static_cast<std::uint32_t>(captured.pad.buttons)|
         (static_cast<std::uint32_t>(captured.controls.triggers)<<16);

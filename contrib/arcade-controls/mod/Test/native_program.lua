@@ -52,8 +52,8 @@ end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==75 and definition.balance.acquisition_ms==1200)
-local rail_at=67
+assert(#definition.rules==66 and definition.balance.acquisition_ms==1200)
+local rail_at=58
 for _,direction in {0,8,2} do
     for _,context in {"airborne","rail","grounded"} do
         local rule=definition.rules[rail_at];rail_at+=1
@@ -65,16 +65,13 @@ end
 assert(definition.rules[30].action=="balance_rear" and definition.rules[30].context=="grounded")
 assert(definition.rules[31].action=="balance_front" and definition.rules[32].context=="airborne")
 assert(definition.rules[30].opposed_axis and definition.rules[30].inclusive_boundary)
-for index,direction in {0,1,2,3,4,6,7,8,9} do
-    local rule=definition.rules[index+33]
-    assert(rule.direction==direction and rule.context=="balanced" and rule.window_ms==150)
-    assert(rule.action==(if direction==1 or direction==4 or direction==7 then
-        "balance_turn_backside" else "balance_turn_frontside"))
-    assert(rule.steps[1].source=="trigger" and rule.steps[1].code==1)
+for _,rule in definition.rules do
+    assert(rule.action~="balance_turn_backside" and rule.action~="balance_turn_frontside",
+        "contextual balanced triggers have one Luau owner")
 end
 local grabs={[0]="basic_bs_grab",[1]="benihana",[2]="tailgrab",[3]="airwalk",
     [4]="melon",[6]="indy",[7]="japan",[8]="nosegrab"}
-at=43
+at=34
 for _,direction in {0,1,2,3,4,6,7,8} do
     for _,context in {"airborne","grounded","rail"} do
         local rule=definition.rules[at];at+=1

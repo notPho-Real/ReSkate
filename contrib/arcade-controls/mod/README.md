@@ -256,3 +256,9 @@ acceptance remain incomplete; the public entrypoint stays presentation-only.
 The staged Casper selector preserves X→Y entry/return and X→X Flip timing in
 the shared input journal. It is not yet connected to live physical execution.
 Casper and Wallplants remain mandatory for the owner-playtest package.
+
+
+Manual Pivot selection now belongs to Luau and calls the shared supported-turn
+SDK with the original RT direction and physical balance episode. This package
+requires the matching updated experimental runtime; it must not be paired with
+an older DLL that only accepts landing turns. Native verification is pending.

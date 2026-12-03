@@ -6,6 +6,7 @@ local PushInput = require("push_input")
 local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
+local BalanceTurnInput = require("balance_turn_input")
 local Selection = require("selection")
 local CameraInput = require("camera_input")
 local VertInput = require("vert_input")
@@ -72,14 +73,6 @@ function Program.definition(controller)
             })
         end
     end
-    for _,direction in {0,1,2,3,4,6,7,8,9} do
-        table.insert(definition.rules,{
-            action=if direction==1 or direction==4 or direction==7 then
-                "balance_turn_backside" else "balance_turn_frontside",
-            context="balanced",direction=direction,priority=2,window_ms=150,
-            steps={{source="trigger",code=1,edge="press"}},
-        })
-    end
     -- These are the existing supported single-press profiles. Up-right's
     -- unsupported Madonna binding stays unavailable; it never becomes another grab.
     for _,direction in {0,1,2,3,4,6,7,8} do
@@ -131,6 +124,7 @@ function Program:start(controller)
             self.input.program_clearance,status.physics_cursor,self.input.program_air_motion)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
+        self.balance_turn_input=BalanceTurnInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
         self.launch_input=LaunchInput.new(self.input.program_press,self.input.program_decide,status.activation_cursor)
         return true
@@ -213,6 +207,10 @@ function Program:poll()
         local ok,balance_why=self.balance_input:poll(rows,status)
         if not ok then self:fail(balance_why);return "unknown",balance_why end
     end
+    if self.balance_turn_input then
+        local ok,turn_why=self.balance_turn_input:poll(status,prefix)
+        if not ok then self:fail(turn_why);return "unknown",turn_why end
+    end
     if self.push_input then
         local balance=status.balance
         if balance and (balance.pending or balance.holding or balance.releasing) then self.push_input:stop()
@@ -259,7 +257,7 @@ function Program:stop()
     -- releases are idempotent and host-scoped. An unresolved release blocks
     -- reacquisition; an explicit stop/unload may retry it, never a tick.
     self.active=false
-    self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.vert_input=nil
+    self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.balance_turn_input=nil;self.vert_input=nil
     local camera_ok,camera_why=true,nil
     if self.camera_input then camera_ok,camera_why=pcall(self.camera_input.stop,self.camera_input) end
     local called,ok,why=pcall(self.input.program,nil)
