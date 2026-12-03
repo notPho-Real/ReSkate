@@ -10061,7 +10061,8 @@ void plugins_borrow_controlled_animation() {
     Host host(environment, Side::client);
     dingosdk::anim_studio::Clip clip;
     clip.joints = dingosdk::anim_studio::skeleton_joints;
-    clip.times = {0, 0.5f};
+    // The shortened phase must retain two actual samples; trim does not resample.
+    clip.times = {0, 0.25f, 0.5f};
     clip.frames.resize(clip.times.size() * clip.joints);
     const auto bytes = dingosdk::anim_studio::clip_bytes(clip);
     const std::string main = R"(

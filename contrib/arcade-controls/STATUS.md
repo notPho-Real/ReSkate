@@ -6,7 +6,8 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Latest native-tested runtime: da36a698e74865fdcefe11d333ac7e797b7423c1.
+Latest native-tested runtime: f616d7eb86a2db8da9a9b754ba8bc303bcd80017 (AC12 below).
+The preceding AC11 development pairing is retained here for comparison:
 Development [CI 47019573494](https://github.com/notPho-Real/ReSkate/actions/runs/47019573494)
 passed runtime compilation, 177 Windows preflight tests, targeted/portable checks
 and Deck packaging. This is a development build, not a full integration gate.
@@ -25,12 +26,53 @@ The installer contains the exact DLL; all 804 source fingerprint inputs were
 checked. The activation-isolation package remains unchanged from AC08/AC09.
 The accepted updater remains unchanged.
 
-**Owner-ready: no.** AC11 confirms standalone acquisition, supported push and
-native Ollie, but not the immediate Kickflip. Historical P50/P51 and AC01–AC03
+**Owner-ready: no.** AC12 below supersedes AC11 for standalone acquisition,
+supported push, native Ollie and immediate ascending Kickflip. Historical P50/P51 and AC01–AC03
 acceptance remains on its exact preserved candidates, not this Luau package.
 Wallplants and Casper are mandatory owner-playtest and initial public POC gates:
 migrated, enabled and native-tested with historical C++ mode OFF. Direct grounded
 RT Switch alone remains deferred.
+
+## AC12: standalone ascending Kickflip accepted
+
+Runtime f616d7eb86a2db8da9a9b754ba8bc303bcd80017 passed full
+[CI 47030022816](https://github.com/notPho-Real/ReSkate/actions/runs/47030022816):
+177 Windows preflight and all 173 integration tests, portable checks and packaging.
+Runtime artifact 15685334205; Deck artifact 15686112517.
+DLL SHA256: 65345dc0feb806186b634abf25117b83a3981292c71bbb42fa082ce4b169a57f
+(50,167,808 bytes).
+Installer SHA256: 9844fc176f6eeb946444dc4a27bcb435771dd034ea194c36511170fdedf0a9b8.
+
+AC12 used the same activation package with bounded read-only program tracing:
+SHA256 8c523fd2941467eb0b3c8a300b569f8deeed91691d61e98bed3b4e593e06d80c.
+Historical C++ gameplay stayed OFF. Exact loaded DLL, native Mega Park descriptor,
+supported push, normal plugin approval and both 30 Hz clocks passed.
+
+Original X arrived 32 ms after A release. The receipt retains X across a missing
+action-correlation publication, then reports request, intent and actor initialization.
+The native evaluator selected Kickflip ID 2. Independent physical samples show
+approximately 360 degrees of continuous projected board roll, four inverted-board
+samples while still ascending, approximately 1.038 m rise and supported landing.
+All 6,361 controller events were produced, drained and retained without drops,
+overflow or ordinal gaps.
+
+No ownership loss appears in the continuous gameplay log or the pre-menu tail.
+The nil status and stop message occur only in the final post-menu log. This does
+not prove whether opening the menu or subsequent test-controller teardown caused
+cancellation; neither is evidence of loss during the accepted line. The native
+HUD showed 75 points, but authoritative combo banking remains a separate gate.
+
+Exact Core 7c2cd257 / DLL 02a21a49, raw profile database/WAL/SHM, settings,
+receipt, launcher, plugin metadata/absence and score pack are restored; all
+224 rollback sets remain intact. A stale 222-set assertion in the read-only final
+observer was corrected to the authenticated inventory; restoration itself passed
+on its first attempt. Independent verification passed, both processes are stopped,
+and the hardware lease is revoked. Closure SHA256:
+bcab343c19ffbf472cffea98c1f3c5539d59a4ad0a3a3c78d8f594d21f679783.
+
+This accepts activation, push, Ollie and ascending Kickflip on this exact pairing.
+It does not accept the complete owner candidate: mandatory Wallplant and Casper
+physical connections and remaining standalone gameplay regressions are unfinished.
 
 ## AC11: native launch restored; follow-up ordering correction
 
@@ -62,7 +104,8 @@ Seven focused control/observer/native-request and actual-Luau suites pass.
 Consolidated CI 47028919600 reached Windows preflight but rejected two replay
 locals shadowing earlier fixture variables under /W4 /WX. Their names are
 corrected without runtime changes; the corrected fixture still passes 74,594
-production checks. The replacement consolidated CI remains pending.
+production checks. Replacement full CI 47030022816 passes all 173 integration
+tests; AC12 confirms the native correction below.
 Exact-candidate native ascending Flip and continuing ownership remain required.
 Do not rerun the unchanged candidate merely to obtain the same failure.
 
@@ -85,8 +128,11 @@ owner-scoped tickets, native 150 ms expiry, continuous phase replacement and
 read-only renderer receipts. It borrows only an idle player and preserves newer
 external playback during stale cancellation. Stop/unload and throwdown
 exclusion are covered by the actual production bridge replay: 21 checks pass.
-Both changed API/plugin-fixture translation units compile locally; full Windows
-permission and host-fixture execution remains pending.
+Full Windows compilation passed in CI 47032351722 on 2bd1eda7. The production
+bridge test passed; 173 of 174 integration tests passed. The host fixture failed
+because its shortened test clip retained only one sample. The fixture now includes
+an intermediate sample, preserving the existing minimum-two-frame trim contract.
+This is a test-data correction; runtime source is unchanged. Requalification is pending.
 
 Casper branch selection is now in Luau too: Manual entry, held flip exit and
 direct return preserve the retained branch/context/generation checks. The actual
@@ -101,10 +147,9 @@ mandatory release gates, with the historical C++ implementation disabled.
 
 The activation correction stays pinned separately to f616d7eb86a2db8da9a9b754ba8bc303bcd80017,
 full integration CI 47030022816. Targeted, macOS, Linux and Linux integration
-checks have passed; Windows preflight and full build/tests are still running.
-The prepared bounded diagnostic records original X context, consumption and
-native-request admission using existing read-only APIs. It has not run on the
-Deck. No new native acceptance is claimed.
+checks, Windows preflight, all 173 integration tests and packaging passed.
+AC12 above supplies exact-candidate ascending Flip evidence using the prepared
+read-only diagnostic.
 
 ## AC10: complete capture; push-to-launch admission isolated
 
@@ -173,7 +218,7 @@ both mandatory standalone feature acceptance gates remain unfinished.
 A generic `animation.join` API exposes the existing phase-join helper under
 `skater.animation`, preserving the clip quota and starting no playback. The
 plugin fixture adds continuity, board, quota and permission-denial cases; their
-full plugin-fixture execution remains pending. Development CI 47023237977 on
+full plugin-fixture execution passed in full CI 47030022816. Earlier development CI 47023237977 on
 34a3552147576709423ac7a7dd28871496e26232 passed runtime compilation, 177 preflight
 tests and packaging; that preflight does not execute the full plugin fixture.
 The follow-up also rejects a destination clip whose timeline starts after zero,
