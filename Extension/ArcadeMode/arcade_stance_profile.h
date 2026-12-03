@@ -45,14 +45,14 @@ struct StancePoseProfile {
     // Neither preferred stance nor BoardBackwards establishes this coordinate.
     std::optional<bool> clip_parent_conversion() const noexcept {
         if(!root_frame)return std::nullopt;
-        const auto near=[](const auto& axis,const std::array<float,3>& expected) {
+        const auto axis_matches=[](const auto& axis,const std::array<float,3>& expected) {
             for(unsigned i=0;i<3;++i)
                 if(!std::isfinite(axis[i]) || std::abs(axis[i]-expected[i])>.005f)return false;
             return true;
         };
-        if(!near(root_frame->local_y,{0,1,0}))return std::nullopt;
+        if(!axis_matches(root_frame->local_y,{0,1,0}))return std::nullopt;
         for(float sign:{-1.f,1.f})
-            if(near(root_frame->local_z,{sign,0,0}) && near(root_frame->local_x,{0,0,-sign}))
+            if(axis_matches(root_frame->local_z,{sign,0,0}) && axis_matches(root_frame->local_x,{0,0,-sign}))
                 return (sign>0)==clip_mirrored();
         return std::nullopt;
     }
