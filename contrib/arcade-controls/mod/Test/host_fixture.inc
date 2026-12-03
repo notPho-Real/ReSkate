@@ -16,6 +16,7 @@ void packaged_controls_use_declared_observation_permissions() {
         local Program=require("native_program")
         local definition=Program.definition(0)
         assert(definition.observe_motion and definition.observe_contacts)
+        assert(definition.rules[4].context=="grounded" and definition.rules[4].exclude_balanced)
         assert(type(require("wallplant_policy").new)=="function")
         assert(type(require("casper_pose").build)=="function")
         assert(require("casper_seed").new(reskate.animation))
@@ -42,6 +43,8 @@ void packaged_controls_use_declared_observation_permissions() {
                 function(d) d.air_sticks[2].control=8 end,
                 function(d) d.capture_buttons=0xf000 end,
                 function(d) d.rules[1].steps[1].code=8 end,
+                function(d) d.rules[4].exclude_balanced="true" end,
+                function(d) d.rules[3].exclude_balanced=true end,
             } do
                 local bad=Program.definition(0);mutate(bad)
                 assert(not pcall(reskate.input.program,bad))
@@ -53,6 +56,10 @@ void packaged_controls_use_declared_observation_permissions() {
               environment.fake.input_program->observe_contacts && environment.fake.input_program->observe_motion &&
               environment.fake.input_program->rules.size()>1,
               "the actual packaged permissions admit its complete native input definition");
+        check(environment.fake.input_program->rules[3].pattern.forbidden_tags==8 &&
+              environment.fake.input_program->rules[2].pattern.forbidden_tags==0 &&
+              environment.fake.input_program->rules[0].pattern.forbidden_tags==0,
+              "ground follow-up rules preserve balanced prefixes without delaying A or airborne flips");
         host.apply({});
         check(!environment.fake.input_program,"unloading the packaged definition releases native input");
     }

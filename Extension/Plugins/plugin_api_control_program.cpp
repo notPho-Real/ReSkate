@@ -265,6 +265,12 @@ int configure(lua_State* L) {
             need(L,plugin,"skater.read","reskate.input.program");
             rule.pattern.required_tags=8;
         } else luaL_error(L,"context is airborne, grounded, rail or balanced");
+        if(boolean_field(L,row,"exclude_balanced")) {
+            if(context!="grounded")luaL_error(L,"exclude_balanced applies only to a grounded rule");
+            need(L,plugin,"input","reskate.input.program");
+            need(L,plugin,"skater.read","reskate.input.program");
+            rule.pattern.forbidden_tags|=8;
+        }
         lua_getfield(L,row,"direction");
         if(!lua_isnil(L,-1)) {
             const auto direction=integer(L,-1,9,"terminal direction");
@@ -743,6 +749,11 @@ int resistance(lua_State* L) {
     control_program::ResistanceRequest request;
     request.input_sequence=exact_field(L,1,"input_sequence",true);
     request.balance_episode=exact_field(L,1,"balance_episode",true);
+    lua_getfield(L,1,"animation_ticket");const bool animated=!lua_isnil(L,-1);lua_pop(L,1);
+    if(animated) {
+        need(L,plugin,"skater.animation","reskate.input.program_resistance");
+        request.animation_ticket=exact_field(L,1,"animation_ticket",true);
+    }
     request.curve={bounded_number(L,1,"soft_limit",100),bounded_number(L,1,"hard_limit",100),
         bounded_number(L,1,"linear",100),bounded_number(L,1,"quadratic",1),bounded_number(L,1,"above_limit",1)};
     lua_getfield(L,1,"materials");

@@ -22,7 +22,7 @@ local function qualified(receipt,context)
 end
 function Input.new(read,cursor)
     assert(type(read)=="function" and type(cursor)=="string","original input subscription required")
-    return setmetatable({read=read,cursors={[14]=cursor,[15]=cursor}},Input)
+    return setmetatable({read=read,cursors={[14]=cursor,[15]=cursor},triggers={[16]=cursor,[17]=cursor}},Input)
 end
 function Input:cancel()
     self.first=nil;self.owner=nil;self.episode=nil;self.phase=nil
@@ -67,12 +67,38 @@ function Input:observe_controls(context,phase,original)
     return c,{branch_ready=c.branch_ready,
         reserve_controls=bit32.lshift(self.held_triggers,16),releasing=releasing}
 end
-function Input:poll(context,phase)
+-- Contextual rotation has exclusive ownership of qualifying original edges.
+-- Held masks select continuous spin, but are never treated as fresh presses.
+function Input:claim_triggers(context,phase,prefix,reserved)
+    local active=phase~="manual" and phase~="direct_exit"
+    for _,control in {16,17} do
+        for _=1,100 do
+            local row=self.read(control,{after=self.triggers[control]})
+            if not row then break end
+            if row.lost or row.control~=control or not later(row.sequence,self.triggers[control]) then
+                return false,"original rotation input history was lost"
+            end
+            if later(row.sequence,prefix.tail) then break end
+            self.triggers[control]=row.sequence
+            if not row.claimed and (active or bit32.band(reserved or 0,bit32.lshift(1,control))~=0)
+                and qualified(row,context) then
+                local claimed=self.read(control,row.sequence)
+                if not claimed or not claimed.claimed or claimed.sequence~=row.sequence
+                    or not qualified(claimed,context) then
+                    return false,"original rotation input ownership changed"
+                end
+            end
+        end
+    end
+    return true
+end
+function Input:poll(context,phase,cutoff)
     if self.fault then return nil,self.fault end
     local function fail(why) self:cancel();self.fault=why;return nil,why end
     local a,b=self.read(14),self.read(15)
     if not a or not b then return fail("original balance input ownership was lost") end
     local through=if later(a.tail,b.tail) then b.tail else a.tail
+    if cutoff and later(through,cutoff) then through=cutoff end
     local rows={}
     for _,control in {14,15} do
         for _=1,100 do

@@ -1231,6 +1231,7 @@ std::string resistance(std::string_view owner,std::optional<ResistanceRequest> r
     if(!resistance_active.load(std::memory_order_relaxed) || now>=resistance_lease.valid_until ||
        resistance_lease.request.input_sequence!=request->input_sequence ||
        resistance_lease.request.balance_episode!=request->balance_episode ||
+       resistance_lease.request.animation_ticket!=request->animation_ticket ||
        !same_resistance_support(resistance_lease.frame,observed.action)) {
         resistance_budget.reset();resistance_previous={};resistance_material=0;
     }

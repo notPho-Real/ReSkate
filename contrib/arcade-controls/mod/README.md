@@ -1,5 +1,30 @@
 # Arcade Controls
 
+## Current mandatory mechanic checkpoint — 2026-12-03
+
+Wallplants and Casper remain required, enabled and native-tested in the standalone
+plugin for owner playtesting and the initial POC. Direct ground Switch alone is
+deferred. The historical C++ mode stays disabled in the migrated package.
+
+Casper is now connected to the live Luau program: original X→Y entry/return and
+X→X Flip, existing controlled native clips, original-step animation timing,
+surface-dependent native resistance, the governing Manual balance and its HUD.
+Rotation triggers are claimed before ground setup/Pivot; broad ground flip/grab/
+rail rules exclude original balanced inputs without delaying A or AIR flips.
+Resistance can bind to the exact owned animation ticket, so native execution
+stops when that player ends. Custom entry/Flip/hold credits retain 250/500/100-per-
+second semantics and remain separate from authoritative native score banking.
+
+The actual composed Program replay passes entry, sustained corrected balance
+beyond three seconds, both rotation triggers, Flip and direct exits to Manual,
+A cancellation, duplicate-client callbacks and OFF at 30/60/120 Hz. Existing
+Casper parity/presentation tests pass. API/permission fixtures compile with
+warnings as errors. These are offline results: exact-candidate physical Casper,
+native combo settlement and restoration still require gameplay acceptance.
+Wallplant's generic query/plant/rebound connection and migrated native acceptance
+are still implementation gates, not authorized deferrals.
+
+
 Alternative control and gameplay system for ReSkate.
 
 This is an **experimental Luau gameplay package** for the matching experimental

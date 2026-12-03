@@ -146,8 +146,8 @@ budget, so a caller cannot repeatedly erase collision loss. A successful lease
 is not physical execution, trick completion or scoring evidence.
 
 This exposes the retained resistance accounting, not a custom trick actuator.
-The mandatory Casper caller still needs same-step surface selection and the
-controlled-phase/scoring handoff before gameplay activation.
+The live Casper caller now supplies same-step material policy and binds its
+controlled phase to this service. Native gameplay acceptance remains separate.
 
 
 A request may include materials, an array of at most 32 distinct
@@ -163,3 +163,18 @@ unsupported material evidence uses the default linear coefficient. A script
 tick cannot authenticate a material or extend the native evidence lifetime.
 Original program_steps contact rows expose the optional support_material label
 as copied read-only evidence; it is not itself an execution capability.
+
+## Context exclusions and animated resistance lifetimes
+
+A grounded input rule may set exclude_balanced=true. It excludes original
+balance-tagged input from that rule using the existing matcher forbidden tags;
+it adds no timing window or input delay. Other contexts cannot use this field.
+A/held selection and AIR rules retain their existing admission.
+
+A resistance request may include animation_ticket, an exact nonzero decimal
+owned-player token. This additionally requires skater.animation permission.
+The bridge verifies the requesting plugin owns that ticket; the original
+physics writer checks the player's atomic lifetime both before reading and
+before publishing motion. A lost player retires the lease and its budget.
+Changing the bound ticket resets the old budget. No clip ID, raw native pointer
+or Boolean animation-state assertion can substitute for ownership.

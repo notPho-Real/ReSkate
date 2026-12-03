@@ -1,5 +1,8 @@
 local animation={prepare_controlled=function() return false end,
-    snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end}
+    snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end,
+    begin_controlled=function() error("no phase") end,step_controlled=function() error("no phase") end,
+    controlled_frame=function() error("no phase") end,end_controlled=function() error("no phase") end,
+    join=function() error("no phase") end}
 local calls, reads, accepted = {}, 0, true
 local receipt={enabled=true,activation_cursor="0",physics_cursor={session="1",epoch="1",after="0"}}
 local api = {
@@ -14,6 +17,7 @@ local api = {
     program_hold = function() return true end,
     program_end_balance = function() error("no endpoint") end,
     program_turn = function() error("no landing input") end,
+    program_resistance=function(request) assert(request==nil);return true end,
     program_steps = function() return nil end,
 }
 local instance = Program.new(api,{motion=function() return nil end},nil,animation)
@@ -45,6 +49,7 @@ for _,direction in {0,1,2,3,4,6,7,8,9} do
         local rule=definition.rules[at];at+=1
         assert(rule.action==expected[direction] and rule.direction==direction)
         assert(rule.context==context and rule.after_release==(context~="airborne"))
+        assert(rule.exclude_balanced==(context=="grounded"))
         assert(rule.window_ms==300 and rule.steps[1].code==14)
         local repeated=direction==0 or direction==4 or direction==6
         assert(rule.repeat_limit==(if repeated then 3 else 1) and rule.repeat_ms==(if repeated then 300 else 0))
@@ -55,6 +60,8 @@ assert(definition.axis_projection.axis=="y" and definition.axis_projection.posit
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
 assert(#definition.rules==66 and definition.balance.acquisition_ms==1200)
+assert(definition.balance_input.prefix==14 and definition.balance_input.control==15
+    and definition.balance_input.window_ms==300 and definition.balance_input.cancel_controls==0x1330)
 local rail_at=58
 for _,direction in {0,8,2} do
     for _,context in {"airborne","rail","grounded"} do
@@ -123,6 +130,7 @@ do
         end,
         program_end_balance=function() error("no endpoint") end,
         program_turn=function() error("no landing input") end,
+        program_resistance=function(request) assert(request==nil);return true end,
         program_steps=function(cursor)
             local rows=if cursor.after=="0" then {row} else {}
             return {status="ready",lost="0",rows=rows,
@@ -197,6 +205,7 @@ do
             program_hold=function() return true end,
             program_end_balance=function() error("no balance endpoint") end,
             program_turn=function() error("no landing input") end,
+        program_resistance=function(request) assert(request==nil);return true end,
         }
         f.game=Program.new(native,{motion=function() return nil end},nil,animation)
         f.game:bind(function(event,callback)

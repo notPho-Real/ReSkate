@@ -7,7 +7,7 @@ local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
 local BalanceTurnInput = require("balance_turn_input")
-local CasperSeed = require("casper_seed")
+local CasperRuntime = require("casper_runtime")
 local Selection = require("selection")
 local CameraInput = require("camera_input")
 local VertInput = require("vert_input")
@@ -29,6 +29,7 @@ function Program.definition(controller)
             entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
             entry_cancel_triggers=3,cancel_triggers=0},
         support_turn={waiting_ms=1500,publication_ms=150},
+        balance_input={prefix=14,control=15,window_ms=300,cancel_controls=0x1330},
         -- Native left-stick body spin: no angular-velocity writer. Ground
         -- preparation reserves neutral only after the existing chord window.
         -- Original takeoff admits held rotation immediately; landing retires it.
@@ -55,7 +56,7 @@ function Program.definition(controller)
         assert(action,"missing existing directional flip binding")
         for _,context in {"airborne","grounded","rail"} do
             table.insert(definition.rules,{
-                action=action,context=context,direction=direction,priority=0,window_ms=300,
+                action=action,context=context,exclude_balanced=context=="grounded",direction=direction,priority=0,window_ms=300,
                 repeat_limit=if direction==0 or direction==4 or direction==6 then 3 else 1,
                 repeat_ms=if direction==0 or direction==4 or direction==6 then 300 else 0,
                 cancel_controls=if direction==0 or direction==4 or direction==6 then 0x3b030 else 0,
@@ -82,7 +83,7 @@ function Program.definition(controller)
         for _,context in {"airborne","grounded","rail"} do
             table.insert(definition.rules,{
                 action="grab",grab=profile,cancel_controls=0x39030,
-                context=context,direction=direction,priority=3,window_ms=300,
+                context=context,exclude_balanced=context=="grounded",direction=direction,priority=3,window_ms=300,
                 after_release=context~="airborne",
                 steps={{source="button",code=13,edge="press"}},
             })
@@ -93,7 +94,7 @@ function Program.definition(controller)
         for _,context in {"airborne","rail","grounded"} do
             table.insert(definition.rules,{
                 action=if direction==8 then "rail_nose" elseif direction==2 then "rail_tail" else "rail_align",
-                context=context,direction=direction,priority=4,window_ms=300,
+                context=context,exclude_balanced=context=="grounded",direction=direction,priority=4,window_ms=300,
                 after_release=context=="grounded",cancel_controls=0x37030,
                 steps={{source="button",code=15,edge="press"}},
             })
@@ -108,7 +109,7 @@ function Program.new(input,board,camera,animation)
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
     assert(type(animation)=="table","native animation services are unavailable")
     return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil,
-        casper_seed=CasperSeed.new(animation),camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
+        animation=animation,camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
 end
 
 function Program:start(controller)
@@ -126,6 +127,7 @@ function Program:start(controller)
             self.input.program_clearance,status.physics_cursor,self.input.program_air_motion)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
+        self.casper=CasperRuntime.new(self.input,self.animation,status.activation_cursor)
         self.balance_turn_input=BalanceTurnInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
         self.launch_input=LaunchInput.new(self.input.program_press,self.input.program_decide,status.activation_cursor)
@@ -194,40 +196,24 @@ function Program:poll()
         if not observed then self:fail(why);return "unknown",why end
         local status=self:status()
         if not status then return "unknown","native input ownership was lost" end
-        local ok,why=self.balance_input:poll(rows,status)
+        local ok,why=self.balance_input:poll(rows,status,function(row,view) self.casper:sample(row,view) end)
         if not ok then self:fail(why);return "unknown",why end
         self.push_input:stop()
         return "unknown","original physics history is still draining"
     end
     local ok,vert_why,prefix=self.vert_input:poll(rows)
     if not ok then self:fail(vert_why);return "unknown",vert_why end
-    local selection,why=self:setup(prefix)
-    if not self.active then return selection,why end
     local status=self:status()
     if not status then return "unknown","native input ownership was lost" end
     if self.balance_input then
-        local ok,balance_why=self.balance_input:poll(rows,status)
+        local ok,balance_why=self.balance_input:poll(rows,status,function(row,view) self.casper:sample(row,view) end)
         if not ok then self:fail(balance_why);return "unknown",balance_why end
     end
-    -- Warm only the pose resources here. Input readiness stays withdrawn until
-    -- the physical phase/drag coordinator can own the entire operation.
     local view=self.balance_input and self.balance_input:snapshot(status)
-    local balance=status.balance
-    local capture=prefix and prefix.capture
-    local controls=capture and capture.controls
-    local context={native=if prefix and prefix.current then prefix.current else {valid=false},
-        now=if prefix then prefix.observed_at else 0,enabled=self.active and capture and capture.known,
-        manual_episode=if balance then balance.episode else "0",
-        manual_pose=if balance and balance.direction>0 then "nose_manual" else "manual",
-        manual_admitted=balance and balance.supported and balance.holding,
-        balance_active=view and view.active,balance=if view then view.position else 0,
-        competing_owner=balance and balance.releasing,
-        ollie=controls and controls.available and bit32.band(controls.buttons,0x1330)~=0}
-    if not controls or not controls.available then context.enabled=false end
-    self.casper_prepared,self.casper_preparation_why=self.casper_seed:poll(context)
-    if self.casper_seed.cleanup_pending then
-        self:fail(self.casper_seed.cleanup_pending);return "unknown",self.failure
-    end
+    local casper_ok,casper_why=self.casper:poll(status,prefix,view)
+    if not casper_ok then self:fail(casper_why);return "unknown",casper_why end
+    local selection,why=self:setup(prefix)
+    if not self.active then return selection,why end
     if self.balance_turn_input then
         local ok,turn_why=self.balance_turn_input:poll(status,prefix)
         if not ok then self:fail(turn_why);return "unknown",turn_why end
@@ -243,7 +229,13 @@ end
 
 function Program:balance()
     local status=self:status()
-    return if self.balance_input then self.balance_input:snapshot(status) else nil
+    local view=if self.balance_input then self.balance_input:snapshot(status) else nil
+    if view and self.casper then
+        local phase=self.casper.phase
+        if phase.phase=="hold" and phase.credited then view.trick="Casper"
+        elseif phase.phase=="flip_exit" then view.trick="Casper Flip" end
+    end
+    return view
 end
 
 function Program:draw(draw)
@@ -281,14 +273,13 @@ function Program:stop()
     self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.balance_turn_input=nil;self.vert_input=nil
     local camera_ok,camera_why=true,nil
     if self.camera_input then camera_ok,camera_why=pcall(self.camera_input.stop,self.camera_input) end
-    local seed_called,seed_ok,seed_why=pcall(self.casper_seed.cancel,self.casper_seed)
-    self.casper_prepared=nil;self.casper_preparation_why=nil
+    local casper_ok,casper_why=true,nil
+    if self.casper then casper_ok,casper_why=pcall(self.casper.stop,self.casper) end
     local called,ok,why=pcall(self.input.program,nil)
-    self.cleanup_pending=not camera_ok or not seed_called or seed_ok~=true or not called or ok~=true
+    self.cleanup_pending=not camera_ok or not casper_ok or not called or ok~=true
     if self.cleanup_pending then
         local problem=if not camera_ok then tostring(camera_why)
-            elseif not seed_called then tostring(seed_ok)
-            elseif seed_ok~=true then (seed_why or "native pose cleanup refused")
+            elseif not casper_ok then tostring(casper_why)
             elseif not called then tostring(ok) else (why or "native input release refused")
         self.failure=self.failure or problem
         return false,problem

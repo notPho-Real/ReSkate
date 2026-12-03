@@ -26,8 +26,11 @@ function Hud.draw(d,view)
     d:rect(low,high,{fill=true,colour=0x080c12dc,rounding=10*style_scale})
     d:rect(low,high,{colour=if danger==2 then color else 0x96a5b4d2,
         rounding=10*style_scale,thickness=(if danger==2 then 4 else 2)*style_scale})
-    d:text(vector.create(x,low.y+10*scale,0),if view.nose then "NOSE MANUAL" else "MANUAL",
-        {align="centre",size=(if view.nose then 14 else 20)*style_scale,
+    local name=if view.trick=="Casper" then "CASPER"
+        elseif view.trick=="Casper Flip" then "CASPER FLIP"
+        elseif view.nose then "NOSE MANUAL" else "MANUAL"
+    d:text(vector.create(x,low.y+10*scale,0),name,
+        {align="centre",size=(if #name>8 then 14 else 20)*style_scale,
             colour=if danger==2 then color else 0xf5f8faff})
     d:line(point(-1),point(1),{colour=0x020408ff,thickness=26*style_scale})
     d:line(point(-1),point(1),{colour=0x829ba5ff,thickness=18*style_scale})

@@ -1660,6 +1660,8 @@ public:
         if(request) {
             if(!input_allowed())return "the game does not have gameplay input";
             if(auto why=boost_refusal();!why.empty())return why;
+            if(request->animation_ticket && !owns_controlled_clip(plugin,request->animation_ticket))
+                return "the resistance animation is no longer owned";
         }
         return control_program::resistance(plugin,request,GetTickCount64());
     }

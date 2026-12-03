@@ -7575,6 +7575,8 @@ void plugins_lease_supported_resistance() {
             local bad=table.clone(request);bad.materials=materials
             assert(not pcall(reskate.input.program_resistance,bad))
         end
+        local animated=table.clone(request);animated.animation_ticket="9007199254740993"
+        assert(not pcall(reskate.input.program_resistance,animated),"animation binding requires its own permission")
         for i=1,120 do assert(reskate.input.program_resistance(request)) end
     )",R"("input.write","skater.control","input","skater.read")")});
     running(host,"resistance_owner",environment);
@@ -7587,11 +7589,24 @@ void plugins_lease_supported_resistance() {
         environment.fake.input_resistance_request->selected_curve("Metal").linear==.75f &&
         environment.fake.input_resistance_request->selected_curve("Unknown").linear==6,
         "exact support identities and bounded coefficients cross the sandbox without rate-induced lease loss");
+    host.apply({script("animated_resistance",R"(
+        local request={input_sequence="1",balance_episode="2",animation_ticket="9007199254740993",
+            soft_limit=20,hard_limit=30,linear=6,quadratic=.02,above_limit=.2}
+        for _,id in {0,"0","01","18446744073709551616"} do
+            request.animation_ticket=id
+            assert(not pcall(reskate.input.program_resistance,request))
+        end
+        request.animation_ticket="9007199254740993"
+        assert(reskate.input.program_resistance(request))
+    )",R"("input.write","skater.control","input","skater.read","skater.animation")")});
+    running(host,"animated_resistance",environment);
+    check(environment.fake.input_resistance_request->animation_ticket==9007199254740993ULL,
+        "optional owned animation ticket crosses the API without precision loss");
     host.apply({script("resistance_release",R"(
         assert(reskate.input.program_resistance(nil))
     )",R"("input.write","skater.control","input","skater.read")")});
     running(host,"resistance_release",environment);
-    check(environment.fake.input_resistance_calls==121 && !environment.fake.input_resistance_request,
+    check(environment.fake.input_resistance_calls==122 && !environment.fake.input_resistance_request,
         "explicit resistance cancellation reaches only the authenticated plugin owner");
     for(const auto permissions : {R"("skater.control","input","skater.read")",
             R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
@@ -7604,7 +7619,7 @@ void plugins_lease_supported_resistance() {
         )",permissions)});
         running(host,"denied_resistance",environment);
     }
-    check(environment.fake.input_resistance_calls==121,
+    check(environment.fake.input_resistance_calls==122,
         "all four permissions precede native resistance renewal and cancellation");
 }
 void plugins_query_owned_clearance() {

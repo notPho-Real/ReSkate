@@ -212,6 +212,7 @@ struct ResistanceRequest {
     skater_control::ResistanceCurve curve{};
     std::array<MaterialResistance,32> materials{};
     std::size_t material_count{};
+    std::uint64_t animation_ticket{}; // Optional owned-player lifetime, not a clip identity.
     bool valid() const noexcept {
         if(!input_sequence || !balance_episode || !curve.valid() || material_count>materials.size())return false;
         for(std::size_t i=0;i<material_count;++i) {

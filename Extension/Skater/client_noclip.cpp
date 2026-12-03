@@ -41,6 +41,7 @@
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
 #include "native_contacts.h"
+#include "skater_animation.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
 #if defined(_MSC_VER)
@@ -2225,8 +2226,12 @@ bool apply_input_resistance(const control_program::ResistanceExecution& executio
     SourceBusyScope busy{state.busy};
     try {
         const auto now=GetTickCount64();
+        const auto animation_current=[&] {
+            return !execution.request.animation_ticket ||
+                skater_animation::controlled_play_current(execution.request.animation_ticket);
+        };
         source_require(now<execution.valid_until && !multiplayer_session_active() &&
-            !state.trial.debug.noclip && !state.trial.debug.park_editor,
+            !state.trial.debug.noclip && !state.trial.debug.park_editor && animation_current(),
             "Supported resistance yields to expired or conflicting ownership.");
         const auto& identity=push_speed();
         source_require(now<identity.expires.load(std::memory_order_acquire),
@@ -2281,7 +2286,7 @@ bool apply_input_resistance(const control_program::ResistanceExecution& executio
         NoBailSkater checked{};
         const auto sample=control_observer::sample(checked);
         const auto current=control_observer::correlate(GetTickCount64(),checked,sample);
-        source_require(checked==owner && current==execution.frame && GetTickCount64()<execution.valid_until,
+        source_require(checked==owner && current==execution.frame && GetTickCount64()<execution.valid_until && animation_current(),
             "Supported resistance phase changed before publication.");
         reader.verify();
         if(change<0)

@@ -55,12 +55,13 @@ function Input:sample(row)
     end
 end
 
-function Input:poll(rows,current)
+function Input:poll(rows,current,on_sample)
     local endpoint
     for _,row in rows do
         local why,result=self:sample(row)
         if why then return false,why end
         if result then endpoint=result end
+        if on_sample then on_sample(row,self:snapshot({balance=row.balance})) end
     end
     local receipt=current and current.balance
     if not receipt then self:finish();return true end

@@ -107,7 +107,10 @@ local function fixture()
     local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={},enabled_logs=0}
     local api={menu={},board={motion=function() return nil end},
         animation={prepare_controlled=function() return false end,
-            snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end}}
+            snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end,
+            begin_controlled=function() error("no phase") end,step_controlled=function() error("no phase") end,
+            controlled_frame=function() error("no phase") end,end_controlled=function() error("no phase") end,
+            join=function() error("no phase") end}}
     api.log=function(message,level)
         check(level=="info" or level=="warn","upstream log(message, level) contract")
         if level=="info" then
@@ -146,6 +149,7 @@ local function fixture()
         program_hold=function() return true end,
         program_end_balance=function() error("no physical balance") end,
         program_turn=function() error("no landing input") end,
+        program_resistance=function(request) assert(request==nil);return true end,
         program_clearance=function(request)
             check(request==nil,"empty input cannot request geometry")
             return {status="cancelled"}

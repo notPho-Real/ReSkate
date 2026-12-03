@@ -67,11 +67,15 @@ void native_update(std::uintptr_t core){
 ORDINARY(noclip_apply_velocity) ORDINARY(trainer_apply_jump_scale)
 ORDINARY(trainer_push_speed) ORDINARY(apply_push_velocity) ORDINARY(apply_plugin_velocity)
 ORDINARY(trainer_pump_power) ORDINARY(trainer_air_gravity) ORDINARY(trainer_revert_boost)
-ORDINARY(trainer_transition) ORDINARY(apply_input_air_motion)
+ORDINARY(trainer_transition) ORDINARY(apply_input_air_motion) ORDINARY(apply_input_resistance)
 #undef ORDINARY
 // This seam tests callback arbitration only. The real queue's ownership,
 // expiry and at-most-once execution are covered by control_program_tests.
 namespace control_program {
+void execute_resistance(std::uintptr_t core,std::uint64_t at,void(*writer)(std::uintptr_t)) {
+ check(at==100,"resistance dispatch keeps the original callback clock");
+ writer(core);
+}
 void execute_air_motion(std::uintptr_t core,std::uint64_t at,void(*writer)(std::uintptr_t)) {
  check(at==100,"flight dispatch keeps the native callback clock");
  writer(core);
@@ -198,10 +202,12 @@ void run(){
   check(native_calls==1,"native reconstruction called once");
   check(find("drive_cleanup")<find("native"),"cancelled drive cleanup precedes ordinary native reconstruction");
   check(writes==(result!=504?1u:0u),"cancelled selection cannot write");
-  if(result!=504)check(find("apply_input_air_motion")==events.size(),
+  if(result!=504)check(find("apply_input_air_motion")==events.size() &&
+      find("apply_input_resistance")==events.size(),
       "a qualified planted entry excludes the input-program flight writer");
   else check(find("trainer_transition")<find("apply_input_air_motion") &&
-      find("apply_input_air_motion")<events.size(),
+      find("apply_input_air_motion")<find("apply_input_resistance") &&
+      find("apply_input_resistance")<events.size(),
       "ordinary flight dispatch follows all native velocity writers");
   if(result!=504){
    const auto final=find("final_write");
@@ -238,7 +244,7 @@ void run(){
   check(find("native")<find("callback")&&find("callback")<find("hold_step"),
         "native physics and callback precede bounded hold processing");
   for(const char* name:{"noclip_apply_velocity","trainer_apply_jump_scale","trainer_push_speed","arcade_air_apply",
-      "apply_push_velocity","apply_plugin_velocity","trainer_pump_power","trainer_air_gravity","trainer_revert_boost","trainer_transition","apply_input_air_motion"})
+      "apply_push_velocity","apply_plugin_velocity","trainer_pump_power","trainer_air_gravity","trainer_revert_boost","trainer_transition","apply_input_air_motion","apply_input_resistance"})
    check(find(name)==events.size(),"active owner prevents competing SDK velocity writers");
   events.clear();release_hold=true;noclip_physics_update(1);
   check(native_calls==2&&hold_releases==1&&find("hold_release")+1==events.size(),"single hold release is last after unchanged native update");

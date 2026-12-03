@@ -1802,6 +1802,10 @@ int main(){
         controlled.control_order={14,15,16,17};controlled.capture_triggers=3;
         controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
         controlled.balance_input=program::BalanceInputPolicy{14,15,300,0x31330};
+        auto broad=definition().rules[0];broad.action=program::Action::kickflip;
+        broad.pattern.required_tags=2;broad.pattern.forbidden_tags=8;broad.pattern.count=1;broad.pattern.window_ms=300;
+        broad.pattern.steps[0]={input::ControlSource::buttons,14,input::ControlEdge::press};
+        broad.after_release=true;controlled.rules.push_back(broad);
         check(program::configure("test",controlled,base).empty(),"supported reservation configures without gameplay identity");
         program::observe(0,up,base,true);
         auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
@@ -1822,6 +1826,8 @@ int main(){
             program::observe(0,up,base+21,true);
         }
         const auto prefix=program::press("test",14,0,false,base+21);
+        if(fault!=2)check(prefix && !prefix->claimed,
+            "the real broad ground flip rule cannot consume an originally balanced prefix");
         if(fault==3)++fixture::observed.contact_generation;
         if(fault==4)y.right_trigger=255;
         if(fault==5)y.buttons|=0x1000;

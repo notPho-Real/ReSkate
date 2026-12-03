@@ -35,6 +35,7 @@ bool current{};
 unsigned cancellations{}, preparations{}, replacements{};
 void prepare_playback() noexcept { ++preparations; }
 bool playing() noexcept { return active.has_value(); }
+bool can_play() noexcept { return !active; }
 void play(std::optional<Play> value) { active=std::move(value); current=false; ticket=++serial; sampled.reset(); }
 std::uint64_t try_play_controlled(Play value) {
     if (active) return 0;

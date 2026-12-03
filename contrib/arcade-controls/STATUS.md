@@ -1,5 +1,32 @@
 # Arcade Controls integration status
 
+## Current mandatory mechanic checkpoint — 2026-12-03
+
+Wallplants and Casper remain required, enabled and native-tested in the standalone
+plugin for owner playtesting and the initial POC. Direct ground Switch alone is
+deferred. The historical C++ mode stays disabled in the migrated package.
+
+Casper is now connected to the live Luau program: original X→Y entry/return and
+X→X Flip, existing controlled native clips, original-step animation timing,
+surface-dependent native resistance, the governing Manual balance and its HUD.
+Rotation triggers are claimed before ground setup/Pivot; broad ground flip/grab/
+rail rules exclude original balanced inputs without delaying A or AIR flips.
+Resistance can bind to the exact owned animation ticket, so native execution
+stops when that player ends. Custom entry/Flip/hold credits retain 250/500/100-per-
+second semantics and remain separate from authoritative native score banking.
+
+The actual composed Program replay passes entry, sustained corrected balance
+beyond three seconds, both rotation triggers, Flip and direct exits to Manual,
+A cancellation, duplicate-client callbacks and OFF at 30/60/120 Hz. Existing
+Casper parity/presentation tests pass. API/permission fixtures compile with
+warnings as errors. These are offline results: exact-candidate physical Casper,
+native combo settlement and restoration still require gameplay acceptance.
+Wallplant's generic query/plant/rebound connection and migrated native acceptance
+are still implementation gates, not authorized deferrals.
+
+Earlier dependency checkpoints below retain their original scope; the current
+checkpoint above supersedes statements that Casper phase dispatch is staged.
+
 Updated 2026-12-03 (Pacific). Alternative control and gameplay system for ReSkate.
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
@@ -28,7 +55,12 @@ all required jobs now pass, including full Windows integration and Deck packagin
 That later build has not been installed or native-tested. Live-pose preparation
 source 7f408d484c6293e542c0c3ea1cd4d58feacede91 is in
 [CI 47057896991](https://github.com/notPho-Real/ReSkate/actions/runs/47057896991);
-Windows preflight passed; full runtime integration remains pending at this checkpoint.
+Windows preflight passed; full integration failed because the controlled-clip
+fixture lacked the new can_play stub. Supported-resistance source a5ad88fc also
+failed CI 47061420054: the callback fixture lacked its resistance dispatch seam.
+Both fixture omissions are corrected and their extracted-production tests pass
+locally. Neither failed run produced a qualified installable candidate.
+The new composed Casper source awaits a fresh full integration build.
 
 ## Mandatory mechanic connection checkpoint
 
