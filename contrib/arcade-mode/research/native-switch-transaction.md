@@ -2747,3 +2747,15 @@ The S28 native protocol requires the same graph/child and unchanged evaluation
 basis throughout, so it can characterize that candidate's existing return path
 without claiming the later refusal correction was compiled into its DLL.
 The next production candidate must include and Windows-validate the correction.
+
+The c6068d5f candidate is withheld: targeted Windows CI47041093257 failed while
+compiling tests. A local variable named interface in the parent-configuration
+header collided with the Windows macro exposed by the test include order.
+It is now factory_type. The new round-trip test also stops shadowing an earlier
+local submission variable. Neither correction changes the native ABI.
+
+The focused suites compile with the Windows macro deliberately present and
+shadow warnings promoted to errors;23,073 stance and309,692 actual-controller
+sanitizer checks pass, including the initial mismatched-basis negative control.
+The corrected Windows candidate includes the conservative child-basis correction
+above. No failed candidate has been installed and no hardware lease is active.

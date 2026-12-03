@@ -102,9 +102,9 @@ class NativePoseParentFrameConfiguration {
         namespace a=game::build::v20260929::pose_parent_frame;
         namespace c=game::build::v20260929::native_actor;
         const auto at=reinterpret_cast<std::uintptr_t>(asset_.data());
-        std::uintptr_t type{},interface{},child{},tags{},config{};
+        std::uintptr_t type{},factory_type{},child{},tags{},config{};
         return asset_live_ && local(at,type) && type==base_+a::asset_type &&
-            local(at+c::factory_interface,interface) && interface==base_+a::asset_interface_type &&
+            local(at+c::factory_interface,factory_type) && factory_type==base_+a::asset_interface_type &&
             local(at+a::asset_child,child) && !child && local(at+a::asset_tags,tags) && !tags &&
             local(at+a::asset_config,config) && config==source_config_;
     }

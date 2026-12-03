@@ -677,6 +677,14 @@ int main() {
         check(begin(100,false,false,true,true,true,true,true,true),"explicit profile starts one bounded native round trip");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
         job.native.view=0x80000;
+        if(!interruption && hz==60 && !goofy && !relative) {
+            const auto prior_samples=samples;
+            graph_mirrored=true;client.graph(graph_job(job));
+            Original waiting_source;client.visit(job,waiting_source);++job.serial;
+            check(!probe().graph_source_known && samples==prior_samples && !graph_commits,
+                  "a mismatched initial graph/evaluation basis cannot execute the selected native recipe");
+            graph_mirrored=false;
+        }
         bool interrupted{};
         for(unsigned step=1;step<=hz*3 && !probe().restoration_forwarded && !probe().failed;++step) {
             pose_fixture::original_clock=10000+1000*step/hz;
@@ -694,8 +702,8 @@ int main() {
                 if(interruption==5){++job.owner.entity;graph.job=job;}
                 if(interruption==6){mode_on=true;}
             }
-            client.graph(graph);Original original;client.visit(job,original);++job.serial;
-            check(original.calls==1,"forward, retained, reverse and restored routes each submit once");
+            client.graph(graph);Original native_submission;client.visit(job,native_submission);++job.serial;
+            check(native_submission.calls==1,"forward, retained, reverse and restored routes each submit once");
         }
         if(!interruption) {
             check(!probe().failed && probe().round_trip_complete && probe().restoration_forwarded,
