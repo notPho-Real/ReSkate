@@ -3677,3 +3677,45 @@ This change still requires Windows compilation and exact-candidate native OFF
 acceptance. It does not alter the bounded retained-push diagnostic, so its
 outstanding question can reuse the verified7df907f2 DLL without another build.
 Production RT and downstream consumer qualification remain unavailable.
+
+### S38 separates native push direction from the animated rig target
+
+Source7df907f2 / DLL a3289ec6 completed one bounded Goofy forward stance
+trial. Job16 committed the owned graph and native Boolean pair. Jobs16–20
+returned five current, retired native reflected submissions. Job21 then failed
+the diagnostic's rig-target alignment guard: its target cosine was.97973108,
+while physical board/up/travel cosines remained above.99999999.
+The authenticated native signed push axis still followed travel. Physics age46ms
+and overlapping publication gap52ms exclude the preceding lease-expiry defect.
+Known graph identity and native property observations remained consistent;
+unlogged private binding fields are not independently cleared by this evidence.
+
+No return completed. The bounded request expired; push acceptance and persistent
+gameplay acceptance remain false. Foreign graph records were retained, with none
+observed in this capture. All390 external rig-target reads were explicitly
+unavailable because their original drive prefix is hooked by the SDK itself;
+the callback's original-physics target observations remain separate evidence.
+
+The diagnostic now checks the authenticated signed push axis during its active
+push interval, retaining board/up/travel alignment, owner, freshness, native
+properties and finite target observations. Its return boundary still requires
+the original rig-target alignment and opposite supported foot configuration.
+This changes which coordinate frame answers the travel question; it does not
+establish that S38's root motion was normal, loosen the return threshold, extend
+the native window or qualify any consumer. A new bounded native run must show
+whether retained pushing settles and returns or exposes an actuator defect.
+
+The actual controller regression fails before the change and passes1336985
+strict ASan/UBSan checks afterward, including the observed target yaw in both
+preferences/directions at30/60/120Hz. Missing/opposed/nonfinite native push,
+board/up/travel changes, missing target and unsettled feet/target remain refused.
+RouteC remains selected. Production RT and consumer qualification stay unavailable.
+
+S38 closed normally and restored exact installation, preferences, score and
+plugin metadata; all240 rollback sets remain. Core independently accepted
+handback. Closure SHA256
+40a442ced2ac6f0b5c5c8bf736b7264a67136acaac25dd8f18a8501babda2b64;
+final preservation SHA256
+f40b8ce437e6fa25737fae24b9025e2a5e64468f400a40fdb819d1220891b6ed.
+Private capture review and focused receipts are retained under
+S38-motion-target and S39-push-frame.

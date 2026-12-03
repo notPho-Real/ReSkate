@@ -296,6 +296,11 @@ static void observe_fixture_physics(const dingosdk::NoBailSkater& owner,float se
     auto& cache=observation();std::lock_guard lock(cache.mutex);
     cache.latest.animation_root_frame=dingosdk::arcade_mode::fixture_animation_root_frame(
         explicit_properties && (*explicit_properties)[0]);
+    // The push reader has its own owner/fingerprint tests. Supply its
+    // result at the original-physics boundary, separate from the rig target.
+    dingosdk::NativePushFrame push;
+    push.board_axis=push.push_axis=cache.latest.axis;push.direction_sign=1;
+    cache.latest.push_frame=push;
 }
 int main() {
     using namespace pose_fixture;
@@ -771,6 +776,16 @@ int main() {
             if(push_window && probe().committed && !probe().reverse && probe().live_elapsed>=10.f) {
                 put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,6});
                 if(probe().live_elapsed<50.f)set_feet(initial.leading());
+                auto moving_target=target;
+                if(probe().live_elapsed<50.f) {
+                    // S38 observed this target/travel cosine while the actual
+                    // board and signed native push axis still followed travel.
+                    constexpr float cosine=.97973108f;
+                    const float sine=std::sqrt(1-cosine*cosine);
+                    moving_target[0]=moving_target[10]=cosine;
+                    moving_target[2]=-sine;moving_target[8]=sine;
+                }
+                put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,moving_target);
             }
             observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
             // Native S36 graph callbacks lagged their latest original sample.
@@ -823,24 +838,37 @@ int main() {
         mode_on=false;cancel();tick();explicit_properties.reset();
         put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
     }
-    // The action interval must not excuse steering, inverted support, a
-    // changed native motion target or a push foot that never returns.
+    // An animated rig target is not the board or native signed push axis.
+    // It must settle before return, but cannot alone declare lost travel.
     {
         auto source=snapshot();source.owner=local_owner;source.state=100;source.known=true;
         source.sequence=1;source.velocity={0,0,4};source.axis={0,0,1};source.up={0,1,0};
         source.center={0,0,0};source.left={0,0,.3f};source.right={0,0,-.3f};source.motion_target=target;
+        NativePushFrame native_push;native_push.board_axis=native_push.push_axis=source.axis;
+        native_push.direction_sign=1;source.push_frame=native_push;
         auto current=source;current.velocity={0,0,6};std::swap(current.left,current.right);
         check(push_frame(source,current) && push_return_ready(source,current),"push acceleration keeps a coherent measured return source");
-        current.left[1]=1;
+        constexpr float cosine=.97973108f;
+        const float sine=std::sqrt(1-cosine*cosine);
+        (*current.motion_target)[0]=(*current.motion_target)[10]=cosine;
+        (*current.motion_target)[2]=-sine;(*current.motion_target)[8]=sine;
+        check(push_frame(source,current) && !push_return_ready(source,current),
+              "S38 target yaw does not replace native push direction or qualify settled return");
+        current.motion_target=source.motion_target;current.left[1]=1;
         check(push_frame(source,current) && !push_return_ready(source,current),"a moving push foot cannot admit the return clip");
-        for(unsigned fault_kind=0;fault_kind<4;++fault_kind) {
-            auto changed=source;
+        for(unsigned fault_kind=0;fault_kind<7;++fault_kind) {
+            auto changed=current;
             if(fault_kind==0)changed.axis={1,0,0};
             if(fault_kind==1)changed.up={0,-1,0};
             if(fault_kind==2)changed.motion_target.reset();
-            if(fault_kind==3)(*changed.motion_target)[10]=-1;
-            check(!push_frame(source,changed),"push window rejects board or motion convention changes");
+            if(fault_kind==3)changed.push_frame.reset();
+            if(fault_kind==4)changed.push_frame->push_axis={0,0,-1};
+            if(fault_kind==5)changed.velocity={0,0,-6};
+            if(fault_kind==6)changed.push_frame->push_axis[0]=std::numeric_limits<float>::quiet_NaN();
+            check(!push_frame(source,changed),"push window refuses missing or incoherent native travel evidence");
         }
+        source.push_frame.reset();
+        check(!push_frame(source,current),"an unknown source push convention cannot admit retention");
     }
     // Exercise the shared production actuator's preconditions directly. No
     // invalid request may reach a native clip or publish an observed graph.

@@ -175,8 +175,9 @@ bool opposite_endpoint(const Physical& source,const Physical& current) noexcept 
     return std::isfinite(current_left) && std::isfinite(current_right) &&
         current_left>=low && current_left<=high && current_right>=low && current_right<=high;
 }
-// The push observation window permits native acceleration and the moving
-// push foot. It still requires the original board/travel/motion convention.
+// During the bounded push interval, use the native signed push input rather
+// than the animated rig target as evidence about travel. The target remains
+// observed and must settle before return; neither observation proves a push.
 bool push_frame(const Physical& source,const Physical& current) noexcept {
     const auto aligned=[](const auto& a,const auto& b) {
         double dot{},a2{},b2{};
@@ -185,14 +186,19 @@ bool push_frame(const Physical& source,const Physical& current) noexcept {
     };
     if(!riding_geometry(source.owner,current) || !aligned(source.axis,current.axis) ||
        !aligned(source.up,current.up) || !aligned(source.velocity,current.velocity) ||
-       source.motion_target.has_value()!=current.motion_target.has_value())return false;
-    if(!source.motion_target)return false;
-    const std::array<float,3> before{(*source.motion_target)[8],(*source.motion_target)[9],(*source.motion_target)[10]};
-    const std::array<float,3> after{(*current.motion_target)[8],(*current.motion_target)[9],(*current.motion_target)[10]};
-    return aligned(before,after);
+       !source.motion_target || !current.motion_target)return false;
+    return source.push_frame && source.push_frame->follows(source.velocity) &&
+        current.push_frame && current.push_frame->follows(current.velocity);
 }
 bool push_return_ready(const Physical& source,const Physical& current) noexcept {
     if(!push_frame(source,current))return false;
+    double dot{},before2{},after2{};
+    for(unsigned i=8;i<11;++i) {
+        const auto before=(*source.motion_target)[i],after=(*current.motion_target)[i];
+        dot+=static_cast<double>(before)*after;
+        before2+=static_cast<double>(before)*before;after2+=static_cast<double>(after)*after;
+    }
+    if(!(before2>0 && after2>0 && dot>.99*std::sqrt(before2*after2)))return false;
     auto admitted=source;admitted.velocity=current.velocity;
     return opposite_endpoint(admitted,current);
 }
