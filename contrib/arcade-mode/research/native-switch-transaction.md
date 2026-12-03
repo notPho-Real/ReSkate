@@ -3629,3 +3629,51 @@ Closure SHA2561240c4db14584a7568ae4278dc54d0cbe22b9e3cfae9e57d848cfa8083c4f40d;
 final preservation SHA2563979c83783b378a0b3ec4377c29e7c4ae67330219d86283aab3ca6686959d86b.
 Private capture review, focused receipts and build necessity are retained under
 S37-physics-renewal.
+
+
+### S37 validates the candidate but does not execute the native trial
+
+CI47176079069 succeeded for source7df907f2 and development DLL SHA256
+a3289ec6152938eeb03e64043ad2322813a71b9294e82da62c9a22050b6ce7f9.
+The exact artifact, manifest and795-file gameplay fingerprint were verified.
+The coordinated session stopped at setup guards: an early readiness check
+preceded installation, the game replaced its startup window, and Steam held
+compositor focus. Both setup attempts sent no gameplay input; no stance trial
+ran. These are runner ordering failures, not evidence about the actuator.
+
+The existing sequence now establishes the live game identity before binding
+focus/setup/close and runs its explicit compositor-focus step before setup.
+The read-only identity observer has a bounded25s live-window wait, preserves
+startup observations and checks the same process start. Retained-receipt replay
+accepts startup-to-live progression and rejects timeout, owner change, duplicate
+and foreign windows. This does not change the native recipe or require a build.
+
+Normal close and exact installation/preference restoration completed. All237
+prior rollback sets plus the new238th remain; the transport was revoked and
+Core independently accepted handback. Closure SHA256
+137bb32fde860c5a951a717d0659f9dc5c56a259be1e5cbe5dd540ef63d573d0;
+final preservation SHA256
+78f10614e7e31d1ee87bdd0aaac1fa4b8ac0cef212f0da0d8614ddbe435bcdaf.
+
+### OFF returns from current supported riding motion
+
+Production-path review found that cancellation after a completed stance still
+required the original RT admission's speed and heading. A subsequent ordinary
+push or turn could therefore refuse the opposite restoration even while the
+retained pose owner and current supported configuration remained valid.
+
+After verified animation exit, restoration now takes its source from current
+original physics. The existing owner, freshness, ordinary-ground, physical lead
+and supported-height checks remain; the native push axis must follow current
+travel. An unfinished transition still requires its original endpoint.
+The return retains its original cleanup deadline and uses the same authored
+opposite transaction. No heading, velocity, native flag or completion is written.
+
+The focused production lifecycle regression fails before the correction.
+Strict ASan/UBSan passes116994 checks after it: acceleration, turning and both
+for both preferences/directions at30/60/120Hz, plus missing/opposed push,
+missing support, wrong leading foot and unsupported height refusals.
+This change still requires Windows compilation and exact-candidate native OFF
+acceptance. It does not alter the bounded retained-push diagnostic, so its
+outstanding question can reuse the verified7df907f2 DLL without another build.
+Production RT and downstream consumer qualification remain unavailable.

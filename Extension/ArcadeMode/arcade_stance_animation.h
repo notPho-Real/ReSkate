@@ -365,7 +365,16 @@ public:
         const auto goal=off?native_source_:plan_.source;
         if(observation_.commit_event) {
             const auto source=profile_->target;
-            if(latest_.physical.leading()!=source.leading() || !endpoint(latest_))return StanceCleanup::unavailable;
+            if(latest_.physical.leading()!=source.leading())return StanceCleanup::unavailable;
+            if(phase_==Phase::retained) {
+                // A completed stance can subsequently push or steer. Its
+                // return starts from that current supported configuration,
+                // not the speed and heading of the original RT admission.
+                if(!observation_.animation_exited || !actuator.pose_owner.active() ||
+                   !latest_.physical.same_riding_height(plan_.physical_source) ||
+                   !latest_.push_frame || !latest_.push_frame->follows(latest_.physical.travel_velocity))
+                    return StanceCleanup::unavailable;
+            } else if(!endpoint(latest_))return StanceCleanup::unavailable;
             const auto previous=*profile_;
             plan_.source=source;plan_.target=source.opposite();plan_.physical_source=latest_.physical;
             plan_.start_step=latest_.native.physics_step;plan_.requested_at=now;plan_.deadline=requested_at+1000;

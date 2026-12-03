@@ -118,9 +118,10 @@ struct Port {
     }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
-void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0) {
+void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0,unsigned retained_motion=0) {
     stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
     f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
+    if(retained_motion==8)f.current.physical.board_reference_known=true;
     Calls::samples=Calls::commits=Calls::retains=Calls::fault=0;
     for(std::size_t i=0;i<Calls::values.size();++i)Calls::values[i]=NativeBoolObservation{false,f.current.owner.animation};
     Calls::values[0]->value=preferred==PreferredRidingStance::goofy;
@@ -131,7 +132,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     f.current.animation_root_frame->local_x={1,0,0};
     f.current.animation_root_frame->local_y={0,1,0};
     f.current.animation_root_frame->local_z={0,0,1};
-    bool graph_mirrored=false;std::uint64_t job_serial=1;
+    bool graph_mirrored=false,motion_changed=false;std::uint64_t job_serial=1;
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
         const auto native=[&](bool fresh) {
@@ -139,12 +140,31 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 f.current.physical.physics_step=f.current.native.physics_step;
                 ++f.current.pose_clock.step;f.current.pose_clock.at=f.now;}
             port.now=f.now;
+            if(motion_changed)f.pose(f.current.stance.leading());
             if(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restoring)
                 f.pose(port.execution.plan().source.leading());
             if(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained && port.execution.profile())
                 f.pose(port.execution.profile()->target.leading());
             else if(port.execution.elapsed()==24 && port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restoring)
                 f.pose(port.execution.plan().target.leading());
+            if(motion_changed) {
+                const bool turned=retained_motion!=1;
+                const float speed=retained_motion==2?4.f:6.f;
+                f.current.physical.travel_velocity=turned?StanceVector{speed,0,0}:StanceVector{0,0,speed};
+                if(turned) {
+                    f.current.physical.board_axis={1,0,0};f.current.physical.hips_axis_z={0,0,-1};
+                    f.current.physical.nose={.4f,0,0};f.current.physical.tail={-.4f,0,0};
+                    for(auto* foot:{&f.current.physical.left_foot,&f.current.physical.right_foot}) {
+                        (*foot)[0]=(*foot)[2];(*foot)[2]=0;
+                    }
+                    f.current.push_frame->board_axis=f.current.push_frame->push_axis={1,0,0};
+                }
+                if(retained_motion==4)f.current.push_frame.reset();
+                if(retained_motion==5)f.current.push_frame->push_axis={-1,0,0};
+                if(retained_motion==6)f.current.physical.native_support=false;
+                if(retained_motion==7)std::swap(f.current.physical.left_foot,f.current.physical.right_foot);
+                if(retained_motion==8)f.current.physical.left_foot[1]+=.2f;
+            }
             native_animation_jobs::Job job{port.owner,{0,0,0,0,f.current.owner.animation,0,0,60.f/static_cast<float>(hz)},job_serial++,1};
             NativeStateFlowMirrorBinding binding{0x400000,0x410000,0x420000,0x430000,0,0x440000,
                 job.native.view,stance_graph_guid,graph_mirrored,false,0x450000};
@@ -243,12 +263,39 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             native(true);
         }
         if(toggle==2) {
+            if(retained_motion) {
+                motion_changed=true;native(true);
+                check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                      port.execution.actuator.pose_owner.active(),
+                      "completed stance survives subsequent ordinary riding motion");
+            }
+            auto restoration_source=f.current.physical;
+            const auto before_restoration_commits=Calls::commits;
             input.restore(StanceStop::off,f.now,port);
+            if(retained_motion>=4) {
+                check(input.phase()==StanceTransactionPhase::faulted &&
+                      Calls::commits==before_restoration_commits &&
+                      port.execution.actuator.pose_owner.active(),
+                      "unqualified current support, feet or push frame cannot fabricate OFF restoration");
+                return;
+            }
+            // OFF links the same physical sample to the independent cleanup clock.
+            restoration_source.physics_step=f.current.pose_clock.step;
             check(input.phase()==StanceTransactionPhase::cleanup,"OFF waits for native opposite restoration");
+            if(retained_motion)
+                check(port.execution.plan().physical_source==restoration_source,
+                      "OFF preserves current supported momentum and heading as its return source");
             check(port.execution.uses_cleanup() && f.current.native.generations.owner==9 &&
                   input.plan().owner.generation==1 && !f.current.enabled && !f.current.gameplay,
                   "OFF uses the distinct linked cleanup clock without renaming RT or enabling input");
             for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step)native(true);
+            if(input.phase()!=StanceTransactionPhase::cancelled ||
+               port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restored)
+                std::fprintf(stderr,"OFF motion case hz=%u preferred=%u source=%u motion=%u input=%u animation=%u elapsed=%g now=%llu deadline=%llu\n",
+                    hz,static_cast<unsigned>(preferred),static_cast<unsigned>(source),retained_motion,
+                    static_cast<unsigned>(input.phase()),static_cast<unsigned>(port.execution.phase()),
+                    static_cast<double>(port.execution.elapsed()),static_cast<unsigned long long>(f.now),
+                    static_cast<unsigned long long>(port.execution.plan().deadline));
             check(input.phase()==StanceTransactionPhase::cancelled && !input.retains_pose() &&
                   port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restored &&
                   !port.execution.actuator.pose_owner.active(),"OFF restores the original native convention and releases pose ownership");
@@ -268,6 +315,10 @@ int main() {
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
     for(unsigned phase:{2u,20u,24u,25u})for(unsigned cancel_first:{0u,1u,2u,3u})scenario(hz,preferred,source,0,phase,cancel_first);
+    for(unsigned hz:{30u,60u,120u})
+    for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(unsigned motion:{1u,2u,3u,4u,5u,6u,7u,8u})scenario(hz,preferred,source,0,0,0,motion);
     {
         using namespace dingosdk::arcade_mode;
         stance_transaction_test::Fixture f;
