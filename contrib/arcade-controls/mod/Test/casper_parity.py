@@ -11,6 +11,8 @@ args.output.mkdir(parents=True,exist_ok=True)
 reference=subprocess.run([str(args.reference)],text=True,capture_output=True,check=True).stdout
 (args.output/"casper-reference.luau").write_text(reference)
 source="local Casper=(function()\n"+(root/"plugin/casper_balance.lua").read_text()+"\nend)()\n"
+source+="local function require(name) assert(name==\"casper_balance\");return Casper end\n"
+source+="local Phase=(function()\n"+(root/"plugin/casper_phase.lua").read_text()+"\nend)()\n"
 source+="local cases=(function()\n"+reference+"\nend)()\n"
 source+="""
 local checks=0
@@ -39,6 +41,7 @@ for i,event in cases.selection do
 end
 print(checks.." Casper admission/material/drag/selection comparisons passed; native execution remains separate")
 """
+source+=(root/"Test/casper_phase.lua").read_text()
 path=args.output/"casper-parity.luau";path.write_text(source)
 result=subprocess.run([str(args.luau_runner),str(path)],text=True,capture_output=True)
 (args.output/"casper-parity.log").write_text(result.stdout+result.stderr)

@@ -3,8 +3,9 @@
 Alternative control and gameplay system for ReSkate.
 
 This is an **experimental Luau gameplay package** for the matching experimental
-runtime. It is not yet native-verified or owner-ready. The accepted gameplay
-baseline remains separate.
+runtime. It is not owner-ready. AC12 verified activation, push, Ollie and ascending
+Kickflip on its exact runtime/package pairing; remaining gameplay paths require
+their own native acceptance. The accepted historical baseline remains separate.
 
 ## Installation for development validation
 
@@ -42,9 +43,10 @@ match the retained policy in 5,040 offline comparisons. Native slowdown is credi
 compensated by acceleration. They are not yet connected to the owned native
 pose/animation and physical motion services.
 A generic SDK connection to the existing expiring, exclusively owned clip player
-is now source-implemented for the Casper migration. It preserves phase continuity
-and distinguishes actual renderer acknowledgment from a request. The gameplay
-package does not yet use it; it supplies neither physical balance nor scoring.
+is now source-implemented for the Casper migration. Its Luau phase coordinator
+preserves entry, indefinite hold, exits, spin and renderer-acknowledged completion
+in 8,820 original-step comparisons. It is not yet connected to the live entry
+point, pose authoring, physical balance/drag or authoritative scoring.
 These are development staging boundaries, not feature deferrals.
 
 Wallplants must preserve physical entry, planted hold, rebound, map-independent

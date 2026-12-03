@@ -132,7 +132,9 @@ Full Windows compilation passed in CI 47032351722 on 2bd1eda7. The production
 bridge test passed; 173 of 174 integration tests passed. The host fixture failed
 because its shortened test clip retained only one sample. The fixture now includes
 an intermediate sample, preserving the existing minimum-two-frame trim contract.
-This is a test-data correction; runtime source is unchanged. Requalification is pending.
+This is a test-data correction; runtime source is unchanged. Requalification
+on 5ad94f9dbd31adaf2bd7288ce5735ea74dd1aff7 is running in CI 47038170242.
+Targeted, macOS and Linux checks passed; Windows compilation/tests remain pending.
 
 Casper branch selection is now in Luau too: Manual entry, held flip exit and
 direct return preserve the retained branch/context/generation checks. The actual
@@ -140,7 +142,16 @@ C++ state machine supplies 720 additional comparisons, including unavailable
 playback and missing clips; all 5,040 admission/material/drag/selection checks
 pass. Selection itself neither claims input nor credits a completed trick.
 
-This does not enable Casper by itself. Its Luau phase/pose policy, physical
+The Luau phase coordinator now preserves entry, indefinite held balance, flip
+exit and direct return using the existing SDK controlled clip player. Its 8,820
+original-step comparisons against the retained state machine pass at 30/60/120 Hz,
+including six-second holds, range motion, spin, renderer acknowledgment delays,
+owner/support loss and duplicate-step rejection. Exit credit requires a renderer
+receipt for the current phase; a request alone earns no credit. Cleanup releases
+only its owned ticket and generated joined clip. These are offline phase results,
+not physical Casper or native scoring acceptance.
+
+This does not enable Casper by itself. Live pose authoring, the physical
 balance/drag connection and native scoring continuation remain required.
 Wallplant contact/hold/rebound connection also remains required. Both are
 mandatory release gates, with the historical C++ implementation disabled.
@@ -268,7 +279,7 @@ capture; then complete the mandatory physical Wallplant and Casper SDK connectio
 
 ## Mandatory Wallplant and Casper completion
 
-After the current activation/runner blocker, migrate existing wallplant
+AC12 resolved the activation blocker. Continue migrating existing wallplant
 qualification/selection and Casper selection/balance/presentation into Luau.
 Reuse authenticated native contact, geometry, trajectory, planted hold/rebound,
 animation, physical pose and balance ownership through generic SDK interfaces.

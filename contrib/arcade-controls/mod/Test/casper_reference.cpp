@@ -178,5 +178,92 @@ int main() {
         std::printf("},result='%s',selected='%s'},\n",result==InputDisposition::started?"selected":
             result==InputDisposition::cancelled?"cancelled":"unsupported",phases[static_cast<unsigned>(model.phase())]);
     }
+
+    std::puts("},clock={");
+    struct ClockPlayer {
+        std::uint64_t serial{},live{};
+        float at{},rendered{};
+        bool acknowledged{true};
+        CustomTrickPlayback adapter() {
+            return {this,
+                [](void* p,std::shared_ptr<const dingosdk::anim_studio::Clip>)->std::uint64_t {
+                    auto& self=*static_cast<ClockPlayer*>(p);self.at=0;return self.live=++self.serial;
+                },
+                [](void* p,std::uint64_t ticket){return static_cast<ClockPlayer*>(p)->live==ticket;},
+                [](void* p,std::uint64_t ticket){auto& self=*static_cast<ClockPlayer*>(p);if(self.live==ticket)self.live=0;},
+                [](void* p,std::uint64_t ticket,float at){auto& self=*static_cast<ClockPlayer*>(p);if(self.live==ticket)self.at=at;},
+                [](void* p,std::uint64_t ticket,float at){const auto& self=*static_cast<ClockPlayer*>(p);
+                    return self.live==ticket && self.acknowledged && self.rendered+1e-5f>=at;}
+            };
+        }
+    };
+    const auto context_row=[](const CustomFlatlandContext& c) {
+        const auto& n=c.frame;
+        std::printf("context={now=%llu,",static_cast<unsigned long long>(c.now));
+        id("manual_episode",c.manual_episode);
+        std::printf("enabled=%s,manual_admitted=true,balance_active=true,competing_owner=false,ollie=%s,balance=",
+            boolean(c.enabled),boolean(c.ollie));number(c.balance);
+        std::printf(",manual_pose='manual',playback_available=true,spin_direction=%d,native={",c.spin_direction);
+        id("owner_episode",n.owner_generation);id("contact_revision",n.contact_generation);
+        id("action_revision",n.action_generation);id("mode_revision",n.mode_generation);id("step",n.physics_step);
+        std::printf("valid=true,sampled_at=%llu,state=%u,mode=%u,contacts=%u,request_flags=%u,airborne=false,rail_family=false}},",
+            static_cast<unsigned long long>(n.sampled_at),n.state,n.mode,n.contacts,n.stance_and_push);
+    };
+    for(const unsigned rate:{30u,60u,120u})for(unsigned scenario=0;scenario<10;++scenario) {
+        const auto make_clip=[](float duration) {
+            auto clip=std::make_shared<dingosdk::anim_studio::Clip>();
+            clip->joints=1;clip->times={0,duration};clip->frames.resize(2);return clip;
+        };
+        CustomTrickClips clips{make_clip(15),make_clip(.5f),make_clip(.3f),.3f,.7f,{.02f,.04f}};
+        ClockPlayer player;
+        CustomFlatland model(clips,player.adapter());
+        CustomFlatlandContext c;c.now=1000;c.manual_episode=9007199254740993ULL;
+        c.enabled=c.manual_admitted=c.balance_active=true;c.manual_pose=SkatePose::manual;
+        auto& n=c.frame;n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=9007199254740993ULL;
+        n.contact_generation=2;n.action_generation=3;n.mode_generation=4;n.physics_step=9007199254740993ULL;
+        n.sampled_at=c.now;n.physics_seconds=1.f/static_cast<float>(rate);n.state=100;n.mode=1;n.contacts=0x4000u;
+        const auto request=[&](bool flip) {
+            InputRequest command;command.action=flip?InputAction::balance_variant:
+                model.active()?InputAction::balance_return:InputAction::balance_branch_one;
+            command.variant=flip?42: model.active()?0:2;command.context=InputContext::balance;
+            command.balance_origin=static_cast<std::uint8_t>(model.branch());
+            command.generations=InputNativeContext::from_frame(n).generations;
+            const auto adapter=model.adapter();return adapter.request(adapter.state,command);
+        };
+        model.observe(c);(void)request(false);
+        std::printf("{");context_row(c);
+        std::printf("events={\n");
+        const unsigned count=(scenario==0?6u:4u)*rate;
+        for(unsigned index=1;index<=count;++index) {
+            const bool duplicate=scenario==8 && index==rate+1;
+            if(!duplicate) {
+                ++n.physics_step;c.now=1000+(1000u*index)/rate;n.sampled_at=c.now;
+            }
+            c.balance=static_cast<float>(static_cast<int>(index%17)-8)*.1f;
+            c.spin_direction=index<rate?1:index<rate*2?-1:0;
+            const bool ask=(scenario==1 || scenario==2 || scenario==4) && index==rate*3;
+            bool requested{};
+            if(ask){model.observe(c);requested=request(scenario!=2)==InputDisposition::started;}
+            if(scenario==5 && index==rate)++n.owner_generation;
+            if(scenario==6 && index==rate)n.contacts=0xc000u;
+            if(scenario==7 && index==rate)c.now+=151;
+            if(scenario==9 && index==rate)c.ollie=true;
+            player.acknowledged=!(scenario==3 && index<rate) && !(scenario==4 && index>=rate*3);
+            player.rendered=player.at;
+            std::printf("{");context_row(c);
+            std::printf("seconds=");number(n.physics_seconds);
+            std::printf(",ask='%s',requested=%s,ack=%s,rendered=",
+                ask?(scenario==2?"direct_exit":"flip_exit"):"none",boolean(requested),boolean(player.acknowledged));
+            number(player.rendered);
+            const auto result=model.step(c,{0,0,5});
+            std::printf(",phase='%s',at=",phases[static_cast<unsigned>(model.phase())]);number(model.active()?player.at:0);
+            std::printf(",turn=");number(model.display_radians());
+            std::printf(",admitted=%s,performed='%s',held=",boolean(result.admitted),
+                result.performed==ArcadeTrick::casper?"casper":result.performed==ArcadeTrick::casper_flip?"casper_flip":"none");
+            number(result.held_seconds);std::printf(",drag=");number(result.z);
+            std::puts("},");
+        }
+        std::puts("}},");
+    }
     std::puts("}}");
 }

@@ -74,6 +74,15 @@ with the existing support/drag cases, 5,040 comparisons pass. It returns a phase
 selection only; native execution, input consumption and trick credit remain
 separate responsibilities.
 
+The Luau phase coordinator now preserves entry, indefinite held balance, flip
+exit and direct return using the existing SDK controlled clip player. Its 8,820
+original-step comparisons against the retained state machine pass at 30/60/120 Hz,
+including six-second holds, range motion, spin, renderer acknowledgment delays,
+owner/support loss and duplicate-step rejection. Exit credit requires a renderer
+receipt for the current phase; a request alone earns no credit. Cleanup releases
+only its owned ticket and generated joined clip. These are offline phase results,
+not physical Casper or native scoring acceptance.
+
 The physical Wallplant caller now reuses the generic orientation-target origin
 composition helper. The original admission checks and calculated targets are
 unchanged; production wrapper fixtures verify rigid scene transformations.

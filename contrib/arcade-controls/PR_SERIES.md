@@ -46,6 +46,15 @@ the retained state machine. Admission, drag and selection total 5,040 passing
 checks. The selected phase still requires native physical/playback admission
 before any completion or scoring claim.
 
+The Luau phase coordinator now preserves entry, indefinite held balance, flip
+exit and direct return using the existing SDK controlled clip player. Its 8,820
+original-step comparisons against the retained state machine pass at 30/60/120 Hz,
+including six-second holds, range motion, spin, renderer acknowledgment delays,
+owner/support loss and duplicate-step rejection. Exit credit requires a renderer
+receipt for the current phase; a request alone earns no credit. Cleanup releases
+only its owned ticket and generated joined clip. These are offline phase results,
+not physical Casper or native scoring acceptance.
+
 ## Architecture cover note
 
 Alternative control systems need physical input history and native action
