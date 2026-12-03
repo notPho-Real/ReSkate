@@ -38,23 +38,47 @@ int main() {
     check(!first.binding_owner_proof(1017,other,ground).valid,"owner replacement revokes transport proof");
     // Report the first failed transport predicate without extending freshness
     // or allowing a new action phase to borrow an older physics publication.
-    for(unsigned fault=0;fault<8;++fault) {
+    for(unsigned fault=0;fault<7;++fault) {
         View checked;checked.publish(two);
         auto live=ground;auto identity=rider;auto at=std::uint64_t{1017};
         BindingFailure expected=BindingFailure::none;
         if(fault==1){checked.invalidate();expected=BindingFailure::unpublished;}
         if(fault==2){live.valid=false;expected=BindingFailure::sample;}
-        if(fault==3){live.state=0;expected=BindingFailure::state;}
-        if(fault==4){identity={};expected=BindingFailure::owner;}
-        if(fault==5){++identity.entity;expected=BindingFailure::replaced;}
-        if(fault==6){at=1015;expected=BindingFailure::future;}
-        if(fault==7){at=1167;expected=BindingFailure::expired;}
+        if(fault==3){identity={};expected=BindingFailure::owner;}
+        if(fault==4){++identity.entity;expected=BindingFailure::replaced;}
+        if(fault==5){at=1015;expected=BindingFailure::future;}
+        if(fault==6){at=1167;expected=BindingFailure::expired;}
         BindingFailure reason=BindingFailure::expired;
         const auto result=checked.binding_owner_proof(at,identity,live,&reason);
         check(reason==expected,"binding refusal identifies the original failed check");
         check(result.valid==(fault==0),"binding diagnostics never admit a refused owner");
         check(result==checked.binding_owner_proof(at,identity,live),
             "asking for a reason does not mutate the native observation");
+    }
+    // Reproduce AC20's live zero selector without replacing the original
+    // physics publication. Held input must not acquire an invented action.
+    for(const unsigned hz:{30u,60u,120u}) {
+        State source; View view;
+        const auto original=source.observe(2000,rider,ground,{true,-1,16},false,1.f/static_cast<float>(hz));
+        view.publish(original);
+        auto unpublished=ground;unpublished.state=0;
+        const auto at=2000+1000/hz-1;
+        check(view.binding_owner_proof(at,rider,unpublished)==original,
+            "a live zero selector preserves only the fresh original transport owner");
+        check(!view.correlate(at,rider,unpublished).valid,
+            "an unpublished action never inherits prior ground authority");
+        check(!view.binding_owner_proof(2151,rider,unpublished).valid,
+            "zero selector cannot extend the original transport deadline");
+        check(!view.binding_owner_proof(at,other,unpublished).valid,
+            "zero selector cannot hide a replaced owner");
+        unpublished.valid=false;
+        check(!view.binding_owner_proof(at,rider,unpublished).valid,
+            "an unreadable selector still revokes transport");
+        unpublished.valid=true;
+        check(!source.observe(2000+1000/hz,rider,unpublished,{true,-1,16}).valid,
+            "zero at the authoritative physics boundary remains invalid");
+        check(!view.publish(source.binding_owner_proof(at,rider,ground)).valid,
+            "an invalid original publication revokes every consumer");
     }
     const auto flight=producer.observe(1032,rider,air,{true,1,16},false,1.f/60);
     check(first.publish(flight).airborne && second.publish(flight).airborne,"flight has one source episode");

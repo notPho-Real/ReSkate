@@ -149,7 +149,6 @@ ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owne
     case F::none:break;
     case F::unpublished:refusal="native physics owner publication is unavailable";break;
     case F::sample:refusal="live native owner or control read failed";break;
-    case F::state:refusal="live native action state is unpublished";break;
     case F::owner:refusal="live native owner identity is incomplete";break;
     case F::replaced:refusal="live and published native owners differ";break;
     case F::future:refusal="native physics publication is ahead of the transport clock";break;

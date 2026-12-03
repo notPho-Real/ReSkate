@@ -1,6 +1,50 @@
 # Arcade Controls integration status
+## Current mandatory mechanic checkpoint — AC20, 2026-12-03
 
-## Current mandatory mechanic checkpoint — AC19, 2026-12-03
+**Not owner-ready. Wallplants and Casper are mandatory, enabled standalone Luau
+features; historical C++ gameplay remains OFF. Only direct ground RT Switch is
+deferred.** AC19 Casper evidence is retained below and was not repeated.
+
+Exact tested source `ad5cefc407c7e3d14960d34694607bc462cbebb7`;
+[full CI 47193651085 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47193651085).
+DLL SHA-256 `99558e7dbb7cbe7870308be74836bb94f414ba5685e8a5b3a2bf0bbb251f0272`
+(50,399,744 bytes), runtime artifact `15771754410`, Deck artifact `15771714674`.
+Installer SHA-256 `d7d528bd09de112f0ff68e343af83dcd4fd95cbfa930af0ef685769425bd007b`.
+Public plugin ZIP `d288a64456e440464b8c209bc2e47de35b8250bee354fb5b86417f48574e160d`;
+observed ZIP `7a76c94f78558d9187df820054e93168a4779aa18ce1fe364b8eede8c86e2c05`
+adds only the retained read-only program logger. Gameplay Lua matches AC19.
+
+One focused Mega Park/native-30-Hz Wallplant trial completed with **10,597
+expected, retained and drained controller records**, complete ordinals, no drops
+or overflow. Physical hold lasted 170 ms. The loaded DLL and original inputs
+were authenticated; trial source metadata now also checks the installed receipt.
+
+| Boundary | Native finding | Action / acceptance |
+|---|---|---|
+| Contact pose | All 306 authored samples failed reach. Closest leg range ended at 0.847005 m; target distance was 1.218332 m, a 0.371328 m deficit. Later hold samples also failed. | Actual geometric failure, not a missing clip or stale-pose diagnosis. Preserve reach and collision checks; correct physical placement before accepting Wallplant. |
+| Follow-up Flip | Original X delivered native Kickflip intent, but the matching launch evaluator had **zero advancing evaluations** before expiry; no actor initialization. | Existing launch route is insufficient for this rebound transaction. Do not alter input timing or claim a Flip from intent. |
+| Later cancellation | First recorded refusal: live native action state unpublished. Owner resolution and reads succeeded; the fresh original physics owner still existed. | Corrected the transport/action distinction below. Exact-candidate native regression remains required. |
+| Cleanup | Normal close; original DLL, preferences, score pack and plugin metadata exactly restored; plugin absent; all 241 rollback sets preserved. | Core authority revoked before the bounded Switch handoff. |
+
+The follow-up source correction treats a live zero action selector like other
+uncorrelated action phases: it grants **no action authority**, but does not
+revoke a still-fresh, unchanged, authenticated transport owner. Failed reads,
+owner replacement, the existing 150 ms deadline, invalid original physics
+publication, bail and OFF still revoke ownership. No timing grace or held-edge
+replay was added. Focused tests passed: 79,670 production control-program checks
+and 240 shared-observation checks, including 30/60/120 Hz zero-state cases and
+negative ownership/freshness cases. This correction is **offline-tested, not
+yet Windows-compiled or native-verified**; the green identity above is AC20.
+
+Closure `b33c418a6ee0ec858affe7ace193d8b8f96dc4cd456ebcca19a8f079fd0aceb4`;
+final preservation `1f2118e9dc1d9b6ceaebee0df4fa44f89413f378b0e22dcd27b56e11698ac201`.
+Remaining mandatory gates: physically reachable plant/pose and native airborne
+continuation; uninterrupted Casper continuation/banking and physical animation
+acceptance; focused integrated plugin lifecycle/core regressions. Do not remove
+either mechanic to produce an owner-test package.
+
+
+## Previous mandatory mechanic checkpoint — AC19, 2026-12-03
 
 **Not owner-ready. Wallplants and Casper remain mandatory and enabled in the
 standalone Luau package. Historical C++ gameplay was OFF. Ground RT Switch alone

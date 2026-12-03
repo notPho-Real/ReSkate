@@ -1,6 +1,25 @@
 # Single Arcade Controls PR preparation
+## Current mandatory mechanic checkpoint — AC20, 2026-12-03
 
-## Current mandatory mechanic checkpoint — AC19, 2026-12-03
+Wallplants and Casper remain mandatory and enabled in the standalone Luau
+package with historical C++ gameplay OFF. Ground RT Switch alone is deferred.
+This is not yet an owner-playtest package.
+
+Green `ad5cefc4` / CI `47193651085` produced a complete 10,597-record native
+Wallplant capture. It isolated an actual 0.371 m minimum contact-pose reach
+deficit, a follow-up Flip intent with no advancing native launch evaluation,
+and a later unpublished-action transport cancellation. The latter now has a
+focused source correction with passing ownership, expiry and input-replay
+regressions; native verification is pending. Reach/collision thresholds and
+existing hold/rebound timing remain unchanged. AC19 Casper evidence is retained.
+
+The contribution still includes both mechanics through generic native
+capabilities and Lua policy. Finish their native physical/animation and combo
+acceptance before packaging for the owner. See [current evidence](STATUS.md) for
+exact DLL, installer, package, restoration identities and remaining gates.
+
+
+## Previous mandatory mechanic checkpoint — AC19, 2026-12-03
 
 Wallplants and Casper are mandatory standalone-plugin features, enabled with
 historical C++ gameplay OFF. Ground RT Switch alone is deferred. This package

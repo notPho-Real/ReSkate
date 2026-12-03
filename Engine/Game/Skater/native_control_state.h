@@ -57,7 +57,7 @@ struct Correlation {
     Frame observed{};
     std::uint32_t mismatches{};
 };
-enum class BindingFailure { none, unpublished, sample, state, owner, replaced, future, expired };
+enum class BindingFailure { none, unpublished, sample, owner, replaced, future, expired };
 // Consumers share these read-only checks; they cannot advance native history.
 class FrameReader {
 public:
@@ -84,10 +84,14 @@ public:
     // observes it; this cannot grant gameplay authority for the newer phase.
     // Return the unchanged original frame only while its actual owner remains
     // current and fresh. Gameplay continues to use full correlate() above.
+    // AC20 observed a successfully read zero selector between valid native
+    // publications with the same owner. Like any other phase mismatch, this
+    // withholds action authority; it does not prove transport ownership loss.
+    // A zero selector in the original physics callback still invalidates State.
     Frame binding_owner_proof(std::uint64_t now, Owner owner,
             Sample sample, BindingFailure* failure=nullptr) const noexcept {
         const auto reason=!frame_.valid?BindingFailure::unpublished:
-            !sample.valid?BindingFailure::sample:!sample.state?BindingFailure::state:
+            !sample.valid?BindingFailure::sample:
             !owner.valid()?BindingFailure::owner:owner!=frame_.owner?BindingFailure::replaced:
             now<frame_.sampled_at?BindingFailure::future:
             now-frame_.sampled_at>150?BindingFailure::expired:BindingFailure::none;
