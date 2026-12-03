@@ -43,6 +43,15 @@ address/undefined sanitizers. Actual extracted scope tests cover owner/world/
 board changes, nested queries and 30/60/120 Hz expiry. This is query plumbing,
 not a connected plant actuator or new native gameplay acceptance.
 
+The shared native hold now consumes its immutable command duration for
+orientation, drive expiry and rebound; the Lua policy and historical caller both
+select 160 ms. Changed duration, rebound or anchor values are refused before drive
+acquisition. Existing 30/60/120 Hz hold, runtime, physical wrapper and actual Lua
+policy checks pass. The unified program also exposes internal current motion
+authority without renewing input, merging transport with action validity, or
+granting a physical writer. OFF, ownership changes and conflicts revoke it.
+These are connection dependencies; standalone Wallplant dispatch remains unfinished.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 

@@ -23,6 +23,7 @@ for i,scenario in cases do
         assert(reason==event.reason,reason.." ~= "..event.reason..label)
         assert((command~=nil)==event.ready,"admission mismatch"..label);checks+=2
         if command then
+            assert(command.hold_ms==event.hold_ms,"owned hold timing differs"..label);checks+=1
             for _,field in {"after","normal","reflected","hold_forward"} do
                 for axis=1,3 do
                     assert(math.abs(command[field][axis]-event[field][axis])<.00001,

@@ -91,7 +91,7 @@ function Plant:step(frame,contact,press)
     self.used=true;self.separated=false;self.used_contact=contact.identity
     self.used_at=now;self.used_step=n.step
     return {normal=normal,after=after,reflected=reflected,hold_forward=direction,
-        before=table.clone(frame.velocity),contact=contact.identity,input_sequence=press.sequence,issued_at=now},
+        before=table.clone(frame.velocity),contact=contact.identity,input_sequence=press.sequence,issued_at=now,hold_ms=160},
         "command_ready"
 end
 return Plant

@@ -182,7 +182,7 @@ bool fresh(const NativeInputFrame& f,std::uint64_t now) noexcept {
 }
 bool same_command(const WallplantCommand& a,const WallplantCommand& b,bool anchored) noexcept {
     return a && b && a.input_sequence==b.input_sequence && a.contact==b.contact &&
-        a.issued_at==b.issued_at && wallplant_same_observation(a.native,b.native) &&
+        a.issued_at==b.issued_at && a.hold_duration_ms==b.hold_duration_ms && wallplant_same_observation(a.native,b.native) &&
         a.native.physics_seconds==b.native.physics_seconds && a.geometry==b.geometry && a.body==b.body &&
         a.point==b.point && a.normal==b.normal && a.contact_normal==b.contact_normal &&
         a.before==b.before && a.after==b.after && a.incoming==b.incoming &&
@@ -661,7 +661,7 @@ WallplantCommand consume(std::uint64_t now,const NativeInputFrame& f,SurfaceGeom
 }
 bool current(const WallplantCommand& command,std::uint64_t now,const NativeInputFrame& f,SurfaceGeometryVector velocity) noexcept {
     std::lock_guard lock(mutex);
-    return permitted && candidate.valid && in_flight && command.input_sequence==in_flight.input_sequence &&
+    return permitted && candidate.valid && same_command(command,in_flight,true) &&
         flight(command.native,f) && fresh(f,now) &&
         candidate_current() &&
         policy.current(command,frame(now,f,velocity),candidate.contact);

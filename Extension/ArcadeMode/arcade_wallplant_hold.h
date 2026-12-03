@@ -59,7 +59,7 @@ public:
         cancel();
         const skater_control::ContactHoldReceipt receipt{static_cast<bool>(command),command.native,
             command.input_sequence,command.contact,command.issued_at};
-        if(!Base::begin(receipt,now,duration_ms))return false;
+        if(!Base::begin(receipt,now,command.hold_duration_ms))return false;
         command_=command;return true;
     }
     bool observe(const NativeInputFrame& frame,std::uint64_t now) noexcept {

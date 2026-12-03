@@ -85,6 +85,7 @@ struct Fixture {
         std::printf("pressed_at=%llu,native=",static_cast<unsigned long long>(press.pressed_at));native(origin);
         std::printf("},reason=\"%s\",ready=%s",diagnostic.reason,boolean(bool(command)));
         if(command) {
+            std::printf(",hold_ms=%llu",static_cast<unsigned long long>(command.hold_duration_ms));
             std::printf(",after=");vector(command.after);std::printf(",normal=");vector(command.normal);
             std::printf(",reflected=");vector(command.reflected);std::printf(",hold_forward=");vector(command.hold_forward);
         }

@@ -408,11 +408,20 @@ void run(){
    check(wallplant_hold_orientation(phase,entry,0,sixty)&&
          std::abs(orientation::error(entry,sixty)*2-orientation::error(entry,initial))<.000001,
          "initial turn uses the observed native interval rather than a frame-count constant");
-   for(unsigned fault=0;fault<6;++fault) {
+   for(const auto duration:{50ull,160ull,300ull}) {
+    phase.hold_duration_ms=duration;
+    auto middle=desired,endpoint=desired;
+    check(wallplant_hold_orientation(phase,entry,double(duration)/2000.,middle)&&
+          std::abs(orientation::error(entry,middle)-orientation::error(entry,desired)*.5)<.000001,
+          "physical orientation uses the immutable command duration");
+    check(wallplant_hold_orientation(phase,entry,double(duration)/1000.,endpoint)&&endpoint==desired,
+          "selected hold deadline reaches the same checked outgoing basis");
+   }
+   for(unsigned fault=0;fault<8;++fault) {
     auto bad_entry=entry;auto bad=phase;double elapsed=.048;auto output=desired;
     switch(fault){case 0:bad.native.physics_seconds=0;break;case 1:bad.native.physics_seconds=NAN;break;
      case 2:bad.native.physics_seconds=.2f;break;case 3:elapsed=-1;break;case 4:elapsed=INFINITY;break;
-     case 5:bad_entry[0]=-1;break;}
+     case 5:bad_entry[0]=-1;break;case 6:bad.hold_duration_ms=0;break;case 7:bad.hold_duration_ms=1001;break;}
     check(!wallplant_hold_orientation(bad,bad_entry,elapsed,output)&&output==desired,
           "invalid phase or entry frame refuses the target without publication");
    }

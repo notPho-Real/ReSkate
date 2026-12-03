@@ -134,6 +134,15 @@ int main() {
         receipt.native.physics_seconds=1.f/static_cast<float>(hz);
         check(generic.begin(receipt,1000,duration),"bounded caller-selected duration");
         check(generic.deadline()==1000+duration,"native service does not choose gameplay duration");
+        auto selected=c;selected.hold_duration_ms=duration;selected.native.physics_seconds=receipt.native.physics_seconds;
+        WallplantHoldContinuity owned;
+        check(owned.begin(selected,1000) && owned.deadline()==generic.deadline(),
+            "physical command and generic continuity share the same selected deadline");
+        check(owned.command().hold_duration_ms==duration,"hold retains immutable command timing");
+        selected.hold_duration_ms=0;
+        check(!owned.begin(selected,1000),"zero command duration never starts physical hold");
+        selected.hold_duration_ms=1001;
+        check(!owned.begin(selected,1000),"unbounded command duration never starts physical hold");
         const auto grace=static_cast<std::uint64_t>(std::ceil(receipt.native.physics_seconds*1000.0));
         check(generic.target_expiry()==1000+duration+grace,"original cadence determines dispatch grace");
         // Renew observation, never the fixed deadline, throughout a longer hold.

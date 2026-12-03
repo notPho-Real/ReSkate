@@ -1104,20 +1104,25 @@ bool same_air_motion(const skater_control::Frame& before,const skater_control::F
         before.selection_object==after.selection_object && after.physics_step>=before.physics_step &&
         after.sampled_at>=before.sampled_at;
 }
-bool air_motion_owner(const AirMotionRequest& request,const skater_control::Frame& current,
-        const NoBailSkater& owner,std::uint64_t now) noexcept {
+bool motion_authority_locked(const Binding& expected,std::uint32_t cancel_controls,
+        const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now) noexcept {
     if(!program || !program->definition.observe_motion || !current_locked() ||
-       !same_rider(current,owner) || !unselected_air(current) ||
-       request.binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
+       cancel_controls>0x3ffffu || !same_rider(transport,owner) ||
+       expected!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
            program->definition.controller,key(rider)} ||
        !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
-       now>=request.valid_until || gesture_playback.busy() || pending_decision.active ||
-       repeat_input.live || grab_input.active || rail_input.active || pending_balance.match ||
-       reserved_turn.sequence || (balance && balance->busy()) ||
-       !actor::permits_gesture(session,rider))return false;
+       gesture_playback.busy() || pending_decision.active || repeat_input.live ||
+       grab_input.active || rail_input.active || pending_balance.match || reserved_turn.sequence ||
+       (balance && balance->busy()) || !actor::permits_gesture(session,rider))return false;
     const auto controls=static_cast<std::uint32_t>(captured.pad.buttons)|
         (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
-    if(controls&request.cancel_controls&~(1u<<request.control))return false;
+    return !(controls&cancel_controls);
+}
+bool air_motion_owner(const AirMotionRequest& request,const skater_control::Frame& current,
+        const NoBailSkater& owner,std::uint64_t now) noexcept {
+    if(request.control>=18 || now>=request.valid_until || !unselected_air(current) ||
+       !motion_authority_locked(request.binding,request.cancel_controls&~(1u<<request.control),
+           current,owner,now))return false;
     const auto& original=presses.get(request.control);
     return original.owner==1 && original.press.sequence==request.sequence &&
         !original.press.balance_episode && original.press.origin.valid &&
@@ -1131,6 +1136,19 @@ bool air_motion_owner(const AirMotionRequest& request,const skater_control::Fram
         now>=original.press.at && request.valid_until>=original.press.at &&
         request.valid_until-original.press.at<=150;
 }
+}
+std::optional<MotionAuthority> motion_authority(const Binding& expected,
+        std::uint32_t cancel_controls,std::uint64_t now) noexcept {
+    if(selected.load(std::memory_order_acquire)==no_controller)return std::nullopt;
+    std::lock_guard lock(mutex);
+    if(!program || expected!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
+        program->definition.controller,key(rider)})return std::nullopt;
+    NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    if(!motion_authority_locked(expected,cancel_controls,observed.binding,current_owner,now))
+        return std::nullopt;
+    // Preserve the action observation's validity. A coherent transport owner
+    // during native publication gaps is not permission to execute an action.
+    return MotionAuthority{expected,captured,observed.binding,observed.action};
 }
 std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
     std::lock_guard lock(mutex);

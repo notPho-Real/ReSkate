@@ -287,6 +287,20 @@ void motion_admission_checks() {
             check(disposition==InputDisposition::started,"same-call request is admitted");
             check(std::abs(command.after[0]-6.285f)<.0001f && std::abs(command.after[1]-12.7f)<.0001f,
                   "motion path reflects with scalar damping and the reference upward exit");
+            check(current(command,fixture::now,f,command.before),"unchanged command retains pre-drive authority");
+            for(unsigned mutation=0;mutation<6;++mutation) {
+                auto changed=command;
+                switch(mutation) {
+                case 0:++changed.hold_duration_ms;break;
+                case 1:changed.after[1]+=1;break;
+                case 2:changed.anchor[0]+=.01f;break;
+                case 3:changed.hold_forward[0]*=-1;break;
+                case 4:changed.contact_normal[1]+=.01f;break;
+                case 5:changed.anchor_verified=false;break;
+                }
+                check(!current(changed,fixture::now,f,command.before),
+                      "changed response or hold parameters refuse before physical drive acquisition");
+            }
             bool foreign_current=true,foreign_entry=true;
             std::thread foreign([&]{
                 auto at=fixture::now;

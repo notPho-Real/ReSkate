@@ -27,7 +27,9 @@ are still implementation gates, not authorized deferrals.
 The native query dependency now supports the standalone original-AIR scope and
 the retained map-independent wall/anchor geometry. Physical plant/hold/rebound
 dispatch is still being connected. A green dependency DLL or packaged Lua
-policy does not constitute Wallplant or Casper gameplay acceptance.
+policy does not constitute Wallplant or Casper gameplay acceptance. The shared
+physical hold now uses the command's immutable timing through orientation and
+rebound; the Lua policy retains 160 ms. This does not yet connect Wallplant entry.
 
 
 Alternative control and gameplay system for ReSkate.
@@ -63,15 +65,17 @@ The compiled animation-authoring dependency adds placement-space sampling,
 bounded limb/support solving and native phase baking. casper_pose.lua now selects
 the existing entry, balance range and exit keys through these SDK operations.
 It loads in the real Luau VM; Windows host pose-parity tests passed in
-CI 47047880665. These prepare pose data but do not yet connect physical balance,
-material drag or scoring. Both required mechanics remain unavailable for owner
-acceptance until their complete standalone gameplay paths are native-tested.
+CI 47047880665. The live Casper coordinator now connects those clips with the
+governing balance, native material resistance and custom model credits. Physical
+Casper and legitimate native combo settlement still need exact-package testing.
+Both required mechanics remain unavailable for owner acceptance until their
+complete standalone gameplay paths are native-tested.
 
 Wallplants and Casper are mandatory in the owner-playtest package and initial
-public POC. Native activation is resolved; their remaining physical migration
-is still unfinished, so they are not yet enabled. This development package is not the
-intended owner deliverable. Both must be enabled and native-tested here with
-the historical C++ mode disabled.
+public POC. Native activation is resolved and Casper is enabled in source.
+Wallplant's physical dispatch remains unfinished. This development package is
+not the intended owner deliverable. Both must be enabled and native-tested here
+with the historical C++ mode disabled.
 
 The Wallplant qualification/response policy has been ported and compared offline
 with the retained implementation. It is not connected to native plant/hold/rebound

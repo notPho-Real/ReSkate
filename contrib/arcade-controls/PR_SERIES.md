@@ -42,6 +42,15 @@ address/undefined sanitizers. Actual extracted scope tests cover owner/world/
 board changes, nested queries and 30/60/120 Hz expiry. This is query plumbing,
 not a connected plant actuator or new native gameplay acceptance.
 
+The shared native hold now consumes its immutable command duration for
+orientation, drive expiry and rebound; the Lua policy and historical caller both
+select 160 ms. Changed duration, rebound or anchor values are refused before drive
+acquisition. Existing 30/60/120 Hz hold, runtime, physical wrapper and actual Lua
+policy checks pass. The unified program also exposes internal current motion
+authority without renewing input, merging transport with action validity, or
+granting a physical writer. OFF, ownership changes and conflicts revoke it.
+These are connection dependencies; standalone Wallplant dispatch remains unfinished.
+
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
 
@@ -69,7 +78,8 @@ part of the mandatory Casper delivery, not an optional example.
 
 The single Arcade Controls contribution and separately installable plugin include
 Wallplants and Casper. Their migrations are release gates, not optional follow-ups.
-Current disabling is only for native activation isolation. Ground RT Switch is
+Native activation is resolved. Casper is connected in source; unfinished
+Wallplant dispatch remains a mandatory implementation gate. Ground RT Switch is
 the sole agreed major-mechanic deferral.
 
 Wallplant qualification/selection belongs in Luau; existing contact, local

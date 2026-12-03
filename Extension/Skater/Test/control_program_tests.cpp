@@ -419,6 +419,44 @@ void air_motion_cases() {
         return program::AirMotionRequest{*bound,17,edge->sequence,2,160,{5,3,6},9,
             {.05f,.00001f,.3f,.25f},0x2000};
     };
+    // A physical hold will reuse this controller authority across its own
+    // independently validated contact return. Transport never invents an action.
+    for(unsigned fault=0;fault<14;++fault) {
+        auto request=prepare();auto expected=request.binding;
+        const auto before_requests=fixture::requests;
+        std::uint32_t conflicts{};
+        auto now=125u;
+        if(fault==1)++expected.session;
+        if(fault==2)++expected.epoch;
+        if(fault==3)++expected.owner_generation;
+        if(fault==4)++expected.controller;
+        if(fault==5)++expected.owner.core;
+        if(fault==6)conflicts=1u<<17;
+        if(fault==7)conflicts=0x40000u;
+        if(fault==8)program::release("flight");
+        if(fault==9)program::tick(121,false);
+        if(fault==10)fixture::gesture_permitted=false;
+        if(fault==11)fixture::action_published=false;
+        if(fault==12)now=120+input::PadOutputs::lifetime_ms;
+        if(fault==13) {
+            fixture::observed.state=100;fixture::observed.airborne=false;
+            fixture::observed.contacts=0xc000;fixture::observed.action_generation++;
+        }
+        const auto authority=program::motion_authority(expected,conflicts,now);
+        check(authority.has_value()==(fault==0 || fault==11 || fault==13),
+            "native motion controller authority cannot survive changed binding, conflicts or OFF");
+        if(authority) {
+            check(authority->binding==request.binding && authority->input.at==120 &&
+                authority->input.pad.right_trigger==255 && authority->transport.owner==expected.owner,
+                "motion authority copies original controller identity and timestamp without renewal");
+            check(authority->action.valid==(fault!=11),
+                "transport-only publication gap remains explicitly unavailable for native actions");
+            if(fault==13)check(authority->action.state==100 && !authority->action.airborne,
+                "original ground publication is returned unchanged for independent hold-continuity validation");
+        }
+        check(fixture::requests==before_requests,"authority observation cannot submit a native actor");
+        fixture::gesture_permitted=true;fixture::action_published=true;
+    }
     for(unsigned fault=0;fault<19;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         check(program::queue_air_motion("flight",request,120).empty(),"bounded original flight request queues");

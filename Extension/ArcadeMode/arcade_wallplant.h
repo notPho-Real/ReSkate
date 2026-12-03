@@ -117,6 +117,9 @@ struct WallplantCommand {
     SurfaceGeometryVector incoming{}, reflected{}, hold_forward{}, anchor{};
     bool anchor_verified{};
     std::uint64_t contact{}, input_sequence{}, issued_at{};
+    // Historical gameplay default. The shared native target/continuity code
+    // consumes this immutable command value rather than choosing its duration.
+    std::uint64_t hold_duration_ms{160};
     explicit operator bool() const noexcept { return motion.ready; }
 };
 // Read-only clearance query used only after an independently observed airborne

@@ -250,6 +250,21 @@ struct Binding {
     bool operator==(const Binding&) const = default;
 };
 std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept;
+// Internal current controller/action authority for a native motion consumer.
+// This contains original observations only. It neither claims an input nor
+// authorizes a surface, hold, velocity write or an AIR/ground transition.
+// A caller must retain and revalidate its own consumed-input/native receipt.
+struct MotionAuthority {
+    Binding binding{};
+    Capture input{};
+    skater_control::Frame transport{},action{};
+};
+// The binding is acquired through the existing owned program; it cannot survive
+// OFF, owner replacement or reservation loss. Conflict bits use the program's
+// physical button/trigger channels. No native identities are exposed to Lua.
+std::optional<MotionAuthority> motion_authority(const Binding& expected,
+    std::uint32_t cancel_controls,std::uint64_t now) noexcept;
+
 // Internal handoff from an authenticated completed query. Public callers must
 // additionally validate their permission, query ticket and world lifetime.
 // The original journal claim is never released or renewed by this operation.

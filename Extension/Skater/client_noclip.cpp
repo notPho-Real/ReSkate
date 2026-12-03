@@ -851,7 +851,7 @@ void wallplant_cleanup_physical_drive() noexcept {
         const auto grace=step_valid?static_cast<std::uint64_t>(std::ceil(seconds*1000.0)):0;
         if(!held || held.input_sequence!=hold.command.input_sequence || held.contact!=hold.command.contact ||
            !step_valid || now<hold.started ||
-           now-hold.started>arcade_mode::WallplantHoldContinuity::duration_ms+grace) {
+           now-hold.started>hold.command.hold_duration_ms+grace) {
             wallplant_hold_cancel("drive_expired_or_withdrawn",now);return;
         }
         NoBailSkater owner{};
@@ -890,8 +890,9 @@ bool wallplant_hold_orientation(const arcade_mode::WallplantCommand& command,
         const std::array<float,16>& entry,double elapsed_seconds,
         std::array<float,16>& target) noexcept {
     const double step=command.native.physics_seconds;
-    const double duration=double(arcade_mode::WallplantHoldContinuity::duration_ms)/1000;
-    if(!std::isfinite(step) || step<=0 || step>.1 ||
+    const double duration=double(command.hold_duration_ms)/1000;
+    if(!command.hold_duration_ms || command.hold_duration_ms>1000 ||
+       !std::isfinite(step) || step<=0 || step>.1 ||
        !std::isfinite(elapsed_seconds) || elapsed_seconds<0)return false;
     const auto fraction=std::min(1.,std::max(step,elapsed_seconds)/duration);
     return game::orientation_target::interpolate(entry,target,fraction,target);
@@ -1215,7 +1216,7 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
         hold.physical_targets=1;hold.orientation=initial_turn;hold.orientation_limit=entry_orientation.limit;
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE WALLPLANT INITIAL TURN: occurrence={} ms={} fraction={} applied_error={} native_limit={} physics_seconds={} target_forward={},{},{} physical_integration_verified=false.",
-            command.input_sequence,started,command.native.physics_seconds/(float(arcade_mode::WallplantHoldContinuity::duration_ms)/1000),
+            command.input_sequence,started,command.native.physics_seconds/(float(command.hold_duration_ms)/1000),
             initial_turn.applied_error,entry_orientation.limit,command.native.physics_seconds,
             initial_bounded[8],initial_bounded[9],initial_bounded[10]);
         hold.maximum_drift=std::hypot(bodies.root[0]-command.anchor[0],bodies.root[1]-command.anchor[1],bodies.root[2]-command.anchor[2]);
@@ -1283,7 +1284,7 @@ void arcade_wallplant_hold_step(std::uintptr_t core) noexcept {
         const auto drift=std::hypot(bodies.root[0]-held.anchor[0],bodies.root[1]-held.anchor[1],bodies.root[2]-held.anchor[2]);
         source_require(std::isfinite(drift),"hold_root_invalid");hold.maximum_drift=std::max(hold.maximum_drift,drift);
         source_require(now>=hold.started,"hold_clock");
-        if(now-hold.started<arcade_mode::WallplantHoldContinuity::duration_ms)return;
+        if(now-hold.started<hold.command.hold_duration_ms)return;
         source_require(hold.targets>0 && hold.physical_targets>0,"hold_target_never_applied");
         std::array<std::array<float,3>,32> velocities{},spins{};
         std::array<std::uint32_t,32> flags{};
@@ -1495,7 +1496,7 @@ bool wallplant_native_departure(std::uintptr_t object,
     // Supply the saved exit at that original submission, once the hold is due,
     // instead of competing with its pending query after the callback returns.
     if(hold.departure_attempted || now<hold.started ||
-       now-hold.started<arcade_mode::WallplantHoldContinuity::duration_ms)return false;
+       now-hold.started<hold.command.hold_duration_ms)return false;
     try {
         source_require(state.initialized.load(std::memory_order_acquire) &&
             state.velocity_guard_active.load(std::memory_order_acquire) && hold.targets>0,
@@ -3436,7 +3437,7 @@ void observe_arcade_wallplant_native_response(std::uintptr_t rig,bool wipeout,
             observation={};wallplant_observed_release_core.store(0,std::memory_order_release);return;
         }
         if(stage==2)--observation.remaining;
-    } else if(now<hold.started || now-hold.started>arcade_mode::WallplantHoldContinuity::duration_ms+grace)return;
+    } else if(now<hold.started || now-hold.started>hold.command.hold_duration_ms+grace)return;
     try {
         NoBailSkater owner{};
         if(!no_bail_skater(owner) || owner!=hold.owner)return;
