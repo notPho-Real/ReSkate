@@ -1,4 +1,5 @@
 #include "Engine/Game/Skater/balance_execution.h"
+#include "Engine/Game/Skater/push_contact.h"
 #include <cstdlib>
 #include <iostream>
 using namespace dingosdk::skater_control;
@@ -21,6 +22,40 @@ struct Native {
 constexpr BalancePolicy balance_policy{350,700,500};
 }
 int main() {
+
+    // AC17: a push already queued before the direction reversal publishes its
+    // opposite truck after balance delivery. That kick is not a failed Manual.
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1}) {
+        Native native;NativePushContact push;
+        BalanceExecution execution({1200,700,500});
+        auto frame=native.step(100);
+        check(execution.request(frame,direction,100,1,100),"fresh ground balance request");
+        const auto opposite=direction<0?0x8000u:0x4000u;
+        bool admitted{};
+        for(unsigned i=0;i<hz*4;++i) {
+            const auto at=100+static_cast<std::uint64_t>(i)*1000/hz;
+            const bool kicking=at>=133 && at<267;
+            const bool recovering=at>=267 && at<367;
+            const auto contacts=kicking || recovering?opposite:
+                at<467?0xc000u:(direction<0?0x4000u:0x8000u);
+            frame=native.step(at,100,contacts,kicking?0x40u:0);
+            execution.observe(frame);
+            const auto pushing=push.poll(at,true,100,1,contacts,kicking,execution.established());
+            const auto value=execution.output(frame,at,true,false,false,pushing);
+            check(value.owns_stick && value.y==direction*20000,
+                "native push and bounded recovery cannot cancel initial balance pressure");
+            execution.delivered(frame,at,value,0,value.y);
+            if(at<467)check(!execution.supported(at),"push recovery never admits physical balance");
+            if(at>=600) {
+                check(execution.supported(at),"actual subsequent requested truck admits balance");
+                admitted=true;
+            }
+            check(execution.receipt(at).input_sequence==1 && execution.receipt(at).recognized_at==100,
+                "push recovery preserves original input identity and deadline");
+        }
+        check(admitted,"push handoff reaches genuine balance beyond three seconds");
+    }
+
     for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})for(auto side:{RevertSide::frontside,RevertSide::backside}) {
         Native native;
         BalanceExecution execution(balance_policy,{1500,150});
@@ -84,6 +119,25 @@ int main() {
         check(!execution.output(frame,frame.sampled_at,true,false,false).owns_stick,
             "neutral retirement cannot restart an old request");
     }
+
+    // An unexplained opposite truck still cancels. Push recovery is bounded,
+    // and its recognition timestamp cannot renew on every physics sample.
+    for(bool expired:{false,true}) {
+        Native native;NativePushContact push;BalanceExecution execution({1200,700,500});
+        auto frame=native.step(100);
+        check(execution.request(frame,-1,100,1,100),"negative push fixture requests balance");
+        auto value=execution.output(frame,100,true,false,false);
+        execution.delivered(frame,100,value,0,value.y);
+        if(expired)check(push.poll(100,true,100,1,0x8000,true,false),"original native push recorded");
+        frame=native.step(301,100,0x8000);
+        execution.observe(frame);
+        const auto proof=push.poll(301,true,100,1,0x8000,false,false);
+        check(!proof,"absent or expired native push cannot explain opposite support");
+        value=execution.output(frame,301,true,false,false,proof);
+        check(!value.y && !execution.busy() && !execution.supported(301),
+            "genuine opposite contact still cancels instead of extending acquisition");
+    }
+
     // Admission failures do not start a native trajectory.
     for(unsigned fault=0;fault<13;++fault) {
         Native native;auto frame=native.step(100);

@@ -2046,7 +2046,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             program->definition.axis_projection->sample({captured.pad.buttons,captured.pad.left_x,
                 captured.pad.left_y,captured.pad.left_trigger,captured.pad.right_trigger})==receipt.direction;
         const auto value=balance->output(captured.origin,physical_at,
-            actor::permits_gesture(session,rider),balance_conflict(),held);
+            actor::permits_gesture(session,rider),balance_conflict(),held,push_support(captured.origin));
         if(balance->reserve_vertical()) {
             output.left_y=0;
             if(balance_entry_direction && captured.controls.direction==balance_entry_direction)output.left_x=0;

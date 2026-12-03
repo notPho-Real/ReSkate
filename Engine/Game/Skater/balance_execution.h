@@ -144,7 +144,7 @@ public:
         episode_.admit(frame,admitted);
     }
     BalanceInput::Output output(const Frame& frame,std::uint64_t now,bool permitted,
-                               bool conflict,bool held_direction) noexcept {
+                               bool conflict,bool held_direction,bool native_push_contact=false) noexcept {
         if(!permitted || conflict || (frame.valid && !same_owner(frame))) {
             stop();release_.reset();
         }
@@ -185,6 +185,13 @@ public:
            at_>support_preparation_.started_at() && frame.state==101)
             return {true,false,static_cast<std::int16_t>(direction_*20000),false};
         auto support=contact(frame);
+        // A native push can publish the opposite truck after this request
+        // began. Reuse its bounded native contact proof during acquisition;
+        // that kick is neither balance confirmation nor an opposite Manual.
+        // Established episodes and independent admission keep actual contact.
+        if(!episode_.established() && native_push_contact &&
+           (support==BalanceInput::Support::rear_truck || support==BalanceInput::Support::front_truck))
+            support=BalanceInput::Support::riding;
         // Original episode ownership retains pressure through native contact
         // rebound. Only its independent support predicate permits integration.
         if(episode_.established() && episode_.owned() && frame.valid &&

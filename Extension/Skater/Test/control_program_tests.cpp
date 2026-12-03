@@ -1980,6 +1980,46 @@ int main(){
         }
     }
 
+
+    // AC17 original ordering: balance RS is delivered before a queued push
+    // publishes its opposite truck. Exercise the real native proof wiring.
+    for(unsigned hz:{30u,60u,120u}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        const auto base=1150000u+hz*100u;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
+        auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        check(program::configure("test",controlled,base).empty(),"push handoff uses one native input program");
+        program::observe(0,up,base,true);
+        auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
+        program::observe(0,first,base+1,true);program::observe(0,opposite,base+2,true);
+        masked=opposite;program::mask(0,masked);
+        const auto identity=program::status("test")->balance.input_sequence;
+        check(masked.right_y==-20000 && identity,"initial pressure precedes the native push publication");
+        for(unsigned i=1;i<=hz*4;++i) {
+            const auto elapsed=static_cast<std::uint64_t>(i)*1000/hz;
+            const auto at=base+2+elapsed;
+            fixture::observed.stance_and_push=elapsed<167?0x40u:0;
+            const auto contact=elapsed<267?0x8000u:elapsed<367?0xc000u:0x4000u;
+            if(contact!=fixture::observed.contacts)++fixture::observed.contact_generation;
+            fixture::observed.contacts=contact;fixture::step(at,hz);
+            program::observe(0,up,at,true);
+            check(program::hold("test",program::Hold::balance,true,at,identity).empty(),
+                "same recognized request renews only its controller lease");
+            masked=up;program::mask(0,masked);
+            check(masked.right_y==-20000 && !(masked.buttons&0x4000),
+                "native push recovery retains balance pressure without sending another push");
+            const auto receipt=program::status("test")->balance;
+            check(receipt.input_sequence==identity,"push recovery never replaces original input identity");
+            if(elapsed<367)check(!receipt.supported,"push/recovery contact never counts as balance");
+            if(elapsed>=500)check(receipt.supported,"subsequent physical support remains active beyond three seconds");
+        }
+        program::release("test");masked=up;program::mask(0,masked);
+        check(masked==up,"release restores exact stock packet after native push handoff");
+    }
+
     for(unsigned scenario=0;scenario<10;++scenario) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         const auto base=1200000u+scenario*10000u;

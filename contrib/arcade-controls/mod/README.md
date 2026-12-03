@@ -1,25 +1,26 @@
 # Arcade Controls
 
-## Current mandatory mechanic checkpoint — AC16, 2026-12-03
+## Current mandatory mechanic checkpoint — AC17, 2026-12-03
 
-The unchanged green `94d93894` DLL admitted a physical Wallplant hold/release,
-but its pose was refused and rebound produced a severe velocity spike. The
-subsequent correction uses the existing native AIR consumer update and restores
-bounded pose retries inside the original physical hold. Focused offline tests
-pass; the changed runtime still needs Windows and native acceptance.
+Wallplants and Casper remain mandatory standalone-plugin features with the
+historical C++ mode OFF. Ground RT Switch alone is deferred.
 
-Casper reached controlled entry over genuine Manual, then its native physics
-and rig owner were replaced. Cancellation correctly stopped the plugin.
-The plugin also leaked consumed D-pad balance controls to stock output. The
-Luau capture mask is corrected; whether stock marker activation caused the
-teardown remains a native verification question. Both controller captures
-were complete; the Casper physical observer stopped at the actual owner change.
-Exact restoration preserved all 233 rollback sets.
+The Wallplant AIR consumer/pose retry and D-pad capture correction at
+`2dab4199` has green full CI `47164424990` and an authenticated experimental
+DLL/installer. Native Wallplant rebound and continuation still need acceptance.
 
-Wallplants and Casper are mandatory, enabled standalone-plugin gates with the
-historical C++ mode OFF. Neither may be deferred or described as owner-ready.
-Ground RT Switch remains the only agreed major mechanic deferral.
-See [current evidence](../STATUS.md) for exact source, DLL, package and restoration identities.
+AC17 reused runtime `94d93894` with the corrected `2dab4199` Lua package.
+Its complete 10,600-record capture identified a prior Manual acquisition failure:
+a queued native push's opposite-truck contact cancelled the requested balance.
+The runner withheld Casper input; this is not Casper acceptance or a successful
+test of the D-pad teardown hypothesis.
+
+The subsequent generic executor correction restores the historical bounded
+native push-contact distinction. Independent physical admission and established
+balance remain unchanged. The reproduction fails before the fix; 15,649
+support-turn and 79,410 production controller checks pass afterward.
+Changed-runtime native verification remains required. Exact restoration preserved
+235 rollback sets. See [current evidence](../STATUS.md) for identities and remaining gates.
 
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is

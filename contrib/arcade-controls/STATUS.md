@@ -1,6 +1,39 @@
 # Arcade Controls integration status
 
-## Current mandatory mechanic checkpoint — AC16, 2026-12-03
+## Current mandatory mechanic checkpoint — AC17, 2026-12-03
+
+**Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
+
+The Wallplant AIR-route, pose-retry and D-pad capture corrections at
+`2dab419986f82e7bf3a2baff25b8d9c7bbdeaf7c` passed
+[full CI 47164424990](https://github.com/notPho-Real/ReSkate/actions/runs/47164424990).
+Runtime artifact `15758437441`; Deck artifact `15756903855`.
+DLL SHA-256 `499ec44e1f59c8aedfd03cba3f87c323d5c6439057b7551597541d0e8e541975`;
+installer `803d0ec2553b390c663740355ba62abfb2fe6ca0736d3cbe2bb69545f2f88ab8`.
+Provenance, all required gates, gameplay fingerprint and embedded installer DLL match.
+This build has not yet established native acceptance of those fixes.
+
+AC17 tested only the compatible Luau change: runtime `94d93894` / DLL
+`f23155a768ee9de169de9cdaa505d8a62f5485bae5c08599bfaea41f7edcc331`,
+plugin source `2dab4199`, observed ZIP
+`ff929fedf59b2ba5cc6979323c3431ce3442978f24fc3f57a4b734daaffe3cf6`.
+Historical mode stayed OFF; Mega Park and native 30 Hz were authenticated.
+
+| Operation | Evidence | Remaining action |
+|---|---|---|
+| Casper prerequisite | All 10,600 controller records retained with complete ordinals, no drops/overflow. Manual pressure reached 49 final packets over 192 ms; a queued native push then published the opposite truck. Acquisition ended without a physical Manual. | The runner correctly withheld the Casper chord. No sustained Casper, continuation or bank claimed. D-pad correction's effect on AC16 owner replacement remains unverified. |
+| Causal comparison | AC16's requested truck admitted balance; AC17's late native push cancelled initial acquisition. Historical `manual_input_pose` already distinguishes push contact from balance. | Restore that missing distinction in the generic executor using existing bounded native push evidence; preserve actual contact for independent admission and established episodes. |
+| Focused correction | The new production-executor replay fails before the correction and passes afterward. 15,649 support-turn checks and 79,410 production controller checks pass, including 30/60/120 Hz, opposite contacts, expiry and OFF restoration. | Subsequent native verification required. No new timing window or relaxed physical threshold. |
+| Restoration | Normal close; original DLL, preferences, score pack and plugin metadata exactly restored; plugin absent. All 235 rollback sets preserved. | Exclusive session authority revoked; no hardware overlap. |
+
+Closure `fe058efcf51385bb93f0f3b52921ed9e4f057d9b5976a55e09f7627bf15bbe74`;
+final preservation `49b1bcc3a0ca0879bc098fff3e471e713e8fad7d2065caa0f5e365db39b9f066`.
+Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+Ground RT Switch alone remains deferred. Next: corrected native Wallplant rebound
+and Casper's push-to-Manual acquisition, then sustained pose, continuation and banking.
+
+## Previous mandatory mechanic checkpoint — AC16, 2026-12-03
 
 **Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
 
