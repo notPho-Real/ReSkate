@@ -43,6 +43,11 @@ public:
             out[i]=native_animation_jobs::read_occupied_bool(job,stance_properties[i].name,stance_properties[i].guid);
         return out;
     }
+    static std::optional<NativePoseRotationPair> read_root(const native_animation_jobs::Job& job,
+            const std::optional<NativeAnimationRootFrame>& physical) noexcept {
+        if(!physical || physical->root<0 || physical->root>=1024)return std::nullopt;
+        return native_animation_jobs::read_root_rotations(job,static_cast<std::uint32_t>(physical->root));
+    }
     static std::optional<NativeClipPoseRequest> request(const StancePoseProfile& profile,float elapsed,float delta) noexcept {
         if(!profile.valid() || !std::isfinite(elapsed) || elapsed<0 || elapsed>24 ||
            !std::isfinite(delta) || delta<=0 || delta>2.5f)return std::nullopt;

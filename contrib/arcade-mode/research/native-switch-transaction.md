@@ -3489,3 +3489,53 @@ Strict ASan/UBSan passes28322 stance-input/mapping/sampler checks and720572
 actual diagnostic/shared-actuator checks. The guard is independent of the
 pending source/default frame-policy decision. It proves mapping inactivity,
 not subsequent mirrored activity or physical support; RT remains gated.
+
+
+### S34 distinguishes animation rotation from physics input
+
+Source de3c44b7 passed all60 targeted Windows suites in run47152217823.
+One coordinated stock-only session then used the unchanged7c2cd257 DLL.
+The ordinary mount reached state100. Normal closure, exact preference and file
+restoration, and all232 rollback sets were independently verified. No stance
+input, installation, native invocation or retry occurred.
+
+The frozen external observer captured current and default root380/channel1141
+from the same local FeatureGameState view and definition. Both rotations were
+approximately+90Y (quaternion signs differ); the physical input's local root
+remained near identity. Current/default angular separation is approximately
+0.00135 degrees. Repeated source/definition and allocation links matched, with
+3110 captured process bytes and no overlapping-byte conflicts.
+
+This capture is incomplete: its final owner recheck used a shadowed Python
+variable. The context lookup offset48 was overwritten by the property-cell
+offset24. No final native owner path or state_after was captured. The original
+strict review therefore refuses acceptance. Separate byte-layout replay uses
+only retained bytes, satisfies the corrected production rotation reader in89
+reads, and supplies no owner proof. The unnamed runtime channel is valid
+metadata; channel index, layout, size and definition establish its identity.
+
+The shared actuator now selects clip conversion from the owned animation job's
+current/default rotations. The physical local matrix is retained separately
+for physical observation and cannot select conversion. The SDK callback API
+authenticates the current job, local supplying view, source and both pose owners
+before and after reading. Inherited sources, missing/changing values, nonunit
+or unsupported rotations and inconsistent channels remain unavailable.
+The actual native mapping still checks inherited root inactivity before use.
+
+RouteC remains selected. This is a correction to its admission coordinates,
+not a successful transition claim. Production RT remains gated. The next exact
+candidate must demonstrate clip advancement, coherent physical exchange, paired
+commitment, persistent support and push basis before any downstream acceptance.
+
+Strict-warning ASan/UBSan passes4604 rotation/physical reader checks,28706
+stance-input/mapping checks,76566 production transaction checks at30/60/120Hz,
+and720572 actual bounded-diagnostic/shared-actuator checks. An obsolete
+transaction fixture initially mixed the two frames; it now supplies native
+rotations independently and tests unsupported native rotations after commitment.
+Windows must validate the actual worker/producer adapters and full runtime;
+their platform-specific native calls cannot be built by the macOS ABI boundary.
+
+Private capture SHA256:
+474b5cdea928712fe4ae7c693a7c9e39d07f59133df139fcabdd70d9a8ce36bc.
+Closure SHA256:
+1cae888427a10a8c30473003a99918a07f7eaf3e64eb9f71a6288a89b626a9d7.

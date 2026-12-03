@@ -1,6 +1,7 @@
 #pragma once
 #include "arcade_stance_transaction.h"
 #include "Engine/Game/Skater/native_resident_bool.h"
+#include "Engine/Game/Skater/native_pose_root_rotation.h"
 
 namespace dingosdk::arcade_mode {
 struct StanceBooleanProperty {const char* name;NativePropertyGuid guid;};
@@ -20,9 +21,11 @@ struct StancePoseProfile {
     std::uintptr_t view{};
     bool source_mirrored{},board_backwards{};
     std::optional<NativeAnimationRootFrame> root_frame{};
+    std::optional<NativePoseRotationPair> animation_root{};
     static std::optional<StancePoseProfile> capture(const StanceProperties& properties,
             std::uintptr_t local_view,RidingFoot physical_lead,
-            std::optional<NativeAnimationRootFrame> root_frame=std::nullopt) noexcept {
+            std::optional<NativeAnimationRootFrame> root_frame=std::nullopt,
+            std::optional<NativePoseRotationPair> animation_root=std::nullopt) noexcept {
         if(!local_view || physical_lead==RidingFoot::unknown)return std::nullopt;
         for(const auto& property:properties)
             if(!property || property->view!=local_view)return std::nullopt;
@@ -31,7 +34,7 @@ struct StancePoseProfile {
             properties[0]->value?PreferredRidingStance::goofy:PreferredRidingStance::regular,
             properties[4]->value?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
         if(source.leading()!=physical_lead)return std::nullopt;
-        return StancePoseProfile{source,source.opposite(),local_view,properties[1]->value,properties[2]->value,root_frame};
+        return StancePoseProfile{source,source.opposite(),local_view,properties[1]->value,properties[2]->value,root_frame,animation_root};
     }
     bool valid() const noexcept {return view && source.known() && target==source.opposite();}
     bool target_mirrored() const noexcept {return !source_mirrored;}
@@ -40,22 +43,28 @@ struct StancePoseProfile {
     // counterpart is the candidate left-foot-leading return trajectory; native
     // acceptance remains required for each direction and preferred stance.
     bool clip_mirrored() const noexcept {return target.leading()==RidingFoot::left;}
-    // The existing clip's inactive root default is +90 degrees about Y; its
-    // native mirror is -90. Compare the published local root from the native
-    // pose input, not the separately composed physics matrix. Neither preferred
-    // stance nor BoardBackwards establishes this coordinate.
+    // Clip mapping uses the current model definition's default. The physical
+    // input's local matrix is a different coordinate frame: it cannot choose
+    // this conversion. Read both native animation rotations in the owned job.
     std::optional<bool> clip_parent_conversion() const noexcept {
-        if(!root_frame)return std::nullopt;
-        const auto axis_matches=[](const auto& axis,const std::array<float,3>& expected) {
-            for(unsigned i=0;i<3;++i)
-                if(!std::isfinite(axis[i]) || std::abs(axis[i]-expected[i])>.005f)return false;
-            return true;
+        if(!root_frame || root_frame->root<0 || root_frame->root>=1024 || !animation_root)return std::nullopt;
+        const auto& pair=*animation_root;
+        namespace r=game::build::v20260929::pose_root_frame;
+        const auto channel=static_cast<std::uint32_t>(root_frame->root)*r::joint_channels+r::rotation_channel;
+        if(!pair.definition || !pair.layout || !pair.current.pose || !pair.defaults.pose ||
+           pair.current.pose==pair.defaults.pose || pair.current.channel!=channel || pair.defaults.channel!=channel ||
+           pair.current.offset!=pair.defaults.offset || pair.current.activity!=0xff || pair.defaults.activity!=0)
+            return std::nullopt;
+        const auto quarter=[](const std::array<float,4>& q)->std::optional<bool> {
+            float norm{};for(float v:q){if(!std::isfinite(v))return std::nullopt;norm+=v*v;}
+            if(std::abs(norm-1.f)>.002f || std::abs(q[0])>.0025f || std::abs(q[2])>.0025f ||
+               std::abs(std::abs(q[1])-.70710678f)>.0025f || std::abs(std::abs(q[3])-.70710678f)>.0025f)
+                return std::nullopt;
+            return q[1]*q[3]>0;
         };
-        if(!axis_matches(root_frame->local_y,{0,1,0}))return std::nullopt;
-        for(float sign:{-1.f,1.f})
-            if(axis_matches(root_frame->local_z,{sign,0,0}) && axis_matches(root_frame->local_x,{0,0,-sign}))
-                return (sign>0)==clip_mirrored();
-        return std::nullopt;
+        const auto current=quarter(pair.current.value),defaults=quarter(pair.defaults.value);
+        if(!current || !defaults)return std::nullopt;
+        return *current!=(clip_mirrored()?!*defaults:*defaults);
     }
     bool matches(const StanceProperties& properties,bool destination,bool require_relative=true) const noexcept {
         if(!valid())return false;

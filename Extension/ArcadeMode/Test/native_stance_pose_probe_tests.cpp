@@ -99,6 +99,11 @@ NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&
     if(!graph_fault){graph_mirrored=target;if(graph_publishes_property)pair_published=true;}
     return receipt;
 }
+std::optional<NativePoseRotationPair> read_root_rotations(const Job&,std::uint32_t joint) noexcept {
+    using namespace pose_fixture;
+    return dingosdk::arcade_mode::fixture_animation_root_rotations(
+        explicit_properties && (*explicit_properties)[0],joint);
+}
 std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     using namespace pose_fixture;
     // These expected identities are independent of the diagnostic's table.
@@ -801,6 +806,7 @@ int main() {
         StancePoseProfile profile{source,source.opposite(),0x80000,!relative,true};
         check(!StanceNativeActuator::request(profile,0,1),"an unobserved root frame cannot select a clip conversion");
         profile.root_frame=dingosdk::arcade_mode::fixture_animation_root_frame(goofy);
+        profile.animation_root=dingosdk::arcade_mode::fixture_animation_root_rotations(goofy);
         for(float delta:{.5f,1.f,2.f}) {
             const auto start=StanceNativeActuator::request(profile,0,delta);
             const auto held=StanceNativeActuator::request(profile,24,delta);

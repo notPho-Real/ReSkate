@@ -22,10 +22,15 @@ struct Submission final:native_animation_jobs::Submission {
 // coordinator, profile and retained-pose owner execute unchanged.
 struct Calls {
     inline static StanceProperties values{};
+    inline static std::optional<NativePoseRotationPair> native_root{};
     inline static unsigned samples{},commits{},retains{},fault{};
     native_animation_jobs::MirrorPoseSession pose_owner;
     bool available() const noexcept {return true;}
     static StanceProperties read_properties(const native_animation_jobs::Job&) noexcept {return values;}
+    static std::optional<NativePoseRotationPair> read_root(const native_animation_jobs::Job&,
+            const std::optional<NativeAnimationRootFrame>& frame) noexcept {
+        return frame?native_root:std::nullopt;
+    }
     StanceClipReceipt sample(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission,
             const StancePoseProfile& profile,float elapsed,bool retained,std::uint64_t now) noexcept {
         ++samples;const auto request=StanceNativeActuator::request(profile,elapsed,job.native.delta);
@@ -122,6 +127,10 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     Calls::values[1]->value=source==RelativeRidingStance::natural;
     Calls::values[2]->value=true;Calls::values[4]->value=source==RelativeRidingStance::switch_stance;
     f.current.animation_root_frame=fixture_animation_root_frame(preferred==PreferredRidingStance::goofy);
+    Calls::native_root=fixture_animation_root_rotations(preferred==PreferredRidingStance::goofy);
+    f.current.animation_root_frame->local_x={1,0,0};
+    f.current.animation_root_frame->local_y={0,1,0};
+    f.current.animation_root_frame->local_z={0,0,1};
     bool graph_mirrored=false;std::uint64_t job_serial=1;
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
@@ -156,7 +165,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 if(interruption==6)f.current.push_frame.reset();
                 if(interruption==7)f.current.push_frame->push_axis={0,0,-1};
                 if(interruption==8)f.current.animation_root_frame.reset();
-                if(interruption==9)f.current.animation_root_frame->local_z={0,0,1};
+                if(interruption==9)Calls::native_root->current.value={0,0,0,1};
             }
             Submission submission;port.execution.visit(job,submission,[&]{return f.current;},[&]{return f.now;});
             check(submission.calls==1,"each original job is submitted exactly once");

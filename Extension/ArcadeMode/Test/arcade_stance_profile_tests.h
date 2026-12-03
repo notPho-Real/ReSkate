@@ -21,19 +21,42 @@ inline unsigned run() {
               "observed animation conventions are not inferred from the stance label");
         check(!profile->clip_parent_conversion(),"a stance classification does not imply an animation root frame");
         for(bool positive:{false,true}) {
-            const auto frame=fixture_animation_root_frame(positive);
-            const auto framed=StancePoseProfile::capture(properties,view,source.leading(),frame);
+            auto frame=fixture_animation_root_frame(positive);
+            const auto pair=fixture_animation_root_rotations(positive);
+            const auto framed=StancePoseProfile::capture(properties,view,source.leading(),frame,pair);
             check(framed && framed->clip_parent_conversion()==(positive==framed->clip_mirrored()),
-                  "measured frame selects conversion independently of preference, mirroring and relative labels");
-            for(unsigned bad_axis=0;bad_axis<4;++bad_axis) {
-                auto bad=frame;
-                if(bad_axis==0)bad.local_x[0]=1;
-                if(bad_axis==1)bad.local_y[1]=-1;
-                if(bad_axis==2)bad.local_z[0]=0;
-                if(bad_axis==3)bad.local_z[0]=std::numeric_limits<float>::quiet_NaN();
-                const auto invalid=StancePoseProfile::capture(properties,view,source.leading(),bad);
-                check(invalid && !invalid->clip_parent_conversion(),"unsupported evaluated frame remains unavailable");
+                  "owned animation rotation chooses conversion independently of stance labels");
+            frame.local_x={1,0,0};frame.local_y={0,1,0};frame.local_z={0,0,1};
+            const auto different=StancePoseProfile::capture(properties,view,source.leading(),frame,pair);
+            check(different && different->clip_parent_conversion()==framed->clip_parent_conversion(),
+                  "identity physics input does not replace the separately owned animation quarter-turn");
+            check(!StancePoseProfile::capture(properties,view,source.leading(),frame)->clip_parent_conversion(),
+                  "missing animation source cannot fall back to physics input");
+            for(unsigned fault=0;fault<12;++fault) {
+                auto bad=pair;
+                if(fault==0)bad.current.value={0,0,0,1};
+                if(fault==1)bad.defaults.value={0,0,0,1};
+                if(fault==2)bad.current.value[0]=std::numeric_limits<float>::quiet_NaN();
+                if(fault==3)bad.current.channel+=3;
+                if(fault==4)bad.defaults.channel+=3;
+                if(fault==5)bad.current.activity=0;
+                if(fault==6)bad.defaults.activity=0xff;
+                if(fault==7)bad.current.pose=bad.defaults.pose;
+                if(fault==8)bad.definition=0;
+                if(fault==9)bad.layout=0;
+                if(fault==10)bad.defaults.offset+=16;
+                if(fault==11)bad.current.value[3]=2;
+                const auto invalid=StancePoseProfile::capture(properties,view,source.leading(),frame,bad);
+                check(invalid && !invalid->clip_parent_conversion(),"missing or unsupported animation frame remains unavailable");
             }
+            auto negated=pair;
+            for(auto& value:negated.current.value)value=-value;
+            for(auto& value:negated.defaults.value)value=-value;
+            check(StancePoseProfile::capture(properties,view,source.leading(),frame,negated)->clip_parent_conversion()==
+                  framed->clip_parent_conversion(),"quaternion sign does not change a coordinate frame");
+            auto reversed_default=pair;reversed_default.defaults.value[1]*=-1;
+            check(StancePoseProfile::capture(properties,view,source.leading(),frame,reversed_default)->clip_parent_conversion()==
+                  !*framed->clip_parent_conversion(),"runtime default polarity participates in conversion");
         }
         check(profile->matches(properties,false) && !profile->matches(properties,true),"source is not a completed destination");
         check(profile->clip_mirrored()==(source.leading()==RidingFoot::right),"authored candidate polarity follows the physical destination");

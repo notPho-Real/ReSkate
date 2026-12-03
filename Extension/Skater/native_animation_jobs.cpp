@@ -287,6 +287,18 @@ ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& s
                 source_parent_guid,request.lookup_compartment,parent_policy);
         });
 }
+std::optional<NativePoseRotationPair> read_root_rotations(const Job& job,std::uint32_t joint) noexcept {
+    const auto read=[](auto at,auto& value){return memory::peek(at,value);};
+    if(!current_job(job))return std::nullopt;
+    const auto source=read_native_pose_source(read,runtime().base,job.native.view);
+    if(!source || source->source_view!=job.native.view || source->inheritance)return std::nullopt;
+    const auto current=[&] {
+        if(!current_job(job))return false;
+        const auto after=read_native_pose_source(read,runtime().base,job.native.view);
+        return after && native_pose_submission_detail::same_source(*source,*after);
+    };
+    return read_native_pose_rotation_pair(read,current,runtime().base,*source,joint);
+}
 std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     return read_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},
         [&]{return current_job(job);},[&]{return find_resident(name);},runtime().base,job.native.view,guid);

@@ -30,6 +30,7 @@ namespace dingosdk::native_animation_jobs {
 // infer that the surrounding production path can never return (MSVC C4702).
 void (*volatile unexpected_native_call)()=std::abort;
 std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph&,const std::array<std::uint32_t,4>&) noexcept {return {};}
+std::optional<NativePoseRotationPair> read_root_rotations(const Job&,std::uint32_t) noexcept {return {};}
 std::optional<NativeBoolObservation> read_occupied_bool(const Job&,const char*,const NativePropertyGuid&) noexcept {return {};}
 NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&,const Graph&,
     const NativeStateFlowMirrorBinding&,std::uint64_t,bool) noexcept {unexpected_native_call();return {};}

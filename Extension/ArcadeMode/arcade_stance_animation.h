@@ -155,7 +155,8 @@ public:
         if(!level_)level_=callback.job.level_epoch;
         if(!profile_ && phase_==Phase::requested && frame.native.physics_step>plan_.start_step) {
             const auto captured=StancePoseProfile::capture(Actuator::read_properties(callback.job),
-                callback.job.native.view,frame.physical.leading(),frame.animation_root_frame);
+                callback.job.native.view,frame.physical.leading(),frame.animation_root_frame,
+                Actuator::read_root(callback.job,frame.animation_root_frame));
             if(!captured || !captured->clip_parent_conversion() || captured->source!=plan_.source || captured->target!=plan_.target ||
                (!retained_source_ && binding->mirrored!=binding->evaluation_mirrored)) {fail();return;}
             profile_=captured;binding_=binding;
@@ -233,7 +234,8 @@ public:
                 // owned pose, but wait for an original successor before exit.
                 if(returned.native.physics_step<=observation_.physics_step)return;
                 const auto destination=StancePoseProfile::capture(Actuator::read_properties(job),
-                    job.native.view,returned.physical.leading(),returned.animation_root_frame);
+                    job.native.view,returned.physical.leading(),returned.animation_root_frame,
+                    Actuator::read_root(job,returned.animation_root_frame));
                 if(!destination || destination->source!=plan_.target ||
                    !destination->clip_parent_conversion() || !returned.push_frame ||
                    !returned.push_frame->follows(returned.physical.travel_velocity)) {fail();return;}

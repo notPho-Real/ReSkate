@@ -66,6 +66,10 @@ void pose_root_rotations() {
         check(result && result->current.value==identity && result->defaults.value==(default_quarter?quarter:identity));
         check(result->current.channel==index && result->current.pose==pose && result->defaults.pose==defaults);
         check(std::string_view(result->current.name.data())==name);
+        memory.put(table+header[4],char{});
+        const auto unnamed=get();
+        check(unnamed && unnamed->current.name[0]==0 && unnamed->defaults.name[0]==0);
+        memory.put(table+header[4],name[0]);
         check(!read_native_pose_rotation_pair(read,[]{return false;},base,source,joint));
         check(!read_native_pose_rotation_pair(read,[]{return true;},base,source,1024));
         const auto original=memory;
@@ -153,7 +157,7 @@ void animation_root_frames() {
         StancePoseProfile profile;
         profile.source={PreferredRidingStance::regular,RelativeRidingStance::natural};
         profile.target=profile.source.opposite();profile.view=view;profile.root_frame=result;
-        check(profile.clip_parent_conversion()==(local_angle<0));
+        check(!profile.clip_parent_conversion()); // Physics coordinates alone never authorize animation conversion.
         check(!read_native_animation_root_frame(read,[]{return false;},base,core,rig));
         const auto original=memory;
         // Even an allocated parent cell contains no authoritative local frame.

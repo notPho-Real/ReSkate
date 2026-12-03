@@ -289,7 +289,8 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
     const bool owned=!enabled() && std::isfinite(graph.delta) && graph.delta>0 && graph.delta<=2.5f && graph.job.owner==p.owner && (!p.level || p.level==graph.job.level_epoch) &&
         row.local_view && row.binding && riding(p.owner,row.physical,now);
     if(owned && p.round_trip && !p.profile && p.elapsed==0 && !p.restore_only) {
-        p.profile=StancePoseProfile::capture(riding_properties_at(graph.job),row.job_view,physical_lead(row.physical),row.physical.animation_root_frame);
+        p.profile=StancePoseProfile::capture(riding_properties_at(graph.job),row.job_view,physical_lead(row.physical),row.physical.animation_root_frame,
+            StanceNativeActuator::read_root(graph.job,row.physical.animation_root_frame));
         if(p.profile && !p.profile->clip_parent_conversion())p.profile.reset();
         if(p.profile)p.mirrored=p.profile->clip_mirrored();
     }
@@ -536,7 +537,8 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         if(p.failed || !p.target_matches(row.properties_after,true) || !p.profile ||
            physical_lead(row.before)!=p.profile->target.leading())p.failed=true;
         else if(!p.reverse) {
-            const auto reverse=StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(row.before),row.before.animation_root_frame);
+            const auto reverse=StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(row.before),row.before.animation_root_frame,
+                StanceNativeActuator::read_root(job,row.before.animation_root_frame));
             if(!reverse || reverse->source!=p.profile->target || reverse->target!=p.profile->source)p.failed=true;
             else {
                 p.profile=reverse;p.reverse=true;++p.commit_serial;p.mirrored=reverse->clip_mirrored();

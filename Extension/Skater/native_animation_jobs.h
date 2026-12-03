@@ -1,6 +1,7 @@
 #pragma once
 #include "native_animation_graphs.h"
 #include "Engine/Game/Skater/native_pose_job.h"
+#include "Engine/Game/Skater/native_pose_root_rotation.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
 #include "Engine/Game/Skater/native_pose_live_reflection.h"
 #include "Engine/Game/Skater/native_bool_pair_commit.h"
@@ -71,6 +72,9 @@ bool start(std::uintptr_t base,Client client) noexcept;
 // These operations neither infer physical stance nor enable an Arcade action.
 // The caller serializes its commit object and supplies the original transaction
 // serial. A publication receipt is evidence of one native property only.
+// Current and default rotation from this exact local job's pose definition.
+// Inherited pose providers remain unavailable to this local-frame operation.
+std::optional<NativePoseRotationPair> read_root_rotations(const Job&,std::uint32_t joint) noexcept;
 std::optional<bool> read_bool(const Job&,const char* name,const NativePropertyGuid&) noexcept;
 // Occupied Boolean readback retains the supplying view. Callers requiring a
 // local commitment must compare that view with this job's authenticated view.

@@ -283,6 +283,7 @@ int main() {
         check(unload_calls==calls+1,"unload forwards exactly once");
     }
     check(!current_job({}),"no property access outside the original job callback");
+    check(!read_root_rotations({},380),"root observation requires the exact serialized job");
     check(!read_occupied_bool({},"Animation/Dingo/Bool.Anim.Mirrored",NativePropertyGuid{1,2,3,4}),
           "occupied Boolean observation cannot resolve outside its original job");
     std::printf("native animation worker: %u checks passed\n",checks);

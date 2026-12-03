@@ -81,10 +81,12 @@ std::optional<NativePoseRotationPair> read_native_pose_rotation_pair(
                !read(entry+a::layout_entry_name,name) || name>=static_cast<unsigned>(header[5]) ||
                !read(rotation->data+a::pose_activity+index,rotation->activity) ||
                (rotation->activity!=0 && rotation->activity!=0xff))return std::nullopt;
+            // Names are optional metadata in the runtime layout. Ownership,
+            // channel index, size and offset authenticate the rotation itself.
             bool terminated{};
             for(unsigned i=0;i<rotation->name.size() && i<static_cast<unsigned>(header[5])-name;++i) {
                 if(!read(out.layout+static_cast<unsigned>(header[4])+name+i,rotation->name[i]))return std::nullopt;
-                if(!rotation->name[i]){terminated=i!=0;break;}
+                if(!rotation->name[i]){terminated=true;break;}
             }
             if(!terminated || !read(rotation->data+rotation->offset,rotation->value))return std::nullopt;
             float norm{};
