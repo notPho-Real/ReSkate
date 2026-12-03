@@ -22,6 +22,8 @@ inline Memory fixture(bool source) {
     m.put(node,image+a::node_type);m.put(node+a::interface_offset,image+a::node_interface_type);
     m.put(image+a::node_interface_type+a::setter_slot,image+a::node_setter);
     m.put(node+a::node_mirrored,static_cast<std::uint8_t>(source));
+    m.put(node+a::node_evaluation_mirrored,static_cast<std::uint8_t>(source));
+    m.put(child,image+0x61b9a98);
     m.put(node+a::node_suppressed,std::uint8_t{});
     m.put(node+a::node_controller,child);m.put(node+a::node_pipeline,std::uintptr_t{});
     return m;
@@ -38,6 +40,8 @@ struct Calls {
         if(fault==5)memory.put(node+a::node_suppressed,std::uint8_t{1});
         if(fault==6)memory.put(context+8,view+0x1000);
         if(fault==7)memory.put(node+a::node_pipeline,child+0x1000);
+        if(fault==10)memory.put(node+a::node_evaluation_mirrored,static_cast<std::uint8_t>(target));
+        if(fault==11)memory.put(child,image+0x61b9a98+8);
     }
 };
 inline unsigned run() {
@@ -57,6 +61,8 @@ inline unsigned run() {
             check(result.attempted && result.graph_and_node_updated && result.owner_current && !result.quarantined,
                   "both polarities can update the graph and active node repeatedly");
             check(calls.count==serial && calls.arguments,"native operation receives graph interface and evaluation view once");
+            check(result.after.evaluation_mirrored==source && result.after.child_type==image+0x61b9a98,
+                  "requested mirror readback never implies changed evaluation mirror or child implementation");
             auto next=result.after;
             const auto duplicate=commit.publish(read,calls,[]{return true;},image,next,serial,!next.mirrored);
             check(!duplicate.attempted && calls.count==serial,"duplicate poll cannot republish");
@@ -71,7 +77,7 @@ inline unsigned run() {
         memory=fixture(false);
         check(!functions.bind(read,image),"rejected binding cannot later be revived");
     }
-    for(unsigned fault=0;fault<17;++fault) {
+    for(unsigned fault=0;fault<21;++fault) {
         auto memory=fixture(false);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         const auto binding=read_native_stateflow_mirror_binding(read,image,graph,context,view,guid);
         check(binding.has_value(),"negative case starts with authenticated binding");
@@ -92,15 +98,19 @@ inline unsigned run() {
         if(fault==14)memory.put(node+a::node_controller,child+1);
         if(fault==15)memory.put(node+a::node_pipeline,child+1);
         if(fault==16)memory.put(graph+n::stateflow_mirrored,std::uint8_t{2});
+        if(fault==17)memory.put(node+a::node_evaluation_mirrored,std::uint8_t{2});
+        if(fault==18)memory.put(node+a::node_evaluation_mirrored,std::uint8_t{1});
+        if(fault==19)memory.put(child,std::uintptr_t{});
+        if(fault==20)memory.put(child,image+0x61b9a98+8);
         Calls calls{memory};NativeStateFlowMirrorCommit commit;
         const auto result=commit.publish(read,calls,[]{return true;},image,*binding,1,true);
         check(!result.attempted && !calls.count && commit.available(),"changed or unsupported graph refuses before native call");
     }
-    for(unsigned fault=0;fault<10;++fault) {
+    for(unsigned fault=0;fault<12;++fault) {
         auto memory=fixture(true);auto read=[&](auto at,auto& value){return memory.read(at,value);};
         const auto binding=read_native_stateflow_mirror_binding(read,image,graph,context,view,guid);
         Calls calls{memory};NativeStateFlowMirrorCommit commit;
-        calls.fault=fault<8?fault:0;
+        calls.fault=(fault<8 || fault>=10)?fault:0;
         bool departed{};unsigned read_after_departure{};
         auto guarded_read=[&](auto at,auto& value){if(departed)++read_after_departure;return memory.read(at,value);};
         auto current=[&]{if(fault==8 && calls.count)departed=true;return !departed;};

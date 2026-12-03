@@ -8,6 +8,8 @@ struct NativeStateFlowMirrorBinding {
     std::uintptr_t controller{},asset{},node{},child{},pipeline{},context{},view{};
     std::array<std::uint32_t,4> guid{};
     bool mirrored{};
+    bool evaluation_mirrored{};
+    std::uintptr_t child_type{};
     bool operator==(const NativeStateFlowMirrorBinding&) const=default;
 };
 // Borrow only during this graph's original evaluation. The caller separately
@@ -26,7 +28,7 @@ std::optional<NativeStateFlowMirrorBinding> read_native_stateflow_mirror_binding
     if(!graph || graph->view!=expected_view || graph->guid!=expected_guid || !pointer(graph->child))return std::nullopt;
     NativeStateFlowMirrorBinding out{controller,graph->asset,graph->child,0,0,context,graph->view,graph->guid,graph->mirrored!=0};
     std::uintptr_t type{},method{},signal{},output{};
-    std::uint8_t mirrored{},suppressed{};
+    std::uint8_t mirrored{},evaluation_mirrored{},suppressed{};
     if(!read(controller+a::interface_offset,type) || type!=base+a::graph_interface_type ||
        !read(type+a::setter_slot,method) || method!=base+a::graph_setter ||
        !read(out.asset+a::asset_signal,signal) || signal ||
@@ -35,9 +37,14 @@ std::optional<NativeStateFlowMirrorBinding> read_native_stateflow_mirror_binding
        !read(out.node+a::interface_offset,type) || type!=base+a::node_interface_type ||
        !read(type+a::setter_slot,method) || method!=base+a::node_setter ||
        !read(out.node+a::node_mirrored,mirrored) || mirrored>1 || (mirrored!=0)!=out.mirrored ||
+       !read(out.node+a::node_evaluation_mirrored,evaluation_mirrored) || evaluation_mirrored>1 ||
        !read(out.node+a::node_suppressed,suppressed) || suppressed ||
        !read(out.node+a::node_controller,out.child) || !pointer(out.child) ||
+       !read(out.child,out.child_type) || !pointer(out.child_type) ||
        !read(out.node+a::node_pipeline,out.pipeline) || (out.pipeline && !pointer(out.pipeline)))return std::nullopt;
+    // This records the child's runtime table without invoking its query. The
+    // table's identity alone does not establish a usable mirror interface.
+    out.evaluation_mirrored=evaluation_mirrored!=0;
     return out;
 }
 class NativeStateFlowMirrorFunctions {

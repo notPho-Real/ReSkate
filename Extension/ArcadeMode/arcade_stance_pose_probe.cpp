@@ -513,12 +513,14 @@ void tick() noexcept {
     for(std::size_t i=0;i<graph_count;++i) {
         const auto& row=graphs[i];const auto& g=row.graph_commit;const auto& b=row.property_commit;
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE GRAPH: epoch={} job={} level={} at={} delta={} controller=0x{:x} asset=0x{:x} child=0x{:x} source_view=0x{:x} job_view=0x{:x} local_view={} source_mirrored={} binding={} source_captured={} endpoint_ready={} physics_step={} physics_at={} attempted={} graph_attempted={} graph_updated={} graph_owner_current={} graph_quarantined={} node=0x{:x} active=0x{:x} pipeline=0x{:x} target_mirrored={} properties_complete={} properties_owner_current={} properties_quarantined={} returned_at={} physical_acceptance=unverified.",
+            "ARCADE STANCE GRAPH: epoch={} job={} level={} at={} delta={} controller=0x{:x} asset=0x{:x} child=0x{:x} source_view=0x{:x} job_view=0x{:x} local_view={} source_mirrored={} binding={} source_captured={} endpoint_ready={} physics_step={} physics_at={} attempted={} graph_attempted={} graph_updated={} graph_owner_current={} graph_quarantined={} node=0x{:x} active=0x{:x} pipeline=0x{:x} target_mirrored={} properties_complete={} properties_owner_current={} properties_quarantined={} returned_at={} evaluation_mirrored={} active_type=0x{:x} evaluation_after={} active_type_after=0x{:x} physical_acceptance=unverified.",
             epoch,row.serial,row.level,row.at,row.delta,row.observed.controller,row.observed.asset,row.observed.child,
             row.observed.view,row.job_view,row.local_view,row.observed.mirrored,row.binding.has_value(),row.source_captured,
             row.endpoint_ready,row.physical.sequence,row.physical.at,row.attempted,g.attempted,g.graph_and_node_updated,
             g.owner_current,g.quarantined,g.before.node,g.before.child,g.before.pipeline,g.after.mirrored,
-            b.complete,b.owner_current,b.quarantined,row.returned_at);
+            b.complete,b.owner_current,b.quarantined,row.returned_at,
+            row.binding?static_cast<int>(row.binding->evaluation_mirrored):-1,row.binding?row.binding->child_type:0,
+            g.after.node?static_cast<int>(g.after.evaluation_mirrored):-1,g.after.child_type);
         if(row.attempted)logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE COMMIT: epoch={} job={} physical_step={} physical_at={} view=0x{:x} prepared={} first_attempted={} first_published={} first_retained={} first_target_verified={} second_attempted={} second_published={} second_retained={} second_target_verified={} owner_current={} complete={} quarantined={} support_verified=false native_acceptance=false.",
             epoch,row.serial,row.physical.sequence,row.physical.at,row.job_view,b.prepared,

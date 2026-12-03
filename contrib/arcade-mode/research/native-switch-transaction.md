@@ -2519,3 +2519,64 @@ controller checks, including graph-owned publication, OFF, owner loss and change
 or inherited targets. The original setter path retains its unchanged-pair refusal.
 Windows validation of this correction remains required; b6917e8a is not a
 qualified S26 hardware candidate. Production RT remains unavailable.
+
+### S26 native result: graph state does not retain the riding pose
+
+Source5ae1beff4668f51679175a2c5cd6b9dc98f76080 passed Windows run47016877644:
+58 targeted,150 preflight and138 integration checks, with successful Linux,
+macOS and policy jobs. The tested DLL hash was
+bbd44c3979d9a2601945ee6cc6f2ae4c5806bd0d2d4aeef4c9e5bfcd7e148e5f.
+One bounded native window completed; no retry was taken.
+
+The local on-board graph's observed source mirror was0, independently of the
+occupied Mirrored property being true. After12 advancing and3 held clip jobs,
+job17 propagated graph/node mirror0 to1 with the original child identity and
+no pipeline. The occupied Boolean transaction changed Mirrored true to false
+and retained BoardBackwards true. No graph-owned target-retention fallback was
+needed. The graph and relative riding intent remained changed after original
+pose submission resumed.
+
+Physical persistence failed. The first fresh original-step sample after the
+bounded original return had left-minus-right foot separation+0.3692m along
+world travel; the final observed sample was+0.3458m. Those have the original
+leading foot, not the exchanged endpoint. Board-axis/travel alignment and speed
+did not show a reversal in this window. This does not grant complete motion,
+support, downstream trick, preferred-stance or bidirectional acceptance.
+Two waiting motion rows remain explicitly unattributed because their source
+age exceeded admission. Property changes do not substitute for physical stance.
+
+The exact Core predecessor7c2cd2576b468baa6110f87058108fcf71fe6a6a,
+DLL02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6,
+launcher settings, install receipt and raw profile main/WAL/SHM were restored.
+All221 rollback sets were verified; game and launcher stopped and the lease
+revoked. Core independently verified closure receipt
+bcb01608b1a05b3ac03c5d268e5c1281f0c8a39d4c3a11c3eaf9a6ebbc44cf53
+before reclaiming the hardware.
+
+RouteC remains preferred. The missing interface is persistent ownership of
+the exchanged physical animation configuration when ordinary pose evaluation
+resumes; repeating the graph setter or Boolean publication cannot resolve it.
+
+Supported-build tracing distinguishes node+AE desired mirroring from node+AF
+construction/evaluation mirroring. Initializer12A3BF0 establishes both. Evaluator
+12A5170 scopes AF into the native construction-feature view. Setter12A3890
+changes AE and forwards through a child interface when supplied, without
+updating AF. This is a coordinate-basis distinction, not evidence that writing
+AF would be a complete or safe actuator.
+
+The node's initializer can create native mirror wrapper1272090, which retains
+its child through native reference ownership. Its evaluator1278AD0 evaluates
+that child and schedules native mirror pose operation110DD80. Its primary query
+forwards unsupported interfaces to the child. Whether the live S26 child provides
+the dynamic mirror interface is unknown; a wrapper type alone cannot establish
+that contract. Lifecycle, physical board-frame behavior and propagation through
+future native actions must be closed before attaching this operation.
+
+Graph bindings now retain evaluation mirroring and child runtime-table identity
+across admission and publication. Changes refuse or quarantine the operation;
+no new native write or call is introduced. Existing graph evidence includes both
+values, with unavailable observations explicit. Strict sanitizer tests pass125
+graph checks and139005 actual bounded-controller checks. The latter uses private
+macOS OS boundaries and aborting native-call declarations; it verifies controller
+logic and log formats, not execution of native methods or a Windows DLL build.
+Production ground RT remains unavailable.
