@@ -2992,3 +2992,35 @@ distinct clocks only through a matching original callback and exact local owner.
 It cannot rebind an active owner or revive an expired cleanup generation.
 The actual runtime port and cleanup publication are still being connected;
 production RT remains unavailable until support and consumer contracts qualify.
+
+### Production worker, cleanup clock and nonblocking controller receipts
+
+The runtime port now calls the shared native animation transaction through one
+composition client. Production and the bounded diagnostic cannot take over an
+interested owner. A quarantined or unretired native operation keeps that exclusion.
+
+The original physics callback joins its input frame to the existing cleanup
+observer before publishing the same rigid-body reads. The exact cleanup clock
+renews pose ownership throughout the transaction; OFF does not substitute an
+input generation. Restoration switches to the explicitly linked cleanup frame
+without enabling gameplay, and retains contacts until native ownership ends.
+Fresh board identity remains separately observable during native actions; it
+does not supply a grounded pose or admit RT.
+
+Controller polling must not wait for animation submission: that submission may
+need an original physics callback under the input lock. The port publishes copied
+receipts under a short independent lock and queues exact-request cancellation.
+The worker consumes cancellation with its original timeout. Unknown requests
+cannot queue work, and input polls never advance animation.
+
+Strict ASan/UBSan checks pass17,831 composed lifecycle checks,276 actual adapter
+checks,25,582 coordinator checks,336,892 actual diagnostic/shared-actuator checks
+and15 composition-client routing checks. OFF tests change to a distinct cleanup
+generation and step; controller contention tests hold the actual animation lock.
+These tests substitute the native ABI or platform boundary and do not establish
+native gameplay acceptance.
+
+Source/support and downstream interpretation remain explicitly unavailable in
+the production capability gate. S29 remains the bounded Regular native result.
+Windows validation of this integrated port and native action/Goofy/OFF acceptance
+are outstanding. No new hardware session has been opened.

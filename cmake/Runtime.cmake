@@ -221,6 +221,7 @@ add_library(dingosdk_runtime SHARED
     Extension/ArcadeMode/arcade_native_ground_input.cpp
     Extension/ArcadeMode/arcade_native_stance.cpp
     Extension/ArcadeMode/arcade_stance_pose_probe.cpp
+    Extension/ArcadeMode/arcade_stance_jobs.cpp
     Extension/ArcadeMode/arcade_wallplant_runtime.cpp
     Extension/ArcadeMode/arcade_custom_flatland_runtime.cpp
     Extension/ArcadeMode/arcade_native_grind_transition.cpp

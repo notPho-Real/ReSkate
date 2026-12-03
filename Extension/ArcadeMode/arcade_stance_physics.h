@@ -10,7 +10,7 @@ namespace dingosdk::arcade_mode {
 // engine or an animation clock. A consumer can never renew its source lease.
 class StancePhysicsSource {
 public:
-    void clear() noexcept {clear_ground();native_={};owner_={};}
+    void clear() noexcept {clear_ground();board_=0;native_={};owner_={};}
     // Ownership survives a native action, but this receipt grants no action,
     // physical support, mirroring or consumer authority. It keeps the exact
     // input journal's original physics clock; polling cannot renew it.
@@ -25,12 +25,20 @@ public:
             }
             if(native.physics_step==native_.physics_step)return true;
         }
-        clear_ground();owner_=owner;native_=native;return true;
+        clear_ground();board_=0;owner_=owner;native_=native;return true;
     }
     std::optional<InputNativeContext> owner_observation(NativeInputOwner owner,
             std::uint64_t generation,std::uint64_t now) const noexcept {
         return owner==owner_ && generation && generation==native_.generations.owner && native_.fresh(now)?
             std::optional{native_}:std::nullopt;
+    }
+    std::optional<InputNativeContext> owner_observation(NativeInputOwner owner,std::uint64_t now) const noexcept {
+        return owner==owner_ && native_.generations.owner && native_.fresh(now)?std::optional{native_}:std::nullopt;
+    }
+    // Fresh physical board identity can renew an already owned pose through
+    // native actions. It supplies no grounded pose, contact or RT admission.
+    std::uintptr_t owner_board(NativeInputOwner owner,const InputNativeContext& native,std::uint64_t now) const noexcept {
+        return owner==owner_ && native==native_ && native.fresh(now)?board_:0;
     }
     static bool accepts_ground_observation(const InputNativeContext& native) noexcept {
         // Ordinary native riding uses mode1 (also accepted by the transaction
@@ -44,6 +52,7 @@ public:
                  std::optional<NativeRidingPose> pose,std::optional<NativeRidingPublication> publication={},
                  std::optional<StanceBoardContactObservation> board_contact={}) noexcept {
         if(!publish_owner(owner,native))return;
+        if(!board_ && pose)board_=pose->board_physics;
         if(!accepts_ground_observation(native) || !pose) {clear_ground();return;}
         // A separate owner-only publication may precede these ground reads on
         // this same original callback. Only the first complete pose is retained.
@@ -70,6 +79,7 @@ private:
     void clear_ground() noexcept {pose_.reset();publication_.reset();board_contact_.reset();}
     std::optional<StanceBoardContactObservation> board_contact_;
     NativeInputOwner owner_{};
+    std::uintptr_t board_{};
     InputNativeContext native_{};
     std::optional<NativeRidingPose> pose_;
     std::optional<NativeRidingPublication> publication_;

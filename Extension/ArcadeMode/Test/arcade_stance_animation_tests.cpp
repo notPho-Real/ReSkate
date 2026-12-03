@@ -73,15 +73,43 @@ struct Port {
     StanceAnimationTransaction<Calls> execution;
     NoBailSkater owner{0x140000000,0x10000,0x20000,0x90000,0xa0000};
     std::uint64_t now{};
+    StanceTransactionFrame* frame{};
+    StanceRestorationBinding restoration;
+    MotionCleanupProof proof() const noexcept {
+        NativeInputFrame clean;
+        clean.valid=clean.flip_known=true;
+        clean.owner={owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        clean.owner_generation=frame->pose_clock.generation;clean.physics_step=frame->pose_clock.step;
+        clean.sampled_at=frame->pose_clock.at;clean.state=frame->native.flip.state;clean.mode=frame->native.flip.mode;
+        clean.stance_and_push=frame->native.flip.stance;clean.selection_object=frame->native.flip.object;
+        clean.airborne=frame->native.airborne;clean.rail_family=frame->native.rail_family;
+        return MotionCleanupProof{clean};
+    }
     StanceNativeOperations operations() const noexcept {return {true,true,true,true,true,true,true,2000,1000};}
-    bool request(const StanceTransactionPlan& plan) noexcept {return execution.request(plan,owner,now);}
+    bool request(const StanceTransactionPlan& plan) noexcept {
+        StanceRestorationBinding next;
+        if(!frame || !next.bind(plan.owner,owner,frame->native,proof()))return false;
+        if(!execution.request(plan,owner,now))return false;
+        restoration=next;return true;
+    }
     StanceNativeObservation observe(const StanceTransactionPlan&) const noexcept {return execution.observation();}
     StanceCleanup release(const StanceTransactionPlan& plan) const noexcept {return execution.release(plan);}
-    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason) noexcept {return execution.cancel(plan,now,reason==StanceStop::off);}
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason) noexcept {
+        if(reason==StanceStop::off && !execution.uses_cleanup()) {
+            if(!restoration.observe(owner,proof(),now))return StanceCleanup::unavailable;
+            auto cleanup=*frame;cleanup.enabled=cleanup.gameplay=false;
+            cleanup.owner.generation=cleanup.native.generations.owner=cleanup.pose_clock.generation;
+            cleanup.native.physics_step=cleanup.native.flip.step=cleanup.physical.physics_step=cleanup.pose_clock.step;
+            if(!execution.use_cleanup(restoration,cleanup,now))return StanceCleanup::unavailable;
+            *frame=cleanup;
+        }
+        return execution.cancel(plan,now,reason==StanceStop::off);
+    }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
 void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0) {
     stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
+    f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
     Calls::samples=Calls::commits=Calls::retains=Calls::fault=0;
     for(std::size_t i=0;i<Calls::values.size();++i)Calls::values[i]=NativeBoolObservation{false,f.current.owner.animation};
     Calls::values[0]->value=preferred==PreferredRidingStance::goofy;
@@ -92,7 +120,8 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
         const auto native=[&](bool fresh) {
             if(fresh){f.now+=1000/hz;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
-                f.current.physical.physics_step=f.current.native.physics_step;}
+                f.current.physical.physics_step=f.current.native.physics_step;
+                ++f.current.pose_clock.step;f.current.pose_clock.at=f.now;}
             port.now=f.now;
             if(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restoring)
                 f.pose(port.execution.plan().source.leading());
@@ -146,9 +175,22 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
         check(input.phase()==StanceTransactionPhase::completed && input.retains_pose(),"native exit and original physics settle the input transaction");
         check(Calls::commits==toggle+1 && f.current.stance==input.plan().target,"one native commitment per RT");
         check(f.current.physical.leading()==f.current.stance.leading(),"physical endpoint agrees with native relative stance");
+        if(toggle==0) {
+            const auto state=f.current.native.flip.state,mode=f.current.native.flip.mode;
+            f.current.native.airborne=true;f.current.native.flip.state=200;f.current.native.flip.mode=2;
+            native(true);
+            check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                  port.execution.actuator.pose_owner.active() && input.retains_pose(),
+                  "a fresh authenticated native action keeps the completed stance owner without admitting ground RT");
+            f.current.native.airborne=false;f.current.native.flip.state=state;f.current.native.flip.mode=mode;
+            native(true);
+        }
         if(toggle==2) {
             input.restore(StanceStop::off,f.now,port);
             check(input.phase()==StanceTransactionPhase::cleanup,"OFF waits for native opposite restoration");
+            check(port.execution.uses_cleanup() && f.current.native.generations.owner==9 &&
+                  input.plan().owner.generation==1 && !f.current.enabled && !f.current.gameplay,
+                  "OFF uses the distinct linked cleanup clock without renaming RT or enabling input");
             for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step)native(true);
             check(input.phase()==StanceTransactionPhase::cancelled && !input.retains_pose() &&
                   port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restored &&

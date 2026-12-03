@@ -2,6 +2,8 @@
 #include "arcade_input_dispatch.h"
 #include "arcade_stance_transaction.h"
 #include "arcade_stance_physics.h"
+#include "arcade_stance_animation.h"
+#include "arcade_stance_jobs.h"
 #include "arcade_stance_pose_probe.h"
 #include "Extension/Progression/local_entitlement_trigger_runtime.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -34,31 +36,76 @@ std::mutex mutex;
 // a native submission or cleanup. When both are needed, coordinator precedes physics.
 std::mutex physics_mutex;
 std::uintptr_t image{};
-bool permitted{},physical_permitted{};
+std::atomic<bool> permitted{};
+bool physical_permitted{};
 StanceTransaction transaction;
-StancePhysicsSource physical_source;
+StancePhysicsSource physical_source,cleanup_source;
+// Both caches come from one original callback. The cleanup observer already
+// exists in Arcade; this stores its receipt, without advancing another clock.
+MotionCleanupProof cleanup_proof;
+InputNativeContext paired_input;
+void clear_physics() noexcept {
+    physical_source.clear();cleanup_source.clear();cleanup_proof={};paired_input={};
+}
 NativeRidingDriveReader drive_reader;
 std::uint64_t contact_subscription{},contact_owner_generation{};
 NoBailSkater contact_owner{};
 void release_contacts() noexcept {
     native_contacts::release(contact_subscription);contact_subscription=contact_owner_generation=0;contact_owner={};
 }
-// The coordinator is production code, but no complete native actuator has yet
-// passed the supported-build ownership/physical contract. Do not fall back to
-// the failed EAT predicate, B delivery, a pose override or raw stance bits.
+// The native animation executor owns no additional input or physics clock.
+// Worker and input callbacks serialize through its own lock; original physics
+// publication never waits for native submission while holding that lock.
 struct NativeStancePort {
-    StanceNativeOperations operations() const noexcept {return {};}
-    StanceTransactionFrame frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now) const noexcept {
+    mutable std::mutex animation_mutex;
+    StanceAnimationTransaction<> animation;
+    std::atomic<bool> watching{},owned{},ready{};
+    struct Source {
+        NoBailSkater skater{};
+        StancePoseProfile profile{};
+        std::uintptr_t board{};
+        std::uint64_t generation{},step{},at{};
+    };
+    std::optional<Source> source;
+    // Controller polling holds Arcade's input lock. It must never wait for a
+    // native submission that can depend on the original physics callback.
+    mutable std::mutex receipt_mutex;
+    struct Published {
+        std::optional<Source> source;
+        StanceTransactionOwner owner{};
+        std::uint64_t serial{};
+        StanceNativeObservation observation{};
+        StanceCleanup cleanup{StanceCleanup::unavailable},release{StanceCleanup::unavailable};
+    } published;
+    struct Cancellation {StanceTransactionPlan plan;StanceStop reason;std::uint64_t at;};
+    std::optional<Cancellation> pending_cancel;
+    bool cancellation_failed{};
+    std::uint64_t foreign_views{};
+    StanceRestorationBinding restoration;
+    StanceNativeOperations operations() const noexcept {
+        // S29 qualifies the bounded Regular animation transaction. Physical
+        // support and downstream consumer contracts are still independent
+        // gates; passive properties cannot silently grant either capability.
+        const bool connected=ready.load(std::memory_order_acquire);
+        return {connected,connected,connected,connected,connected,false,false,2000,1000};
+    }
+    StanceTransactionFrame physical_frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now,bool cleanup=false) const noexcept {
         StanceTransactionFrame result;result.native=native;
         result.owner.entity=skater.entity;result.owner.core=skater.core;result.owner.generation=native.generations.owner;
-        result.enabled=permitted;result.gameplay=permitted;
+        result.enabled=!cleanup && permitted;result.gameplay=!cleanup && permitted;
         std::lock_guard physics_lock(physics_mutex);
-        if(const auto* pose=physical_source.current(
+        const auto& cache=cleanup?cleanup_source:physical_source;
+        const NativeInputOwner expected{skater.base,skater.entity,skater.core,skater.context,skater.rig};
+        const auto& proof=cleanup_proof.observed;
+        if(cleanup_proof.inspected && proof.valid && proof.owner==expected &&
+           proof.sampled_at==native.sampled_at && (cleanup || paired_input==native))
+            result.pose_clock={proof.owner_generation,proof.physics_step,proof.sampled_at};
+        if(const auto* pose=cache.current(
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now)) {
             result.owner.board=pose->board_physics;
-            result.publication=physical_source.publication(
+            result.publication=cache.publication(
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now);
-            result.board_contact=physical_source.board_contact(
+            result.board_contact=cache.board_contact(
                 {skater.base,skater.entity,skater.core,skater.context,skater.rig},native,now);
             result.physical.physics_step=native.physics_step;
             result.physical.travel_velocity=pose->travel_velocity;
@@ -81,11 +128,150 @@ struct NativeStancePort {
         // still require independent evidence and remain unavailable.
         return result;
     }
-    bool request(const StanceTransactionPlan&) noexcept {return false;}
-    StanceNativeObservation observe(const StanceTransactionPlan&) noexcept {return {};}
-    StanceCleanup cancel(const StanceTransactionPlan&,StanceStop) noexcept {return StanceCleanup::unavailable;}
-    StanceCleanup release(const StanceTransactionPlan&) noexcept {return StanceCleanup::unavailable;}
-    StanceCleanup poll_cleanup(const StanceTransactionPlan&) noexcept {return StanceCleanup::unavailable;}
+    StanceTransactionFrame frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now) const noexcept {
+        auto result=physical_frame(skater,native,now);
+        std::lock_guard lock(receipt_mutex);
+        const auto& observed=published.source;
+        if(observed && observed->skater==skater && observed->board==result.owner.board &&
+           observed->generation==native.generations.owner && observed->step<=native.physics_step &&
+           now>=observed->at && now-observed->at<=InputTiming::native_sample_lease_ms) {
+            result.owner.animation=observed->profile.view;result.stance=observed->profile.source;
+            result.stance_authoritative=result.physical.measured_leading()==result.stance.leading();
+            result.ordinary_forward=native.flip.state==100 && native.flip.mode<=1 && !native.airborne && !native.rail_family;
+        }
+        // Native interpretation remains unavailable until its actual consumers
+        // qualify. This publication neither rewrites nor fabricates trick state.
+        return result;
+    }
+    StanceTransactionFrame snapshot(const native_animation_jobs::Job& job,std::uint64_t now) noexcept {
+        std::optional<InputNativeContext> native;
+        {
+            std::lock_guard lock(physics_mutex);
+            if(animation.uses_cleanup() && !restoration.observe(job.owner,cleanup_proof,now))return {};
+            const auto& cache=animation.uses_cleanup()?cleanup_source:physical_source;
+            native=cache.owner_observation(
+                {job.owner.base,job.owner.entity,job.owner.core,job.owner.context,job.owner.rig},now);
+        }
+        if(!native)return {};
+        auto result=physical_frame(job.owner,*native,now,animation.uses_cleanup());
+        if(animation.phase()==StanceAnimationTransaction<>::Phase::retained && !result.owner.board) {
+            std::lock_guard lock(physics_mutex);
+            const auto& cache=animation.uses_cleanup()?cleanup_source:physical_source;
+            result.owner.board=cache.owner_board(
+                {job.owner.base,job.owner.entity,job.owner.core,job.owner.context,job.owner.rig},*native,now);
+        }
+        result.owner.animation=job.native.view;return result;
+    }
+    void retain_interest() noexcept {
+        using Phase=StanceAnimationTransaction<>::Phase;
+        const auto phase=animation.phase();
+        {
+            std::lock_guard lock(receipt_mutex);
+            published={source,animation.plan().owner,animation.plan().serial,animation.observation(),
+                cancellation_failed?StanceCleanup::unavailable:animation.cleanup(),animation.release(animation.plan())};
+        }
+        owned.store(animation.busy() || phase==Phase::retained || !animation.actuator.available() ||
+            animation.actuator.pose_owner.active(),std::memory_order_release);
+    }
+    bool request(const StanceTransactionPlan& plan) noexcept {
+        std::unique_lock lock(animation_mutex,std::try_to_lock);
+        if(!lock.owns_lock() || !operations().complete())return false;
+        NoBailSkater skater{};
+        if(!no_bail_skater(skater))return false;
+        StanceRestorationBinding next;
+        {
+            std::lock_guard physics_lock(physics_mutex);
+            if(paired_input.physics_step!=plan.start_step ||
+               !next.bind(plan.owner,skater,paired_input,cleanup_proof))return false;
+        }
+        if(!animation.request(plan,skater,GetTickCount64()))return false;
+        restoration=next;cancellation_failed=false;retain_interest();return true;
+    }
+    StanceNativeObservation observe(const StanceTransactionPlan& plan) noexcept {
+        std::lock_guard lock(receipt_mutex);
+        return plan.serial==published.serial && plan.owner==published.owner?published.observation:StanceNativeObservation{};
+    }
+    StanceCleanup cancel_owned(const StanceTransactionPlan& plan,StanceStop reason,std::uint64_t requested_at) noexcept {
+        if(!plan.serial || !plan.owner.valid() || plan.serial!=animation.plan().serial || plan.owner!=animation.plan().owner)return StanceCleanup::unavailable;
+        const auto now=GetTickCount64();
+        const bool off=reason==StanceStop::off || reason==StanceStop::menu || reason==StanceStop::owner_changed;
+        if(off && !animation.uses_cleanup()) {
+            NoBailSkater skater{};std::optional<InputNativeContext> cleanup;
+            if(!no_bail_skater(skater))return StanceCleanup::unavailable;
+            {
+                std::lock_guard physics_lock(physics_mutex);
+                if(!restoration.observe(skater,cleanup_proof,now))return StanceCleanup::unavailable;
+                cleanup=cleanup_source.owner_observation(
+                    {skater.base,skater.entity,skater.core,skater.context,skater.rig},restoration.generation(),now);
+            }
+            if(!cleanup)return StanceCleanup::unavailable;
+            auto frame=physical_frame(skater,*cleanup,now,true);frame.owner.animation=plan.owner.animation;
+            if(!animation.use_cleanup(restoration,frame,now))return StanceCleanup::unavailable;
+        }
+        const auto result=animation.cancel(plan,now,off,requested_at);
+        retain_interest();return result;
+    }
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason) noexcept {
+        std::unique_lock lock(animation_mutex,std::try_to_lock);
+        if(lock.owns_lock())return cancel_owned(plan,reason,GetTickCount64());
+        std::lock_guard receipt_lock(receipt_mutex);
+        if(!plan.serial || !plan.owner.valid() || plan.serial!=published.serial || plan.owner!=published.owner)return StanceCleanup::unavailable;
+        // Only the current journal transaction can queue this withdrawal.
+        // A repeated poll cannot change its source, serial or cleanup deadline.
+        if(!pending_cancel)pending_cancel=Cancellation{plan,reason,GetTickCount64()};
+        return StanceCleanup::pending;
+    }
+    void consume_cancel() noexcept {
+        std::optional<Cancellation> pending;
+        {
+            std::lock_guard lock(receipt_mutex);
+            pending=pending_cancel;pending_cancel.reset();
+        }
+        if(pending) {
+            const auto result=cancel_owned(pending->plan,pending->reason,pending->at);
+            cancellation_failed=result==StanceCleanup::unavailable;
+            retain_interest();
+        }
+    }
+    void poll_worker() noexcept {
+        std::unique_lock lock(animation_mutex,std::try_to_lock);
+        if(lock.owns_lock())consume_cancel();
+    }
+    StanceCleanup release(const StanceTransactionPlan& plan) noexcept {
+        std::lock_guard lock(receipt_mutex);
+        return plan.serial==published.serial && plan.owner==published.owner?published.release:StanceCleanup::unavailable;
+    }
+    StanceCleanup poll_cleanup(const StanceTransactionPlan& plan) noexcept {
+        std::lock_guard lock(receipt_mutex);
+        if(plan.serial!=published.serial || plan.owner!=published.owner)return StanceCleanup::unavailable;
+        return pending_cancel?StanceCleanup::pending:published.cleanup;
+    }
+    void visit_graph(const native_animation_jobs::Graph& value) noexcept {
+        if(value.observed.guid!=stance_graph_guid)return;
+        std::lock_guard lock(animation_mutex);
+        consume_cancel();
+        if(value.observed.view!=value.job.native.view) {++foreign_views;return;}
+        const auto now=GetTickCount64();
+        const auto current=snapshot(value.job,now);
+        const auto binding=native_animation_jobs::graph_mirroring(value,stance_graph_guid);
+        if(binding && current.native.fresh(now) && current.owner.board) {
+            const auto profile=StancePoseProfile::capture(StanceNativeActuator::read_properties(value.job),
+                value.job.native.view,current.physical.measured_leading());
+            if(profile)source=Source{value.job.owner,*profile,current.owner.board,
+                current.native.generations.owner,current.native.physics_step,current.native.sampled_at};
+            else source.reset();
+        } else source.reset();
+        if(owned.load(std::memory_order_acquire))animation.graph(value,binding,current,now);
+        retain_interest();
+    }
+    void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission) noexcept {
+        std::lock_guard lock(animation_mutex);
+        consume_cancel();
+        if(owned.load(std::memory_order_acquire))animation.visit(job,submission,
+            [&]{return snapshot(job,GetTickCount64());},[]{return GetTickCount64();});
+        else submission.finish();
+        retain_interest();
+    }
 } native_port;
 #if defined(DINGOSDK_DEV_TOOLS)
 namespace animation=game::build::v20260929::animation_values;
@@ -607,6 +793,13 @@ void drain_producers() noexcept {
 }
 #endif
 }
+native_animation_jobs::Client animation_client() noexcept {
+    return {[]() noexcept {
+        return native_port.watching.load(std::memory_order_acquire) || native_port.owned.load(std::memory_order_acquire);
+    },[](const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission) noexcept {
+        native_port.visit(job,submission);
+    },[](const native_animation_jobs::Graph& value) noexcept {native_port.visit_graph(value);}};
+}
 void tick(std::uintptr_t base,bool gameplay) noexcept {
 #if defined(DINGOSDK_DEV_TOOLS)
     drain_producers();
@@ -614,12 +807,17 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
 #endif
     // Hook startup may synchronize game threads. Hold no transaction or
     // physics-publication lock while starting the shared contact service.
-    const bool contacts_ready=gameplay && base && native_contacts::start(base);
+    const bool retaining=native_port.owned.load(std::memory_order_acquire);
+    const bool contacts_ready=(gameplay || retaining) && base && native_contacts::start(base);
+    const bool animation_ready=base && (gameplay || native_port.owned.load(std::memory_order_acquire)) &&
+        stance_jobs::start(base,stance_jobs::Owner::production);
+    native_port.ready.store(animation_ready,std::memory_order_release);
+    native_port.watching.store(gameplay && animation_ready,std::memory_order_release);
     std::lock_guard lock(mutex);
     permitted=gameplay && base && (!image || image==base);
     {
         std::lock_guard physics_lock(physics_mutex);
-        physical_permitted=permitted;
+        physical_permitted=permitted || retaining;
         if(!image && base) {
             image=base;
             drive_reader.bind([](auto at,auto& value){return memory::peek(at,value);},base);
@@ -627,40 +825,40 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
         NoBailSkater owner{};
         const bool owned=physical_permitted && no_bail_skater(owner) && owner.base==base;
         if(!owned || (contact_subscription && owner!=contact_owner)) {
-            release_contacts();physical_source.clear();
+            release_contacts();clear_physics();
         }
         if(owned && !contact_subscription && contacts_ready) {
             contact_subscription=native_contacts::acquire();
             if(contact_subscription)contact_owner=owner;
         }
-        if(!physical_permitted)physical_source.clear();
+        if(!physical_permitted)clear_physics();
     }
+    native_port.poll_worker();
     if(!permitted)
         transaction.restore(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
     if(transaction.phase()==StanceTransactionPhase::cleanup)transaction.update({},GetTickCount64(),native_port);
 }
-void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable,float seconds) noexcept {
+void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable,float seconds,const MotionCleanupProof& proof) noexcept {
     std::lock_guard lock(physics_mutex);
-    if(contact_subscription && (skater!=contact_owner ||
-       (contact_owner_generation && native.generations.owner && native.generations.owner!=contact_owner_generation)))
-        release_contacts();
-    if(!physical_permitted || !readable || skater.base!=image) {
-        physical_source.clear();return;
-    }
+    const auto cleanup=InputNativeContext::from_frame(proof.observed);
     const NativeInputOwner input_owner{skater.base,skater.entity,skater.core,skater.context,skater.rig};
-    if(!StancePhysicsSource::accepts_ground_observation(native)) {
-        NoBailSkater current{};
-        if(!no_bail_skater(current) || current!=skater) {
-            physical_source.clear();release_contacts();return;
-        }
-        // Preserve only the existing original owner/clock through native actions.
-        // This cannot admit a ground toggle or supply its missing physical pose.
-        physical_source.publish(input_owner,native,std::nullopt);
-        return;
+    const bool paired=proof.inspected && proof.observed.valid && proof.observed.owner==input_owner &&
+        native.required && native.fresh(native.sampled_at) && cleanup.sampled_at==native.sampled_at &&
+        cleanup.flip.state==native.flip.state && cleanup.flip.mode==native.flip.mode &&
+        cleanup.flip.stance==native.flip.stance && cleanup.flip.valid==native.flip.valid &&
+        cleanup.flip.object==native.flip.object && cleanup.flip.id==native.flip.id &&
+        cleanup.airborne==native.airborne && cleanup.rail_family==native.rail_family;
+    const auto generation=paired?cleanup.generations.owner:native.generations.owner;
+    if(contact_subscription && (skater!=contact_owner ||
+       (contact_owner_generation && generation && generation!=contact_owner_generation)))release_contacts();
+    if(!physical_permitted || !readable || skater.base!=image) {
+        clear_physics();return;
     }
+    cleanup_proof=paired?proof:MotionCleanupProof{};paired_input=paired?native:InputNativeContext{};
+    if(!paired)cleanup_source.clear();
     // Pointer equality alone cannot carry a contact subscription across an
     // original-input owner epoch. Reacquisition starts with an empty snapshot.
-    if(contact_subscription && !contact_owner_generation)contact_owner_generation=native.generations.owner;
+    if(contact_subscription && !contact_owner_generation)contact_owner_generation=generation;
     auto pose=read_native_riding_pose([](auto at,auto& value){return memory::peek(at,value);},
                                           skater.base,skater.core,skater.rig);
     if(pose) {
@@ -681,8 +879,14 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         observe_stance_board_contact(native_contacts::riding_support(contact_subscription,skater,native.sampled_at),
                                      skater,native,seconds,GetCurrentThreadId()):std::nullopt;
     NoBailSkater after{};
-    if(!no_bail_skater(after) || after!=skater){physical_source.clear();release_contacts();return;}
+    if(!no_bail_skater(after) || after!=skater){clear_physics();release_contacts();return;}
     physical_source.publish(input_owner,native,pose,publication,contact);
+    if(paired) {
+        const auto cleanup_contact=contact_subscription && contact_owner==skater?
+            observe_stance_board_contact(native_contacts::riding_support(contact_subscription,skater,cleanup.sampled_at),
+                                         skater,cleanup,seconds,GetCurrentThreadId()):std::nullopt;
+        cleanup_source.publish(input_owner,cleanup,pose,publication,cleanup_contact);
+    }
 }
 bool available() noexcept {
     std::lock_guard lock(mutex);
@@ -709,11 +913,12 @@ void cancel() noexcept {
     // Mode/controller withdrawal also restores a pose retained after RT ended.
     // The OFF-only physical probe is closed separately by its explicit reset.
     std::lock_guard lock(mutex);
-    {
-        std::lock_guard physics_lock(physics_mutex);
-        physical_source.clear();release_contacts();
-    }
+    permitted=false;native_port.watching.store(false,std::memory_order_release);
     transaction.restore(StanceStop::off,GetTickCount64(),native_port);
+    if(!native_port.owned.load(std::memory_order_acquire)) {
+        std::lock_guard physics_lock(physics_mutex);
+        physical_permitted=false;clear_physics();release_contacts();
+    }
 }
 void cancel_pending() noexcept {
     // A competing native push/trick withdraws RT, not the completed stance.

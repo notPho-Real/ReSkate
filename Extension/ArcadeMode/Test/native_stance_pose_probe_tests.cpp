@@ -65,6 +65,12 @@ Snapshot riding_support(std::uint64_t token,const NoBailSkater& owner,std::uint6
 }
 namespace dingosdk::skater_physics {bool available() noexcept {return true;}}
 namespace dingosdk::arcade_mode {bool enabled() noexcept {return pose_fixture::mode_on;}}
+namespace dingosdk::arcade_mode::stance_jobs {
+bool start(std::uintptr_t base,Owner owner) noexcept {
+    pose_fixture::check(owner==Owner::diagnostic,"bounded probe selects only diagnostic composition ownership");
+    return native_animation_jobs::start(base,stance_pose_probe::animation_client());
+}
+}
 namespace dingosdk::native_animation_jobs {
 bool level_available() noexcept {return pose_fixture::level_active;}
 bool start(std::uintptr_t base,Client input) noexcept {

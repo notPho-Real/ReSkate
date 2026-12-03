@@ -3,6 +3,7 @@
 #include "arcade_mode.h"
 #include "arcade_stance_contacts.h"
 #include "arcade_stance_actuator.h"
+#include "arcade_stance_jobs.h"
 #include "Extension/Skater/native_animation_jobs.h"
 #include "Extension/Skater/native_pose_mirror_session.h"
 #include "Extension/Skater/skater_physics.h"
@@ -484,6 +485,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(p.count<p.rows.size())p.rows[p.count++]=row;else ++p.dropped;
 }
 }
+native_animation_jobs::Client animation_client() noexcept {return {interested,visit,visit_graph};}
 void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexcept {
     // Called only by the existing original local physics listener. Its separate
     // publication lock is never held through a native animation submission.
@@ -516,7 +518,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     // Hook installation can synchronize native workers. Hold no transaction
     // or physical-publication lock while preparing this shared read-only service.
     if(commit_endpoint && !native_contacts::start(owner.base))return false;
-    if(!native_animation_jobs::start(owner.base,{interested,visit,visit_graph}))return false;
+    if(!stance_jobs::start(owner.base,stance_jobs::Owner::diagnostic))return false;
     auto& p=probe();std::lock_guard lock(p.mutex);
     if(p.pending || !p.actuator.sampler.empty() || !p.actuator.reflection.empty() || (commit_endpoint && (!p.actuator.properties.available() || !p.actuator.graph.available() || p.actuator.quarantined || p.commit_quarantined)))return false;
     const auto subscription=commit_endpoint?native_contacts::acquire():0;

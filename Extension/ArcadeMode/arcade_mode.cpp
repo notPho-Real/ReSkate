@@ -1343,9 +1343,9 @@ void observe_combo_step(const NoBailSkater& owner, float seconds, bool wipeout) 
         if (clock_valid) {
             const auto frame = native_input_state.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation);
             wallplant_runtime::observe_physics(frame);
+            const auto cleanup=motion_cleanup_state.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation);
             native_stance::observe_physics(owner,InputNativeContext::from_frame(frame),
-                                           enabled() && skater_physics::available(),seconds);
-            (void)motion_cleanup_state.observe(now,input_owner(owner),sample,flip,wipeout);
+                                           skater_physics::available(),seconds,MotionCleanupProof{cleanup});
             capture_native_frame=frame;capture_native_words=sample.words;capture_physics_dt=seconds;
             capture_manual_pivot_motion={};
             const auto& hips=foot.poses[skater_body::index(skater_body::Bone::hips)];

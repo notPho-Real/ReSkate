@@ -1,5 +1,6 @@
 #pragma once
 #include "arcade_stance_actuator.h"
+#include "arcade_stance_restoration.h"
 
 namespace dingosdk::arcade_mode {
 // Animation-worker state for one existing-journal request. This is not an
@@ -19,7 +20,7 @@ private:
     std::optional<NativeStateFlowMirrorBinding> binding_;
     StanceNativeObservation observation_{};
     Phase phase_{};
-    std::uint64_t level_{},graph_job_{},last_job_{},commit_serial_{};
+    std::uint64_t level_{},graph_job_{},last_job_{},commit_serial_{},pose_generation_{},cleanup_generation_{},cleanup_start_step_{};
     std::uint64_t endpoint_at_{},endpoint_step_{},stable_at_{},stable_step_{};
     std::uint64_t restore_at_{},restore_step_{},cleanup_deadline_{};
     float elapsed_{};
@@ -35,8 +36,13 @@ private:
     }
     bool current(const StanceTransactionFrame& frame,std::uint64_t now,bool ground=true) const noexcept {
         const auto& n=frame.native;
-        return frame.owner==plan_.owner && n.generations.owner==plan_.owner.generation &&
-            n.required && n.fresh(now) && n.physics_step>=plan_.start_step &&
+        auto expected=plan_.owner;
+        if(cleanup_generation_)expected.generation=cleanup_generation_;
+        return frame.owner==expected && n.generations.owner==expected.generation &&
+            frame.pose_clock.generation && frame.pose_clock.step &&
+            (!pose_generation_ || frame.pose_clock.generation==pose_generation_) &&
+            frame.pose_clock.at==n.sampled_at &&
+            n.required && n.fresh(now) && n.physics_step>=(cleanup_generation_?cleanup_start_step_:plan_.start_step) &&
             (!ground || (!n.airborne && !n.rail_family && n.flip.valid && n.flip.state==100 &&
              n.flip.mode<=1 && !frame.competing_action && frame.physical.valid() &&
              frame.physical.physics_step==n.physics_step));
@@ -120,7 +126,8 @@ public:
            commit_serial_==std::numeric_limits<std::uint64_t>::max())return false;
         const bool retained=actuator.pose_owner.active();
         if(retained && (owner!=skater_ || !profile_ || plan.source!=profile_->target))return false;
-        if(!retained)native_source_=plan.source;
+        if(!retained){native_source_=plan.source;pose_generation_=0;}
+        cleanup_generation_=cleanup_start_step_=0;
         plan_=plan;skater_=owner;retained_source_=retained;++commit_serial_;
         previous_profile_=profile_;profile_.reset();if(!retained)binding_.reset();
         level_=graph_job_=last_job_=0;
@@ -141,7 +148,7 @@ public:
         if(!binding || !current(frame,now,phase_!=Phase::retained) ||
            !std::isfinite(callback.delta) || callback.delta<=0 || callback.delta>2.5f ||
            ((phase_!=Phase::retained || restoration_transition_) && now>(phase_==Phase::restoring?cleanup_deadline_:plan_.deadline))) {fail();return;}
-        latest_=frame;
+        latest_=frame;if(!pose_generation_)pose_generation_=frame.pose_clock.generation;
         if(!level_)level_=callback.job.level_epoch;
         if(!profile_ && phase_==Phase::requested && frame.native.physics_step>plan_.start_step) {
             const auto captured=StancePoseProfile::capture(Actuator::read_properties(callback.job),
@@ -155,7 +162,7 @@ public:
             // while waiting for successor physics.
             if(retained_source_) {
                 if(!binding_ || !same_binding(*binding_,*binding) ||
-                   !actuator.pose_owner.renew(callback.job,frame.native.physics_step,frame.native.sampled_at,now) ||
+                   !actuator.pose_owner.renew(callback.job,frame.pose_clock.step,frame.pose_clock.at,now) ||
                    !actuator.pose_owner.observe_graph(callback.job,*binding,now)) {fail();return;}
                 graph_job_=callback.job.serial;
             }
@@ -163,7 +170,7 @@ public:
         }
         if(!binding_ || !same_binding(*binding_,*binding)) {fail();return;}
         if(actuator.pose_owner.active() &&
-           (!actuator.pose_owner.renew(callback.job,frame.native.physics_step,frame.native.sampled_at,now) ||
+           (!actuator.pose_owner.renew(callback.job,frame.pose_clock.step,frame.pose_clock.at,now) ||
             !actuator.pose_owner.observe_graph(callback.job,*binding,now))) {fail();return;}
         graph_job_=callback.job.serial;
         if(!commit_pending_)return;
@@ -173,7 +180,7 @@ public:
         const auto receipt=actuator.commit(callback,*binding,*profile_,commit_serial_);
         if(!receipt.complete || receipt.quarantined) {fail();return;}
         actuator.pose_owner.withdraw();
-        if(!actuator.pose_owner.adopt(callback.job,receipt.graph,frame.native.physics_step,frame.native.sampled_at,now)) {fail();return;}
+        if(!actuator.pose_owner.adopt(callback.job,receipt.graph,frame.pose_clock.step,frame.pose_clock.at,now)) {fail();return;}
         binding_=receipt.graph.after;commit_pending_=false;phase_=Phase::committed;
         observation_.commit_event=true;observation_.committed_stance=plan_.target;
         observation_.committed_physical=frame.physical;
@@ -198,7 +205,7 @@ public:
             if(retained_source_) {
                 if(graph_job_!=job.serial || !previous_profile_ ||
                    !previous_profile_->matches(Actuator::read_properties(job),true) ||
-                   !actuator.pose_owner.renew(job,frame.native.physics_step,frame.native.sampled_at,now)) {
+                   !actuator.pose_owner.renew(job,frame.pose_clock.step,frame.pose_clock.at,now)) {
                     fail();submission.finish();return;
                 }
                 const auto kept=actuator.retain(job,submission,now);
@@ -209,7 +216,7 @@ public:
         if(graph_job_!=job.serial || !binding_) {fail();submission.finish();return;}
         if(phase_==Phase::committed || phase_==Phase::retained) {
             if(!profile_->matches(Actuator::read_properties(job),true,false) ||
-               !actuator.pose_owner.renew(job,frame.native.physics_step,frame.native.sampled_at,now)) {
+               !actuator.pose_owner.renew(job,frame.pose_clock.step,frame.pose_clock.at,now)) {
                 fail();submission.finish();return;
             }
             const auto result=actuator.retain(job,submission,now);
@@ -259,6 +266,21 @@ public:
             else if(frame.native.physics_step>stable_step_ && frame.native.sampled_at-stable_at_>=50)commit_pending_=true;
         } else stable_at_=stable_step_=0;
     }
+    // This is only the explicitly linked cleanup domain. It cannot arm RT,
+    // change the request's original owner identity or make gameplay enabled.
+    bool use_cleanup(const StanceRestorationBinding& binding,const StanceTransactionFrame& frame,std::uint64_t now) noexcept {
+        if(!binding.valid() || binding.owner()!=plan_.owner || frame.enabled || frame.gameplay ||
+           frame.native.generations.owner!=binding.generation() || frame.native.physics_step<binding.step() ||
+           frame.pose_clock.generation!=binding.generation() ||
+           frame.pose_clock.step!=frame.native.physics_step)return false;
+        const auto old_generation=cleanup_generation_,old_step=cleanup_start_step_;
+        cleanup_generation_=binding.generation();cleanup_start_step_=binding.step();
+        if(!current(frame,now)) {
+            cleanup_generation_=old_generation;cleanup_start_step_=old_step;return false;
+        }
+        latest_=frame;return true;
+    }
+    bool uses_cleanup() const noexcept {return cleanup_generation_!=0;}
     StanceCleanup release(const StanceTransactionPlan& plan) const noexcept {
         return plan.serial==plan_.serial && plan.owner==plan_.owner && phase_==Phase::retained &&
             actuator.pose_owner.active()?StanceCleanup::owned_pose_retained:StanceCleanup::unavailable;
@@ -266,7 +288,11 @@ public:
     // OFF returns a committed configuration through the same authored
     // opposite transaction. Before commitment, the existing original (possibly
     // reflected) source can settle back without publishing any native state.
-    StanceCleanup cancel(const StanceTransactionPlan& plan,std::uint64_t now,bool off=false) noexcept {
+    StanceCleanup cancel(const StanceTransactionPlan& plan,std::uint64_t now,bool off=false,
+                         std::uint64_t requested_at=0) noexcept {
+        if(!requested_at)requested_at=now;
+        if(requested_at>now || requested_at>std::numeric_limits<std::uint64_t>::max()-1000 ||
+           now>=requested_at+1000)return StanceCleanup::unavailable;
         if(plan.serial!=plan_.serial || plan.owner!=plan_.owner)return StanceCleanup::unavailable;
         if(phase_==Phase::restored)return cleanup();
         if(phase_==Phase::restoring || restoration_transition_)return StanceCleanup::pending;
@@ -285,7 +311,7 @@ public:
             if(latest_.physical.leading()!=source.leading() || !endpoint(latest_))return StanceCleanup::unavailable;
             const auto previous=*profile_;
             plan_.source=source;plan_.target=source.opposite();plan_.physical_source=latest_.physical;
-            plan_.start_step=latest_.native.physics_step;plan_.requested_at=now;plan_.deadline=now+1000;
+            plan_.start_step=latest_.native.physics_step;plan_.requested_at=now;plan_.deadline=requested_at+1000;
             retained_source_=true;previous_profile_=previous;
             if(goal!=source) {
                 if(goal!=plan_.target || commit_serial_==std::numeric_limits<std::uint64_t>::max())return StanceCleanup::unavailable;
@@ -307,7 +333,7 @@ public:
             restore_native_after_source_=true;
         }
         phase_=Phase::restoring;commit_pending_=false;stable_at_=stable_step_=0;
-        original_returned_=false;cleanup_deadline_=now+1000;
+        original_returned_=false;cleanup_deadline_=requested_at+1000;
         observation_.cancelled=true;return StanceCleanup::pending;
     }
     StanceCleanup cleanup() const noexcept {

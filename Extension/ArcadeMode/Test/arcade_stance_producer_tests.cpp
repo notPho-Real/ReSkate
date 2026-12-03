@@ -22,7 +22,24 @@ Snapshot riding_support(std::uint64_t selected,const NoBailSkater& owner,std::ui
     auto result=test_snapshot;result.physics_thread=GetCurrentThreadId();return result;
 }
 }
+namespace dingosdk::arcade_mode::stance_jobs {
+bool start(std::uintptr_t,Owner) noexcept {return false;}
+}
 namespace dingosdk::native_animation_jobs {
+std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph&,const std::array<std::uint32_t,4>&) noexcept {return {};}
+std::optional<NativeBoolObservation> read_occupied_bool(const Job&,const char*,const NativePropertyGuid&) noexcept {return {};}
+NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&,const Graph&,
+    const NativeStateFlowMirrorBinding&,std::uint64_t,bool) noexcept {std::abort();}
+NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job&,const std::array<const char*,2>&,
+    const std::array<NativeBoolChange,2>&,std::uint64_t) noexcept {std::abort();}
+NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit&,const Job&,const std::array<const char*,2>&,
+    const std::array<NativeBoolChange,2>&,std::uint64_t) noexcept {std::abort();}
+NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,const char*,
+    const NativeClipPoseRequest&,const char*) noexcept {std::abort();}
+ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler&,NativePoseLiveReflection&,
+    const Job&,Submission&,const char*,const NativeClipPoseRequest&,const char*,const NativePropertyGuid&) noexcept {std::abort();}
+NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job&,Submission&,
+    const char*,const NativePropertyGuid&,std::uint16_t) noexcept {std::abort();}
 bool observe_graphs(std::uintptr_t,GraphObserver) noexcept{return false;}
 }
 namespace fixture {
@@ -136,6 +153,19 @@ void physical_source_checks() {
               "original physics can publish while the coordinator waits for native submission");
         observed.get();
     }
+    {
+        std::lock_guard native_worker_lock(native_port.animation_mutex);
+        auto poll=std::async(std::launch::async,[&] {
+            const auto observed=native_port.frame(owner,native,100);
+            const StanceTransactionPlan empty;
+            check(!native_port.request(empty) && native_port.cancel(empty,StanceStop::off)==StanceCleanup::unavailable,
+                  "busy native worker cannot admit or cancel an unknown request");
+            return observed;
+        });
+        check(poll.wait_for(std::chrono::seconds(2))==std::future_status::ready,
+              "controller receipt reads never wait for the animation worker that may need original physics");
+        check(poll.get().owner.board==address(board_physics),"nonblocking controller reads retain independently measured bodies");
+    }
     auto frame=native_port.frame(owner,native,100);
     check(frame.board_contact && frame.board_contact->source_serial==7 && frame.board_contact->sampled_at==99 &&
           !frame.physical.native_support,"actual physics adapter retains board contacts without inventing foot support");
@@ -201,6 +231,12 @@ void physical_source_checks() {
     const auto airborne_frame=native_port.frame(owner,airborne,airborne.sampled_at);
     check(!airborne_frame.owner.board && !airborne_frame.board_contact && !airborne_frame.physical.native_support,
           "retained airborne ownership cannot populate a ground transaction frame");
+    check(physical_source.owner_board(clock_owner,airborne,airborne.sampled_at)==address(board_physics),
+          "native actions retain a freshly read physical board identity independently of ground eligibility");
+    auto wrong_step=airborne;++wrong_step.physics_step;
+    check(!physical_source.owner_board(clock_owner,wrong_step,airborne.sampled_at) &&
+          !physical_source.owner_board(clock_owner,airborne,airborne.sampled_at+InputTiming::native_sample_lease_ms+1),
+          "cached board identity cannot renew another step or outlive original physics");
     check(!physical_source.owner_observation(clock_owner,airborne.generations.owner,
           airborne.sampled_at+InputTiming::native_sample_lease_ms+1),
           "actual owner receipt expires without another native step");
@@ -215,9 +251,47 @@ void physical_source_checks() {
           contact_subscription==retained_subscription &&
           native_port.frame(owner,landing,landing.sampled_at).owner.board==address(board_physics),
           "a competing input request preserves completed stance observation and contact ownership");
+    NativeInputFrame cleanup;
+    cleanup.valid=cleanup.flip_known=true;cleanup.owner=clock_owner;
+    cleanup.owner_generation=9;cleanup.contact_generation=cleanup.action_generation=1;
+    cleanup.physics_step=1000;cleanup.sampled_at=landing.sampled_at;
+    cleanup.state=landing.flip.state;cleanup.mode=landing.flip.mode;
+    cleanup.stance_and_push=landing.flip.stance;cleanup.selection_object=landing.flip.object;
+    cleanup.flip_id=landing.flip.id;
+    // First cleanup publication changes the subscription's clock identity;
+    // the later callback supplies fresh contact evidence in that identity.
+    observe_physics(owner,landing,true,1.f/60,MotionCleanupProof{cleanup});
+    tick(owner.base,true);
+    ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;
+    ++cleanup.physics_step;cleanup.sampled_at=landing.sampled_at;
+    observe_physics(owner,landing,true,1.f/60,MotionCleanupProof{cleanup});
+    const auto paired=native_port.frame(owner,landing,landing.sampled_at);
+    check(paired.pose_clock==StancePoseClock{9,1001,landing.sampled_at} &&
+          paired.owner.generation==landing.generations.owner &&
+          paired.physical.physics_step==landing.physics_step,
+          "same callback publishes distinct input and cleanup clocks without renaming physics");
+    const auto cleanup_native=InputNativeContext::from_frame(cleanup);
+    const auto clean_frame=native_port.physical_frame(owner,cleanup_native,cleanup.sampled_at,true);
+    check(clean_frame.owner.generation==9 && clean_frame.physical.physics_step==1001 &&
+          clean_frame.owner.board==paired.owner.board && !clean_frame.enabled && !clean_frame.gameplay &&
+          clean_frame.board_contact && clean_frame.board_contact->observed_step==1001,
+          "cleanup frame keeps its own actual contact and body observation without input authority");
+    const auto paired_subscription=contact_subscription;
+    ++landing.generations.owner;++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;
+    ++cleanup.physics_step;cleanup.sampled_at=landing.sampled_at;
+    observe_physics(owner,landing,true,1.f/60,MotionCleanupProof{cleanup});
+    check(contact_subscription==paired_subscription &&
+          native_port.physical_frame(owner,InputNativeContext::from_frame(cleanup),cleanup.sampled_at,true).board_contact.has_value(),
+          "OFF input invalidation does not replace the continuing cleanup contact owner");
+    auto mixed=cleanup;++mixed.sampled_at;
+    observe_physics(owner,landing,true,1.f/60,MotionCleanupProof{mixed});
+    check(!native_port.frame(owner,landing,landing.sampled_at).pose_clock.generation &&
+          !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),
+          "a cleanup receipt from another callback cannot authorize native pose renewal");
     cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token &&
-                   !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at),
-                   "OFF releases contacts and both ground and native-action owner observations");
+                   !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at) &&
+                   !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),
+                   "unowned OFF releases contacts and both original observer caches");
     native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;
     }
 }

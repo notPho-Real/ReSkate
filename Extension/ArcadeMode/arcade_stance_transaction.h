@@ -87,8 +87,11 @@ struct StancePhysicalObservation {
         if(!valid() || !before.valid() || motion_target_known!=before.motion_target_known)return false;
         return !motion_target_known || aligned(motion_target_axis,before.motion_target_axis);
     }
-    RidingFoot leading() const noexcept {
-        if(!valid())return RidingFoot::unknown;
+    // Physical lead classification does not establish support or native
+    // interpretation. Passive graph correlation can retain it independently.
+    RidingFoot measured_leading() const noexcept {
+        if(!physics_step || !rigid_body_pose_known || !finite(travel_velocity) ||
+           !finite(left_foot) || !finite(right_foot))return RidingFoot::unknown;
         float speed2{},projection{};
         for(unsigned i=0;i<3;++i){speed2+=travel_velocity[i]*travel_velocity[i];projection+=(left_foot[i]-right_foot[i])*travel_velocity[i];}
         // Nearly stationary/side-by-side feet cannot establish a riding lead.
@@ -96,6 +99,7 @@ struct StancePhysicalObservation {
            std::abs(projection)<0.05f*std::sqrt(speed2))return RidingFoot::unknown;
         return projection>0?RidingFoot::left:RidingFoot::right;
     }
+    RidingFoot leading() const noexcept {return valid()?measured_leading():RidingFoot::unknown;}
     // The fixed physical board reference supplies a deck-relative height.
     // Compare to the admitted source, not world Y or a guessed sole plane.
     // This preserves the diagnostic's measured endpoint bound; it is not a
@@ -124,6 +128,12 @@ struct StancePhysicalObservation {
 // stance. This mask is evidence, not a request to rewrite trick bindings.
 enum StanceConsumer : unsigned { stance_steering=1,stance_push=2,stance_ollie=4,stance_nollie=8,
     stance_flip=16,stance_grab=32,stance_manual=64,stance_all_consumers=127 };
+// Existing cleanup-physics clock, joined to this input frame by its original
+// producer. It only renews native pose ownership; it grants no input authority.
+struct StancePoseClock {
+    std::uint64_t generation{},step{},at{};
+    bool operator==(const StancePoseClock&) const=default;
+};
 struct StanceTransactionFrame {
     InputNativeContext native{};
     StanceTransactionOwner owner{};
@@ -134,6 +144,7 @@ struct StanceTransactionFrame {
     // Original-step propagation readback only; does not grant consumer authority.
     std::optional<NativeRidingPublication> publication{};
     std::optional<StanceBoardContactObservation> board_contact{};
+    StancePoseClock pose_clock{};
 };
 struct StanceTransactionPlan {
     TriggerPress original{};

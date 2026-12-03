@@ -1,17 +1,22 @@
 #pragma once
 #include "arcade_stance_input.h"
+#include "arcade_native_input_state.h"
 #include "Extension/Skater/no_bail.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Engine/Game/Skater/native_actor_observation.h"
 #endif
 
+namespace dingosdk::native_animation_jobs {struct Client;}
 namespace dingosdk::arcade_mode {
 struct InputRequest;
+struct MotionCleanupProof;
 namespace native_stance {
+native_animation_jobs::Client animation_client() noexcept;
 void tick(std::uintptr_t image,bool gameplay) noexcept;
 // Original local physics callback only; readable means the existing physics
 // reader has authenticated the supported body-transform contract.
-void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable,float seconds=0) noexcept;
+void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable,float seconds=0,
+                     const MotionCleanupProof& cleanup={}) noexcept;
 bool available() noexcept;
 bool request(const NoBailSkater&,const InputRequest&,const InputNativeContext&,std::uint64_t now) noexcept;
 StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t now,std::uint64_t tick) noexcept;
