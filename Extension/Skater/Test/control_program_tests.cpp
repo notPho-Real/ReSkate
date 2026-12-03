@@ -712,6 +712,35 @@ void air_motion_cases() {
 int main(){
     using namespace dingosdk;
     namespace program=control_program;
+    // AC16: original balance directions also reached stock session-marker
+    // controls. A layout must capture its directions without losing the raw
+    // history or suppressing unrelated controls after release/owner loss.
+    for(unsigned bits:{1u,2u,4u,8u,5u,6u,9u,10u}) {
+        for(unsigned endpoint=0;endpoint<3;++endpoint) {
+            fixture::reset_frame();
+            auto layout=definition();layout.capture_buttons=0xf30f;
+            check(program::configure("directions",layout,100).empty(),"direction layout acquires normal input ownership");
+            program::observe(0,input::PadOutput{},100,true);
+            input::PadOutput raw{};raw.buttons=static_cast<std::uint16_t>(bits|0x10u);
+            program::observe(0,raw,101,true);
+            const auto original=program::press("directions",17,0,false,101);
+            check(original && original->capture.at==101 && original->capture.known &&
+                original->capture.pad==raw && (original->capture.controls.buttons&bits)==bits,
+                "captured D-pad remains original timestamped directional input");
+            auto returned=raw;
+            check(program::mask(0,returned) && returned.buttons==0x10u,
+                "owned directions cannot also activate stock marker controls; Start survives");
+            returned=raw;
+            check(!program::mask(1,returned) && returned==raw,"another controller remains untouched");
+            if(endpoint==0)program::release("directions");
+            else if(endpoint==1)program::tick(102,false);
+            else {fixture::session=false;program::tick(102,true);}
+            returned=raw;
+            check(!program::mask(0,returned) && returned==raw,
+                "OFF, focus loss and native ownership loss restore exact stock D-pad output");
+            program::cancel_all();
+        }
+    }
     fixture::reset_frame();
     const input::PadOutput up{},down{0x4000};
     check(program::configure("test",definition(),100).empty(),"complete program acquires the existing actor and output owners");

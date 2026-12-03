@@ -1,20 +1,25 @@
 # Arcade Controls
 
-## Current mandatory mechanic checkpoint — AC15, 2026-12-03
+## Current mandatory mechanic checkpoint — AC16, 2026-12-03
 
-The exact `94d93894` DLL passed full CI `47143025740`. Standalone native
-testing confirmed that the Wallplant deadline correction reaches the native
-queue, but no physical plant occurred before wipeout. Casper reached controlled
-entry/hold from genuine Manual with a live balance meter, then lost native
-owner observation; the independent physical owner check also failed.
-Continuation and native banking remain unaccepted. Controller capture was
-complete in both trials; Casper's physical sampler aborted at that owner check.
-Normal cleanup restored the original files and preserved all 232 rollback sets.
+The unchanged green `94d93894` DLL admitted a physical Wallplant hold/release,
+but its pose was refused and rebound produced a severe velocity spike. The
+subsequent correction uses the existing native AIR consumer update and restores
+bounded pose retries inside the original physical hold. Focused offline tests
+pass; the changed runtime still needs Windows and native acceptance.
 
-Both mechanics remain mandatory, enabled standalone-plugin acceptance gates
-with historical C++ gameplay OFF. Neither is owner-ready or authorized for
-deferral. See [current evidence](../STATUS.md) for exact source, DLL, package,
-capture and restoration identities. Ground RT Switch alone remains deferred.
+Casper reached controlled entry over genuine Manual, then its native physics
+and rig owner were replaced. Cancellation correctly stopped the plugin.
+The plugin also leaked consumed D-pad balance controls to stock output. The
+Luau capture mask is corrected; whether stock marker activation caused the
+teardown remains a native verification question. Both controller captures
+were complete; the Casper physical observer stopped at the actual owner change.
+Exact restoration preserved all 233 rollback sets.
+
+Wallplants and Casper are mandatory, enabled standalone-plugin gates with the
+historical C++ mode OFF. Neither may be deferred or described as owner-ready.
+Ground RT Switch remains the only agreed major mechanic deferral.
+See [current evidence](../STATUS.md) for exact source, DLL, package and restoration identities.
 
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is

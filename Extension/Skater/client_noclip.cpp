@@ -1285,7 +1285,7 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
 using WallplantReleaseTrajectory = ::dingosdk::native_trajectory::Prepared;
 WallplantReleaseTrajectory wallplant_release_trajectory(std::uintptr_t base,
         const NoBailSkater& owner, const std::array<float,3>& velocity, SourceReader& reader,
-        std::uintptr_t native_departure=0, bool air_update=false) {
+        std::uintptr_t native_departure, bool air_update) {
     return ::dingosdk::native_trajectory::prepare(base,owner,velocity,reader,native_departure,air_update,
         source_object,source_require,trainer::consume_ready_native_trajectory,trainer::prepare_native_trajectory);
 }
@@ -1360,7 +1360,12 @@ void arcade_wallplant_hold_step(std::uintptr_t core) noexcept {
             game::orientation_target::same_basis(release_reference,published_reference) &&
             game::orientation_target::error(release_orientation.actual,release_reference)<=release_orientation.limit,
             "release_orientation_invalid");
-        auto trajectory=wallplant_release_trajectory(state.trial.base,owner,held.after,reader,hold.native_departure);
+        // A hold admitted during AIR keeps the existing curve consumer. A
+        // ground-pop submission skips its replacement notification and leaves
+        // the consumer's frame alignment attached to the previous trajectory.
+        const bool air_update=selected==201;
+        auto trajectory=wallplant_release_trajectory(state.trial.base,owner,held.after,reader,
+            hold.native_departure,air_update);
         reader.verify();NoBailSkater after{};
         source_require(no_bail_skater(after) && after==owner,"hold_release_owner");
         const bool current=arcade_mode::wallplant_runtime::hold_current(hold.command,now,frame,&stale_query);
@@ -1375,9 +1380,12 @@ void arcade_wallplant_hold_step(std::uintptr_t core) noexcept {
         hold={};wallplant_hold_core.store(0,std::memory_order_release);
         // The same single-release ticket owns the planner request and body
         // write. A busy/failed planner cannot be retried as a second impulse.
-        if(!releasing.departure_attempted)
-            source_require(trainer::submit_native_trajectory(state.trial.base,trajectory.object,trajectory.parameters,true),
-                "release_trajectory_submit");
+        if(!releasing.departure_attempted) {
+            const bool submitted=air_update ?
+                trainer::submit_native_air_trajectory(state.trial.base,trajectory.object,trajectory.parameters) :
+                trainer::submit_native_trajectory(state.trial.base,trajectory.object,trajectory.parameters,true);
+            source_require(submitted,"release_trajectory_submit");
+        }
         source_require(no_bail_skater(after) && after==owner,"release_trajectory_owner_changed");
         SourceReader unchanged;
         for(std::size_t i=0;i<bodies.parts.size();++i) {

@@ -34,7 +34,7 @@ accepted = true
 assert(instance:start(2))
 local definition = calls[#calls].definition
 assert(definition.observe_motion == true)
-assert(definition.controller == 2 and definition.capture_buttons == 0xf300 and definition.capture_axes==12)
+assert(definition.controller == 2 and definition.capture_buttons == 0xf30f and definition.capture_axes==12)
 assert(definition.capture_triggers==3 and definition.rules[1].action=="select_held")
 assert(#definition.air_sticks==2)
 for i,binding in definition.air_sticks do

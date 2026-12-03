@@ -1,6 +1,57 @@
 # Arcade Controls integration status
 
-## Current mandatory mechanic checkpoint — AC15, 2026-12-03
+## Current mandatory mechanic checkpoint — AC16, 2026-12-03
+
+**Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
+
+AC16 reused exact runtime source `94d93894345476444881584d2ce9d7269cefbecd`,
+green CI `47143025740`, DLL
+`f23155a768ee9de169de9cdaa505d8a62f5485bae5c08599bfaea41f7edcc331`,
+installer `b0c297b71d67712257d77ef098c9c7b394de06c9b01a541715bc22de8b159f00`,
+and observed plugin `65145c489d7cf2ffd929aa15235f5988c435f679b82ab6ae486577f9d3a4afc3`.
+Runtime artifact `15748714908`; Deck artifact `15749470704`.
+Historical C++ gameplay stayed OFF; Mega Park and native 30 Hz were authenticated.
+Only the runner's measured wall-plane approach and owner-failure observation changed.
+
+| Operation | Native evidence | Classification / next action |
+|---|---|---|
+| Wallplant | Original airborne A admitted a physical hold and release after about 166 ms. Controller capture 10,598/10,598, zero drops/overflow, complete ordinals. | Contact pose refused reach. Rebound readback initially matched the request, then vertical velocity rose to 202.56 m/s. This is a gameplay failure, not an accepted Wallplant or continuation. |
+| Casper | Genuine Manual and controlled entry with a live, near-centered balance HUD; final balance elapsed 0.567 s. All 40 X/Y packets masked; controller capture 7,575/7,575, zero drops/overflow, complete ordinals. | Core physics and rig pointers changed while player/entity/core stayed the same. Owner cancellation is correct. Entry did not establish sustained Casper, exit, continuation or banking. |
+| Observation | Failure receipt records the replaced native owner fields. Last valid physical sample preceded the failure read by 58 ms. | Actual owner replacement is demonstrated; its producer and exact intervening transition remain unobserved. Do not retarget the observer or keep the old owner alive. |
+| Restoration | Normal close; exact original files, preferences, score pack and plugin metadata; experimental plugin absent. All 233 rollback snapshots preserved. | Independent final preservation verified; exclusive authority revoked. |
+
+Closure SHA-256:
+`8842687b865e23ffe9d54936120b46b029481ed5a5626923579187cf560e1fcc`.
+Final preservation:
+`9cc0982cd13fb40340af1c897726c68426481cf695ac846ea48c54ee4c3e68d2`.
+Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+
+Subsequent source correction: AIR201 Wallplant release now uses the existing
+native AIR trajectory update and consumer notification, as the verified vert
+path already does. Ground departure remains separate; already-submitted
+departures are not submitted again. Trajectory preparation requires an explicit
+route, preventing accidental fallback to a ground pop.
+
+Lua now retries only the transient contact-pose reach refusal while the same
+physical hold is active. The SDK independently rechecks its original deadline
+and owner; acquisition and permanent refusal still spend the attempt. This
+restores the retained native player's retry-until-acquired behavior.
+
+Focused production wrapper/trajectory tests and actual Luau original-input,
+pose retry, cancellation and composed Manual/Casper/Flip replays pass. Windows
+integration and native acceptance of these subsequent fixes remain pending.
+No physical thresholds, map-specific geometry or accepted vert behavior changed.
+A second source correction captures D-pad directions in the Luau layout.
+Retained AC15/AC16 packets prove that the balance directions also reached stock
+output. Upstream documents D-pad session-marker activation, a plausible cause
+of the observed native owner replacement. Original directional history remains
+available to the plugin; OFF, focus loss and owner loss restore stock output.
+The duplicate delivery is proven and fixed in source. Its responsibility for
+Casper teardown still needs corrected-candidate native verification; no pose,
+balance or owner-authentication threshold was relaxed. Ground RT Switch alone remains deferred.
+
+## Previous mandatory mechanic checkpoint — AC15, 2026-12-03
 
 **Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
 

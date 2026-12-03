@@ -32,10 +32,16 @@ function Pose:observe(receipt)
     if receipt.phase~="holding" or self.attempted==receipt.sequence or not self.ready then return end
     local frame=self.read_frame()
     if not frame then return end
-    self.attempted=receipt.sequence
     local clip=if frame.mirrored then self.mirrored else original
     local ticket,why=self.animation.begin_contact(clip,{sequence=receipt.sequence,
         support="Ground",joints={343,10},level=true,mirrored=frame.mirrored,blend=.04})
+    -- The physical hold turns the body toward the wall over several steps.
+    -- As in the native player, spend the animation attempt only on acquisition
+    -- or a permanent refusal. The SDK rechecks the original hold and deadline
+    -- on every call; a reach retry cannot extend or recreate physical support.
+    if ticket or why~="authored contact sample cannot reach the surface" then
+        self.attempted=receipt.sequence
+    end
     self.ticket=ticket;self.sequence=receipt.sequence;self.last_refusal=why
 end
 function Pose:stop()

@@ -1338,7 +1338,7 @@ void run(){
  const std::array<float,3> exit{-2.198656f,12.7f,4.917929f};
  for(unsigned i=0;i<trainer::current.values.size();++i)trainer::current.values[i]=float(i)/10;
  const auto original=trainer::current;
- const auto prepared=wallplant_release_trajectory(0x50000,owner,exit,reader);
+ const auto prepared=wallplant_release_trajectory(0x50000,owner,exit,reader,0,false);
  check(prepared.object==reader.object && reader.verified==3 && trainer::calls==1 && trainer::consume_calls==1,
        "one native consumption attempt with owner revalidation before fresh preparation");
  for(std::size_t i=0;i<sizeof(prepared.parameters.values);++i) {
@@ -1363,7 +1363,7 @@ void run(){
   if(bad==7)invalid.stale=true;
   if(bad==8)trainer::invalidate_during_selection=&invalid;
   bool rejected=false;
-  try{(void)wallplant_release_trajectory(0x50000,owner,velocity,invalid);}catch(const SourceGuard&){rejected=true;}
+  try{(void)wallplant_release_trajectory(0x50000,owner,velocity,invalid,0,false);}catch(const SourceGuard&){rejected=true;}
   check(rejected,"invalid, busy or overtaken native planner cannot authorize release");
   if(bad<4)check(trainer::calls==0,"owner and busy rejection precede native calls");
   if(bad<3 || bad==7)check(trainer::consume_calls==0,"invalid or stale owner cannot consume a native query");
@@ -1373,11 +1373,11 @@ void run(){
  trainer::invalidate_during_selection=nullptr;
  trainer::available=true;trainer::current=original;trainer::current.values[52]=123.0f;
  SourceReader next;
- check(wallplant_release_trajectory(0x50000,owner,exit,next).parameters.values[52]==123.0f,
+ check(wallplant_release_trajectory(0x50000,owner,exit,next,0,false).parameters.values[52]==123.0f,
        "each release uses fresh native physical position, never an earlier launch packet");
  trainer::calls=trainer::consume_calls=0;trainer::query_ready=false;
  SourceReader submitted;
- check(wallplant_release_trajectory(0x50000,owner,exit,submitted,0x40000).object==0x40000 &&
+ check(wallplant_release_trajectory(0x50000,owner,exit,submitted,0x40000,false).object==0x40000 &&
        trainer::calls==0&&trainer::consume_calls==0,"owned native departure reuses pending query without polling or preparing another");
  for(unsigned fault=0;fault<3;++fault){
   SourceReader changed;auto object=std::uintptr_t{0x40000};
@@ -1385,7 +1385,7 @@ void run(){
   if(fault==1)changed.object_context+=8;
   if(fault==2)changed.stale=true;
   bool rejected{};
-  try{(void)wallplant_release_trajectory(0x50000,owner,exit,changed,object);}catch(const SourceGuard&){rejected=true;}
+  try{(void)wallplant_release_trajectory(0x50000,owner,exit,changed,object,false);}catch(const SourceGuard&){rejected=true;}
   check(rejected&&trainer::calls==0&&trainer::consume_calls==0,"changed or stale native departure cannot authorize a body release");
  }
  // The migrated AIR writer shares this exact native preparation. It must

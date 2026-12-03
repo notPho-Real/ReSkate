@@ -34,6 +34,32 @@ for _,mirrored in {false,true} do
     assert(not pose.ticket and pose.last_refusal=="physical hold expired")
     api.begin_contact=function() error("same input cannot renew an expired pose") end
     pose:observe({sequence="3",phase="holding"})
+    local retry=0
+    api.begin_contact=function(_,request)
+        assert(request.sequence=="4")
+        retry+=1
+        if retry==1 then return nil,"authored contact sample cannot reach the surface" end
+        return "102"
+    end
+    pose:observe({sequence="4",phase="holding"})
+    assert(retry==1 and not pose.ticket and pose.attempted=="3")
+    pose:observe({sequence="4",phase="holding"})
+    assert(retry==2 and pose.ticket=="102" and pose.attempted=="4")
+    for _=1,20 do pose:observe({sequence="4",phase="holding"}) end
+    assert(retry==2) -- acquired pose is never renewed
+    pose:observe({sequence="4",phase="cancelled"})
+    assert(not pose.ticket)
+    api.begin_contact=function()
+        retry+=1;return nil,"authored contact sample cannot reach the surface"
+    end
+    pose:observe({sequence="5",phase="holding"});assert(retry==3)
+    pose:observe({sequence="5",phase="released"})
+    pose:observe({sequence="5",phase="cancelled"})
+    assert(retry==3 and not pose.ticket) -- no retries after the physical hold
+    api.begin_contact=function() retry+=1;return nil,"physical hold expired" end
+    pose:observe({sequence="5",phase="holding"})
+    pose:observe({sequence="5",phase="holding"})
+    assert(retry==4 and pose.attempted=="5") -- SDK deadline still wins
     api.forget=function() error("cache cleanup failed") end
     assert(not pcall(pose.stop,pose) and pose.mirrored=="clip:mirrored")
 end
