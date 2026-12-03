@@ -4,6 +4,23 @@ Updated 2026-12-02 (Pacific). Alternative control and gameplay system for ReSkat
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
+## Latest compiled dependency checkpoint
+
+Commit 9746b73f5f9b69d3e4a1b64bfe7888e20159ecbe passed full
+[CI 47041350840](https://github.com/notPho-Real/ReSkate/actions/runs/47041350840):
+177 Windows preflight and all 174 integration tests, Linux integration, targeted
+checks and Deck packaging. Runtime artifact 15691245421; Deck artifact 15689584289.
+DLL SHA256 c9786a0c38ef6c403e9bbdc825aaa6e9b83490448bf1ba39279f680f79298edc
+(50,185,728 bytes). Installer SHA256
+fd8ee9c1a71611c52648e23bae58d62d85b1de2cb57aaacf81a707c13e9e0678.
+Exact runtime, embedded installer DLL and 805 source-fingerprint inputs verified;
+fingerprint 57c7212f077658336b22e8227c18211bec84b35d2bda3ed9a64bd1917c1b2891.
+Provenance is integration-built, not owner-accepted. No installation/native trial
+was performed. AC12 remains the latest native-tested DLL/package.
+
+This qualifies the controlled-animation, native snapshot and contact-continuity
+dependencies. Subsequent pose-authoring SDK and Luau changes need their own build.
+
 ## Current development connection
 
 Latest native-tested runtime: f616d7eb86a2db8da9a9b754ba8bc303bcd80017 (AC12 below).
@@ -147,7 +164,7 @@ It validates complete owner continuity, freshness and finite body/board data,
 uses the existing animation permission and budgets, and takes no playback or
 recording slot. The extended actual-production bridge passes 43 checks; API and
 host-fixture compilation passes with warnings as errors. Full Windows host
-execution is pending. This is a source dependency, not Casper gameplay acceptance.
+execution passed in 47041350840. This is a dependency, not Casper gameplay acceptance.
 
 The existing authored pose controls are also generated into casper_motion.lua
 by the same bounded motion-data compiler. All 238 binary32 scalar values match
@@ -168,7 +185,18 @@ use the existing animation permission and clip cache. Production/API and actual
 host fixtures compile with warnings as errors. Host execution and the new
 runtime build remain pending; this is not live Casper or physical acceptance.
 
-Next connections remain live pose authoring, physical balance/drag and native
+The actual Casper pose/key construction now lives in casper_pose.lua: physical
+foot ordering, existing targets, entry, linear balance range, reverse return and
+flip exit. It calls native rig sampling, limb/support solving and phase baking;
+root placement and original authored controls remain protected. The module loads
+in the actual Luau VM. Host comparison against retained clips across both foot
+orders and anatomical sizes is compiled but execution remains pending. This is
+not yet connected to the live balance/input path or native-tested. The retained
+Casper authoring and Animation Studio suites also pass after the backward-compatible
+baker extension. The complete dependency/policy batch now requests full integration
+qualification; these later changes are not in the green 9746b73f DLL.
+
+Next connections remain seed freshness, physical balance/drag and native
 scoring for Casper, plus physical query/plant/hold/rebound for Wallplants. Both
 must run in the standalone plugin with historical C++ mode OFF before owner testing.
 
@@ -192,9 +220,9 @@ and Deck artifact 15688435207 are development outputs, not owner candidates.
 
 The new snapshot and generic native contact-continuity changes are batched in
 9746b73f5f9b69d3e4a1b64bfe7888e20159ecbe, full integration CI 47041350840.
-Runtime compilation, targeted and portable checks have passed; the complete
-Windows integration suite and packaging are still running. No hardware trial
-is needed for this extraction alone.
+Runtime compilation, targeted and portable checks, all 174 Windows integration
+tests and packaging passed. Exact artifact receipts are recorded above. No
+hardware trial is needed for this extraction alone.
 
 The preserved 5ad94f9d development DLL is 50,177,536 bytes, SHA256
 729d071293ab6e2e32802d0c44d262d293755a917df490615615914c2b139d31.

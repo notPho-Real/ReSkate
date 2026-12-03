@@ -3,6 +3,7 @@
 #include "plugin_bodies.h"
 #include "plugin_session_feed.h"
 #include "Extension/AnimationStudio/motion_authoring.h"
+#include "Extension/AnimationStudio/board_geometry.h"
 #include "Extension/Multiplayer/Remote/cosmetics.h"
 #include "Extension/Multiplayer/Remote/stand_ins.h"
 #include "Engine/Game/Build/addresses.h"
@@ -1490,6 +1491,8 @@ struct WorldApi {
         lua_setfield(L, -2, "rotation");
         lua_pushnumber(L, (joint.scale[0] + joint.scale[1] + joint.scale[2]) / 3);
         lua_setfield(L, -2, "scale");
+        push_position(L, joint.scale);
+        lua_setfield(L, -2, "scale_axes");
     }
     // sample(clip, joint, seconds[, space]): {position, rotation, scale}.
     // space defaults to "parent"; "placement" composes the native rig with its
@@ -1616,6 +1619,29 @@ struct WorldApi {
         }
         lua_pushnumber(L, sample->age); lua_setfield(L, -2, "age");
         return 2;
+    }
+    // board_shape(clip, at): the existing cosmetic deck/wheel bounds in the
+    // recorded board's frame. This estimates display extent, never contacts.
+    static int animation_board_shape(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.board_shape");
+        const auto source = clip_at(L, plugin, 1);
+        const double at = luaL_optnumber(L, 2, 0);
+        if (source->joints != anim_studio::skeleton_joints || source->empty())
+            luaL_argerror(L, 1, "a clip with the native skater rig");
+        if (!std::isfinite(at) || at < 0 || at > source->duration())
+            luaL_argerror(L, 2, "a time within the source clip");
+        std::vector<anim_studio::Joint> pose(source->joints);
+        source->sample(static_cast<float>(at), pose);
+        pose[0] = pose[anim_studio::placement_joint] = anim_studio::Joint{};
+        anim_studio::Joint board;
+        if (!source->sample_board(static_cast<float>(at), board)) return failed(L, "the clip has no board track");
+        const auto shape = anim_studio::board_geometry::from_pose(pose, board);
+        lua_createtable(L, static_cast<int>(shape.points.size()), 1);
+        for (std::size_t i = 0; i < shape.points.size(); ++i) {
+            push_position(L, shape.points[i]); lua_rawseti(L, -2, static_cast<int>(i + 1));
+        }
+        push_position(L, shape.up); lua_setfield(L, -2, "up");
+        return 1;
     }
     // solve(clip, at, operations): a new two-frame pose clip, using the existing
     // native-rig authoring solver. Commands act in the placement frame; native
@@ -1756,7 +1782,7 @@ struct WorldApi {
             }
             lua_pop(L, 1);
         }
-        struct SourceKey {std::shared_ptr<const anim_studio::Clip> clip; float at, time, weight;};
+        struct SourceKey {std::shared_ptr<const anim_studio::Clip> clip; float at, time, weight; bool ease; unsigned hz;};
         std::vector<SourceKey> sources;
         std::size_t frames = 1;
         for (int i = 1; i <= count; ++i) {
@@ -1767,30 +1793,59 @@ struct WorldApi {
             const auto at = static_cast<float>(number_option(L, key, "at", 0, 0, source->duration()));
             const auto time = static_cast<float>(number_option(L, key, "time", 0, 0, 15));
             const auto weight = static_cast<float>(number_option(L, key, "weight", 1, 0, 1));
+            const auto key_rate = number_option(L, key, "hz", hz, 1, 240);
+            if (std::floor(key_rate) != key_rate) luaL_error(L, "a whole-number key rate");
+            bool key_ease = ease;
+            lua_getfield(L, key, "ease");
+            if (!lua_isnil(L, -1)) {
+                const std::string name = luaL_checkstring(L, -1);
+                if (name != "smooth" && name != "linear") luaL_error(L, "smooth or linear key easing");
+                key_ease = name == "smooth";
+            }
+            lua_pop(L, 1);
             if (sources.empty()) { if (time != 0) luaL_error(L, "a baked phase starts at zero"); }
             else {
                 if (time <= sources.back().time) luaL_error(L, "pose times increase after float conversion");
-                frames += static_cast<std::size_t>(std::ceil((time - sources.back().time) * static_cast<float>(hz)));
+                frames += static_cast<std::size_t>(std::ceil((time - sources.back().time) * static_cast<float>(sources.back().hz)));
             }
-            sources.push_back({source, at, time, weight}); lua_pop(L, 1);
+            sources.push_back({source, at, time, weight, key_ease, static_cast<unsigned>(key_rate)}); lua_pop(L, 1);
         }
         const std::size_t bytes = frames * ((anim_studio::skeleton_joints + 1) * 40 + 8)
             + anim_studio::skeleton_joints * sizeof(float);
         if (frames > 20000 || bytes > plugin.limits_.clip_bytes - std::min(plugin.clip_bytes_, plugin.limits_.clip_bytes))
             luaL_error(L, "not enough room in the plugin's clip cache");
         anim_studio::motion_authoring::Phase phase;
-        phase.name = "Plugin pose phase"; phase.ease = ease;
+        phase.name = "Plugin pose phase";
         phase.joint_weights.assign(anim_studio::skeleton_joints, 0);
         for (const auto& joint : anim_studio::editable_joints())
             if (joint.index < phase.joint_weights.size()) phase.joint_weights[joint.index] = 1;
         for (const auto& source : sources) {
             anim_studio::motion_authoring::PoseKey key;
-            key.time = source.time; key.weight = source.weight; key.pose.resize(source.clip->joints);
+            key.time = source.time; key.weight = source.weight; key.ease = source.ease; key.hz = source.hz;
+            key.pose.resize(source.clip->joints);
             source.clip->sample(source.at, key.pose);
             if (!source.clip->sample_board(source.at, key.board)) luaL_error(L, "pose key has no board sample");
             phase.keys.push_back(std::move(key));
         }
         auto clip = std::make_shared<anim_studio::Clip>(anim_studio::motion_authoring::bake(phase, hz));
+        if (!lua_isnoneornil(L, 2)) {
+            lua_getfield(L, 2, "reverse");
+            if (!lua_isnil(L, -1)) {
+                luaL_checktype(L, -1, LUA_TBOOLEAN);
+                if (lua_toboolean(L, -1)) *clip = anim_studio::motion_authoring::reversed(*clip);
+            }
+            lua_pop(L, 1);
+            lua_getfield(L, 2, "fade_out");
+            if (!lua_isnil(L, -1)) {
+                luaL_checktype(L, -1, LUA_TTABLE); const int fade = lua_gettop(L);
+                const auto from = static_cast<float>(number_option(L, fade, "from", 0, 0, clip->duration()));
+                const auto to = static_cast<float>(number_option(L, fade, "to", clip->duration(), 0, clip->duration()));
+                if (!(to > from)) luaL_error(L, "a fade ends after it begins");
+                for (std::size_t i = 0; i < clip->times.size(); ++i)
+                    clip->weights[i] *= 1 - anim_studio::motion_authoring::smooth((clip->times[i] - from) / (to - from));
+            }
+            lua_pop(L, 1);
+        }
         keep_clip(L, plugin, "clip:" + std::to_string(++plugin.recordings_), std::move(clip));
         return 1;
     }
@@ -4557,7 +4612,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
     add_functions(L, "animation", {{"play", animation_play}, {"stop", animation_stop}, {"playing", animation_playing}, {"replace", animation_replace},
                                    {"record", animation_record}, {"recorded", animation_recorded}, {"forget", animation_forget}, {"trick", animation_trick},
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
-                                   {"sample", animation_sample}, {"solve", animation_solve}, {"bake", animation_bake}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
+                                   {"sample", animation_sample}, {"solve", animation_solve}, {"board_shape", animation_board_shape}, {"bake", animation_bake}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
                                    {"join", animation_join}, {"snapshot", animation_snapshot}, {"begin_controlled", animation_begin_controlled},
                                    {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
                                    {"end_controlled", animation_end_controlled},

@@ -128,6 +128,20 @@ locally with warnings as errors; Windows execution is pending. Casper selection
 and key construction remain plugin responsibilities, with physical support and
 score authority separately authenticated.
 
+The sampler also returns `scale_axes`, retaining anisotropic scale alongside the
+existing scalar `scale`. `animation.board_shape(clip, at)` supplies the six
+existing cosmetic board/wheel bounds and up axis; it grants no contact authority.
+Baked keys may choose their outgoing `ease` and `hz` independently, so an eased
+entry and linear balance range share a clip without changing gameplay clocks.
+Optional bake `reverse` reuses the original frame reversal; `fade_out={from,to}`
+applies the original smooth envelope to the baked weights. Both remain data-only.
+
+Casper's key construction is now Lua policy using these operations. The native
+rig, two-bone solver and baker are reused, not recreated in the plugin. Its host
+parity fixture compares generated body/board poses and envelopes with the retained
+implementation; compiled locally, execution pending. Physical support, drag,
+credit and original input ownership still require the live connection.
+
 ## Generic clip phase join
 
 `reskate.animation.join(destination, source, at[, seconds])` reuses the existing

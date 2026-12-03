@@ -17,6 +17,8 @@
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Input/playstation_report.h"
 #include "Engine/Game/Input/gameplay_options.h"
+#include "Extension/ArcadeMode/arcade_custom_flatland_clips.h" // retained migration oracle, tests only
+#include "Extension/ArcadeMode/Test/custom_flatland/pose_fixture.h"
 #ifdef _WIN32 // reads memory as the game does (Engine/Core/Platform/memory.h)
 #include "Engine/Game/Skater/animation_values.h"
 #include "Extension/Plugins/plugin_font.h" // Windows reads a plugin's fonts
@@ -1172,7 +1174,10 @@ struct FakeGame final : Game {
         calls.push_back("mirror");
         return out;
     }
+    bool retain_played_clips{};
+    std::vector<ClipRef> played_clips;
     std::string play_clip(std::string_view plugin, ClipRef clip, float speed, float blend, bool loop, float at, bool paused, bool floor) override {
+        if(retain_played_clips)played_clips.push_back(clip);
         calls.push_back(std::format("play {} {} frames {:.1f} {:.2f} {}", plugin, clip->times.size(), speed, blend, loop) +
                         (at > 0 || paused ? std::format(" at {:.2f}{}", at, paused ? " paused" : "") : std::string{}) + (floor ? " floor" : ""));
         return {};
@@ -10098,6 +10103,9 @@ void plugins_solve_and_bake_native_pose_data() {
         assert(a.sample(solved,0,0).position.x==13 and a.sample(solved,1,0).position.x==17,"placement untouched")
         assert(a.sample(solved,9,0).position==a.sample("seed.fas",9,0).position,"bone lengths retained")
         assert(a.sample("seed.fas",7,0).position.y==1,"source immutable")
+        assert(a.sample("seed.fas",7,0).scale_axes==vector.one,"full scale axes retained")
+        local shape=a.board_shape("seed.fas",0)
+        assert(#shape==6 and vector.magnitude(shape.up)==1,"existing cosmetic board bounds")
         local lower=a.solve("seed.fas",0,{{op="lower",joint=7,limit=.15,
             targets={{chain={8,9,10},target=vector.create(.1,0,0)}}}})
         local hips=a.sample(lower,7,0,"placement").position.y
@@ -10122,6 +10130,11 @@ void plugins_solve_and_bake_native_pose_data() {
         assert(vector.magnitude(end_foot.position-foot.position)<.00001,"baked endpoint")
         local middle=a.sample(baked,7,.25).position.y
         assert(math.abs(middle-.95)<.00001,"baked easing")
+        local mixed=a.bake({{clip="seed.fas",time=0,ease="linear",hz=4},
+            {clip=solved,time=1},{clip="seed.fas",time=2}},{hz=120,reverse=true,fade_out={from=1,to=2}})
+        assert(a.info(mixed).frames==125,"per-key cadence and native reversal")
+        assert(math.abs(a.sample(mixed,7,1.25).position.y-.925)<.00001,"linear segment survives reversal")
+        a.forget(mixed)
         for _,keys in {{},{ {clip=solved,time=1},{clip=solved,time=2} },
             {{clip=solved,time=0},{clip=solved,time=0}},
             {{clip=solved,time=0},{clip=solved,time=16}},
@@ -10140,6 +10153,8 @@ void plugins_solve_and_bake_native_pose_data() {
         local ok,why=pcall(reskate.animation.solve,"seed.fas",0,{})
         assert(not ok and why:find("skater.animation"),tostring(why))
         ok,why=pcall(reskate.animation.bake,{})
+        assert(not ok and why:find("skater.animation"),tostring(why))
+        ok,why=pcall(reskate.animation.board_shape,"seed.fas",0)
         assert(not ok and why:find("skater.animation"),tostring(why))
         reskate.log("authoring denied")
     )"}})});
@@ -10160,6 +10175,78 @@ void plugins_solve_and_bake_native_pose_data() {
         reskate.log("pose quota passed")
     )"},{"seed.fas",std::string(bytes.begin(),bytes.end())}})});
     check(limited_environment.logged("[limited] pose quota passed"),"pose cache quota and cleanup\n"+limited_environment.all());
+}
+
+// Run the shipped Luau authoring policy through the real permission-gated API,
+// then compare its clip data with the retained implementation. Synthetic poses
+// establish migration parity; they do not establish native physical support.
+void the_control_plugin_authors_its_existing_pose_policy() {
+    using namespace dingosdk::anim_studio;
+    const auto source=[](const char* name) {
+        std::ifstream in(std::filesystem::path(RESKATE_SOURCE_DIR)/"contrib/arcade-controls/mod/plugin"/name);
+        check(bool(in),"control plugin source exists");
+        return std::string(std::istreambuf_iterator<char>(in),{});
+    };
+    const auto data=[](const Clip& clip) {
+        const auto bytes=clip_bytes(clip);return std::string(bytes.begin(),bytes.end());
+    };
+    for(const bool goofy:{false,true})for(const float size:{.9f,1.1f}) {
+        TestEnvironment environment;environment.fake.retain_played_clips=true;
+        Host host(environment,Side::client);
+        auto pose=flatland_pose_fixture(goofy);
+        for(auto& joint:pose)for(auto& component:joint.position)component*=size;
+        pose[0].position={4,1,2};pose[0].rotation=from_euler({0,27,0});
+        pose[1].position={3,0,5};pose[1].rotation=from_euler({0,58,0});
+        Joint board;
+        Clip seed;seed.joints=skeleton_joints;seed.times={0,1};seed.frames=pose;
+        seed.frames.insert(seed.frames.end(),pose.begin(),pose.end());seed.board={board,board};
+        const auto expected=dingosdk::arcade_mode::make_casper_clips(pose,board);
+        host.apply({package("pose-policy",{{manifest_file,manifest(R"("console", "skater.animation")")},
+            {"plugin/casper_pose.lua",source("casper_pose.lua")},
+            {"plugin/casper_motion.lua",source("casper_motion.lua")},
+            {"seed.fas",data(seed)},{"plugin/main.lua",R"(
+                local Pose=require("casper_pose")
+                local a=reskate.animation
+                reskate.console.command("prepare", "prepare", function()
+                    local clips,why=Pose.build(a,"seed.fas")
+                    assert(clips,tostring(why))
+                    for _,name in {"entry","direct_exit","flip_exit"} do
+                        assert(a.play(clips[name].handle))
+                        a.forget(clips[name].handle)
+                    end
+                    reskate.log("pose prepared")
+                end)
+            )"}})});
+        host.run_console("prepare");
+        check(environment.logged("[pose-policy] pose prepared"),"actual Luau pose policy\n"+environment.all());
+        check(environment.fake.played_clips.size()==3,"three completed authored phases");
+        const std::array<Game::ClipRef,3> reference{expected.entry_hold,expected.direct_exit,expected.flip_exit};
+        for(std::size_t phase=0;phase<3;++phase) {
+            const auto& actual=*environment.fake.played_clips[phase];const auto& original=*reference[phase];
+            check(std::abs(actual.duration()-original.duration())<.00001f,"retained phase duration");
+            std::vector<Joint> a(skeleton_joints),b(skeleton_joints);Joint ab,bb;
+            // Entry and the controllable range are meaningful; the unused gap
+            // and finite fallback remain bounded but are not playback targets.
+            for(unsigned sample=0;sample<=120;++sample) {
+                const float time=phase==0?(sample<=40?.3f*static_cast<float>(sample)/40:
+                    1+2.f*static_cast<float>(sample-40)/80):original.duration()*static_cast<float>(sample)/120;
+                actual.sample(time,a);original.sample(time,b);
+                (void)actual.sample_board(time,ab);(void)original.sample_board(time,bb);
+                const auto compare=[&](const Joint& left,const Joint& right) {
+                    float turn=0;for(unsigned i=0;i<4;++i)turn+=left.rotation[i]*right.rotation[i];
+                    float distance=0;for(unsigned i=0;i<3;++i) {
+                        const float delta=left.position[i]-right.position[i];distance+=delta*delta;
+                    }
+                    check(distance<.000001f && std::abs(std::abs(turn)-1)<.00001f,
+                        "Lua targets retain original authored pose within 1 mm and quaternion tolerance");
+                    check(left.scale==right.scale,"native scale unchanged");
+                };
+                for(std::size_t joint=0;joint<a.size();++joint)compare(a[joint],b[joint]);
+                compare(ab,bb);
+                check(std::abs(actual.weight(time)-original.weight(time))<.00001f,"original phase ownership envelope");
+            }
+        }
+    }
 }
 
 void plugins_snapshot_native_animation() {
@@ -11667,6 +11754,7 @@ int main() {
         run(plugins_animate_the_skater);
         run(plugins_snapshot_native_animation);
         run(plugins_solve_and_bake_native_pose_data);
+        run(the_control_plugin_authors_its_existing_pose_policy);
         run(plugins_borrow_controlled_animation);
         run(plugins_preload_clips_and_sounds);
         run(plugins_play_their_own_sounds);

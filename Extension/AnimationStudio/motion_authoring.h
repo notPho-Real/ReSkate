@@ -113,6 +113,11 @@ struct PoseKey {
     std::vector<Joint> pose;
     Joint board;
     float weight{1};
+    // A pose editor can keep an eased entry and a linear parameter range in
+    // one clip. Zero uses the phase's bake rate; existing authored keys retain
+    // their original interpolation and sampling unchanged.
+    bool ease{true};
+    unsigned hz{};
 };
 struct Phase {
     std::string name;
@@ -131,16 +136,17 @@ inline Clip bake(const Phase& phase,unsigned hz=120) {
     for(std::size_t k=0;k<phase.keys.size();++k) {
         const auto& key=phase.keys[k];
         if(key.pose.size()!=count || !std::isfinite(key.time) || key.time<0 || key.time>20000.f/static_cast<float>(hz) ||
-            !std::isfinite(key.weight) || key.weight<0 || key.weight>1 ||
+            !std::isfinite(key.weight) || key.weight<0 || key.weight>1 || key.hz>240 ||
             (k && key.time<=phase.keys[k-1].time))throw std::invalid_argument("invalid authored key");
         for(const auto& joint:key.pose)if(!anim_studio::finite(joint))throw std::invalid_argument("invalid authored pose");
         if(!anim_studio::finite(key.board))throw std::invalid_argument("invalid authored board");
         if(!k)continue;
         const auto& previous=phase.keys[k-1];
-        const auto steps=static_cast<unsigned>(std::ceil((key.time-previous.time)*static_cast<float>(hz)));
+        const auto rate=previous.hz?previous.hz:hz;
+        const auto steps=static_cast<unsigned>(std::ceil((key.time-previous.time)*static_cast<float>(rate)));
         if(out.times.size()+steps+1>20000)throw std::invalid_argument("authored clip too large");
         for(unsigned j=0;j<steps;++j) {
-            const float u=static_cast<float>(j)/static_cast<float>(steps),w=phase.ease?smooth(u):u;
+            const float u=static_cast<float>(j)/static_cast<float>(steps),w=phase.ease && previous.ease?smooth(u):u;
             out.times.push_back(previous.time+(key.time-previous.time)*u);
             for(std::size_t bone=0;bone<count;++bone)out.frames.push_back(mix(previous.pose[bone],key.pose[bone],w));
             out.board.push_back(mix(previous.board,key.board,w));

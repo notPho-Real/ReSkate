@@ -30,8 +30,10 @@ cover these connections. They still require exact-package native acceptance;
 a queued request or submission receipt is not proof of successful gameplay.
 
 The pending animation-authoring dependency adds placement-space sampling,
-bounded limb/support solving and native phase baking. These prepare Casper's
-pose data through the existing SDK; they do not yet connect physical balance,
+bounded limb/support solving and native phase baking. casper_pose.lua now selects
+the existing entry, balance range and exit keys through these SDK operations.
+It loads in the real Luau VM; compiled host pose-parity tests await Windows
+execution. These prepare pose data but do not yet connect physical balance,
 material drag or scoring. Both required mechanics remain unavailable for owner
 acceptance until their complete standalone gameplay paths are native-tested.
 

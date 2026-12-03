@@ -15,6 +15,10 @@ composition, limb solving, support-height fit and clip interpolation. Existing
 animation permission, placement protection and clip quota apply. Actual host
 fixtures compile; Windows execution remains pending. This enables mandatory
 Casper migration but does not itself complete physical balance or scoring.
+The shipped Lua key builder now uses this surface, including existing cosmetic
+board bounds, mixed easing and reversal/envelopes. Its real-host comparison with
+retained authored clips is compiled; Windows execution is pending. This remains
+part of the mandatory Casper delivery, not an optional example.
 
 ## Mandatory contribution and playtest scope
 
