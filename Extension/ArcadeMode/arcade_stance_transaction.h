@@ -148,7 +148,10 @@ struct StanceNativeObservation {
     std::optional<StancePhysicalObservation> committed_physical{};
     bool operator==(const StanceNativeObservation&) const=default;
 };
-enum class StanceCleanup { pending,restored,native_owner_released,unavailable };
+// Releasing a completed RT transaction may transfer its pose to the bounded,
+// independently renewed native pose owner. That is distinct from releasing all
+// native ownership, and cannot acknowledge cancellation/OFF restoration.
+enum class StanceCleanup { pending,restored,native_owner_released,owned_pose_retained,unavailable };
 enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
     native_cancelled,invalid_native_evidence,premature_publication,support_lost,board_direction_changed,publication_mismatch };
 enum class StanceTransactionPhase { idle,requested,animating,committed,settling,cleanup,completed,cancelled,faulted };
@@ -321,6 +324,8 @@ private:
     void finish_cleanup(StanceCleanup receipt) noexcept {
         if(receipt==StanceCleanup::restored || receipt==StanceCleanup::native_owner_released)
             phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::cancelled;
+        else if(receipt==StanceCleanup::owned_pose_retained)
+            phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::faulted;
         else if(receipt==StanceCleanup::unavailable)phase_=StanceTransactionPhase::faulted;
     }
     template<class Port> void poll_cleanup(std::uint64_t now,Port& port) noexcept {

@@ -1,4 +1,5 @@
 #include "native_animation_jobs.h"
+#include "native_pose_transition.h"
 #include "Engine/Game/Skater/native_pose_lifetime.h"
 #include "Engine/Game/Skater/native_asset_scope.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -268,6 +269,19 @@ NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection& operat
        !game::build::v20260929::native_asset_scope::clip_owner(lookup_compartment,compartment))return refuse();
     return operation.compose([](auto at,auto& value){return memory::peek(at,value);},r.clips,
         [&]{return current_job(job);},r.base,job.native.view,job.serial,configuration,guid,submission);
+}
+ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& sampler,
+        NativePoseLiveReflection& reflection,const Job& job,Submission& submission,
+        const char* name,const NativeClipPoseRequest& request,
+        const char* parent_config_name,const NativePropertyGuid& source_parent_guid) noexcept {
+    return sample_from_reflected_original(submission,
+        [&](Submission& source) noexcept {
+            return sample_clip(sampler,job,source,name,request,parent_config_name);
+        },
+        [&](Submission& destination) noexcept {
+            return reflect_original(reflection,job,destination,parent_config_name,
+                source_parent_guid,request.lookup_compartment);
+        });
 }
 std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     return read_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},

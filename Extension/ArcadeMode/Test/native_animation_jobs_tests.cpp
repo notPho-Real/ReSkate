@@ -52,6 +52,15 @@ void visit(const Job& job,Submission& submission) noexcept {
     check(!no_reflection.prepared && !no_reflection.submission.composed &&
           no_reflection.retired && reflection_original.calls==1,
           "foreign native job cannot enter live pose reflection or retain ownership");
+    OriginalOnly transition_original;
+    NativeClipPoseSampler transition_sampler;NativePoseLiveReflection transition_reflection;
+    NativeClipPoseRequest transition_request;transition_request.lookup_compartment=6;
+    const auto no_transition=sample_clip_from_reflected_original(transition_sampler,transition_reflection,
+        foreign,transition_original,"clip",transition_request,"configuration",{1,2,3,4});
+    check(!no_transition.clip.constructed && !no_transition.clip.submission.composed &&
+          !no_transition.source.prepared && !no_transition.source.submission.composed &&
+          no_transition.clip.retired && no_transition.source.retired && transition_original.calls==1,
+          "foreign reverse transition forwards once without fabricating source or clip composition");
     if(mode==4)interested=false;
     if(mode==4)check(!current_job(job),"OFF closes property access before the original submission");
     if(mode!=5) {

@@ -1,0 +1,47 @@
+#pragma once
+#include "Extension/ArcadeMode/arcade_stance_profile.h"
+#include <cstdio>
+#include <cstdlib>
+namespace dingosdk::arcade_mode::stance_profile_test {
+inline unsigned run() {
+    unsigned checks{};
+    const auto check=[&](bool result,const char* why){++checks;if(!result){std::fprintf(stderr,"FAIL stance profile: %s\n",why);std::exit(1);}};
+    constexpr std::uintptr_t view=0x80000;
+    for(bool goofy:{false,true})for(bool relative:{false,true})for(bool mirrored:{false,true})for(bool backwards:{false,true}) {
+        const RidingStance source{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
+            relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+        StanceProperties properties{NativeBoolObservation{goofy,view},NativeBoolObservation{mirrored,view},
+            NativeBoolObservation{backwards,view},NativeBoolObservation{false,view},NativeBoolObservation{relative,view}};
+        const auto profile=StancePoseProfile::capture(properties,view,source.leading());
+        check(profile && profile->source==source && profile->target==source.opposite(),
+              "physical lead and native relative value jointly identify both preferred stances");
+        check(profile->source_mirrored==mirrored && profile->board_backwards==backwards,
+              "observed animation conventions are not inferred from the stance label");
+        check(profile->matches(properties,false) && !profile->matches(properties,true),"source is not a completed destination");
+        check(profile->clip_mirrored()==(source.leading()==RidingFoot::right),"authored candidate polarity follows the physical destination");
+        check(!StancePoseProfile::capture(properties,view,RidingFoot::unknown) &&
+              !StancePoseProfile::capture(properties,view,source.opposite().leading()),
+              "unknown or disagreeing physical foot configuration refuses classification");
+        auto destination=properties;destination[1]->value=!mirrored;
+        check(profile->matches(destination,true,false) && !profile->matches(destination,true),
+              "a committed mirror alone cannot supply persistent relative stance");
+        destination[4]->value=!relative;
+        check(profile->matches(destination,true),"destination requires actual relative publication");
+        const auto reverse=StancePoseProfile::capture(destination,view,source.opposite().leading());
+        check(reverse && reverse->target==source && reverse->target_mirrored()==mirrored &&
+              reverse->matches(properties,true),"a subsequent original request reverses the same conventions");
+        for(unsigned index=0;index<properties.size();++index) {
+            auto bad=properties;bad[index].reset();
+            check(!StancePoseProfile::capture(bad,view,source.leading()),"absent occupied source is unavailable");
+            bad=properties;bad[index]->view+=8;
+            check(!StancePoseProfile::capture(bad,view,source.leading()),"foreign inherited values cannot acquire local stance ownership");
+            auto changed=destination;changed[index]->value=!changed[index]->value;
+            check(!profile->matches(changed,true),"every changed destination invariant refuses completion");
+        }
+        auto fakie=properties;fakie[3]->value=true;
+        check(!StancePoseProfile::capture(fakie,view,source.leading()),"fakie recovery cannot enter ordinary forward toggle");
+        check(!StancePoseProfile::capture(properties,0,source.leading()),"missing local view refuses classification");
+    }
+    return checks;
+}
+}

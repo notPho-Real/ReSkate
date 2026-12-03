@@ -94,6 +94,19 @@ inline unsigned run() {
             ++f.sequence;f.edge();
         }
     }
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance}) {
+        Fixture f(preferred,source);f.reach_exit();f.port.cleanup=StanceCleanup::owned_pose_retained;
+        for(unsigned step=0;step<8 && f.transaction.owns_input();++step)f.advance(16,3,false);
+        require(f.transaction.phase()==StanceTransactionPhase::completed && !f.transaction.owns_input() &&
+                f.port.releases==1,"verified pose-owner handoff releases RT without asserting native ownership vanished");
+        const auto destination=f.current.stance;
+        ++f.sequence;f.edge();require(f.start() && f.transaction.plan().source==destination,
+            "a new original RT can reverse a committed pose still owned by the native service");
+        f.transaction.cancel(StanceStop::off,f.now,f.port);
+        require(f.transaction.phase()==StanceTransactionPhase::faulted,
+            "retained pose ownership cannot masquerade as completed OFF restoration");
+    }
     // The selected sampler releases its real clip controller within each native
     // job. Address reuse or replacement is not a persistent actor lifetime.
     for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})

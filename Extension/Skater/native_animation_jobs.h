@@ -104,6 +104,16 @@ bool level_available() noexcept;
 // persistent stance or completion is implied. Owned data retires after finish.
 NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job&,Submission&,
     const char* parent_config_name,const NativePropertyGuid&,std::uint16_t lookup_compartment=6) noexcept;
+// A clip entrance blend from an already reflected original pose. Both operations
+// share one original submission and keep distinct success/retirement receipts.
+// This is required when an owned reflected configuration transitions back.
+struct ReflectedClipResult {
+    NativeClipPoseResult clip{};
+    NativePoseLiveReflectionResult source{};
+};
+ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler&,NativePoseLiveReflection&,
+    const Job&,Submission&,const char* name,const NativeClipPoseRequest&,
+    const char* parent_config_name,const NativePropertyGuid& source_parent_guid) noexcept;
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,
                                 const char* name,const NativeClipPoseRequest&,const char* parent_config_name=nullptr) noexcept;
 }
