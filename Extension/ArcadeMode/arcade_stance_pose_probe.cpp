@@ -31,6 +31,7 @@ struct Physical {
     std::optional<NativeRidingTargets> foot_targets;
     std::optional<NativeRidingDrives> drives;
     std::optional<NativeRidingPublication> publication;
+    std::optional<NativePushFrame> push_frame;
     std::array<std::uint32_t,3> request_words{};
     std::uint32_t mode{};
     bool input_known{};
@@ -63,6 +64,9 @@ Physical physical(const NoBailSkater& owner) noexcept {
             result.drives=source.drives.observe(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
                                                 owner.base,owner.core);
         result.publication=read_native_riding_publication(read,owner.core,owner.context);
+        const std::array<float,3> board_axis{pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
+        result.push_frame=read_native_push_frame(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
+            owner.base,owner.core,owner.context,board_axis);
         namespace input=game::build::v20260929::arcade_native_probe;
         result.input_known=memory::peek(owner.context+input::request_words,result.request_words) &&
             memory::peek(owner.rig+input::crouch_mode,result.mode);
@@ -636,6 +640,13 @@ void tick() noexcept {
                 value.drives.has_value(),enabled,value.publication.has_value(),value.publication?value.publication->packet:0,
                 value.publication?value.publication->board_relative:false,value.publication?value.publication->mirrored:false,
                 value.publication?value.publication->preferred_mirroring:false,value.publication?value.publication->fakie:false);
+            const auto push=value.push_frame.value_or(NativePushFrame{});
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE PUSH FRAME: epoch={} job={} phase={} physics_step={} physics_at={} known={} board_axis={},{},{} push_axis={},{},{} sign={} requested_speed={} fallback_speed={} forward_speed={} request_word={} follows_travel={} consumer_acceptance=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.push_frame.has_value(),
+                push.board_axis[0],push.board_axis[1],push.board_axis[2],push.push_axis[0],push.push_axis[1],push.push_axis[2],
+                push.direction_sign,push.requested_speed,push.fallback_speed,push.forward_speed,push.request_word,
+                value.push_frame && push.follows(value.velocity));
         };
         log_input("before",b);log_input("after",a);
         if(row.profile_source.known())logging::log(logging::Level::info,logging::Channel::skater,

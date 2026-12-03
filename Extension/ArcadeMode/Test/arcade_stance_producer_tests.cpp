@@ -64,7 +64,7 @@ void physical_source_checks() {
     using namespace dingosdk::arcade_mode::native_stance;
     namespace state=dingosdk::game::build::v20260929::skater_state;
     namespace body=dingosdk::game::build::v20260929::skater_body;
-    const auto saved_owner=owner;const auto saved_drive_reader=drive_reader;
+    const auto saved_owner=owner;const auto saved_drive_reader=drive_reader;const auto saved_image=image;
     for(unsigned mode:{0u,1u}) {
     std::vector<unsigned char> core_bytes(0x1600),
         rig_bytes(dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target+sizeof(dingosdk::NativeRidingPose::Transform)),
@@ -73,7 +73,19 @@ void physical_source_checks() {
         rig_bodies(26*state::physics_body_size),holder(0x20),board_physics(0x30),board_bodies(9*state::physics_body_size);
     const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
     const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
-    owner={0x140000000,0x20000,address(core_bytes),address(context_bytes),address(rig_bytes)};
+    namespace push=dingosdk::game::build::v20260929::push_frame;
+    std::vector<unsigned char> push_image(push::update-push::increment+push::update_prefix.size());
+    const auto image_base=address(push_image)-push::increment;
+    put(push_image,0,push::increment_prefix);
+    put(push_image,push::update-push::increment,push::update_prefix);
+    owner={image_base,0x20000,address(core_bytes),address(context_bytes),address(rig_bytes)};
+    image=image_base; // This fixture owns both code fingerprints and native body allocations.
+    put(context_bytes,push::board_axis,std::array<float,3>{0,0,1});
+    put(context_bytes,push::push_axis,std::array<float,3>{0,0,1});
+    put(context_bytes,push::direction_sign,1.f);
+    put(context_bytes,push::requested_speed,6.98f);
+    put(context_bytes,push::fallback_speed,4.f);
+    put(context_bytes,push::forward_speed,4.f);
     namespace a=dingosdk::game::build::v20260929::animation_values;
     put(core_bytes,a::frame_source,address(packet));put(core_bytes,a::state_root,address(state_root));
     put(state_root,a::export_state,address(exported));
@@ -207,6 +219,9 @@ void physical_source_checks() {
           "actual port consumes owned native body data from the original physics callback");
     check(frame.publication && frame.publication->packet==address(packet) && frame.publication->matches(false,false,false,false),
           "actual port retains original-step native input propagation without granting stance authority");
+    check(frame.push_frame && frame.push_frame->follows(frame.physical.travel_velocity) &&
+          frame.push_frame->requested_speed==6.98f && !frame.interpretation_authoritative && !frame.verified_consumers,
+          "actual original-physics adapter retains push inputs without granting consumer acceptance");
     check(frame.physical.rigid_body_pose_known && frame.physical.board_reference_known &&
           frame.physical.hips_axis_z==std::array<float,3>{0,0,1} &&
           frame.physical.board_up==std::array<float,3>{0,1,0} &&
@@ -355,7 +370,7 @@ void physical_source_checks() {
                    !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at) &&
                    !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),
                    "unowned OFF releases contacts and both original observer caches");
-    native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;
+    native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;image=saved_image;
     }
 }
 void commit_route_checks() {

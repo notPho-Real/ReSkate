@@ -3169,3 +3169,43 @@ were exactly restored; all227 rollback sets and preference bytes were preserved.
 Private closure receipt SHA256:
 a7eaef69bf4615c29f18f514cf13a762360abf12f39b0013584a8af801ab285a.
 No hardware lease remains. Native acceptance and owner readiness remain false.
+
+### Native push direction closes a missing consumer dependency
+
+Static tracing of the supported executable now connects the stance publication
+to an actual native push consumer.47D1DF0 copies physical board body8 into
+context+40. At47D1FA9..47D1FE4 it selects+1/-1 from context13C4 mask2000 and
+writes signed board Z to context3A0.4745060 gates on the native push request,
+uses requested speed17F4 (fallback17F0) and signed forward speed17FC, and
+multiplies its increment by context3A0 at4745180. The sign constants and
+body8 stride/offset were independently checked in the pinned image.
+
+Replaying unmodified S30 original-step rows through this instruction dataflow
+gives71 natural/original observations aligned with travel and59 destination
+observations opposed to travel, including four native push-request rows.
+Three unknown before-observations remain retained. This is an inference from
+native instructions and measured board/input values, not directly sampled
+context3A0 or a force measurement. It supplies a concrete defect in the
+Mirrored-only recipe. A longer held X cannot be assumed to repair that axis.
+
+The SDK now exposes a read-only native push-frame observation. It checks the
+producer/consumer byte contracts, exact current context, physical board axis,
+native sign and repeated values. It retains an opposed axis as evidence rather
+than silently hiding it. The existing original-physics cache carries this
+observation, and the bounded diagnostic records it beside the same job/step.
+It grants no stance or consumer acceptance and performs no writes.
+
+Strict ASan/UBSan tests pass1204 orientation/readback checks,370 actual production
+adapter checks and706130 actual bounded-diagnostic checks. Cases include both
+axis signs and native polarities, requested/not-requested push, stale/missing
+values, wrong fingerprints, ownership loss and propagation without acceptance.
+Windows validation is pending; no new DLL or hardware session is justified by
+readback alone while the frame correction can still be investigated offline.
+
+RouteC remains the selected animation/physical ownership mechanism, but its
+Mirrored-only commitment cannot qualify forward native pushing. The corrective
+dependency is the coupled animation board-frame transaction. S24's paired
+Boolean failure remains a negative control: its calibrated evaluated root and
+rig placement reversed. Repeating those setters without resolving the native
+parent/root compensation is not the selected next experiment. No heading,
+velocity, push-force, fakie-provider or derived stance field is overwritten.

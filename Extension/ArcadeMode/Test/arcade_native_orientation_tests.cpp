@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <limits>
+#include "Engine/Game/Skater/native_push_frame.h"
 #include <vector>
 using namespace dingosdk;
 namespace layout=game::build::v20260929::animation_values;
@@ -105,7 +107,63 @@ void riding_publication() {
     }
 }
 
+
+void native_push_frames() {
+    namespace p=game::build::v20260929::push_frame;
+    constexpr std::uintptr_t base=0x140000000,core=0x10000,context=0x20000;
+    for(bool reverse:{false,true})for(float axis_sign:{-1.f,1.f})for(bool pushing:{false,true}) {
+        Memory memory;
+        const std::array<float,3> axis{0,0,axis_sign};
+        const float sign=reverse?-1.f:1.f;
+        const std::array<float,3> push{0,0,sign*axis_sign};
+        memory.put(base+p::update,p::update_prefix);memory.put(base+p::increment,p::increment_prefix);
+        memory.put(core+p::core_context,context);memory.put(context+p::board_axis,axis);
+        memory.put(context+p::push_axis,push);memory.put(context+p::direction_sign,sign);
+        memory.put(context+p::request_word,(reverse?p::reverse_mask:0u)|(pushing?p::push_mask:0u));
+        memory.put(context+p::requested_speed,6.98f);memory.put(context+p::fallback_speed,4.f);
+        memory.put(context+p::forward_speed,3.8f);
+        const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        const auto observe=[&]{return read_native_push_frame(read,[]{return true;},base,core,context,axis);};
+        const auto observed=observe();
+        check(observed && observed->board_axis==axis && observed->push_axis==push);
+        check(observed && observed->follows({0,0,axis_sign*4})==!reverse);
+        check(observed && observed->follows({0,0,-axis_sign*4})==reverse);
+        check(observed && !observed->follows({0,0,0}) && !observed->follows({4,0,0}));
+        check(observed && !observed->follows({0,0,std::numeric_limits<float>::quiet_NaN()}));
+        const auto original=memory;
+        for(const auto& [address,bytes]:original.cells) {
+            (void)bytes;memory=original;memory.cells.erase(address);check(!observe());
+        }
+        for(auto address:{base+p::update,base+p::increment}) {
+            memory=original;memory.cells[address][0]^=1;check(!observe());
+        }
+        for(auto offset:{p::requested_speed,p::fallback_speed,p::forward_speed,p::direction_sign}) {
+            memory=original;memory.put(context+offset,std::numeric_limits<float>::quiet_NaN());check(!observe());
+        }
+        memory=original;memory.put(context+p::direction_sign,-sign);check(!observe());
+        memory=original;memory.put(context+p::push_axis,std::array<float,3>{0,0,-sign*axis_sign});check(!observe());
+        memory=original;memory.put(context+p::board_axis,std::array<float,3>{0,0,-axis_sign});check(!observe());
+        memory=original;memory.put(core+p::core_context,context+8);check(!observe());
+        for(const auto& [address,bytes]:original.cells) {
+            if(address==base+p::update || address==base+p::increment)continue;
+            (void)bytes;memory=original;unsigned visits{};const auto changing=address;
+            check(!read_native_push_frame([&](auto at,auto& value) {
+                if(at==changing && ++visits==2)memory.cells[changing][0]^=1;
+                return memory.read(at,value);
+            },[]{return true;},base,core,context,axis));
+        }
+        memory=original;
+        for(unsigned lose_at:{1u,2u}) {
+            unsigned visits{};
+            check(!read_native_push_frame(read,[&]{return ++visits<lose_at;},base,core,context,axis));
+        }
+        check(!read_native_push_frame(read,[]{return true;},base,core+1,context,axis));
+        check(!read_native_push_frame(read,[]{return true;},base,core,context,{0,0,0}));
+    }
+}
+
 int main(){
+    native_push_frames();
     native_bool_defaults();
     riding_publication();
     constexpr std::uintptr_t core=0x10000,context=0x20000,source=0x30000,root=0x40000,exported=0x50000;

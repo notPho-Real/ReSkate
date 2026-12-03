@@ -123,6 +123,7 @@ struct NativeStancePort {
             }
             result.physical.rigid_body_pose_known=true;result.physical.board_reference_known=true;
             result.physical.native_support=stance_riding_support(skater,native,*pose,result.board_contact,now);
+            result.push_frame=pose->push_frame;
         }
         // These are authenticated rigid-body transforms, including the fixed
         // board reference8 and hips bone basis. They do not name anatomical
@@ -875,6 +876,9 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         };
         pose->drives=drive_reader.observe([](auto at,auto& value){return memory::peek(at,value);},
                                          current,skater.base,skater.core);
+        const std::array<float,3> board_axis{pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
+        pose->push_frame=read_native_push_frame([](auto at,auto& value){return memory::peek(at,value);},
+            current,skater.base,skater.core,skater.context,board_axis);
         pose->foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core,skater.context);
     }
