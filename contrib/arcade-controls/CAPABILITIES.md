@@ -102,6 +102,16 @@ The SDK receipt accepts a bounded caller-selected duration; the plugin will own
 the gameplay choice. This internal extraction exposes no new Luau writer and
 does not establish migrated physical Wallplant acceptance.
 
+The native articulated-target composition used by Wallplants now delegates to
+shared orientation-target helpers: coherent target/inverse rebasing, independently
+bounded body-reference conversion and prepared drive-target matching. Existing
+validators, origin handling, angle limits, numerical correction and failure
+outputs are unchanged. The actual production-wrapper/controller regression passes.
+This is an internal execution dependency, not a new script writer or migrated
+Wallplant acceptance; the permission-bound query/plant/rebound connection remains.
+It is subsequent to the 518474bb build and will be batched into the next compiled
+native connection rather than triggering another full build alone.
+
 ## Generic pose solving and phase baking
 
 `animation.solve(clip, at, operations)` samples an immutable native-rig clip into

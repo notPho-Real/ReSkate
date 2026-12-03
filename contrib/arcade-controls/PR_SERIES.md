@@ -139,6 +139,16 @@ The isolated proposed patch has not had its own Windows build. Existing
 native captures are inherited observations on the earlier DLL; they are not
 native acceptance of this patch.
 
+The native articulated-target composition used by Wallplants now delegates to
+shared orientation-target helpers: coherent target/inverse rebasing, independently
+bounded body-reference conversion and prepared drive-target matching. Existing
+validators, origin handling, angle limits, numerical correction and failure
+outputs are unchanged. The actual production-wrapper/controller regression passes.
+This is an internal execution dependency, not a new script writer or migrated
+Wallplant acceptance; the permission-bound query/plant/rebound connection remains.
+It is subsequent to the 518474bb build and will be batched into the next compiled
+native connection rather than triggering another full build alone.
+
 ## Remaining groups
 
 | Order | Capability | Minimal example and tests | Native boundary |

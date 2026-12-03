@@ -172,4 +172,129 @@ inline bool bound(const Matrix& actual,const Matrix& requested,float limit,
     result.applied_error=error(actual,candidate);result.fraction=float(low);
     out=candidate;report=result;return true;
 }
+// Shared native articulated-target composition. The caller retains ownership
+// and supplies its existing complete-transform validator; these functions do
+// not change collision checks, motion limits or body/trajectory authority.
+// Outputs are committed only after the complete target transaction validates.
+template<class Validate> inline bool rebase_articulated_targets(const std::array<float,48>& supplied,
+        const std::array<float,3>& origin,const std::array<float,16>& target,
+        std::array<float,48>& result,Validate valid) noexcept {
+    std::array<float,16> local{},world{},inverse{};
+    std::copy_n(supplied.begin(),16,local.begin());
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    std::copy_n(supplied.begin()+32,16,inverse.begin());
+    if(!valid(local) || !valid(world) ||
+       !valid(inverse) || !valid(target))return false;
+    for(float v:origin)if(!std::isfinite(v) || std::abs(v)>1000000)return false;
+    // Refuse a target set whose inverse belongs to a different preparation.
+    for(unsigned column=0;column<3;++column)for(unsigned axis=0;axis<3;++axis)
+        if(std::abs(inverse[column*4+axis]-world[axis*4+column])>.05f)return false;
+    for(unsigned axis=0;axis<3;++axis) {
+        float v=inverse[12+axis];
+        for(unsigned j=0;j<3;++j)v+=world[axis*4+j]*world[12+j];
+        if(!std::isfinite(v) || std::abs(v)>.05f)return false;
+    }
+    std::array<float,16> moved=local,new_inverse=inverse;
+    const auto rotate=[&](const std::array<float,3>& vector) {
+        std::array<float,3> out{};
+        for(unsigned column=0;column<3;++column) {
+            float coefficient{};
+            for(unsigned axis=0;axis<3;++axis)coefficient+=world[column*4+axis]*vector[axis];
+            for(unsigned axis=0;axis<3;++axis)out[axis]+=target[column*4+axis]*coefficient;
+        }
+        return out;
+    };
+    for(unsigned column=0;column<3;++column) {
+        const auto basis=rotate({local[column*4],local[column*4+1],local[column*4+2]});
+        for(unsigned axis=0;axis<3;++axis)moved[column*4+axis]=basis[axis];
+    }
+    const auto displacement=rotate({local[12]+origin[0]-world[12],
+        local[13]+origin[1]-world[13],local[14]+origin[2]-world[14]});
+    for(unsigned axis=0;axis<3;++axis) {
+        moved[12+axis]=target[12+axis]+displacement[axis]-origin[axis];
+        new_inverse[12+axis]=0;
+        for(unsigned j=0;j<3;++j) {
+            new_inverse[axis*4+j]=target[j*4+axis];
+            new_inverse[12+axis]-=target[axis*4+j]*target[12+j];
+        }
+    }
+    if(!valid(moved) || !valid(new_inverse))return false;
+    result=supplied;
+    std::copy(moved.begin(),moved.end(),result.begin());
+    std::copy(target.begin(),target.end(),result.begin()+16);
+    std::copy(new_inverse.begin(),new_inverse.end(),result.begin()+32);
+    return true;
+}
+
+template<class Validate> inline bool bound_articulated_reference(const std::array<float,48>& supplied,
+        const std::array<float,3>& origin,const std::array<float,16>& local_root,
+        const std::array<float,16>& actual,float limit,std::array<float,16>& target,
+        Result& report,float target_limit,
+        const std::array<float,16>* owned_reference,Validate valid) noexcept {
+    namespace orientation=dingosdk::game::orientation_target;
+    std::array<float,16> local{},world{};
+    std::copy_n(supplied.begin(),16,local.begin());
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    if(!orientation::basis_valid(local_root) || !orientation::basis_valid(local) ||
+       !orientation::basis_valid(actual) || !std::isfinite(limit) || !(limit>0) ||
+       limit>3.14159265358979323846f)return false;
+    const auto original_reference=orientation::compose_basis(local_root,local);
+    // An already invalid native pose remains a genuine cancellation. During
+    // a continuing owned target the caller proves the preceding reference is ours: native
+    // ground preparation can otherwise restore its preceding contact basis.
+    const auto& preceding=owned_reference?*owned_reference:original_reference;
+    if(!orientation::basis_valid(preceding) || orientation::error(actual,preceding)>limit)return false;
+    if(target_limit==0)target_limit=limit;
+    if(!std::isfinite(target_limit) || target_limit<=0 || target_limit>limit)return false;
+    if(!valid(target))return false;
+    const auto reference=target;
+    // Converting back through the native float matrices can round the result
+    // past the boundary. Tighten only by that measured numerical overshoot;
+    // this is not another gameplay angle or turn-rate setting.
+    float numerical_limit=target_limit;
+    for(unsigned attempt=0;attempt<24;++attempt) {
+        std::array<float,16> bounded{};
+        orientation::Result result;
+        if(!orientation::bound(actual,reference,numerical_limit,bounded,result))return false;
+        const auto correction=orientation::compose_basis(orientation::inverse_basis(original_reference),bounded);
+        auto candidate=orientation::compose_basis(world,correction);
+        for(unsigned axis=0;axis<3;++axis)candidate[12+axis]=target[12+axis];
+        std::array<float,48> requested{};
+        if(!rebase_articulated_targets(supplied,origin,candidate,requested,valid))return false;
+        std::copy_n(requested.begin(),16,local.begin());
+        result.applied_error=orientation::error(actual,orientation::compose_basis(local_root,local));
+        if(result.applied_error<=target_limit) {target=candidate;report=result;return true;}
+        numerical_limit=std::nextafter(numerical_limit-(result.applied_error-target_limit),0.f);
+    }
+    return false;
+}
+
+template<class Validate> inline bool prepared_articulated_drive(const std::array<float,16>& local_root,
+        const std::array<float,16>& local_target,const std::array<float,3>& origin,
+        const std::array<float,16>& actual,const std::array<float,16>& prepared_board,
+        const std::array<float,16>& reference,const std::array<float,16>& supplied,
+        float limit,std::array<float,16>& result,Validate valid) noexcept {
+    for(const auto& matrix:{local_root,local_target,actual,prepared_board,reference,supplied})
+        if(!valid(matrix))return false;
+    for(float value:origin)if(!std::isfinite(value) || std::abs(value)>1000000)return false;
+    if(!std::isfinite(limit) || limit<=0 || limit>3.14159265358979323846f ||
+       error(actual,reference)>limit)return false;
+    auto expected=compose_basis(local_root,local_target);
+    for(unsigned axis=0;axis<3;++axis) {
+        expected[12+axis]=local_target[12+axis]+origin[axis];
+        for(unsigned row=0;row<3;++row)
+            expected[12+axis]+=local_root[12+row]*local_target[row*4+axis];
+    }
+    auto candidate=supplied;
+    for(unsigned row=0;row<4;++row)for(unsigned axis=0;axis<3;++axis) {
+        const auto lane=row*4+axis;
+        // Float matrix publication tolerance, not a movement allowance.
+        if(std::abs(reference[lane]-expected[lane])>.001f ||
+           supplied[lane]!=prepared_board[lane])return false;
+        candidate[lane]=reference[lane];
+    }
+    result=candidate;
+    return true;
+}
+
 }

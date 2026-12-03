@@ -138,6 +138,14 @@ preserved. Both processes are stopped and the hardware lease is revoked.
 Closure SHA256:
 76f47323022483fad47355d1f47cc6f39dc2374007b93c21e5e1c4fda8aee6ca.
 
+## Current pose-migration qualification
+
+Luau pose source 518474bb1a049aa1a05c326d9ca17791d86e4d80 is published; full
+[CI 47047880665](https://github.com/notPho-Real/ReSkate/actions/runs/47047880665)
+is running. This includes the real host comparison of the shipped Casper pose
+module against the retained authoring implementation. No candidate acceptance
+is inferred until that comparison and the physical connection are complete.
+
 ## Native contact hold migration checkpoint
 
 The existing physical hold/return continuity now lives in the generic native
@@ -147,6 +155,16 @@ stance/selection, contact-to-AIR generations, release grace and cancellation
 checks are unchanged. The helper admits neither input nor geometry or physical
 writes. Retained hold, runtime, combo, controller-publication and Luau-policy
 fixtures pass. The plugin query/plant/rebound connection is still required.
+
+The native articulated-target composition used by Wallplants now delegates to
+shared orientation-target helpers: coherent target/inverse rebasing, independently
+bounded body-reference conversion and prepared drive-target matching. Existing
+validators, origin handling, angle limits, numerical correction and failure
+outputs are unchanged. The actual production-wrapper/controller regression passes.
+This is an internal execution dependency, not a new script writer or migrated
+Wallplant acceptance; the permission-bound query/plant/rebound connection remains.
+It is subsequent to the 518474bb build and will be batched into the next compiled
+native connection rather than triggering another full build alone.
 
 ## Casper Luau and native-pose checkpoint
 
