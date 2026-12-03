@@ -43,6 +43,58 @@ void visit(const Job& job,Submission& submission) noexcept {
         check(submission.finish().native_result==first.native_result,"repeated callback finish returns the same native result");
     }
 }
+unsigned graph_visits{},graph_calls{},graph_observations{},graph_mode{};
+std::uintptr_t graph_controller{},graph_context{},graph_output{};
+void graph_visit(const Graph& graph) noexcept {
+    ++graph_visits;
+    if(graph_mode==4) {
+        check(!current_graph(graph) && current_job(graph.job) && graph.observed.view!=graph.job.native.view,
+              "foreign graph is explicitly unattributed while its outer job remains known");
+        check(!graph_mirroring(graph,{1,2,3,4}),"foreign view never acquires graph mutation authority");
+        return;
+    }
+    check(current_graph(graph) && current_job(graph.job),"graph callback borrows authenticated job ownership");
+    check(graph.observed.controller==graph_controller && graph.context==graph_context &&
+          graph.observed.view==expected_view,"graph keeps the native evaluation view and instance");
+    const auto copy=graph;
+    check(!current_graph(copy) && !graph_mirroring(copy,{1,2,3,4}),
+          "a copied graph cannot retain borrowed callback authority");
+    NativeStateFlowMirrorCommit commit;
+    NativeStateFlowMirrorBinding binding;binding.controller=graph_controller;
+    binding.context=graph_context;binding.view=expected_view;binding.mirrored=true;
+    const auto refused=commit_graph_mirroring(commit,copy,binding,1,false);
+    check(!refused.attempted && commit.available(),"unborrowed graph cannot invoke native mirroring");
+    if(graph_mode==1) {
+        SetLastError(51);
+        check(graph_hook(graph_controller,graph_output,.5f,graph_context)==0x778899,
+              "recursive graph forwards without reacquiring the residency lease");
+        check(graph_visits==1,"recursive graph cannot reenter the client");
+    }
+    if(graph_mode==2) {
+        interested=false;
+        check(!current_graph(graph) && !current_job(graph.job),"OFF immediately closes graph mutation authority");
+    }
+    if(graph_mode==3) {
+        ++owner.entity;
+        check(!current_graph(graph),"owner replacement invalidates the borrowed graph");
+    }
+}
+std::uintptr_t graph_original(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    ++graph_calls;
+    check(controller==graph_controller && output==graph_output && delta==.5f && context==graph_context,
+          "shared graph hook preserves all native arguments including floating delta");
+    check(GetLastError()==51,"shared graph preserves incoming last-error");
+    if(!graph_visiting) {
+        NativePoseLifetime::Lease lease(runtime().lifetime);
+        check(lease.current(),"pre-evaluation residency lease is released before original graph execution");
+    }
+    SetLastError(73);return 0x778899;
+}
+std::uintptr_t graph_observer(GraphEvaluate original,std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    ++graph_observations;
+    check(original==&graph_original,"passive observer receives the actual original relay");
+    return original(controller,output,delta,context);
+}
 std::uintptr_t submit(std::uintptr_t output,std::uintptr_t builder,std::uintptr_t pose,
                       std::uintptr_t destination,std::uintptr_t view,std::uintptr_t profile) {
     ++submits;
@@ -162,6 +214,40 @@ int main() {
         check(batch_calls==1 && submits==(mode==3?3u:2u),"each original outer and inner call runs exactly once");
         check(visits==((mode==1 || mode==2 || mode==6 || mode==7)?0u:1u),"OFF and owner replacement prevent client execution");
     }
+    // Exercise the real shared graph hook while borrowing an authenticated
+    // batch. Observer forwarding survives foreign views and unavailable owners.
+    namespace g=dingosdk::game::build::v20260929::native_actor;
+    namespace e=dingosdk::game::build::v20260929::arcade_held_flip;
+    std::array<unsigned char,0xc0> graph_bytes{},asset_bytes{},context_bytes{};
+    graph_controller=address(graph_bytes);graph_context=address(context_bytes);graph_output=0x110000;
+    put(graph_controller,base+g::stateflow_type);
+    put(graph_controller+g::stateflow_asset,address(asset_bytes)+16);
+    put(address(asset_bytes)+16,base+g::stateflow_asset_type);
+    put(address(asset_bytes),std::array<std::uint32_t,4>{1,2,3,4});
+    put(graph_controller+g::stateflow_mirrored,std::uint8_t{1});
+    put(graph_context+e::evaluation_view,expected_view);
+    r.graph_evaluate=graph_original;r.graph_observer=graph_observer;r.client.graph=graph_visit;
+    before_level_transition(13);owner_available=true;interested=true;owner.entity=0x20000;
+    for(graph_mode=0;graph_mode<7;++graph_mode) {
+        graph_visits=graph_calls=graph_observations=0;interested=true;owner.entity=0x20000;
+        put(graph_context+e::evaluation_view,graph_mode==4?expected_view+8:expected_view);
+        const auto job=read_native_pose_job(read,expected_batch,expected_view);
+        check(job.has_value(),"graph fixture borrows an actual batch contract");
+        NativePoseJobScope scope(executing,graph_mode==5?std::nullopt:job,0,101);
+        OwnerScope owner_scope(owner);
+        if(graph_mode==6)composing=true;
+        SetLastError(51);
+        check(graph_hook(graph_controller,graph_output,.5f,graph_context)==0x778899 && GetLastError()==73,
+              "shared graph returns native value and last-error unchanged");
+        composing=false;
+        const auto expected=graph_mode<5?1u:0u;
+        check(graph_visits==expected && graph_calls==(graph_mode==1?2u:1u) &&
+              graph_observations==graph_calls,"foreign and recursive graphs remain observed but cannot mutate");
+        check(!graph_visiting,"borrowed graph authority is cleared after callback");
+    }
+    interested=true;owner.entity=0x20000;graph_visits=0;SetLastError(51);
+    check(graph_hook(graph_controller,graph_output,.5f,graph_context)==0x778899 && !graph_visits,
+          "graph evaluation outside an owned batch forwards without client authority");
     r.unload=unload;
     for(std::uintptr_t compartment:{0u,1u,4u,5u,6u,3006u,0x10001u,0x10005u}) {
         before_level_transition(13);expected_pose=compartment;

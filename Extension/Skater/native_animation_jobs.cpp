@@ -27,6 +27,10 @@ struct Runtime {
     NativeClipPoseFunctions clips;
     NativeAssetScopeBinding assets;
     NativeBoolCommitFunctions booleans;
+    NativeStateFlowMirrorFunctions mirrors;
+    GraphEvaluate graph_evaluate{};
+    std::atomic<GraphObserver> graph_observer{};
+    bool graph_attempted{},graph_ready{};
     std::array<Batch,3> batch{};
     Submit submit{};
     Batch unload{};
@@ -39,6 +43,7 @@ thread_local NativePoseJobScope* executing{};
 thread_local NoBailSkater executing_owner{};
 thread_local bool composing{};
 thread_local std::uint64_t composing_epoch{};
+thread_local const Graph* graph_visiting{};
 struct OwnerScope {
     NoBailSkater previous{executing_owner};
     explicit OwnerScope(const NoBailSkater& owner) {executing_owner=owner;}
@@ -52,8 +57,8 @@ bool local(std::uintptr_t base,NoBailSkater& owner,std::uintptr_t& view) noexcep
 }
 bool current_job(const Job& job) noexcept {
     auto& r=runtime();NoBailSkater owner{};std::uintptr_t view{};
-    return r.ready.load(std::memory_order_acquire) && composing && executing && r.lifetime.open() &&
-        job.level_epoch && job.level_epoch==composing_epoch && job.serial==executing->serial() &&
+    return r.ready.load(std::memory_order_acquire) && (composing || graph_visiting) && executing && r.lifetime.open() &&
+        job.level_epoch && job.level_epoch==(graph_visiting?graph_visiting->job.level_epoch:composing_epoch) && job.serial==executing->serial() &&
         job.owner==executing_owner && executing->job()==std::optional{job.native} && r.client.interested() &&
         executing->current([](auto at,auto& value){return memory::peek(at,value);}) &&
         local(r.base,owner,view) && owner==job.owner && view==job.native.view;
@@ -69,7 +74,7 @@ std::uintptr_t batch_hook(std::uintptr_t first,std::uintptr_t batch,std::uintptr
     const auto incoming=GetLastError();
     NoBailSkater owner{};std::uintptr_t view{};
     std::optional<NativePoseJob> job;
-    if(r.ready.load(std::memory_order_acquire) && r.lifetime.open() && !composing && r.client.interested() && local(r.base,owner,view))
+    if(r.ready.load(std::memory_order_acquire) && r.lifetime.open() && !composing && !graph_visiting && r.client.interested() && local(r.base,owner,view))
         job=read_native_pose_job([](auto at,auto& out){return memory::peek(at,out);},batch,view);
     // Always mask an enclosing scope, including when OFF or ownership is unknown.
     NativePoseJobScope scope(executing,job,Route,job?r.serial.fetch_add(1,std::memory_order_relaxed)+1:0);
@@ -83,7 +88,7 @@ std::uintptr_t dispatch_submission(std::uintptr_t caller,std::uintptr_t output,s
     auto& r=runtime();auto* scope=executing;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     NoBailSkater owner{};std::uintptr_t local_view{};
-    if(!r.ready.load(std::memory_order_acquire) || !r.lifetime.open() || composing || !scope || !r.client.interested() ||
+    if(!r.ready.load(std::memory_order_acquire) || !r.lifetime.open() || composing || graph_visiting || !scope || !r.client.interested() ||
        !local(r.base,owner,local_view) || owner!=executing_owner || view!=local_view ||
        !scope->claim(read,r.jobs,r.base,caller,view)) {
         SetLastError(incoming);return r.submit(output,builder,pose,destination,view,profile);
@@ -125,6 +130,59 @@ std::uintptr_t dispatch_submission(std::uintptr_t caller,std::uintptr_t output,s
     const auto result=continuation.finish();
     SetLastError(native_error);return result.native_result;
 }
+bool current_graph(const Graph& graph) noexcept {
+    return graph_visiting==&graph && graph.observed.view==graph.job.native.view &&
+        std::isfinite(graph.delta) && graph.delta>0 && !composing && current_job(graph.job);
+}
+void visit_graph(std::uintptr_t controller,std::uintptr_t context,float delta) noexcept {
+    auto& r=runtime();auto* scope=executing;
+    if(!r.ready.load(std::memory_order_acquire) || !r.lifetime.open() || composing || graph_visiting ||
+       !scope || !scope->job() || !r.client.graph || !r.client.interested())return;
+    NativePoseLifetime::Lease lease(r.lifetime);
+    NoBailSkater owner{};std::uintptr_t view{};
+    const auto read=[](auto at,auto& out){return memory::peek(at,out);};
+    if(!lease.current() || !scope->current(read) || !local(r.base,owner,view) || owner!=executing_owner ||
+       view!=scope->job()->view)return;
+    const auto observed=read_native_stateflow(read,r.base,controller,context);
+    if(!observed)return;
+    const Graph graph{{owner,*scope->job(),scope->serial(),lease.epoch()},*observed,context,delta};
+    struct Scope {
+        explicit Scope(const Graph& value) {graph_visiting=&value;}
+        ~Scope() {graph_visiting=nullptr;}
+    } visiting(graph);
+    // Foreign graph views remain explicitly observable, but current_graph and
+    // every graph mutation refuse them. The local job does not attribute a view.
+    if(current_job(graph.job))r.client.graph(graph);
+    // Release both the borrowed scope and residency lease before original
+    // evaluation: its pose submission acquires the same nonrecursive lease.
+}
+std::uintptr_t graph_hook(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    const auto incoming=GetLastError();
+    auto& r=runtime();visit_graph(controller,context,delta);
+    SetLastError(incoming);
+    const auto observer=r.graph_observer.load(std::memory_order_acquire);
+    return observer?observer(r.graph_evaluate,controller,output,delta,context):
+                    r.graph_evaluate(controller,output,delta,context);
+}
+bool install_graph_locked(std::uintptr_t base) noexcept {
+    auto& r=runtime();
+    if(r.graph_attempted)return r.graph_ready && r.base==base;
+    if((r.base && r.base!=base) || !supported_build::running_image_matches(base))return false;
+    r.graph_attempted=true;r.base=base;
+    namespace graph=game::build::v20260929::native_actor;
+    auto bytes=graph::stateflow_evaluate_prefix;
+    if(!memory::peek(base+graph::stateflow_evaluate,bytes) || bytes!=graph::stateflow_evaluate_prefix)return false;
+    auto* target=reinterpret_cast<void*>(base+graph::stateflow_evaluate);void* original{};
+    if(hook_prepare(target,reinterpret_cast<void*>(&graph_hook),&original)!=HookOk)return false;
+    r.graph_evaluate=reinterpret_cast<GraphEvaluate>(original);
+    HookStatus status=HookOk;
+    {
+        HookBatch batch;status=hook_enable(target);
+        if(status==HookOk)status=hook_apply_queued();
+        if(status!=HookOk)(void)hook_remove(target);
+    }
+    r.graph_ready=status==HookOk;return r.graph_ready;
+}
 std::uintptr_t unload_hook(std::uintptr_t output,std::uintptr_t compartment,
                            std::uintptr_t flags,std::uintptr_t fourth) {
     const auto incoming=GetLastError();
@@ -148,7 +206,7 @@ bool level_available() noexcept {return runtime().lifetime.open();}
 NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,Submission& submission,
                                 const char* name,const NativeClipPoseRequest& request,const char* parent_config_name) noexcept {
     auto& r=runtime();
-    if(!name || !*name || !current_job(job)) {
+    if(!name || !*name || !composing || !current_job(job)) {
         NativeClipPoseResult refused;refused.submission=submission.finish();refused.retired=sampler.empty();return refused;
     }
     struct Locks {
@@ -206,6 +264,26 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& commit,const 
         [&]{return current_job(job);},[&](std::size_t i){return find_resident(names[i]);},
         r.base,job.native.view,serial,changes);
 }
+bool observe_graphs(std::uintptr_t base,GraphObserver observer) noexcept {
+    auto& r=runtime();std::lock_guard lock(r.install);
+    const auto existing=r.graph_observer.load(std::memory_order_acquire);
+    if(!observer || (existing && existing!=observer) || !install_graph_locked(base))return false;
+    r.graph_observer.store(observer,std::memory_order_release);return true;
+}
+std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph& graph,
+        const std::array<std::uint32_t,4>& guid) noexcept {
+    if(!current_graph(graph))return std::nullopt;
+    return read_native_stateflow_mirror_binding([](auto at,auto& out){return memory::peek(at,out);},
+        runtime().base,graph.observed.controller,graph.context,graph.job.native.view,guid);
+}
+NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit& commit,
+        const Graph& graph,const NativeStateFlowMirrorBinding& binding,std::uint64_t serial,bool target) noexcept {
+    auto& r=runtime();
+    return commit.publish([](auto at,auto& out){return memory::peek(at,out);},r.mirrors,
+        [&]{return current_graph(graph) && binding.controller==graph.observed.controller &&
+                   binding.context==graph.context && binding.view==graph.job.native.view;},
+        r.base,binding,serial,target);
+}
 bool prepare_properties(std::uintptr_t base) noexcept {
     auto& r=runtime();std::lock_guard lock(r.install);
     if(r.booleans.bound(base))return true;
@@ -224,7 +302,7 @@ bool start(std::uintptr_t base,Client client) noexcept {
     r.attempted=true;r.base=base;r.client=client;
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     if(!r.jobs.bind(read,base) || !r.submission.bind(read,base) || !r.clips.bind(read,base) ||
-       !r.assets.bind(read,base))return false;
+       !r.assets.bind(read,base) || (client.graph && (!r.mirrors.bind(read,base) || !install_graph_locked(base))))return false;
     auto unload_bytes=a::asset_unload_prefix;
     if(!read(base+a::asset_unload,unload_bytes) || unload_bytes!=a::asset_unload_prefix)return false;
     const std::array<void*,5> replacements{reinterpret_cast<void*>(&batch_hook<0>),

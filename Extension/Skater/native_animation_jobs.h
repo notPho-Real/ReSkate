@@ -4,6 +4,7 @@
 #include "Engine/Game/Skater/native_bool_pair_commit.h"
 #include "Engine/Game/Skater/native_resident_float.h"
 #include "Extension/Skater/no_bail.h"
+#include "Engine/Game/Skater/native_stateflow_mirroring.h"
 
 namespace dingosdk::native_animation_jobs {
 // Internal native-code callbacks only. No plugin VM may run on this worker.
@@ -32,11 +33,34 @@ protected:
 // All owned native clip/controller references must be retired before visit
 // returns. Borrowed resident-compartment assets may not escape this callback.
 // Do not request level transitions or reenter the service from visit.
+struct Graph {
+    Job job{};
+    NativeStateFlowObservation observed{};
+    std::uintptr_t context{};
+    float delta{};
+};
 struct Client {
     bool (*interested)() noexcept{};
     void (*visit)(const Job&,Submission&) noexcept{};
+    // Optional borrowed pre-evaluation boundary, before the original graph runs.
+    // Native objects cannot be accessed after return; identity values may be
+    // retained as evidence. Foreign observed views are explicitly unattributed
+    // and refuse graph mutation. It cannot sample clips or reenter the service.
+    void (*graph)(const Graph&) noexcept{};
     bool operator==(const Client&) const = default;
 };
+using GraphEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
+using GraphObserver=std::uintptr_t(*)(GraphEvaluate,std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
+// Share the single native graph hook with a passive development observer. It
+// must invoke original exactly once with unchanged arguments. Process lifetime;
+// a different observer cannot replace it. This grants no mutation authority.
+bool observe_graphs(std::uintptr_t base,GraphObserver observer) noexcept;
+// Only available inside this exact graph callback. The GUID is caller-selected,
+// but all graph, active-child and local-view identities must authenticate.
+std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph&,
+    const std::array<std::uint32_t,4>& guid) noexcept;
+NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&,
+    const Graph&,const NativeStateFlowMirrorBinding&,std::uint64_t serial,bool target) noexcept;
 // Authenticate the native Boolean publication contract during runtime startup,
 // before SDK state-lookup instrumentation. This installs no hooks, queues no
 // action and grants no owner/job authority. A failed first check stays refused;
@@ -47,7 +71,7 @@ bool prepare_properties(std::uintptr_t base) noexcept;
 // must already have succeeded for the same image. No action is queued
 // and no hook is installed until this is called. An unsupported image refuses.
 bool start(std::uintptr_t base,Client client) noexcept;
-// Available only inside visit for this exact owner/job and residency epoch.
+// Available only inside visit or graph for this exact owner/job and residency epoch.
 // These operations neither infer physical stance nor enable an Arcade action.
 // The caller serializes its commit object and supplies the original transaction
 // serial. A publication receipt is evidence of one native property only.

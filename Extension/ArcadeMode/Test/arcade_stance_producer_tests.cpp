@@ -22,6 +22,9 @@ Snapshot riding_support(std::uint64_t selected,const NoBailSkater& owner,std::ui
     auto result=test_snapshot;result.physics_thread=GetCurrentThreadId();return result;
 }
 }
+namespace dingosdk::native_animation_jobs {
+bool observe_graphs(std::uintptr_t,GraphObserver) noexcept{return false;}
+}
 namespace fixture {
 namespace native_contacts=dingosdk::native_contacts;
 unsigned checks{},calls{};
@@ -499,9 +502,8 @@ int main() {
     put(graph_asset,16,fixture::owner.base+initialization::stateflow_asset_type);
     put(graph_asset,0,std::array<std::uint32_t,4>{9,8,7,6});
     fixture::graph_controller=address(graph);fixture::graph_context=address(evaluation);fixture::graph_output=fixture::blend_output;
-    original_stateflow_evaluate=&fixture::stateflow;
     SetLastError(123);
-    check(observe_stateflow_evaluate(fixture::graph_controller,fixture::graph_output,1.0f,fixture::graph_context)==0x12345678 &&
+    check(observe_stateflow_evaluate(&fixture::stateflow,fixture::graph_controller,fixture::graph_output,1.0f,fixture::graph_context)==0x12345678 &&
           GetLastError()==345 && fixture::stateflow_calls==1 && !executing_stateflow.epoch,
           "StateFlow original result, last-error and outer scope survive exactly one call");
     check(producer.blendspaces[0].parent.sample.controller==address(graph) &&
@@ -511,7 +513,7 @@ int main() {
     put(blend_asset,0,std::array<std::uint32_t,4>{1,2,3,4});
     put(evaluation,actor_layout::evaluation_view,fixture::expected_model+8);
     const auto parent_row=producer.count;SetLastError(123);
-    (void)observe_stateflow_evaluate(fixture::graph_controller,fixture::graph_output,1.0f,fixture::graph_context);
+    (void)observe_stateflow_evaluate(&fixture::stateflow,fixture::graph_controller,fixture::graph_output,1.0f,fixture::graph_context);
     check(!producer.rows[parent_row].blendspace.controller &&
           producer.rows[parent_row].parent.sample.controller==address(graph) &&
           producer.rows[parent_row].parent.sample.view==fixture::expected_model+8 && producer.rows[parent_row].local_view,

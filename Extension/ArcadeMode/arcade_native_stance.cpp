@@ -14,6 +14,7 @@
 #include <mutex>
 #include <Windows.h>
 #if defined(DINGOSDK_DEV_TOOLS)
+#include "Extension/Skater/native_animation_jobs.h"
 #include "Engine/Game/Skater/native_bool_default.h"
 #include "Engine/Game/Build/supported_build.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
@@ -351,8 +352,7 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
 }
 using BlendspaceEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
 BlendspaceEvaluate original_blendspace_evaluate{};
-BlendspaceEvaluate original_stateflow_evaluate{};
-std::uintptr_t observe_stateflow_evaluate(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+std::uintptr_t observe_stateflow_evaluate(native_animation_jobs::GraphEvaluate original_stateflow_evaluate,std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
     if(!producer.until.load(std::memory_order_acquire))return original_stateflow_evaluate(controller,output,delta,context);
     StateFlowScope current;
     {
@@ -817,13 +817,8 @@ bool capture_producers(unsigned milliseconds) noexcept {
         producer.blendspace_attached=true;
     }
     if(!producer.stateflow_attached) {
-        namespace a=game::build::v20260929::native_actor;
-        auto bytes=a::stateflow_evaluate_prefix;
-        if(!memory::peek(skater.base+a::stateflow_evaluate,bytes) || bytes!=a::stateflow_evaluate_prefix)return false;
-        auto* target=reinterpret_cast<void*>(skater.base+a::stateflow_evaluate);void* original{};
-        if(hook_prepare(target,reinterpret_cast<void*>(&observe_stateflow_evaluate),&original)!=HookOk)return false;
-        original_stateflow_evaluate=reinterpret_cast<BlendspaceEvaluate>(original);
-        HookBatch batch;if(hook_enable(target)!=HookOk)return false;producer.stateflow_attached=true;
+        if(!native_animation_jobs::observe_graphs(skater.base,&observe_stateflow_evaluate))return false;
+        producer.stateflow_attached=true;
     }
     if(!producer.bool_tag_attached) {
         namespace a=game::build::v20260929::native_actor;
