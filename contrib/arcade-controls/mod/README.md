@@ -37,7 +37,9 @@ the historical C++ mode disabled.
 The Wallplant qualification/response policy has been ported and compared offline
 with the retained implementation. It is not connected to native plant/hold/rebound
 execution yet and is excluded from the activation-isolation ZIP until connected.
-This is a development staging boundary, not a feature deferral.
+Casper balance admission and drag selection also match the retained policy
+offline, but are not yet connected to the owned native pose/animation service.
+These are development staging boundaries, not feature deferrals.
 
 Wallplants must preserve physical entry, planted hold, rebound, map-independent
 eligibility and trick/combo continuation. Casper must preserve authenticated

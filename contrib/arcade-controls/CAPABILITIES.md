@@ -61,6 +61,9 @@ offline-compared with the retained C++ policy. It consumes owner/episode-bound
 facts; it cannot authenticate geometry or write physics. The native adapter
 must preserve existing query/contact admission and one-shot hold/rebound
 ownership. It remains unconnected and unaccepted; no new SDK API is claimed.
+Casper balance admission and material-drag policy are similarly ported with
+1,080 retained-policy comparisons. Existing Manual dynamics remain the governing
+balance model; the native animation/physical-pose coordinator is not connected.
 
 ## Capability matrix
 

@@ -66,7 +66,14 @@ This module is not wired into gameplay or included in the activation-isolation
 ZIP yet. The existing native geometry admission, single-use transaction, planted
 hold/rebound and cancellation must be exposed through the generic ownership
 service and connected before native acceptance. No native mechanism or accepted
-C++ baseline changed. Casper migration is still outstanding and mandatory.
+C++ baseline changed.
+
+Casper's Luau physical-balance admission and material-drag selection now match
+the retained C++ rules in 1,080 comparisons. They preserve Manual/Nose support,
+stance/push exclusion, original observation age and same-step material ownership.
+This is also an unconnected component: trick selection, owned native animation,
+physical pose execution, balance presentation and combo scoring still require
+integration and native testing. Both full migrations remain mandatory.
 
 ## AC08: native acquisition confirmed; push admission correction
 

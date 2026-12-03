@@ -1,0 +1,29 @@
+"""Replay Casper balance admission and drag against the retained native policy."""
+import argparse,subprocess
+from pathlib import Path
+parser=argparse.ArgumentParser()
+parser.add_argument("--reference",type=Path,required=True)
+parser.add_argument("--luau-runner",type=Path,required=True)
+parser.add_argument("--output",type=Path,required=True)
+args=parser.parse_args()
+root=Path(__file__).resolve().parents[1]
+args.output.mkdir(parents=True,exist_ok=True)
+reference=subprocess.run([str(args.reference)],text=True,capture_output=True,check=True).stdout
+(args.output/"casper-reference.luau").write_text(reference)
+source="local Casper=(function()\n"+(root/"plugin/casper_balance.lua").read_text()+"\nend)()\n"
+source+="local cases=(function()\n"+reference+"\nend)()\n"
+source+="""
+local checks=0
+for i,event in cases do
+    assert(Casper.supported(event.context)==event.supported,"support mismatch "..i)
+    assert(math.abs(Casper.friction(event.context.native,event.surface)-event.friction)<.000001,
+        "drag mismatch "..i)
+    checks+=2
+end
+print(checks.." Casper admission/drag comparisons passed; physical animation remains separate")
+"""
+path=args.output/"casper-parity.luau";path.write_text(source)
+result=subprocess.run([str(args.luau_runner),str(path)],text=True,capture_output=True)
+(args.output/"casper-parity.log").write_text(result.stdout+result.stderr)
+print(result.stdout+result.stderr,end="")
+raise SystemExit(result.returncode)
