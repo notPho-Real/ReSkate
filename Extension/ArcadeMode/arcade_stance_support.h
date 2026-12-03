@@ -4,7 +4,7 @@
 
 namespace dingosdk::arcade_mode {
 // Coherent riding support combines a current board-surface contact with the
-// authenticated native hips/foot/toe solver ownership. It does not assert sole
+// authenticated native hips/foot/toe body and joint ownership. It does not assert sole
 // collision or measured force. The transaction separately checks physical
 // ankle lead, board-relative height, board orientation and world travel.
 inline bool stance_riding_support(const NoBailSkater& owner,const InputNativeContext& native,
@@ -18,8 +18,12 @@ inline bool stance_riding_support(const NoBailSkater& owner,const InputNativeCon
        now<contact->sampled_at || now-contact->sampled_at>100)return false;
     const auto& drives=*pose.drives;
     if(!drives.world || drives.anchor.world!=drives.world)return false;
+    // S30 observes all five anchor joints disabled in ordinary supported riding,
+    // before admission as well as after native handback. Their enablement is
+    // retained evidence, not a board-support switch. The reader still proves
+    // allocation, generations, endpoints and the current local body owner.
     for(const auto& joint:drives.joints)
-        if(!joint.enabled || joint.handle.world!=drives.world || joint.driven.world!=drives.world)return false;
+        if(joint.handle.world!=drives.world || joint.driven.world!=drives.world)return false;
     // The existing native contact reader supplies the actual normal. A side
     // collision cannot qualify as board support merely because state is riding.
     double dot{},up2{},normal2{};

@@ -37,33 +37,40 @@ another unclaimed channel still conflicts normally. This mask grants no native
 actor, stick, support or trajectory permission. Native readiness and owner checks
 remain in each action adapter.
 
-The experimental Switch adapter receives only a `switch_stance` claim from ordinary ground.
-It authenticates the original Regular → ChangeStance transition consumer and
-supplies one invocation's predicate. Native branch selection, arbitration and
-actor execution retain their existing owners. This route emits no synthetic B
-double-tap and writes no stance flag, heading, velocity or animation state.
-Original RT release does not cancel an initiated request; actor conflict, owner
-loss, stale state or OFF cancels it. The experimental lease currently retires on
-request bit20 changing. P25/P26 invalidate that as completion proof: this bit is
-native Anim.Mirrored XOR Push.Mongo and can change during a fakie push without
-committed stance. The accessor and diagnostic now name the raw bit explicitly.
-Physical completion remains unverified; the lease needs a proven replacement
-contract before production acceptance. Consumer delivery and queue admission
-cannot supply that proof.
-While awaiting acknowledgment, the finite adapter reserves neutral face output
-so automatic X cannot initiate a conflicting native push. Repeated polls do not
-renew the original one-second observation limit. Completion, conflict or timeout
-releases the reservation immediately. Ground RT has no Revert fallback.
-The scalar movement-assistance intent is published after that same finalized
-reservation and is also withheld while it is owned. Cancelling or completing
-the reservation restores the existing drive eligibility without a new delay.
-Native Switch remains unaccepted: the retained P14 trace schedules the original
-branch at priority4 but observes no leading-foot change. Historical double-tap
-captures describe the retired route, not this interface.
-Do not revise predicate injection until a successful stock physical stance
-transition establishes the actor lifecycle. ChangeStance may be directional
-fakie recovery. The three observed stance bits, preferred stance, fakie and
-animation mirroring must be measured separately; their equivalence is unproven.
+The Switch transaction receives only the original ordinary-ground
+`switch_stance` claim. The retired predicate-injection route is not its actuator.
+The current route composes an existing native push-transition clip through the
+authenticated local animation and physical-pose owner. It captures explicit
+source/target relative stance, observes physical endpoint persistence before
+graph commitment, and retains the resulting native pose for subsequent actions.
+Board orientation, world travel, physical foot lead, preferred stance and
+animation mirroring remain separately measured.
+
+The transaction uses the existing input journal and finite request deadline.
+RT release does not create another request or cancel an admitted transaction.
+Competing actions settle the admitted source; OFF and menu withdrawal restore
+the original convention through the opposite authored transaction when needed.
+Cleanup uses the existing original-physics cleanup clock and its first deadline.
+Owner replacement never permits writes to the replacement owner. A restored
+source may still own a native pose; that receipt is distinct from complete OFF
+release. Neither cancellation nor repeated polling can manufacture completion.
+
+The input reservation withholds conflicting automatic push and movement
+assistance during the transition. Once native completion is established, the
+existing controls resume from the resulting stance. Established Manual Pivot,
+qualified landing Revert and transfer priorities remain unchanged. Ground RT
+has no Revert fallback and emits no synthetic B double-tap.
+
+Production RT remains unavailable because downstream native consumers have not
+been qualified. S29/S30 demonstrate bounded Regular physical lead exchange and
+return through the development command, not RT or complete gameplay acceptance.
+S30's short push tap observed intent and animation but did not establish held
+push acceleration. Current board contact and authenticated body/joint ownership
+are required; anchor enable bits are retained observations, since they were
+clear before admission in ordinary supported riding. Native input publications
+are correlated copies, not independent proof of stance or all trick consumers.
+Both preferred stances, repeated RT, pushing, steering, tricks and OFF still
+require exact-candidate native acceptance.
 
 The ground engineer owns `arcade_input_events.h`, `arcade_trigger_input.h`,
 `arcade_input_dispatch.h` and `arcade_input_session.h`. The vert engineer owns

@@ -321,13 +321,27 @@ void physical_source_checks() {
     const auto supported=native_port.frame(owner,landing,landing.sampled_at);
     check(supported.physical.native_support && supported.physical.valid() &&
           !supported.stance_authoritative && !supported.interpretation_authoritative && !available(),
-          "actual port joins native board contact and current enabled riding drives without fabricating stance or trick acceptance");
+          "actual port joins native board contact and current body ownership without fabricating stance or trick acceptance");
+    for(unsigned mask=0;mask<32;++mask) {
+        put(joint_enabled,0,static_cast<std::uint8_t>(mask));
+        ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;
+        observe_physics(owner,landing,true,1.f/60);
+        const auto observed=native_port.frame(owner,landing,landing.sampled_at);
+        const auto* supported_pose=physical_source.current(clock_owner,landing,landing.sampled_at);
+        unsigned measured{};
+        if(supported_pose && supported_pose->drives)for(unsigned joint=0;joint<5;++joint)
+            if(supported_pose->drives->joints[joint].enabled)measured|=1u<<joint;
+        check(observed.physical.native_support && supported_pose && supported_pose->drives && measured==mask &&
+              !observed.stance_authoritative && !observed.interpretation_authoritative && !available(),
+              "S30 stock-disabled anchor joints remain observable without overriding board support or qualifying consumers");
+    }
     for(unsigned joint=0;joint<5;++joint) {
-        put(joint_enabled,0,static_cast<std::uint8_t>(31u&~(1u<<joint)));
+        put(joint_gen,joint*4,std::uint32_t{99});
         ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;
         observe_physics(owner,landing,true,1.f/60);
         check(!native_port.frame(owner,landing,landing.sampled_at).physical.native_support,
-              "disabled native hips, foot or toe solver ownership cannot grant riding support");
+              "stock-disabled joints still require every current generation and body owner");
+        put(joint_gen,joint*4,41+joint);
     }
     put(joint_enabled,0,std::uint8_t{31});
     for(const auto normal:std::array<std::array<float,3>,4>{{{1,0,0},{0,-1,0},{0,0,0},{0,10,0}}}) {

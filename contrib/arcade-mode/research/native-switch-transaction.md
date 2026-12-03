@@ -3118,3 +3118,54 @@ fixture's old four-argument stance observer at link time. The fixture now matche
 the production cleanup-proof signature and still refuses fake readable bodies.
 All12 affected Manual consumer/source/rollback tests pass in the cached strict
 sanitizer build. This correction requires Windows revalidation before handoff.
+
+### S30: retained push reference and corrected support observation
+
+Source472b48b4e416ba1dbe65153fbc601d20a4f42fac passed Windows run47080559453:
+60 targeted and150 preflight tests, runtime compilation, and Linux/macOS jobs.
+DLL2217017cb99b148db193ebfc32b5360b5d013381d915a17ac19de4553a72392c
+was used for one coordinated native session. The isolated branch remains
+arcade-stage-rc51-switch, originally based on integratedfa088ae3.
+
+The Regular development-command round trip committed at jobs17/77. The first
+destination persisted90 native ticks and the return30, with original handback.
+Physical foot lead exchanged relative to world travel and returned; board axes,
+travel direction, rig motion target and the five occupied native properties
+remained correlated. Board nose/tail identity is not inferred from an unnamed
+bone axis. Six unknown input rows remain explicit; no foreign graph/property
+rows were discarded. This is not production RT or gameplay acceptance.
+
+S30 failed its support verifier because all264 authenticated anchor-drive
+observations had enable mask0, including ordinary riding before admission and
+original handback. The earlier all-five-enabled support requirement was an
+unsupported assumption. The support reader now retains enablement as evidence
+while requiring exact allocated joint/body ownership, generations, endpoint
+identity, current board contact and an aligned contact normal. It asserts
+coherent board/body support, not sole collision, force or active anchor drive.
+Core independently reports no established all-five-enabled stock riding rule.
+The actual adapter passes368 strict ASan/UBSan checks, including all32 masks,
+each stale joint generation and invalid contact normals. Consumer qualification
+and production RT remain unavailable.
+
+The160ms destination X pulse produced eight occupied native push-intent and
+eight later animation observations, but speed fell from3.829 to3.280m/s by the
+return source. The frozen acceptance verifier failed; its original receipt and
+failure remain retained. Existing native push documentation explains that taps
+request current speed clamped to a minimum, while held input advances speed
+steps. This pulse cannot qualify held-push acceleration. Its transient slowdown
+is unresolved, not proof of a reverse force or permission to change velocity.
+The next consumer check must use the established held-push contract, with
+source/reference comparison, native target/intent observations and physical
+travel, rather than relabel this capture as passing.
+
+RouteC remains preferred: the authored transition plus authenticated native
+graph/pose ownership. Missing acceptance concerns retained native action
+behavior, both preferences, repeated original RT and OFF. No new invocation
+experiment or stance-bit shortcut is warranted by S30.
+
+The session is closed and transport revoked. Core source7c2cd2576b468baa6110f87058108fcf71fe6a6a
+and DLL02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6
+were exactly restored; all227 rollback sets and preference bytes were preserved.
+Private closure receipt SHA256:
+a7eaef69bf4615c29f18f514cf13a762360abf12f39b0013584a8af801ab285a.
+No hardware lease remains. Native acceptance and owner readiness remain false.
