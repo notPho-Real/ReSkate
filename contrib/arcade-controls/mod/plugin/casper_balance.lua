@@ -56,6 +56,27 @@ function Casper.friction(native,surface)
     -- Preserve the existing native resistance model's coefficient units.
     return f(deceleration/f(60*f(.0254)))
 end
+-- Surface policy stays in the plugin. The SDK resolves these labels from
+-- the current original contact publication at execution, never from this tick.
+local material_drag={}
+for _,group in {
+    {8,{"Asphalt","Roofing_Asphalt","Earth","Grass","Gravel","Sand","Concrete_Rough","Rubber",
+        "Wood_Thin_Rough","Wood_Thick_Rough","Metal_Grate","Metal_DiamondPlate"}},
+    {3,{"Wood_Thin_Smooth","Wood_Thick_Smooth","Plastic"}},
+    {.75,{"Metal","Metal_Thin","Metal_Rail","Marble","Glass"}},
+} do
+    local linear=f(f(f(group[1]/f(60*f(.0254)))*f(.0254))*60)
+    for _,name in group[2] do table.insert(material_drag,table.freeze({material=name,linear=linear})) end
+end
+table.freeze(material_drag)
+function Casper.resistance_request(context)
+    if not Casper.supported(context) or not context.manual_input_sequence or context.manual_input_sequence=="0" then return nil end
+    return {input_sequence=context.manual_input_sequence,balance_episode=context.manual_episode,
+        soft_limit=f(900*f(.0254)),hard_limit=f(1100*f(.0254)),
+        linear=f(f(f(6/f(60*f(.0254)))*f(.0254))*60),
+        quadratic=f(f(f(.00001)/f(.0254))*60),above_limit=f(f(f(.0001)/f(.0254))*60),
+        materials=material_drag}
+end
 -- The existing Casper drag budget, evaluated once per admitted original
 -- physics step. This only selects a horizontal speed delta; it cannot admit
 -- support, acquire a native writer, or compensate for native collision losses.

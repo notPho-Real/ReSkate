@@ -148,3 +148,18 @@ is not physical execution, trick completion or scoring evidence.
 This exposes the retained resistance accounting, not a custom trick actuator.
 The mandatory Casper caller still needs same-step surface selection and the
 controlled-phase/scoring handoff before gameplay activation.
+
+
+A request may include materials, an array of at most 32 distinct
+{material="Metal", linear=0.75} pairs. Labels are printable copied names of
+1–63 bytes; linear uses the same 0–100 bound. This requires observe_contacts in
+the owned input program. No user-supplied packed material ID or native pointer
+is accepted.
+
+The physics executor resolves the current native contact through the live
+world grid and requires a new original publication within the preceding/current
+physics interval, with matching owner and cadence. Missing, mixed, stale or
+unsupported material evidence uses the default linear coefficient. A script
+tick cannot authenticate a material or extend the native evidence lifetime.
+Original program_steps contact rows expose the optional support_material label
+as copied read-only evidence; it is not itself an execution capability.

@@ -1893,12 +1893,16 @@ int main(){
         check(!program::resistance("test",wrong,base+18).empty(),"resistance cannot relabel a physical episode");
         wrong=request;wrong.curve.linear=-1;
         check(!program::resistance("test",wrong,base+18).empty(),"negative resistance never becomes propulsion");
+        auto mapped=request;mapped.material_count=1;
+        std::copy_n("Metal",6,mapped.materials[0].material.begin());mapped.materials[0].linear=.75f;
+        check(!program::resistance("test",mapped,base+18).empty(),
+            "material-specific resistance requires the existing explicit contact subscription");
         check(program::resistance("test",request,base+18).empty(),"supported resistance leases coefficients");
         static unsigned writes{};
         static float current_speed{},last_change{};
         static bool refuse{};
         writes=0;current_speed=10;last_change=1;refuse=false;
-        const auto writer=+[](const program::ResistanceExecution& execution,skater_control::ResistanceBudget& budget) noexcept {
+        const auto writer=+[](const program::ResistanceExecution& execution,skater_control::ResistanceBudget& budget,std::uint64_t&) noexcept {
             ++writes;
             last_change=budget.step(execution.frame.physics_seconds,current_speed,
                 execution.request.curve.soft_limit,execution.request.curve.hard_limit,false,

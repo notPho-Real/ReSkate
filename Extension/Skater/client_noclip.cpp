@@ -40,6 +40,7 @@
 #include "control_program.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
+#include "native_contacts.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
 #include <cmath>
 #if defined(_MSC_VER)
@@ -2214,7 +2215,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
 // lease coefficients only; collision loss and each body's current velocity
 // are read here, so delayed scripts cannot restore speed lost to an obstacle.
 bool apply_input_resistance(const control_program::ResistanceExecution& execution,
-        skater_control::ResistanceBudget& budget) noexcept {
+        skater_control::ResistanceBudget& budget,std::uint64_t& material_serial) noexcept {
     SourceLastError error;
     auto& state=source_state();
     if(!state.initialized.load(std::memory_order_acquire) ||
@@ -2254,7 +2255,13 @@ bool apply_input_resistance(const control_program::ResistanceExecution& executio
         }
         source_require(std::abs(velocities[0][1])<.3f,
             "Supported resistance requires continuing physical ground support.");
-        const auto& curve=execution.request.curve;
+        auto curve=execution.request.curve;
+        if(execution.request.material_count) {
+            const auto support=native_contacts::support_material(execution.contact_subscription,owner,now);
+            material_serial=support.serial;
+            if(native_contacts::same_material_step(support,execution.previous,execution.frame,execution.previous_material))
+                curve=execution.request.selected_curve(support.material.label());
+        }
         const float speed=std::hypot(velocities[0][0],velocities[0][2]);
         const float seconds=execution.frame.physics_seconds;
         source_require(curve.valid() && seconds>=.005f && seconds<=.04f,

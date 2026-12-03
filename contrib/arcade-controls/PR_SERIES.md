@@ -267,3 +267,24 @@ mandatory; neither feature is deferred from the owner POC.
 
 Casper cleanup now retains a failed native player/cache release and blocks a new
 phase until explicit cleanup succeeds. The actual Luau failure fixture passes.
+
+
+## Original support material connection
+
+The generic native contact service now reuses the retained material resolver.
+It authenticates current static flat wheel support, source thread, world/grid,
+native type, owner and complete publication before exposing a copied label.
+Mixed, stale, recycled, non-flat, foreign-worker and unknown material evidence
+remain unavailable. The legacy wrapper delegates to this same resolver.
+
+Supported resistance can accept at most 32 caller-authored label/linear-loss
+pairs. At the actual physics callback, the shared original material-step join
+selects an override only for a new publication inside that native interval;
+otherwise the default remains. No stale client velocity or cached material ID
+enters the writer. Casper's existing 20 non-default surface labels and drag
+values are now authored in Luau; the SDK contains no Casper surface policy.
+
+Actual producer, retained material-step, supported-control and Lua fixtures pass;
+API/host fixtures compile with warnings as errors. Windows/native acceptance for
+this subsequent connection is pending. The enabled Casper phase/scoring caller
+and Wallplant query/plant/rebound path remain required for owner readiness.

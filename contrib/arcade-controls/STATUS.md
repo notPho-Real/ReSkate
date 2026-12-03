@@ -1,6 +1,6 @@
 # Arcade Controls integration status
 
-Updated 2026-12-02 (Pacific). Alternative control and gameplay system for ReSkate.
+Updated 2026-12-03 (Pacific). Alternative control and gameplay system for ReSkate.
 This migration branch is experimental; the owner candidate must include Luau gameplay.
 The validated 840c245b integration remains preserved independently.
 
@@ -28,7 +28,7 @@ all required jobs now pass, including full Windows integration and Deck packagin
 That later build has not been installed or native-tested. Live-pose preparation
 source 7f408d484c6293e542c0c3ea1cd4d58feacede91 is in
 [CI 47057896991](https://github.com/notPho-Real/ReSkate/actions/runs/47057896991);
-Windows preflight/runtime remain pending at this checkpoint.
+Windows preflight passed; full runtime integration remains pending at this checkpoint.
 
 ## Mandatory mechanic connection checkpoint
 
@@ -104,7 +104,7 @@ Production replay passes at 30/60/120 Hz; the retained drag comparison passes
 and real-host permission-denial fixtures compile with warnings as errors;
 Windows execution and exact-DLL native observation remain pending. The retained
 mode delegates only its scalar budget to the extracted helper; its policy is
-unchanged. Casper's live phase/material/scoring caller remains to connect.
+unchanged. Casper's live phase/scoring caller remains to connect; the surface connection is described below.
 
 Casper phase cancellation also retains failed native ticket/cache releases,
 blocks fresh playback, and retries cleanup without losing the original owner.
@@ -2992,3 +2992,24 @@ deferral. Exact Core 7c2cd257 / DLL 02a21a49, preferences and score pack were
 restored, all 224 predecessors plus the new rollback were retained, both
 processes stopped and hardware authority revoked. Closure SHA256:
 a2cae93da13717ef4a7e882d2ba8f657e9ab41e64873222f237884aa7717abe9.
+
+
+## Original support material connection
+
+The generic native contact service now reuses the retained material resolver.
+It authenticates current static flat wheel support, source thread, world/grid,
+native type, owner and complete publication before exposing a copied label.
+Mixed, stale, recycled, non-flat, foreign-worker and unknown material evidence
+remain unavailable. The legacy wrapper delegates to this same resolver.
+
+Supported resistance can accept at most 32 caller-authored label/linear-loss
+pairs. At the actual physics callback, the shared original material-step join
+selects an override only for a new publication inside that native interval;
+otherwise the default remains. No stale client velocity or cached material ID
+enters the writer. Casper's existing 20 non-default surface labels and drag
+values are now authored in Luau; the SDK contains no Casper surface policy.
+
+Actual producer, retained material-step, supported-control and Lua fixtures pass;
+API/host fixtures compile with warnings as errors. Windows/native acceptance for
+this subsequent connection is pending. The enabled Casper phase/scoring caller
+and Wallplant query/plant/rebound path remain required for owner readiness.

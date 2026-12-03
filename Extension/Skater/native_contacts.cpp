@@ -27,7 +27,7 @@ namespace s=game::build::v20260929::skater_state;
 using Handle=body_hit_identity::NativeHandle;
 using BoardProcess=void(*)(std::uintptr_t,float,const void*);
 BoardProcess original_board{};
-std::atomic<bool> ready{},owners_ready{},components_ready{};
+std::atomic<bool> ready{},owners_ready{},components_ready{},materials_ready{};
 std::uintptr_t image{};
 std::mutex mutex,start_mutex;
 using WorldOwner=surface_probe::OwnerStamp;
@@ -225,6 +225,11 @@ bool start(std::uintptr_t base) noexcept {
     for(const auto& contract:game::build::v20260929::physics_owner::component_contracts)
         component_contracts=component_contracts && fingerprint(contract);
     components_ready.store(component_contracts,std::memory_order_release);
+    bool material_contracts=true;
+    for(const auto& contract:game::build::v20260929::contact_material::contracts)
+        material_contracts=material_contracts && fingerprint(contract);
+    // Unavailable material names never disable independent contact observation.
+    materials_ready.store(material_contracts,std::memory_order_release);
     void* relay{};
     auto* target=reinterpret_cast<void*>(base+c::board_process);
     if(hook_prepare(target,reinterpret_cast<void*>(&hooked_board),&relay)!=HookOk)return false;
@@ -292,6 +297,48 @@ bool world_owner(const Contact& contact,WorldOwner& out) noexcept {
     return contact_owner_read::observe(contact.shape,contact.body,contact.world_store,
         [](auto at,auto& value){return read(at,value);},[&]{return current(contact);},out,true);
 }
+}
+SupportMaterial flat_support_material(const Snapshot& snap,const NoBailSkater& owner,std::uint64_t now) noexcept {
+    if(!materials_ready.load(std::memory_order_acquire) || !snap.valid || !snap.serial ||
+       snap.owner!=owner || owner.base!=image || snap.source!=Source::board ||
+       snap.physics_thread!=GetCurrentThreadId() || !snap.after_valid ||
+       snap.state!=100 || snap.state_after!=100 || snap.count>snap.contacts.size() ||
+       now<snap.sampled_at || now-snap.sampled_at>150)return {};
+    namespace material=game::build::v20260929::contact_material;
+    const auto world=pointer(owner.base+rc::game_context_global);
+    if(!world || pointer(owner.entity+material::entity_world)!=world)return {};
+    std::uint32_t packed{};bool found=false;
+    for(std::size_t i=0;i<snap.count;++i) {
+        const auto& hit=snap.contacts[i];
+        if(hit.bone>=4 || hit.normal[1]<.999f)continue;
+        if(!hit.identity_valid || !hit.static_body || !hit.categories_known ||
+           hit.kind==4 || hit.kind==5 || hit.kind==8 || hit.kind==11 || !current(hit))return {};
+        if(found && packed!=hit.packed_material)return {};
+        packed=hit.packed_material;found=true;
+    }
+    if(!found)return {};
+    const auto selected=contact_material_read::read(owner.base,world,packed,
+        [](auto at,auto& value){return read(at,value);});
+    if(!selected || pointer(owner.base+rc::game_context_global)!=world ||
+       pointer(owner.entity+material::entity_world)!=world)return {};
+    NoBailSkater after{};
+    if(!no_bail_skater(after) || after!=owner)return {};
+    return {owner,*selected,snap.serial,snap.sampled_at,snap.seconds,true};
+}
+SupportMaterial support_material(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
+    Snapshot original{};
+    {
+        std::lock_guard lock(mutex);
+        for(const auto& reader:readers)if(reader.token==subscription && subscription) {
+            original=reader.latest;break;
+        }
+    }
+    const auto result=flat_support_material(original,owner,now);
+    if(!result.valid)return {};
+    std::lock_guard lock(mutex);
+    for(const auto& reader:readers)if(reader.token==subscription && reader.latest.valid &&
+        reader.latest.serial==original.serial)return result;
+    return {};
 }
 bool detail::static_world_owner(const surface_probe::Shape& shape,WorldOwner& out) noexcept {
     out={};
@@ -362,6 +409,8 @@ skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkat
                 fact.owner_group=other_fact.owner_group;
         }
     }
+    const auto material=flat_support_material(raw,owner,now);
+    if(material.valid)result.support_material=material.material.name;
     // Retain no observation if another original processor invocation or owner
     // replacement superseded it while the complete owner facts were gathered.
     const auto after=riding_support(subscription,owner,now);

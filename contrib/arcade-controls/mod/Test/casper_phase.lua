@@ -159,3 +159,21 @@ do
     phase:cancel()
     assert(stopped==2 and forgotten==2,"completed cleanup is idempotent")
 end
+
+
+do
+    local context=table.clone(cases.clock[1].context)
+    context.manual_input_sequence="18446744073709551615"
+    local request=assert(Casper.resistance_request(context))
+    assert(request.input_sequence==context.manual_input_sequence and request.balance_episode==context.manual_episode)
+    assert(math.abs(request.linear-6)<.000001 and #request.materials==20)
+    local labels={}
+    for _,entry in request.materials do
+        assert(not labels[entry.material] and table.isfrozen(entry))
+        labels[entry.material]=entry.linear
+    end
+    assert(math.abs(labels.Asphalt-8)<.000001 and math.abs(labels.Wood_Thin_Smooth-3)<.000001)
+    assert(math.abs(labels.Metal-.75)<.000001 and labels.Unknown==nil and table.isfrozen(request.materials))
+    context.manual_admitted=false
+    assert(Casper.resistance_request(context)==nil,"a label or clip does not supply physical balance")
+end

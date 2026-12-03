@@ -484,6 +484,8 @@ void contact_sample(lua_State* L,const skater_control::ContactSample& sample) {
     identity(L,"publication",sample.publication);field_number(L,"sampled_at",static_cast<double>(sample.sampled_at));
     field_number(L,"seconds",sample.seconds);field_number(L,"state",sample.state);
     field_number(L,"state_after",sample.state_after);
+    const auto material=sample.material_label();
+    if(!material.empty()){lua_pushlstring(L,material.data(),material.size());lua_setfield(L,-2,"support_material");}
     lua_createtable(L,static_cast<int>(sample.count),0);
     for(std::size_t i=0;i<std::min(sample.count,sample.contacts.size());++i) {
         const auto& contact=sample.contacts[i];lua_createtable(L,0,15);
@@ -743,7 +745,28 @@ int resistance(lua_State* L) {
     request.balance_episode=exact_field(L,1,"balance_episode",true);
     request.curve={bounded_number(L,1,"soft_limit",100),bounded_number(L,1,"hard_limit",100),
         bounded_number(L,1,"linear",100),bounded_number(L,1,"quadratic",1),bounded_number(L,1,"above_limit",1)};
-    if(!request.curve.valid())luaL_error(L,"resistance needs finite coefficients and ordered positive speed limits");
+    lua_getfield(L,1,"materials");
+    if(!lua_isnil(L,-1)) {
+        luaL_checktype(L,-1,LUA_TTABLE);
+        const auto count=array_size(L,-1,0,request.materials.size(),"material resistance");
+        for(std::size_t i=0;i<count;++i) {
+            lua_rawgeti(L,-1,static_cast<int>(i+1));luaL_checktype(L,-1,LUA_TTABLE);
+            const int entry=lua_gettop(L);
+            lua_getfield(L,entry,"material");luaL_checktype(L,-1,LUA_TSTRING);
+            std::size_t length{};const auto* text=lua_tolstring(L,-1,&length);
+            if(!length || length>=request.materials[i].material.size())
+                luaL_error(L,"material is a nonempty copied label of at most 63 bytes");
+            for(std::size_t n=0;n<length;++n)
+                if(static_cast<unsigned char>(text[n])<32 || static_cast<unsigned char>(text[n])>126)
+                    luaL_error(L,"material labels use printable bytes");
+            std::copy_n(text,length,request.materials[i].material.begin());lua_pop(L,1);
+            request.materials[i].linear=bounded_number(L,entry,"linear",100);
+            lua_pop(L,1);
+        }
+        request.material_count=count;
+    }
+    lua_pop(L,1);
+    if(!request.valid())luaL_error(L,"resistance needs bounded coefficients, ordered positive limits and unique material labels");
     // Same O(1), 100ms lease as held balance. No native operation runs here.
     return result(L,game_of(plugin).input_resistance(plugin.id(),request));
 }

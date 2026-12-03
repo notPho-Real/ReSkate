@@ -199,18 +199,46 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
 // A short resistance lease is tied to an independently supported balance
 // episode. The script selects coefficients, never a body velocity or heading.
 // Native collision loss is credited at the original physics rate.
+struct MaterialResistance {
+    std::array<char,64> material{};
+    float linear{};
+    std::string_view label() const noexcept {
+        for(std::size_t i=0;i<material.size();++i)if(!material[i])return {material.data(),i};
+        return {};
+    }
+};
 struct ResistanceRequest {
     std::uint64_t input_sequence{},balance_episode{};
     skater_control::ResistanceCurve curve{};
+    std::array<MaterialResistance,32> materials{};
+    std::size_t material_count{};
+    bool valid() const noexcept {
+        if(!input_sequence || !balance_episode || !curve.valid() || material_count>materials.size())return false;
+        for(std::size_t i=0;i<material_count;++i) {
+            const auto& entry=materials[i];const auto name=entry.label();
+            if(name.empty() || !std::isfinite(entry.linear) || entry.linear<0 || entry.linear>100)return false;
+            for(char ch:name)if(static_cast<unsigned char>(ch)<32 || static_cast<unsigned char>(ch)>126)return false;
+            for(std::size_t prior=0;prior<i;++prior)if(materials[prior].label()==name)return false;
+        }
+        return true;
+    }
+    skater_control::ResistanceCurve selected_curve(std::string_view label) const noexcept {
+        auto selected=curve;
+        for(std::size_t i=0;i<material_count && i<materials.size();++i)
+            if(materials[i].label()==label){selected.linear=materials[i].linear;break;}
+        return selected;
+    }
 };
 struct ResistanceExecution {
     skater_control::Frame frame{};
     ResistanceRequest request{};
     std::uint64_t valid_until{};
+    skater_control::Frame previous{};
+    std::uint64_t contact_subscription{},previous_material{};
 };
 // Null revokes only this owner's lease; renewal never extends balance itself.
 std::string resistance(std::string_view owner,std::optional<ResistanceRequest> request,std::uint64_t now);
-using ResistanceWriter=bool (*)(const ResistanceExecution&,skater_control::ResistanceBudget&) noexcept;
+using ResistanceWriter=bool (*)(const ResistanceExecution&,skater_control::ResistanceBudget&,std::uint64_t&) noexcept;
 void execute_resistance(std::uintptr_t core,std::uint64_t now,ResistanceWriter writer) noexcept;
 // Internal native lifetime binding for other bounded services. Reading it
 // consumes no input and grants no action admission. Epoch changes on reconfigure.

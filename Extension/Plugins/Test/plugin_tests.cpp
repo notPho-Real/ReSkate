@@ -7323,6 +7323,7 @@ void plugins_read_original_program_intervals() {
     row.contacts.seconds=1.f/60;row.contacts.state=row.contacts.state_after=100;row.contacts.count=1;
     row.contacts.contacts[0]={{1,2,3},{0,1,0},2,1,32,12,1,1,1,1,true,true,true,true};
     row.contacts.contacts[0].surface_revision=9007199254740999ULL;
+    std::copy_n("Metal",6,row.contacts.support_material.begin());
     row.publication={true,1234,103,1,0x8000,0,32,row.motion,row.contacts};
     row.publication.support.state=row.publication.support.state_after=103;
 
@@ -7417,6 +7418,7 @@ void plugins_read_original_program_intervals() {
             assert(c.records[1].world_group==1 and c.records[1].owner_group==1 and c.records[1].bone==2)
             assert(c.records[1].world==nil and c.records[1].owner==nil and c.records[1].store==nil)
             assert(c.records[1].surface_revision=="9007199254740999")
+            assert(c.support_material=="Metal" and c.material_pointer==nil)
             local p=row.publication
             assert(p.known and p.at==1234 and p.state==103 and p.mode==1 and p.contacts==0x8000)
             assert(p.mismatches==32 and p.motion.root_position[1]==44 and p.support.state==103)
@@ -7546,7 +7548,8 @@ void plugins_lease_supported_resistance() {
     Host host(environment,Side::client);
     host.apply({script("resistance_owner",R"(
         local request={input_sequence="18446744073709551615",balance_episode="9007199254740993",
-            soft_limit=22.86,hard_limit=27.94,linear=6,quadratic=.0236,above_limit=.236}
+            soft_limit=22.86,hard_limit=27.94,linear=6,quadratic=.0236,above_limit=.236,
+            materials={{material="Metal",linear=.75},{material="Asphalt",linear=8}}}
         for _,id in {0,"0","01","-1","18446744073709551616"} do
             for _,key in {"input_sequence","balance_episode"} do
                 local bad=table.clone(request);bad[key]=id
@@ -7563,6 +7566,15 @@ void plugins_lease_supported_resistance() {
         assert(not pcall(reskate.input.program_resistance,bad))
         bad=table.clone(request);bad.hard_limit=10
         assert(not pcall(reskate.input.program_resistance,bad))
+        for _,materials in {
+            {{material="",linear=1}},{{material=string.rep("x",64),linear=1}},
+            {{material="Metal\0other",linear=1}},{{material="Metal",linear=-1}},
+            {{material="Metal",linear=1},{material="Metal",linear=2}},
+            table.create(33,{material="Metal",linear=1}),"Metal",
+        } do
+            local bad=table.clone(request);bad.materials=materials
+            assert(not pcall(reskate.input.program_resistance,bad))
+        end
         for i=1,120 do assert(reskate.input.program_resistance(request)) end
     )",R"("input.write","skater.control","input","skater.read")")});
     running(host,"resistance_owner",environment);
@@ -7570,7 +7582,10 @@ void plugins_lease_supported_resistance() {
         environment.fake.input_resistance_owner=="resistance_owner" &&
         environment.fake.input_resistance_request->input_sequence==UINT64_MAX &&
         environment.fake.input_resistance_request->balance_episode==9007199254740993ULL &&
-        environment.fake.input_resistance_request->curve.linear==6,
+        environment.fake.input_resistance_request->curve.linear==6 &&
+        environment.fake.input_resistance_request->material_count==2 &&
+        environment.fake.input_resistance_request->selected_curve("Metal").linear==.75f &&
+        environment.fake.input_resistance_request->selected_curve("Unknown").linear==6,
         "exact support identities and bounded coefficients cross the sandbox without rate-induced lease loss");
     host.apply({script("resistance_release",R"(
         assert(reskate.input.program_resistance(nil))

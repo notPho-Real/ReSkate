@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace dingosdk::skater_control {
 // Pointer-free facts retained at an original physics interval. Group numbers
@@ -23,5 +24,12 @@ struct ContactSample {
     std::uint32_t state{},state_after{};
     std::array<ContactFact,64> contacts{};
     std::size_t count{};
+    // Copied live-grid label for this exact publication; no material pointers.
+    std::array<char,64> support_material{};
+    std::string_view material_label() const noexcept {
+        for(std::size_t i=0;i<support_material.size();++i)
+            if(!support_material[i])return {support_material.data(),i};
+        return {};
+    }
 };
 }

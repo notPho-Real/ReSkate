@@ -93,9 +93,10 @@ std::atomic<bool> resistance_active{};
 ResistanceExecution resistance_lease{};
 skater_control::ResistanceBudget resistance_budget;
 skater_control::Frame resistance_previous{};
+std::uint64_t resistance_material{};
 void reset_resistance() noexcept {
     resistance_active.store(false,std::memory_order_release);
-    resistance_lease={};resistance_budget.reset();resistance_previous={};
+    resistance_lease={};resistance_budget.reset();resistance_previous={};resistance_material=0;
 }
 Capture captured{};
 struct AirStickHold {
@@ -1221,8 +1222,8 @@ std::string resistance(std::string_view owner,std::optional<ResistanceRequest> r
     std::lock_guard lock(mutex);
     if(!program || plugin!=owner)return "no owned resistance program";
     if(!request) {reset_resistance();return {};}
-    if(!request->input_sequence || !request->balance_episode || !request->curve.valid())
-        return "invalid bounded resistance request";
+    if(!request->valid() || (request->material_count && (!program->definition.observe_contacts || !contact_subscription)))
+        return "invalid bounded resistance request or unavailable contact subscription";
     NoBailSkater native{};const auto observed=frame(now,native);
     if(!resistance_owner(*request,observed.action,native,now)) {
         reset_resistance();return "supported resistance ownership changed";
@@ -1231,7 +1232,7 @@ std::string resistance(std::string_view owner,std::optional<ResistanceRequest> r
        resistance_lease.request.input_sequence!=request->input_sequence ||
        resistance_lease.request.balance_episode!=request->balance_episode ||
        !same_resistance_support(resistance_lease.frame,observed.action)) {
-        resistance_budget.reset();resistance_previous={};
+        resistance_budget.reset();resistance_previous={};resistance_material=0;
     }
     // Changing the selected coefficient must not erase native loss accounting.
     resistance_lease={observed.action,*request,now+input::PadOutputs::lifetime_ms};
@@ -1260,9 +1261,11 @@ void execute_resistance(std::uintptr_t core,std::uint64_t now,ResistanceWriter w
         current.sampled_at-resistance_previous.sampled_at>150))resistance_budget.reset();
     // A refused writer cannot leave a speculative post-write speed in the budget.
     auto next=resistance_budget;
-    auto execution=resistance_lease;execution.frame=current;
-    if(!writer(execution,next)) {reset_resistance();return;}
-    resistance_budget=next;resistance_previous=current;
+    auto execution=resistance_lease;execution.frame=current;execution.previous=resistance_previous;
+    execution.contact_subscription=contact_subscription;execution.previous_material=resistance_material;
+    std::uint64_t material{};
+    if(!writer(execution,next,material)) {reset_resistance();return;}
+    resistance_budget=next;resistance_previous=current;resistance_material=material;
 }
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now) {
     std::lock_guard lock(mutex);

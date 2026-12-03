@@ -10,13 +10,7 @@ using native_contacts::Vec;
 using native_contacts::Source;
 using native_contacts::Contact;
 using native_contacts::Snapshot;
-struct SupportMaterial {
-    NoBailSkater owner{};
-    contact_material_read::Material material{};
-    std::uint64_t serial{},sampled_at{};
-    float seconds{};
-    bool valid{};
-};
+using native_contacts::SupportMaterial;
 // Passive support can be read by another native worker only when its current
 // board records still exactly match the completed collision publication.
 // This does not grant a collision-response writer or wallplant ownership.

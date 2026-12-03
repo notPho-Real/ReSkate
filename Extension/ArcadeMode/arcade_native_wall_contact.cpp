@@ -588,32 +588,11 @@ SupportMaterial board_material(const NoBailSkater& owner,std::uint64_t now) noex
         if(!material_permitted.load(std::memory_order_acquire))return {};
         snap=latest_board;
     }
-    if(!snap.valid || snap.owner!=owner || snap.physics_thread!=GetCurrentThreadId() ||
-       !snap.after_valid || snap.state!=100 || snap.state_after!=100 ||
-       now<snap.sampled_at || now-snap.sampled_at>150)return {};
-    namespace m=game::build::v20260929::contact_material;
-    const auto world=pointer(owner.base+rc::game_context_global);
-    if(!world || pointer(owner.entity+m::entity_world)!=world)return {};
-    std::uint32_t packed{};bool found=false;
-    for(std::size_t i=0;i<snap.count;++i) {
-        const auto& hit=snap.contacts[i];
-        if(hit.bone>=4 || hit.normal[1]<.999f)continue;
-        if(!hit.identity_valid || !hit.static_body || !hit.categories_known ||
-           hit.kind==4 || hit.kind==5 || hit.kind==8 || hit.kind==11 ||
-           !current(hit,hit.shape.world))return {};
-        if(found && packed!=hit.packed_material)return {};
-        packed=hit.packed_material;found=true;
-    }
-    if(!found)return {};
-    const auto material=contact_material_read::read(owner.base,world,packed,
-        [](auto at,auto& value){return read(at,value);});
-    if(!material || pointer(owner.base+rc::game_context_global)!=world ||
-       pointer(owner.entity+m::entity_world)!=world)return {};
-    NoBailSkater after{};
-    if(!no_bail_skater(after) || after!=owner)return {};
+    const auto result=native_contacts::flat_support_material(snap,owner,now);
+    if(!result.valid)return {};
     std::lock_guard lock(mutex);
     if(!material_permitted.load(std::memory_order_acquire) || latest_board.serial!=snap.serial)return {};
-    return {owner,*material,snap.serial,snap.sampled_at,snap.seconds,true};
+    return result;
 }
 bool current(const Contact& contact,std::uintptr_t expected_world) noexcept {
     if(!contact.identity_valid||contact.shape.world!=expected_world||contact.body.world!=expected_world)return false;

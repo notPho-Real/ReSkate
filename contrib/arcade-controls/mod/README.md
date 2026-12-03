@@ -287,3 +287,10 @@ progress; this development package still does not enable that incomplete path.
 Failed Casper player/cache cleanup retains ownership for retry and blocks
 fresh playback. Both Casper and Wallplants must be enabled and native-tested
 in this standalone package before owner playtesting.
+
+
+Casper's original surface-dependent drag now uses the shared native contact
+resolver and a Luau-authored material table. Selection occurs on the original
+physics callback, with the existing ordinary fallback for unknown evidence.
+This dependency is implemented and tested offline; phase/scoring integration
+and native acceptance still precede owner-ready packaging.

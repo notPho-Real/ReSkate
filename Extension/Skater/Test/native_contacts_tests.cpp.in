@@ -91,6 +91,7 @@ void fingerprints(bool components) {
     using test_io::put;const auto base=test_io::owner.base;
     for(const auto& pin:c::board_contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:b::contracts)put(base+pin.rva,pin.bytes);
+    for(const auto& pin:game::build::v20260929::contact_material::contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:game::build::v20260929::physics_owner::contracts)put(base+pin.rva,pin.bytes);
     if(components)for(const auto& pin:game::build::v20260929::physics_owner::component_contracts)put(base+pin.rva,pin.bytes);
     for(const auto& pin:{game::build::v20260929::remote_collision::shape_valid,
@@ -132,6 +133,91 @@ void owner_fixture() {
     test_io::put(world+po::generations_end,std::uintptr_t{0x733040});
     test_io::put(0x730008,std::uint32_t{7});test_io::put(0x73301c,std::uint32_t{9});
     test_io::put(0x731000,std::uint8_t{128});test_io::put(0x732038,std::uint64_t{0x123456780000});
+}
+void material_checks(std::uint64_t subscription) {
+    using test_io::put;
+    namespace v=game::build::v20260929::native_vfx;
+    namespace cm=game::build::v20260929::contact_material;
+    namespace rc=game::build::v20260929::remote_collision;
+    const auto saved=test_io::bytes;const auto owner=test_io::owner;
+    const auto base=owner.base;
+    constexpr std::uintptr_t grid=0x800000,data=0x810000,index=0x820000,properties=0x830000,
+        list=0x840000,reference=0x850000,object=0x860000,enumeration=0x870000,name=0x880000;
+    fixture();
+    put(base+rc::game_context_global,world);put(owner.entity+cm::entity_world,world);
+    put(base+v::materials_offset,std::uint32_t{0x1000});
+    put(world+0x1000+v::materials_ready,std::uint8_t{1});put(world+0x1000+v::materials_grid,grid);
+    put(grid+v::grid_data,data|std::uintptr_t{4});
+    put(data+v::grid_index_table,index);put(index-4,std::uint32_t{2});
+    put(index,std::uint32_t{1});put(index+4,std::uint32_t{0});
+    put(data+cm::properties,properties);put(properties-4,std::uint32_t{2});
+    put(properties+cm::row_size,list);put(list-4,std::uint32_t{1});
+    put(list,reference);put(reference,object|std::uintptr_t{4});
+    put(object+cm::object_type,base+cm::gameplay_type);
+    put(object+cm::material_enum,enumeration);put(enumeration+cm::object_type,base+cm::enum_type);
+    put(enumeration+cm::enum_name,name);put(enumeration+cm::enum_value,std::uint32_t{11});
+    const char label[]="Metal";for(std::size_t i=0;i<sizeof(label);++i)put(name+i,label[i]);
+    put(records+cm::packed_other,std::uint32_t{32});
+    test_io::callback(board,1.f/60,nullptr);
+    const auto snap=service::riding_support(subscription,owner,test_io::clock);
+    const auto material=service::flat_support_material(snap,owner,test_io::clock);
+    check(material.valid && material.material.label()=="Metal" && material.material.row==1 &&
+        material.serial==snap.serial,"support label uses actual live-grid remapping and original publication");
+    check(service::sample(subscription,owner,test_io::clock).material_label()=="Metal",
+        "original physics history copies the material label without native addresses");
+    check(service::support_material(subscription,owner,test_io::clock).material.label()=="Metal",
+        "native physics writer rechecks its own subscription before selecting coefficients");
+    const auto unused=service::acquire();
+    check(unused && !service::support_material(unused,owner,test_io::clock).valid,
+        "a new material reader cannot inherit another subscription's original contact");
+    service::release(unused);
+    check(!service::support_material(unused,owner,test_io::clock).valid,
+        "released material subscription cannot authorize resistance");
+    for(unsigned fault=0;fault<15;++fault) {
+        auto bad=snap;auto expected=owner;auto now=test_io::clock;
+        switch(fault) {
+        case 0:bad.valid=false;break;
+        case 1:bad.source=service::Source::rig;break;
+        case 2:bad.serial=0;break;
+        case 3:++expected.entity;break;
+        case 4:++bad.physics_thread;break;
+        case 5:bad.after_valid=false;break;
+        case 6:bad.state_after=103;break;
+        case 7:now+=151;break;
+        case 8:--now;break;
+        case 9:bad.contacts[0].normal={0,.998f,0};break;
+        case 10:bad.contacts[0].bone=4;break;
+        case 11:bad.contacts[0].categories_known=false;break;
+        case 12:bad.contacts[0].static_body=false;break;
+        case 13:bad.contacts[0].kind=8;break;
+        case 14:bad.count=2;bad.contacts[1]=bad.contacts[0];bad.contacts[1].packed_material=96;break;
+        }
+        check(!service::flat_support_material(bad,expected,now).valid,
+            "invalid, foreign, stale, non-flat or ambiguous support cannot select material policy");
+    }
+    test_io::thread=2;
+    check(service::sample(subscription,owner,test_io::clock).known &&
+        service::sample(subscription,owner,test_io::clock).material_label().empty(),
+        "cross-worker corroborated contacts do not forge same-thread material evidence");
+    test_io::thread=1;
+    const auto valid=test_io::bytes;
+    put(owner.entity+cm::entity_world,std::uintptr_t{99});
+    check(!service::flat_support_material(snap,owner,test_io::clock).valid,"entity/world mismatch rejects material");
+    test_io::bytes=valid;
+    test_io::during_read=[&](std::uintptr_t at) {
+        if(at!=enumeration+cm::enum_name)return;
+        test_io::during_read={};put(index,std::uint32_t{0});
+    };
+    check(!service::flat_support_material(snap,owner,test_io::clock).valid,"changed live material mapping is not retained");
+    test_io::bytes=valid;
+    test_io::during_read=[&](std::uintptr_t at) {
+        if(at!=enumeration+cm::enum_name)return;
+        test_io::during_read={};test_io::callback(board,1.f/60,nullptr);
+    };
+    check(!service::sample(subscription,owner,test_io::clock).known,
+        "a new original publication during material resolution invalidates the entire copied observation");
+    test_io::bytes=saved;
+    test_io::callback(board,1.f/60,nullptr);
 }
 void query_owner_checks(bool components) {
     using test_io::put;
@@ -401,6 +487,7 @@ int main(int argc,char** argv) {
         value=service::riding_support(passive,test_io::owner,test_io::clock);
         check(value.valid && value.seconds==1.f/static_cast<float>(rate),"preserve original native cadence");
     }
+    material_checks(passive);
     auto foreign=test_io::owner;foreign.context++;
     check(!service::riding_support(passive,foreign,test_io::clock).valid,"foreign owner refused");
     test_io::owner_available=false;

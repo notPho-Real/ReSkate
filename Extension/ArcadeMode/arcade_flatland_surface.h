@@ -24,14 +24,7 @@ public:
         if(!frame.valid || frame.physics_step<=previous_.physics_step) return {};
         const auto previous=previous_;const auto serial=serial_;
         previous_=frame;serial_=support.serial;
-        const auto& owner=support.owner;
-        if(!previous.valid || previous.owner!=frame.owner || previous.owner_generation!=frame.owner_generation ||
-           !support.valid || !support.serial || support.serial==serial ||
-           owner.base!=frame.owner.base || owner.entity!=frame.owner.entity ||
-           owner.core!=frame.owner.core || owner.context!=frame.owner.context || owner.rig!=frame.owner.rig ||
-           support.sampled_at<previous.sampled_at || support.sampled_at>frame.sampled_at ||
-           frame.sampled_at-previous.sampled_at>150 ||
-           !std::isfinite(support.seconds) || std::abs(support.seconds-frame.physics_seconds)>1e-6f)return {};
+        if(!native_contacts::same_material_step(support,previous,frame,serial))return {};
         const auto kind=flatland_surface_kind(support.material.label());
         return {kind,frame.owner,frame.owner_generation,frame.contact_generation,frame.physics_step,
             kind!=FlatlandSurface::unknown};

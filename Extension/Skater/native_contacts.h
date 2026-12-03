@@ -1,8 +1,10 @@
 #pragma once
 #include "no_bail.h"
 #include "Engine/Game/Skater/contact_sample.h"
+#include "Engine/Game/Skater/native_control_state.h"
 #include "Engine/Game/World/body_hit_identity.h"
 #include "Engine/Game/World/surface_probe.h"
+#include "Engine/Game/World/contact_material_read.h"
 #include <array>
 
 // Authenticated native contact observations. No action, collision response,
@@ -44,6 +46,30 @@ struct Snapshot {
     std::array<std::array<float,4>,24> pose_before{};
     bool pose_before_valid{};
 };
+struct SupportMaterial {
+    NoBailSkater owner{};
+    contact_material_read::Material material{};
+    std::uint64_t serial{},sampled_at{};
+    float seconds{};
+    bool valid{};
+};
+// Internal, read-only resolver for a completed original board publication.
+// The caller fences its subscription/publication before and after this read.
+// Only current static flat wheel support on the producing physics thread is
+// eligible; labels are resolved through the live world's authenticated grid.
+SupportMaterial flat_support_material(const Snapshot&,const NoBailSkater&,std::uint64_t now) noexcept;
+SupportMaterial support_material(std::uint64_t subscription,const NoBailSkater&,std::uint64_t now) noexcept;
+inline bool same_material_step(const SupportMaterial& support,const skater_control::Frame& previous,
+        const skater_control::Frame& current,std::uint64_t previous_serial) noexcept {
+    const auto& owner=support.owner;
+    return previous.valid && current.valid && current.physics_step>previous.physics_step &&
+        previous.owner==current.owner && previous.owner_generation==current.owner_generation &&
+        support.valid && support.serial && support.serial!=previous_serial &&
+        skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig}==current.owner &&
+        support.sampled_at>=previous.sampled_at && support.sampled_at<=current.sampled_at &&
+        current.sampled_at>=previous.sampled_at && current.sampled_at-previous.sampled_at<=150 &&
+        std::isfinite(support.seconds) && std::abs(support.seconds-current.physics_seconds)<=1e-6f;
+}
 inline bool same_riding_contact_records(const Snapshot& published,const Snapshot& current) noexcept {
     if(!published.valid || !published.after_valid || !current.valid || !current.after_valid ||
        published.source!=Source::board || current.source!=Source::board ||
