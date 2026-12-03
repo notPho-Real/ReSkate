@@ -107,7 +107,11 @@ function Input:poll(rows,status,prefix)
         local request=Policy.parameters()
         request.operation="submit";request.session=self.binding.session;request.epoch=self.binding.epoch
         request.sequence=claimed.sequence;request.step=claimed.current.step;request.control=12
-        request.valid_until=claimed.at+150;request.cancel_controls=0x3e330
+        -- The source physics step usually predates the controller edge. Its
+        -- maximum age is independent of the edge's lifetime; neither may renew
+        -- the other. AC14's 12 ms offset otherwise requested a 162 ms snapshot.
+        request.valid_until=math.min(claimed.at,claimed.current.sampled_at)+150
+        request.cancel_controls=0x3e330
         local receipt,reason=self.motion(request)
         if receipt then
             if receipt.sequence~=claimed.sequence then return false,"native contact request changed" end

@@ -911,8 +911,9 @@ int hold(lua_State* L) {
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");
     need(L,plugin,"skater.control","reskate.input.program_status");
-    const auto value=game_of(plugin).input_program_status(plugin.id());
-    if(!value){lua_pushnil(L);return 1;}
+    std::string why;
+    const auto value=game_of(plugin).input_program_status(plugin.id(),&why);
+    if(!value){lua_pushnil(L);if(why.empty())lua_pushnil(L);else lua_pushlstring(L,why.data(),why.size());return 2;}
     lua_createtable(L,0,9);
     field_bool(L,"enabled",value->enabled);identity(L,"session",value->session);
     identity(L,"samples",value->samples);identity(L,"matches",value->matches);identity(L,"requests",value->requests);

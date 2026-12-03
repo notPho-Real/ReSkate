@@ -1395,8 +1395,10 @@ struct FakeGame final : Game {
         input_program = std::move(value);
         return {};
     }
-    std::optional<dingosdk::control_program::Status> input_program_status(std::string_view plugin) override {
+    std::string input_program_refusal;
+    std::optional<dingosdk::control_program::Status> input_program_status(std::string_view plugin,std::string* why) override {
         ++input_program_reads;
+        if(why)*why=input_program_refusal;
         return plugin == input_program_owner ? input_program_result : std::nullopt;
     }
     std::optional<bool> gameplay_option(std::string_view name) override { return name == "example" ? std::optional<bool>{true} : std::nullopt; }
@@ -8214,6 +8216,17 @@ void plugins_compile_bounded_input_programs() {
         )",R"("input.write","skater.control")")});
         running(invalid,"invalid_grab",invalid_environment);
         check(!invalid_environment.fake.input_program_writes,"unsupported names and raw native IDs are refused");
+    }
+    {
+        TestEnvironment revoked_environment;Host revoked(revoked_environment,Side::client);
+        revoked_environment.fake.input_program_refusal="native physics owner observation changed";
+        revoked.apply({script("revoked_program",R"(
+            local value,why=reskate.input.program_status()
+            assert(value==nil and why=="native physics owner observation changed")
+        )",R"("input.write","skater.control")")});
+        running(revoked,"revoked_program",revoked_environment);
+        check(revoked_environment.fake.input_program_reads==1,
+            "the existing permission-gated status call preserves the native revocation");
     }
     host.apply({script("native_program", definition + R"(
         assert(reskate.input.program(definition()))

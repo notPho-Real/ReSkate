@@ -2,13 +2,17 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
-The exact `c380bb88` build passed full CI `47111569584`. AC13 proved
-standalone activation and lossless controller capture, but did not accept
-Wallplant or Casper gameplay: contact admission was refused, and the Casper
-runner stopped at its balance-observation prerequisite. Both remain mandatory
-enabled, physical, standalone-plugin acceptance gates. See [current evidence](STATUS.md)
-for exact DLL/package identities and the distinction between runtime and harness
-failures. Ground RT Switch is the only agreed mechanic deferral.
+The exact `f4551ac1` candidate passed full CI `47127458201`. AC14 retained
+all 10,598 controller records in each mechanic trial. Wallplant refused its
+original motion observation; capture exposed a request exceeding that snapshot's
+deadline. Lua now caps both snapshot and physical-edge lifetimes without weakening
+SDK checks.
+Casper entry was withheld after native input ownership was lost during Manual
+preparation. The existing permission-gated status API now preserves its exact
+revocation reason through Lua cleanup. These subsequent changes are offline-tested,
+not native-accepted. Both mechanics remain mandatory enabled, physical,
+standalone-plugin gates. See [current evidence](STATUS.md) for exact identities,
+physical results and restored rollback. Ground RT Switch alone is deferred.
 
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is

@@ -77,6 +77,20 @@ for _,hz in {30,60,120} do
     f.phase="cancelled";f.state="refused";check(f.poll());check(not f.input:busy())
     f.input:stop();check(f.cancels==1)
 end
+-- Exercise unsynchronised controller/physics clocks, including AC14's 12 ms
+-- source age. The SDK permits at most 150 ms from each original observation.
+for _,hz in {30,60,120} do
+    for _,offset in {1,12,math.floor(1000/hz)} do
+        local f=fixture(hz)
+        f.now+=offset;f.edge("1")
+        check(f.poll());check(#f.requests==1)
+        local r=f.requests[1]
+        check(r.valid_until==1150 and r.valid_until-f.native.sampled_at<=150)
+        check(r.valid_until<=f.events[1].at+150 and r.valid_until>f.now)
+    end
+    local f=fixture(hz);f.edge("1");f.advance()
+    check(f.poll());check(f.requests[1].valid_until==1150)
+end
 for _,mutate in {
     function(f,row) row.origin.airborne=false;row.origin.state=100 end,
     function(f,row) row.claimed=true end,

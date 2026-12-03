@@ -162,14 +162,14 @@ end
 
 function Program:status()
     if not self.active then return nil end
-    local receipt = self.input.program_status()
+    local receipt, why = self.input.program_status()
     if receipt == nil or not receipt.enabled then
         -- Focus, map or owner changes require explicit reacquisition. Never
         -- synthesize a fresh edge by reinstalling a held controller every frame.
         -- Release owner-scoped query/camera state even if the input service
         -- already revoked its program. Keep failed cleanup visible and block
         -- reacquisition; discarding Lua handles alone does not release leases.
-        self:fail("native input ownership was lost")
+        self:fail(why or "native input ownership was lost")
         return nil
     end
     return receipt

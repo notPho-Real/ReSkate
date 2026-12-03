@@ -59,7 +59,8 @@ input::PressClaims<PressRecord,18> presses{press_channels(),0,2};
 std::mutex mutex;
 std::atomic<unsigned> selected{no_controller};
 std::shared_ptr<const Compiled> program;
-std::string plugin;
+std::string plugin,revoked_plugin;
+const char* revocation{};
 std::uint64_t reservation{},session{},ticket{},grab_service{},held_service{},contact_subscription{};
 NoBailSkater rider{};
 std::uint64_t rider_generation{};
@@ -476,7 +477,7 @@ control_observer::ControlFrames frame(std::uint64_t now,NoBailSkater& owner) noe
     const auto sample=control_observer::sample(owner);
     return control_observer::control_frames(now,owner,sample);
 }
-void clear_locked() noexcept {
+void clear_locked(const char* why="native input was released") noexcept {
     selected.store(no_controller);
     native_contacts::release(contact_subscription);contact_subscription=0;
     actor::release_session(session);
@@ -488,6 +489,9 @@ void clear_locked() noexcept {
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
     air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
+    // Retain the first causal loss for this plugin after releasing all live
+    // authority. Repeated cleanup must not overwrite it with a generic release.
+    if(program){revoked_plugin=std::move(plugin);revocation=why;}
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};reset_push();
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -497,9 +501,15 @@ void clear_locked() noexcept {
 bool current_locked() noexcept {
     return program && input::pad_outputs().owns(plugin,program->definition.controller,reservation);
 }
+const char* rider_refusal(const skater_control::Frame& observed,const NoBailSkater& owner) noexcept {
+    if(!observed.valid)return "native owner observation is unavailable";
+    if(owner!=rider)return "native player ownership changed";
+    if(observed.owner!=key(rider))return "native published owner identity changed";
+    if(observed.owner_generation!=rider_generation)return "native owner episode changed";
+    return nullptr;
+}
 bool same_rider(const skater_control::Frame& observed,const NoBailSkater& owner) noexcept {
-    return observed.valid && owner==rider && observed.owner==key(rider) &&
-        observed.owner_generation==rider_generation;
+    return !rider_refusal(observed,owner);
 }
 void refresh_turn_reservation(const skater_control::Frame& current,std::uint64_t now) noexcept {
     expire_turn_reservation(now);
@@ -603,14 +613,17 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     std::lock_guard lock(mutex);
     if(!program)return;
     const auto& current=observation.frame;
-    if(observation.wipeout || !same_rider(current,observation.owner) ||
-       !current.physics_step || current.physics_step<gesture_step) {clear_locked();return;}
+    if(observation.wipeout){clear_locked("native physics reported a wipeout");return;}
+    if(const auto why=rider_refusal(current,observation.owner)){clear_locked(why);return;}
+    if(!current.physics_step || current.physics_step<gesture_step) {
+        clear_locked("native physics step ordering changed");return;
+    }
     // Configuration may bind the frame after the observer publishes it but
     // before its listener dispatch completes. That same frame neither revokes
     // a new owner nor advances playback for a second time.
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
-    if(rate<10 || rate>1000) {clear_locked();return;}
+    if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
     if(pending_balance.match && !same_grab_flight(pending_balance.origin,current))pending_balance={};
     if(rail_release.pressed_at)rail_release.observe(skater_control::RailObservation::from_frame(current));
     rail.observe(current);
@@ -914,7 +927,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     rail.observe(observed.binding);neutral_delivery={};
     if(held_service)held::tick(held_service,owner_now.base,true);
     native_contacts::release(contact_subscription);contact_subscription=acquired_contacts;
-    plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
+    plugin=owner;revoked_plugin.clear();revocation=nullptr;
+    program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
@@ -938,14 +952,15 @@ void release(std::string_view owner) noexcept {
     std::lock_guard lock(mutex);
     if(program && plugin==owner)clear_locked();
 }
-void cancel_all() noexcept {std::lock_guard lock(mutex);clear_locked();}
+void cancel_all() noexcept {std::lock_guard lock(mutex);clear_locked("native input lifecycle ended");}
 void tick(std::uint64_t now,bool permitted) noexcept {
     if(selected.load()==no_controller)return;
     std::lock_guard lock(mutex);
     if(!program)return;
-    if(!permitted || !current_locked()){clear_locked();return;}
+    if(!permitted){clear_locked("native gameplay input is no longer permitted");return;}
+    if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
-    if(!same_rider(observed.binding,owner_now)){clear_locked();return;}
+    if(const auto why=rider_refusal(observed.binding,owner_now)){clear_locked(why);return;}
     // Report expiry even while physics is paused; a client tick never executes
     // the queued write or restores the physical input claim.
     if(air_motion_pending.load(std::memory_order_relaxed) && now>=air_motion.request.valid_until) {
@@ -957,7 +972,8 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     actor::tick(session,true); // Asset discovery stays on the client thread.
     if(grab_service)grabs::tick(grab_service,true);
     if(held_service)held::tick(held_service,rider.base,true);
-    if(!actor::available(session) || (grab_service && !grabs::available(grab_service)))clear_locked();
+    if(!actor::available(session))clear_locked("native action service became unavailable");
+    else if(grab_service && !grabs::available(grab_service))clear_locked("native grab service became unavailable");
 }
 std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept {
     std::lock_guard lock(mutex);
@@ -969,9 +985,13 @@ std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcep
     return Binding{session,physics_history.tail_cursor().epoch,rider_generation,
         program->definition.controller,key(rider)};
 }
-std::optional<Status> status(std::string_view owner) noexcept {
+std::optional<Status> status(std::string_view owner,std::string* why) noexcept {
     std::lock_guard lock(mutex);
-    if(!program || plugin!=owner)return std::nullopt;
+    if(why)why->clear();
+    if(!program || plugin!=owner) {
+        if(why && !program && revoked_plugin==owner && revocation)*why=revocation;
+        return std::nullopt;
+    }
     auto result=progress;
     result.decision_dependency=pending_decision.dependency;
     result.delivery=actor::delivery(rider,ticket);
@@ -1617,9 +1637,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(controller!=selected.load())return;
     std::lock_guard lock(mutex);
     if(!program || controller!=program->definition.controller)return;
-    if(!permitted || !physical || !current_locked()){clear_locked();return;}
+    if(!permitted){clear_locked("original controller input is no longer permitted");return;}
+    if(!physical){clear_locked("original controller input became unavailable");return;}
+    if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
-    if(!same_rider(observed.binding,owner_now)){clear_locked();return;}
+    if(const auto why=rider_refusal(observed.binding,owner_now)){clear_locked(why);return;}
     expire_turn_reservation(now);
     gesture_observation_current=observed.action.valid;
     const bool supported=push_support(observed.action);
@@ -1638,7 +1660,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     captured.controls=digital;
     ++progress.samples;
     const bool continuous=journal.advance(now);
-    if(!continuous){clear_locked();return;}
+    if(!continuous){clear_locked("original controller timestamp ordering changed");return;}
     if(!baselined) {
         previous=raw;direction=digital.direction;baselined=true;return;
     }

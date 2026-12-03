@@ -1,6 +1,44 @@
 # Arcade Controls integration status
 
-## Current mandatory mechanic checkpoint — 2026-12-03
+## Current mandatory mechanic checkpoint — AC14, 2026-12-03
+
+**Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
+
+Native-tested source: `f4551ac117d1a8a1ceaf58fe7fb0dd09a0f6a09b`.
+[Full CI 47127458201](https://github.com/notPho-Real/ReSkate/actions/runs/47127458201)
+passed all required Windows, integration and packaging gates. Runtime artifact
+`15738824232`; Deck artifact `15739517674`. DLL SHA-256:
+`ee2ee7731fcbbffa8b9fd76b2d14f6e98084cffa5c840d680d06585d1a4dbcc9`
+(50,393,088 bytes). Installer SHA-256:
+`cf3383fa601bc6d6b19d1e17bb9af11da7296dcd3f2de6d5f892852fb2e8f305`.
+Public plugin ZIP: `7faa91a2ec8f8869a0bf70648c331de7ad501871a2b3ca0e4f07ee31cd02cb46`.
+AC14 used the same gameplay with bounded read-only observation:
+`1901d7551cfaf96dbfc38f5c414ca4ee562cae812bae723de75166ed09ddbb2b`.
+The historical C++ mode remained OFF; Mega Park and the native 30 Hz step were authenticated.
+
+| Operation | Native evidence | Result / next action |
+|---|---|---|
+| Setup | First stock remount was masked by an inadvertently opened menu. Screenshot confirmed it; closing the menu and remounting at the retained position established native ground support. | Runner state mismatch corrected without a runtime rebuild or repeated teleport. |
+| Wallplant | Native Ollie/AIR and fresh airborne A; 10,598/10,598 controller records, zero drops/overflow. Specific refusal: `original motion observation is unavailable`. | No plant/rebound accepted. The retained source step preceded A by 12 ms; Lua's edge+150 ms deadline exceeded the independent snapshot limit. The subsequent source correction caps both deadlines, leaving SDK geometry and ownership checks unchanged. |
+| Casper | Original Manual preparation reached native one-truck support, but the program lost ownership before a valid balance-meter episode. All 10,598 controller records retained with zero drops/overflow. | Entry gate withheld X/Y. No Casper entry, sustained balance, continuation or bank accepted. Preserve the native revocation reason through the existing permission-gated status API before another focused trial. |
+| Cleanup | Normal close; exact original DLL, preferences, score pack and plugin metadata restored. Experimental plugin archived and inactive; all 231 recovery snapshots preserved. | Independent preservation verified; hardware authority revoked. |
+
+Closure SHA-256:
+`54c4043629630e724e69b55a8d33e94b301c557c9c9d2c703ff8f3e4c67458eb`.
+Final preservation SHA-256:
+`ab053822d206ded4f0f5b2b73c1b84f55db4956bb9e4d71f1b5a1c7e501c576f`.
+Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+
+The next source passes 75,946 production input-program checks, 425 Wallplant
+input/receipt checks, composed Manual/Casper/Flip tests at 30/60/120 Hz and
+20,724 package presentation/lifecycle checks. Changed plugin API/test objects
+compile with warnings as errors. Windows compilation and native acceptance of
+these subsequent changes are pending. This does not relax physical thresholds,
+accept a model score as a native bank, or defer either mandatory mechanic.
+Direct ground RT Switch remains the only agreed major mechanic deferral.
+
+## Previous mandatory mechanic checkpoint — AC13
 
 **Owner-playtest readiness: blocked. Wallplants and Casper are mandatory.**
 

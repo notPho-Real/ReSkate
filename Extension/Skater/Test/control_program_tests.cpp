@@ -514,6 +514,33 @@ void air_motion_cases() {
         result.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
         result.hold_ms=160;return result;
     };
+    // AC14: a controller edge follows its source step. A full edge lifetime
+    // would extend the separate snapshot lifetime; cap both, never renew either.
+    {
+        auto motion=prepare();
+        program::PreparedMotionRequest request{motion.binding,motion.control,motion.sequence,
+            motion.step,270,motion.cancel_controls}; // step110, physical press120
+        check(program::queue_prepared_motion("flight",request,prepared_parameters(),120)==
+            "original motion observation is unavailable","edge deadline cannot extend original motion age");
+        request.valid_until=260;
+        check(program::queue_prepared_motion("flight",request,prepared_parameters(),120).empty(),
+            "the same original input queues within both independent deadlines");
+    }
+    for(unsigned fault=0;fault<6;++fault) {
+        (void)prepare();
+        const char* expected{};
+        if(fault==0){program::tick(121,false);expected="native gameplay input is no longer permitted";}
+        if(fault==1){program::observe(0,std::nullopt,121,true);expected="original controller input became unavailable";}
+        if(fault==2){program::observe(0,neutral,119,true);expected="original controller timestamp ordering changed";}
+        if(fault==3){fixture::step(121,60,true);expected="native physics reported a wipeout";}
+        if(fault==4){++fixture::observed.owner_generation;program::tick(121,true);expected="native owner episode changed";}
+        if(fault==5){program::release("flight");expected="native input was released";}
+        std::string why;
+        check(!program::status("flight",&why) && why==expected,"program retains its exact ownership-loss reason");
+        check(!program::status("unrelated",&why) && why.empty(),"another plugin cannot observe ownership-loss details");
+        program::release("flight");
+        check(!program::status("flight",&why) && why==expected,"repeated cleanup preserves the first revocation");
+    }
     // Preserve the first refusal through the plugin boundary. This distinguishes
     // stale evidence from a competing native action without relaxing admission.
     for(unsigned fault=0;fault<5;++fault) {

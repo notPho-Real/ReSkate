@@ -1527,8 +1527,8 @@ public:
         if(!control_observer::start(base_))return "native control observation unavailable";
         return control_program::configure(plugin,std::move(*definition),GetTickCount64());
     }
-    std::optional<control_program::Status> input_program_status(std::string_view plugin) override {
-        return control_program::status(plugin);
+    std::optional<control_program::Status> input_program_status(std::string_view plugin,std::string* why) override {
+        return control_program::status(plugin,why);
     }
     std::optional<control_program::Press> input_program_press(std::string_view plugin,unsigned control,
             std::uint64_t sequence,bool claim,bool next) override {

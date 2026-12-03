@@ -1404,7 +1404,7 @@ public:
     enum class InputProgramPreparation { loading, ready, unavailable };
     virtual InputProgramPreparation prepare_input_program() { return InputProgramPreparation::unavailable; }
     virtual std::string configure_input_program(std::string_view, std::optional<control_program::Definition>) { return unavailable; }
-    virtual std::optional<control_program::Status> input_program_status(std::string_view) { return std::nullopt; }
+    virtual std::optional<control_program::Status> input_program_status(std::string_view,std::string* = nullptr) { return std::nullopt; }
     virtual std::optional<control_program::Press> input_program_press(std::string_view,unsigned,std::uint64_t,bool,bool) { return std::nullopt; }
     virtual std::optional<control_program::StepPage> input_program_steps(std::string_view,std::optional<control_program::StepCursor>) { return std::nullopt; }
     virtual std::string input_resistance(std::string_view,std::optional<control_program::ResistanceRequest>) { return unavailable; }

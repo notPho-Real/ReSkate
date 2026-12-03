@@ -350,7 +350,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
 void release(std::string_view owner) noexcept;
 void cancel_all() noexcept;
 void tick(std::uint64_t now,bool permitted) noexcept;
-std::optional<Status> status(std::string_view owner) noexcept;
+std::optional<Status> status(std::string_view owner,std::string* why=nullptr) noexcept;
 // Original outer native controller reads only. No Lua callback runs here.
 // Observation precedes output masking; synthetic replacements are never input.
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,

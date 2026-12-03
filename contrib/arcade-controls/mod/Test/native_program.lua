@@ -7,6 +7,7 @@ local animation={game_clips=function() return nil,"loading" end,info=function() 
     controlled_frame=function() error("no phase") end,end_controlled=function() error("no phase") end,
     join=function() error("no phase") end}
 local calls, reads, accepted = {}, 0, true
+local native_refusal
 local receipt={enabled=true,activation_cursor="0",physics_cursor={session="1",epoch="1",after="0"}}
 local api = {
     program = function(definition)
@@ -14,7 +15,7 @@ local api = {
         if not accepted then return false, "another native action session is active" end
         return true
     end,
-    program_status = function() reads += 1; return receipt end,
+    program_status = function() reads += 1; return receipt, native_refusal end,
     program_press = function() return nil end,
     program_decide = function() error("no physical command") end,
     program_hold = function() return true end,
@@ -99,7 +100,9 @@ assert(not instance:start(2) and #calls == count)
 receipt = {enabled=true, delivery="requested", requests="1", action_ticket="9007199254740993"}
 assert(instance:status() == receipt and receipt.delivery == "requested")
 receipt = nil
+native_refusal = "original controller timestamp ordering changed"
 assert(instance:status() == nil and not instance.active)
+assert(instance.failure == native_refusal, "native revocation survives owned Lua cleanup")
 assert(instance:status() == nil and #calls == count+1 and calls[#calls].definition==nil,
     "owner loss releases once without automatic held-input replay")
 assert(instance:stop() and calls[#calls].definition == nil)

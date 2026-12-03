@@ -255,6 +255,10 @@ Original pad output becomes available on release. Asset discovery stays on the
 existing client maintenance callback.
 
 reskate.input.program_status() returns nil for another owner or no program.
+When the caller's own program was revoked, its second result explains the first
+native ownership loss. Repeated cleanup preserves that reason; acquisition starts
+a new lifetime. Another plugin cannot read it. This is a refusal receipt, not
+permission to reacquire automatically or replay held input.
 Otherwise it returns enabled, decimal-string session, samples, matches, requests,
 input_sequence and action_ticket; numeric input_at (milliseconds); and delivery.
 Exact identities never pass through floating-point Lua numbers.
