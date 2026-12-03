@@ -31,7 +31,13 @@ for episode,events in cases.drag do
         checks+=1
     end
 end
-print(checks.." Casper admission/material/drag comparisons passed; native execution remains separate")
+for i,event in cases.selection do
+    local phase,result=Casper.select(event.phase,event.context,event.request,event.clips)
+    assert(result==event.result,"phase disposition mismatch "..i..": "..result.." vs "..event.result)
+    assert((result~="selected" and phase==nil) or phase==event.selected,"phase selection mismatch "..i)
+    checks+=1
+end
+print(checks.." Casper admission/material/drag/selection comparisons passed; native execution remains separate")
 """
 path=args.output/"casper-parity.luau";path.write_text(source)
 result=subprocess.run([str(args.luau_runner),str(path)],text=True,capture_output=True)

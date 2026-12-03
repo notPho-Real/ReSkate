@@ -41,6 +41,11 @@ translation units compile locally; Windows fixture execution and native plugin
 use remain pending. Permission denial, foreign/stale tickets, exact 64-bit
 identities and phase receipt mismatch are explicit regression cases.
 
+Casper branch selection has also moved into Luau, with 720 comparisons against
+the retained state machine. Admission, drag and selection total 5,040 passing
+checks. The selected phase still requires native physical/playback admission
+before any completion or scoring claim.
+
 ## Architecture cover note
 
 Alternative control systems need physical input history and native action

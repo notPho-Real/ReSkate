@@ -86,6 +86,9 @@ else()
     target_compile_options(dingosdk_control_wallplant_reference PRIVATE -ffp-contract=off)
 endif()
 
+target_sources(dingosdk_control_casper_reference PRIVATE "${PROJECT_SOURCE_DIR}/Extension/AnimationStudio/anim_core.cpp")
+target_link_libraries(dingosdk_control_casper_reference PRIVATE dingosdk_json)
+
 if(MSVC)
     target_compile_options(dingosdk_control_casper_reference PRIVATE /fp:strict)
 else()

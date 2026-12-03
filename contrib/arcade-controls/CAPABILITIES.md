@@ -67,6 +67,13 @@ Casper balance admission and material-drag policy are similarly ported with
 Manual dynamics remain the governing balance model; the native animation and
 physical-pose coordinator is not connected.
 
+The Luau selector additionally matches 720 retained-state-machine cases for
+entry, flip exit and direct return: correct balanced branches, original owner/
+contact/action generations, unavailable playback and missing clips. Combined
+with the existing support/drag cases, 5,040 comparisons pass. It returns a phase
+selection only; native execution, input consumption and trick credit remain
+separate responsibilities.
+
 The physical Wallplant caller now reuses the generic orientation-target origin
 composition helper. The original admission checks and calculated targets are
 unchanged; production wrapper fixtures verify rigid scene transformations.

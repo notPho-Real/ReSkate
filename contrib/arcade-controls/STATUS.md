@@ -88,6 +88,12 @@ exclusion are covered by the actual production bridge replay: 21 checks pass.
 Both changed API/plugin-fixture translation units compile locally; full Windows
 permission and host-fixture execution remains pending.
 
+Casper branch selection is now in Luau too: Manual entry, held flip exit and
+direct return preserve the retained branch/context/generation checks. The actual
+C++ state machine supplies 720 additional comparisons, including unavailable
+playback and missing clips; all 5,040 admission/material/drag/selection checks
+pass. Selection itself neither claims input nor credits a completed trick.
+
 This does not enable Casper by itself. Its Luau phase/pose policy, physical
 balance/drag connection and native scoring continuation remain required.
 Wallplant contact/hold/rebound connection also remains required. Both are

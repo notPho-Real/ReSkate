@@ -37,8 +37,8 @@ the historical C++ mode disabled.
 The Wallplant qualification/response policy has been ported and compared offline
 with the retained implementation. It is not connected to native plant/hold/rebound
 execution yet and is excluded from the activation-isolation ZIP until connected.
-Casper balance admission, material selection and per-step drag match the retained
-policy in 4,320 offline comparisons. Native slowdown is credited rather than
+Casper balance admission, material selection, per-step drag and branch selection
+match the retained policy in 5,040 offline comparisons. Native slowdown is credited rather than
 compensated by acceleration. They are not yet connected to the owned native
 pose/animation and physical motion services.
 A generic SDK connection to the existing expiring, exclusively owned clip player

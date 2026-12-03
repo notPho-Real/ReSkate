@@ -18,6 +18,30 @@ function Casper.supported(context)
             or (context.manual_pose=="nose_manual" and n.contacts==0x8000))
         and bit32.band(n.request_flags,0x40)==0 and not n.airborne and not n.rail_family
 end
+-- Selection follows the existing balanced branch contract. It only chooses a
+-- phase: the owned native player and physical balance service must still admit
+-- execution. No input is claimed and no trick is credited here.
+function Casper.select(phase,context,request,clips)
+    local branch=if phase=="flip_exit" then 42 elseif phase=="manual" or phase=="direct_exit" then 0 else 2
+    local n=context.native
+    if not Casper.supported(context) or not context.playback_available
+        or (phase~="manual" and phase~="hold") or request.context~="balance"
+        or request.balance_origin~=branch or request.owner_episode~=n.owner_episode
+        or request.contact_revision~=n.contact_revision or request.action_revision~=n.action_revision then
+        return nil,"cancelled"
+    end
+    local entry=request.action=="balance_branch_one" and request.variant==2 and phase=="manual"
+    local flip=request.action=="balance_variant" and request.variant==42 and phase=="hold"
+    local back=request.action=="balance_return" and request.variant==0 and phase=="hold"
+    if back and not clips.direct_exit then return "manual","selected" end
+    if not entry and not flip and not back then return nil,"unsupported" end
+    local selected=if back then "direct_exit" elseif flip then "flip_exit" else "entry"
+    local clip=clips[selected]
+    if not clip or not finite(clip.duration) or clip.duration<=0 or clip.frames<=0 or clip.joints<=0 then
+        return nil,"unsupported"
+    end
+    return selected,"selected"
+end
 -- Original same-step material evidence only. A ray, visual material, previous
 -- contact, or missing material classification uses the existing ordinary value.
 function Casper.friction(native,surface)

@@ -101,5 +101,82 @@ int main() {
         }
         std::puts("},");
     }
+    std::puts("},selection={");
+    const char* phases[]{"manual","entry","hold","flip_exit","direct_exit"};
+    const char* actions[]{"balance_branch_one","balance_variant","balance_return","flip"};
+    const InputAction action_values[]{InputAction::balance_branch_one,InputAction::balance_variant,
+        InputAction::balance_return,InputAction::flip};
+    struct Playback {
+        std::uint64_t serial{},live{};
+        CustomTrickPlayback adapter() {
+            return {this,
+                [](void* p,std::shared_ptr<const dingosdk::anim_studio::Clip>)->std::uint64_t {
+                    auto& self=*static_cast<Playback*>(p);return self.live=++self.serial;
+                },
+                [](void* p,std::uint64_t value){return static_cast<Playback*>(p)->live==value;},
+                [](void* p,std::uint64_t value){auto& self=*static_cast<Playback*>(p);if(self.live==value)self.live=0;}
+            };
+        }
+    };
+    for(unsigned initial=0;initial<5;++initial)for(unsigned command=0;command<4;++command)
+    for(unsigned variant:{0u,2u,42u})for(unsigned fault=0;fault<12;++fault) {
+        CustomFlatlandContext c;c.now=1000;c.manual_episode=9007199254740993ULL;
+        c.enabled=c.manual_admitted=c.balance_active=true;c.manual_pose=SkatePose::manual;
+        auto& n=c.frame;n.valid=true;n.owner={1,2,3,4,5};n.owner_generation=9007199254740993ULL;
+        n.contact_generation=2;n.action_generation=3;n.physics_step=4;n.sampled_at=c.now;
+        n.physics_seconds=.02f;n.state=100;n.mode=1;n.contacts=0x4000u;
+        const auto clip=[](float duration) {
+            auto value=std::make_shared<dingosdk::anim_studio::Clip>();
+            value->joints=1;value->times={0,duration};value->frames.resize(2);return value;
+        };
+        auto entry=clip(15),flip=clip(.5f),direct=clip(.3f);
+        if(fault==10){entry->times.clear();entry->frames.clear();}
+        CustomTrickClips selected{fault==7?nullptr:entry,fault==8?nullptr:flip,fault==9?nullptr:direct};
+        Playback playback;auto service=playback.adapter();if(fault==11)service.begin=nullptr;
+        CustomFlatland model(selected,service);
+        model.observe(c);
+        const auto ask=[&](InputAction action,unsigned value) {
+            InputRequest r;r.action=action;r.variant=static_cast<std::uint8_t>(value);
+            r.context=InputContext::balance;r.balance_origin=static_cast<std::uint8_t>(model.branch());
+            r.generations=InputNativeContext::from_frame(n).generations;
+            const auto adapter=model.adapter();return adapter.request(adapter.state,r);
+        };
+        if(initial>0)(void)ask(InputAction::balance_branch_one,2);
+        if(initial>1)for(unsigned i=0;i<17;++i) {
+            c.now+=20;n.sampled_at=c.now;++n.physics_step;
+            (void)model.step(c,{0,0,5});
+        }
+        if(initial==3)(void)ask(InputAction::balance_variant,42);
+        if(initial==4)(void)ask(InputAction::balance_return,0);
+        if(fault==1){c.enabled=false;model.observe(c);}
+        const auto before=model.phase();
+        InputRequest r;r.action=action_values[command];r.variant=static_cast<std::uint8_t>(variant);
+        r.context=fault==2?InputContext::ground:InputContext::balance;
+        r.balance_origin=static_cast<std::uint8_t>(model.branch()+(fault==3?1u:0u));
+        r.generations=InputNativeContext::from_frame(n).generations;
+        if(fault==4)++r.generations.owner;
+        if(fault==5)++r.generations.contact;
+        if(fault==6)++r.generations.action;
+        const auto adapter=model.adapter();
+        const auto result=adapter.request(adapter.state,r);
+        std::printf("{phase='%s',context={now=%llu,manual_episode='9007199254740993',",
+            phases[static_cast<unsigned>(before)],static_cast<unsigned long long>(c.now));
+        std::printf("enabled=%s,manual_admitted=true,balance_active=true,competing_owner=false,ollie=false,balance=0,manual_pose='manual',playback_available=%s,native={",
+            boolean(c.enabled),boolean(service.available()));
+        id("owner_episode",n.owner_generation);id("contact_revision",n.contact_generation);id("action_revision",n.action_generation);id("step",n.physics_step);
+        std::printf("valid=true,sampled_at=%llu,state=100,mode=1,contacts=16384,request_flags=0,airborne=false,rail_family=false}},",
+            static_cast<unsigned long long>(n.sampled_at));
+        std::printf("request={action='%s',variant=%u,context='%s',balance_origin=%u,",
+            actions[command],variant,fault==2?"grounded":"balance",r.balance_origin);
+        id("owner_episode",r.generations.owner);id("contact_revision",r.generations.contact);id("action_revision",r.generations.action);
+        std::printf("},clips={");
+        const auto metadata=[](const char* name,const std::shared_ptr<const dingosdk::anim_studio::Clip>& value) {
+            if(value)std::printf("%s={duration=%.9g,frames=%llu,joints=%u},",name,static_cast<double>(value->duration()),
+                static_cast<unsigned long long>(value->times.size()),value->joints);
+        };
+        metadata("entry",selected.entry_hold);metadata("flip_exit",selected.flip_exit);metadata("direct_exit",selected.direct_exit);
+        std::printf("},result='%s',selected='%s'},\n",result==InputDisposition::started?"selected":
+            result==InputDisposition::cancelled?"cancelled":"unsupported",phases[static_cast<unsigned>(model.phase())]);
+    }
     std::puts("}}");
 }
