@@ -84,3 +84,38 @@ Permission-denial, exact 64-bit identity and invalid-argument fixtures cover the
 extension. Six-second native-state replay retains Manual support, both Pivot
 directions, independent board/hips evidence, Ollie/Flip continuation and OFF
 restoration. Actual native acceptance of the new Luau dispatch remains required.
+
+
+## Supported input reservations
+
+An optional input.program definition can declare:
+
+    balance_input = {
+        prefix = 14, control = 15, window_ms = 300,
+        cancel_controls = 0x31330,
+    }
+
+The numbers are plugin policy. Both channels must be distinct captured/observed
+buttons 4–15; the terminal must already be a declared balance cancellation
+button. The recognition window is 1–2000 ms. Conflict masks contain only original
+button/trigger channels and cannot include the prefix or terminal.
+
+After preparing its actual phase resources, the owner may renew
+input.program_hold("balance_input", true, {input_sequence=balance.input_sequence}).
+All four existing input.write, skater.control, input and skater.read permissions
+apply. Renewal requires the exact currently supported balance input and a fresh
+controller observation. The readiness lease expires after 100 ms.
+
+The original controller path uses the existing sequence matcher. A same-episode,
+same-owner/contact/action/stance prefix followed by the terminal provisionally
+shields that terminal from cancellation. Nothing is claimed automatically.
+The script must claim both original presses within 100 ms, then keep readiness
+renewed while the terminal remains held. Claiming input proves no animation or
+gameplay result; failed phase admission must explicitly withdraw readiness with
+the same call and false. Partial claims cannot perpetuate a hold.
+
+Other conflicting controls, support loss, expiry, owner/stance change and unload
+retire the reservation. Release retires the terminal without ending the otherwise
+valid balance. A rejected or released held edge cannot be revived by renewing
+readiness; a consumed prefix cannot start another branch. The normal balance
+lease, physical support checks and original endpoint behavior remain unchanged.

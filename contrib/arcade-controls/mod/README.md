@@ -29,11 +29,11 @@ requests, bounded native AIR handoff and LB/RB preparation/airborne rotation. So
 cover these connections. They still require exact-package native acceptance;
 a queued request or submission receipt is not proof of successful gameplay.
 
-The pending animation-authoring dependency adds placement-space sampling,
+The compiled animation-authoring dependency adds placement-space sampling,
 bounded limb/support solving and native phase baking. casper_pose.lua now selects
 the existing entry, balance range and exit keys through these SDK operations.
-It loads in the real Luau VM; compiled host pose-parity tests await Windows
-execution. These prepare pose data but do not yet connect physical balance,
+It loads in the real Luau VM; Windows host pose-parity tests passed in
+CI 47047880665. These prepare pose data but do not yet connect physical balance,
 material drag or scoring. Both required mechanics remain unavailable for owner
 acceptance until their complete standalone gameplay paths are native-tested.
 
@@ -262,3 +262,10 @@ Manual Pivot selection now belongs to Luau and calls the shared supported-turn
 SDK with the original RT direction and physical balance episode. This package
 requires the matching updated experimental runtime; it must not be paired with
 an older DLL that only accepts landing turns. Native verification is pending.
+
+
+The next Casper connection uses a bounded SDK supported-input reservation, so a
+qualified X→Y can retain the genuine Manual while Lua selects its phase.
+Ordinary Y still cancels. The readiness lease must follow live pose preparation;
+the mechanism is not enabled merely because the staged module is installed.
+Both Casper and Wallplant remain mandatory native-tested delivery gates.

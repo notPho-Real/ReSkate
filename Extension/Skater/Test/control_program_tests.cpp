@@ -1789,6 +1789,83 @@ int main(){
         program::release("test");masked=rt;
         check(!program::mask(0,masked) && masked==rt,"unload during a turn restores original controls exactly");
     }
+    // A caller-declared supported branch reserves only its original terminal
+    // while Luau claims the pair. It must never turn ordinary Y into a hold.
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<13;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        const auto base=1350000u+hz*10000u+fault*1000u;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
+        fixture::observed.orientation={true,false};
+        auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;controlled.capture_buttons|=0xc000;
+        controlled.control_order={14,15,16,17};controlled.capture_triggers=3;
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        controlled.balance_input=program::BalanceInputPolicy{14,15,300,0x31330};
+        check(program::configure("test",controlled,base).empty(),"supported reservation configures without gameplay identity");
+        program::observe(0,up,base,true);
+        auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
+        program::observe(0,first,base+1,true);program::observe(0,opposite,base+2,true);
+        masked=opposite;program::mask(0,masked);
+        fixture::observed.contacts=0x4000;++fixture::observed.contact_generation;
+        fixture::step(base+18,hz);program::observe(0,up,base+18,true);masked=up;program::mask(0,masked);
+        const auto initial=program::status("test")->balance;
+        check(initial.supported,"reservation starts from independent physical balance");
+        check(!program::hold("foreign",program::Hold::balance_input,true,base+18,initial.input_sequence).empty() &&
+            !program::hold("test",program::Hold::balance_input,true,base+18,initial.input_sequence+1).empty(),
+            "foreign and wrong support input cannot enable a reservation");
+        if(fault!=1)check(program::hold("test",program::Hold::balance_input,true,base+18,initial.input_sequence).empty(),
+            "script readiness leases an existing supported input");
+        auto x=up;x.buttons=0x4000;auto y=up;y.buttons=0x8000;
+        if(fault!=2) {
+            program::observe(0,x,base+20,true);masked=x;program::mask(0,masked);
+            program::observe(0,up,base+21,true);
+        }
+        const auto prefix=program::press("test",14,0,false,base+21);
+        if(fault==3)++fixture::observed.contact_generation;
+        if(fault==4)y.right_trigger=255;
+        if(fault==5)y.buttons|=0x1000;
+        if(fault==6)program::hold("test",program::Hold::balance_input,false,base+22,initial.input_sequence);
+        program::observe(0,y,base+23,true);masked=y;program::mask(0,masked);
+        const bool initially_held=fault==0 || fault>=7;
+        check(program::status("test")->balance.holding==initially_held,
+            "only a fresh same-support prefix with a live lease protects the conflicting terminal");
+        if(initially_held) {
+            const auto terminal=program::press("test",15,0,false,base+24);
+            check(terminal && !terminal->claimed && terminal->balance_episode==initial.episode,
+                "provisional reservation neither claims input nor fabricates support");
+            if(fault!=7)check(program::press("test",14,prefix->sequence,true,base+24).has_value(),"claim exact original prefix");
+            if(fault!=7 && fault!=8)check(program::press("test",15,terminal->sequence,true,base+24).has_value(),"claim exact original terminal");
+            bool remained=true;
+            for(unsigned i=1;i<=hz/2;++i) {
+                const auto at=base+25+i*1000/hz;
+                fixture::step(at,hz);program::observe(0,y,at,true);
+                auto receipt=program::status("test");
+                if(!receipt || !receipt->balance.holding){remained=false;break;}
+                if(fault==9 && i==1)program::hold("test",program::Hold::balance_input,false,at,initial.input_sequence);
+                else if(fault!=9 && fault!=10)
+                    (void)program::hold("test",program::Hold::balance_input,true,at,initial.input_sequence);
+                (void)program::hold("test",program::Hold::balance,true,at,initial.input_sequence);
+                if(fault==11 && i==1)fixture::observed.stance_and_push^=0x20;
+                if(fault==12 && i==1)++fixture::observed.owner_generation;
+                masked=y;program::mask(0,masked);
+                receipt=program::status("test");
+                if(!receipt || !receipt->balance.holding){remained=false;break;}
+            }
+            check(remained==(fault==0),"partial claims, lease loss, cancellation, stance and owner changes retire the hold");
+            if(fault==0) {
+                fixture::step(base+550,hz);program::observe(0,up,base+550,true);
+                (void)program::hold("test",program::Hold::balance,true,base+550,initial.input_sequence);
+                (void)program::hold("test",program::Hold::balance_input,true,base+550,initial.input_sequence);
+                masked=up;program::mask(0,masked);
+                check(program::status("test")->balance.holding,"terminal release preserves the supported successor");
+                program::observe(0,y,base+551,true);masked=y;program::mask(0,masked);
+                check(!program::status("test")->balance.holding,"a second terminal cannot reuse a consumed or expired prefix");
+            }
+        }
+        program::release("test");masked=y;
+        check(!program::mask(0,masked) && masked==y,"reservation unload restores the original packet");
+    }
     // Every existing directional mapping keeps its exact native ordinary and
     // Nollie identity. Both analog and D-pad input use the same journal.
     struct FlipCase {std::int16_t direction;program::Action action;int ordinary,nollie;};

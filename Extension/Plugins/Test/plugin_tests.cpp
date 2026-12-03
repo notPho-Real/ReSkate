@@ -7503,6 +7503,33 @@ void plugins_renew_owned_native_holds() {
         "all four balance permissions precede hold, cancellation and endpoint execution");
 
 }
+void plugins_lease_supported_input_reservations() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    host.apply({script("supported_input_owner",R"(
+        assert(reskate.input.program_hold("balance_input",true,{input_sequence="18446744073709551615"}))
+        assert(reskate.input.program_hold("balance_input",false,{input_sequence="18446744073709551615"}))
+        for _,id in {0,"0","01","-1","18446744073709551616","1x"} do
+            assert(not pcall(reskate.input.program_hold,"balance_input",true,{input_sequence=id}))
+        end
+        assert(not pcall(reskate.input.program_hold,"balance_input",true))
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"supported_input_owner",environment);
+    check(environment.fake.input_hold_calls==2 && !environment.fake.input_hold_active &&
+        environment.fake.input_hold_action==dingosdk::control_program::Hold::balance_input &&
+        environment.fake.input_hold_sequence==UINT64_MAX,
+        "supported input readiness uses the exact existing balance input identity");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_supported_input",R"(
+            assert(not pcall(reskate.input.program_hold,"balance_input",true,{input_sequence="1"}))
+            assert(not pcall(reskate.input.program_hold,"balance_input",false,{input_sequence="1"}))
+        )",permissions)});
+        running(host,"denied_supported_input",environment);
+    }
+    check(environment.fake.input_hold_calls==2,"all four permissions precede reservation lease and cancellation");
+}
 void plugins_query_owned_clearance() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -8071,6 +8098,51 @@ void plugins_compile_bounded_input_programs() {
             return d
         end
     )";
+    {
+        TestEnvironment reservation_environment;
+        Host reservation_host(reservation_environment,Side::client);
+        const auto reservation=balanced+R"(
+            function reservable()
+                local d=balanced()
+                d.control_order={14,15,16,17};d.capture_buttons=0xc000
+                d.balance_input={prefix=14,control=15,window_ms=300,cancel_controls=0x31330}
+                return d
+            end
+        )";
+        reservation_host.apply({script("reservation_policy",reservation+R"(
+            assert(reskate.input.program(reservable()))
+            for _,change in {
+                function(d) d.balance=nil end,
+                function(d) d.balance_input.prefix=15 end,
+                function(d) d.balance_input.prefix=3 end,
+                function(d) d.balance_input.control=16 end,
+                function(d) d.balance_input.window_ms=0 end,
+                function(d) d.balance_input.window_ms=2001 end,
+                function(d) d.balance_input.window_ms=1.5 end,
+                function(d) d.balance_input.cancel_controls=0x8000 end,
+                function(d) d.balance_input.cancel_controls=0x40000 end,
+                function(d) d.capture_buttons=0x4000 end,
+                function(d) d.control_order={14,16,17} end,
+                function(d) d.balance.cancel_buttons=0x1030 end,
+            } do
+                local d=reservable();change(d);assert(not pcall(reskate.input.program,d))
+            end
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(reservation_host,"reservation_policy",reservation_environment);
+        const auto& policy=reservation_environment.fake.input_program->balance_input;
+        check(reservation_environment.fake.input_program_writes==1 && policy && policy->prefix==14 &&
+            policy->control==15 && policy->window_ms==300 && policy->cancel_controls==0x31330,
+            "only captured declared support conflicts can be reserved");
+        for(const auto permissions : {R"("skater.control","input","skater.read")",
+                R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+                R"("input.write","skater.control","input")"}) {
+            reservation_host.apply({script("denied_reservation_policy",reservation+R"(
+                assert(not pcall(reskate.input.program,reservable()))
+            )",permissions)});
+            running(reservation_host,"denied_reservation_policy",reservation_environment);
+        }
+        check(reservation_environment.fake.input_program_writes==1,"reservation declarations cannot bypass permissions");
+    }
     balance_host.apply({script("balance_program",balanced+R"(
         local supported=balanced()
         supported.support_turn={waiting_ms=1500,publication_ms=150}
@@ -11733,6 +11805,7 @@ int main() {
         run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
         run(plugins_renew_owned_native_holds);
+        run(plugins_lease_supported_input_reservations);
         run(plugins_request_owned_support_turns);
         run(plugins_query_owned_clearance);
         run(plugins_request_owned_air_motion);

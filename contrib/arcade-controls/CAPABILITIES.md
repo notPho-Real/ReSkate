@@ -134,7 +134,7 @@ forget/unload cleanup. Neither call starts playback or grants game-state writes.
 The actual host fixtures cover reach, support fit, turns, parent restoration,
 immutable input/root, native bone lengths, baked endpoints, invalid chains and
 arguments, cache refusal/release and permission denial. API and fixture compile
-locally with warnings as errors; Windows execution is pending. Casper selection
+locally with warnings as errors; Windows execution passed in 47047880665. Casper selection
 and key construction remain plugin responsibilities, with physical support and
 score authority separately authenticated.
 
@@ -149,7 +149,7 @@ applies the original smooth envelope to the baked weights. Both remain data-only
 Casper's key construction is now Lua policy using these operations. The native
 rig, two-bone solver and baker are reused, not recreated in the plugin. Its host
 parity fixture compares generated body/board poses and envelopes with the retained
-implementation; compiled locally, execution pending. Physical support, drag,
+implementation; Windows execution passed in 47047880665. Physical support, drag,
 credit and original input ownership still require the live connection.
 
 ## Generic clip phase join
@@ -473,3 +473,20 @@ exclusive input claim remain shared. This removes automatic Pivot dispatch
 from the standalone definition so Casper can own its contextual triggers.
 Y reservation, physical drag and the remaining mandatory connections are still
 open; this is source/replay progress, not standalone mechanic acceptance.
+
+
+## Supported input reservation for scripted branches
+
+The SDK accepts a generic balance_input prefix/terminal policy and an expiring
+program_hold("balance_input") readiness lease tied to an exact supported balance
+input. The existing original journal and physical support owner remain sole
+authorities. A complete fresh pair provisionally shields only its declared
+conflicting terminal; both exact edges must be claimed before acknowledgment
+expires. It never starts animation, creates support or records a trick.
+This reuses the retained Casper reservation behavior without hardcoding X/Y
+in the SDK. The plugin must withdraw readiness if phase admission fails.
+
+Production replay passes positive/negative cases at 30/60/120 Hz; permission,
+parser and exact-identity host fixtures compile. Windows execution is pending
+for this source. Both mandatory live mechanic connections and native acceptance
+remain outstanding.

@@ -13,11 +13,11 @@ The animation SDK group additionally exposes existing bounded pose solving and
 phase baking. Luau selects targets and keys; native Animation Studio retains rig
 composition, limb solving, support-height fit and clip interpolation. Existing
 animation permission, placement protection and clip quota apply. Actual host
-fixtures compile; Windows execution remains pending. This enables mandatory
+fixtures passed Windows execution in 47047880665. This enables mandatory
 Casper migration but does not itself complete physical balance or scoring.
 The shipped Lua key builder now uses this surface, including existing cosmetic
 board bounds, mixed easing and reversal/envelopes. Its real-host comparison with
-retained authored clips is compiled; Windows execution is pending. This remains
+retained authored clips passed Windows execution in 47047880665. This remains
 part of the mandatory Casper delivery, not an optional example.
 
 ## Mandatory contribution and playtest scope
@@ -213,3 +213,12 @@ exclusive input claim remain shared. This removes automatic Pivot dispatch
 from the standalone definition so Casper can own its contextual triggers.
 Y reservation, physical drag and the remaining mandatory connections are still
 open; this is source/replay progress, not standalone mechanic acceptance.
+
+
+The input SDK group also includes a narrowly bounded supported-input reservation:
+caller-declared prefix/terminal controls, exact original support identity, short
+readiness and acknowledgment expiry, exclusive journal claims and release cleanup.
+It allows script phase selection to retain an existing physical balance hold.
+It does not grant support, playback or score completion. This is part of the
+mandatory Casper connection; live readiness must follow actual pose preparation,
+not package presence. Source replay passes; the new host fixtures await Windows.

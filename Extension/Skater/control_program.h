@@ -58,12 +58,26 @@ struct AirStickBinding {
                 neutral_delay_ms<=2000) : (!preparation_ms && !neutral_delay_ms));
     }
 };
+// A script may briefly reserve a conflicting balanced button after an exact
+// original prefix. It must claim both edges while the same physical support
+// remains valid. This supplies input arbitration, never balance or animation.
+struct BalanceInputPolicy {
+    unsigned prefix{},control{};
+    std::uint64_t window_ms{};
+    std::uint32_t cancel_controls{};
+    bool valid() const noexcept {
+        return prefix>=4 && prefix<16 && control>=4 && control<16 && prefix!=control &&
+            window_ms>0 && window_ms<=input::SequenceProgram::maximum_window_ms &&
+            cancel_controls<=0x3ffffu && !(cancel_controls&((1u<<prefix)|(1u<<control)));
+    }
+};
 struct Definition {
     unsigned controller{};
     input::AxisGates gates{};
     std::optional<input::AxisProjection> axis_projection;
     std::optional<skater_control::BalancePolicy> balance;
     std::optional<skater_control::SupportTurnPolicy> support_turn;
+    std::optional<BalanceInputPolicy> balance_input;
     bool observe_contacts{}; // Original completed wheel-contact observations.
     bool observe_motion{}; // Opt-in original physics geometry; no extra native writer.
     std::vector<unsigned> control_order;
@@ -177,7 +191,7 @@ struct SupportTurnRequest {
 // The plugin supplies contextual eligibility and its deadline;
 // this service independently checks support, native ownership and conflicts.
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now);
-enum class Hold : std::uint8_t { push, balance };
+enum class Hold : std::uint8_t { push, balance, balance_input };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);

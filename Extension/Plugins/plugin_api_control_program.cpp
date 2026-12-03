@@ -170,6 +170,25 @@ int configure(lua_State* L) {
     lua_pop(L,1);
     if(!input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger))
         luaL_error(L,"invalid or duplicate physical edge order");
+    lua_getfield(L,1,"balance_input");
+    if(!lua_isnil(L,-1)) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        luaL_checktype(L,-1,LUA_TTABLE);const int row=lua_gettop(L);
+        control_program::BalanceInputPolicy policy{
+            number_field(L,row,"prefix",15,0,true),number_field(L,row,"control",15,0,true),
+            number_field(L,row,"window_ms",input::SequenceProgram::maximum_window_ms,0,true),
+            number_field(L,row,"cancel_controls",0x3ffffu)};
+        const auto declared=[&](unsigned control) {
+            return (definition.capture_buttons&(1u<<control)) &&
+                std::find(definition.control_order.begin(),definition.control_order.end(),control)!=definition.control_order.end();
+        };
+        if(!definition.balance || !policy.valid() || !declared(policy.prefix) || !declared(policy.control) ||
+           !(definition.balance->cancel_buttons&(1u<<policy.control)))
+            luaL_error(L,"balanced input reservation requires captured buttons and an existing support conflict");
+        definition.balance_input=policy;
+    }
+    lua_pop(L,1);
     lua_getfield(L,1,"air_sticks");
     if(!lua_isnil(L,-1)) {
         need(L,plugin,"input","reskate.input.program");
@@ -720,13 +739,13 @@ int hold(lua_State* L) {
     luaL_checktype(L,1,LUA_TSTRING);std::size_t size{};
     const auto* name=lua_tolstring(L,1,&size);
     const auto action=std::string_view(name,size);
-    if(action!="push" && action!="balance")luaL_argerror(L,1,"the supported native hold is push or balance");
+    if(action!="push" && action!="balance" && action!="balance_input")luaL_argerror(L,1,"the supported native hold is push, balance or balance_input");
     luaL_checktype(L,2,LUA_TBOOLEAN);
     std::uint64_t sequence{};
-    if(action=="balance") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
+    if(action!="push") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
     // Like input.write, renewal is a bounded O(1) lease operation. The native
     // service expires it after 100ms and rechecks each original controller poll.
-    return result(L,game_of(plugin).hold_input_program(plugin.id(),(action=="push"?control_program::Hold::push:control_program::Hold::balance),lua_toboolean(L,2)!=0,sequence));
+    return result(L,game_of(plugin).hold_input_program(plugin.id(),(action=="push"?control_program::Hold::push:action=="balance"?control_program::Hold::balance:control_program::Hold::balance_input),lua_toboolean(L,2)!=0,sequence));
 }
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");

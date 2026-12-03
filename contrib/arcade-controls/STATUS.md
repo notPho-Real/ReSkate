@@ -6,20 +6,25 @@ The validated 840c245b integration remains preserved independently.
 
 ## Latest compiled dependency checkpoint
 
-Commit 9746b73f5f9b69d3e4a1b64bfe7888e20159ecbe passed full
-[CI 47041350840](https://github.com/notPho-Real/ReSkate/actions/runs/47041350840):
+Commit 518474bb1a049aa1a05c326d9ca17791d86e4d80 passed full
+[CI 47047880665](https://github.com/notPho-Real/ReSkate/actions/runs/47047880665):
 177 Windows preflight and all 174 integration tests, Linux integration, targeted
-checks and Deck packaging. Runtime artifact 15691245421; Deck artifact 15689584289.
-DLL SHA256 c9786a0c38ef6c403e9bbdc825aaa6e9b83490448bf1ba39279f680f79298edc
-(50,185,728 bytes). Installer SHA256
-fd8ee9c1a71611c52648e23bae58d62d85b1de2cb57aaacf81a707c13e9e0678.
-Exact runtime, embedded installer DLL and 805 source-fingerprint inputs verified;
+checks and Deck packaging. Runtime artifact 15693651223; Deck artifact 15693551561.
+DLL SHA256 82cb7d40802c4ffe10c68f9208cccab7a5c9fa3cebb83994ceb91ff03e972a7d
+(50,200,576 bytes). Installer SHA256
+cffe60b5cdd53ae6790b842cd0e012adb252cff4db24ee835b22baf6a520e979.
+Exact runtime, embedded installer DLL and 805 gameplay-fingerprint inputs verified;
 fingerprint 57c7212f077658336b22e8227c18211bec84b35d2bda3ed9a64bd1917c1b2891.
-Provenance is integration-built, not owner-accepted. No installation/native trial
-was performed. AC12 remains the latest native-tested DLL/package.
+The gameplay fingerprint is not a whole-source identity; exact Git/DLL identities
+also apply. Provenance is integration-built, not owner-accepted. No installation
+or native trial was performed. AC12 remains the latest native-tested pairing.
 
-This qualifies the controlled-animation, native snapshot and contact-continuity
-dependencies. Subsequent pose-authoring SDK and Luau changes need their own build.
+The real Windows host executed the Casper body/board pose parity fixture
+successfully. This qualifies pose construction and the generic animation
+dependencies offline, not physical Casper execution. Pivot/trigger-lifetime
+source 64dafedbe24a72c6c121f0096931e03a04984d34 is in
+[CI 47053457504](https://github.com/notPho-Real/ReSkate/actions/runs/47053457504);
+its Windows gates remain pending at this checkpoint.
 
 ## Mandatory mechanic connection checkpoint
 
@@ -43,9 +48,14 @@ Ollie/Flip and OFF. Permission/parser fixtures compile locally; Windows and
 exact-candidate native acceptance remain pending.
 
 Casper's preheld-trigger veto and held rotation remainder through exit are now
-Luau policy, with original-input/phase regressions. The next input connection
-issue is Y: the current balance definition still cancels on it, so the X→Y
-branch must gain the original supported reservation before live integration.
+Luau policy, with original-input/phase regressions. The generic SDK now has a caller-declared, briefly leased supported-input
+reservation. Production replay verifies that an original same-episode prefix can
+protect the conflicting terminal while Lua claims both edges. Ordinary Y,
+partial claims, expiry, conflicts, stance/owner changes and unload still retire
+the reservation. All 74,955 production control checks pass, including the new
+30/60/120 Hz cases; API and host fixtures compile with warnings as errors.
+This subsequent source awaits Windows execution. The live Casper coordinator
+must lease readiness only after its pose/player and physical services are ready.
 The staged Casper coordinator must also run before Pivot dispatch and preserve
 one contextual owner. The native support/drag and scoring connections remain
 required. Wallplant still needs its geometry/hold/rebound service connection.

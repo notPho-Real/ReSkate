@@ -100,6 +100,15 @@ std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
 unsigned support_turn_control{18};
 SupportTurnRequest reserved_turn{};
+struct BalanceInputReservation {
+    std::uint64_t until{},sequence{},prefix{},episode{},at{},retired{};
+    skater_control::Frame origin{};
+    bool accepted{};
+    void retire() noexcept {
+        retired=std::max(retired,sequence);
+        sequence=prefix=episode=at=0;origin={};accepted=false;
+    }
+} balance_input;
 void expire_turn_reservation(std::uint64_t now) noexcept {
     if(reserved_turn.sequence && (now>=reserved_turn.valid_until ||
        presses.get(reserved_turn.control).press.sequence!=reserved_turn.sequence))
@@ -262,6 +271,65 @@ bool balance_action(Action action) noexcept {return action==Action::balance_rear
 bool balance_turn(Action action) noexcept {
     return action==Action::balance_turn_frontside || action==Action::balance_turn_backside;
 }
+bool refresh_balance_input(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    if(!program->definition.balance_input)return false;
+    const auto& policy=*program->definition.balance_input;
+    const auto& terminal=presses.get(policy.control);
+    const auto reject=[&] {
+        balance_input.retire();
+        balance_input.retired=std::max(balance_input.retired,terminal.press.sequence);
+        return false;
+    };
+    const auto held=static_cast<std::uint32_t>(captured.pad.buttons) |
+        (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
+    if(!balance || !balance->supported(current,now) || !balance_until || now>=balance_until ||
+       !balance_input.until || now>=balance_input.until || !captured.known ||
+       now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
+       !current.valid || current.state!=100 || current.mode!=1 || current.airborne || current.rail_family ||
+       (current.stance_and_push&0x40u) || (held&policy.cancel_controls) ||
+       !(held&(1u<<policy.control)) || !terminal.press.sequence || terminal.released)
+        return reject();
+    const auto episode=balance->receipt(now).episode;
+    const auto same=[&](const Event& event) {
+        const auto& origin=event.origin;
+        return event.balance_episode==episode && origin.valid && origin.owner==current.owner &&
+            origin.owner_generation==current.owner_generation && origin.contact_generation==current.contact_generation &&
+            origin.action_generation==current.action_generation && origin.stance_and_push==current.stance_and_push &&
+            origin.contacts==current.contacts && origin.state==100 && origin.mode==1 &&
+            !origin.airborne && !origin.rail_family && event.at<=now;
+    };
+    if(!same(terminal.press) || terminal.owner>1)return reject();
+    if(balance_input.sequence) {
+        if(balance_input.sequence!=terminal.press.sequence || balance_input.episode!=episode ||
+           balance_input.origin.owner!=current.owner ||
+           balance_input.origin.owner_generation!=current.owner_generation ||
+           balance_input.origin.contact_generation!=current.contact_generation ||
+           balance_input.origin.action_generation!=current.action_generation ||
+           balance_input.origin.stance_and_push!=current.stance_and_push)return reject();
+        if(!balance_input.accepted) {
+            if(now<balance_input.at || now-balance_input.at>=input::PadOutputs::lifetime_ms)return reject();
+            bool first_claimed{},last_claimed{};
+            for(const auto& event:journal.events()) {
+                if(event.sequence==balance_input.prefix)first_claimed=event.owners==1;
+                if(event.sequence==balance_input.sequence)last_claimed=event.owners==1;
+            }
+            balance_input.accepted=first_claimed && last_claimed;
+        }
+        return true;
+    }
+    // A lease renewed after a rejected edge cannot resurrect that held input.
+    if(terminal.press.sequence<=balance_input.retired || terminal.owner)return reject();
+    const std::array pattern{press_channels()[policy.prefix],press_channels()[policy.control]};
+    const auto match=input::match_sequence(journal.events(),
+        input::EventPattern<input::ControlToken>{pattern,policy.window_ms},now);
+    if(!match || match.events[1]!=terminal.press.sequence)return reject();
+    const Event* first{};
+    for(const auto& event:journal.events())if(event.sequence==match.events[0])first=&event;
+    if(!first || !same(*first))return reject();
+    balance_input.sequence=terminal.press.sequence;balance_input.prefix=first->sequence;
+    balance_input.episode=episode;balance_input.at=now;balance_input.origin=current;
+    return true;
+}
 bool balance_conflict() noexcept {
     if(!balance || !program->definition.balance)return false;
     const auto& policy=*program->definition.balance;
@@ -279,6 +347,8 @@ bool balance_conflict() noexcept {
         if(support_turn_control<16)held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<support_turn_control));
         else if(support_turn_control<18)held_triggers=static_cast<std::uint8_t>(held_triggers&~(1u<<(support_turn_control-16)));
     }
+    if(refresh_balance_input(captured.origin,captured.at) && program->definition.balance_input)
+        held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<program->definition.balance_input->control));
     return (held_buttons&buttons) || (held_triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
@@ -403,7 +473,7 @@ void clear_locked() noexcept {
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
-    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};
+    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
     air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
@@ -615,6 +685,16 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
     if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
         return "supported turns require bounded turn and balance policies";
+    if(definition.balance_input) {
+        const auto& policy=*definition.balance_input;
+        const auto declared=[&](unsigned control) {
+            return control<16 && (definition.capture_buttons&(1u<<control)) &&
+                std::find(definition.control_order.begin(),definition.control_order.end(),control)!=definition.control_order.end();
+        };
+        if(!definition.balance || !policy.valid() || !declared(policy.prefix) || !declared(policy.control) ||
+           !(definition.balance->cancel_buttons&(1u<<policy.control)))
+            return "balanced input reservation requires captured buttons and an existing support conflict";
+    }
     if(!definition.gates.valid() || definition.capture_triggers>3 || definition.capture_axes>15)return "invalid physical input gates or capture mask";
     if(definition.axis_projection && !definition.axis_projection->valid())return "invalid physical axis projection";
     const auto edges=input::ControlEdges::make(definition.control_order,definition.direction_order,definition.gates.trigger);
@@ -825,7 +905,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     plugin=owner;program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
-    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};
+    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
     air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};
     if(program->definition.balance)balance.emplace(*program->definition.balance,
@@ -860,6 +940,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
         air_motion_pending.store(false,std::memory_order_release);air_motion={};
         air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
     }
+    (void)refresh_balance_input(observed.action,now);
     refresh_turn_reservation(observed.action,now);
     actor::tick(session,true); // Asset discovery stays on the client thread.
     if(grab_service)grabs::tick(grab_service,true);
@@ -1220,6 +1301,17 @@ std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,
 }
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence) {
     std::lock_guard lock(mutex);
+    if(action==Hold::balance_input) {
+        if(!program || plugin!=owner || !current_locked() || !balance || !program->definition.balance_input ||
+           !sequence || balance->receipt(now).input_sequence!=sequence)return "no matching balanced input reservation";
+        if(!active) {balance_input.until=0;balance_input.retire();return {};}
+        NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+        if(!same_rider(observed.binding,current_owner) || !balance->supported(observed.action,now) ||
+           !balance_until || now>=balance_until || !captured.known || now<captured.at ||
+           now-captured.at>=input::PadOutputs::lifetime_ms || !actor::permits_gesture(session,rider))
+            return "balanced input support is unavailable";
+        balance_input.until=now+input::PadOutputs::lifetime_ms;return {};
+    }
     if(action!=Hold::push && action!=Hold::balance)return "unsupported native hold";
     if(action==Hold::balance) {
         if(program && plugin==owner && balance &&
@@ -1463,6 +1555,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
+    if(refresh_balance_input(observed.action,now))return;
     refresh_turn_reservation(observed.action,now);
     observe_air_sticks(observed.action,now);
     auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
