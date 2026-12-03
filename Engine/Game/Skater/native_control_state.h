@@ -57,6 +57,7 @@ struct Correlation {
     Frame observed{};
     std::uint32_t mismatches{};
 };
+enum class BindingFailure { none, unpublished, sample, state, owner, replaced, future, expired };
 // Consumers share these read-only checks; they cannot advance native history.
 class FrameReader {
 public:
@@ -84,10 +85,14 @@ public:
     // Return the unchanged original frame only while its actual owner remains
     // current and fresh. Gameplay continues to use full correlate() above.
     Frame binding_owner_proof(std::uint64_t now, Owner owner,
-            Sample sample) const noexcept {
-        if (!frame_.valid || !sample.valid || !sample.state || !owner.valid() || owner != frame_.owner ||
-            now < frame_.sampled_at || now-frame_.sampled_at > 150) return {};
-        return frame_;
+            Sample sample, BindingFailure* failure=nullptr) const noexcept {
+        const auto reason=!frame_.valid?BindingFailure::unpublished:
+            !sample.valid?BindingFailure::sample:!sample.state?BindingFailure::state:
+            !owner.valid()?BindingFailure::owner:owner!=frame_.owner?BindingFailure::replaced:
+            now<frame_.sampled_at?BindingFailure::future:
+            now-frame_.sampled_at>150?BindingFailure::expired:BindingFailure::none;
+        if(failure)*failure=reason;
+        return reason==BindingFailure::none?frame_:Frame{};
     }
 
 protected:

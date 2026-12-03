@@ -50,11 +50,12 @@ bool compose(std::span<const Joint> pose, std::span<const std::uint16_t> joints,
 Reached reach(std::span<Joint> pose, const Goal& goal) noexcept;
 // Where the hand joint is in the pose as it is.
 Reached hand_of(std::span<const Joint> pose, Hand hand) noexcept;
+struct ReachDistances { bool valid{}; float minimum{},maximum{},target{}; };
 // A bounded two-bone reach using the pose's own parent chain and bend plane.
 // Rotates only the last three joints; no root movement, scaling or stretching.
 // An unreachable point leaves the pose unchanged. `hand` reports the tip.
 Reached reach_joint(std::span<Joint> pose, std::uint16_t tip, const Vec3& at, float weight,
-                    const std::optional<Quat>& rotation = {}) noexcept;
+                    const std::optional<Quat>& rotation = {}, ReachDistances* distances = nullptr) noexcept;
 // Nearest point on an observed surface plane. This is an animation target,
 // not a collision observation; callers still validate the surface and reach.
 std::optional<Vec3> plane_point(const Vec3& tip, const Vec3& point, const Vec3& normal) noexcept;

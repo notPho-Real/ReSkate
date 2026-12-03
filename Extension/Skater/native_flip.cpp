@@ -44,6 +44,9 @@ struct Lease {
     std::int32_t requested{};
     bool airborne{}, delivered{}, from_rail{};
     std::uintptr_t initialized_ptm{};
+#if defined(DINGOSDK_DEV_TOOLS)
+    std::uint64_t advancing_evaluations{};
+#endif
 };
 Lease lease;
 skater_control::ActionDelivery delivery_state;
@@ -142,6 +145,11 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
                 if (lease.serial==l.serial && write_intent(l,l.requested)) {
                     lease.delivered=l.delivered=true;
                     (void)delivery_state.intent(l.serial,GetTickCount64());
+#if defined(DINGOSDK_DEV_TOOLS)
+                    logging::log(logging::Level::info,logging::Channel::skater,
+                        "NATIVE FLIP INTENT: serial={} current={} previous_intent={} requested={} changed={} allowed={}.",
+                        l.serial,current,intent,l.requested,changed,allowed);
+#endif
                 }
             }
             // Keep the existing launch node available for its native IsChanged
@@ -200,6 +208,12 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
     // Zero-delta prediction creates disposable controllers. Only the real
     // advancing evaluation can complete delivery; do not retire on prediction.
     if (eligible && delta>0 && valid(l)) {
+#if defined(DINGOSDK_DEV_TOOLS)
+        {
+            std::lock_guard lock(mutex);
+            if(lease.serial==l.serial)++lease.advancing_evaluations;
+        }
+#endif
         float duration{},ticks{};std::int32_t selected{};
         if (state(l,0,selected) && selected==l.requested && read(ptm+contract::ptm_duration,duration) &&
             duration>0 && duration<10000 && read(ptm+contract::ptm_ticks,ticks) && ticks>0 && pointer(ptm+contract::ptm_controller)) {
@@ -223,6 +237,13 @@ namespace {
 void retire_locked() noexcept {
     const auto now=GetTickCount64();
     (void)delivery_state.cancel(lease.serial,now,lease.serial && now>lease.expires);
+#if defined(DINGOSDK_DEV_TOOLS)
+    if(lease.serial && lease.requested)
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "NATIVE FLIP RETIRED: serial={} requested={} delivered={} advancing_evaluations={} committed={} expired={}.",
+            lease.serial,lease.requested,lease.delivered,lease.advancing_evaluations,
+            lease.initialized_ptm!=0,now>lease.expires);
+#endif
     NoBailSkater owner{};std::int32_t intent{};
     if (lease.delivered && no_bail_skater(owner) && owner==lease.owner && state_block(owner)==lease.block &&
         state(lease,1,intent) && intent==lease.requested) write_intent(lease,0);

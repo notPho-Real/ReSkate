@@ -27,9 +27,10 @@ bool start(std::uintptr_t image_base) noexcept;
 bool add_listener(Listener listener) noexcept;
 void before_level_transition(unsigned next) noexcept;
 // Independent guarded reads, not an atomic physics snapshot or a new frame.
-skater_control::Sample sample(NoBailSkater& validated_owner) noexcept;
+skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal=nullptr) noexcept;
 struct ControlFrames {
     skater_control::Frame binding, action;
+    const char* refusal{}; // First failed transport check, never execution authority.
 };
 // Transport checks run at the synchronized read time. Gameplay correlation
 // keeps the caller's original physical timestamp; a newer frame grants no action.

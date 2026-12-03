@@ -297,6 +297,9 @@ int main() {
             contact_pose::Surface{{0,0,-50},{0,0,1}},&report) &&
             report.failure==contact_pose::SelectionFailure::reach && report.reach_refused>0,
             "Unreachable surface is distinguished from missing native pose");
+        check(report.closest_reach.valid && report.closest_reach.target>report.closest_reach.maximum &&
+            near(report.closest_gap,report.closest_reach.target-report.closest_reach.maximum),
+            "Reach refusal retains the solver's actual distance deficit without stretching the pose");
         check(contact_pose::select(held,2,candidates,{0,0,-1},native,true,
             contact_pose::Surface{{0,-.4f,-.35f},{0,0,1}},&report).has_value() &&
             report.failure==contact_pose::SelectionFailure::none,

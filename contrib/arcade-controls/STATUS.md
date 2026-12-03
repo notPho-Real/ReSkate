@@ -1,6 +1,49 @@
 # Arcade Controls integration status
 
-## Current mandatory mechanic checkpoint — AC18, 2026-12-03
+## Current mandatory mechanic checkpoint — AC19, 2026-12-03
+
+**Not owner-ready. Wallplants and Casper remain mandatory and enabled in the
+standalone Luau package. Historical C++ gameplay was OFF. Ground RT Switch alone
+remains deferred.**
+
+Exact runtime/plugin source: `2822516a192ac7a211ff25deb3cbcf8ab9de2030`;
+[full CI 47180115742 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47180115742).
+DLL SHA-256 `dbced9df65e78e8fa0342d73f4481aa7a1a71afa82d6d46a016fc46c42070e68`
+(50,396,672 bytes), runtime artifact `15766405111`, Deck artifact `15763803083`.
+Installer SHA-256 `c007e8d868c1cbe25866ae5932859707e9dfff44d22b44ebc2d7e83fe2b2fe9d`.
+Public plugin ZIP `294464cbf2588574cdeca0999d68bead71442ae955d85d38d1ec7d1a81c70a52`;
+observed ZIP `7a0ea90fadc0e0dee4902134a4dafd5b998d35d19a11e0ac4a927a6aca1eec65`
+differs only by the retained read-only program observer.
+Mega Park, native 30 Hz and the loaded DLL were authenticated.
+
+| Path | Demonstrated native result | Remaining gate |
+|---|---|---|
+| Casper acquisition/continuation | The retained push-proof correction admitted Manual. Controlled entry, hold and direct-return receipts completed; 217 independent samples covered 5.602 s of continuous one-truck support, with maximum sampling gap 75.4 ms. Original return and Ollie gates passed. | Complete physical/animation acceptance and uninterrupted settlement remain required; a player ticket alone is not pose proof. |
+| Ascending Flip after Casper | Native Kickflip actor observed in 22 AIR samples; first upward velocity 4.120689 m/s, followed by supported landing. | Preserve this evidence; do not repeat the unchanged acquisition investigation. |
+| Native score | A new 156-point bank appeared relative to the trial baseline. | It appeared after automatic plugin shutdown. This does **not** establish required uninterrupted pre-OFF banking; custom Casper points are separate. |
+| Wallplant | Original airborne A; 161 ms physical hold/release, peak upward speed 11.864545 m/s. | Authored sample could not reach the actual surface. Follow-up Flip reached native intent but never initialized; no complete Wallplant/Flip line accepted. |
+| Capture | Casper 10,598/10,598 and Wallplant 10,596/10,596 retained/drained records; complete ordinals, zero drops/overflow. | Capture completeness passed for both trials. |
+| Shared shutdown | Both sessions later stopped with native owner observation unavailable. Nearby physics publications remained fresh and retained the same sampled owner episode. | Exact failed live read or transport predicate was not recorded. No evidence justifies relaxing ownership or freshness checks. |
+| Restoration | Game/launcher closed; original DLL, settings, preferences, score pack and plugin metadata exactly restored, plugin absent, all 239 rollback sets preserved. | Exclusive authority revoked before the bounded Switch handoff. |
+
+Closure `3bfc1d5583a6886333e64be2063ef343ccc707f5afc38eb07967686c9b122f09`;
+final preservation `f17b07e09dea88aabc448bf0a04b731d44da9c06ee9ad1f4f185734e46f0115a`.
+Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+
+The next source change preserves the first failed native transport/read predicate.
+Development-only contact diagnostics retain the existing solver's scalar reach
+deficit; bounded Flip diagnostics distinguish delivered intent from advancing
+actor evaluation and initialization. These changes do not alter admission,
+physical thresholds, expiry, native actor selection or cleanup.
+Focused checks pass: 79,670 production controller, 222 shared observation,
+38,989 contact-animation, 44 native Flip ticket and 38 property-admission checks.
+Windows compilation and changed-candidate native verification remain pending.
+Next: one focused Wallplant run on the compiled diagnostic candidate to identify
+these remaining causal gaps, then correct the demonstrated mechanism offline.
+Do not rerun the entire accepted baseline or declare either mandatory feature complete.
+
+## Previous mandatory mechanic checkpoint — AC18, 2026-12-03
 
 **Owner-playtest readiness: blocked. Wallplants and Casper are mandatory.**
 Both remain enabled in the standalone plugin; the historical C++ mode was OFF

@@ -139,7 +139,8 @@ std::optional<Placed> contact_target(const Joint& endpoint,const ContactFrame& f
 }
 
 Reached reach_joint(std::span<Joint> pose, std::uint16_t tip, const Vec3& at, float weight,
-        const std::optional<Quat>& rotation) noexcept {
+        const std::optional<Quat>& rotation, ReachDistances* distances) noexcept {
+    if(distances)*distances={};
     if(!finite(at) || !std::isfinite(weight) || weight<0 || weight>1)return {};
     if(rotation) {
         float square{};
@@ -165,6 +166,7 @@ Reached reach_joint(std::span<Joint> pose, std::uint16_t tip, const Vec3& at, fl
     const float a=length(sub(middle.position,root.position)),b=length(sub(end.position,middle.position));
     const float d=length(sub(at,root.position));
     if(!std::isfinite(a+b+d) || a<=1e-6f || b<=1e-6f || d<=1e-6f)return {};
+    if(distances)*distances={true,std::abs(a-b),a+b,d};
     if(d> a+b || d<std::abs(a-b))return {true,end,false};
     if(weight==0)return {true,end,true};
     const auto direction=scaled(sub(at,root.position),1.f/d);

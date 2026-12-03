@@ -1,6 +1,26 @@
 # Single Arcade Controls PR preparation
 
-## Current mandatory mechanic checkpoint — AC18, 2026-12-03
+## Current mandatory mechanic checkpoint — AC19, 2026-12-03
+
+Wallplants and Casper are mandatory standalone-plugin features, enabled with
+historical C++ gameplay OFF. Ground RT Switch alone is deferred. This package
+is not owner-ready.
+
+Green `2822516a` established corrected Manual acquisition, Casper entry/hold/
+return receipts with 5.602 seconds of sampled one-truck support, and a native
+ascending Kickflip followed by landing. Its new 156-point bank occurred after
+automatic observation-loss shutdown, so uninterrupted pre-OFF banking remains
+unaccepted. Wallplant physical hold/rebound completed, but contact pose reach
+and follow-up native Flip initialization failed. Both controller captures were
+complete and exact restoration preserved all 239 rollback sets.
+
+The remaining work is precise native read/transport failure diagnosis, valid
+contact-pose reach and native actor continuation—not removal of either mechanic.
+Existing geometry, ownership, timing, physical thresholds and cancellation stay
+intact. See [AC19 evidence](STATUS.md) for exact runtime/package/CI identities and
+the distinction between physical evidence, animation receipts and acceptance.
+
+## Previous mandatory mechanic checkpoint — AC18, 2026-12-03
 
 Wallplants and Casper are mandatory standalone-plugin features with historical
 C++ mode OFF. Ground RT Switch alone is deferred; the package is not owner-ready.

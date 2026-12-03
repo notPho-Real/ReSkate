@@ -17,6 +17,7 @@ using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
 bool actor_permitted{},request_allowed=true,action_published=true,native_ready=true;
+const char* binding_refusal{};
 std::uint64_t session{},next_session{},next_ticket{};
 unsigned requests{},bail_calls{},bail_cancellations{};
 NativeBailStatus bail_status{};
@@ -42,7 +43,7 @@ void step(std::uint64_t now,unsigned rate=60,bool wipeout=false) {
 }
 skater_control::ActionDelivery delivery;
 void reset_frame(){
-    action_published=true;
+    action_published=true;binding_refusal=nullptr;
     observed={};observed.valid=observed.flip_known=observed.airborne=true;
     observed.owner={1,2,3,4,5};observed.owner_generation=observed.contact_generation=observed.action_generation=1;
     observed.physics_step=1;observed.sampled_at=100;observed.state=201;observed.mode=2;
@@ -113,7 +114,7 @@ std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catal
 }
 namespace dingosdk::control_observer {
 bool add_listener(Listener listener) noexcept {fixture::listener=listener;return true;}
-skater_control::Sample sample(NoBailSkater& owner) noexcept {owner=fixture::rider;return {};}
+skater_control::Sample sample(NoBailSkater& owner,const char** refusal) noexcept {if(refusal)*refusal=nullptr;owner=fixture::rider;return {};}
 Current current() noexcept {
     ++fixture::publication_reads;
     if(!fixture::publication_available)return {};
@@ -131,7 +132,7 @@ Current current() noexcept {
     return result;
 }
 ControlFrames control_frames(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
-    return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{}};
+    return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
     return fixture::observed;
@@ -539,7 +540,7 @@ void air_motion_cases() {
         check(program::queue_prepared_motion("flight",request,prepared_parameters(),120).empty(),
             "the same original input queues within both independent deadlines");
     }
-    for(unsigned fault=0;fault<6;++fault) {
+    for(unsigned fault=0;fault<8;++fault) {
         (void)prepare();
         const char* expected{};
         if(fault==0){program::tick(121,false);expected="native gameplay input is no longer permitted";}
@@ -548,6 +549,12 @@ void air_motion_cases() {
         if(fault==3){fixture::step(121,60,true);expected="native physics reported a wipeout";}
         if(fault==4){++fixture::observed.owner_generation;program::tick(121,true);expected="native owner episode changed";}
         if(fault==5){program::release("flight");expected="native input was released";}
+        if(fault==6 || fault==7) {
+            fixture::observed.valid=false;
+            fixture::binding_refusal=expected="native physics owner publication expired";
+            if(fault==6)program::tick(121,true);
+            else program::observe(0,neutral,121,true);
+        }
         std::string why;
         check(!program::status("flight",&why) && why==expected,"program retains its exact ownership-loss reason");
         check(!program::status("unrelated",&why) && why.empty(),"another plugin cannot observe ownership-loss details");

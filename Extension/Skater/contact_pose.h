@@ -19,6 +19,9 @@ enum class SelectionFailure { none,request,native_pose,authored_pose,support,lev
 struct SelectionReport {
     SelectionFailure failure{SelectionFailure::request};
     std::size_t samples{},level_refused{},reach_refused{};
+    arm_reach::ReachDistances closest_reach{};
+    float closest_gap{},closest_time{};
+    std::uint16_t closest_joint{};
 };
 inline bool valid_pose(std::span<const anim_studio::Joint> pose) noexcept {
     for(const auto& joint:pose) {
@@ -79,8 +82,16 @@ inline std::optional<Selection> select(const anim_studio::Clip& clip,std::uint16
                 arm_reach::contact_target(foot,*reference,surface->point,surface->normal);
             if(!target)return refuse(SelectionFailure::surface);
             auto reached_pose=pose;
-            const auto reached=arm_reach::reach_joint(reached_pose,selected,target->position,1,target->rotation);
+            arm_reach::ReachDistances distances;
+            const auto reached=arm_reach::reach_joint(reached_pose,selected,target->position,1,target->rotation,&distances);
             if(!reached.valid || !reached.reached) {
+                if(distances.valid) {
+                    const auto gap=std::max({0.f,distances.minimum-distances.target,distances.target-distances.maximum});
+                    if(!local.closest_reach.valid || gap<local.closest_gap) {
+                        local.closest_reach=distances;local.closest_gap=gap;
+                        local.closest_time=clip.times[i];local.closest_joint=selected;
+                    }
+                }
                 ++local.reach_refused;local.failure=SelectionFailure::reach;continue;
             }
         }

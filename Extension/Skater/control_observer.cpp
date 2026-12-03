@@ -101,13 +101,25 @@ void before_level_transition(unsigned next) noexcept {
         steps_allowed = true;
     }
 }
-skater_control::Sample sample(NoBailSkater& validated_owner) noexcept {
-    NoBailSkater owner{}, after{};
+skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal) noexcept {
+    const auto failed=[&](const char* reason) {
+        if(refusal)*refusal=reason;
+        return skater_control::Sample{};
+    };
+    if(refusal)*refusal=nullptr;
+    NoBailSkater owner{},after{};
     skater_control::Sample result{};
-    if (!ready.load(std::memory_order_acquire) || !no_bail_skater(owner) ||
-        !read_sample(owner, result) || !no_bail_skater(after) || owner != after) return {};
-    result.valid = true;
-    validated_owner = after;
+    if(!ready.load(std::memory_order_acquire))return failed("native control observer is not ready");
+    if(!no_bail_skater(owner))return failed("native owner resolution failed before control read");
+    if(!memory::peek(owner.context+layout::request_words,result.words))
+        return failed("native control words could not be read");
+    if(!memory::peek(owner.context+layout::selected_state,result.state))
+        return failed("native action state could not be read");
+    if(!memory::peek(owner.rig+layout::crouch_mode,result.crouch_mode))
+        return failed("native crouch state could not be read");
+    if(!no_bail_skater(after))return failed("native owner resolution failed after control read");
+    if(owner!=after)return failed("native owner changed during control read");
+    result.valid=true;validated_owner=after;
     return result;
 }
 Current current() noexcept {
@@ -124,9 +136,23 @@ ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owne
     // but it does not replace a still-current transport owner. Check transport
     // freshness here, and retain the original clock for action correlation.
     const auto checked_at=GetTickCount64();
-    if(physical_at>checked_at || checked_at-physical_at>150)return {};
-    return {state.binding_owner_proof(checked_at,identity(owner),current),
-        state.correlate(physical_at,identity(owner),current)};
+    if(physical_at>checked_at)return {{},{},"original input timestamp is ahead of the transport clock"};
+    if(checked_at-physical_at>150)return {{},{},"original input expired before transport observation"};
+    skater_control::BindingFailure failure{};
+    const auto binding=state.binding_owner_proof(checked_at,identity(owner),current,&failure);
+    const char* refusal{};
+    using F=skater_control::BindingFailure;
+    switch(failure) {
+    case F::none:break;
+    case F::unpublished:refusal="native physics owner publication is unavailable";break;
+    case F::sample:refusal="live native owner or control read failed";break;
+    case F::state:refusal="live native action state is unpublished";break;
+    case F::owner:refusal="live native owner identity is incomplete";break;
+    case F::replaced:refusal="live and published native owners differ";break;
+    case F::future:refusal="native physics publication is ahead of the transport clock";break;
+    case F::expired:refusal="native physics owner publication expired";break;
+    }
+    return {binding,state.correlate(physical_at,identity(owner),current),refusal};
 }
 skater_control::Frame binding_owner(std::uint64_t now,const NoBailSkater& owner,
         skater_control::Sample current) noexcept {

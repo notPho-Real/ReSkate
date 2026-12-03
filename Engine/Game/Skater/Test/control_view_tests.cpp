@@ -36,6 +36,26 @@ int main() {
     check(bound.valid && bound.state==100 && bound.sampled_at==1016,"transport correlation retains original phase and clock");
     auto other=rider;++other.entity;
     check(!first.binding_owner_proof(1017,other,ground).valid,"owner replacement revokes transport proof");
+    // Report the first failed transport predicate without extending freshness
+    // or allowing a new action phase to borrow an older physics publication.
+    for(unsigned fault=0;fault<8;++fault) {
+        View checked;checked.publish(two);
+        auto live=ground;auto identity=rider;auto at=std::uint64_t{1017};
+        BindingFailure expected=BindingFailure::none;
+        if(fault==1){checked.invalidate();expected=BindingFailure::unpublished;}
+        if(fault==2){live.valid=false;expected=BindingFailure::sample;}
+        if(fault==3){live.state=0;expected=BindingFailure::state;}
+        if(fault==4){identity={};expected=BindingFailure::owner;}
+        if(fault==5){++identity.entity;expected=BindingFailure::replaced;}
+        if(fault==6){at=1015;expected=BindingFailure::future;}
+        if(fault==7){at=1167;expected=BindingFailure::expired;}
+        BindingFailure reason=BindingFailure::expired;
+        const auto result=checked.binding_owner_proof(at,identity,live,&reason);
+        check(reason==expected,"binding refusal identifies the original failed check");
+        check(result.valid==(fault==0),"binding diagnostics never admit a refused owner");
+        check(result==checked.binding_owner_proof(at,identity,live),
+            "asking for a reason does not mutate the native observation");
+    }
     const auto flight=producer.observe(1032,rider,air,{true,1,16},false,1.f/60);
     check(first.publish(flight).airborne && second.publish(flight).airborne,"flight has one source episode");
     check(!second.publish(two).valid && !second.correlate(1032,rider,air).valid,"reordered delivery fails closed");

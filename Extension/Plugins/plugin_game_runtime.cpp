@@ -1910,6 +1910,15 @@ public:
         const auto selected=contact_pose::select(*clip,*support,request.joints,*direction,
             native->joints,request.level,contact_pose::Surface{physical.point,physical.normal},&selection);
         if(!selected) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            // Scalar solver measurements only; no native clip or pose export.
+            logging::log(logging::Level::info,logging::Channel::plugins,
+                "CONTACT POSE REFUSED: sequence={} failure={} samples={} level={} reach={} distances={} minimum={} maximum={} target={} gap={} joint={} time={} age={}.",
+                request.sequence,static_cast<unsigned>(selection.failure),selection.samples,selection.level_refused,
+                selection.reach_refused,selection.closest_reach.valid,selection.closest_reach.minimum,
+                selection.closest_reach.maximum,selection.closest_reach.target,selection.closest_gap,
+                selection.closest_joint,selection.closest_time,native->age);
+#endif
             using Failure=contact_pose::SelectionFailure;
             switch(selection.failure) {
             case Failure::native_pose:return refuse("native contact pose is invalid");

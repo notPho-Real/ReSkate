@@ -478,8 +478,11 @@ skater_control::Owner key(const NoBailSkater& value) noexcept {
     return {value.base,value.entity,value.core,value.context,value.rig};
 }
 control_observer::ControlFrames frame(std::uint64_t now,NoBailSkater& owner) noexcept {
-    const auto sample=control_observer::sample(owner);
-    return control_observer::control_frames(now,owner,sample);
+    const char* refusal{};
+    const auto sample=control_observer::sample(owner,&refusal);
+    auto result=control_observer::control_frames(now,owner,sample);
+    if(!sample.valid && refusal)result.refusal=refusal;
+    return result;
 }
 std::int32_t retired_native_pop(const skater_control::Frame& original,
         const NoBailSkater& owner,std::uint64_t now) noexcept {
@@ -517,8 +520,9 @@ void clear_locked(const char* why="native input was released") noexcept {
 bool current_locked() noexcept {
     return program && input::pad_outputs().owns(plugin,program->definition.controller,reservation);
 }
-const char* rider_refusal(const skater_control::Frame& observed,const NoBailSkater& owner) noexcept {
-    if(!observed.valid)return "native owner observation is unavailable";
+const char* rider_refusal(const skater_control::Frame& observed,const NoBailSkater& owner,
+        const char* unavailable=nullptr) noexcept {
+    if(!observed.valid)return unavailable?unavailable:"native owner observation is unavailable";
     if(owner!=rider)return "native player ownership changed";
     if(observed.owner!=key(rider))return "native published owner identity changed";
     if(observed.owner_generation!=rider_generation)return "native owner episode changed";
@@ -976,7 +980,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     if(!permitted){clear_locked("native gameplay input is no longer permitted");return;}
     if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
-    if(const auto why=rider_refusal(observed.binding,owner_now)){clear_locked(why);return;}
+    if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
     // Report expiry even while physics is paused; a client tick never executes
     // the queued write or restores the physical input claim.
     if(air_motion_pending.load(std::memory_order_relaxed) && now>=air_motion.request.valid_until) {
@@ -1657,7 +1661,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!physical){clear_locked("original controller input became unavailable");return;}
     if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
-    if(const auto why=rider_refusal(observed.binding,owner_now)){clear_locked(why);return;}
+    if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
     expire_turn_reservation(now);
     gesture_observation_current=observed.action.valid;
     const bool supported=push_support(observed.action);
