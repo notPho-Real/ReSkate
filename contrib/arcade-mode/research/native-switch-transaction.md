@@ -2491,3 +2491,10 @@ graph/property propagation. The actual SDK worker adapter passes617 checks;
 its native call boundaries remain unexecuted in these fixtures. Strict warnings,
 address/undefined sanitizers and compile-time log-format checks pass. These
 results do not qualify the native actuator or the resulting riding stance.
+
+The first Windows run47012484337 caught two shadowed fixture names in the
+previously unbuilt contact observer and an include-order collision with a Windows
+macro after sharing the graph hook. Fixture names are now distinct. The passive
+graph observer declaration has a small general SDK header, so it does not import
+unrelated clip implementation headers into the producer observer. These are
+compile fixes; the selected graph transaction and frozen native contract are unchanged.

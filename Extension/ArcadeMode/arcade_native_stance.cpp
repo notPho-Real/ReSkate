@@ -14,7 +14,7 @@
 #include <mutex>
 #include <Windows.h>
 #if defined(DINGOSDK_DEV_TOOLS)
-#include "Extension/Skater/native_animation_jobs.h"
+#include "Extension/Skater/native_animation_graphs.h"
 #include "Engine/Game/Skater/native_bool_default.h"
 #include "Engine/Game/Build/supported_build.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"

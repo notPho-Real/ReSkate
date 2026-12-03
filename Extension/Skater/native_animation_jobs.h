@@ -1,4 +1,5 @@
 #pragma once
+#include "native_animation_graphs.h"
 #include "Engine/Game/Skater/native_pose_job.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
 #include "Engine/Game/Skater/native_bool_pair_commit.h"
@@ -49,12 +50,6 @@ struct Client {
     void (*graph)(const Graph&) noexcept{};
     bool operator==(const Client&) const = default;
 };
-using GraphEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
-using GraphObserver=std::uintptr_t(*)(GraphEvaluate,std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
-// Share the single native graph hook with a passive development observer. It
-// must invoke original exactly once with unchanged arguments. Process lifetime;
-// a different observer cannot replace it. This grants no mutation authority.
-bool observe_graphs(std::uintptr_t base,GraphObserver observer) noexcept;
 // Only available inside this exact graph callback. The GUID is caller-selected,
 // but all graph, active-child and local-view identities must authenticate.
 std::optional<NativeStateFlowMirrorBinding> graph_mirroring(const Graph&,

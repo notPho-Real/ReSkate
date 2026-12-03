@@ -182,11 +182,11 @@ inline unsigned run() {
             check(!observe_stance_board_contact(bad,skater,input,dt,thread),
                   "foreign, stale, cross-worker, different-step clock and non-riding contacts stay unavailable");
         }
-        StanceContactPhysicsSource original{skater,n.physics_step,n.sampled_at,n.flip.state,11,seconds};
-        check(observe_stance_board_contact(contact,original)==observed,
+        StanceContactPhysicsSource original_step{skater,n.physics_step,n.sampled_at,n.flip.state,11,seconds};
+        check(observe_stance_board_contact(contact,original_step)==observed,
               "OFF physics observer uses the same contact qualification without fabricating an input frame");
         for(unsigned fault=0;fault<7;++fault) {
-            auto bad=original;
+            auto bad=original_step;
             if(fault==0)bad.step=0;
             if(fault==1)bad.state=200;
             if(fault==2)bad.thread=0;

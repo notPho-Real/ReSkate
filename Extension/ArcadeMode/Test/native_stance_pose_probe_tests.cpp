@@ -291,8 +291,8 @@ int main() {
               "deadline and level departure retire contact ownership without another pose job");
     }
     contact_snapshot={};
-    for(unsigned fault=0;fault<2;++fault) {
-        contacts_started=fault!=0;contacts_available=fault!=1;
+    for(unsigned service_fault=0;service_fault<2;++service_fault) {
+        contacts_started=service_fault!=0;contacts_available=service_fault!=1;
         observe_physics(local_owner,1.f/60.f,false);
         check(!begin(100,false,false,true,true,true,true) && !active_contact_reader && !probe().pending,
               "missing contact service or exhausted readers cannot admit endpoint work");
