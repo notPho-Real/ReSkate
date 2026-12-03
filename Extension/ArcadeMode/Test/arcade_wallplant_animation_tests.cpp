@@ -291,6 +291,20 @@ int main() {
         check(constrained && constrained->sample.time==0,"Actual wall reach selects the feasible authored sample");
         check(!plant_contact(held,2,{0,0,-1},native,true,ContactSurface{{0,0,-50},{0,0,1}}),
             "No feasible held sample means no visual contact admission");
+        const std::array<std::uint16_t,2> candidates{bonecam::joint::left_foot,bonecam::joint::right_foot};
+        contact_pose::SelectionReport report;
+        check(!contact_pose::select(held,2,candidates,{0,0,-1},native,true,
+            contact_pose::Surface{{0,0,-50},{0,0,1}},&report) &&
+            report.failure==contact_pose::SelectionFailure::reach && report.reach_refused>0,
+            "Unreachable surface is distinguished from missing native pose");
+        check(contact_pose::select(held,2,candidates,{0,0,-1},native,true,
+            contact_pose::Surface{{0,-.4f,-.35f},{0,0,1}},&report).has_value() &&
+            report.failure==contact_pose::SelectionFailure::none,
+            "Successful selection clears a prior failure without changing admission");
+        native[0].rotation={NAN,0,0,1};
+        check(!contact_pose::select(held,2,candidates,{0,0,-1},native,true,{},&report) &&
+            report.failure==contact_pose::SelectionFailure::native_pose && report.samples==0,
+            "Invalid native pose reports its own cause without claiming unreachable surface");
     }
     PhaseLibrary phases;
     const auto poses=load_held_poses(phases);

@@ -1906,9 +1906,21 @@ public:
         const auto placement=anim_studio::world(native->joints,anim_studio::placement_joint);
         const auto direction=contact_pose::surface_direction(physical.normal,placement.rotation);
         if(!direction)return refuse("native surface frame is unavailable");
+        contact_pose::SelectionReport selection;
         const auto selected=contact_pose::select(*clip,*support,request.joints,*direction,
-            native->joints,request.level,contact_pose::Surface{physical.point,physical.normal});
-        if(!selected)return refuse("authored contact sample cannot reach the surface");
+            native->joints,request.level,contact_pose::Surface{physical.point,physical.normal},&selection);
+        if(!selected) {
+            using Failure=contact_pose::SelectionFailure;
+            switch(selection.failure) {
+            case Failure::native_pose:return refuse("native contact pose is invalid");
+            case Failure::authored_pose:return refuse("authored contact pose is invalid");
+            case Failure::support:return refuse("authored contact support frame is invalid");
+            case Failure::surface:return refuse("contact surface target is invalid");
+            case Failure::level:return refuse("authored contact pose cannot retain board support");
+            case Failure::reach:return refuse("authored contact sample cannot reach the surface");
+            default:return refuse("authored contact selection is invalid");
+            }
+        }
         skater_animation::prepare_playback();
         const auto after=control_program::binding(plugin,GetTickCount64());
         const auto checked=prepared_contact_motion::receipt(*binding,request.sequence);

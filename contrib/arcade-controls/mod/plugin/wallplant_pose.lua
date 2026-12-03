@@ -39,7 +39,10 @@ function Pose:observe(receipt)
     -- As in the native player, spend the animation attempt only on acquisition
     -- or a permanent refusal. The SDK rechecks the original hold and deadline
     -- on every call; a reach retry cannot extend or recreate physical support.
-    if ticket or why~="authored contact sample cannot reach the surface" then
+    local transient=why=="authored contact sample cannot reach the surface" or
+        why=="authored contact pose cannot retain board support" or
+        why=="native contact pose is invalid"
+    if ticket or not transient then
         self.attempted=receipt.sequence
     end
     self.ticket=ticket;self.sequence=receipt.sequence;self.last_refusal=why

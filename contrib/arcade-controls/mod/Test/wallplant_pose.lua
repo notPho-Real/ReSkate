@@ -60,6 +60,24 @@ for _,mirrored in {false,true} do
     pose:observe({sequence="5",phase="holding"})
     pose:observe({sequence="5",phase="holding"})
     assert(retry==4 and pose.attempted=="5") -- SDK deadline still wins
+    for index,reason in {"authored contact pose cannot retain board support","native contact pose is invalid"} do
+        local calls=0
+        api.begin_contact=function() calls+=1;return nil,reason end
+        local sequence=tostring(10+index)
+        pose:observe({sequence=sequence,phase="holding"})
+        pose:observe({sequence=sequence,phase="holding"})
+        assert(calls==2 and not pose.ticket)
+        pose:observe({sequence=sequence,phase="released"})
+        assert(calls==2) -- precise transient diagnostics preserve the original deadline
+    end
+    for index,reason in {"authored contact pose is invalid","authored contact support frame is invalid","contact surface target is invalid"} do
+        local calls=0
+        api.begin_contact=function() calls+=1;return nil,reason end
+        local sequence=tostring(20+index)
+        pose:observe({sequence=sequence,phase="holding"})
+        pose:observe({sequence=sequence,phase="holding"})
+        assert(calls==1 and pose.attempted==sequence)
+    end
     api.forget=function() error("cache cleanup failed") end
     assert(not pcall(pose.stop,pose) and pose.mirrored=="clip:mirrored")
 end

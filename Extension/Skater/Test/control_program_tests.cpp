@@ -22,6 +22,8 @@ unsigned requests{},bail_calls{},bail_cancellations{};
 NativeBailStatus bail_status{};
 bool bail_permitted=true;
 int selection{};bool armed_from_rail{};
+std::optional<int> actor_trick;
+unsigned actor_reads{},actor_fault{};
 float body_angle{},board_angle{};
 bool motion_available=true,motion_missing=false,motion_state_mismatch=false,motion_owner_changed=false;
 unsigned motion_reads{},motion_state_override{};
@@ -157,6 +159,17 @@ bool permits_air_steering(std::uint64_t token,const NoBailSkater&,std::uint64_t 
     const bool owned_flip=ticket && pending.ticket==ticket &&
         (pending.phase==Phase::requested || pending.phase==Phase::intent || pending.phase==Phase::committed);
     return available(token) && (fixture::gesture_permitted || owned_flip || owned_grab);
+}
+std::optional<int> observed_trick(const NoBailSkater& owner) noexcept {
+    ++fixture::actor_reads;
+    if(owner!=fixture::rider)return {};
+    if(fixture::actor_fault==1)++fixture::observed.physics_step;
+    if(fixture::actor_fault==2)++fixture::observed.action_generation;
+    if(fixture::actor_fault==3)fixture::observed.valid=false;
+    if(fixture::actor_fault==4)++fixture::observed.owner_generation;
+    if(fixture::actor_fault==5)fixture::action_published=false;
+    if(fixture::actor_fault==6 && fixture::actor_reads>1)return 2;
+    return fixture::actor_trick;
 }
 std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool from_rail) noexcept {
     fixture::armed_from_rail=from_rail;
@@ -3004,5 +3017,39 @@ int main(){
     program::cancel_all();
     air_motion_cases();
     air_stick_cases();
+    // AC18: a rebound can retain the authenticated native jump actor after
+    // the separate selection object retires to -1. Neither -1 nor a displayed
+    // trick is permission to guess the pop identity.
+    for(const unsigned rate:{30u,60u,120u}) {
+        for(const int pop:{1,16})for(unsigned fault=0;fault<10;++fault) {
+            program::cancel_all();fixture::reset_frame();
+            fixture::observed.flip_id=-1;
+            fixture::actor_trick=pop;fixture::actor_reads=0;
+            fixture::actor_fault=fault<=6?fault:0;
+            if(fault==7)fixture::actor_trick.reset();
+            if(fault==8)fixture::actor_trick=2;
+            if(fault==9)fixture::observed.flip_known=false;
+            const auto before=fixture::requests;
+            check(program::configure("retired-pop",definition(),100).empty(),"retired native selection configures");
+            program::observe(0,up,100,true);
+            fixture::step(100+1000/rate,rate);
+            program::observe(0,down,101+1000/rate,true);
+            const auto receipt=program::status("retired-pop");
+            check(fixture::requests==before+(fault==0?1u:0u),
+                "retired selection requires matching original and current authenticated native jump actors");
+            if(fault==0)check(fixture::selection==(pop==16?17:2) && receipt &&
+                receipt->last_input_at==101+1000/rate,
+                "native Ollie and Nollie actor identities retain their exact ascending flip and input time");
+            fixture::actor_fault=0;fixture::actor_trick=pop;fixture::action_published=true;
+            fixture::observed.valid=true;fixture::observed.flip_known=true;
+            fixture::step(102+1000/rate,rate);
+            program::observe(0,down,103+1000/rate,true);
+            check(fixture::requests==before+(fault==0?1u:0u),
+                "held or refused original input never replays when native actor observation returns");
+            program::release("retired-pop");auto restored=down;
+            check(!program::mask(0,restored) && restored==down,"retired actor observation cannot retain OFF output");
+        }
+    }
+    program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     std::cout<<checks<<" production control program checks passed\n";
 }

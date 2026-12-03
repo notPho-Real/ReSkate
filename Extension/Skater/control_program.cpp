@@ -41,6 +41,7 @@ struct Event {
     input::DirectionQualification projection{};
     std::int16_t direction{};
     std::uint64_t balance_episode{}; // Original independently supported episode, never retagged.
+    std::int32_t retired_pop{-1}; // Independently observed native actor at this physical edge.
 };
 struct PressRecord {
     Event press{},release{};
@@ -452,14 +453,15 @@ bool held_ground(const skater_control::Frame& value) noexcept {
         value.sampled_at>=push_handoff_at && value.sampled_at-push_handoff_at<=skater_control::NativePushContact::recovery_ms &&
         (value.contacts==0xc000u || value.contacts==0x4000u || value.contacts==0x8000u);
 }
-bool same_air_action(const skater_control::Frame& origin,const skater_control::Frame& current) noexcept {
+bool same_air_action(const skater_control::Frame& origin,const skater_control::Frame& current,
+        bool retired_selection=false) noexcept {
     return origin.valid && current.valid && origin.airborne && current.airborne && origin.owner==current.owner &&
         origin.owner_generation==current.owner_generation && origin.airborne_episode &&
         origin.airborne_episode==current.airborne_episode && origin.air_departure==current.air_departure &&
         origin.action_generation==current.action_generation && origin.mode_generation==current.mode_generation &&
         origin.stance_and_push==current.stance_and_push && origin.flip_id==current.flip_id &&
         origin.selection_object==current.selection_object && current.flip_known &&
-        (current.flip_id==1 || current.flip_id==16);
+        (current.flip_id==1 || current.flip_id==16 || (retired_selection && current.flip_id==-1));
 }
 void cancel_gesture() noexcept {
     push_handoff=push_cleared=balance_handoff=false;
@@ -478,6 +480,18 @@ skater_control::Owner key(const NoBailSkater& value) noexcept {
 control_observer::ControlFrames frame(std::uint64_t now,NoBailSkater& owner) noexcept {
     const auto sample=control_observer::sample(owner);
     return control_observer::control_frames(now,owner,sample);
+}
+std::int32_t retired_native_pop(const skater_control::Frame& original,
+        const NoBailSkater& owner,std::uint64_t now) noexcept {
+    if(!original.valid || !original.airborne || !original.flip_known || original.flip_id!=-1)return -1;
+    const auto native=actor::observed_trick(owner);
+    if(!native || (*native!=1 && *native!=16))return -1;
+    NoBailSkater after{};
+    const auto checked=frame(now,after);
+    // Selection retirement is not proof of a jump. Bind the authenticated
+    // native actor read to the unchanged original physics/action publication.
+    if(after!=owner || checked.action!=original)return -1;
+    return *native;
 }
 void clear_locked(const char* why="native input was released") noexcept {
     selected.store(no_controller);
@@ -1672,7 +1686,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
         const auto episode=balance && balance->supported(observed.action,now)?
             balance->receipt(now).episode:0;
-        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode},now);
+        const auto pop=retired_native_pop(observed.action,owner_now,now);
+        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,pop},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
@@ -1991,10 +2006,17 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         same_grab_flight(origin,current) && current.physics_step==launch_frame.physics_step &&
         origin.action_generation==current.action_generation && origin.mode_generation==current.mode_generation &&
         origin.selection_object==current.selection_object && skater_control::rail_pop_jump(current.flip_id);
-    if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air)) || gesture_playback.busy())return;
+    // A later AIR press can follow a still-running native jump after its
+    // selection object retires. Require that exact actor both at the original
+    // edge and now; never infer Ollie from -1 or reuse a later flight's actor.
+    const auto retired_pop=!rule.after_release && original->retired_pop!=-1 &&
+        same_air_action(origin,current,true)?retired_native_pop(current,owner_now,now):-1;
+    const bool retired_air=retired_pop!=-1 && retired_pop==original->retired_pop;
+    if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air)) ||
+       gesture_playback.busy())return;
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
-    const auto pop_id=release_air?progress.gesture.native_id:current.flip_id;
+    const auto pop_id=release_air?progress.gesture.native_id:retired_air?retired_pop:current.flip_id;
     const auto* identity=flip_identity(action);
     if(!identity)return;
     const auto id=pop_id==16?identity->nollie:identity->ordinary;

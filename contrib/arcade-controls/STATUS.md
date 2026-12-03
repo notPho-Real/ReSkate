@@ -1,6 +1,49 @@
 # Arcade Controls integration status
 
-## Current mandatory mechanic checkpoint — AC17, 2026-12-03
+## Current mandatory mechanic checkpoint — AC18, 2026-12-03
+
+**Owner-playtest readiness: blocked. Wallplants and Casper are mandatory.**
+Both remain enabled in the standalone plugin; the historical C++ mode was OFF
+throughout this trial. Ground RT Switch alone remains deferred.
+
+AC18 tested runtime and plugin source
+`2dab419986f82e7bf3a2baff25b8d9c7bbdeaf7c`,
+[green full CI 47164424990](https://github.com/notPho-Real/ReSkate/actions/runs/47164424990).
+DLL SHA-256 `499ec44e1f59c8aedfd03cba3f87c323d5c6439057b7551597541d0e8e541975`;
+installer `803d0ec2553b390c663740355ba62abfb2fe6ca0736d3cbe2bb69545f2f88ab8`.
+Runtime artifact `15758437441`; Deck artifact `15756903855`.
+Observed plugin ZIP `ff929fedf59b2ba5cc6979323c3431ce3442978f24fc3f57a4b734daaffe3cf6`.
+Mega Park, native 30 Hz and exact loaded DLL were authenticated.
+
+| Path | Native result | Remaining issue |
+|---|---|---|
+| Wallplant physical hold/rebound | Original airborne A; 168 ms hold/release; peak upward speed 12.980458 m/s; supported landing without sampled bail. The previous 202.56 m/s spike did not recur. | Planted animation refused contact selection. This is partial physical evidence, not complete Wallplant acceptance. |
+| Follow-up X | Physical X retained during ascent. Native animation still reported Ollie while the separate selection journal had retired to `-1`. No Kickflip executed. | Dispatcher rejected the retired selection. Source now independently authenticates the same native Ollie/Nollie actor at the original edge and dispatch; no inferred identity from `-1`. Native retest required. |
+| Capture | 10,593 expected/retained/drained records; complete ordinals; zero drops or overflow. | Capture completeness passed for this trial. |
+| Late ownership refusal | Native owner observation became unavailable about 10.5 seconds after the X attempt, during the settling tail. Sampled owner identity stayed unchanged. | Separate observation gap; not evidence that owner replacement caused the Flip failure. Exact producer remains unresolved. |
+| Scoring | No complete Wallplant-to-Flip line or authoritative bank established. | A displayed 37-point Ollie is not combo acceptance. |
+| Casper | Not rerun on this DLL because AC17's Manual acquisition defect already has a changed-runtime correction. | Verify corrected acquisition, sustained physical Casper, exit, continuation and banking on the next compiled candidate. |
+| Restoration | Original DLL, settings, preferences, score pack and plugin metadata exactly restored; experimental plugin absent; game/launcher closed. All 237 rollback sets preserved. | Exclusive session authority revoked before hardware handoff. |
+
+Closure `ba7ecce52b0d8d78057f7e8c021c5e48d31d6b622297d1a47612366e67a997d2`;
+final preservation `d5e3a3f84f9c56b67f3b1ea640f9d9608c3a8f81e2b7676e3d10ae0352145517`.
+Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+
+Subsequent source verification: the production retired-selection replay fails
+before the fix and passes afterward, including native Nollie identity, changed
+actor/owner/action/physics publication, missing observation, held input and OFF.
+79,656 controller checks, 15,649 support-turn checks and 38,988 contact animation
+checks pass. Actual Luau original-input, Wallplant cancellation, composed
+Manual/Casper/Flip and package lifecycle replays pass.
+Contact refusal now distinguishes invalid native/authored pose, board-support
+failure and unreachable surface. Reach limits and native hold deadlines are
+unchanged; this diagnostic improvement does not establish a planted pose.
+These corrections and the retained push-proof fix require a new Windows build
+and native acceptance. Next: build once, test corrected Casper acquisition and
+Wallplant actor continuation, and resolve the precise planted-pose refusal.
+
+## Previous mandatory mechanic checkpoint — AC17, 2026-12-03
 
 **Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
 
