@@ -630,7 +630,7 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
         if(!physical_permitted)physical_source.clear();
     }
     if(!permitted)
-        transaction.cancel(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
+        transaction.restore(gameplay?StanceStop::owner_changed:StanceStop::off,GetTickCount64(),native_port);
     if(transaction.phase()==StanceTransactionPhase::cleanup)transaction.update({},GetTickCount64(),native_port);
 }
 void observe_physics(const NoBailSkater& skater,const InputNativeContext& native,bool readable,float seconds) noexcept {
@@ -700,14 +700,20 @@ void delivered(const NoBailSkater& skater,const InputNativeContext& native,Stanc
        control.phase!=5 || control.buttons || final_buttons))transaction.cancel(StanceStop::publication_mismatch,now,native_port);
 }
 void cancel() noexcept {
-    // This withdraws the original RT owner. The OFF-only physical probe has
-    // no controller route; its native owner and explicit mode reset govern it.
+    // Mode/controller withdrawal also restores a pose retained after RT ended.
+    // The OFF-only physical probe is closed separately by its explicit reset.
     std::lock_guard lock(mutex);
     {
         std::lock_guard physics_lock(physics_mutex);
         physical_source.clear();release_contacts();
     }
-    transaction.cancel(StanceStop::off,GetTickCount64(),native_port);
+    transaction.restore(StanceStop::off,GetTickCount64(),native_port);
+}
+void cancel_pending() noexcept {
+    // A competing native push/trick withdraws RT, not the completed stance.
+    // Keep the original owner clock and independent contact observation alive.
+    std::lock_guard lock(mutex);
+    transaction.cancel(StanceStop::manual_or_action,GetTickCount64(),native_port);
 }
 #if defined(DINGOSDK_DEV_TOOLS)
 void observed_actor_initialized(std::uintptr_t actor,float start_tick,

@@ -123,6 +123,7 @@ unsigned cancellations{};bool live{};void cancel()noexcept{++cancellations;live=
 namespace dingosdk::arcade_mode::native_stance {
 unsigned cancellations{};bool live{};
 void cancel()noexcept{++cancellations;live=false;}
+void cancel_pending() noexcept {cancel();}
 // This fixture has no native rigid-body pool. Keep the production observer
 // call compiled without claiming that simulated Manual samples supply a pose.
 void observe_physics(const NoBailSkater&,const InputNativeContext&,bool readable,float)noexcept{

@@ -201,6 +201,12 @@ void physical_source_checks() {
     observe_physics(owner,landing,true,1.f/60);
     check(native_port.frame(owner,landing,landing.sampled_at).owner.board==address(board_physics),
           "new original landing restores separately measured grounded evidence");
+    const auto retained_subscription=contact_subscription;
+    cancel_pending();
+    check(physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at)==landing &&
+          contact_subscription==retained_subscription &&
+          native_port.frame(owner,landing,landing.sampled_at).owner.board==address(board_physics),
+          "a competing input request preserves completed stance observation and contact ownership");
     cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token &&
                    !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at),
                    "OFF releases contacts and both ground and native-action owner observations");

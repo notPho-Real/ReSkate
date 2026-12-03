@@ -107,6 +107,38 @@ inline unsigned run() {
         require(f.transaction.phase()==StanceTransactionPhase::faulted,
             "retained pose ownership cannot masquerade as completed OFF restoration");
     }
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const auto reason:{StanceStop::off,StanceStop::menu,StanceStop::owner_changed})
+    for(unsigned outcome=0;outcome<4;++outcome) {
+        Fixture f(preferred,relative);f.reach_exit();f.port.cleanup=StanceCleanup::owned_pose_retained;
+        for(unsigned step=0;step<8 && f.transaction.owns_input();++step)f.advance(16,3,false);
+        require(f.transaction.retains_pose(),"completed RT retains its native restoration owner");
+        const auto completed=f.transaction.plan();const auto calls=f.port.cancels;
+        f.transaction.cancel(StanceStop::manual_or_action,f.now,f.port);
+        require(f.transaction.retains_pose() && f.port.cancels==calls,
+                "a subsequent native action does not withdraw the completed pose");
+        // A refused reverse acquired nothing and cannot overwrite the owner
+        // that still needs restoration on OFF or controller withdrawal.
+        ++f.sequence;f.edge();f.port.accepted=false;
+        require(!f.start() && f.transaction.plan().serial==completed.serial &&
+                f.transaction.plan().original.press.sequence==completed.original.press.sequence &&
+                f.transaction.retains_pose(),"refused next RT preserves exact retained restoration plan");
+        f.port.submitted=completed;
+        f.port.cleanup=outcome==0?StanceCleanup::restored:outcome==1?StanceCleanup::pending:
+            outcome==2?StanceCleanup::owned_pose_retained:StanceCleanup::unavailable;
+        f.transaction.restore(reason,f.now,f.port);
+        require(!f.transaction.owns_input() && !f.transaction.retains_pose() && f.port.cancels==calls+1 &&
+                f.transaction.stop_reason()==reason,"withdrawal reaches completed native owner exactly once");
+        f.transaction.restore(reason,f.now,f.port);
+        require(f.port.cancels==calls+1,"duplicate withdrawal cannot repeat native restoration");
+        if(outcome==1) {
+            require(f.transaction.phase()==StanceTransactionPhase::cleanup,"native restoration remains pending");
+            f.port.cleanup=StanceCleanup::native_owner_released;++f.now;f.poll();
+        }
+        require(f.transaction.phase()==(outcome<2?StanceTransactionPhase::cancelled:StanceTransactionPhase::faulted),
+                "only an actual restoration or owner-release receipt closes retained-pose cleanup");
+    }
     // The selected sampler releases its real clip controller within each native
     // job. Address reuse or replacement is not a persistent actor lifetime.
     for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})

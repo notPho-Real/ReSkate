@@ -167,10 +167,12 @@ public:
         const auto capabilities=port.operations();
         if(!capabilities.complete() || !admit(trigger,frame,now) || serial_==std::numeric_limits<std::uint64_t>::max() ||
            now>std::numeric_limits<std::uint64_t>::max()-capabilities.transaction_limit_ms)return false;
-        plan_={trigger,frame.owner,frame.stance,frame.stance.opposite(),frame.physical,++serial_,now,
+        const StanceTransactionPlan candidate{trigger,frame.owner,frame.stance,frame.stance.opposite(),frame.physical,++serial_,now,
                frame.native.physics_step,now+capabilities.transaction_limit_ms};
-        // A false return guarantees that the port acquired no native ownership.
-        if(!port.request(plan_)){plan_={};return false;}
+        // A false return acquires no native ownership. Preserve an earlier
+        // completed pose's exact plan so OFF can still restore its native owner.
+        if(!port.request(candidate))return false;
+        plan_=candidate;pose_retained_=false;
         capabilities_=capabilities;phase_=StanceTransactionPhase::requested;
         last_poll_=now;last_step_=frame.native.physics_step;last_sample_=frame.native.sampled_at;
         last_observation_step_=last_observation_at_=0;exit_receipt_={};
@@ -291,6 +293,17 @@ public:
         // undone by copying old bits, and a replacement owner must not be touched.
         start_cleanup(now,port.cancel(plan_,reason));
     }
+    // Input conflicts cancel the in-flight RT request only. OFF, menu and
+    // owner withdrawal must also reach a pose retained after RT completion.
+    // The port performs restoration; this does not copy old native state.
+    template<class Port>
+    void restore(StanceStop reason,std::uint64_t now,Port& port) noexcept {
+        if(owns_input()){cancel(reason,now,port);return;}
+        if(!pose_retained_)return;
+        pose_retained_=false;stop_=reason;cleanup_completion_=false;
+        start_cleanup(now,port.cancel(plan_,reason));
+    }
+    bool retains_pose() const noexcept {return pose_retained_;}
     bool owns_input() const noexcept {
         return phase_==StanceTransactionPhase::requested || phase_==StanceTransactionPhase::animating ||
             phase_==StanceTransactionPhase::committed || phase_==StanceTransactionPhase::settling;
@@ -324,8 +337,10 @@ private:
     void finish_cleanup(StanceCleanup receipt) noexcept {
         if(receipt==StanceCleanup::restored || receipt==StanceCleanup::native_owner_released)
             phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::cancelled;
-        else if(receipt==StanceCleanup::owned_pose_retained)
+        else if(receipt==StanceCleanup::owned_pose_retained) {
+            pose_retained_=cleanup_completion_;
             phase_=cleanup_completion_?StanceTransactionPhase::completed:StanceTransactionPhase::faulted;
+        }
         else if(receipt==StanceCleanup::unavailable)phase_=StanceTransactionPhase::faulted;
     }
     template<class Port> void poll_cleanup(std::uint64_t now,Port& port) noexcept {
@@ -347,6 +362,6 @@ private:
     std::uint64_t job_serial_{};
     bool instance_retired_{},held_sample_{};
     float native_tick_{};
-    bool advanced_{},committed_{},exited_{},cleanup_completion_{};
+    bool advanced_{},committed_{},exited_{},cleanup_completion_{},pose_retained_{};
 };
 }

@@ -17,8 +17,10 @@ bool request(const NoBailSkater&,const InputRequest&,const InputNativeContext&,s
 StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t now,std::uint64_t tick) noexcept;
 void delivered(const NoBailSkater&,const InputNativeContext&,StanceControl,std::uint16_t final_buttons,
                std::uint64_t now,std::uint64_t tick) noexcept;
-// Withdraw production RT ownership. Explicit mode reset separately closes the
-// development-only physical probe, which owns no controller route.
+// Withdraw only an in-flight RT request for a competing native action.
+void cancel_pending() noexcept;
+// Mode/controller withdrawal also restores any completed owned stance pose.
+// Explicit mode reset separately closes the development-only physical probe.
 void cancel() noexcept;
 #if defined(DINGOSDK_DEV_TOOLS)
 // Bounded observation of native property producers, including Arcade OFF.

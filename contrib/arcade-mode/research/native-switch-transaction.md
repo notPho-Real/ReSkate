@@ -2788,3 +2788,25 @@ logging and unused profile-declaration boundaries. It retains the exact
 airborne owner step while its ground frame remains unavailable, accepts new
 landing evidence and withdraws both receipts on OFF. The existing test's mixed
 auto declaration was separated for different pointer/integer widths.
+
+### Completed RT ownership remains reachable for restoration
+
+The production coordinator now retains the exact restoration plan after its
+successful owned-pose handoff. A refused subsequent RT request cannot overwrite
+that plan. Explicit mode/controller/menu withdrawal reaches the retained owner
+exactly once and waits for the port's real restoration/release receipt; another
+retained-pose receipt cannot masquerade as OFF cleanup.
+
+The final input route separately cancels only pending RT for competing native
+actions. It preserves the completed stance's original physics observation and
+contact subscription. Mode/controller withdrawal still closes both. The same
+journal and contextual trigger priorities remain in use; no replacement input
+engine or native state write is introduced.
+
+Strict sanitized verification passes24,666 stance checks,256 actual adapter
+checks,1,366 exact controller-publication checks,701,484 Manual lifecycle checks
+and711,617 Manual reservation composition checks. Generated compositions use
+the repository's existing source extraction boundaries and generators.
+These are lifecycle results, not native restoration or gameplay acceptance.
+The production native actuator remains unavailable until its missing native
+execution/support/interpretation contracts are connected and verified.

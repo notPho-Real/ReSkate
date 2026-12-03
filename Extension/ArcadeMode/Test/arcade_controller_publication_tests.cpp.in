@@ -93,6 +93,7 @@ unsigned cancellations{},deliveries{};
 StanceControl pending{};std::uint16_t delivered_buttons{};bool delivered_after_packet{};
 PlaybackPacket* packet_probe{};
 void cancel()noexcept{++cancellations;pending={};}
+void cancel_pending() noexcept {cancel();}
 StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t,std::uint64_t)noexcept{return pending;}
 void delivered(const NoBailSkater&,const InputNativeContext&,StanceControl,std::uint16_t buttons,std::uint64_t,std::uint64_t)noexcept{
  ++deliveries;delivered_buttons=buttons;delivered_after_packet=packet_probe&&packet_probe->owned();

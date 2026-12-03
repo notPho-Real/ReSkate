@@ -2776,7 +2776,7 @@ unsigned remap_xinput(unsigned user, unsigned short& buttons, short& right_x,
         const bool stance_permitted=game_input && owns_controls && !offboard &&
             action_experiment==ActionExperiment::classic && !(physical_buttons&0xf3f0u) &&
             physical_left_trigger<=30 && !releasing_manual;
-        if(!stance_permitted)native_stance::cancel();
+        if(!stance_permitted)native_stance::cancel_pending();
         struct StanceContext {NoBailSkater owner;InputNativeContext native;std::uint64_t now;};
         StanceContext stance_context{native_flip_owner,InputNativeContext::from_frame(grind_frame),now};
         InputAdapter stance_adapter{};
@@ -3008,7 +3008,7 @@ unsigned remap_xinput(unsigned user, unsigned short& buttons, short& right_x,
         const auto stance_native=InputNativeContext::from_frame(arcade_input.native_context(now));
         if(!stance_permitted || reference || result.command_busy || result.authored_playback ||
            result.manual.owns || action.owned || rail_pad.owns_right_stick || grind_pad.owns ||
-           result.phase==3)native_stance::cancel();
+           result.phase==3)native_stance::cancel_pending();
         const auto stance_pad=native_stance::controls(native_flip_owner,stance_native,now,tick);
         if (owns_controls) {
             // Only admitted actuators may publish native face buttons. Raw
