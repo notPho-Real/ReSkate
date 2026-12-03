@@ -92,6 +92,10 @@ bool start(std::uintptr_t image_base) noexcept;
 std::uint64_t acquire(Listener listener=nullptr) noexcept;
 void release(std::uint64_t subscription) noexcept;
 Snapshot riding_support(std::uint64_t subscription,const NoBailSkater&,std::uint64_t now) noexcept;
+// Completed board response facts for riding or AIR. AIR publications retain
+// producing-thread affinity; only riding has the verified passive cross-worker
+// readback contract. This observation grants no contact-response ownership.
+Snapshot completed_response(std::uint64_t subscription,const NoBailSkater&,std::uint64_t now) noexcept;
 // Copied facts for original physics history; native pointers never cross this
 // boundary. Not an admission token or a substitute for current support checks.
 skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkater&,std::uint64_t now) noexcept;

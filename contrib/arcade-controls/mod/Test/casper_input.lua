@@ -8,7 +8,11 @@ local function fixture()
     local tail="0"
     local function later(a,b) return #a>#b or (#a==#b and a>b) end
     local function read(control,selection)
-        if selection==nil then return {tail=tail} end
+        if selection==nil then
+            local published="0"
+            for _,row in rows do if row.at<=c.now then published=row.sequence end end
+            return {tail=published}
+        end
         for _,row in rows do
             if row.control==control and ((type(selection)=="table" and later(row.sequence,selection.after))
                 or row.sequence==selection) then
@@ -182,3 +186,44 @@ do
         end
     end
 end
+
+
+-- Steering/balance edges may wrap the shared journal while X/Y/LT/RT remain
+-- idle. Each reader advances through the common inspected prefix, not only its
+-- matching button; genuine loss still fails closed in the cases above.
+do
+    local c=table.clone(cases.clock[1].context);c.native=table.clone(c.native)
+    c.playback_available=true
+    local tail,oldest=0,0
+    local rows={}
+    local function read(control,selection)
+        if selection==nil then return {tail=tostring(tail)} end
+        if type(selection)=="table" then
+            if tonumber(selection.after)<oldest then return {lost=true} end
+            for _,row in rows do
+                if row.control==control and tonumber(row.sequence)>tonumber(selection.after) then return row end
+            end
+        else
+            for _,row in rows do
+                if row.control==control and row.sequence==selection then row.claimed=true;return row end
+            end
+        end
+    end
+    local input=Input.new(read,"0")
+    for i=1,300 do
+        tail+=4;oldest=math.max(0,tail-100)
+        c.now=1000+i*16;c.native.sampled_at=c.now
+        assert(input:claim_triggers(c,"manual",{tail=tostring(tail)},0))
+        local request,why=input:poll(c,"manual",tostring(tail))
+        assert(not request and not why,"idle observers cannot manufacture a history gap")
+    end
+    for _,control in {14,15} do
+        tail+=1
+        table.insert(rows,{control=control,sequence=tostring(tail),cursor=tostring(tail),at=c.now,
+            origin=table.clone(c.native),current=table.clone(c.native),
+            balance_episode=c.manual_episode,claimed=false})
+    end
+    local request=assert(input:poll(c,"manual",tostring(tail)))
+    assert(request.action=="balance_branch_one","fresh entry still follows long idle history")
+end
+print("Casper idle readers survive unrelated journal wrap without input replay")

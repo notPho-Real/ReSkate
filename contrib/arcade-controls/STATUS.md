@@ -2,8 +2,8 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
-Wallplants and Casper remain required, enabled and native-tested in the standalone
-plugin for owner playtesting and the initial POC. Direct ground Switch alone is
+Wallplants and Casper remain required. Both must be enabled and native-tested in
+the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
 deferred. The historical C++ mode stays disabled in the migrated package.
 
 Casper is now connected to the live Luau program: original X→Y entry/return and
@@ -23,6 +23,15 @@ warnings as errors. These are offline results: exact-candidate physical Casper,
 native combo settlement and restoration still require gameplay acceptance.
 Wallplant's generic query/plant/rebound connection and migrated native acceptance
 are still implementation gates, not authorized deferrals.
+
+Follow-up source fixes idle Casper journal cursors: X/Y/LT/RT now advance through
+the common inspected prefix, so unrelated steering cannot falsely expire an
+idle reader. Quick-input tests and a 1,200-event unrelated-history replay pass.
+
+Native chooser/contact-reconstruction authority now resides in the generic
+contact_motion header. Historical Wallplant adapters use the same predicates;
+physical transaction, hold, runtime and callback suites pass. This does not yet
+connect the standalone Wallplant plant/rebound actuator.
 
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.
@@ -60,7 +69,18 @@ fixture lacked the new can_play stub. Supported-resistance source a5ad88fc also
 failed CI 47061420054: the callback fixture lacked its resistance dispatch seam.
 Both fixture omissions are corrected and their extracted-production tests pass
 locally. Neither failed run produced a qualified installable candidate.
-The new composed Casper source awaits a fresh full integration build.
+The composed Casper source is published at
+7ea93b4a3193ee32f24770c6ec63929f30c29749, with full
+[CI 47068296505](https://github.com/notPho-Real/ReSkate/actions/runs/47068296505)
+running. No exact DLL/installer identity is available until it passes.
+
+The next Wallplant dependency corrects an observation gap: the shared original
+contact feed previously discarded AIR publications. It now exposes completed
+AIR contacts with original before/after velocity, preserving same-thread,
+owner/state/serial/age checks. Riding retains its existing cross-worker contract;
+AIR cannot borrow that exception. Seven affected native-contact, control and
+Luau ramp/landing/takeoff/Wallplant suites pass. These facts authorize no
+collision suppression or physical plant by themselves.
 
 ## Mandatory mechanic connection checkpoint
 

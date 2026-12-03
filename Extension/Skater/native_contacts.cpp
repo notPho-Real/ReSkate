@@ -251,7 +251,7 @@ void release(std::uint64_t subscription) noexcept {
     std::lock_guard lock(mutex);
     for(auto& reader:readers)if(reader.token==subscription){reader={};return;}
 }
-Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
+Snapshot completed_response(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
     if(!subscription)return {};
     Snapshot value{};
     {
@@ -260,10 +260,11 @@ Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std
     }
     if(!value.valid || !value.after_valid || !value.serial || !value.physics_thread || value.owner!=owner ||
        now<value.sampled_at || now-value.sampled_at>100 || value.state!=value.state_after ||
-       (value.state!=100 && value.state!=103))return {};
+       (value.state!=100 && value.state!=103 && value.state!=200 && value.state!=201))return {};
     NoBailSkater before{},after{};
     if(!no_bail_skater(before) || before!=owner)return {};
     if(value.physics_thread!=GetCurrentThreadId()) {
+        if(value.state!=100 && value.state!=103)return {};
         // Preserve the proven cross-worker rule: the exact completed native
         // contact vector must still exist, not merely nearby geometry or state.
         const auto board=detail::owned_board(owner);
@@ -275,6 +276,11 @@ Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std
         if(!same_riding_contact_records(value,rechecked) || detail::board_vector(board)!=vector ||
            detail::owned_board(owner)!=board)return {};
     }
+    if(value.state==200 || value.state==201) {
+        std::uint32_t current_state{};
+        if(!read(owner.context+game::build::v20260929::arcade_native_probe::selected_state,current_state) ||
+           current_state!=value.state)return {};
+    }
     if(!no_bail_skater(after) || after!=owner)return {};
     const auto checked_at=GetTickCount64();
     std::lock_guard lock(mutex);
@@ -282,6 +288,10 @@ Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std
     for(const auto& reader:readers)if(reader.token==subscription && reader.latest.valid &&
         reader.latest.serial==value.serial)return value;
     return {};
+}
+Snapshot riding_support(std::uint64_t subscription,const NoBailSkater& owner,std::uint64_t now) noexcept {
+    const auto response=completed_response(subscription,owner,now);
+    return response.valid && (response.state==100 || response.state==103)?response:Snapshot{};
 }
 namespace {
 bool current(const Contact& contact) noexcept {
@@ -382,11 +392,12 @@ skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkat
         for(auto& reader:readers)if(reader.token==subscription)reader.surfaces={};
         return skater_control::ContactSample{};
     };
-    const auto raw=riding_support(subscription,owner,now);
+    const auto raw=completed_response(subscription,owner,now);
     if(!raw.valid || raw.count>raw.contacts.size())return unavailable();
     skater_control::ContactSample result;
     result.known=true;result.publication=raw.serial;result.sampled_at=raw.sampled_at;
     result.seconds=raw.seconds;result.state=raw.state;result.state_after=raw.state_after;result.count=raw.count;
+    result.velocity_before=raw.velocity;result.velocity_after=raw.velocity_after;
     std::array<WorldOwner,64> owners{};
     for(std::size_t i=0;i<raw.count;++i) {
         const auto& hit=raw.contacts[i];auto& fact=result.contacts[i];
@@ -413,7 +424,7 @@ skater_control::ContactSample sample(std::uint64_t subscription,const NoBailSkat
     if(material.valid)result.support_material=material.material.name;
     // Retain no observation if another original processor invocation or owner
     // replacement superseded it while the complete owner facts were gathered.
-    const auto after=riding_support(subscription,owner,now);
+    const auto after=completed_response(subscription,owner,now);
     if(!after.valid || after.serial!=raw.serial)return unavailable();
     for(std::size_t i=0;i<raw.count;++i) {
         if(result.contacts[i].identity_valid && !current(raw.contacts[i]))return unavailable();

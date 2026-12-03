@@ -178,3 +178,18 @@ physics writer checks the player's atomic lifetime both before reading and
 before publishing motion. A lost player retires the lease and its budget.
 Changing the bound ticket resets the old budget. No clip ID, raw native pointer
 or Boolean animation-state assertion can substitute for ownership.
+
+## Original contact response observations
+
+Original physics contact records now include velocity_before and velocity_after
+from the single completed native board processor. The shared contact feed can
+retain states 200/201 as well as riding states 100/103, with unchanged permission,
+source identity, publication age and original-step correlation. AIR reads require
+the producing thread and unchanged selected state; they cannot use riding's
+passive cross-worker readback exception. A landing, replaced owner/publication,
+released subscription or expired record invalidates the AIR observation.
+
+These copied vectors are measurements, not velocity requests. They grant no
+collision-response suppression, geometry eligibility, contact hold or rebound.
+The mandatory Wallplant path must still acquire its existing query and physical
+transaction authority independently.

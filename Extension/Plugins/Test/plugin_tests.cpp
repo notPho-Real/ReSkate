@@ -7321,6 +7321,7 @@ void plugins_read_original_program_intervals() {
     row.motion={true,{11,22,33},{0,1,0},{0,0,1},{4,5,6},true,{44,55,66}};
     row.contacts.known=true;row.contacts.publication=UINT64_MAX;row.contacts.sampled_at=1230;
     row.contacts.seconds=1.f/60;row.contacts.state=row.contacts.state_after=100;row.contacts.count=1;
+    row.contacts.velocity_before={-4.f,2.f,1.f};row.contacts.velocity_after={1.f,1.5f,1.f};
     row.contacts.contacts[0]={{1,2,3},{0,1,0},2,1,32,12,1,1,1,1,true,true,true,true};
     row.contacts.contacts[0].surface_revision=9007199254740999ULL;
     std::copy_n("Metal",6,row.contacts.support_material.begin());
@@ -7419,6 +7420,8 @@ void plugins_read_original_program_intervals() {
             assert(c.records[1].world==nil and c.records[1].owner==nil and c.records[1].store==nil)
             assert(c.records[1].surface_revision=="9007199254740999")
             assert(c.support_material=="Metal" and c.material_pointer==nil)
+            assert(c.velocity_before[1]==-4 and c.velocity_before[2]==2 and c.velocity_before[3]==1)
+            assert(c.velocity_after[1]==1 and c.velocity_after[2]==1.5 and c.velocity_after[3]==1)
             local p=row.publication
             assert(p.known and p.at==1234 and p.state==103 and p.mode==1 and p.contacts==0x8000)
             assert(p.mismatches==32 and p.motion.root_position[1]==44 and p.support.state==103)

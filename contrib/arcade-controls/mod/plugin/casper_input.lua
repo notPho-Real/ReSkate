@@ -89,6 +89,7 @@ function Input:claim_triggers(context,phase,prefix,reserved)
                 end
             end
         end
+        if later(prefix.tail,self.triggers[control]) then self.triggers[control]=prefix.tail end
     end
     return true
 end
@@ -112,6 +113,9 @@ function Input:poll(context,phase,cutoff)
             self.cursors[control]=row.sequence
             table.insert(rows,row)
         end
+        -- The common prefix includes unrelated controls already inspected by
+        -- this poll. An idle channel must not age out behind ordinary steering.
+        if later(through,self.cursors[control]) then self.cursors[control]=through end
     end
     table.sort(rows,function(left,right) return later(right.sequence,left.sequence) end)
     local n=context.native

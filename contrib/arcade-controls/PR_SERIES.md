@@ -2,8 +2,8 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
-Wallplants and Casper remain required, enabled and native-tested in the standalone
-plugin for owner playtesting and the initial POC. Direct ground Switch alone is
+Wallplants and Casper remain required. Both must be enabled and native-tested in
+the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
 deferred. The historical C++ mode stays disabled in the migrated package.
 
 Casper is now connected to the live Luau program: original X→Y entry/return and
@@ -23,6 +23,14 @@ warnings as errors. These are offline results: exact-candidate physical Casper,
 native combo settlement and restoration still require gameplay acceptance.
 Wallplant's generic query/plant/rebound connection and migrated native acceptance
 are still implementation gates, not authorized deferrals.
+
+The generic native contact_motion checks now own original selection tickets,
+imported one-truck publication correlation and reconstruction authority. Existing
+Wallplant callers delegate unchanged. Completed AIR contact observations also
+retain before/after velocities with producing-thread and live-state checks.
+Neither internal proof nor copied geometry is accepted from a plugin table.
+These dependencies pass the retained physical/ownership tests; the final
+permission-bound plant/hold/rebound connection remains required.
 
 Earlier dependency checkpoints below retain their original scope; the current
 checkpoint above supersedes statements that Casper phase dispatch is staged.

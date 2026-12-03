@@ -2,8 +2,8 @@
 
 ## Current mandatory mechanic checkpoint — 2026-12-03
 
-Wallplants and Casper remain required, enabled and native-tested in the standalone
-plugin for owner playtesting and the initial POC. Direct ground Switch alone is
+Wallplants and Casper remain required. Both must be enabled and native-tested in
+the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
 deferred. The historical C++ mode stays disabled in the migrated package.
 
 Casper is now connected to the live Luau program: original X→Y entry/return and

@@ -1,120 +1,44 @@
 #pragma once
 #include "arcade_air_motion.h"
 #include "arcade_surface_geometry.h"
+#include "Engine/Game/Skater/contact_motion.h"
+#include <utility>
 
 namespace dingosdk::arcade_mode {
-// Keep request provenance and current execution inputs separate. The native
-// input importer can publish wheel contact/mode before the chooser changes
-// selected AIR201. This is not a new physics observation or a landing receipt.
-struct WallplantExecutionProof {
-    NativeInputFrame native{};
-    NativeRequestSample live{};
-    bool imported_contact{};
-};
+// Compatibility adapters to the shared native motion authority. Gameplay
+// selection and response policy remain below; these checks carry no mode rules.
+using WallplantExecutionProof=skater_control::contact_motion::ExecutionProof;
+using WallplantSelectionTicket=skater_control::contact_motion::SelectionTicket;
+using WallplantReconstructionProof=skater_control::contact_motion::ReconstructionProof;
 inline bool wallplant_imported_contact_phase(const NativeInputCorrelation& correlation,
         const NativeRequestSample& live) noexcept {
-    const auto& original=correlation.observed;
-    const auto contacts=live.words[1]&0xc000u;
-    // 1009c40 imports mode; 47d7ac0 imports the two wheel pairs, swapping
-    // them by stance. 929 HIL measured exactly mode2->1 and contact0->8000
-    // while selected state remained201. Both axle identities use this source
-    // path; both-axle contact and every additional mismatch remain rejected.
-    return correlation.mismatches==(NativeInputCorrelation::mode_changed|NativeInputCorrelation::contacts_changed) &&
-        original.valid && original.airborne && original.owner.valid() && original.state==201 &&
-        original.mode==2 && original.contacts==0 && live.valid && live.state==201 &&
-        live.crouch_mode==1 && (contacts==0x4000u || contacts==0x8000u);
+    return skater_control::contact_motion::imported_contact_phase(correlation,live);
 }
 inline bool wallplant_execution_current(const WallplantExecutionProof& proof,const NativeInputOwner& owner,
         const NativeRequestSample& live,std::uint64_t now) noexcept {
-    return proof.native.valid && proof.native.airborne && owner.valid() && proof.native.owner==owner &&
-        now>=proof.native.sampled_at && now-proof.native.sampled_at<=InputTiming::native_sample_lease_ms &&
-        proof.live.valid && proof.live.state==proof.native.state && live.valid &&
-        live.state==proof.live.state && live.crouch_mode==proof.live.crouch_mode &&
-        (live.words[0]&0x60u)==(proof.live.words[0]&0x60u) &&
-        (live.words[1]&0xc000u)==(proof.live.words[1]&0xc000u);
+    return skater_control::contact_motion::execution_current(proof,owner,live,now);
 }
-// The existing native chooser receives the current state before its caller
-// commits the returned state. This proof admits only the already-observed AIR
-// owner at that seam; it never supplies or overrides the next native state.
 inline bool wallplant_selection_current(const NativeInputFrame& frame,
         const NativeInputOwner& owner,std::uintptr_t selector,std::uintptr_t core_selector,
         std::uintptr_t selector_context,std::uint32_t current,std::uint32_t selected,
         std::uint64_t now) noexcept {
-    return frame.valid && frame.airborne && frame.owner.valid() && frame.owner==owner &&
-        selector && selector==core_selector && selector_context==owner.context &&
-        (current==200 || current==201) && selected==current && frame.state==current &&
-        now>=frame.sampled_at && now-frame.sampled_at<=InputTiming::native_sample_lease_ms;
+    return skater_control::contact_motion::selection_current(frame,owner,selector,core_selector,
+        selector_context,current,selected,now);
 }
-// Prepared only inside an admitted AIR chooser invocation. This records the
-// original result; it never supplies a selected state. Taking it removes its
-// authority before a native callback can reenter the writer.
-struct WallplantSelectionTicket {
-    std::uint64_t invocation{}, input{};
-    std::uintptr_t selector{};
-    std::uint32_t before{}, chosen{};
-    bool selected{};
-    bool finish(std::uint64_t call,std::uintptr_t current_selector,std::uint32_t current,
-            std::uint32_t result) noexcept {
-        if(!invocation || call!=invocation || selector!=current_selector || before!=current ||
-           (result!=before && !(before==201 && result==100))) { *this={};return false; }
-        chosen=result;selected=true;return true;
-    }
-    WallplantSelectionTicket take() noexcept { auto result=*this;*this={};return result; }
-};
 inline bool wallplant_same_observation(const NativeInputFrame& a,const NativeInputFrame& b) noexcept {
-    return a.valid && b.valid && a.owner==b.owner && a.owner_generation==b.owner_generation &&
-        a.contact_generation==b.contact_generation && a.action_generation==b.action_generation &&
-        a.physics_step==b.physics_step && a.sampled_at==b.sampled_at && a.state==b.state &&
-        a.airborne && b.airborne && a.airborne_episode==b.airborne_episode && a.air_departure==b.air_departure;
+    return skater_control::contact_motion::same_observation(a,b);
 }
-// A retained collision only scopes arbitration with an in-progress input
-// dispatch. Read pending AFTER that serialized dispatch completes; neither a
-// retained collision nor the synchronized frame can manufacture an A request.
 template<class Probe,class Synchronize,class Pending>
 Probe wallplant_pending_after_arbitration(const Probe& retained,WallplantExecutionProof& execution,
         Synchronize&& synchronize,Pending&& pending) {
-    if(!retained.contact || !retained.raw || !retained.native.valid)return {};
-    execution=synchronize();
-    if(!wallplant_same_observation(retained.native,execution.native))return {};
-    const auto request=pending();
-    if(!request.input || request.contact!=retained.contact || request.raw!=retained.raw ||
-       !wallplant_same_observation(execution.native,request.native))return {};
-    return request;
+    return skater_control::contact_motion::pending_after_arbitration(retained,execution,
+        std::forward<Synchronize>(synchronize),std::forward<Pending>(pending));
 }
 inline bool wallplant_reconstruction_current(const WallplantSelectionTicket& ticket,
         const WallplantExecutionProof& proof,const NativeInputOwner& owner,std::uintptr_t selector,
         std::uint32_t previous,const NativeRequestSample& live,std::uint64_t now) noexcept {
-    if(!ticket.invocation || !ticket.input || !ticket.selected || !selector || ticket.selector!=selector ||
-       (ticket.before!=200 && ticket.before!=201) || !proof.live.valid || proof.live.state!=ticket.before ||
-       ticket.before!=proof.native.state || live.state!=ticket.chosen || !proof.native.valid ||
-       !proof.native.airborne || !owner.valid() || owner!=proof.native.owner || !live.valid ||
-       now<proof.native.sampled_at || now-proof.native.sampled_at>InputTiming::native_sample_lease_ms ||
-       live.crouch_mode!=proof.live.crouch_mode || (live.words[0]&0x60u)!=(proof.live.words[0]&0x60u) ||
-       (live.words[1]&0xc000u)!=(proof.live.words[1]&0xc000u))return false;
-    if(ticket.chosen==ticket.before)return wallplant_execution_current(proof,owner,live,now);
-    // 47d3fa0 stores the old selected state in +1410 before native100 entry
-    // 482c200 reconstructs velocities. Corroborate this exact chooser result;
-    // the previous-state field never authorizes a ground request by itself.
-    return proof.imported_contact && ticket.before==201 && ticket.chosen==100 && previous==201;
+    return skater_control::contact_motion::reconstruction_current(ticket,proof,owner,selector,previous,live,now);
 }
-// Original collision resolution may already produce outward normal velocity.
-// Only the recorded AIR201 -> native100 reconstruction can corroborate that
-// response; a generic outward frame remains ineligible for a new kick.
-struct WallplantReconstructionProof {
-    WallplantSelectionTicket ticket{};
-    WallplantExecutionProof execution{};
-    NativeRequestSample live{};
-    std::uintptr_t selector{};
-    std::uint32_t previous{};
-    std::uint64_t contact{};
-    bool matches(const NativeInputFrame& frame,std::uint64_t input,std::uint64_t identity,
-            std::uint64_t now) const noexcept {
-        return input && ticket.input==input && contact==identity && contact &&
-            ticket.before==201 && ticket.chosen==100 && execution.imported_contact &&
-            wallplant_same_observation(execution.native,frame) &&
-            wallplant_reconstruction_current(ticket,execution,frame.owner,selector,previous,live,now);
-    }
-};
 struct WallplantPolicyDecision {
     const char* reason{"not_evaluated"};
     float current_normal{},target_normal{};

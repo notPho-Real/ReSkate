@@ -22,6 +22,9 @@ struct ContactSample {
     std::uint64_t publication{},sampled_at{};
     float seconds{};
     std::uint32_t state{},state_after{};
+    // Original completed board processor values, not a response-consumption
+    // permission or evidence that a later native writer has executed.
+    std::array<float,3> velocity_before{},velocity_after{};
     std::array<ContactFact,64> contacts{};
     std::size_t count{};
     // Copied live-grid label for this exact publication; no material pointers.

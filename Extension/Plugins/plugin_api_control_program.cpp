@@ -490,6 +490,12 @@ void contact_sample(lua_State* L,const skater_control::ContactSample& sample) {
     identity(L,"publication",sample.publication);field_number(L,"sampled_at",static_cast<double>(sample.sampled_at));
     field_number(L,"seconds",sample.seconds);field_number(L,"state",sample.state);
     field_number(L,"state_after",sample.state_after);
+    for(const auto& [name,values]:{std::pair{"velocity_before",sample.velocity_before},
+                                  std::pair{"velocity_after",sample.velocity_after}}) {
+        lua_createtable(L,3,0);
+        for(int axis=0;axis<3;++axis){lua_pushnumber(L,values[static_cast<std::size_t>(axis)]);lua_rawseti(L,-2,axis+1);}
+        lua_setfield(L,-2,name);
+    }
     const auto material=sample.material_label();
     if(!material.empty()){lua_pushlstring(L,material.data(),material.size());lua_setfield(L,-2,"support_material");}
     lua_createtable(L,static_cast<int>(sample.count),0);

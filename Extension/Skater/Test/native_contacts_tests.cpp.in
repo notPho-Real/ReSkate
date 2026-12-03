@@ -488,6 +488,41 @@ int main(int argc,char** argv) {
         check(value.valid && value.seconds==1.f/static_cast<float>(rate),"preserve original native cadence");
     }
     material_checks(passive);
+    // AIR contact facts reuse the one original producer. They never qualify as
+    // riding support and do not borrow its passive cross-worker exception.
+    for(const auto air:{200u,201u}) {
+        fixture();test_io::thread=1;test_io::clock+=17;
+        test_io::put(test_io::owner.context+game::build::v20260929::arcade_native_probe::selected_state,air);
+        test_io::put(test_io::owner.context+m::context_velocity,service::Vec{-4.f,2.f,1.f});
+        test_io::during_original=[] {
+            test_io::put(test_io::owner.context+m::context_velocity,service::Vec{1.f,1.5f,1.f});
+        };
+        const auto calls=test_io::native_calls;
+        test_io::callback(board,1.f/60,nullptr);
+        const auto response=service::completed_response(passive,test_io::owner,test_io::clock);
+        const auto facts=service::sample(passive,test_io::owner,test_io::clock);
+        check(test_io::native_calls==calls+1 && response.valid && facts.known &&
+            facts.publication==response.serial && facts.state==air && facts.state_after==air &&
+            facts.velocity_before==service::Vec{-4.f,2.f,1.f} && facts.velocity_after==service::Vec{1.f,1.5f,1.f},
+            "completed AIR facts preserve original before/after velocity without altering response");
+        check(!service::riding_support(passive,test_io::owner,test_io::clock).valid &&
+            facts.material_label().empty(),"airborne observation is neither riding nor flat material support");
+        test_io::thread=2;
+        check(!service::completed_response(passive,test_io::owner,test_io::clock).valid &&
+            !service::sample(passive,test_io::owner,test_io::clock).known,
+            "AIR response cannot borrow a different worker's transaction");
+        test_io::thread=1;
+        check(service::completed_response(passive,test_io::owner,test_io::clock).valid,
+            "refused foreign observation does not consume original producer facts");
+        test_io::put(test_io::owner.context+game::build::v20260929::arcade_native_probe::selected_state,std::uint32_t{100});
+        check(!service::completed_response(passive,test_io::owner,test_io::clock).valid,
+            "completed AIR publication cannot survive a native landing");
+        test_io::put(test_io::owner.context+game::build::v20260929::arcade_native_probe::selected_state,air);
+        check(!service::completed_response(passive,test_io::owner,test_io::clock+101).valid &&
+            !service::completed_response(passive,test_io::owner,test_io::clock-1).valid,
+            "AIR response retains original age bounds");
+    }
+    fixture();test_io::callback(board,1.f/60,nullptr);
     auto foreign=test_io::owner;foreign.context++;
     check(!service::riding_support(passive,foreign,test_io::clock).valid,"foreign owner refused");
     test_io::owner_available=false;
