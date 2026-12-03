@@ -74,6 +74,10 @@ void physical_source_checks() {
     pose(rig_bodies,address(rig_physics),23,0);pose(board_bodies,address(board_physics),8,.7f);
     put(board_bodies,state::body_owner_offset,address(board_physics));
     put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    if(mode==0) {
+        dingosdk::NativeRidingPose::Transform target{};target[0]=target[5]=target[10]=target[15]=1;
+        put(rig_bytes,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
+    }
     namespace drive=dingosdk::game::build::v20260929::riding_drives;
     namespace solver=dingosdk::game::build::v20260929::body_drive;
     namespace rigid=dingosdk::game::build::v20260929::rigid_bodies;
@@ -153,6 +157,9 @@ void physical_source_checks() {
           frame.physical.board_up==std::array<float,3>{0,1,0} &&
           frame.physical.board_center==std::array<float,3>{0,0,.7f},
           "actual port retains the authenticated physical reference and hips basis without naming anatomical forward");
+    check(frame.physical.motion_target_known==(mode==0) &&
+          (mode!=0 || frame.physical.motion_target_axis==std::array<float,3>{0,0,1}),
+          "actual port keeps the original native motion target distinct from the physical board");
     check(!frame.physical.valid() && !frame.physical.native_support &&
           !frame.physical.nose_tail_known && !frame.stance_authoritative && !frame.interpretation_authoritative &&
           !available(),"raw native bodies cannot synthesize support, nose/tail identity, stance or consumer commitment");

@@ -519,6 +519,31 @@ inline unsigned run() {
                     "fresh persistence retains measured riding height while allowing common world translation");
         }
     }
+    // S28 retained board/travel and correct ankle order while the native rig
+    // motion target turned. Check the original source, including the exact
+    // commitment witness; a later corrected pose cannot repair that event.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<5;++fault) {
+        Fixture f(preferred,relative);const auto dt=1000/hz;
+        f.current.physical.motion_target_known=true;f.current.physical.motion_target_axis={0,0,1};
+        require(f.start(),"motion target fixture admits original source");
+        f.advance(dt,0);f.advance(dt,1);
+        f.pose(f.transaction.plan().target.leading());f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        f.sample(dt,2,true,true);
+        if(fault==0)f.current.physical.motion_target_axis={1,0,0};
+        if(fault==1)f.current.physical.motion_target_axis={0,0,-1};
+        if(fault==2)f.current.physical.motion_target_known=false;
+        if(fault==3)f.port.observation.committed_physical->motion_target_axis={0,0,-1};
+        f.poll();
+        if(fault<4)require(f.port.cancels==1 && !f.port.releases,
+            "turned or missing motion target refuses commitment despite unchanged board and travel");
+        else {
+            f.advance(dt,3,true,false,true);f.current.physical.motion_target_axis={0,0,-1};
+            f.advance(dt,3,false);
+            require(f.port.cancels==1 && !f.port.releases,"retained destination cannot rotate its motion target");
+        }
+    }
     // A positive direction dot product alone can accept a severe slowdown,
     // acceleration or sideways turn. Keep momentum and both fixed board axes
     // coherent during the owned transition and its persistence interval.

@@ -68,6 +68,11 @@ struct NativeStancePort {
             result.physical.left_foot={pose->left_foot[12],pose->left_foot[13],pose->left_foot[14]};
             result.physical.right_foot={pose->right_foot[12],pose->right_foot[13],pose->right_foot[14]};
             result.physical.hips_axis_z={pose->hips[8],pose->hips[9],pose->hips[10]};
+            if(pose->world_motion_target) {
+                const auto& target=*pose->world_motion_target;
+                result.physical.motion_target_axis={target[8],target[9],target[10]};
+                result.physical.motion_target_known=true;
+            }
             result.physical.rigid_body_pose_known=true;result.physical.board_reference_known=true;
         }
         // These are authenticated rigid-body transforms, including the fixed

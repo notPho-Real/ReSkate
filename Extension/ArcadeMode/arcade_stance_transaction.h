@@ -35,9 +35,9 @@ using StanceVector=std::array<float,3>;
 // All vectors are world-space. Board axis and physical nose/tail identity are
 // retained separately; no board-local bone order defines relative stance.
 struct StancePhysicalObservation {
-    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{},board_up{},board_center{};
+    StanceVector travel_velocity{},board_axis{},nose{},tail{},hips_axis_z{},left_foot{},right_foot{},board_up{},board_center{},motion_target_axis{};
     std::uint64_t physics_step{};
-    bool native_support{},nose_tail_known{},rigid_body_pose_known{},board_reference_known{};
+    bool native_support{},nose_tail_known{},rigid_body_pose_known{},board_reference_known{},motion_target_known{};
     bool operator==(const StancePhysicalObservation&) const=default;
     static bool finite(const StanceVector& v) noexcept {
         for(auto x:v)if(!std::isfinite(x))return false;
@@ -56,6 +56,7 @@ struct StancePhysicalObservation {
             (nose_tail_known || board_reference_known) && finite(travel_velocity) && direction_known(board_axis) &&
             (!board_reference_known || (direction_known(board_up) && finite(board_center))) &&
             (!nose_tail_known || (finite(nose) && finite(tail) && direction_known(nose_direction()))) &&
+            (!motion_target_known || direction_known(motion_target_axis)) &&
             direction_known(hips_axis_z) && finite(left_foot) && finite(right_foot);
     }
     // Bounded transition acceptance limits, not native provider semantics.
@@ -78,6 +79,13 @@ struct StancePhysicalObservation {
         if(board_reference_known!=before.board_reference_known || nose_tail_known!=before.nose_tail_known)return false;
         return (!board_reference_known || (aligned(board_axis,before.board_axis) && aligned(board_up,before.board_up))) &&
             (!nose_tail_known || aligned(nose_direction(),before.nose_direction()));
+    }
+    // Native fakie classification follows this animation/physics target. A
+    // stable board and exchanged ankles do not authorize a rotated target
+    // convention. Keep it separate from the skater's physical body orientation.
+    bool same_motion_target(const StancePhysicalObservation& before) const noexcept {
+        if(!valid() || !before.valid() || motion_target_known!=before.motion_target_known)return false;
+        return !motion_target_known || aligned(motion_target_axis,before.motion_target_axis);
     }
     RidingFoot leading() const noexcept {
         if(!valid())return RidingFoot::unknown;
@@ -169,7 +177,7 @@ struct StanceNativeObservation {
 // native ownership, and cannot acknowledge cancellation/OFF restoration.
 enum class StanceCleanup { pending,restored,native_owner_released,owned_pose_retained,unavailable };
 enum class StanceStop { off,menu,owner_changed,airborne,manual_or_action,grind,bail,stale,expired,
-    native_cancelled,invalid_native_evidence,premature_publication,support_lost,board_direction_changed,publication_mismatch };
+    native_cancelled,invalid_native_evidence,premature_publication,support_lost,board_direction_changed,publication_mismatch,motion_target_changed };
 enum class StanceTransactionPhase { idle,requested,animating,committed,settling,cleanup,completed,cancelled,faulted };
 // One transaction uses the existing original RT record. The native port owns
 // invocation, actor lifetime and restoration; unsupported operations remain off.
@@ -220,6 +228,9 @@ public:
            !frame.physical.same_travel_direction(plan_.physical_source)){cancel(StanceStop::support_lost,now,port);return;}
         if(!frame.physical.same_board_direction(plan_.physical_source)) {
             cancel(StanceStop::board_direction_changed,now,port);return;
+        }
+        if(!frame.physical.same_motion_target(plan_.physical_source)) {
+            cancel(StanceStop::motion_target_changed,now,port);return;
         }
         const auto observation=port.observe(plan_);
         // A previously authenticated exit is a completed fact. Its exact
@@ -273,6 +284,7 @@ public:
                !observation.committed_physical->same_board_direction(plan_.physical_source) ||
                !observation.committed_physical->same_travel_direction(plan_.physical_source) ||
                !observation.committed_physical->same_riding_height(plan_.physical_source) ||
+               !observation.committed_physical->same_motion_target(plan_.physical_source) ||
                !frame.physical.same_riding_height(plan_.physical_source) ||
                frame.physical.leading()!=plan_.target.leading()) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;

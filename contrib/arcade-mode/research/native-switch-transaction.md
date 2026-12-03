@@ -2901,3 +2901,18 @@ Private capture SHA256:
 72d80a76de163cca7ad16734aeffee0abd62c625fb960e8893539501d430e0f3.
 The failed return is retained in full; this session is not OFF or gameplay
 acceptance.
+
+### Production motion-target continuity follows the original physics source
+
+The production adapter now retains the observed rig motion-target axis separately
+from physical board, hips and feet. When present in the admitted source, it must
+remain present and aligned throughout the transaction, at the exact commitment
+witness and during persistence. This closes the S28 counterexample where coherent
+board travel concealed a reversed native motion target. It grants neither
+support nor native consumer authority.
+
+Focused strict ASan/UBSan verification passes25,582 stance checks and258 actual
+adapter checks. Regressions cover quarter-turn, half-turn, missing target,
+incorrect commitment witness and post-exit divergence for both preferred/source
+stances at30/60/120Hz. Frozen native candidate2447ce35 is unchanged; this is a
+production follow-up for the eventual integrated actuator.
