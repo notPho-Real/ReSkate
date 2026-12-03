@@ -550,6 +550,8 @@ private:
     std::map<std::uint64_t, int> http_pending_; // request id: its callback
     double control_second_{}, edit_second_{}, environment_second_{}, voice_second_{}, music_second_{};
     int controls_{}, edits_{}, environments_{}, voices_{}, musics_{};
+    double clip_step_second_{};
+    int clip_steps_{};
     // What the control calls share a second (noclip, boost, freeze, camera.follow, animation.play,
     // board.toss, the outfit's, capture.start...). It was 4: a plugin that held the skater, played a
     // clip and followed with the camera in one second was refused the fourth thing it did, and a

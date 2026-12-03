@@ -27,6 +27,20 @@ native scoring, conflicting-action cancellation and stock restoration.
 No render-only pose or generic impulse substitutes for either mechanic.
 Preserve historical source/evidence and reuse its mechanisms without redesign.
 
+## Controlled animation dependency
+
+The single contribution includes narrow permission-gated access to the existing
+controlled clip player: idle acquisition, exact plugin-owned tickets, phase
+replacement, renderer acknowledgment and cancellation. Reuse native 150 ms
+expiry and playback; do not add another animator. The generic interface is useful
+to animation editors and externally clocked pose tools as well as the mandatory
+Casper migration. It never admits physical balance or records a trick.
+
+The production bridge passes 21 ownership/cleanup checks. API and plugin-fixture
+translation units compile locally; Windows fixture execution and native plugin
+use remain pending. Permission denial, foreign/stale tickets, exact 64-bit
+identities and phase receipt mismatch are explicit regression cases.
+
 ## Architecture cover note
 
 Alternative control systems need physical input history and native action

@@ -104,6 +104,43 @@ Windows execution is pending. Local compilation stops in unchanged console
 code because the installed macOS standard library lacks floating-point
 `std::from_chars`; no SDK workaround is introduced for that toolchain.
 
+## Owned clip clock and renderer receipt
+
+The generic animation bridge now exposes the existing native controlled player:
+
+* animation.begin_controlled(clip[, {blend, at, floor}]) borrows an idle player,
+  returning an exact decimal ticket or nil, reason. At most 20 acquisitions per
+  second share the existing control-call budget.
+* animation.step_controlled(ticket, clip, seconds[, display_radians]) advances
+  the owned time and optionally replaces its phase without restarting the blend.
+  At most 240 steps per second; time must be within the clip and the finite
+  display turn within one revolution.
+* animation.controlled_frame(ticket) returns nil after ownership loss.
+  While owned, {sequence, at, age, current_clip} distinguishes no fresh sample
+  (sequence = "0") and an old phase from the current renderer acknowledgment.
+  Reading does not renew the lease.
+* animation.end_controlled(ticket) cancels only that plugin's matching ticket.
+  Stop and unload release it too; stale cancellation cannot stop newer playback.
+
+Every call requires the existing skater.animation permission. Tickets and
+sample sequences are decimal strings, preserving all 64 bits without exposing
+addresses. The native 150 ms expiry, owner/allowance invalidation and original
+player remain authoritative. Ordinary play by the owner revokes its lease;
+ordinary seek/pause do not bypass the controlled clock. Another plugin cannot
+steal a current controlled clip.
+
+For example, an animation editor may acquire a clip, step it from its tick,
+inspect the actual renderer receipt and release it on completion. An interrupted
+editor cannot leave that controlled pose held indefinitely. This API grants no
+physical support, movement, contact, native trick credit or score authority.
+
+The actual production bridge passes 21 nonactuating ownership checks, including
+foreign and stale tokens, phase receipt identity, throwdown exclusion and newer
+external playback preservation. The API and full plugin-fixture translation
+units compile locally. Permission, exact-token, argument, budget and host-unload
+fixtures are added; full Windows fixture execution is pending. This is a Casper
+migration dependency, not standalone Casper gameplay acceptance.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;

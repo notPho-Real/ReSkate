@@ -41,6 +41,10 @@ Casper balance admission, material selection and per-step drag match the retaine
 policy in 4,320 offline comparisons. Native slowdown is credited rather than
 compensated by acceleration. They are not yet connected to the owned native
 pose/animation and physical motion services.
+A generic SDK connection to the existing expiring, exclusively owned clip player
+is now source-implemented for the Casper migration. It preserves phase continuity
+and distinguishes actual renderer acknowledgment from a request. The gameplay
+package does not yet use it; it supplies neither physical balance nor scoring.
 These are development staging boundaries, not feature deferrals.
 
 Wallplants must preserve physical entry, planted hold, rebound, map-independent

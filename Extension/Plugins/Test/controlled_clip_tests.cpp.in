@@ -1,0 +1,104 @@
+// Production plugin bridge; the native player is a nonactuating service fixture.
+// Native animation/renderer execution remains an independent acceptance gate.
+#include "Extension/Plugins/plugin_game.h"
+#include "Extension/Skater/skater_animation.h"
+#include <iostream>
+#include <stdexcept>
+namespace dingosdk::multiplayer {
+bool throwdown{};
+bool local_throwdown_active() { return throwdown; }
+}
+namespace dingosdk::skater_animation {
+std::optional<Play> active;
+std::optional<PlaybackFrame> sampled;
+std::uint64_t serial{}, ticket{};
+bool current{};
+unsigned cancellations{}, preparations{}, replacements{};
+void prepare_playback() noexcept { ++preparations; }
+bool playing() noexcept { return active.has_value(); }
+void play(std::optional<Play> value) { active=std::move(value); current=false; ticket=++serial; sampled.reset(); }
+std::uint64_t try_play_controlled(Play value) {
+    if (active) return 0;
+    play(std::move(value)); current=true; return ticket;
+}
+bool controlled_play_current(std::uint64_t value) noexcept { return current && value==ticket; }
+bool owns_play(std::uint64_t value) noexcept { return active && value==ticket; }
+void cancel_play(std::uint64_t value) {
+    if (value==ticket) { active.reset(); current=false; ++cancellations; }
+}
+bool replace_owned(std::uint64_t value, std::shared_ptr<const Clip> clip, float seconds) {
+    if (!controlled_play_current(value)) return false;
+    active->clip=std::move(clip); active->at=seconds; ++replacements; return true;
+}
+bool seek_owned(std::uint64_t value, float seconds, float) {
+    if (!controlled_play_current(value)) return false;
+    active->at=seconds; return true;
+}
+std::optional<PlaybackFrame> playback_frame(std::uint64_t) noexcept { return sampled; }
+void seek(float seconds) { if(active)active->at=seconds; current=false; }
+void pause(bool paused) { if(active)active->paused=paused; current=false; }
+std::optional<float> play_time() { return active ? std::optional(active->at) : std::nullopt; }
+}
+namespace dingosdk::plugins {
+class Bridge : public Game {
+public:
+@clip_bridge_state@
+@clip_bridge_methods@
+};
+}
+int main() {
+    using namespace dingosdk;
+    namespace player=skater_animation;
+    unsigned checks{};
+    const auto check=[&](bool ok,const char* why) { ++checks; if(!ok)throw std::runtime_error(why); };
+    try {
+        plugins::Bridge bridge;
+        auto first=std::make_shared<anim_studio::Clip>();
+        first->joints=1;first->times={0,1};first->frames.resize(2);
+        auto second=std::make_shared<anim_studio::Clip>(*first);
+        std::string why;
+        const auto token=bridge.begin_controlled_clip("one",first,.15f,0,false,why);
+        check(token && player::preparations==1,"idle player acquisition");
+        check(!bridge.begin_controlled_clip("two",first,.15f,0,false,why),"occupied player refused");
+        check(!bridge.controlled_clip_frame("two",token),"foreign receipt refused");
+        check(!bridge.step_controlled_clip("two",token,first,.1f,0).empty(),"foreign step refused");
+        bridge.end_controlled_clip("two",token);
+        check(player::current,"foreign release preserved owner");
+        const auto pending=bridge.controlled_clip_frame("one",token);
+        check(pending && !pending->sequence && !pending->current_clip,"request is not rendered evidence");
+        player::sampled=player::PlaybackFrame{token,9,first,.3f,1,2,.01};
+        check(bridge.controlled_clip_frame("one",token)->current_clip,"current rendered phase");
+        check(bridge.step_controlled_clip("one",token,second,.2f,0).empty(),"continuous next phase");
+        check(player::replacements==1 && player::ticket==token,"phase keeps native ticket");
+        check(!bridge.controlled_clip_frame("one",token)->current_clip,"old render cannot acknowledge new phase");
+        check(bridge.step_controlled_clip("one",token,second,.3f,0).empty() && player::replacements==1,
+            "ordinary clock update does not replace the clip");
+        check(!bridge.play_clip("two",first,1,.15f,false,0,false,false).empty(),"ordinary foreign playback refused");
+        bridge.seek_clip("one",.5f);bridge.pause_clip("one",true);
+        check(player::current && player::active->at==.3f,"ordinary seek/pause cannot bypass controlled lease");
+        player::current=false;
+        check(!bridge.controlled_clip_frame("one",token) && !player::active,"revocation cleans only matching playback");
+        check(!bridge.step_controlled_clip("one",token,first,0,0).empty(),"revocation cannot renew stale ticket");
+        const auto next=bridge.begin_controlled_clip("two",first,.15f,0,false,why);
+        bridge.end_controlled_clip("one",token);
+        check(next!=token && player::current,"old plugin cannot stop successor");
+        player::play(player::Play{second});
+        const auto external=player::ticket;
+        bridge.stop_clip("two");
+        check(player::active && player::ticket==external,"unload cannot cancel newer external playback");
+        player::play(std::nullopt);
+        bridge.play_clip("old",first,1,.15f,false,0,false,false);
+        player::active.reset();
+        const auto borrowed=bridge.begin_controlled_clip("new",second,.15f,0,false,why);
+        bridge.stop_clip("old");
+        check(borrowed && player::current,"finished ordinary owner cannot cancel borrowed playback");
+        multiplayer::throwdown=true;
+        check(!bridge.controlled_clip_frame("new",borrowed) && !player::active,"throwdown revokes controlled playback");
+        check(!bridge.begin_controlled_clip("new",first,.15f,0,false,why),"throwdown refuses acquisition");
+        multiplayer::throwdown=false;
+        const auto final=bridge.begin_controlled_clip("new",first,.15f,0,false,why);
+        bridge.stop_clip("new");
+        check(final && !player::active,"stop/unload releases current borrowed player");
+    } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }
+    std::cout<<checks<<" production controlled-clip bridge checks passed\n";
+}

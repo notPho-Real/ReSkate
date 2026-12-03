@@ -1177,6 +1177,37 @@ struct FakeGame final : Game {
                         (at > 0 || paused ? std::format(" at {:.2f}{}", at, paused ? " paused" : "") : std::string{}) + (floor ? " floor" : ""));
         return {};
     }
+    std::string leased_clip_owner;
+    std::uint64_t leased_clip_ticket{}, next_clip_ticket{9007199254740993ULL};
+    ClipRef leased_clip;
+    ControlledClipFrame leased_clip_frame{};
+    std::uint64_t begin_controlled_clip(std::string_view plugin, ClipRef clip,
+            float blend, float at, bool floor, std::string& why) override {
+        if (leased_clip_ticket) { why = "native player occupied"; return 0; }
+        leased_clip_owner = plugin; leased_clip = std::move(clip);
+        leased_clip_ticket = next_clip_ticket++;
+        leased_clip_frame = {};
+        calls.push_back(std::format("clip begin {} {:.2f} {:.2f} {}", plugin, blend, at, floor));
+        return leased_clip_ticket;
+    }
+    std::string step_controlled_clip(std::string_view plugin, std::uint64_t ticket,
+            ClipRef clip, float seconds, float turn) override {
+        if (!ticket || ticket != leased_clip_ticket || plugin != leased_clip_owner) return "not owned";
+        if (clip != leased_clip) leased_clip_frame = {};
+        leased_clip = std::move(clip);
+        calls.push_back(std::format("clip step {} {:.2f} {:.2f}", plugin, seconds, turn));
+        return {};
+    }
+    std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view plugin, std::uint64_t ticket) override {
+        if (!ticket || ticket != leased_clip_ticket || plugin != leased_clip_owner) return std::nullopt;
+        return leased_clip_frame;
+    }
+    void end_controlled_clip(std::string_view plugin, std::uint64_t ticket) override {
+        if (ticket && ticket == leased_clip_ticket && plugin == leased_clip_owner) {
+            leased_clip_ticket = 0; leased_clip.reset(); leased_clip_owner.clear();
+        }
+        calls.push_back("clip end " + std::string(plugin));
+    }
     void seek_clip(std::string_view plugin, float seconds) override { calls.push_back(std::format("seek {} {:.2f}", plugin, seconds)); }
     void pause_clip(std::string_view plugin, bool paused) override { calls.push_back(std::format("pause {} {}", plugin, paused)); }
     std::optional<float> clip_time(std::string_view) override { return 0.25f; }
@@ -1705,6 +1736,7 @@ struct FakeGame final : Game {
     std::vector<std::pair<std::string, std::string>> take_presses() override { return std::exchange(presses, {}); }
     void release(std::string_view plugin) override {
         released.emplace_back(plugin);
+        if (leased_clip_owner == plugin) end_controlled_clip(plugin, leased_clip_ticket);
         if (input_program_owner == plugin) {
             input_program.reset();
             input_program_owner.clear();
@@ -10024,6 +10056,95 @@ void plugins_animate_the_skater() {
     running(host, "dancer", environment);
 }
 
+void plugins_borrow_controlled_animation() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    dingosdk::anim_studio::Clip clip;
+    clip.joints = dingosdk::anim_studio::skeleton_joints;
+    clip.times = {0, 0.5f};
+    clip.frames.resize(clip.times.size() * clip.joints);
+    const auto bytes = dingosdk::anim_studio::clip_bytes(clip);
+    const std::string main = R"(
+        local a=reskate.animation
+        local token=assert(a.begin_controlled("clip.fas", {blend=.1, at=.2}))
+        assert(token=="9007199254740993", "ticket never rounds through a Lua number")
+        assert(not a.begin_controlled("clip.fas"), "cannot replace occupied playback")
+        local initial=a.controlled_frame(token)
+        assert(initial.sequence=="0" and not initial.current_clip, "request is not rendered evidence")
+        assert(a.step_controlled(token, "clip.fas", .3, .5))
+        for _,bad in {0, "0", "01", "-1", "1x", "18446744073709551616"} do
+            assert(not pcall(a.controlled_frame,bad), "strict exact ticket")
+        end
+        for _,bad in {-1,.6,0/0,math.huge} do
+            assert(not pcall(a.step_controlled,token,"clip.fas",bad))
+        end
+        assert(not pcall(a.step_controlled,token,"clip.fas",.3,7))
+        assert(not pcall(a.step_controlled,token,"clip.fas",.3,0/0))
+        assert(not pcall(a.begin_controlled,"clip.fas",{at=.5}))
+        reskate.console.command("sample", "test", function()
+            local frame=a.controlled_frame(token)
+            assert(frame.sequence=="9007199254740995" and frame.current_clip and math.abs(frame.at-.3)<.000001)
+            assert(frame.age==.01)
+            local phase=a.trim("clip.fas",0,.4)
+            assert(a.step_controlled(token,phase,0))
+            assert(not a.controlled_frame(token).current_clip, "old phase cannot complete the new one")
+            a.end_controlled("9007199254740992")
+            assert(a.controlled_frame(token), "stale release cannot end the owner")
+            a.end_controlled(token)
+            assert(a.controlled_frame(token)==nil and not a.step_controlled(token,"clip.fas",0))
+            local next=assert(a.begin_controlled("clip.fas"))
+            assert(next~=token)
+            a.end_controlled(token)
+            assert(a.controlled_frame(next), "old owner cannot stop successor")
+            reskate.log("controlled phases")
+        end)
+        reskate.console.command("budget", "test", function()
+            for i=1,239 do assert(a.step_controlled(token,"clip.fas",.3)) end
+            local ok,why=a.step_controlled(token,"clip.fas",.3)
+            assert(not ok and why:find("240"), "bounded updates")
+            reskate.log("bounded")
+        end)
+        reskate.log("borrowed")
+    )";
+    const auto permitted = package("clocked", {{manifest_file, manifest(R"("console", "skater.animation")")},
+        {"plugin/main.lua", main}, {"clip.fas", std::string(bytes.begin(), bytes.end())}});
+    host.apply({permitted});
+    ticks(host, environment, 1);
+    running(host, "clocked", environment);
+    check(environment.logged("[clocked] borrowed"), "controlled clip validation\n" + environment.all());
+    check(environment.fake.called("clip begin clocked 0.10 0.20 false") &&
+        environment.fake.called("clip step clocked 0.30 0.50"), "controlled arguments reach the game");
+    // Another permitted plugin may know a ticket without owning its player.
+    const auto other = package("other", {{manifest_file, manifest(R"("skater.animation")")}, {"plugin/main.lua", R"(
+        assert(reskate.animation.controlled_frame("9007199254740993")==nil)
+        assert(not reskate.animation.step_controlled("9007199254740993","clip.fas",0))
+        reskate.animation.end_controlled("9007199254740993")
+        reskate.log("foreign denied")
+    )"}, {"clip.fas", std::string(bytes.begin(), bytes.end())}});
+    host.apply({permitted, other});
+    ticks(host, environment, 1);
+    check(environment.logged("[other] foreign denied") && environment.fake.leased_clip_ticket == 9007199254740993ULL,
+        "permission does not confer another plugin's ticket\n" + environment.all());
+    host.run_console("budget");
+    check(environment.logged("[clocked] bounded"), "controlled update budget\n" + environment.all());
+    environment.fake.leased_clip_frame = {9007199254740995ULL, .3f, .01, true};
+    // Reset the API rate window before the next phase.
+    ticks(host, environment, 70);
+    host.run_console("sample");
+    check(environment.logged("[clocked] controlled phases"), "renderer receipt and phase lifetime\n" + environment.all());
+    host.apply({});
+    check(!environment.fake.leased_clip_ticket, "unload releases the plugin's lease");
+    host.apply({script("denied", R"(
+        for _,name in {"begin_controlled","step_controlled","controlled_frame","end_controlled"} do
+            local ok,why=pcall(reskate.animation[name])
+            assert(not ok and why:find("skater.animation"), name.." permission first")
+        end
+        reskate.log("controlled denied")
+    )")});
+    ticks(host, environment, 1);
+    check(environment.logged("[denied] controlled denied"), "all controlled calls require permission\n" + environment.all());
+}
+
 // Clips and sounds read off the plugin's thread (reskate.animation.preload, reskate.audio.preload):
 // fn comes in a later tick, and once it says they're held, play finds them with their files gone. One
 // that can't be read or isn't one says why, at most limits_.preloads go at once, only the plugin's
@@ -11379,6 +11500,7 @@ int main() {
         run(plugins_server_copies_see_roles);
         run(plugins_server_copies_show_cards_and_polls);
         run(plugins_animate_the_skater);
+        run(plugins_borrow_controlled_animation);
         run(plugins_preload_clips_and_sounds);
         run(plugins_play_their_own_sounds);
         run(plugins_play_ima_adpcm_sounds);

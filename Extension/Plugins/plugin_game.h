@@ -994,6 +994,25 @@ public:
                                   bool /*floor*/) {
         return unavailable;
     }
+    // Borrow only an idle native player. The existing 150 ms controlled lease
+    // expires in native playback; updates retain its ticket and blend progress.
+    // This owns rendered animation, never physical support or score authority.
+    struct ControlledClipFrame {
+        std::uint64_t sequence{};
+        float seconds{};
+        double age{};
+        bool current_clip{};
+    };
+    virtual std::uint64_t begin_controlled_clip(std::string_view /*plugin*/, ClipRef,
+            float /*blend*/, float /*at*/, bool /*floor*/, std::string& why) {
+        why = unavailable;
+        return 0;
+    }
+    virtual std::string step_controlled_clip(std::string_view /*plugin*/, std::uint64_t /*ticket*/,
+            ClipRef, float /*seconds*/, float /*display_radians*/) { return unavailable; }
+    virtual std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view /*plugin*/,
+            std::uint64_t /*ticket*/) { return std::nullopt; }
+    virtual void end_controlled_clip(std::string_view /*plugin*/, std::uint64_t /*ticket*/) {}
     virtual void stop_clip(std::string_view /*plugin*/) {}
     virtual void seek_clip(std::string_view /*plugin*/, float /*seconds*/) {}
     virtual void pause_clip(std::string_view /*plugin*/, bool /*paused*/) {}

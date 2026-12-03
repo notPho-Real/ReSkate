@@ -1746,10 +1746,60 @@ public:
     }
     std::string play_clip(std::string_view plugin, ClipRef clip, float speed, float blend, bool loop, float at, bool paused, bool floor) override {
         if (multiplayer::local_throwdown_active()) return "not while a throwdown runs";
+        if (controlled_clip_ && controlled_clip_->plugin != plugin &&
+            skater_animation::controlled_play_current(controlled_clip_->ticket))
+            return controlled_clip_->plugin + " is controlling a clip";
         if (!player_.empty() && player_ != plugin && skater_animation::playing()) return player_ + " is playing a clip";
+        if (controlled_clip_) {
+            skater_animation::cancel_play(controlled_clip_->ticket);
+            controlled_clip_.reset();
+        }
         player_ = plugin;
         skater_animation::play(skater_animation::Play{std::move(clip), speed, blend, loop, at, paused, floor});
         return {};
+    }
+    std::uint64_t begin_controlled_clip(std::string_view plugin, ClipRef clip,
+            float blend, float at, bool floor, std::string& why) override {
+        if (multiplayer::local_throwdown_active()) { why = "not while a throwdown runs"; return 0; }
+        skater_animation::prepare_playback();
+        const auto ticket = skater_animation::try_play_controlled(
+            skater_animation::Play{clip, 1, blend, false, at, false, floor});
+        if (!ticket) { why = "the native clip player is not idle or ready"; return 0; }
+        // An expired ordinary owner must not cancel this newer borrowed clip.
+        player_.clear();
+        controlled_clip_ = ControlledClip{std::string(plugin), ticket, std::move(clip)};
+        return ticket;
+    }
+    bool owns_controlled_clip(std::string_view plugin, std::uint64_t ticket) {
+        if (!controlled_clip_ || controlled_clip_->plugin != plugin || controlled_clip_->ticket != ticket)
+            return false;
+        if (multiplayer::local_throwdown_active() || !skater_animation::controlled_play_current(ticket) ||
+            !skater_animation::owns_play(ticket)) {
+            end_controlled_clip(plugin, ticket);
+            return false;
+        }
+        return true;
+    }
+    std::string step_controlled_clip(std::string_view plugin, std::uint64_t ticket,
+            ClipRef clip, float seconds, float display_radians) override {
+        if (!owns_controlled_clip(plugin, ticket)) return "the controlled clip is no longer owned";
+        if (controlled_clip_->clip != clip) {
+            if (!skater_animation::replace_owned(ticket, clip, seconds)) return "the clip phase was refused";
+            controlled_clip_->clip = std::move(clip);
+        }
+        if (!skater_animation::seek_owned(ticket, seconds, display_radians)) return "the clip time was refused";
+        return {};
+    }
+    std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view plugin, std::uint64_t ticket) override {
+        if (!owns_controlled_clip(plugin, ticket)) return std::nullopt;
+        const auto frame = skater_animation::playback_frame(ticket);
+        if (!frame) return ControlledClipFrame{}; // Owned, but no fresh renderer acknowledgement.
+        return ControlledClipFrame{frame->sequence, frame->seconds, frame->age, frame->clip == controlled_clip_->clip};
+    }
+    void end_controlled_clip(std::string_view plugin, std::uint64_t ticket) override {
+        if (!controlled_clip_ || controlled_clip_->plugin != plugin || controlled_clip_->ticket != ticket) return;
+        skater_animation::cancel_play(ticket); // Cannot stop a newer external caller.
+        controlled_clip_.reset();
     }
     void seek_clip(std::string_view plugin, float seconds) override {
         if (player_ == plugin) skater_animation::seek(seconds);
@@ -1762,6 +1812,8 @@ public:
         return skater_animation::play_time();
     }
     void stop_clip(std::string_view plugin) override {
+        if (controlled_clip_ && controlled_clip_->plugin == plugin)
+            end_controlled_clip(plugin, controlled_clip_->ticket);
         if (player_ != plugin) return;
         skater_animation::play(std::nullopt);
         player_.clear();
@@ -2785,6 +2837,12 @@ private:
         for (const auto& [key, value] : replacements_) list.push_back(value.second);
         skater_animation::set_replacements(std::move(list));
     }
+    struct ControlledClip {
+        std::string plugin;
+        std::uint64_t ticket{};
+        ClipRef clip;
+    };
+    std::optional<ControlledClip> controlled_clip_;
     std::string player_, recorder_, thrower_, capturer_;
     std::string keys_owner_; // the plugin whose keys the game does not see
     std::string buttons_owner_, free_camera_owner_, pad_flight_owner_, competition_owner_, hold_owner_;

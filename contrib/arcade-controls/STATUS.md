@@ -78,6 +78,28 @@ preserved. Both processes are stopped and the hardware lease is revoked.
 Closure SHA256:
 76f47323022483fad47355d1f47cc6f39dc2374007b93c21e5e1c4fda8aee6ca.
 
+## Controlled animation migration dependency
+
+The SDK now exposes its existing bounded clip player to Luau with exact
+owner-scoped tickets, native 150 ms expiry, continuous phase replacement and
+read-only renderer receipts. It borrows only an idle player and preserves newer
+external playback during stale cancellation. Stop/unload and throwdown
+exclusion are covered by the actual production bridge replay: 21 checks pass.
+Both changed API/plugin-fixture translation units compile locally; full Windows
+permission and host-fixture execution remains pending.
+
+This does not enable Casper by itself. Its Luau phase/pose policy, physical
+balance/drag connection and native scoring continuation remain required.
+Wallplant contact/hold/rebound connection also remains required. Both are
+mandatory release gates, with the historical C++ implementation disabled.
+
+The activation correction stays pinned separately to f616d7eb86a2db8da9a9b754ba8bc303bcd80017,
+full integration CI 47030022816. Targeted, macOS, Linux and Linux integration
+checks have passed; Windows preflight and full build/tests are still running.
+The prepared bounded diagnostic records original X context, consumption and
+native-request admission using existing read-only APIs. It has not run on the
+Deck. No new native acceptance is claimed.
+
 ## AC10: complete capture; push-to-launch admission isolated
 
 Normal plugin approval, exact loaded DLL, native Mega Park identity, mounted

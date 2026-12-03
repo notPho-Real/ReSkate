@@ -1280,6 +1280,68 @@ struct WorldApi {
         if (!within(plugin.services_.now_ms(), plugin.control_second_, plugin.controls_, Plugin::control_budget)) return result(L, "asked more than 20 times in a second");
         return result(L, game_of(plugin).play_clip(plugin.id(), std::move(clip), speed, blend, loop, at, paused, floor));
     }
+    static std::uint64_t controlled_clip_ticket(lua_State* L, int index) {
+        luaL_checktype(L, index, LUA_TSTRING);
+        std::size_t size{};
+        const char* text = lua_tolstring(L, index, &size);
+        std::uint64_t value{};
+        if (!size || size > 20 || text[0] == '0') luaL_argerror(L, index, "a nonzero exact decimal clip ticket");
+        const auto parsed = std::from_chars(text, text + size, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != text + size || !value)
+            luaL_argerror(L, index, "a nonzero exact decimal clip ticket");
+        return value;
+    }
+    // Controlled playback borrows the existing idle player, with its native
+    // 150 ms expiry. The ticket conveys no physical contact or action ownership.
+    static int animation_begin_controlled(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.begin_controlled");
+        auto clip = clip_at(L, plugin, 1);
+        const float blend = static_cast<float>(number_option(L, 2, "blend", 0.15f, 0, 2));
+        const float at = static_cast<float>(number_option(L, 2, "at", 0, 0, clip->duration()));
+        const bool floor = flag_option(L, 2, "floor", false);
+        if (!std::isfinite(clip->duration()) || clip->duration() <= 0 || at >= clip->duration())
+            luaL_argerror(L, 1, "a positive-duration clip, starting before its end");
+        if (!within(plugin.services_.now_ms(), plugin.control_second_, plugin.controls_, Plugin::control_budget))
+            return failed(L, "asked more than 20 times in a second");
+        std::string why;
+        const auto ticket = game_of(plugin).begin_controlled_clip(plugin.id(), std::move(clip), blend, at, floor, why);
+        if (!ticket) return failed(L, why);
+        const auto text = std::to_string(ticket);
+        lua_pushlstring(L, text.data(), text.size());
+        return 1;
+    }
+    static int animation_step_controlled(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.step_controlled");
+        const auto ticket = controlled_clip_ticket(L, 1);
+        auto clip = clip_at(L, plugin, 2);
+        const double seconds = luaL_checknumber(L, 3);
+        const double turn = lua_isnoneornil(L, 4) ? 0 : luaL_checknumber(L, 4);
+        if (!std::isfinite(seconds) || seconds < 0 || seconds > clip->duration())
+            luaL_argerror(L, 3, "a finite time within the clip");
+        if (!std::isfinite(turn) || std::abs(turn) > 6.283185307179586)
+            luaL_argerror(L, 4, "a finite display turn within one revolution");
+        if (!within(plugin.services_.now_ms(), plugin.clip_step_second_, plugin.clip_steps_, 240))
+            return result(L, "more than 240 controlled clip steps in a second");
+        return result(L, game_of(plugin).step_controlled_clip(plugin.id(), ticket, std::move(clip),
+            static_cast<float>(seconds), static_cast<float>(turn)));
+    }
+    static int animation_controlled_frame(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.controlled_frame");
+        const auto frame = game_of(plugin).controlled_clip_frame(plugin.id(), controlled_clip_ticket(L, 1));
+        if (!frame) { lua_pushnil(L); return 1; }
+        lua_createtable(L, 0, 4);
+        const auto sequence = std::to_string(frame->sequence);
+        lua_pushlstring(L, sequence.data(), sequence.size()); lua_setfield(L, -2, "sequence");
+        lua_pushnumber(L, frame->seconds); lua_setfield(L, -2, "at");
+        lua_pushnumber(L, frame->age); lua_setfield(L, -2, "age");
+        lua_pushboolean(L, frame->current_clip); lua_setfield(L, -2, "current_clip");
+        return 1;
+    }
+    static int animation_end_controlled(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.end_controlled");
+        game_of(plugin).end_controlled_clip(plugin.id(), controlled_clip_ticket(L, 1));
+        return 0;
+    }
     // game_clips(containing): the names of the game's own animations that contain it (all with none), at
     // most 40000 (2000 until 2.1.5: the game has about 16,000), each played as "game:<name>"; nil and why
     // while they are still read.
@@ -4282,7 +4344,9 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                    {"record", animation_record}, {"recorded", animation_recorded}, {"forget", animation_forget}, {"trick", animation_trick},
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
                                    {"sample", animation_sample}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
-                                   {"join", animation_join},
+                                   {"join", animation_join}, {"begin_controlled", animation_begin_controlled},
+                                   {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
+                                   {"end_controlled", animation_end_controlled},
                                    {"save", animation_save}, {"game_clips", animation_game_clips},
                                    {"mirror", animation_mirror}, {"preload", animation_preload}});
     add_functions(L, "outfit", {{"set", outfit_set}, {"clear", outfit_clear}, {"find", outfit_find}, {"slots", outfit_slots}, {"status", outfit_status}, {"stand_ins", outfit_stand_ins}});
