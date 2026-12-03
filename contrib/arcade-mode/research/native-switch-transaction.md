@@ -3578,3 +3578,54 @@ Closure SHA25631afe11a4e053d31745cbac1274d32856cee0970674afcbcd4ea33333016b381;
 final preservation SHA2563d1db044edfd9d6d0023ed61856168b561418d4ff5af7b55995f287595132ea1.
 The retained capture review and build necessity are under
 S35-owned-source-frame in the private Switch evidence directory.
+
+
+### S36 preserves fresh overlapping physics observations
+
+The exact d0a63d80 development DLL (SHA256
+0f8fb8b4afaa7e4b8dccd44688fff898f7d223133242a50c086fdff4a19e05f3)
+passed CI47168820792:60 targeted and150 Windows preflight tests. The single
+coordinated Goofy trial advanced the authored clip, committed the graph and
+paired animation properties at job16, and delivered the conditionally gated
+native push. This closes the prior admission failure, not gameplay acceptance.
+
+The source was right-foot-leading along world travel (-.344m left-minus-right);
+the committed endpoint was left-foot-leading (+.314m), reaching +.346m during
+retention. The board longitudinal axis and world travel remained aligned with
+their sources (dot products above .99999); speed changed from3.826 to3.775m/s.
+Mirrored and BoardBackwards changed together while the native push axis retained
+its forward sign. Preferred Goofy was unchanged; relative Switch published
+independently. Physical board axis is not authenticated nose/tail identity,
+and the hips bone basis is not anatomical facing.
+
+Seven owned live submissions succeeded. At job23, original physics step4112
+was53ms old and had been published49ms after step4111. The pose owner nevertheless
+tested the cached predecessor's age first:102ms exceeded its100ms lease, so it
+withdrew before consuming the current successor. This is a deterministic
+source-lifecycle rejection with a still-current source, not evidence that a
+longer timeout is needed. The trial then expired without a verified return.
+Later native push/pose observations followed withdrawal and cannot qualify
+the retained actuator.
+
+The shared pose owner now requires the successor itself to be at most100ms old
+and its timestamp to overlap the previous observation's100ms lease. Duplicate
+tokens cannot advance timestamps; an actual observation gap, stale successor,
+owner/view/level change, explicit withdrawal or changed graph still refuses.
+Submission remains bound to the independently observed current graph job.
+No duration, controller input, clip, pose, stance setter or physical guard changed.
+
+The actual diagnostic regression fails before this correction and passes
+afterward with1336980 strict ASan/UBSan checks, including delayed original
+observations for both preferred stances and directions at30/60/120Hz.
+The shared stance-input suite passes29156 checks and production animation
+lifecycle passes76566. Native acceptance remains false; routeC and the existing
+bounded push/return protocol remain selected. Production RT and downstream
+consumer qualification remain unavailable.
+
+The game closed normally; exact installation, preferences, score pack and plugin
+metadata were restored. All235 prior rollback sets plus S36 remain. The session
+was revoked and hardware returned to Core without retry.
+Closure SHA2561240c4db14584a7568ae4278dc54d0cbe22b9e3cfae9e57d848cfa8083c4f40d;
+final preservation SHA2563979c83783b378a0b3ec4377c29e7c4ae67330219d86283aab3ca6686959d86b.
+Private capture review, focused receipts and build necessity are retained under
+S37-physics-renewal.

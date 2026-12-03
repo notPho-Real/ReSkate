@@ -65,8 +65,14 @@ public:
     // Call with the actual original-physics token. Duplicate polling retains
     // the old expiry; it cannot turn a stale pose into a current observation.
     bool renew(const Job& job,std::uint64_t step,std::uint64_t at,std::uint64_t now) noexcept {
-        if(!owns(job) || !fresh(now) || !step || step<physics_step_ || at<physics_at_ || at>now || now-at>100 ||
-           (step==physics_step_ && at!=physics_at_) || (step>physics_step_ && at<=physics_at_)) {
+        // Physics publishes independently of the animation callback. A fresh
+        // successor can overlap the prior sample's lease even when this
+        // callback arrives after that prior expiry. Require that overlap and
+        // the successor's own freshness; neither a gap nor a duplicate can
+        // resurrect withdrawn ownership or extend an observation's timestamp.
+        if(!owns(job) || !physics_step_ || !step || step<physics_step_ || at<physics_at_ || at>now || now-at>100 ||
+           at-physics_at_>100 || (step==physics_step_ && at!=physics_at_) ||
+           (step>physics_step_ && at<=physics_at_)) {
             withdraw();return false;
         }
         if(step>physics_step_){physics_step_=step;physics_at_=at;}

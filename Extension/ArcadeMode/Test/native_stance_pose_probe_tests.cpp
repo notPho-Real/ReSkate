@@ -735,7 +735,7 @@ int main() {
     // acceptance. The actual controller must wait for each original physical
     // endpoint before committing, keep its source through the reverse blend,
     // and eventually return graph/property ownership to its initial values.
-    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<8;++interruption) for(bool push_window:{false,true}) {
+    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<8;++interruption) for(bool push_window:{false,true}) for(bool delayed_physics:{false,true}) {
         pose_fixture::original_clock=10000;mode_on=false;level_active=true;property_mode=3;changed_property=0;
         target[0]=1;put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
         put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
@@ -773,6 +773,10 @@ int main() {
                 if(probe().live_elapsed<50.f)set_feet(initial.leading());
             }
             observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
+            // Native S36 graph callbacks lagged their latest original sample.
+            // Each successor overlaps the previous sample's 100ms lease; a
+            // current observation must not be rejected for its predecessor's age.
+            if(delayed_physics)pose_fixture::original_clock+=95;
             auto graph=graph_job(job);
             if(interruption && !interrupted && probe().reverse && !probe().committed &&
                (interruption!=7 || probe().elapsed>=4.f)) {

@@ -58,6 +58,32 @@ inline unsigned run() {
         auto reverse=commitment(2,!source);job.serial+=1;
         check(session.adopt(job,reverse,hz+2,2100,2100),"opposite destination can acquire a new original request");
     }
+    // S36: the next physical sample existed before the previous sample's
+    // lease expired, but its graph callback arrived after that old expiry.
+    // Renewal must check continuity between original samples and current age.
+    for(bool source:{false,true})for(unsigned lag:{0u,53u,100u}) {
+        MirrorPoseSession session;auto job=make_job(22);const auto commit=commitment(1,source);
+        check(session.adopt(job,commit,4111,2735205648,2735205693),
+              "captured S36 owner starts with the actual fresh physical token");
+        ++job.serial;
+        check(session.renew(job,4112,2735205697,2735205697+lag),
+              "an overlapping original successor renews despite an older cached expiry");
+        check(session.observe_graph(job,commit.after,2735205697+lag),
+              "renewed sample still needs the same owned graph");
+        check(!session.renew(job,4112,2735205697,2735205798) && !session.active(),
+              "duplicate polling cannot extend the successor beyond its own expiry");
+    }
+    for(unsigned hz:{30u,60u,120u}) {
+        MirrorPoseSession session;auto job=make_job(1);const auto commit=commitment(1,false);
+        check(session.adopt(job,commit,1,1000,1090),"delayed callback fixture starts inside the source lease");
+        for(unsigned step=1;step<=hz;++step) {
+            const auto at=1000+1000*step/hz;job.serial=step+1;
+            check(session.renew(job,step+1,at,at+95),"fresh overlapping samples retain a fixed physics age bound");
+            check(session.observe_graph(job,commit.after,at+95),"graph identity remains independently authenticated");
+        }
+        check(!session.renew(job,hz+2,2101,2101) && !session.active(),
+              "a gap between original observations cannot revive ownership");
+    }
     for(unsigned fault=0;fault<12;++fault) {
         MirrorPoseSession session;auto job=make_job(1);auto commit=commitment(1,false);
         if(fault==0)commit.attempted=false;
