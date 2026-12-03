@@ -237,6 +237,38 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,S
             return current_job(job) && find?find(request.lookup_compartment,name):std::uintptr_t{};
         },parent_config);
 }
+NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection& operation,
+        const Job& job,Submission& submission,const char* parent_config_name,
+        const NativePropertyGuid& guid,std::uint16_t lookup_compartment) noexcept {
+    auto& r=runtime();
+    const auto refuse=[&] {
+        NativePoseLiveReflectionResult result;
+        result.submission=submission.finish();result.retired=operation.empty();return result;
+    };
+    if(!parent_config_name || !*parent_config_name || !composing || !current_job(job) ||
+       !game::build::v20260929::native_asset_scope::clip_lookup_compartment(lookup_compartment))return refuse();
+    struct Locks {
+        bool try_enter(std::uintptr_t at) noexcept {
+            return TryEnterCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(at))!=0;
+        }
+        void leave(std::uintptr_t at) noexcept {
+            const auto incoming=GetLastError();
+            LeaveCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(at));SetLastError(incoming);
+        }
+    } locks;
+    const auto incoming=GetLastError();
+    NativeAssetScope assets(locks,[](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return current_job(job);},r.assets,r.base,lookup_compartment);
+    SetLastError(incoming);
+    if(!assets.acquired())return refuse();
+    const auto find=game::native_data().find_asset;
+    const auto configuration=current_job(job) && find?find(lookup_compartment,parent_config_name):std::uintptr_t{};
+    std::uint16_t compartment{};
+    if(!configuration || !memory::peek(configuration+game::build::v20260929::effects::asset_compartment,compartment) ||
+       !game::build::v20260929::native_asset_scope::clip_owner(lookup_compartment,compartment))return refuse();
+    return operation.compose([](auto at,auto& value){return memory::peek(at,value);},r.clips,
+        [&]{return current_job(job);},r.base,job.native.view,job.serial,configuration,guid,submission);
+}
 std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
     return read_native_resident_bool([](auto at,auto& value){return memory::peek(at,value);},
         [&]{return current_job(job);},[&]{return find_resident(name);},runtime().base,job.native.view,guid);

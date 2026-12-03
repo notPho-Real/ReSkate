@@ -2,6 +2,7 @@
 #include "native_animation_graphs.h"
 #include "Engine/Game/Skater/native_pose_job.h"
 #include "Engine/Game/Skater/native_clip_pose.h"
+#include "Engine/Game/Skater/native_pose_live_reflection.h"
 #include "Engine/Game/Skater/native_bool_pair_commit.h"
 #include "Engine/Game/Skater/native_resident_float.h"
 #include "Extension/Skater/no_bail.h"
@@ -98,6 +99,11 @@ bool level_available() noexcept;
 // The name is resolved within the current job's resident-asset lease. This
 // accepts only a matching tagless clip owned by Static or Game, never a streamed asset.
 // It neither caches a native asset pointer nor commits the player's stance.
+// Compose this same original physical job through native reflection and an
+// existing resident parent-frame configuration. No clip phase, native action,
+// persistent stance or completion is implied. Owned data retires after finish.
+NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job&,Submission&,
+    const char* parent_config_name,const NativePropertyGuid&,std::uint16_t lookup_compartment=6) noexcept;
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,
                                 const char* name,const NativeClipPoseRequest&,const char* parent_config_name=nullptr) noexcept;
 }

@@ -13,7 +13,7 @@ unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
 unsigned property_mode{},commits{},commit_fault{},changed_property{},graph_commits{},graph_fault{};
 bool graph_mirrored=true,graph_publishes_property{};
-unsigned retention_fault{};
+unsigned retention_fault{},live_calls{},live_fault{};
 bool pair_published{},off_during_pair{};
 bool contacts_started=true,contacts_available=true,retire_contact_during_read{};
 std::uint64_t next_contact_reader{},active_contact_reader{};
@@ -113,6 +113,21 @@ std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const c
           "support control names retain exact asset identities");
     if(!reach_available)return std::nullopt;
     return NativeFloatObservation{left?.75f:.25f,job.native.view};
+}
+NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job& job,Submission& submission,
+        const char* name,const NativePropertyGuid& guid,std::uint16_t compartment) noexcept {
+    using namespace pose_fixture;++live_calls;
+    check(job.owner==local_owner && job.native.view==0x80000 && compartment==6 &&
+          std::string_view(name)=="Animation/Dingo/BoardBackwards_Config" &&
+          guid==NativePropertyGuid{0x40416a72,0xd2732219,0x726a4140,0x73d21922},
+          "live handoff retains the exact local job and existing configuration");
+    NativePoseLiveReflectionResult result;result.submission=submission.finish();
+    result.prepared=live_fault!=1;result.mirrored=live_fault!=2;result.parent_converted=live_fault!=3;
+    result.submission.composed=live_fault!=4;result.submission.source_current_after_return=live_fault!=5;
+    result.retired=live_fault!=6;
+    if(live_fault==7)mode_on=true;
+    if(live_fault==8)changed_property=1;
+    return result;
 }
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submission& submission,
                                 const char* name,const NativeClipPoseRequest& request,const char* parent_config_name) noexcept {
@@ -561,6 +576,48 @@ int main() {
             observe_physics(local_owner,1.f/static_cast<float>(hz),false);
             check(!begin(100,false,false,true,true,true,true),"a quarantined pair cannot acquire another native experiment");
         }
+    }
+    // Exercise the tail callback with the preceding graph/native pair boundary
+    // supplied by a fixture. The full boundary is covered above; these cases
+    // isolate live original ownership, bounded duration and restoration.
+    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<20;++variant) {
+        mode_on=false;level_active=true;property_mode=3;changed_property=0;pair_published=false;
+        live_calls=live_fault=0;probe().publisher={};probe().graph_publisher={};probe().commit_quarantined=false;
+        pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
+        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        check(!begin(100,false,false,true,true,true,false,true),"live tail cannot bypass endpoint admission");
+        check(begin(100,false,false,true,true,true,true,true),"explicit live original candidate starts");
+        probe().source=snapshot();probe().source_view=0x80000;
+        probe().committed=true;probe().restore_only=true;probe().elapsed=24;probe().level=1;pair_published=true;
+        std::swap(observation().latest.left,observation().latest.right);++observation().latest.sequence;
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
+        job.native.view=0x80000;
+        if(variant==1)mode_on=true;
+        if(variant==2)++job.owner.entity;
+        if(variant==3)++job.native.view;
+        if(variant==4)++job.level_epoch;
+        if(variant==5)observation().latest.at=GetTickCount64()-101;
+        if(variant==6)observation().latest.state=200;
+        if(variant==7)observation().latest.up[1]=-1;
+        if(variant==8)changed_property=1;
+        if(variant==9)job.native.delta=0;
+        if(variant==10)std::swap(observation().latest.left,observation().latest.right);
+        if(variant>=11 && variant<=18)live_fault=variant-10;
+        if(variant==19)job.native.delta=std::numeric_limits<float>::quiet_NaN();
+        for(unsigned step=0;step<64 && !probe().restoration_forwarded;++step) {
+            Original forward;client.visit(job,forward);++job.serial;
+            check(forward.calls==1,"every live tail or restoration forwards one original submission");
+            if(variant && probe().failed) {
+                mode_on=false;Original restore;client.visit(job,restore);++job.serial;
+                check(restore.calls==1,"failed live tail returns to the original submission");
+            }
+        }
+        check(probe().restoration_forwarded && (variant?probe().failed:!probe().failed),
+              "live tail always ends at restoration and never hides refusal");
+        check(live_calls==(variant?(variant>=11 && variant<=18?1u:0u):hz/5),
+              "fresh physical target admits only a fixed 12 native-tick live tail");
+        if(!variant)check(probe().live_elapsed==12.f,"30/60/120Hz use the same native duration");
+        mode_on=false;changed_property=0;cancel();tick();
     }
     property_mode=0;fault=0;pair_published=false;graph_publishes_property=false;
     pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);

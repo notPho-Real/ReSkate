@@ -140,6 +140,9 @@ struct Row {
     std::uint64_t at{},serial{},level{};
     float elapsed{},delta{},weight{};
     NativeClipPoseResult sample{};
+    NativePoseLiveReflectionResult live_pose{};
+    bool live_attempted{};
+    float live_elapsed{};
     Physical before{},after{};
     Reach reach_before{},reach_after{};
     RidingProperties properties_before{},properties_after{};
@@ -169,6 +172,9 @@ struct Probe {
     bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},convert_parent{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
     NativeClipPoseSampler sampler;
+    NativePoseLiveReflection live_pose;
+    bool retain_live_pose{};
+    float live_elapsed{};
     NativeBoolPairCommit publisher;
     NativeStateFlowMirrorCommit graph_publisher;
     std::uintptr_t source_graph{};
@@ -333,7 +339,33 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     }
     // These snapshots retain their original physics-step identity. Returning
     // from an animation job does not itself produce another physics observation.
-    if(!row.attempted) {
+    if(!row.attempted && p.retain_live_pose && p.committed && !p.failed && !p.cancelled &&
+       p.live_elapsed<12.f) {
+        const auto target=[&](const RidingProperties& properties) {
+            constexpr std::array<bool,4> expected{false,false,true,false};
+            for(unsigned i=0;i<expected.size();++i)
+                if(!properties[i] || properties[i]->view!=p.source_view ||
+                   properties[i]->value!=expected[i])return false;
+            return true;
+        };
+        if(job.native.view==p.source_view && job.native.delta>0 &&
+           riding(job.owner,row.before,now) && opposite_endpoint(p.source,row.before) &&
+           target(row.properties_before)) {
+            row.live_attempted=true;
+            row.live_pose=native_animation_jobs::reflect_original(p.live_pose,job,submission,
+                "Animation/Dingo/BoardBackwards_Config",{0x40416a72,0xd2732219,0x726a4140,0x73d21922});
+            const bool completed=row.live_pose.prepared && row.live_pose.mirrored &&
+                row.live_pose.parent_converted && row.live_pose.retired &&
+                row.live_pose.submission.composed && row.live_pose.submission.source_current_after_return;
+            if(completed)p.live_elapsed+=job.native.delta;
+            else p.failed=true;
+            // A retained original pose is separate from the authored endpoint
+            // and from forwarding an unmodified original for restoration.
+            if(!target(riding_properties_at(job)) || enabled())p.failed=true;
+        } else p.failed=true;
+    }
+    row.live_elapsed=p.live_elapsed;
+    if(!row.attempted && !row.live_attempted) {
         row.sample.submission=submission.finish();
         // This records return from the unmodified native submission at the end
         // of our blend interval, not authored actor or physical completion.
@@ -371,9 +403,9 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
     }
     source.latest=value;
 }
-bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent,bool commit_endpoint) noexcept {
+bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent,bool commit_endpoint,bool retain_live_pose) noexcept {
     if(!strength){cancel();return true;}
-    if((commit_endpoint && (strength!=100 || mirrored || preserve_trajectory || !exclude_trajectory || !authored_channels_only || !convert_parent)) ||
+    if((retain_live_pose && !commit_endpoint) || (commit_endpoint && (strength!=100 || mirrored || preserve_trajectory || !exclude_trajectory || !authored_channels_only || !convert_parent)) ||
        (convert_parent && (!authored_channels_only || !exclude_trajectory)) || (preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
        !native_animation_jobs::level_available())return false;
     const auto admission=snapshot();
@@ -383,7 +415,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     if(commit_endpoint && !native_contacts::start(owner.base))return false;
     if(!native_animation_jobs::start(owner.base,{interested,visit,visit_graph}))return false;
     auto& p=probe();std::lock_guard lock(p.mutex);
-    if(p.pending || !p.sampler.empty() || (commit_endpoint && (!p.publisher.available() || !p.graph_publisher.available() || p.commit_quarantined)))return false;
+    if(p.pending || !p.sampler.empty() || !p.live_pose.empty() || (commit_endpoint && (!p.publisher.available() || !p.graph_publisher.available() || p.commit_quarantined)))return false;
     const auto subscription=commit_endpoint?native_contacts::acquire():0;
     if(commit_endpoint && !subscription)return false;
     contact_reader.store(subscription,std::memory_order_release);
@@ -391,13 +423,14 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;p.authored_channels_only=authored_channels_only;p.convert_parent=convert_parent;
     p.count=p.drained=0;p.dropped=0;p.graph_count=p.graphs_drained=0;
     p.source_graph=0;p.graph_source_known=p.graph_pending=false;
+    p.retain_live_pose=retain_live_pose;p.live_elapsed=0;
     p.commit_requested=commit_endpoint;p.committed=false;p.source={};p.source_view=0;
     p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
     p.until.store(p.started+1500,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} property_transaction_complete=false commit_endpoint={}.",
-        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+1500,p.admitted_step,commit_endpoint);
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms=1500 admitted_physics_step={} property_transaction_complete=false commit_endpoint={} retain_live_pose={}.",
+        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+1500,p.admitted_step,commit_endpoint,retain_live_pose);
     if(commit_endpoint)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=RegularNatural changed=NativeGraphMirroring,Mirrored retained=BoardBackwards support_verified=false native_acceptance=false.",p.epoch);
     return true;
@@ -419,7 +452,7 @@ void tick() noexcept {
         at=GetTickCount64();expired=until && at>until;departed=!native_animation_jobs::level_available();
         ended=!until || expired || departed;
         if(ended){p.until.store(0,std::memory_order_release);release_contact_reader();}
-        epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty();
+        epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty() && p.live_pose.empty();
         elapsed=p.elapsed;cancelled=p.cancelled;complete=p.restoration_forwarded && retired && !failed;
         commit_requested=p.commit_requested;committed=p.committed;quarantined=p.commit_quarantined || !p.publisher.available();
         while(p.drained<p.count)rows[count++]=p.rows[p.drained++];
@@ -438,6 +471,11 @@ void tick() noexcept {
             }
         };
         log_properties("before",row.properties_before);log_properties("after",row.properties_after);
+        if(row.live_attempted)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE LIVE POSE: epoch={} job={} elapsed={} prepared={} mirrored={} parent_converted={} composed={} source_current={} retired={} physical_acceptance=unverified.",
+            epoch,row.serial,row.live_elapsed,row.live_pose.prepared,row.live_pose.mirrored,
+            row.live_pose.parent_converted,row.live_pose.submission.composed,
+            row.live_pose.submission.source_current_after_return,row.live_pose.retired);
         if(row.commit_requested)logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE COMMIT GATE: epoch={} job={} held={} physical_ready={} endpoint_returned_at={} endpoint_source_step={} stable_at={} stable_step={} physics_step={} physics_at={} board_up={},{},{} support_verified=false.",
             epoch,row.serial,s.held,row.physical_ready,row.endpoint_returned_at,row.endpoint_source_step,

@@ -9,7 +9,8 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
 // uses the captured Regular source and verified local native setters after an
 // observed physical exchange. Its receipt is not full Switch acceptance.
 bool begin(unsigned strength,bool mirrored,bool preserve_trajectory=false,bool exclude_trajectory=false,
-           bool authored_channels_only=false,bool convert_parent=false,bool commit_endpoint=false) noexcept;
+           bool authored_channels_only=false,bool convert_parent=false,bool commit_endpoint=false,
+           bool retain_live_pose=false) noexcept;
 void cancel() noexcept;
 void tick() noexcept;
 }

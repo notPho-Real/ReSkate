@@ -43,6 +43,15 @@ void visit(const Job& job,Submission& submission) noexcept {
     check(!retain_bool_pair(retained,job,{nullptr,nullptr},targets,1).complete &&
           !retain_bool_pair(retained,job,{nullptr,nullptr},targets,2).complete,
           "retention cannot replay a serial or invent missing occupied properties");
+    struct OriginalOnly final:Submission {
+        unsigned calls{};
+        NativePoseSubmissionResult finish(void*,Compose) noexcept override {++calls;return {0x90000,false,false};}
+    } reflection_original;
+    NativePoseLiveReflection reflection;
+    const auto no_reflection=reflect_original(reflection,foreign,reflection_original,"configuration",{1,2,3,4});
+    check(!no_reflection.prepared && !no_reflection.submission.composed &&
+          no_reflection.retired && reflection_original.calls==1,
+          "foreign native job cannot enter live pose reflection or retain ownership");
     if(mode==4)interested=false;
     if(mode==4)check(!current_job(job),"OFF closes property access before the original submission");
     if(mode!=5) {

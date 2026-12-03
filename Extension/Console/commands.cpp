@@ -66,9 +66,10 @@ void register_console_commands(Commands &registry) {
         else out("Bounded native pose test requested; retain its END record and physical observations. This does not verify Switch.");
     };
     registry.add(std::move(stance_pose));
-    auto stance_commit=action("arcadestancecommit", "Bounded Regular native endpoint commitment experiment, Arcade OFF",Group::gameplay,{});
-    stance_commit.run=[](const Model&,const Values&,const Output& out) {
-        if(!arcade_mode::stance_pose_probe::begin(100,false,false,true,true,true,true))
+    auto stance_commit=action("arcadestancecommit", "Bounded Regular native endpoint commitment experiment, Arcade OFF",Group::gameplay,
+        {argument("retain_live_pose",Type::boolean,true)});
+    stance_commit.run=[](const Model&,const Values& values,const Output& out) {
+        if(!arcade_mode::stance_pose_probe::begin(100,false,false,true,true,true,true,!values.empty() && std::get<bool>(values[0])))
             out("Commitment experiment unavailable: require the captured Regular source, Arcade OFF and no pending or quarantined native transaction.");
         else out("Endpoint commitment experiment requested; require physical, property and restoration receipts. This does not verify Switch.");
     };

@@ -40,6 +40,7 @@ public:
     bool trajectory_bound(std::uintptr_t base) const noexcept {return bound(base) && trajectory_bound_;}
 private:
     friend class NativeActorExecution;
+    friend class NativePoseLiveReflection;
 #if defined(_WIN32)
     bool blend(std::uintptr_t builder,const std::array<std::uintptr_t,2>& pair,
                std::uintptr_t first,std::uintptr_t second,float second_weight,

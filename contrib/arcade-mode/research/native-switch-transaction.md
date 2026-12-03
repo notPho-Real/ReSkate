@@ -2580,3 +2580,49 @@ graph checks and139005 actual bounded-controller checks. The latter uses private
 macOS OS boundaries and aborting native-call declarations; it verifies controller
 logic and log formats, not execution of native methods or a Windows DLL build.
 Production ground RT remains unavailable.
+
+### S27 implementation: compose the live original native pose
+
+Route C now has a general native job operation that reflects each current original
+pose, applies the existing native board-parent frame conversion, and blends with
+the same original job using zero trajectory weight. The authored crossing remains
+the transition into this configuration. This is neither frozen endpoint replay
+nor replacement of a graph child. The physical result remains unverified.
+
+The operation explicitly selects generic mirror constructor110DC70, with the
+current definition's map, flags, types and rig dimensions. Its ABI is independently
+matched to the native fallback caller110DD80. The compiled feature path is not
+selected because its pairing has not been independently correlated. Supported
+build fingerprints cover the constructor, kernels and definition accessors.
+
+A full counted provider is retained through original submission. Provider channel
+exclusion cannot remove activity already present in an original evaluated pose.
+Native masked blending also copies a solely active transformed channel despite
+zero weight. Therefore both branches derive from the same original job, protected
+trajectory mappings must self-pair, and parent conversion must be disjoint from
+those channels. These conditions preserve their activity relationship before the
+zero-weight blend. Source, definition, configuration and protected descriptors
+are rechecked. The native objects retire only after original submission returns;
+unverifiable ownership remains quarantined.
+
+The existing worker authenticates the exact borrowed local job and resident asset
+lease. A development-only opt-in adds at most12 native ticks of this composition
+after the previously verified physical endpoint and graph/property boundary,
+within the unchanged1500ms experiment limit. It requires fresh exchanged feet,
+coherent board/travel geometry and occupied target properties. Any refusal ends
+composition and forwards the original. The ordinary diagnostic remains unchanged
+without the opt-in. No production RT operation has been enabled.
+
+Strict-warning ASan/UBSan checks pass206 focused composition assertions,
+653 actual worker assertions and142665 actual probe assertions. The probe covers
+30/60/120Hz, original-submission ownership, changed owner/view/residency, OFF,
+stale or invalid physical observations, changed native properties, operation
+failure and bounded restoration. macOS boundaries stub native calls; Windows
+validation and native execution remain required.
+
+The next bounded trial asks whether live original native pose composition retains
+the exchanged foot lead relative to world travel while preserving board axis,
+nose/tail identity, body support and momentum. Logs distinguish authored jobs,
+live-original jobs and unmodified restoration. Changed mirroring or input labels
+alone cannot pass. Both preferred stances, reverse direction, repeated toggles,
+downstream actions and clean production OFF are still acceptance blockers.
