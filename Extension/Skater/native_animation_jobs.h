@@ -107,6 +107,8 @@ NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const 
 // A clip entrance blend from an already reflected original pose. Both operations
 // share one original submission and keep distinct success/retirement receipts.
 // This is required when an owned reflected configuration transitions back.
+// source_parent_guid belongs to the reflected entrance; request.parent_guid
+// independently selects destination conversion (empty keeps it inherited).
 struct ReflectedClipResult {
     NativeClipPoseResult clip{};
     NativePoseLiveReflectionResult source{};

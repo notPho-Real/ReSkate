@@ -2852,3 +2852,52 @@ The actual adapter test supplies a nonzero board center. This additional geometr
 check does not create native support or consumer evidence and does not enable RT.
 It is an offline production follow-up; frozen native candidate09c1b12e and its
 S28 protocol remain unchanged while Windows qualification runs.
+
+### S28 physical hold and polarity-specific return parent
+
+Frozen candidate09c1b12e passed Windows CI47047401460:58 targeted checks,
+150 preflight checks and the development runtime. Its DLL SHA256 was
+6d24083fd1c2f7bc58c5cbb948a8b60ea7213dfb1f46e4c898964c4591f6eb8c.
+The coordinated S28 trial used one bounded Regular round trip with30 native
+ticks per destination. It proved only the first transition: the owned native
+reflection held30 ticks, and13 settled physical observations placed the
+left-minus-right ankles at approximately-0.349 to-0.344m along world travel.
+
+The return failed. Jobs32 and33 advanced the authored clip with current,
+composed and retired receipts. Nevertheless the rig motion target turned
+through90 and180 degrees while physical board axis and world travel remained
+coherent. Job34 published native fakie and the existing guard refused further
+transition. This is a physical-coordinate failure, not permission to relax the
+fakie guard or evidence of a completed round trip. Preferred stance, animation
+mirroring, persistent relative stance, native input interpretation and physical
+foot placement remain separately observed quantities.
+
+The retained original board-parent quaternion agrees with the mirrored clip's
+inactive board-root default. Applying the unmirrored destination half-turn to
+that mirrored default is redundant. The offline coordinate model gives about
+0.002 degrees of disagreement with the matching convention and180 degrees with
+the opposite convention. The model is conditional coordinate evidence, not an
+atomic native pose, contact or blending result.
+
+The round-trip recipe now inherits the destination parent for the mirrored
+clip and converts it for the unmirrored clip. The reflected entrance continues
+to convert its own parent independently. Receipts distinguish requested parent
+conversion from inherited state; unavailable conversion is never reported as
+successful. The actual diagnostic controller passes335,908 strict ASan/UBSan
+checks, including a return-time fakie negative control, both preferred stances,
+both source stances and30/60/120Hz. The actual worker passes665 checks.
+
+Route C remains preferred. Corrected return physics, persistent native
+interpretation and eventual production RT execution remain unverified.
+Production RT stays unavailable. The next compiled candidate is necessary
+because the destination-parent choice changes native composition; the existing
+binary and offline model cannot establish its resulting physical motion target.
+
+S28 restored the exact7c2cd257 installation and preferences, stopped the game,
+preserved all225 rollback sets and returned exclusive hardware authority.
+Private closure SHA256:
+a2cae93da13717ef4a7e882d2ba8f657e9ab41e64873222f237884aa7717abe9.
+Private capture SHA256:
+72d80a76de163cca7ad16734aeffee0abd62c625fb960e8893539501d430e0f3.
+The failed return is retained in full; this session is not OFF or gameplay
+acceptance.

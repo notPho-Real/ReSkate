@@ -177,10 +177,14 @@ ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& s
         const Job& job,Submission& submission,const char* name,const NativeClipPoseRequest& request,
         const char* parent,const NativePropertyGuid& source_guid) noexcept {
     using namespace pose_fixture;++reverse_samples;
-    check(source_guid==request.parent_guid && request.mirrored==probe().profile->clip_mirrored(),
-          "return keeps the owned source parent and destination authored polarity");
+    check(source_guid==NativePropertyGuid{0x40416a72,0xd2732219,0x726a4140,0x73d21922} &&
+          request.mirrored==probe().profile->clip_mirrored() &&
+          (request.parent_guid==NativePropertyGuid{})==request.mirrored,
+          "return keeps source conversion independent of the mirrored destination parent");
+    check(parent && std::string_view(parent)=="Animation/Dingo/BoardBackwards_Config",
+          "inherited destination does not remove the reflected source configuration");
     ReflectedClipResult result;
-    result.clip=sample_clip(sampler,job,submission,name,request,parent);
+    result.clip=sample_clip(sampler,job,submission,name,request,request.parent_guid==NativePropertyGuid{}?nullptr:parent);
     result.source.prepared=result.source.mirrored=result.source.parent_converted=result.source.retired=true;
     result.source.submission=result.clip.submission;
     return result;
@@ -660,7 +664,7 @@ int main() {
     // acceptance. The actual controller must wait for each original physical
     // endpoint before committing, keep its source through the reverse blend,
     // and eventually return graph/property ownership to its initial values.
-    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<7;++interruption) {
+    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<8;++interruption) {
         pose_fixture::original_clock=10000;mode_on=false;level_active=true;property_mode=3;changed_property=0;
         pair_published=false;graph_publishes_property=false;graph_mirrored=false;
         fault=live_fault=graph_fault=commit_fault=retention_fault=0;
@@ -693,7 +697,8 @@ int main() {
                 (*explicit_properties)[4]=probe().profile->target.relative==RelativeRidingStance::switch_stance;
             observe_physics(local_owner,1.f/static_cast<float>(hz),false);
             auto graph=graph_job(job);
-            if(interruption && !interrupted && probe().reverse && !probe().committed) {
+            if(interruption && !interrupted && probe().reverse && !probe().committed &&
+               (interruption!=7 || probe().elapsed>=4.f)) {
                 interrupted=true;
                 if(interruption==1){++graph.observed.child;}
                 if(interruption==2){observation().latest.at=pose_fixture::original_clock-101;}
@@ -701,9 +706,15 @@ int main() {
                 if(interruption==4){fault=1;}
                 if(interruption==5){++job.owner.entity;graph.job=job;}
                 if(interruption==6){mode_on=true;}
+                if(interruption==7){(*explicit_properties)[3]=true;}
             }
             client.graph(graph);Original native_submission;client.visit(job,native_submission);++job.serial;
             check(native_submission.calls==1,"forward, retained, reverse and restored routes each submit once");
+            const auto& latest=probe().rows[probe().count-1];
+            if(latest.attempted)check(latest.parent_requested==!probe().mirrored &&
+                latest.sample.parent_prepared==latest.parent_requested &&
+                latest.sample.parent_converted==latest.parent_requested,
+                "selected clip polarity owns only its matching parent conversion");
         }
         if(!interruption) {
             check(!probe().failed && probe().round_trip_complete && probe().restoration_forwarded,

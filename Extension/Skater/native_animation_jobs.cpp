@@ -276,7 +276,11 @@ ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& s
         const char* parent_config_name,const NativePropertyGuid& source_parent_guid) noexcept {
     return sample_from_reflected_original(submission,
         [&](Submission& source) noexcept {
-            return sample_clip(sampler,job,source,name,request,parent_config_name);
+            // The reflected source and authored destination can use different
+            // parent conventions. An absent destination configuration must not
+            // suppress the source's independently required conversion.
+            return sample_clip(sampler,job,source,name,request,
+                request.parent_guid==NativePropertyGuid{}?nullptr:parent_config_name);
         },
         [&](Submission& destination) noexcept {
             return reflect_original(reflection,job,destination,parent_config_name,

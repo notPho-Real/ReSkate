@@ -162,7 +162,7 @@ struct Row {
     RidingProperties properties_before{},properties_after{};
     std::uintptr_t property_job_view{};
     Trajectory trajectory_before{},trajectory_after{};
-    bool attempted{},restoring{},waiting_physics{},commit_requested{},physical_ready{};
+    bool attempted{},restoring{},waiting_physics{},commit_requested{},physical_ready{},parent_requested{};
     std::uint64_t endpoint_returned_at{},endpoint_source_step{},stable_at{},stable_step{};
 };
 struct GraphRow {
@@ -353,28 +353,36 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
             row.weight=p.strength*std::clamp(p.commit_requested?next/4.f:std::min(next/4.f,(24.f-next)/6.f),0.f,1.f);
             row.attempted=true;
             NativeClipPoseRequest request{clip_guid,10.f+p.elapsed,row.weight,p.mirrored,6,p.preserve_trajectory,p.exclude_trajectory,p.authored_channels_only};
-            if(p.convert_parent)request.parent_guid={0x40416a72,0xd2732219,0x726a4140,0x73d21922};
+            // The captured original board-parent frame matches the mirrored
+            // clip default. Applying the unmirrored half-turn again reversed
+            // the motion target in S28. Keep that channel inherited for the
+            // mirrored destination; the reflected entrance still converts its
+            // own parent independently. Native source/endpoint guards remain.
+            constexpr NativePropertyGuid parent_guid{0x40416a72,0xd2732219,0x726a4140,0x73d21922};
+            row.parent_requested=p.convert_parent && !(p.round_trip && p.mirrored);
+            if(row.parent_requested)request.parent_guid=parent_guid;
+            const auto* clip_parent=row.parent_requested?"Animation/Dingo/BoardBackwards_Config":nullptr;
             if(p.commit_requested){request.end_tick=34.f;request.hold_sample=p.elapsed==24.f;}
             if(p.reverse) {
                 const auto transition=p.live_owner.transition(job,submission,now,
                     [&](auto& destination) {
                         return native_animation_jobs::sample_clip(p.sampler,job,destination,clip_name,request,
-                            "Animation/Dingo/BoardBackwards_Config");
+                            clip_parent);
                     },[&](auto& destination) {
                         return native_animation_jobs::sample_clip_from_reflected_original(p.sampler,p.live_pose,job,
-                            destination,clip_name,request,"Animation/Dingo/BoardBackwards_Config",request.parent_guid);
+                            destination,clip_name,request,"Animation/Dingo/BoardBackwards_Config",parent_guid);
                     });
                 row.sample=transition.sample.clip;row.transition_source=transition.sample.source;
                 row.live_route=transition.route;
                 if(!transition.current){p.failed=true;p.restore_only=true;}
             } else row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request,
-                p.convert_parent?"Animation/Dingo/BoardBackwards_Config":nullptr);
+                clip_parent);
             const bool phase=request.hold_sample?
                 row.sample.held && !row.sample.advanced && row.sample.before==34.f && row.sample.after==34.f:
                 row.sample.advanced && !row.sample.held && row.sample.before==request.start &&
                     (!p.commit_requested || (row.sample.after>row.sample.before && row.sample.after<=34.f));
             if(row.sample.submission.composed && row.sample.submission.source_current_after_return &&
-               (!p.convert_parent || (row.sample.parent_prepared && row.sample.parent_converted)) &&
+               (!row.parent_requested || (row.sample.parent_prepared && row.sample.parent_converted)) &&
                row.sample.constructed && row.sample.tagless && phase && row.sample.retired) {
                 p.elapsed=row.sample.after-10.f;
                 if(p.commit_requested && p.elapsed==24.f && !p.endpoint_returned_at) {
@@ -637,8 +645,8 @@ void tick() noexcept {
         log_feet("before",b);log_feet("after",a);
 
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE STANCE PARENT FRAME: epoch={} job={} prepared={} converted={} parent_index={} persistent_commit=false.",
-            epoch,row.serial,row.sample.parent_prepared,row.sample.parent_converted,row.sample.parent_index);
+            "ARCADE STANCE PARENT FRAME: epoch={} job={} requested={} prepared={} converted={} parent_index={} persistent_commit=false.",
+            epoch,row.serial,row.parent_requested,row.sample.parent_prepared,row.sample.parent_converted,row.sample.parent_index);
 
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE POSE: epoch={} at={} job={} level={} elapsed={} delta={} weight={} attempted={} restoring={} waiting_physics={} asset=0x{:x} controller=0x{:x} stage={} asset_readable={} asset_type=0x{:x} compartment={} asset_tags=0x{:x} actual_guid={:08x}/{:08x}/{:08x}/{:08x} constructed={} tagless={} advanced={} before_tick={} after_tick={} composed={} current_after={} retired={} physics_before_at={} physics_before_step={} physics_before_state={} rig_before_known={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_center={},{},{} hips_axis_z={},{},{} physics_after_at={} physics_after_step={} rig_after_known={} after_left={},{},{} after_right={},{},{}.",
