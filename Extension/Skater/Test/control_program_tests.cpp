@@ -1025,10 +1025,10 @@ int main(){
             check(program::hold("test",program::Hold::push,false,base+2).empty(),"release output without inventing native completion");
         }
         const unsigned end=scenario==3?600u:scenario==2?240u:192u;
-        const unsigned begin=scenario==2?210u:120u;
+        const unsigned native_push_begin=scenario==2?210u:120u;
         for(unsigned offset=1000/rate;offset<end;offset+=1000/rate) {
-            fixture::observed.stance_and_push=offset>=begin?0x40u:0u;
-            fixture::observed.contacts=offset>=begin?0x4000u:0xc000u;
+            fixture::observed.stance_and_push=offset>=native_push_begin?0x40u:0u;
+            fixture::observed.contacts=offset>=native_push_begin?0x4000u:0xc000u;
             fixture::step(base+offset,rate);
             program::observe(0,up,base+offset,true);masked=up;program::mask(0,masked);
             check(!masked.buttons,"native ownership evidence never renews an expired push output");

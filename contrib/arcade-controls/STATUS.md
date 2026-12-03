@@ -58,6 +58,9 @@ without emitting additional X or fabricating a new A edge. Unowned, expired,
 conflicting-stick and interrupted-state cases still refuse admission. Ordinary
 and Nollie selections pass at 30/60/120 Hz, including an ongoing push beyond the
 output lease. Eleven focused input/ownership and actual-Luau suites pass.
+Development CI 47018643865 passed targeted Windows and portable checks, but
+Windows preflight rejected a shadowed local name in the new regression fixture
+under /W4 /WX. The test-only name is corrected; runtime behavior is unchanged.
 Windows compilation and native confirmation of this follow-up remain pending.
 
 AC10 closed and restored exact Core 7c2cd257 / DLL 02a21a49, raw profile
