@@ -12,7 +12,7 @@ using namespace dingosdk;
 namespace contract=game::build::v20260929::flip_transition;
 namespace layout=game::build::v20260929::animation_values;
 using Guid=std::array<std::uint8_t,16>;
-constexpr std::uintptr_t image=0x140000000,descriptor=0x20000,table=0x30000,model=0x40000,page=0x50000;
+constexpr std::uintptr_t image=0x140000000,descriptor=0x20000,fixture_table=0x30000,model=0x40000,fixture_page=0x50000;
 std::map<std::uintptr_t,std::vector<unsigned char>> cells;
 template<class T> void put(std::uintptr_t at,const T& value) {
     auto& bytes=cells[at];bytes.resize(sizeof(T));std::memcpy(bytes.data(),&value,sizeof(T));
@@ -39,7 +39,7 @@ void defaults(bool value) {
     put(descriptor+layout::type,image+layout::bool_type);
     put(descriptor+layout::secondary_type,image+layout::bool_secondary);
     put(descriptor+layout::key,std::uint32_t{0});
-    put(descriptor,table);put(table+layout::bool_default_slot,image+layout::bool_default_getter);
+    put(descriptor,fixture_table);put(fixture_table+layout::bool_default_slot,image+layout::bool_default_getter);
     put(image+layout::bool_default_getter,layout::bool_default_getter_prefix);
     put(descriptor+layout::bool_default,static_cast<std::uint8_t>(value));
 }
@@ -57,17 +57,17 @@ int main() {
         }
         cells=original;put(descriptor+layout::key,std::uint32_t{0x01004001});
         check(!state(owner,0,value),"allocated missing page must not inherit an asset default");
-        put(model+contract::block_pages+contract::pointer_stride,page);
-        put(page+contract::page_occupied,std::uint32_t{0});
-        put(page+4,static_cast<std::uint8_t>(expected));
+        put(model+contract::block_pages+contract::pointer_stride,fixture_page);
+        put(fixture_page+contract::page_occupied,std::uint32_t{0});
+        put(fixture_page+4,static_cast<std::uint8_t>(expected));
         check(!state(owner,0,value),"allocated unoccupied property remains unknown");
-        put(page+contract::page_occupied,std::uint32_t{1u<<4});
+        put(fixture_page+contract::page_occupied,std::uint32_t{1u<<4});
         check(state(owner,0,value) && value==expected,"occupied current-model Boolean remains available");
-        put(page+4,std::uint8_t{2});
+        put(fixture_page+4,std::uint8_t{2});
         check(!state(owner,0,value),"invalid native Boolean cannot grant action admission");
         cells=original;put(descriptor+layout::bool_default,std::uint8_t{2});
         check(!state(owner,0,value),"invalid default remains unknown");
-        cells=original;put(table+layout::bool_default_slot,image+layout::bool_default_getter+1);
+        cells=original;put(fixture_table+layout::bool_default_slot,image+layout::bool_default_getter+1);
         check(!state(owner,0,value),"unverified default getter is refused");
         cells=original;auto prefix=layout::bool_default_getter_prefix;prefix[0]^=1;
         put(image+layout::bool_default_getter,prefix);

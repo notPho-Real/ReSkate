@@ -76,8 +76,10 @@ contract for those exact GUID-authenticated action descriptors. Both true and
 false defaults are preserved. Missing allocated cells, invalid bytes, changed
 getter fingerprints and recycled identities still refuse admission; no rider
 property is written. The production-reader fixture and existing action-owner
-and actual-Luau regressions pass (five targeted suites). Windows compilation and
-native confirmation of this correction remain pending. Do not infer that it
+and actual-Luau regressions pass (five targeted suites). CI 47003922864 passed the portable and targeted checks, but Windows preflight
+rejected two fixture globals shadowing extracted production locals under /WX.
+This test-only follow-up renames those globals without changing runtime code;
+Windows validation and native confirmation remain pending. Do not infer that it
 resolves every possible push blocker from these tests.
 
 AC08 closed normally and independently restored exact Core 7c2cd257 / DLL
