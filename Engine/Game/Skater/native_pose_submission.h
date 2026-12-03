@@ -7,7 +7,11 @@ struct NativePoseSubmissionArguments {
 };
 struct NativePoseSubmissionResult {
     std::uintptr_t native_result{};
-    bool composed{},source_current_after_return{};
+    bool composed{};
+    // This authenticates the original destination/source after return on either
+    // route. Composition remains a separate receipt; an unchanged original
+    // can be current without claiming that any owned pose was submitted.
+    bool source_current_after_return{};
 };
 // Authentication for the three native physical model callers. It does not
 // install a hook, retain a model, or grant a cross-thread evaluation lifetime.
@@ -85,7 +89,7 @@ NativePoseSubmissionResult with_native_pose_submission(Reader&& read,
         } else source.reset();
     }
     result.native_result=original(input.output,input.builder,job,input.destination,input.view,input.profile);
-    if(result.composed && result.native_result==input.output && profile_unchanged()) {
+    if(source && result.native_result==input.output && profile_unchanged()) {
         const auto after=read_native_pose_source(read,base,local_view);
         result.source_current_after_return=after && source &&
             native_pose_submission_detail::same_source(*source,*after);

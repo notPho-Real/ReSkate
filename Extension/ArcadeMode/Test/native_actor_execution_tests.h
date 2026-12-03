@@ -336,8 +336,8 @@ inline unsigned run() {
                   originals==1 && actor_calls.evaluates==1 && blend_calls.blends==1,
                   "owned actor evaluation and blend flow through the original physical submission exactly once");
             result=with_native_pose_submission(read,binding,base,base+site+5,view,args,compose,original);
-            check(!result.composed && !result.source_current_after_return && submitted==original_job && originals==2 &&
-                  actor_calls.evaluates==1 && blend_calls.blends==1,"duplicate step preserves native submission without advancing owned actor twice");
+            check(!result.composed && result.source_current_after_return && submitted==original_job && originals==2 &&
+                  actor_calls.evaluates==1 && blend_calls.blends==1,"declined duplicate preserves current original submission without advancing owned actor twice");
         }
         for(unsigned variant=0;variant<19;++variant) {
             auto memory=submission_fixture();const auto read=[&](auto at,auto& value){return memory.read(at,value);};
@@ -375,8 +375,10 @@ inline unsigned run() {
             };
             const auto result=with_native_pose_submission(read,binding,base,caller,local_view,args,compose,original);
             check(originals==1 && compositions==(variant<10?0u:1u),"invalid inputs skip composition and original always runs once");
-            check(result.composed==(variant==16 || variant==17) && !result.source_current_after_return &&
-                  submitted==((variant==16 || variant==17)?composed:args.job),"invalid or changing ownership cannot report a stable composed return");
+            const bool untouched_source=variant==10 || variant==11 || variant==12 || variant==15;
+            check(result.composed==(variant==16 || variant==17) && result.source_current_after_return==untouched_source &&
+                  submitted==((variant==16 || variant==17)?composed:args.job),
+                  "only authenticated unchanged original or composed sources can report current ownership");
             check(result.native_result==(variant==17?foreign:args.output),"original native return is preserved without fabricated success");
         }
     }

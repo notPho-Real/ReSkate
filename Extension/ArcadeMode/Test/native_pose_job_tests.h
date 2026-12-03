@@ -1,6 +1,7 @@
 #pragma once
 #include "native_actor_execution_tests.h"
 #include "Engine/Game/Skater/native_pose_job.h"
+#include "Extension/Skater/native_pose_mirror_session.h"
 #include <set>
 
 namespace dingosdk::arcade_mode::native_pose_job_test {
@@ -131,7 +132,8 @@ inline unsigned run() {
         auto m=seed();auto read=[&](auto at,auto& value){return m.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"fallback binds original");
         bool current=true;unsigned originals{},compositions{};std::uintptr_t submitted{};
-        auto valid=[&]{return current;};
+        const auto admitted=read_native_pose_job(read,batch,view);
+        auto valid=[&]{return current && read_native_pose_job(read,batch,view)==admitted;};
         auto original=[&](auto o,auto,auto j,auto,auto,auto){++originals;submitted=j;if(fault==4)current=false;return o;};
         {
             NativePoseContinuation continuation(read,original,valid,binding,base,base+p::submit_call_sites[0]+5,view,
@@ -149,6 +151,55 @@ inline unsigned run() {
         }
         check(originals==1 && submitted==(fault==4?composed:original_job),"declined/cancelled callback preserves exactly one original submission");
         if(fault==1)check(!compositions,"OFF before composition never invokes native actor operations");
+    }
+    // Exercise the retained pose's actual unmodified handback through the real
+    // submission algorithm. A fixture returning "current=true" would miss a
+    // composition-only gate in the native adapter.
+    for(unsigned route=0;route<3;++route)for(unsigned fault=0;fault<8;++fault) {
+        auto m=seed();auto read=[&](auto at,auto& value){return m.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"original handback binds native entry");
+        bool current=fault!=1;unsigned originals{};
+        const auto admitted=read_native_pose_job(read,batch,view);
+        auto valid=[&]{return current && read_native_pose_job(read,batch,view)==admitted;};
+        auto original=[&](auto o,auto b,auto j,auto d,auto v,auto f) {
+            ++originals;
+            check(o==output && b==builder && j==original_job && d==owner && v==view && f==profile,
+                  "handback preserves every original native submission argument");
+            if(fault==2)current=false;
+            if(fault==3)m.put(0x41000000+p::provider,foreign);
+            if(fault==4)m.put(profile+sizeof(std::uintptr_t),foreign);
+            if(fault==6)m.put(entry+p::entry_delta,2.f);
+            return fault==5?std::uintptr_t{}:o;
+        };
+        if(fault==7)m.bytes.erase(original_job);
+        NativePoseContinuation continuation(read,original,valid,binding,base,base+p::submit_call_sites[route]+5,view,
+            NativePoseSubmissionArguments{output,builder,original_job,owner,view,profile});
+        struct Adapter final:native_animation_jobs::Submission {
+            decltype(continuation)& native;
+            explicit Adapter(decltype(continuation)& value):native(value){}
+            NativePoseSubmissionResult finish(void*,native_animation_jobs::Compose) noexcept override {
+                return native.finish();
+            }
+        } adapter(continuation);
+        native_animation_jobs::Job job;job.owner={base,0x10000,0x20000,0x30000,0x40000};
+        job.serial=1;job.level_epoch=1;job.native.view=view;
+        NativeStateFlowMirrorReceipt commit;commit.serial=1;
+        commit.before={0x71000,0x72000,0x73000,0x74000,0,0x75000,view,{1,2,3,4},true,false,0x76000};
+        commit.after=commit.before;commit.after.mirrored=false;
+        commit.attempted=commit.owner_current=commit.graph_and_node_updated=true;
+        native_animation_jobs::MirrorPoseSession session;
+        check(session.adopt(job,commit,1,1000,1000),"explicit return receipt admits the original convention");
+        unsigned reflections{};
+        const auto result=session.submit(job,adapter,1000,[&](auto&) {
+            ++reflections;return NativePoseLiveReflectionResult{};
+        });
+        check(result.route==native_animation_jobs::MirrorPoseRoute::original && !result.submission.composed &&
+              result.current==(fault==0) && result.submission.source_current_after_return==(fault==0) &&
+              result.retired && !reflections && originals==1,
+              "only actual current unmodified native return completes original pose handback");
+        const auto repeated=adapter.finish(nullptr,nullptr);
+        check(repeated.native_result==result.submission.native_result && originals==1,
+              "cached original handback never submits twice");
     }
     return checks;
 }

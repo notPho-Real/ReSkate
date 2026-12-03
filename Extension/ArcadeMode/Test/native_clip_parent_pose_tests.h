@@ -158,8 +158,8 @@ inline unsigned run() {
             check(originals==1 && result.submission.composed==composed &&
                   submitted==(composed?calls.blend.output:original_job),"failure forwards the unchanged original job exactly once");
             check(result.retired && sampler.empty(),"all known ownership retires after the original returns, including owner loss");
-            check(result.submission.source_current_after_return==(fault==0),
-                  "source invalidation remains explicit after native submission");
+            check(result.submission.source_current_after_return==(fault!=8 && fault!=13),
+                  "unchanged original ownership is distinct from successful clip composition");
             check(calls.actor.arguments_valid && calls.construction.arguments_valid && calls.blend.arguments_valid &&
                   calls.mirror.arguments_valid && calls.mapping.valid && calls.parent.valid && calls.parent_job.valid,
                   "construction and conversion use the same source definition, owner and native inputs");

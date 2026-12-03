@@ -105,7 +105,9 @@ inline unsigned run() {
             check(originals==1 && result.submission.composed==composed &&
                   submitted==(composed?calls.blend.output:original_job),"unavailable transformation forwards the original exactly once");
             check(result.retired && operation.empty(),"known native ownership retires after success or cancellation");
-            check(result.submission.source_current_after_return==(!fault),"post-return owner loss never becomes current pose evidence");
+            const bool source_current=fault!=1 && fault!=9 && fault!=13 && fault!=18;
+            check(result.submission.source_current_after_return==source_current,
+                  "original ownership survives a declined transform but not provider or owner replacement");
             check(calls.construction.retains==calls.construction.pose_releases &&
                   calls.construction.derives==calls.construction.pair_releases &&
                   calls.parent.creates==calls.parent.releases,"native ownership is balanced");

@@ -2810,3 +2810,29 @@ the repository's existing source extraction boundaries and generators.
 These are lifecycle results, not native restoration or gameplay acceptance.
 The production native actuator remains unavailable until its missing native
 execution/support/interpretation contracts are connected and verified.
+
+### Unmodified native handback authenticates its own return
+
+Candidate4e3f0933 passed Windows CI47043006783 (58 targeted tests,150
+preflight tests and the development runtime), but remains withheld from
+hardware. Offline review found that the real submission adapter only reported
+a current source after composing a replacement pose. That incorrectly made
+the intended unmodified-original handback unavailable.
+
+The adapter now independently authenticates the unchanged original destination,
+source identity, full submission profile and actual native return. The owning
+continuation still requires its original job/owner/lease to remain current.
+Composition remains a separate receipt and is required on the reflection route.
+No successful composition, restoration or stance commitment is synthesized.
+
+The regression drives the real continuation and submission algorithm through
+the mirror session's original route across all three native callers. It checks
+owner loss before/after return, provider/profile replacement, changed batch
+timing, invalid original job and an unexpected native return. All six original
+arguments and exactly-once native submission are preserved. Existing transform
+tests now distinguish declined composition from unchanged original ownership.
+
+Strict C++20 sanitizer checks pass24,786 stance checks,309,692 actual diagnostic
+controller checks and665 actual worker checks. The next consolidated Windows
+candidate includes this fix and the original owner-clock/retained restoration
+changes. No hardware session or native acceptance has occurred for these changes.
