@@ -8,18 +8,18 @@ namespace dingosdk {
 struct NativeAnimationRootFrame {
     using Transform=std::array<float,16>;
     std::uintptr_t skeleton{},records{},record{},view{},matrices{},parent_node{};
-    std::int32_t root{},parent{},count{};
+    std::int32_t root{},parent{},count{},mapping_count{};
     Transform evaluated{},parent_frame{},calibrated{},calibration{};
     std::array<float,3> local_x{},local_y{},local_z{};
     bool operator==(const NativeAnimationRootFrame&) const=default;
 };
 template<class Reader,class Current>
 std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
-        Reader&& read,Current&& current,std::uintptr_t base,std::uintptr_t rig) noexcept {
+        Reader&& read,Current&& current,std::uintptr_t base,std::uintptr_t core,std::uintptr_t rig) noexcept {
     namespace a=game::build::v20260929::animation_root_frame;
     using native_tag_binding_detail::pointer;
     using Transform=NativeAnimationRootFrame::Transform;
-    if(!pointer(base) || !pointer(rig) || !current())return std::nullopt;
+    if(!pointer(base) || !pointer(core) || !pointer(rig) || !current())return std::nullopt;
     for(const auto& pin:a::contracts) {
         auto bytes=pin.bytes;
         if(!read(base+pin.rva,bytes) || bytes!=pin.bytes)return std::nullopt;
@@ -35,14 +35,21 @@ std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
     };
     const auto snapshot=[&]()->std::optional<NativeAnimationRootFrame> {
         NativeAnimationRootFrame out;std::uintptr_t type{},method{},begin{},end{};
-        std::int32_t skeletal_count{};
-        if(!current() || !read(rig+a::skeleton,out.skeleton) || !pointer(out.skeleton) ||
+        std::int32_t skeletal_count{},allocated_count{};std::uintptr_t owned_rig{},input{};
+        if(!current() || !read(core+a::core_rig,owned_rig) || owned_rig!=rig ||
+           !read(core+a::core_input,input) || !pointer(input) ||
+           !read(rig+a::evaluated_view,out.view) || out.view!=input ||
+           !read(core+a::core_joint_count,allocated_count) ||
+           !read(out.view+a::input_joint_count,out.count) ||
+           out.count<1 || out.count>1024 || out.count!=allocated_count ||
+           !read(rig+a::skeleton,out.skeleton) || !pointer(out.skeleton) ||
            !read(out.skeleton,type) || type!=base+a::skeleton_type ||
            !read(type+a::skeleton_parent_slot,method) || method!=base+a::skeleton_parent ||
            !read(type+a::skeleton_count_slot,method) || method!=base+a::skeleton_count_getter ||
            !read(out.skeleton+a::skeleton_count,skeletal_count) ||
-           !read(rig+a::root_index,out.root) || !read(rig+a::joint_count,out.count) ||
-           out.count<1 || out.count>1024 || out.count!=skeletal_count || out.root<0 || out.root>=out.count ||
+           !read(rig+a::root_index,out.root) || !read(rig+a::mapping_count,out.mapping_count) ||
+           out.mapping_count<1 || out.mapping_count>out.count || out.mapping_count!=skeletal_count ||
+           out.root<0 || out.root>=out.count ||
            !read(rig+a::root_record,out.record) || !pointer(out.record) ||
            !read(rig+a::records,out.records) || !pointer(out.records) ||
            !read(out.records,begin) || begin!=out.record ||
@@ -63,7 +70,7 @@ std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
         auto candidate=head;std::int32_t candidate_key{-1};
         std::array<std::uintptr_t,64> visited{};unsigned visits{};
         while(node) {
-            if(!pointer(node) || node==head || visits==visited.size())return std::nullopt;
+            if(!pointer(node) || node==head || visits==visited.size() || visits>=static_cast<unsigned>(out.mapping_count))return std::nullopt;
             for(unsigned i=0;i<visits;++i)if(visited[i]==node)return std::nullopt;
             visited[visits++]=node;std::int32_t key{};
             if(!read(node+a::tree_key,key) || key<0 || key>=out.count)return std::nullopt;
@@ -76,8 +83,7 @@ std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
            !read(candidate+a::tree_parent,out.parent) || out.parent<0 ||
            out.parent>=out.count || out.parent==out.root)return std::nullopt;
         out.parent_node=candidate;
-        if(!read(rig+a::evaluated_view,out.view) || !pointer(out.view) ||
-           !read(out.view,out.matrices) || !pointer(out.matrices) ||
+        if(!read(out.view,out.matrices) || !pointer(out.matrices) ||
            !read(out.matrices+static_cast<std::uintptr_t>(out.root)*a::transform_size,out.evaluated) ||
            !read(out.matrices+static_cast<std::uintptr_t>(out.parent)*a::transform_size,out.parent_frame) ||
            !read(rig+a::inverse_calibration,out.calibration) ||

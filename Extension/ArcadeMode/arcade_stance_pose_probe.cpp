@@ -73,7 +73,7 @@ Physical physical(const NoBailSkater& owner) noexcept {
             memory::peek(owner.rig+input::crouch_mode,result.mode);
     }
     result.animation_root_frame=read_native_animation_root_frame([](auto at,auto& value){return memory::peek(at,value);},
-        [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},owner.base,owner.rig);
+        [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},owner.base,owner.core,owner.rig);
     result.foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
         [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
         owner.base,owner.core,owner.context);
@@ -654,8 +654,8 @@ void tick() noexcept {
                 value.push_frame && push.follows(value.velocity));
             const auto root=value.animation_root_frame.value_or(NativeAnimationRootFrame{});
             logging::log(logging::Level::info,logging::Channel::skater,
-                "ARCADE STANCE ROOT FRAME: epoch={} job={} phase={} physics_step={} physics_at={} known={} root={} parent={} skeleton=0x{:x} view=0x{:x} matrices=0x{:x} local_x={},{},{} local_y={},{},{} local_z={},{},{} root_z={},{},{} parent_z={},{},{} physical_authority=false.",
-                epoch,row.serial,phase,value.sequence,value.at,value.animation_root_frame.has_value(),root.root,root.parent,
+                "ARCADE STANCE ROOT FRAME: epoch={} job={} phase={} physics_step={} physics_at={} known={} root={} parent={} pose_count={} mapping_count={} skeleton=0x{:x} view=0x{:x} matrices=0x{:x} local_x={},{},{} local_y={},{},{} local_z={},{},{} root_z={},{},{} parent_z={},{},{} physical_authority=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.animation_root_frame.has_value(),root.root,root.parent,root.count,root.mapping_count,
                 root.skeleton,root.view,root.matrices,root.local_x[0],root.local_x[1],root.local_x[2],
                 root.local_y[0],root.local_y[1],root.local_y[2],root.local_z[0],root.local_z[1],root.local_z[2],
                 root.evaluated[8],root.evaluated[9],root.evaluated[10],root.parent_frame[8],root.parent_frame[9],root.parent_frame[10]);

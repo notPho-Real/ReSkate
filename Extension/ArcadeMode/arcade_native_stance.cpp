@@ -881,7 +881,7 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         pose->push_frame=read_native_push_frame([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core,skater.context,board_axis);
         pose->animation_root_frame=read_native_animation_root_frame([](auto at,auto& value){return memory::peek(at,value);},
-            current,skater.base,skater.rig);
+            current,skater.base,skater.core,skater.rig);
         pose->foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core,skater.context);
     }

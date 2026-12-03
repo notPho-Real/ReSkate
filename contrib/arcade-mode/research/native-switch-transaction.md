@@ -3294,3 +3294,50 @@ Core source7c2cd257 and its exact DLL, preferences and score pack were restored.
 Both processes are stopped and all228 rollback sets are preserved; the session
 transport is revoked. Closure SHA256:
 46e81e8520bdf30d6199e9d6d69d94c15f637f0269e67534f46718c24a70d6fb.
+
+### S32 result and allocated physics-pose index space
+
+Source938289a35511d032ffcb62e671d77f6fbaa06a78 passed60 Windows targeted
+tests,150 preflight tests and the development runtime build in47111800911.
+The coordinated Regular source again refused admission:133 original pose jobs,
+266 unknown root observations, zero animation attempts/advancement/commit.
+The conditional push was withheld. The strict verifier rejects the capture;
+this still does not test the selected paired native actuator.
+
+S32 disproves the previous count interpretation. Both interface+40 and
+rig+2D80 contain27, while the resolved root is380. These are sparse named
+mapping entries, not a bound on animation pose indices. The prior S31 count
+correction and its synthetic512 fixture did not establish that distinction.
+
+The actual allocation is now traced independently:FD8F90 obtains the animation
+definition's rig count, stores core+648 and supplies FD61B0. That constructor
+allocates two count*64 buffers, stores the count at input+1C and initializes
+every entry. Input+20 is step duration, not a count.47D3F90 publishes the input
+at core+3C8; both47D7080 and47D7AC0 pass it with core+438 to476F370, which
+retains the input at rig+4638 and indexes its first buffer by the resolved keys.
+
+The reader now separately checks current core/rig/input ownership, allocation
+count, sparse mapping count and indexed root/parent bounds. It verifies the
+allocation/publication bytes, retains both counts in the existing diagnostic,
+and refuses mismatches before indexed matrix reads.1,624 focused strict
+ASan/UBSan checks pass, including sparse27/root380/pose395, coherent but
+insufficient allocation, foreign rig/input, changed counts and out-of-range
+keys. These tests qualify the reader correction, not native gameplay.
+
+The additional bounded read-only S32 capture failed strict JSON serialization
+on a nonfinite float. It retained stderr but no usable matrix snapshot.
+Neither its parent mapping nor the location of that float is established.
+The next reader preserves every selected raw read and explicitly identifies
+nonfinite components; it remains unbound and has not run on hardware. Existing
+transform checks remain strict pending that evidence.
+
+RouteC remains selected. Missing acceptance is unchanged: native source-frame
+readback, coherent paired animation/physical commitment, both preferred stances
+and directions, sustained native pushing/steering and the required tricks.
+Production RT and native consumer authority remain unavailable.
+
+S32 closed normally and restored source7c2cd257, its exact DLL, preferences,
+score pack and inactive plugin metadata. All230 rollback sets remain and both
+processes are stopped. Shared transport authority is revoked. Closure SHA256:
+1f59ddb113f25738bcdf0a924b262e45a8f719e7938a86827b624d2693abfe64.
+Core owns the following AC14 session; Switch work continues offline.

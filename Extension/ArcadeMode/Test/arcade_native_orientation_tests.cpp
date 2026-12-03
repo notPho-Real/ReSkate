@@ -27,7 +27,7 @@ struct Memory {
 };
 void animation_root_frames() {
     namespace a=game::build::v20260929::animation_root_frame;
-    constexpr std::uintptr_t base=0x140000000,rig=0x20000,skeleton=0x30000,
+    constexpr std::uintptr_t base=0x140000000,core=0x10000,rig=0x20000,skeleton=0x30000,
         records=0x40000,record=0x41000,node=0x50000,view=0x60000,matrices=0x70000;
     using Transform=NativeAnimationRootFrame::Transform;
     const auto yaw=[](float angle) {
@@ -40,17 +40,19 @@ void animation_root_frames() {
         for(const auto& pin:a::contracts)memory.put(base+pin.rva,pin.bytes);
         memory.put(rig+a::skeleton,skeleton);memory.put(skeleton,base+a::skeleton_type);
         memory.put(base+a::skeleton_type+a::skeleton_parent_slot,base+a::skeleton_parent);
-        // S31 mapped root380; the unrelated rig field previously read as
-        // the count was27. Use a skeletal bound independent of that field.
+        // S32:27 sparse entries resolve root380 in the separate pose array.
         memory.put(base+a::skeleton_type+a::skeleton_count_slot,base+a::skeleton_count_getter);
-        memory.put(skeleton+a::skeleton_count,std::int32_t{512});
-        memory.put(rig+a::root_index,std::int32_t{380});memory.put(rig+a::joint_count,std::int32_t{512});
+        memory.put(skeleton+a::skeleton_count,std::int32_t{27});
+        memory.put(rig+a::root_index,std::int32_t{380});memory.put(rig+a::mapping_count,std::int32_t{27});
         memory.put(rig+a::root_record,record);memory.put(rig+a::records,records);
         memory.put(records,record);memory.put(records+8,record+24*a::record_size);
         memory.put(record,a::root_name);memory.put(record+a::record_rotation,std::array<float,4>{0,0,0,1});
         memory.put(record+a::record_translation,std::array<float,4>{});
         memory.put(skeleton+a::tree_root,node);memory.put(node+a::tree_key,std::int32_t{380});
         memory.put(node+a::tree_parent,std::int32_t{2});memory.put(node+8,std::uintptr_t{});
+        memory.put(core+a::core_rig,rig);memory.put(core+a::core_input,view);
+        memory.put(core+a::core_joint_count,std::int32_t{395});
+        memory.put(view+a::input_joint_count,std::int32_t{395});
         memory.put(rig+a::evaluated_view,view);memory.put(view,matrices);
         memory.put(matrices+380*a::transform_size,yaw(parent_angle+local_angle));
         memory.put(matrices+2*a::transform_size,yaw(parent_angle));
@@ -59,23 +61,23 @@ void animation_root_frames() {
         memory.put(rig+a::inverse_calibration,identity);
         memory.put(rig+a::calibrated_root,yaw(parent_angle+local_angle));
         const auto read=[&](auto address,auto& value){return memory.read(address,value);};
-        const auto result=read_native_animation_root_frame(read,[]{return true;},base,rig);
-        check(result && result->root==380 && result->parent==2 && result->parent_node==node);
+        const auto result=read_native_animation_root_frame(read,[]{return true;},base,core,rig);
+        check(result && result->root==380 && result->count==395 && result->mapping_count==27 && result->parent==2 && result->parent_node==node);
         check(std::abs(result->local_z[0]-(local_angle>0?1.f:-1.f))<.00001f &&
               std::abs(result->local_z[2])<.00001f && std::abs(result->local_y[1]-1)<.00001f);
-        check(!read_native_animation_root_frame(read,[]{return false;},base,rig));
+        check(!read_native_animation_root_frame(read,[]{return false;},base,core,rig));
         const auto original=memory;
         for(const auto& [address,bytes]:original.cells) {
             (void)bytes;memory=original;memory.cells.erase(address);
-            check(!read_native_animation_root_frame(read,[]{return true;},base,rig));
+            check(!read_native_animation_root_frame(read,[]{return true;},base,core,rig));
         }
-        for(unsigned fault=0;fault<14;++fault) {
+        for(unsigned fault=0;fault<22;++fault) {
             memory=original;
             if(fault==0)memory.put(node+8,node);
             if(fault==1)memory.put(node+a::tree_key,std::int32_t{379});
             if(fault==2)memory.put(node+a::tree_parent,std::int32_t{380});
             if(fault==3)memory.put(node+a::tree_parent,std::int32_t{-1});
-            if(fault==4)memory.put(rig+a::joint_count,std::int32_t{1025});
+            if(fault==4)memory.put(view+a::input_joint_count,std::int32_t{1025});
             if(fault==5)memory.put(records+8,record+23*a::record_size);
             if(fault==6)memory.put(record+a::record_rotation,std::array<float,4>{0,1,0,0});
             if(fault==7){auto invalid=identity;invalid[0]=-1;memory.put(rig+a::inverse_calibration,invalid);}
@@ -83,17 +85,28 @@ void animation_root_frames() {
             if(fault==9){auto invalid=yaw(parent_angle);invalid[0]=std::numeric_limits<float>::quiet_NaN();
                 memory.put(matrices+2*a::transform_size,invalid);}
             if(fault==10)memory.put(base+a::skeleton_type+a::skeleton_parent_slot,base+a::skeleton_parent+1);
-            if(fault==11)memory.put(rig+a::joint_count,std::int32_t{27});
-            if(fault==12)memory.put(skeleton+a::skeleton_count,std::int32_t{511});
+            if(fault==11)memory.put(view+a::input_joint_count,std::int32_t{27});
+            if(fault==12)memory.put(skeleton+a::skeleton_count,std::int32_t{26});
             if(fault==13)memory.put(base+a::skeleton_type+a::skeleton_count_slot,base+a::skeleton_count_getter+1);
-            check(!read_native_animation_root_frame(read,[]{return true;},base,rig));
+            if(fault==14)memory.put(core+a::core_rig,rig+16);
+            if(fault==15)memory.put(core+a::core_input,view+16);
+            if(fault==16)memory.put(core+a::core_joint_count,std::int32_t{394});
+            if(fault==17)memory.put(node+a::tree_key,std::int32_t{395});
+            if(fault==18)memory.put(node+a::tree_parent,std::int32_t{395});
+            if(fault==19)memory.put(rig+a::root_index,std::int32_t{395});
+            if(fault==20)memory.put(rig+a::mapping_count,std::int32_t{396});
+            if(fault==21) {
+                memory.put(view+a::input_joint_count,std::int32_t{27});
+                memory.put(core+a::core_joint_count,std::int32_t{27});
+            }
+            check(!read_native_animation_root_frame(read,[]{return true;},base,core,rig));
         }
         memory=original;unsigned reads{};
         check(!read_native_animation_root_frame([&](auto address,auto& value) {
             if(address==rig+a::root_index && ++reads==2)
                 memory.put(node+a::tree_parent,std::int32_t{3});
             return memory.read(address,value);
-        },[]{return true;},base,rig));
+        },[]{return true;},base,core,rig));
     }
 }
 
