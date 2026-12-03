@@ -107,7 +107,7 @@ struct Port {
     }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
-void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,bool cancel_first=false) {
+void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0) {
     stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
     f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
     Calls::samples=Calls::commits=Calls::retains=Calls::fault=0;
@@ -125,7 +125,10 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             port.now=f.now;
             if(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::restoring)
                 f.pose(port.execution.plan().source.leading());
-            if(port.execution.elapsed()==24 && port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restoring)f.pose(port.execution.plan().target.leading());
+            if(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained && port.execution.profile())
+                f.pose(port.execution.profile()->target.leading());
+            else if(port.execution.elapsed()==24 && port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restoring)
+                f.pose(port.execution.plan().target.leading());
             native_animation_jobs::Job job{port.owner,{0,0,0,0,f.current.owner.animation,0,0,60.f/static_cast<float>(hz)},job_serial++,1};
             NativeStateFlowMirrorBinding binding{0x400000,0x410000,0x420000,0x430000,0,0x440000,
                 job.native.view,stance_graph_guid,graph_mirrored,false,0x450000};
@@ -156,15 +159,39 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
         bool early_off=false;
         for(unsigned step=0;step<hz*2 && input.busy() && input.phase()!=StanceTransactionPhase::faulted;++step) {
             native(true);
-            if(toggle==1 && off_phase && !early_off && port.execution.elapsed()>=static_cast<float>(off_phase)) {
+            if(toggle==1 && off_phase && !early_off && (off_phase==25?port.execution.observation().commit_event:port.execution.elapsed()>=static_cast<float>(off_phase))) {
                 if(cancel_first) {
                     input.cancel(StanceStop::manual_or_action,f.now,port);
                     check(input.phase()==StanceTransactionPhase::cleanup,"competing action starts source restoration");
+                    if(cancel_first>=2) {
+                        for(unsigned settling=0;settling<hz && input.phase()==StanceTransactionPhase::cleanup;++settling)native(true);
+                        check(input.phase()==StanceTransactionPhase::cancelled && input.retains_pose(),
+                              "cancelled return retains the previously completed stance");
+                        const auto retained_calls=Calls::retains;
+                        for(unsigned idle=0;idle<5;++idle)native(true);
+                        check(Calls::retains>retained_calls && port.execution.actuator.pose_owner.active(),
+                              "completed source cancellation keeps composing its physical stance");
+                        if(cancel_first==3) {
+                            f.sequence+=2;f.edge();port.now=f.now;
+                            check(input.request(f.trigger,f.current,f.now,port),
+                                  "fresh RT can reuse the restored source owner after cancellation");
+                            for(unsigned retry=0;retry<hz*2 && input.owns_input();++retry)native(true);
+                            check(input.phase()==StanceTransactionPhase::completed && input.retains_pose() &&
+                                  f.current.stance==RidingStance{preferred,source},
+                                  "a fresh authored return commits after cancelled source restoration");
+                        }
+                    }
                 }
                 input.restore(StanceStop::off,f.now,port);early_off=true;
             }
         }
         if(early_off) {
+            if(input.phase()!=StanceTransactionPhase::cancelled || input.retains_pose())
+                std::fprintf(stderr,"case hz=%u preferred=%u source=%u phase=%u cancel=%u input=%u animation=%u elapsed=%g cleanup=%u now=%llu deadline=%llu\n",
+                    hz,static_cast<unsigned>(preferred),static_cast<unsigned>(source),off_phase,cancel_first,
+                    static_cast<unsigned>(input.phase()),static_cast<unsigned>(port.execution.phase()),
+                    static_cast<double>(port.execution.elapsed()),static_cast<unsigned>(port.execution.cleanup()),
+                    static_cast<unsigned long long>(f.now),static_cast<unsigned long long>(port.execution.plan().deadline));
             check(input.phase()==StanceTransactionPhase::cancelled && !input.retains_pose(),
                   "OFF during a partial return closes through the native source then opposite transaction");
             check(f.current.stance==RidingStance{preferred,source} && f.current.physical.leading()==f.current.stance.leading() &&
@@ -214,7 +241,7 @@ int main() {
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
-    for(unsigned phase:{2u,20u,24u})for(bool cancel_first:{false,true})scenario(hz,preferred,source,0,phase,cancel_first);
+    for(unsigned phase:{2u,20u,24u,25u})for(unsigned cancel_first:{0u,1u,2u,3u})scenario(hz,preferred,source,0,phase,cancel_first);
     {
         using namespace dingosdk::arcade_mode;
         stance_transaction_test::Fixture f;

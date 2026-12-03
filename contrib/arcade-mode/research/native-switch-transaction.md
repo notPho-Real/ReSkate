@@ -3094,3 +3094,27 @@ stubs now call a volatile fatal function pointer, keeping unexpected native
 calls fatal without telling the compiler that production continuation is
 unreachable. Warning policy and production native operations are unchanged.
 A corrected Windows build is required; no failed artifact is eligible for HIL.
+
+### A settled cancellation keeps the preceding native pose alive
+
+A cancelled return can finish source restoration while that source still needs
+the existing reflected native pose owner. It now stays in the retained worker
+phase, with a separate source-restored cleanup receipt. It continues processing
+native jobs and accepts a new original RT. Later OFF starts the authored return
+from the measured source; it cannot reuse a completed cleanup as full release.
+
+If OFF promotes an uncommitted cancellation clip whose source is already the
+original native convention, it withdraws that clip and measures source settling.
+It does not execute two unnecessary opposite transactions or extend the first
+deadline. No native commitment receipt is manufactured.
+
+The regression failed before this correction. Strict ASan/UBSan now passes69,942
+composed lifecycle checks and304 actual adapter checks, covering cancellation
+before/after commitment, retained jobs, fresh RT and delayed OFF for both
+preferred/relative stances at30/60/120Hz.
+
+Windows run47076870783 passed all60 targeted tests, then exposed the Manual
+fixture's old four-argument stance observer at link time. The fixture now matches
+the production cleanup-proof signature and still refuses fake readable bodies.
+All12 affected Manual consumer/source/rollback tests pass in the cached strict
+sanitizer build. This correction requires Windows revalidation before handoff.

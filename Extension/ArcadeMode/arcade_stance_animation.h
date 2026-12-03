@@ -102,7 +102,10 @@ private:
                         restored_owned_=retained_source_;
                         if(restored_owned_ && previous_profile_)profile_=previous_profile_;
                         if(!restored_owned_)actuator.pose_owner.withdraw();
-                        phase_=Phase::restored;
+                        restoration_transition_=false;
+                        // Source restoration ends this RT's cancellation, not
+                        // the preceding stance's live native pose ownership.
+                        phase_=restored_owned_?Phase::retained:Phase::restored;
                     }
                 }
         } else stable_step_=stable_at_=0;
@@ -242,7 +245,10 @@ public:
                     } else {
                         restored_owned_=binding_->mirrored!=binding_->evaluation_mirrored;
                         if(!restored_owned_)actuator.pose_owner.withdraw();
-                        phase_=Phase::restored;
+                        restoration_transition_=false;
+                        // Source restoration ends this RT's cancellation, not
+                        // the preceding stance's live native pose ownership.
+                        phase_=restored_owned_?Phase::retained:Phase::restored;
                     }
                 }
             }
@@ -300,7 +306,36 @@ public:
            now>=requested_at+1000)return StanceCleanup::unavailable;
         if(plan.serial!=plan_.serial || plan.owner!=plan_.owner)return StanceCleanup::unavailable;
         if(phase_==Phase::restored)return cleanup();
+        if(phase_==Phase::retained && restored_owned_) {
+            if(!off)return cleanup();
+            // A prior cancellation already settled its source and kept that
+            // native pose alive. OFF now starts a new bounded return from the
+            // measured current configuration; it does not invent a commit.
+            if(!profile_ || !current(latest_,now) ||
+               latest_.physical.leading()!=profile_->target.leading())return StanceCleanup::unavailable;
+            const auto previous=*profile_;
+            cleanup_deadline_=requested_at+1000;
+            if(!return_to_native(latest_,previous,now,cleanup_deadline_))return StanceCleanup::unavailable;
+            restored_owned_=false;return StanceCleanup::pending;
+        }
         if(phase_==Phase::restoring || restoration_transition_) {
+            if(off && restoration_transition_ && plan_.source==native_source_ &&
+               (phase_==Phase::requested || phase_==Phase::animating)) {
+                // The action cancellation began returning away from the
+                // original native convention, but has not committed it.
+                // Withdraw that scoped clip and settle its current source;
+                // two unnecessary opposite transactions would exceed cleanup.
+                if(!profile_) {
+                    if(!previous_profile_)return StanceCleanup::unavailable;
+                    const auto& previous=*previous_profile_;
+                    profile_=StancePoseProfile{previous.target,previous.source,previous.view,
+                                              previous.target_mirrored(),previous.board_backwards};
+                }
+                retained_source_=binding_ && binding_->mirrored!=binding_->evaluation_mirrored;
+                phase_=Phase::restoring;restoration_transition_=restore_native_after_source_=false;
+                commit_pending_=original_returned_=false;stable_at_=stable_step_=restore_at_=restore_step_=0;
+                return StanceCleanup::pending;
+            }
             if(off) {
                 const auto destination=restoration_transition_?plan_.target:plan_.source;
                 restore_native_after_source_=destination!=native_source_;
@@ -348,7 +383,8 @@ public:
         observation_.cancelled=true;return StanceCleanup::pending;
     }
     StanceCleanup cleanup() const noexcept {
-        return phase_==Phase::restored?(restored_owned_?StanceCleanup::source_pose_restored:StanceCleanup::restored):
+        return phase_==Phase::retained && restored_owned_?StanceCleanup::source_pose_restored:
+            phase_==Phase::restored?StanceCleanup::restored:
             (phase_==Phase::restoring || restoration_transition_)?StanceCleanup::pending:StanceCleanup::unavailable;
     }
 };
