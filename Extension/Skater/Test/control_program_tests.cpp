@@ -1009,6 +1009,54 @@ int main(){
     fixture::observed.contacts=0xc000;fixture::step(220051);
     program::observe(0,up,220052,true);masked=up;program::mask(0,masked);
     check(masked.right_y==-32767,"normal two-truck recovery releases the original owned Nollie");
+    // AC10 delivered A 192 ms after the last owned X packet while the native
+    // push was still active. The output lease is not the native action lifetime.
+    for(const unsigned rate:{30u,60u,120u})for(const auto pop:{program::Action::ollie,program::Action::nollie})
+    for(unsigned scenario=0;scenario<6;++scenario) {
+        program::cancel_all();setup_ground();
+        const std::uint64_t base=224000;
+        auto deferred=launch;deferred.rules[0].action=program::Action::select_held;
+        check(program::configure("test",deferred,base).empty(),"delayed native push handoff configures");
+        program::observe(0,up,base,true);
+        if(scenario!=1) {
+            check(program::hold("test",program::Hold::push,true,base+1).empty(),"the original push has output authority");
+            masked=up;program::mask(0,masked);
+            check(masked.buttons==0x4000,"the original push reached the native packet");
+            check(program::hold("test",program::Hold::push,false,base+2).empty(),"release output without inventing native completion");
+        }
+        const unsigned end=scenario==3?600u:scenario==2?240u:192u;
+        const unsigned begin=scenario==2?210u:120u;
+        for(unsigned offset=1000/rate;offset<end;offset+=1000/rate) {
+            fixture::observed.stance_and_push=offset>=begin?0x40u:0u;
+            fixture::observed.contacts=offset>=begin?0x4000u:0xc000u;
+            fixture::step(base+offset,rate);
+            program::observe(0,up,base+offset,true);masked=up;program::mask(0,masked);
+            check(!masked.buttons,"native ownership evidence never renews an expired push output");
+        }
+        if(scenario==4) {
+            auto conflicting=up;conflicting.right_y=10000;
+            program::observe(0,conflicting,base+end-1,true);
+        }
+        if(scenario==5) {
+            fixture::observed.state=103;fixture::step(base+end-1,rate);
+            fixture::observed.state=100;
+        }
+        fixture::observed.stance_and_push=0x40;fixture::observed.contacts=0x4000;
+        fixture::step(base+end,rate);program::observe(0,a_down,base+end,true);
+        const auto pending=program::status("test");
+        if(scenario==0 || scenario==3) {
+            check(pending->gesture.phase==program::GestureDelivery::Phase::awaiting,
+                "a continuous owned native push admits original A after the output lease ends");
+            check(program::decide("test",{pending->gesture.press_sequence,0,pending->decision_dependency,0,pop},
+                base+end+1).empty(),"Lua selects the exact original normal or Nollie command");
+            masked=a_down;program::mask(0,masked);
+            check(masked.right_y==(pop==program::Action::nollie?32767:-32767),
+                "the selected launch produces native crouch output");
+        } else {
+            check(pending->gesture.phase==program::GestureDelivery::Phase::unavailable,
+                "an unowned or expired native push cannot inherit launch admission");
+        }
+    }
     program::cancel_all();setup_ground();
     check(program::configure("test",launch,221000).empty(),"expiry fixture configures");
     program::observe(0,up,221000,true);

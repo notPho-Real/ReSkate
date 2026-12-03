@@ -282,8 +282,12 @@ bool balance_conflict() noexcept {
     return (held_buttons&buttons) || (held_triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
-std::uint64_t push_until{},push_delivered_at{},push_handoff_at{};
+std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{};
 bool push_delivered{},push_handoff{},push_cleared{};
+bool owned_push_recent(std::uint64_t now) noexcept {
+    const auto at=std::max(push_delivered_at,push_native_at);
+    return push_delivered && now>=at && now-at<=skater_control::NativePushContact::recovery_ms;
+}
 bool push_conflict(const input::PadOutput& pad) noexcept {
     return pad.buttons || pad.left_trigger || pad.right_trigger ||
         std::abs(static_cast<int>(pad.right_x))>=9000 || std::abs(static_cast<int>(pad.right_y))>=9000;
@@ -293,7 +297,7 @@ bool push_support(const skater_control::Frame& value) noexcept {
         value.state,value.mode,value.contacts,(value.stance_and_push&0x40u)!=0,false);
 }
 void reset_push() noexcept {
-    push_contact.reset();push_until=push_delivered_at=push_handoff_at=0;
+    push_contact.reset();push_until=push_delivered_at=push_native_at=push_handoff_at=0;
     push_delivered=push_handoff=push_cleared=false;
 }
 skater_actions::StickTickClock gesture_clock;
@@ -563,7 +567,12 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     physics_history.record(interval,current.sampled_at);
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
-    if(!push_support(current)) {push_until=0;push_delivered=false;}
+    if(!push_support(current)) {push_until=0;push_delivered=false;push_native_at=0;}
+    // The 100 ms pad lease limits emitted X, not the push that native physics
+    // already accepted. Only contiguous original pushing observations may carry
+    // that delivered ownership through the existing contact-recovery bound.
+    else if((current.stance_and_push&0x40u) && owned_push_recent(current.sampled_at))
+        push_native_at=current.sampled_at;
     if(push_handoff && !(current.stance_and_push&0x40u))push_cleared=true;
     if(!gesture_playback.busy() && !pending_decision.active && !launch_live)return;
     if(!actor::permits_gesture(session,rider)){cancel_gesture();return;}
@@ -1333,7 +1342,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // Right-stick balance preparation cannot inherit a previous push's brief
     // one-truck recovery. A captured launch button is handled below instead.
     if(std::abs(static_cast<int>(physical->right_x))>=9000 || std::abs(static_cast<int>(physical->right_y))>=9000) {
-        push_contact.reset();push_delivered=false;
+        push_contact.reset();push_delivered=false;push_native_at=0;
     }
     if(push_handoff && observed.action.valid && !(observed.action.stance_and_push&0x40u))push_cleared=true;
     const input::PhysicalControls raw{physical->buttons,physical->left_x,physical->left_y,
@@ -1628,8 +1637,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             origin.physics_step==current.physics_step && origin.selection_object==current.selection_object;
         const bool from_balance=balance && balance->busy() && balance->supported(now) &&
             origin.physics_step==current.physics_step && origin.contacts==current.contacts;
-        const bool from_push=push_delivered && now>=push_delivered_at &&
-            now-push_delivered_at<input::PadOutputs::lifetime_ms && supported && current.valid &&
+        const bool from_push=owned_push_recent(now) && supported && current.valid &&
             origin.physics_step==current.physics_step;
         if(gesture_playback.busy() || pending_decision.active || !actor::permits_gesture(session,rider) || !program->gestures ||
            ((!ground_setup(origin) || !ground_setup(current)) && !from_push && !from_balance && !from_rail) ||
@@ -1709,6 +1717,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(push_until && physical_at<push_until && captured.push_permitted &&
        (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
         output.buttons|=0x4000;
+        if(!push_delivered)push_native_at=0;
         push_delivered=true;push_delivered_at=physical_at;
     }
     skater_control::BalanceInput::Output balance_delivery{};

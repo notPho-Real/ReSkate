@@ -6,34 +6,74 @@ The validated 840c245b integration remains preserved independently.
 
 ## Current development connection
 
-Latest native-tested runtime: dd005fc76db7ae7f919e85f885c000c2f60f0ab2.
-Development [CI 47005122365](https://github.com/notPho-Real/ReSkate/actions/runs/47005122365)
-passed runtime compilation, 175 Windows preflight tests, targeted/portable checks
+Latest native-tested runtime: 565a3a54844836d0f754e7482f80a6c839ac0865.
+Development [CI 47012240408](https://github.com/notPho-Real/ReSkate/actions/runs/47012240408)
+passed runtime compilation, 177 Windows preflight tests, targeted/portable checks
 and Deck packaging. This is a development build, not a full integration gate.
-The later unconnected policy ports at 0bd577055bcd0ef89f2fef188b03db2ad9d35f0a
-also passed [CI 47006653982](https://github.com/notPho-Real/ReSkate/actions/runs/47006653982).
-Neither run alone establishes gameplay acceptance.
 
 | Component | Identity |
 | --- | --- |
-| Runtime artifact | 15673662775 |
-| DLL | 50,165,248 bytes; SHA256 83ad7b6cfa89d2ab9225d49e38aa4e5cde49dd96df5375374884bcecca26ab20 |
-| Deck artifact | 15672673388 |
-| Installer | SHA256 5bc255f8563eadcfa753562cc47d46c850cf053700f2a2be4c3d46e1640d891e |
+| Runtime artifact | 15676585866 |
+| DLL | 50,164,736 bytes; SHA256 d4e3ad48dfe2ec671b7fe383529b226a44a027df4986676ae6e28e797d51676b |
+| Deck artifact | 15676308670 |
+| Installer | SHA256 2a2b6dccbadd21ec8248d5a550ddc6fb471e7c4602a9f5340c58889699b06b05 |
 | Tested Luau source | 5a9831229db0dd4eec0741e5eb334b22521bac6a |
 | Tested Luau package | 29 files; SHA256 0183afb64f7aec46ecc83ee6ead97f022d3ad487fc4847615f5a4b2c04facff0 |
-| Gameplay source fingerprint | 901e350c6d7f810b77c16b5818079f6c446829a6ab51667153791a652c2856dd |
+| Gameplay source fingerprint | 04a34ffac71180a51e1ad50b42560e13b53ce0b9027c5d31b94ad3a518a824d4 |
 
 The installer contains the exact DLL; all 804 source fingerprint inputs were
-checked. The activation-isolation package is unchanged from AC08 and excludes
-the unconnected policy ports. The accepted updater remains unchanged.
+checked. The activation-isolation package remains unchanged from AC08/AC09.
+The accepted updater remains unchanged.
 
-**Owner-ready: no.** AC09 verified standalone acquisition and supported pushing,
-then lost program ownership during the A/X sequence; neither Ollie nor Flip
-executed. Historical P50/P51 and AC01–AC03 acceptance remains on its exact
-preserved candidates, not this Luau package. Wallplants and Casper are mandatory
-owner-playtest and initial public POC gates: migrated, enabled and native-tested
-with historical C++ mode OFF. Direct grounded RT Switch alone remains deferred.
+**Owner-ready: no.** AC10 acquired the standalone program and pushed, but A/X
+produced no native launch or flip. Historical P50/P51 and AC01–AC03 acceptance
+remains on its exact preserved candidates, not this Luau package. Wallplants and
+Casper are mandatory owner-playtest and initial public POC gates: migrated,
+enabled and native-tested with historical C++ mode OFF. Direct grounded RT
+Switch alone remains deferred.
+
+## AC10: complete capture; push-to-launch admission isolated
+
+Normal plugin approval, exact loaded DLL, native Mega Park identity, mounted
+support and both 30 Hz clocks passed with historical C++ gameplay OFF. Supported
+pushing reached 4.00 m/s before A. All 6,361 controller events were produced,
+drained and retained with contiguous ordinals, zero drops and no overflow.
+The continuous rotation-aware reader corrected AC09's retention gap.
+
+Original A was held for approximately 250 ms; X followed release by approximately
+32 ms. The plugin masked both buttons but emitted no launch right-stick output.
+All 292 physical samples remained state 100 at ground height; there is no native
+Ollie or Flip acceptance. The retained acquisition log has no stop during the
+gameplay interval. The ownership-loss message appears after menu reopening.
+
+At A, native pushing was still active, but the last returned push X was about
+192 ms earlier. Production launch admission incorrectly used the 100 ms output
+lease as the lifetime of that native push. The new actual-production fixture
+reproduces this rejection before the correction.
+
+The follow-up keeps the output lease unchanged. Only original native physics
+publications can retain delivered push ownership, within the existing 200 ms
+contact-recovery bound. This admits interruption of a continuous owned push
+without emitting additional X or fabricating a new A edge. Unowned, expired,
+conflicting-stick and interrupted-state cases still refuse admission. Ordinary
+and Nollie selections pass at 30/60/120 Hz, including an ongoing push beyond the
+output lease. Eleven focused input/ownership and actual-Luau suites pass.
+Windows compilation and native confirmation of this follow-up remain pending.
+
+AC10 closed and restored exact Core 7c2cd257 / DLL 02a21a49, raw profile
+database/WAL/SHM, launcher settings/receipt, plugin metadata and score pack.
+All 220 rollback sets were independently verified. Two cleanup-only defects
+were retained separately: the open overlay intercepted the first normal-close
+request; the rollback worker omitted its newly created snapshot from the expected
+inventory and refused before restoration writes. Closing the observed overlay
+and correcting the exact inventory completed cleanup. Neither is gameplay
+acceptance or grounds to loosen restoration checks.
+
+Closure SHA256:
+3c599f1b55578e9d2086e32392190ceb70e518e4158c394e4b06fbe4854bccab.
+The hardware lease is revoked; the Switch diagnostic is queued between Core
+sessions. Next: validate the push handoff correction, then complete mandatory
+physical Wallplant and Casper SDK connections.
 
 ## AC09: native push restored; ownership and capture failures isolated
 
