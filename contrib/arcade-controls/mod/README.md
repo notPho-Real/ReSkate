@@ -32,8 +32,16 @@ vert request. Input release, OFF and unload share existing program cleanup.
 Six permission-denial cases cover submit, poll and cancel. Targeted API/test
 objects compile with warnings as errors; live Lua timing/receipt tests and the
 existing Casper composition pass offline. Neither mechanic is native-accepted
-in this candidate. The historical wallplant contact-aligned visual pose still
-needs its generic animation connection; the physical hold/rebound is connected.
+in this candidate. The historical contact-aligned pose is now source-connected
+through `animation.begin_contact`: Lua selects the same installed stationary
+clip and its observed mirrored variant; reusable SDK sampling preserves the
+authored support frame and reachable native body pose. The physical transaction
+supplies the actual plane and original expiry. Scripts cannot extend the hold
+or supply a fabricated contact. OFF/unload/cancellation release the same player.
+Native clip selection, mirroring and cleanup have dedicated Lua replay; the
+retained C++ alignment tests cover the shared sampler. Exact-candidate native
+execution, visual quality, continuation, banking and stock restoration remain
+required before either mechanic is accepted.
 Wallplants and Casper remain mandatory owner-playtest and initial POC gates.
 
 Casper is now connected to the live Luau program: original X→Y entry/return and
@@ -51,8 +59,8 @@ A cancellation, duplicate-client callbacks and OFF at 30/60/120 Hz. Existing
 Casper parity/presentation tests pass. API/permission fixtures compile with
 warnings as errors. These are offline results: exact-candidate physical Casper,
 native combo settlement and restoration still require gameplay acceptance.
-The remaining Wallplant pose connection and both mechanics' migrated native
-acceptance are still implementation gates, not authorized deferrals.
+Both mechanics' migrated native acceptance remains a completion gate, not an
+authorized deferral. Earlier connection checkpoints below are historical.
 
 The native query dependency now supports the standalone original-AIR scope and
 the retained map-independent wall/anchor geometry. Physical plant/hold/rebound
@@ -103,8 +111,8 @@ complete standalone gameplay paths are native-tested.
 
 Wallplants and Casper are mandatory in the owner-playtest package and initial
 public POC. Native activation is resolved and Casper is enabled in source.
-Wallplant's physical dispatch is source-connected; its visual pose and native
-acceptance remain unfinished. This development package is
+Wallplant's physical dispatch and contact-aligned pose are source-connected;
+native acceptance remains unfinished. This development package is
 not the intended owner deliverable. Both must be enabled and native-tested here
 with the historical C++ mode disabled.
 

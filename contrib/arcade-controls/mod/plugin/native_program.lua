@@ -12,6 +12,7 @@ local Selection = require("selection")
 local CameraInput = require("camera_input")
 local VertInput = require("vert_input")
 local WallplantInput = require("wallplant_input")
+local WallplantPose = require("wallplant_pose")
 local Program = {}
 Program.__index = Program
 
@@ -104,13 +105,13 @@ function Program.definition(controller)
     return definition
 end
 
-function Program.new(input,board,camera,animation)
+function Program.new(input,board,camera,animation,skater)
     assert(type(input) == "table" and type(input.program) == "function"
         and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function" and type(input.program_end_balance) == "function" and type(input.program_turn) == "function", "native input programs are unavailable")
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
     assert(type(animation)=="table","native animation services are unavailable")
     return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil,
-        animation=animation,camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
+        animation=animation,skater=skater,camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
 end
 
 function Program:start(controller)
@@ -126,8 +127,11 @@ function Program:start(controller)
         if not status then return false,"native input ownership was lost" end
         self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor,
             self.input.program_clearance,status.physics_cursor,self.input.program_air_motion)
+        self.wallplant=nil
+        self.wallplant_pose=WallplantPose.new(self.animation,self.skater and self.skater.frame)
+        self.wallplant_pose:prepare()
         self.wallplant=WallplantInput.new(self.input.program_press,self.input.program_contact_motion,
-            status.activation_cursor,status.physics_cursor)
+            status.activation_cursor,status.physics_cursor,self.wallplant_pose)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.casper=CasperRuntime.new(self.input,self.animation,status.activation_cursor)
@@ -190,6 +194,7 @@ function Program:physics()
 end
 
 function Program:poll()
+    self.wallplant_pose:prepare()
     local rows,physics_why,more=self:physics()
     if not rows then return "unknown",physics_why end
     -- Landing gets the common original journal prefix before ground setup.
@@ -283,7 +288,8 @@ function Program:stop()
     local casper_ok,casper_why=true,nil
     if self.casper then casper_ok,casper_why=pcall(self.casper.stop,self.casper) end
     local plant_ok,plant_why=true,nil
-    if self.wallplant then plant_ok,plant_why=pcall(self.wallplant.stop,self.wallplant) end
+    if self.wallplant then plant_ok,plant_why=pcall(self.wallplant.stop,self.wallplant)
+    elseif self.wallplant_pose then plant_ok,plant_why=pcall(self.wallplant_pose.stop,self.wallplant_pose) end
     local called,ok,why=pcall(self.input.program,nil)
     self.cleanup_pending=not camera_ok or not casper_ok or not plant_ok or not called or ok~=true
     if self.cleanup_pending then

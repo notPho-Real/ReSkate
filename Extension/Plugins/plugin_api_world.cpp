@@ -1318,6 +1318,44 @@ struct WorldApi {
         lua_pushlstring(L, text.data(), text.size());
         return 1;
     }
+    // The existing physical operation supplies the plane, owner and expiry.
+    // Script selects a clip/support frame; no world point or deadline is accepted.
+    static int animation_begin_contact(lua_State* L) {
+        constexpr auto api="reskate.animation.begin_contact";
+        auto& plugin=animating(L,api);
+        for(const auto permission:{"input.write","input","skater.control","skater.read","world.raycast","world.physics.observe"})
+            need(L,plugin,permission,api);
+        luaL_checktype(L,2,LUA_TTABLE);
+        Game::ContactClipRequest request;
+        lua_getfield(L,2,"sequence");request.sequence=controlled_clip_ticket(L,-1);lua_pop(L,1);
+        lua_getfield(L,2,"support");request.support_joint=checked_text(L,-1,64,"an authored support joint");lua_pop(L,1);
+        if(request.support_joint.empty())luaL_error(L,"an authored support joint is required");
+        lua_getfield(L,2,"mirrored");luaL_checktype(L,-1,LUA_TBOOLEAN);request.mirrored=lua_toboolean(L,-1)!=0;lua_pop(L,1);
+        request.level=flag_option(L,2,"level",false);
+        request.blend=static_cast<float>(number_option(L,2,"blend",.04f,0,1));
+        lua_getfield(L,2,"joints");luaL_checktype(L,-1,LUA_TTABLE);
+        const auto count=lua_objlen(L,-1);
+        if(count<1 || count>8)luaL_error(L,"one to eight contact joints are required");
+        for(int i=1;i<=count;++i) {
+            lua_rawgeti(L,-1,i);const auto joint=joint_of(L,-1);lua_pop(L,1);
+            if(joint<2 || std::find(request.joints.begin(),request.joints.end(),joint)!=request.joints.end())
+                luaL_error(L,"contact joints must be distinct articulated joints");
+            request.joints.push_back(joint);
+        }
+        lua_pop(L,1);
+        auto clip=clip_at(L,plugin,1);
+        if(clip->times.size()>4096)luaL_error(L,"a contact clip has at most 4096 samples");
+        if(!within(plugin.services_.now_ms(),plugin.control_second_,plugin.controls_,Plugin::control_budget))
+            return failed(L,"asked more than 20 times in a second");
+        std::string why;
+        const auto ticket=game_of(plugin).begin_contact_clip(plugin.id(),std::move(clip),request,why);
+        if(!ticket)return failed(L,why);
+        const auto text=std::to_string(ticket);lua_pushlstring(L,text.data(),text.size());return 1;
+    }
+    static int animation_end_contact(lua_State* L) {
+        auto& plugin=animating(L,"reskate.animation.end_contact");
+        game_of(plugin).end_contact_clip(plugin.id(),controlled_clip_ticket(L,1));return 0;
+    }
     static int animation_step_controlled(lua_State* L) {
         auto& plugin = animating(L, "reskate.animation.step_controlled");
         const auto ticket = controlled_clip_ticket(L, 1);
@@ -4623,6 +4661,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                    {"join", animation_join}, {"snapshot", animation_snapshot}, {"prepare_controlled", animation_prepare_controlled}, {"begin_controlled", animation_begin_controlled},
                                    {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
                                    {"end_controlled", animation_end_controlled},
+                                   {"begin_contact", animation_begin_contact}, {"end_contact", animation_end_contact},
                                    {"save", animation_save}, {"game_clips", animation_game_clips},
                                    {"mirror", animation_mirror}, {"preload", animation_preload}});
     add_functions(L, "outfit", {{"set", outfit_set}, {"clear", outfit_clear}, {"find", outfit_find}, {"slots", outfit_slots}, {"status", outfit_status}, {"stand_ins", outfit_stand_ins}});

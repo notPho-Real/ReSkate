@@ -1216,6 +1216,22 @@ struct FakeGame final : Game {
         calls.push_back(std::format("clip begin {} {:.2f} {:.2f} {}", plugin, blend, at, floor));
         return leased_clip_ticket;
     }
+    unsigned contact_clip_calls{},contact_clip_stops{};
+    ContactClipRequest contact_clip_request{};
+    std::string contact_clip_owner;
+    std::uint64_t contact_clip_ticket{};
+    std::uint64_t begin_contact_clip(std::string_view plugin,ClipRef,
+            const ContactClipRequest& request,std::string& why) override {
+        ++contact_clip_calls;
+        if(contact_clip_ticket){why="native player occupied";return 0;}
+        contact_clip_request=request;contact_clip_owner=plugin;
+        contact_clip_ticket=9007199254740993ULL;return contact_clip_ticket;
+    }
+    void end_contact_clip(std::string_view plugin,std::uint64_t ticket) override {
+        if(contact_clip_owner==plugin && contact_clip_ticket==ticket) {
+            ++contact_clip_stops;contact_clip_ticket=0;
+        }
+    }
     std::string step_controlled_clip(std::string_view plugin, std::uint64_t ticket,
             ClipRef clip, float seconds, float turn) override {
         if (!ticket || ticket != leased_clip_ticket || plugin != leased_clip_owner) return "not owned";
@@ -10626,6 +10642,60 @@ void plugins_snapshot_native_animation() {
         "snapshot permission denial precedes native read\n"+environment.all());
 }
 
+void plugins_borrow_contact_animation() {
+    TestEnvironment environment;Host host(environment,Side::client);
+    dingosdk::anim_studio::Clip clip;clip.joints=dingosdk::anim_studio::skeleton_joints;
+    clip.times={0,.16f};clip.frames.resize(clip.times.size()*clip.joints);
+    const auto bytes=dingosdk::anim_studio::clip_bytes(clip);
+    const std::string data(bytes.begin(),bytes.end());
+    const std::string request=R"(
+        local a=reskate.animation
+        local function request()
+            return {sequence="9007199254740997",support="Ground",joints={343,10},
+                mirrored=true,level=true,blend=.04}
+        end
+    )";
+    const auto permissions=R"("skater.animation","input.write","input","skater.control","skater.read","world.raycast","world.physics.observe")";
+    host.apply({package("contact_pose",{{manifest_file,manifest(permissions)},{"clip.fas",data},
+        {"plugin/main.lua",request+R"(
+            local ticket=assert(a.begin_contact("clip.fas",request()))
+            assert(ticket=="9007199254740993")
+            assert(not a.begin_contact("clip.fas",request()))
+            a.end_contact("9007199254740992") -- cannot stop another ticket
+            a.end_contact(ticket)
+            for _,change in {
+                function(d) d.sequence=1 end,function(d) d.sequence="0" end,
+                function(d) d.sequence="18446744073709551616" end,
+                function(d) d.support="" end,function(d) d.joints={} end,
+                function(d) d.joints={1} end,function(d) d.joints={395} end,
+                function(d) d.joints={10,10} end,function(d) d.mirrored=1 end,
+                function(d) d.blend=2 end,function(d) d.blend=0/0 end,
+            } do local d=request();change(d);assert(not pcall(a.begin_contact,"clip.fas",d)) end
+        )"}})});running(host,"contact_pose",environment);
+    const auto& received=environment.fake.contact_clip_request;
+    check(environment.fake.contact_clip_calls==2 && environment.fake.contact_clip_stops==1 &&
+        received.sequence==9007199254740997ULL && received.support_joint=="Ground" &&
+        received.joints==std::vector<std::uint16_t>{343,10} && received.level && received.mirrored &&
+        std::abs(received.blend-.04f)<.00001f,"contact clip preserves exact identity and caller selection");
+    for(const auto missing:{
+        R"("input.write","input","skater.control","skater.read","world.raycast","world.physics.observe")",
+        R"("skater.animation","input","skater.control","skater.read","world.raycast","world.physics.observe")",
+        R"("skater.animation","input.write","skater.control","skater.read","world.raycast","world.physics.observe")",
+        R"("skater.animation","input.write","input","skater.read","world.raycast","world.physics.observe")",
+        R"("skater.animation","input.write","input","skater.control","world.raycast","world.physics.observe")",
+        R"("skater.animation","input.write","input","skater.control","skater.read","world.physics.observe")",
+        R"("skater.animation","input.write","input","skater.control","skater.read","world.raycast")"}) {
+        host.apply({script("denied_contact_pose",request+R"(
+            assert(not pcall(a.begin_contact,"missing.fas",request()))
+        )",missing)});running(host,"denied_contact_pose",environment);
+    }
+    check(environment.fake.contact_clip_calls==2,"contact pose permissions precede clip loading and native execution");
+    host.apply({script("denied_contact_end",R"(
+        assert(not pcall(reskate.animation.end_contact,"9007199254740993"))
+    )")});running(host,"denied_contact_end",environment);
+    check(environment.fake.contact_clip_stops==1,"foreign or unpermitted contact cleanup cannot stop playback");
+}
+
 void plugins_borrow_controlled_animation() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -12078,6 +12148,7 @@ int main() {
         run(plugins_snapshot_native_animation);
         run(plugins_solve_and_bake_native_pose_data);
         run(the_control_plugin_authors_its_existing_pose_policy);
+        run(plugins_borrow_contact_animation);
         run(plugins_borrow_controlled_animation);
         run(plugins_preload_clips_and_sounds);
         run(plugins_play_their_own_sounds);

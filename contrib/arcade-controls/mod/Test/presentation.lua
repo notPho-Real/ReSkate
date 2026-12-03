@@ -105,8 +105,11 @@ print(tostring(checks).." Luau presentation checks passed")
 -- gameplay owns input, baseline once, and release on OFF/map/unload.
 local function fixture()
     local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={},enabled_logs=0}
-    local api={menu={},board={motion=function() return nil end},
-        animation={prepare_controlled=function() return false end,
+    local api={menu={},skater={frame=function() return nil end},board={motion=function() return nil end},
+        animation={game_clips=function() return nil,"loading" end,info=function() error("not loaded") end,
+    mirror=function() error("not loaded") end,begin_contact=function() error("no physical contact") end,
+    end_contact=function() error("no contact clip") end,
+    prepare_controlled=function() return false end,
             snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end,
             begin_controlled=function() error("no phase") end,step_controlled=function() error("no phase") end,
             controlled_frame=function() error("no phase") end,end_controlled=function() error("no phase") end,

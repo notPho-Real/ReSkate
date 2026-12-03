@@ -21,17 +21,20 @@ local function eligible(row)
         and row.at-a.sampled_at<=150 and row.observed_at>=row.at and row.observed_at<row.at+150
         and row.capture and row.capture.known and row.balance_episode=="0"
 end
-function Input.new(read,motion,cursor,binding)
+function Input.new(read,motion,cursor,binding,pose)
     assert(type(read)=="function" and type(motion)=="function" and type(cursor)=="string"
         and binding and type(binding.session)=="string" and type(binding.epoch)=="string",
         "owned native contact motion is required")
     return setmetatable({read=read,motion=motion,cursor=cursor,
-        binding={session=binding.session,epoch=binding.epoch}},Input)
+        binding={session=binding.session,epoch=binding.epoch},pose=pose},Input)
 end
 function Input:stop()
+    local pose_ok,pose_why=true,nil
+    if self.pose then pose_ok,pose_why=pcall(self.pose.stop,self.pose) end
     local receipt,why=self.motion(nil)
     if not receipt then error(why or "native contact release refused") end
     self.pending=nil
+    if not pose_ok then error(pose_why) end
 end
 function Input:observe(rows)
     if self.pending then
@@ -43,6 +46,7 @@ function Input:observe(rows)
         elseif receipt.sequence~=self.pending.sequence then
             return false,"native contact receipt changed"
         else
+            if self.pose then self.pose:observe(receipt) end
             if receipt.phase=="holding" or receipt.phase=="released" then
                 if not self.used or self.used.sequence~=receipt.sequence then
                     self.used=receipt;self.separated=false

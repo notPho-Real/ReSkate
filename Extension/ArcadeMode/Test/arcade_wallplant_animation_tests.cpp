@@ -123,6 +123,17 @@ int main() {
         check(direction.has_value(),"Banked fixture has a measured wall direction");
         const auto selection=plant_contact(held,2,*direction,pose,true);
         check(selection.has_value(),"Levelled selection admits an authored support foot");
+        constexpr std::array candidates{bonecam::joint::left_foot,bonecam::joint::right_foot};
+        const auto generic=contact_pose::select(held,2,candidates,*direction,pose,true);
+        check(generic && generic->sample.joint==selection->sample.joint &&
+            generic->sample.time==selection->sample.time && generic->sample.reach==selection->sample.reach,
+            "Generic contact sampling preserves the historical selected pose");
+        check(!contact_pose::select(held,2,{},*direction,pose,true),
+            "Missing contact candidates cannot select a pose");
+        constexpr std::array<std::uint16_t,1> invalid{65535};
+        check(!contact_pose::select(held,2,invalid,*direction,pose,true),
+            "Invalid contact joint cannot read outside the skeleton");
+
         auto selected_pose=pose;
         check(skater_animation::level_contact_pose(selected_pose,selection->sample.joint),
             "Selected contact uses the same reachable levelled frame");

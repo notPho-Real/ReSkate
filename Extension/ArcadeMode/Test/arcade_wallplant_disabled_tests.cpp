@@ -1,4 +1,5 @@
 #include "../arcade_wallplant_runtime.h"
+#include "Extension/Skater/contact_motion_receipt.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -42,6 +43,9 @@ int main() {
         if (wallplant_runtime::latest_completed()) return EXIT_FAILURE;
         wallplant_runtime::interrupt_animation();
         wallplant_runtime::cancel();
+        dingosdk::prepared_contact_motion::cancel({});
+        if(dingosdk::prepared_contact_motion::receipt({},42).state!=
+           dingosdk::prepared_contact_motion::Receipt::State::none)return EXIT_FAILURE;
     }
     std::cout << "Disabled wallplants have no native dependencies, permissions or receipts\n";
 }

@@ -18,6 +18,10 @@ for _,hz in {30,60,120} do
     local drag,ready=false,false
     local conflicts=0
     local animation={
+        game_clips=function() return nil,"loading" end,info=function() error("not loaded") end,
+    mirror=function() error("not loaded") end,begin_contact=function() error("no physical contact") end,
+    end_contact=function() error("no contact clip") end,
+
         prepare_controlled=function() return ticket==nil end,
         snapshot=function() error("seed authoring separately covered") end,
         begin_controlled=function(handle)
@@ -84,7 +88,7 @@ for _,hz in {30,60,120} do
         program_end_balance=function() error("no balance endpoint") end,
         program_turn=function() turns+=1;return true end,
     }
-    local game=Program.new(api,{motion=function() error("Manual owns travel") end},nil,animation)
+    local game=Program.new(api,{motion=function() error("Manual owns travel") end},nil,animation,{frame=function() return nil end})
     assert(game:start(0))
     local clips={
         entry={handle="entry",duration=15,frames=2,joints=1},

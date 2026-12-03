@@ -1,3 +1,4 @@
+#include "Extension/Skater/contact_pose.h"
 #include "Extension/World/local_surface_clearance.h"
 #include "plugin_game_runtime.h"
 #include "plugin_ui_values.h"
@@ -1649,6 +1650,8 @@ public:
         return control_program::air_motion_receipt(plugin);
     }
     void cancel_contact_motion(std::string_view plugin) noexcept {
+        if(contact_clip_ && contact_clip_->plugin==plugin)
+            end_contact_clip(plugin,contact_clip_->ticket);
         if(contact_receipt_ && contact_receipt_->plugin==plugin) {
             prepared_contact_motion::cancel(contact_receipt_->binding);
             control_program::cancel_air_motion(plugin,GetTickCount64(),contact_receipt_->sequence);
@@ -1725,6 +1728,7 @@ public:
     }
     void tick_control_program() {
         control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
+        tick_contact_clip();
     }
     std::string write_pad(std::string_view plugin, unsigned controller, std::optional<PadInput> pad) override {
         if (!pad) return input::pad_outputs().write(plugin, controller, std::nullopt, GetTickCount64());
@@ -1828,6 +1832,10 @@ public:
     }
     std::string play_clip(std::string_view plugin, ClipRef clip, float speed, float blend, bool loop, float at, bool paused, bool floor) override {
         if (multiplayer::local_throwdown_active()) return "not while a throwdown runs";
+        if(contact_clip_ && skater_animation::owns_play(contact_clip_->ticket)) {
+            if(contact_clip_->plugin!=plugin)return contact_clip_->plugin+" is holding a contact clip";
+            end_contact_clip(plugin,contact_clip_->ticket);
+        }
         if (controlled_clip_ && controlled_clip_->plugin != plugin &&
             skater_animation::controlled_play_current(controlled_clip_->ticket))
             return controlled_clip_->plugin + " is controlling a clip";
@@ -1843,6 +1851,7 @@ public:
     bool prepare_controlled_clip(std::string_view /*plugin*/) override {
         if(!input_allowed() || multiplayer::local_throwdown_active())return false;
         skater_animation::prepare_playback();
+        (void)skater_animation::pose_observation();
         return skater_animation::can_play();
     }
     std::uint64_t begin_controlled_clip(std::string_view plugin, ClipRef clip,
@@ -1856,6 +1865,93 @@ public:
         player_.clear();
         controlled_clip_ = ControlledClip{std::string(plugin), ticket, std::move(clip)};
         return ticket;
+    }
+    std::uint64_t begin_contact_clip(std::string_view plugin,ClipRef clip,
+            const ContactClipRequest& request,std::string& why) override {
+        const auto refuse=[&](const char* reason)->std::uint64_t {why=reason;return 0;};
+        if(!input_allowed() || multiplayer::local_throwdown_active() || !boost_refusal().empty() ||
+           contact_clip_ || !contact_receipt_ || contact_receipt_->plugin!=plugin ||
+           contact_receipt_->sequence!=request.sequence || !clip || clip->empty() ||
+           clip->joints!=anim_studio::skeleton_joints || clip->times.size()>4096 || request.joints.empty() || request.joints.size()>8 ||
+           !std::isfinite(request.blend) || request.blend<0 || request.blend>1)
+            return refuse("owned native contact animation is unavailable");
+        const auto binding=control_program::binding(plugin,GetTickCount64());
+        if(!binding || *binding!=contact_receipt_->binding)return refuse("contact owner changed");
+        const auto physical=prepared_contact_motion::receipt(*binding,request.sequence);
+        using Phase=prepared_contact_motion::Receipt::State;
+        const auto now=GetTickCount64();
+        if(physical.state!=Phase::holding || !physical.started_at || now<physical.started_at ||
+           now>=physical.expires_at || !physical.frame.valid)return refuse("physical contact is not holding");
+        const auto stance=skater_frame();
+        if(!stance || stance->mirrored!=request.mirrored)return refuse("native animation stance changed");
+        const auto library=anim_studio::game_clips::library();
+        if(!library)return refuse("native skeleton is unavailable");
+        std::optional<std::uint16_t> support;
+        for(std::uint16_t joint=0;joint<clip->joints;++joint)
+            if(library->joint_name(joint)==request.support_joint) {
+                if(support)return refuse("ambiguous authored support joint");
+                support=joint;
+            }
+        if(!support)return refuse("authored support joint is unavailable");
+        const auto native=skater_animation::pose_observation();
+        if(!native || !std::isfinite(native->age) || native->age<0 || native->age>.1)
+            return refuse("fresh pre-override body pose is unavailable");
+        const auto placement=anim_studio::world(native->joints,anim_studio::placement_joint);
+        const auto direction=contact_pose::surface_direction(physical.normal,placement.rotation);
+        if(!direction)return refuse("native surface frame is unavailable");
+        const auto selected=contact_pose::select(*clip,*support,request.joints,*direction,
+            native->joints,request.level,contact_pose::Surface{physical.point,physical.normal});
+        if(!selected)return refuse("authored contact sample cannot reach the surface");
+        skater_animation::prepare_playback();
+        const auto after=control_program::binding(plugin,GetTickCount64());
+        const auto checked=prepared_contact_motion::receipt(*binding,request.sequence);
+        const auto checked_stance=skater_frame();
+        if(!after || *after!=*binding || checked.state!=Phase::holding ||
+           checked.contact!=physical.contact || checked.started_at!=physical.started_at ||
+           checked.expires_at!=physical.expires_at || GetTickCount64()>=physical.expires_at ||
+           !checked_stance || checked_stance->serial!=stance->serial ||
+           checked_stance->mirrored!=stance->mirrored)
+            return refuse("contact changed during pose selection");
+        skater_animation::Play play;
+        play.clip=clip;play.blend=request.blend;play.at=selected->sample.time;
+        play.contact=skater_animation::Play::Contact{selected->sample.joint,
+            physical.point,physical.normal,selected->frame};
+        play.contact->level_body=request.level;
+        const auto ticket=skater_animation::try_hold(std::move(play),physical.expires_at);
+        if(!ticket)return refuse("native clip player is not idle or ready");
+        const auto committed_owner=control_program::binding(plugin,GetTickCount64());
+        const auto committed_stance=skater_frame();
+        const auto committed_contact=prepared_contact_motion::receipt(*binding,request.sequence);
+        if(!committed_owner || *committed_owner!=*binding || !committed_stance ||
+           committed_stance->serial!=stance->serial || committed_stance->mirrored!=stance->mirrored ||
+           committed_contact.state!=Phase::holding || committed_contact.contact!=physical.contact ||
+           GetTickCount64()>=physical.expires_at) {
+            skater_animation::cancel_play(ticket);return refuse("contact changed during pose acquisition");
+        }
+        player_.clear();
+        contact_clip_=ContactClip{std::string(plugin),*binding,request.sequence,ticket,
+            physical.expires_at,static_cast<std::uint64_t>(std::ceil(request.blend*1000)),std::move(clip)};
+        return ticket;
+    }
+    void end_contact_clip(std::string_view plugin,std::uint64_t ticket) override {
+        if(!contact_clip_ || contact_clip_->plugin!=plugin || contact_clip_->ticket!=ticket)return;
+        skater_animation::cancel_play(ticket);
+        contact_clip_.reset();
+    }
+    void tick_contact_clip() {
+        if(!contact_clip_)return;
+        const auto held=*contact_clip_;
+        const auto binding=control_program::binding(held.plugin,GetTickCount64());
+        const auto physical=prepared_contact_motion::receipt(held.binding,held.sequence);
+        using Phase=prepared_contact_motion::Receipt::State;
+        if(!input_allowed() || !binding || *binding!=held.binding ||
+           (physical.state!=Phase::holding && physical.state!=Phase::released) ||
+           physical.expires_at!=held.expires || !skater_animation::owns_play(held.ticket) ||
+           GetTickCount64()>=held.expires+held.blend_ms) {
+            end_contact_clip(held.plugin,held.ticket);return;
+        }
+        if(physical.state==Phase::released && !skater_animation::release_play(held.ticket))
+            end_contact_clip(held.plugin,held.ticket);
     }
     bool owns_controlled_clip(std::string_view plugin, std::uint64_t ticket) {
         if (!controlled_clip_ || controlled_clip_->plugin != plugin || controlled_clip_->ticket != ticket)
@@ -1899,6 +1995,8 @@ public:
         return skater_animation::play_time();
     }
     void stop_clip(std::string_view plugin) override {
+        if(contact_clip_ && contact_clip_->plugin==plugin)
+            end_contact_clip(plugin,contact_clip_->ticket);
         if (controlled_clip_ && controlled_clip_->plugin == plugin)
             end_controlled_clip(plugin, controlled_clip_->ticket);
         if (player_ != plugin) return;
@@ -2925,6 +3023,13 @@ private:
         for (const auto& [key, value] : replacements_) list.push_back(value.second);
         skater_animation::set_replacements(std::move(list));
     }
+    struct ContactClip {
+        std::string plugin;
+        control_program::Binding binding;
+        std::uint64_t sequence{},ticket{},expires{},blend_ms{};
+        ClipRef clip;
+    };
+    std::optional<ContactClip> contact_clip_;
     struct ControlledClip {
         std::string plugin;
         std::uint64_t ticket{};

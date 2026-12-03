@@ -1021,6 +1021,18 @@ public:
         why = unavailable;
         return 0;
     }
+    // A rendered contact pose attached to an already owned physical contact
+    // transaction. The clip grants no body motion, collision or score authority.
+    struct ContactClipRequest {
+        std::uint64_t sequence{};
+        std::string support_joint;
+        std::vector<std::uint16_t> joints;
+        float blend{.04f};
+        bool level{},mirrored{};
+    };
+    virtual std::uint64_t begin_contact_clip(std::string_view,ClipRef,
+            const ContactClipRequest&,std::string& why) {why=unavailable;return 0;}
+    virtual void end_contact_clip(std::string_view,std::uint64_t) {}
     virtual std::string step_controlled_clip(std::string_view /*plugin*/, std::uint64_t /*ticket*/,
             ClipRef, float /*seconds*/, float /*display_radians*/) { return unavailable; }
     virtual std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view /*plugin*/,

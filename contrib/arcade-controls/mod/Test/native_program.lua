@@ -1,4 +1,7 @@
-local animation={prepare_controlled=function() return false end,
+local animation={game_clips=function() return nil,"loading" end,info=function() error("not loaded") end,
+    mirror=function() error("not loaded") end,begin_contact=function() error("no physical contact") end,
+    end_contact=function() error("no contact clip") end,
+    prepare_controlled=function() return false end,
     snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end,
     begin_controlled=function() error("no phase") end,step_controlled=function() error("no phase") end,
     controlled_frame=function() error("no phase") end,end_controlled=function() error("no phase") end,
@@ -21,7 +24,7 @@ local api = {
     program_resistance=function(request) assert(request==nil);return true end,
     program_steps = function() return nil end,
 }
-local instance = Program.new(api,{motion=function() return nil end},nil,animation)
+local instance = Program.new(api,{motion=function() return nil end},nil,animation,{frame=function() return nil end})
 assert(instance:status() == nil and reads == 0)
 accepted = false
 local ok, why = instance:start(0)
@@ -139,7 +142,7 @@ do
                 cursor={session="1",epoch="1",after="1"}}
         end,
     }
-    local game=Program.new(native,{motion=function() error("balance owns locomotion") end},nil,animation)
+    local game=Program.new(native,{motion=function() error("balance owns locomotion") end},nil,animation,{frame=function() return nil end})
     assert(game:start(0) and game:poll()=="normal")
     assert(game:balance().supported and game:balance().active)
     assert(holds[1][1]=="balance" and holds[1][2] and holds[1][3].input_sequence=="42")
@@ -210,7 +213,7 @@ do
         program_contact_motion=function(request) assert(request==nil);return {status="none",phase="none"} end,
         program_resistance=function(request) assert(request==nil);return true end,
         }
-        f.game=Program.new(native,{motion=function() return nil end},nil,animation)
+        f.game=Program.new(native,{motion=function() return nil end},nil,animation,{frame=function() return nil end})
         f.game:bind(function(event,callback)
             assert(f.events[event]==nil,"one callback per lifecycle event")
             f.events[event]=callback

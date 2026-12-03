@@ -1,0 +1,40 @@
+local Pose=modules.wallplant_pose
+for _,mirrored in {false,true} do
+    local ready,forgotten,stopped=false,0,0
+    local requests={}
+    local name="animation/dingo/c_proto_onb_grab_bs_1ft_judo_footplant_loop"
+    local api={
+        prepare_controlled=function() return true end,
+        game_clips=function() return if ready then {name} else nil end,
+        info=function(clip) assert(clip=="game:"..name);return {duration=.5} end,
+        mirror=function(clip) assert(clip=="game:"..name);return "clip:mirrored" end,
+        begin_contact=function(clip,request)
+            assert(clip==(if mirrored then "clip:mirrored" else "game:"..name))
+            assert(request.mirrored==mirrored and request.support=="Ground"
+                and request.joints[1]==343 and request.joints[2]==10 and request.level and request.blend==.04)
+            table.insert(requests,request);return tostring(#requests+100)
+        end,
+        end_contact=function(ticket) assert(ticket=="101" or ticket=="102");stopped+=1 end,
+        forget=function(clip) assert(clip=="clip:mirrored");forgotten+=1 end,
+    }
+    local pose=Pose.new(api,function() return {mirrored=mirrored} end)
+    assert(not pose:prepare())
+    pose:observe({sequence="1",phase="pending"});assert(#requests==0)
+    ready=true;assert(pose:prepare())
+    pose:observe({sequence="1",phase="holding"});assert(#requests==1)
+    for _=1,20 do pose:observe({sequence="1",phase="holding"}) end
+    assert(#requests==1 and stopped==0) -- no deadline renewal or duplicate animation
+    pose:observe({sequence="1",phase="released"});assert(stopped==0) -- native timed blend-out
+    pose:observe({sequence="2",phase="holding"});assert(stopped==1 and #requests==2)
+    pose:stop();assert(stopped==2 and forgotten==1)
+    pose:stop();assert(stopped==2 and forgotten==1)
+    assert(pose:prepare())
+    api.begin_contact=function() return nil,"physical hold expired" end
+    pose:observe({sequence="3",phase="holding"})
+    assert(not pose.ticket and pose.last_refusal=="physical hold expired")
+    api.begin_contact=function() error("same input cannot renew an expired pose") end
+    pose:observe({sequence="3",phase="holding"})
+    api.forget=function() error("cache cleanup failed") end
+    assert(not pcall(pose.stop,pose) and pose.mirrored=="clip:mirrored")
+end
+print("Native wallplant clip selection, mirroring, physical receipt and cleanup replay passed")

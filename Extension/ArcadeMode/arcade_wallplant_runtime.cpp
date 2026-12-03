@@ -1,6 +1,7 @@
 #include "arcade_wallplant_runtime.h"
-#include "Extension/Skater/prepared_contact_motion.h"
+#include "Extension/Skater/contact_motion_receipt.h"
 #if defined(DINGOSDK_ARCADE_WALLPLANTS)
+#include "Extension/Skater/prepared_contact_motion.h"
 #include "arcade_surface_geometry_native.h"
 #include "arcade_native_wall_contact.h"
 #include "arcade_wallplant_animation.h"
@@ -982,7 +983,8 @@ Receipt receipt(const control_program::Binding& binding,std::uint64_t sequence) 
     const auto state=held?Receipt::State::holding:
         (runtime::receipt && runtime::receipt.input_sequence==sequence)?Receipt::State::released:Receipt::State::cancelled;
     return {state,sequence,command.contact,runtime::external_started,runtime::external_finished,
-        command.native,command.point,command.normal,command.anchor};
+        command.native,command.point,command.normal,command.anchor,
+        command && runtime::external_started?runtime::external_started+command.hold_duration_ms:0};
 #else
     (void)binding;(void)sequence;return {};
 #endif

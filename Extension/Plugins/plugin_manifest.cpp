@@ -41,6 +41,9 @@ namespace {
 // execute only at original native preparation, through one owned physical hold
 // and release. No raw shape, native callback or animation address is exposed.
 // Submission, physical hold and release receipts are not score/bank evidence.
+// animation.begin_contact also requires skater.animation and selects only a
+// rendered clip for that plugin's existing physical contact. The observed plane
+// and original expiry are native-owned; no new physical action is granted.
 // "world.physics.observe" adds
 // probe_batch's passive diagnostics on top of those two: include_shape_categories (a read-time
 // category mask), include_hit_owner (an equality-only token for a hit shape's owner slot) and
