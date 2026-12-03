@@ -1,6 +1,43 @@
 # Arcade Controls integration status
 
-## Current mandatory mechanic checkpoint — AC14, 2026-12-03
+## Current mandatory mechanic checkpoint — AC15, 2026-12-03
+
+**Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
+
+Exact native-tested source: `94d93894345476444881584d2ce9d7269cefbecd`.
+[Full CI 47143025740](https://github.com/notPho-Real/ReSkate/actions/runs/47143025740)
+passed every required gate. Runtime artifact `15748714908`; Deck artifact
+`15749470704`. DLL SHA-256:
+`f23155a768ee9de169de9cdaa505d8a62f5485bae5c08599bfaea41f7edcc331`
+(50,393,600 bytes). Installer:
+`b0c297b71d67712257d77ef098c9c7b394de06c9b01a541715bc22de8b159f00`.
+Public plugin ZIP:
+`f47b37bfc4344f28044b58d115ef51ef62f145e73934e1d39125efd8435f49eb`.
+The equivalent gameplay package with bounded read-only observation was
+`65145c489d7cf2ffd929aa15235f5988c435f679b82ab6ae486577f9d3a4afc3`.
+Historical C++ gameplay stayed OFF. Mega Park, loaded DLL and native 30 Hz were authenticated.
+
+| Operation | Verified result | Remaining gate |
+|---|---|---|
+| Setup | Corrected menu handling reached genuine ground support on the first mount. | No runtime change needed for the earlier masked setup. |
+| Wallplant | The corrected deadline admitted the original airborne-A request into the native queue. All 10,598 controller records retained, zero drops/overflow. | No physical plant/hold/rebound before native wipeout. Identify the first native execution refusal; queue admission is not gameplay acceptance. |
+| Casper | Genuine one-truck Manual admitted the original X/Y sequence. Controlled entry and hold ran with a live balance meter; the final reported balance elapsed was 1.033 s. All 40 captured X/Y packets were masked from stock output. | Native owner observation became unavailable; the independent physical observer's owner check also failed. Continuation aborted. No three-second balance, exit, Ollie/Flip, landing or bank accepted. |
+| Capture | Casper retained all 7,568 emitted controller records, zero drops/overflow. | Its physical sampler stopped at the owner-check failure; controller completeness does not make that physical trace complete. |
+| Restoration | Normal close; original DLL, exact preferences, plugin metadata and score pack restored; experimental plugin inactive. All 232 rollback snapshots preserved. | Hardware lease revoked; no additional gameplay trial without a new causal finding. |
+
+Closure SHA-256:
+`18ac39d8af792972d2ee7143cbfc6b0a4dde219159d2b4f74fabe04fe9a1ea55`.
+Independent final preservation:
+`de8a4ebf74584a6a45b48a182b7385e20bffdca950092caf3c6c0d2948f4c473`.
+Restored source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+
+Next: compare the retained physical/input transitions with the existing native
+contact executor and animation owner contracts. Distinguish the gameplay
+ownership loss from the observer's consequent abort; do not relax either
+mechanic's physical acceptance. Ground RT Switch alone remains deferred.
+
+## Previous mandatory mechanic checkpoint — AC14, 2026-12-03
 
 **Owner-playtest readiness: blocked. Wallplants and Casper remain mandatory.**
 

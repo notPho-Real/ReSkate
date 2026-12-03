@@ -1,18 +1,20 @@
 # Arcade Controls: SDK and plugin boundary
 
-## Current mandatory mechanic checkpoint — 2026-12-03
+## Current mandatory mechanic checkpoint — AC15, 2026-12-03
 
-The exact `f4551ac1` candidate passed full CI `47127458201`. AC14 retained
-all 10,598 controller records in each mechanic trial. Wallplant refused its
-original motion observation; capture exposed a request exceeding that snapshot's
-deadline. Lua now caps both snapshot and physical-edge lifetimes without weakening
-SDK checks.
-Casper entry was withheld after native input ownership was lost during Manual
-preparation. The existing permission-gated status API now preserves its exact
-revocation reason through Lua cleanup. These subsequent changes are offline-tested,
-not native-accepted. Both mechanics remain mandatory enabled, physical,
-standalone-plugin gates. See [current evidence](STATUS.md) for exact identities,
-physical results and restored rollback. Ground RT Switch alone is deferred.
+The exact `94d93894` DLL passed full CI `47143025740`. Standalone native
+testing confirmed that the Wallplant deadline correction reaches the native
+queue, but no physical plant occurred before wipeout. Casper reached controlled
+entry/hold from genuine Manual with a live balance meter, then lost native
+owner observation; the independent physical owner check also failed.
+Continuation and native banking remain unaccepted. Controller capture was
+complete in both trials; Casper's physical sampler aborted at that owner check.
+Normal cleanup restored the original files and preserved all 232 rollback sets.
+
+Both mechanics remain mandatory, enabled standalone-plugin acceptance gates
+with historical C++ gameplay OFF. Neither is owner-ready or authorized for
+deferral. See [current evidence](STATUS.md) for exact source, DLL, package,
+capture and restoration identities. Ground RT Switch alone remains deferred.
 
 Wallplants and Casper remain required. Both must be enabled and native-tested in
 the standalone plugin before owner playtesting or the initial POC. Direct ground Switch alone is
