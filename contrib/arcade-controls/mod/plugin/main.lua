@@ -18,7 +18,7 @@ if ready then
         -- including failures which occur before the page is reopened.
         if gameplay.failure and gameplay.failure~=reported_failure then
             reported_failure=gameplay.failure
-            reskate.log("warn","Controls stopped: "..tostring(gameplay.failure))
+            reskate.log("Controls stopped: "..tostring(gameplay.failure),"warn")
         elseif not gameplay.failure then reported_failure=nil end
         if not pending_enable then return end
         local preparation=reskate.input.program_prepare()

@@ -27,11 +27,43 @@ packaged files match source. The gameplay fingerprint excludes plugin source;
 its equality with an earlier build does not transfer native acceptance.
 The matching package starts OFF. The accepted updater remains unchanged.
 
-**Owner-ready: no.** AC06 did not establish migrated gameplay activation.
+**Owner-ready: no.** AC06/AC07 did not exercise a valid automatic-push prerequisite
+and therefore did not establish migrated gameplay activation or failure.
 Historical P50/P51 and AC01–AC03 acceptance remains on its exact preserved
 candidates; it is not acceptance of the Luau implementation. Dedicated ground
 Switch is independent and deferred. Wallplant/Casper policy migration remains
 disabled in this package.
+
+## AC07: invalid push prerequisite identified; no gameplay failure inferred
+
+AC07 paired the unchanged green 37f8140f DLL with plugin source
+5dbd40234c659282e1bed78b1e4e90926e0df671, archive SHA256
+aa1b32d1960f9b739a59d1a97d5063480907dab080dc053b021f74bd1b2a74cc.
+Normal plugin approval, authenticated native setup and 30 Hz clocks passed.
+Its 189 physical samples remained supported and stationary; A/X was withheld.
+
+**The runner prerequisite was wrong.** The actual shipped `push.lua` first arms
+on neutral and then requires forward/steering movement. Neutral explicitly
+returns false. AC06/AC07 waited for automatic acceleration while supplying only
+neutral, so neither trial establishes an auto-push defect. Existing actual-Luau
+push parity tests confirm this contract; production movement is unchanged.
+The next valid runner must supply neutral, then forward-stick input, retain that
+physical delivery, and establish supported movement before testing A-release/X.
+
+The new UI retained `native input ownership was lost` after menu reopening.
+That observation alone cannot establish a preceding ownership defect: reopening
+the menu legitimately cancels the program. AC07 also exposed a real reporting
+bug in 5dbd4023: the logger arguments were reversed. Upstream requires
+`reskate.log(message, level)`. This revision corrects that call and the entry-point
+fixture. All three affected actual-Luau push/program/entry-point suites pass.
+No native physics, input timing, support thresholds or runtime DLL changed.
+
+Relevant logs from all three rotated files were retained privately. AC07 closed
+normally and restored exact source 7c2cd257 / DLL 02a21a49 (full hash below),
+profile database/WAL/SHM, settings/receipt, plugin metadata and score pack.
+All 216 rollback sets remain intact, both processes are stopped and the lease
+is revoked. Closure receipt SHA256:
+bcd45f0e4e64ab93acd5a143d2c6166fb9d2730ae486006409272a4d69e0fd8e.
 
 ## AC06: activation observation and exact restoration
 
@@ -72,8 +104,8 @@ the hardware lease is revoked.
 | Restored DLL SHA256 | 02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6 |
 | AC06 closure receipt SHA256 | 28c91c011208ce804a1a70b9d0c12c7955305dd4d195492d6d6721547aeab6f8 |
 
-Next: establish the first cancellation or routing divergence with the corrected
-Luau reporting on this same compiled runtime, then complete migrated immediate
+Next: correct the proven runner prerequisite on this same compiled runtime and
+establish native launch/flip behavior, then complete migrated immediate
 Flip, Manual/Pivot, grind, full vert combo/bank, natural-180 stance/camera and
 OFF/unload/map/owner restoration. No further Switch investigation or catalog
 expansion is part of Core work.

@@ -106,7 +106,7 @@ print(tostring(checks).." Luau presentation checks passed")
 local function fixture()
     local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={}}
     local api={menu={},board={motion=function() return nil end}}
-    api.log=function(level,message)
+    api.log=function(message,level)
         check(level=="warn","control refusal uses the normal plugin warning log")
         table.insert(f.logs,message)
     end
