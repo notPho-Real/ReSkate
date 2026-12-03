@@ -14,13 +14,24 @@ source="local Casper=(function()\n"+(root/"plugin/casper_balance.lua").read_text
 source+="local cases=(function()\n"+reference+"\nend)()\n"
 source+="""
 local checks=0
-for i,event in cases do
+for i,event in cases.admission do
     assert(Casper.supported(event.context)==event.supported,"support mismatch "..i)
     assert(math.abs(Casper.friction(event.context.native,event.surface)-event.friction)<.000001,
         "drag mismatch "..i)
     checks+=2
 end
-print(checks.." Casper admission/drag comparisons passed; physical animation remains separate")
+for episode,events in cases.drag do
+    local drag=Casper.new_drag()
+    for step,event in events do
+        if event.reset then drag:reset() end
+        local delta=drag:step(event.seconds,event.speed,event.rolling)
+        assert(math.abs(delta-event.delta)<.000002,
+            "drag budget mismatch "..episode.."/"..step..": "..delta.." vs "..event.delta)
+        assert(delta<=0,"Casper drag cannot compensate native losses")
+        checks+=1
+    end
+end
+print(checks.." Casper admission/material/drag comparisons passed; native execution remains separate")
 """
 path=args.output/"casper-parity.luau";path.write_text(source)
 result=subprocess.run([str(args.luau_runner),str(path)],text=True,capture_output=True)

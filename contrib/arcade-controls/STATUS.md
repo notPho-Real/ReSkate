@@ -78,6 +78,23 @@ The hardware lease is revoked; the Switch diagnostic is queued between Core
 sessions. Next: validate the push handoff correction, then complete mandatory
 physical Wallplant and Casper SDK connections.
 
+## Mandatory migration checkpoint
+
+The activation candidate remains pinned to da36a698e74865fdcefe11d333ac7e797b7423c1,
+development CI 47019573494. Subsequent migration source is separate from that
+candidate and has not been native-tested.
+
+Wallplant physical target origin composition now lives in the existing generic
+orientation helper. The retained native wrapper keeps all admission checks and
+uses the same calculation. Its production regression passes, including rigid
+scene rotation/translation invariants; this does not connect the Luau policy.
+
+Casper now owns its per-step drag selection in Luau as well as support/material
+policy. The retained C++ comparison covers 30/60/120 Hz, materials, fast arrivals,
+native slowdown, stops and invalid/interrupted steps: 4,320 comparisons pass.
+It grants no native write, scoring or animation receipt. Physical execution and
+both mandatory standalone feature acceptance gates remain unfinished.
+
 ## AC09: native push restored; ownership and capture failures isolated
 
 Normal approval, Mega Park identity, exact loaded DLL, mounted support and both

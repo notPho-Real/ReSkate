@@ -15,7 +15,7 @@ void number(float value) {
 }
 int main() {
     const char* names[]{"unknown","ordinary","rough","sealed","slick"};
-    std::puts("return {");
+    std::puts("return {admission={");
     for(const bool nose:{false,true})for(const bool large:{false,true})
     for(unsigned fault=0;fault<27;++fault)for(unsigned material=0;material<5;++material) {
         const std::uint64_t base=large?9007199254740993ULL:1;
@@ -71,5 +71,35 @@ int main() {
         number(flatland_friction(n,surface).rolling);
         std::puts("},");
     }
-    std::puts("}");
+    std::puts("},drag={");
+    for(const unsigned rate:{30u,60u,120u})for(unsigned material=0;material<5;++material)
+    for(unsigned scenario=0;scenario<9;++scenario) {
+        GroundResistance resistance;
+        NativeInputFrame native{};native.valid=true;native.owner={1,2,3,4,5};
+        native.owner_generation=1;native.contact_generation=2;native.physics_step=3;
+        FlatlandSurfaceEvidence surface{static_cast<FlatlandSurface>(material),native.owner,1,2,3,true};
+        const auto friction=flatland_friction(native,surface);
+        std::puts("{");
+        float speed=scenario==1?30.f:scenario==2?0.f:scenario==3?22.85f:5.f;
+        for(unsigned step=0;step<24;++step) {
+            const bool reset=step==15 && scenario==8;
+            if(reset)resistance.reset();
+            float dt=1.f/static_cast<float>(rate);
+            if(step==5 && scenario==4)dt=.1f;
+            if(step==5 && scenario==5)speed=std::numeric_limits<float>::quiet_NaN();
+            if(step==5 && scenario==6)speed=1000.f;
+            if(step==5 && scenario==7)dt=.004f;
+            const auto delta=resistance.step(dt,speed,false,false,true,friction);
+            std::printf("{reset=%s,seconds=",boolean(reset));number(dt);
+            std::printf(",speed=");number(speed);
+            std::printf(",rolling=");number(friction.rolling);
+            std::printf(",delta=");number(delta);std::puts("},");
+            if(!std::isfinite(speed) || speed>=1000)speed=5;
+            else if(scenario==1)speed=std::max(0.f,speed-1.f); // Fast arrival establishes its own limits.
+            else if(scenario==2)speed=step%3==0?0.f:1.f; // Starts and complete native stops.
+            else speed=std::max(0.f,speed+delta+(step%4==0?-.7f:step%4==1?.2f:0.f));
+        }
+        std::puts("},");
+    }
+    std::puts("}}");
 }

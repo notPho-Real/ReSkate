@@ -32,4 +32,49 @@ function Casper.friction(native,surface)
     -- Preserve the existing native resistance model's coefficient units.
     return f(deceleration/f(60*f(.0254)))
 end
+-- The existing Casper drag budget, evaluated once per admitted original
+-- physics step. This only selects a horizontal speed delta; it cannot admit
+-- support, acquire a native writer, or compensate for native collision losses.
+local Drag={}
+Drag.__index=Drag
+local inch=f(.0254)
+local soft=f(900*inch)
+local hard=f(1100*inch)
+function Casper.new_drag()
+    local self=setmetatable({},Drag);self:reset();return self
+end
+function Drag:reset()
+    self.primed=false;self.limits_known=false;self.previous=0
+end
+function Drag:step(seconds,speed,rolling)
+    if not finite(speed) or not finite(seconds) then self:reset();return 0 end
+    seconds,speed=f(seconds),f(speed)
+    if speed<0 or speed>=1000 or seconds<f(.005) or seconds>f(.04) then
+        self:reset();return 0
+    end
+    if finite(rolling) then rolling=f(rolling) end
+    if not self.primed then
+        self.limits_known=speed<=soft
+        if not self.limits_known then return 0 end
+        self.previous=speed;self.primed=true;return 0
+    end
+    if speed<=soft then self.limits_known=true end
+    local baseline=math.max(self.previous,speed)
+    local selected=if self.limits_known then math.min(baseline,hard) else baseline
+    local function wind(value,coefficient)
+        local loss=f(f(f(f(f(coefficient/inch)*60)*seconds)*value)*value)
+        return math.max(0,f(value-loss))
+    end
+    if self.limits_known and selected>soft then selected=wind(selected,f(.0001)) end
+    if self.limits_known and finite(rolling) and rolling>=0 then
+        selected=wind(selected,f(.00001))
+        selected=math.max(0,f(selected-f(f(f(f(rolling)*inch)*60)*seconds)))
+    end
+    local required=math.max(0,f(baseline-selected))
+    local native_loss=math.max(0,f(self.previous-speed))
+    local extra=math.max(0,f(required-native_loss))
+    local target=math.min(if self.limits_known then hard else speed,math.max(0,f(speed-extra)))
+    self.previous=target
+    return f(target-speed)
+end
 return Casper

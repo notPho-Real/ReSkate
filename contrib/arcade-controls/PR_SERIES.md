@@ -116,6 +116,9 @@ The Luau qualification and response-selection port has 8,870 comparisons against
 the retained C++ policy, including cancellation and repeat input. It is an
 unconnected migration component, not a playable Wallplant implementation.
 Generic native contact/hold/rebound integration and actual standalone native
-acceptance remain mandatory. Casper balance admission and material-drag selection have 1,080 retained-policy
-comparisons; native animation/physical ownership and gameplay connection remain
-unfinished in this same initial contribution scope.
+acceptance remain mandatory. Casper balance admission, material selection and native-loss-aware drag now have
+4,320 retained-policy comparisons. The physical target origin composition used
+by Wallplants is extracted into the existing generic orientation helper, with
+production wrapper invariants. Neither grants a new plugin writer; native
+animation/physical ownership and gameplay connections remain unfinished in this
+same initial contribution scope.

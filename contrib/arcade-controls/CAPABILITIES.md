@@ -62,8 +62,15 @@ facts; it cannot authenticate geometry or write physics. The native adapter
 must preserve existing query/contact admission and one-shot hold/rebound
 ownership. It remains unconnected and unaccepted; no new SDK API is claimed.
 Casper balance admission and material-drag policy are similarly ported with
-1,080 retained-policy comparisons. Existing Manual dynamics remain the governing
-balance model; the native animation/physical-pose coordinator is not connected.
+4,320 retained-policy comparisons, including native-loss-aware drag across
+30/60/120 Hz, material classes, fast arrivals, stops and interruptions. Existing
+Manual dynamics remain the governing balance model; the native animation and
+physical-pose coordinator is not connected.
+
+The physical Wallplant caller now reuses the generic orientation-target origin
+composition helper. The original admission checks and calculated targets are
+unchanged; production wrapper fixtures verify rigid scene transformations.
+This internal extraction grants no plugin physics authority.
 
 ## Capability matrix
 
