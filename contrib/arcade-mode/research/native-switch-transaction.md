@@ -2916,3 +2916,49 @@ adapter checks. Regressions cover quarter-turn, half-turn, missing target,
 incorrect commitment witness and post-exit divergence for both preferred/source
 stances at30/60/120Hz. Frozen native candidate2447ce35 is unchanged; this is a
 production follow-up for the eventual integrated actuator.
+
+### S29 verifies the bounded Regular forward/return transaction
+
+Candidate2447ce35 passed Windows CI47053832168:58 targeted tests,150
+preflight tests and the development runtime. Exact DLL SHA256:
+b030100f09caba04ce9efc00ac7acfe4ecb6fe55eaf1bb685be906c42425969d.
+
+The single coordinated S29 capture contains native commitments at jobs17/47,
+30 native ticks at each destination and an unmodified original tail. Measured
+physical ankle lead exchanged relative to world travel and returned. The
+physical board axis/up, supported ankle-height range, board surface contacts,
+travel speed/direction and rig motion-target convention remained coherent.
+The original view's preferred stance, animation mirroring, board-backwards,
+fakie and relative-stance properties persisted at the expected destinations.
+This verifies the bounded Regular transaction only. Production RT, Goofy,
+repeated independent requests, pushing/tricks, camera and OFF remain unaccepted.
+
+The worker verifier rejected a missing profile on job1. The actual producer
+emits no profile before its first fresh original-physics successor; job1 was
+explicitly waiting, with no clip construction, advancement, composition or
+commitment. Offline review retains this untouched pre-admission row separately
+and checks every admitted job.54 schema regressions reject missing in-flight
+profiles, an executing wait, unknown motion, incomplete commitments and foreign
+ownership. Both the worker error and initial failed analysis remain preserved.
+No second hardware attempt was made.
+
+Private raw capture SHA256:
+0128ace7294d0cdec21f202101a3adf803942893a002d3ae9da243683dc51411.
+Exact7c2cd257 installation, preferences and score pack were restored, processes
+stopped, all226 rollback sets preserved, and transport revoked. Closure SHA256:
+9fbf18f5e3bdeb59373908dab370165f8c78c17fe928474e7c48077672d38c56.
+
+Route C remains selected. The proven native operations now form the shared
+StanceNativeActuator: scoped authored clip sampling, independently owned
+reflected entrance, polarity-specific destination parent, retained original
+pose and authenticated graph/Boolean commitment. The existing native test
+controller calls that same implementation. Source and destination profiles
+remain explicit; a partial attempted commitment quarantines the actuator.
+It owns no second input journal or animation hook. Physical admission,
+commitment timing, restoration scheduling and consumer qualification remain
+the coordinator's responsibilities; extracting these calls does not enable RT.
+
+The actual controller and shared actuator pass336,480 ASan/UBSan checks,
+including direct invalid-phase/foreign-view refusal and both preferred/source
+profiles at30/60/120Hz. Windows validation of this extraction remains pending;
+the S29 result belongs to the exact pre-extraction2447ce35 candidate.

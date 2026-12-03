@@ -2,7 +2,7 @@
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "arcade_mode.h"
 #include "arcade_stance_contacts.h"
-#include "arcade_stance_profile.h"
+#include "arcade_stance_actuator.h"
 #include "Extension/Skater/native_animation_jobs.h"
 #include "Extension/Skater/native_pose_mirror_session.h"
 #include "Extension/Skater/skater_physics.h"
@@ -20,8 +20,8 @@
 namespace dingosdk::arcade_mode::stance_pose_probe {
 namespace {
 namespace c=game::build::v20260929::arcade_stance;
-constexpr char clip_name[]="Animation/Dingo/c_proto_onb_setup_switch_low_into_from_push_mongo_01";
-constexpr std::array<std::uint32_t,4> clip_guid{0x9a95b21f,0xfead8bd0,0x1fb2959a,0xadfed08b};
+constexpr auto& clip_name=stance_clip_name;
+constexpr auto& clip_guid=stance_clip_guid;
 struct Physical {
     std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{},up{};
     std::optional<NativeRidingPose::Transform> motion_target;
@@ -185,9 +185,7 @@ struct Probe {
     float elapsed{},strength{};
     bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},convert_parent{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
-    NativeClipPoseSampler sampler;
-    NativePoseLiveReflection live_pose;
-    native_animation_jobs::MirrorPoseSession live_owner;
+    StanceNativeActuator actuator;
     bool retain_live_pose{},round_trip{},reverse{},round_trip_complete{};
     std::optional<StancePoseProfile> profile;
     std::uint64_t commit_serial{};
@@ -203,8 +201,6 @@ struct Probe {
         return true;
     }
     float live_elapsed{};
-    NativeBoolPairCommit publisher;
-    NativeStateFlowMirrorCommit graph_publisher;
     std::uintptr_t source_graph{};
     std::optional<NativeStateFlowMirrorBinding> source_binding;
     bool source_graph_mirrored{},graph_source_known{},graph_pending{};
@@ -222,7 +218,7 @@ bool interested() noexcept {
     auto& p=probe();
     return p.until.load(std::memory_order_acquire)!=0 || p.publishing.load(std::memory_order_acquire);
 }
-constexpr std::array<std::uint32_t,4> onboard_graph_guid{0xcfffa0ab,0x4a181229,0xaba0ffcf,0x184a2912};
+constexpr auto& onboard_graph_guid=stance_graph_guid;
 void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
     auto& p=probe();std::lock_guard lock(p.mutex);
     const auto now=GetTickCount64(),until=p.until.load(std::memory_order_acquire);
@@ -253,9 +249,9 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
         if(!expected || expected!=observed) {
             p.failed=true;p.restore_only=true;p.graph_pending=false;
         }
-        if(p.reverse && (!p.live_owner.active() ||
-           !p.live_owner.renew(graph.job,row.physical.sequence,row.physical.at,now) ||
-           !p.live_owner.observe_graph(graph.job,*row.binding,now))) {
+        if(p.reverse && (!p.actuator.pose_owner.active() ||
+           !p.actuator.pose_owner.renew(graph.job,row.physical.sequence,row.physical.at,now) ||
+           !p.actuator.pose_owner.observe_graph(graph.job,*row.binding,now))) {
             p.failed=true;p.restore_only=true;p.graph_pending=false;
         }
     }
@@ -275,42 +271,48 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
         p.publishing.store(true,std::memory_order_release);
         if(p.until.load(std::memory_order_acquire)==until && GetTickCount64()<=until) {
             row.attempted=true;
-            row.graph_commit=native_animation_jobs::commit_graph_mirroring(p.graph_publisher,graph,
-                *row.binding,p.commit_serial,!p.source_graph_mirrored);
-            if(row.graph_commit.graph_and_node_updated && row.graph_commit.owner_current && !row.graph_commit.quarantined) {
-                // The graph may itself publish mirroring through child signals.
-                // Read that actual occupied source; retain BoardBackwards exactly.
-                const auto properties=riding_properties_at(graph.job);
-                const bool target_mirror=p.profile?p.profile->target_mirrored():false;
-                const bool retained_board=p.profile?p.profile->board_backwards:true;
-                if(properties[1] && properties[2] && properties[1]->view==row.job_view &&
-                   properties[2]->view==row.job_view && properties[2]->value==retained_board) {
-                    const auto publish=properties[1]->value!=target_mirror?native_animation_jobs::commit_bool_pair:
-                        native_animation_jobs::retain_bool_pair;
-                    row.property_commit=publish(p.publisher,graph.job,
-                        {riding_properties[1].name,riding_properties[2].name},
-                        {{{riding_properties[1].guid,properties[1]->value,target_mirror},
-                          {riding_properties[2].guid,retained_board,retained_board}}},p.commit_serial);
+            if(p.profile) {
+                const auto committed=p.actuator.commit(graph,*row.binding,*p.profile,p.commit_serial);
+                row.graph_commit=committed.graph;row.property_commit=committed.properties;
+                p.committed=committed.complete;
+            } else {
+                row.graph_commit=native_animation_jobs::commit_graph_mirroring(p.actuator.graph,graph,
+                    *row.binding,p.commit_serial,!p.source_graph_mirrored);
+                if(row.graph_commit.graph_and_node_updated && row.graph_commit.owner_current && !row.graph_commit.quarantined) {
+                    // The graph may itself publish mirroring through child signals.
+                    // Read that actual occupied source; retain BoardBackwards exactly.
+                    const auto properties=riding_properties_at(graph.job);
+                    const bool target_mirror=p.profile?p.profile->target_mirrored():false;
+                    const bool retained_board=p.profile?p.profile->board_backwards:true;
+                    if(properties[1] && properties[2] && properties[1]->view==row.job_view &&
+                       properties[2]->view==row.job_view && properties[2]->value==retained_board) {
+                        const auto publish=properties[1]->value!=target_mirror?native_animation_jobs::commit_bool_pair:
+                            native_animation_jobs::retain_bool_pair;
+                        row.property_commit=publish(p.actuator.properties,graph.job,
+                            {riding_properties[1].name,riding_properties[2].name},
+                            {{{riding_properties[1].guid,properties[1]->value,target_mirror},
+                              {riding_properties[2].guid,retained_board,retained_board}}},p.commit_serial);
+                    }
+                    p.committed=row.property_commit.complete && row.property_commit.owner_current && !row.property_commit.quarantined;
                 }
-                p.committed=row.property_commit.complete && row.property_commit.owner_current && !row.property_commit.quarantined;
             }
             p.commit_quarantined=row.graph_commit.quarantined || row.property_commit.quarantined ||
                 (row.graph_commit.attempted && !p.committed);
             row.returned_at=GetTickCount64();
             if(p.committed && p.retain_live_pose) {
-                p.live_owner.withdraw();
-                if(!p.live_owner.adopt(graph.job,row.graph_commit,row.physical.sequence,row.physical.at,row.returned_at))
+                p.actuator.pose_owner.withdraw();
+                if(!p.actuator.pose_owner.adopt(graph.job,row.graph_commit,row.physical.sequence,row.physical.at,row.returned_at))
                     p.failed=true;
             }
             p.failed=p.failed || !p.committed;p.restore_only=true;p.graph_pending=false;
         }
         p.publishing.store(false,std::memory_order_release);
     }
-    if(p.retain_live_pose && p.live_owner.active() && p.live_elapsed<p.live_limit() && row.local_view) {
+    if(p.retain_live_pose && p.actuator.pose_owner.active() && p.live_elapsed<p.live_limit() && row.local_view) {
         const auto binding=row.graph_commit.graph_and_node_updated?
             std::optional{row.graph_commit.after}:row.binding;
-        if(!binding || !p.live_owner.renew(graph.job,row.physical.sequence,row.physical.at,now) ||
-           !p.live_owner.observe_graph(graph.job,*binding,now))p.failed=true;
+        if(!binding || !p.actuator.pose_owner.renew(graph.job,row.physical.sequence,row.physical.at,now) ||
+           !p.actuator.pose_owner.observe_graph(graph.job,*binding,now))p.failed=true;
     }
     if(p.graph_count<p.graphs.size())p.graphs[p.graph_count++]=row;else ++p.dropped;
 }
@@ -363,19 +365,24 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
             if(row.parent_requested)request.parent_guid=parent_guid;
             const auto* clip_parent=row.parent_requested?"Animation/Dingo/BoardBackwards_Config":nullptr;
             if(p.commit_requested){request.end_tick=34.f;request.hold_sample=p.elapsed==24.f;}
-            if(p.reverse) {
-                const auto transition=p.live_owner.transition(job,submission,now,
+            if(p.round_trip && p.profile) {
+                const auto sampled=p.actuator.sample(job,submission,*p.profile,p.elapsed,p.reverse,now);
+                row.sample=sampled.clip;row.transition_source=sampled.source;
+                row.live_route=sampled.route;row.parent_requested=sampled.parent_requested;
+                if(!sampled.current){p.failed=true;p.restore_only=true;}
+            } else if(p.reverse) {
+                const auto transition=p.actuator.pose_owner.transition(job,submission,now,
                     [&](auto& destination) {
-                        return native_animation_jobs::sample_clip(p.sampler,job,destination,clip_name,request,
+                        return native_animation_jobs::sample_clip(p.actuator.sampler,job,destination,clip_name,request,
                             clip_parent);
                     },[&](auto& destination) {
-                        return native_animation_jobs::sample_clip_from_reflected_original(p.sampler,p.live_pose,job,
+                        return native_animation_jobs::sample_clip_from_reflected_original(p.actuator.sampler,p.actuator.reflection,job,
                             destination,clip_name,request,"Animation/Dingo/BoardBackwards_Config",parent_guid);
                     });
                 row.sample=transition.sample.clip;row.transition_source=transition.sample.source;
                 row.live_route=transition.route;
                 if(!transition.current){p.failed=true;p.restore_only=true;}
-            } else row.sample=native_animation_jobs::sample_clip(p.sampler,job,submission,clip_name,request,
+            } else row.sample=native_animation_jobs::sample_clip(p.actuator.sampler,job,submission,clip_name,request,
                 clip_parent);
             const bool phase=request.hold_sample?
                 row.sample.held && !row.sample.advanced && row.sample.before==34.f && row.sample.after==34.f:
@@ -427,12 +434,9 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         if(job.native.view==p.source_view && job.native.delta>0 &&
            riding(job.owner,row.before,now) && opposite_endpoint(p.source,row.before) &&
            p.target_matches(row.properties_before) &&
-           p.live_owner.renew(job,row.before.sequence,row.before.at,now)) {
+           p.actuator.pose_owner.renew(job,row.before.sequence,row.before.at,now)) {
             row.live_attempted=true;
-            const auto owned=p.live_owner.submit(job,submission,now,[&](auto& destination) {
-                return native_animation_jobs::reflect_original(p.live_pose,job,destination,
-                    "Animation/Dingo/BoardBackwards_Config",{0x40416a72,0xd2732219,0x726a4140,0x73d21922});
-            });
+            const auto owned=p.actuator.retain(job,submission,now);
             row.live_pose=owned.reflection;row.live_route=owned.route;
             row.live_submission=owned.submission;row.live_current=owned.current;row.live_retired=owned.retired;
             const bool completed=owned.current && owned.retired;
@@ -445,7 +449,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     }
     row.live_elapsed=p.live_elapsed;
     if(!row.attempted && !row.live_attempted) {
-        p.live_owner.withdraw();
+        p.actuator.pose_owner.withdraw();
         row.sample.submission=submission.finish();
         // This records return from the unmodified native submission at the end
         // of our blend interval, not authored actor or physical completion.
@@ -514,7 +518,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     if(commit_endpoint && !native_contacts::start(owner.base))return false;
     if(!native_animation_jobs::start(owner.base,{interested,visit,visit_graph}))return false;
     auto& p=probe();std::lock_guard lock(p.mutex);
-    if(p.pending || !p.sampler.empty() || !p.live_pose.empty() || (commit_endpoint && (!p.publisher.available() || !p.graph_publisher.available() || p.commit_quarantined)))return false;
+    if(p.pending || !p.actuator.sampler.empty() || !p.actuator.reflection.empty() || (commit_endpoint && (!p.actuator.properties.available() || !p.actuator.graph.available() || p.actuator.quarantined || p.commit_quarantined)))return false;
     const auto subscription=commit_endpoint?native_contacts::acquire():0;
     if(commit_endpoint && !subscription)return false;
     contact_reader.store(subscription,std::memory_order_release);
@@ -522,7 +526,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;p.authored_channels_only=authored_channels_only;p.convert_parent=convert_parent;
     p.count=p.drained=0;p.dropped=0;p.graph_count=p.graphs_drained=0;
     p.source_graph=0;p.source_binding.reset();p.graph_source_known=p.graph_pending=false;
-    p.live_owner.withdraw();p.retain_live_pose=retain_live_pose;p.live_elapsed=0;
+    p.actuator.pose_owner.withdraw();p.retain_live_pose=retain_live_pose;p.live_elapsed=0;
     p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
     p.commit_requested=commit_endpoint;p.committed=false;p.source={};p.source_view=0;
     p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
@@ -539,7 +543,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
 void cancel() noexcept {
     auto& p=probe();p.until.store(0,std::memory_order_release);
     // Waiting here pairs OFF with any in-flight native submission and release.
-    std::lock_guard lock(p.mutex);release_contact_reader();p.live_owner.withdraw();p.restore_only=true;if(p.pending)p.cancelled=true;
+    std::lock_guard lock(p.mutex);release_contact_reader();p.actuator.pose_owner.withdraw();p.restore_only=true;if(p.pending)p.cancelled=true;
 }
 void tick() noexcept {
     auto& p=probe();std::vector<Row> rows;std::size_t count{};
@@ -552,10 +556,10 @@ void tick() noexcept {
         const auto until=p.until.load(std::memory_order_acquire);
         at=GetTickCount64();expired=until && at>until;departed=!native_animation_jobs::level_available();
         ended=!until || expired || departed;
-        if(ended){p.until.store(0,std::memory_order_release);release_contact_reader();p.live_owner.withdraw();}
-        epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty() && p.live_pose.empty();
+        if(ended){p.until.store(0,std::memory_order_release);release_contact_reader();p.actuator.pose_owner.withdraw();}
+        epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.actuator.sampler.empty() && p.actuator.reflection.empty();
         elapsed=p.elapsed;cancelled=p.cancelled;complete=p.restoration_forwarded && retired && !failed;
-        commit_requested=p.commit_requested;committed=p.committed;quarantined=p.commit_quarantined || !p.publisher.available();
+        commit_requested=p.commit_requested;committed=p.committed;quarantined=p.commit_quarantined || !p.actuator.properties.available();
         // The longer return window retains all foreign observations too.
         // Drain on the heap instead of growing the client thread stack.
         rows.assign(p.rows.begin()+p.drained,p.rows.begin()+p.count);

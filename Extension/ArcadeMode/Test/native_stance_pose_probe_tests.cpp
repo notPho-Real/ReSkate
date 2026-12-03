@@ -503,7 +503,7 @@ int main() {
         if(variant==27 && hz!=120)continue;
         mode_on=false;off_during_pair=false;property_mode=3;changed_property=0;pair_published=false;commits=0;
         graph_commits=graph_fault=0;graph_publishes_property=variant>=43;retention_fault=variant>=43?variant-43:0;graph_mirrored=variant!=28;probe().commit_quarantined=false;
-        probe().publisher={};probe().graph_publisher={};commit_fault=variant==27?2:(variant==10?1:0);fault=0;
+        probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;commit_fault=variant==27?2:(variant==10?1:0);fault=0;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
         observe_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(begin(100,false,false,true,true,true,true),"captured Regular endpoint experiment starts");
@@ -612,7 +612,7 @@ int main() {
     // isolate live original ownership, bounded duration and restoration.
     for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<20;++variant) {
         mode_on=false;level_active=true;property_mode=3;changed_property=0;pair_published=false;
-        live_calls=live_fault=0;probe().publisher={};probe().graph_publisher={};probe().commit_quarantined=false;
+        live_calls=live_fault=0;probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;probe().commit_quarantined=false;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
         observe_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(!begin(100,false,false,true,true,true,false,true),"live tail cannot bypass endpoint admission");
@@ -628,7 +628,7 @@ int main() {
         owner_commit.before=*native_animation_jobs::graph_mirroring(source_graph,onboard_graph_guid);
         owner_commit.after=owner_commit.before;owner_commit.after.mirrored=true;
         owner_commit.attempted=owner_commit.owner_current=owner_commit.graph_and_node_updated=true;
-        check(probe().live_owner.adopt(job,owner_commit,observation().latest.sequence,
+        check(probe().actuator.pose_owner.adopt(job,owner_commit,observation().latest.sequence,
               observation().latest.at,GetTickCount64()),"tail fixture adopts the actual committed graph/evaluation distinction");
         graph_mirrored=true;
         if(variant==1)mode_on=true;
@@ -669,7 +669,7 @@ int main() {
         pair_published=false;graph_publishes_property=false;graph_mirrored=false;
         fault=live_fault=graph_fault=commit_fault=retention_fault=0;
         graph_commits=commits=reverse_samples=0;off_during_pair=false;
-        probe().publisher={};probe().graph_publisher={};probe().commit_quarantined=false;
+        probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;probe().commit_quarantined=false;
         const RidingStance initial{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
             relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
         explicit_properties=std::array<bool,5>{goofy,!relative,true,false,relative};
@@ -737,6 +737,40 @@ int main() {
         } else check(interrupted && probe().failed && !probe().round_trip_complete && graph_commits==1 && commits==1,
                      "source replacement, stale physics, wrong stance, clip refusal, owner loss and mode change cannot publish return completion");
         mode_on=false;cancel();tick();explicit_properties.reset();
+    }
+    // Exercise the shared production actuator's preconditions directly. No
+    // invalid request may reach a native clip or publish an observed graph.
+    for(bool goofy:{false,true})for(bool relative:{false,true}) {
+        const RidingStance source{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
+            relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+        StancePoseProfile profile{source,source.opposite(),0x80000,!relative,true};
+        for(float delta:{.5f,1.f,2.f}) {
+            const auto start=StanceNativeActuator::request(profile,0,delta);
+            const auto held=StanceNativeActuator::request(profile,24,delta);
+            check(start && held && start->start==10 && held->start==34 &&
+                  !start->hold_sample && held->hold_sample && held->weight==1 &&
+                  start->mirrored==profile.clip_mirrored() &&
+                  (start->parent_guid==NativePropertyGuid{})==start->mirrored,
+                  "production recipe preserves physical destination polarity and endpoint hold");
+        }
+        native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,1.f},1,1};
+        for(float elapsed:{-1.f,25.f,std::numeric_limits<float>::quiet_NaN()}) {
+            StanceNativeActuator actuator;Original submission;const auto before=samples;
+            const auto receipt=actuator.sample(job,submission,profile,elapsed,false,GetTickCount64());
+            check(!receipt.current && samples==before && submission.calls==1,
+                  "invalid production phase forwards once without native sampling");
+        }
+        StanceNativeActuator actuator;Original submission;const auto before=samples;
+        auto foreign=job;foreign.native.view+=0x1000;
+        const auto receipt=actuator.sample(foreign,submission,profile,0,false,GetTickCount64());
+        check(!receipt.current && samples==before && submission.calls==1,
+              "foreign production view cannot compose the local stance");
+        auto callback=graph_job(job);callback.observed.view+=0x1000;
+        NativeStateFlowMirrorBinding binding;binding.view=job.native.view;binding.guid=stance_graph_guid;
+        const auto before_graphs=graph_commits;
+        const auto commit=actuator.commit(callback,binding,profile,1);
+        check(commit.unattributed && !commit.complete && !commit.graph.attempted && graph_commits==before_graphs,
+              "foreign graph remains explicitly unattributed and cannot commit");
     }
     property_mode=0;fault=0;pair_published=false;graph_publishes_property=false;
     pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
