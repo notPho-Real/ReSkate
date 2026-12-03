@@ -4,6 +4,8 @@
 #include "arcade_stance_contacts.h"
 #include "arcade_stance_actuator.h"
 #include "arcade_stance_jobs.h"
+#include "Engine/Game/Skater/native_riding_publication.h"
+#include "Engine/Game/Build/20260929/arcade_native_probe.h"
 #include "Extension/Skater/native_animation_jobs.h"
 #include "Extension/Skater/native_pose_mirror_session.h"
 #include "Extension/Skater/skater_physics.h"
@@ -27,6 +29,11 @@ struct Physical {
     std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{},up{};
     std::optional<NativeRidingPose::Transform> motion_target;
     std::optional<NativeRidingTargets> foot_targets;
+    std::optional<NativeRidingDrives> drives;
+    std::optional<NativeRidingPublication> publication;
+    std::array<std::uint32_t,3> request_words{};
+    std::uint32_t mode{};
+    bool input_known{};
     std::optional<StanceBoardContactObservation> board_contact;
     std::uint64_t contact_reader{};
     NoBailSkater owner{};
@@ -38,7 +45,7 @@ std::atomic<std::uint64_t> contact_reader{};
 void release_contact_reader() noexcept {
     native_contacts::release(contact_reader.exchange(0,std::memory_order_acq_rel));
 }
-struct Observation {std::mutex mutex;Physical latest{};std::uint64_t sequence{};};
+struct Observation {std::mutex mutex;Physical latest{};std::uint64_t sequence{};NativeRidingDriveReader drives;};
 Observation& observation(){static auto* value=new Observation;return *value;}
 Physical snapshot() noexcept {
     auto& source=observation();std::lock_guard lock(source.mutex);return source.latest;
@@ -49,6 +56,17 @@ Physical physical(const NoBailSkater& owner) noexcept {
                                           owner.base,owner.core,owner.rig);
     if(!pose)return result;
     result.known=true;result.velocity=pose->travel_velocity;result.motion_target=pose->world_motion_target;
+    if(contact_reader.load(std::memory_order_acquire)) {
+        auto& source=observation();std::lock_guard lock(source.mutex);
+        const auto read=[](auto at,auto& out){return memory::peek(at,out);};
+        if(source.drives.bind(read,owner.base))
+            result.drives=source.drives.observe(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
+                                                owner.base,owner.core);
+        result.publication=read_native_riding_publication(read,owner.core,owner.context);
+        namespace input=game::build::v20260929::arcade_native_probe;
+        result.input_known=memory::peek(owner.context+input::request_words,result.request_words) &&
+            memory::peek(owner.rig+input::crouch_mode,result.mode);
+    }
     result.foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
         [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
         owner.base,owner.core,owner.context);
@@ -138,6 +156,27 @@ bool opposite_endpoint(const Physical& source,const Physical& current) noexcept 
     return std::isfinite(current_left) && std::isfinite(current_right) &&
         current_left>=low && current_left<=high && current_right>=low && current_right<=high;
 }
+// The push observation window permits native acceleration and the moving
+// push foot. It still requires the original board/travel/motion convention.
+bool push_frame(const Physical& source,const Physical& current) noexcept {
+    const auto aligned=[](const auto& a,const auto& b) {
+        double dot{},a2{},b2{};
+        for(unsigned i=0;i<3;++i){dot+=static_cast<double>(a[i])*b[i];a2+=static_cast<double>(a[i])*a[i];b2+=static_cast<double>(b[i])*b[i];}
+        return a2>0 && b2>0 && dot>.99*std::sqrt(a2*b2);
+    };
+    if(!riding_geometry(source.owner,current) || !aligned(source.axis,current.axis) ||
+       !aligned(source.up,current.up) || !aligned(source.velocity,current.velocity) ||
+       source.motion_target.has_value()!=current.motion_target.has_value())return false;
+    if(!source.motion_target)return false;
+    const std::array<float,3> before{(*source.motion_target)[8],(*source.motion_target)[9],(*source.motion_target)[10]};
+    const std::array<float,3> after{(*current.motion_target)[8],(*current.motion_target)[9],(*current.motion_target)[10]};
+    return aligned(before,after);
+}
+bool push_return_ready(const Physical& source,const Physical& current) noexcept {
+    if(!push_frame(source,current))return false;
+    auto admitted=source;admitted.velocity=current.velocity;
+    return opposite_endpoint(admitted,current);
+}
 bool captured_regular_source(const RidingProperties& properties,std::uintptr_t view) noexcept {
     constexpr std::array<bool,5> expected{false,true,true,false,false};
     if(!view)return false;
@@ -187,10 +226,10 @@ struct Probe {
     bool mirrored{},preserve_trajectory{},exclude_trajectory{},authored_channels_only{},convert_parent{},pending{},failed{},restore_only{},cancelled{},restoration_forwarded{};
     unsigned dropped{};
     StanceNativeActuator actuator;
-    bool retain_live_pose{},round_trip{},reverse{},round_trip_complete{};
+    bool retain_live_pose{},round_trip{},reverse{},round_trip_complete{},push_window{};
     std::optional<StancePoseProfile> profile;
     std::uint64_t commit_serial{};
-    float live_limit() const noexcept {return round_trip?30.f:12.f;}
+    float live_limit() const noexcept {return push_window && !reverse?90.f:round_trip?30.f:12.f;}
     bool source_matches(const RidingProperties& properties,std::uintptr_t view) const noexcept {
         return profile?profile->view==view && profile->matches(properties,false):captured_regular_source(properties,view);
     }
@@ -205,13 +244,13 @@ struct Probe {
     std::uintptr_t source_graph{};
     std::optional<NativeStateFlowMirrorBinding> source_binding;
     bool source_graph_mirrored{},graph_source_known{},graph_pending{};
-    std::array<GraphRow,512> graphs{};
+    std::array<GraphRow,1024> graphs{};
     std::size_t graph_count{},graphs_drained{};
     Physical source{};
     std::uintptr_t source_view{};
     std::uint64_t endpoint_returned_at{},endpoint_source_step{},stable_at{},stable_step{};
     bool commit_requested{},committed{},commit_quarantined{};
-    std::array<Row,512> rows{};
+    std::array<Row,1024> rows{};
     std::size_t count{},drained{};
 };
 Probe& probe(){static auto* value=new Probe;return *value;}
@@ -433,7 +472,8 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(!row.attempted && p.retain_live_pose && p.committed && !p.failed && !p.cancelled &&
        p.live_elapsed<p.live_limit()) {
         if(job.native.view==p.source_view && job.native.delta>0 &&
-           riding(job.owner,row.before,now) && opposite_endpoint(p.source,row.before) &&
+           riding(job.owner,row.before,now) &&
+           (p.push_window && !p.reverse?push_frame(p.source,row.before):opposite_endpoint(p.source,row.before)) &&
            p.target_matches(row.properties_before) &&
            p.actuator.pose_owner.renew(job,row.before.sequence,row.before.at,now)) {
             row.live_attempted=true;
@@ -467,7 +507,12 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     // sustained, physically observed destination. It does not synthesize RT.
     if(p.round_trip && !p.failed && !p.cancelled && p.committed &&
        row.live_attempted && p.live_elapsed>=p.live_limit()) {
-        if(!p.target_matches(row.properties_after,true) || !p.profile ||
+        if(p.push_window && !p.reverse && !push_return_ready(p.source,row.before)) {
+            // End the bounded trial rather than starting a return from a
+            // moving push foot or inventing a supported source.
+            p.failed=true;
+        }
+        if(p.failed || !p.target_matches(row.properties_after,true) || !p.profile ||
            physical_lead(row.before)!=p.profile->target.leading())p.failed=true;
         else if(!p.reverse) {
             const auto reverse=StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(row.before));
@@ -508,9 +553,9 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
     }
     source.latest=value;
 }
-bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent,bool commit_endpoint,bool retain_live_pose,bool round_trip) noexcept {
+bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent,bool commit_endpoint,bool retain_live_pose,bool round_trip,bool push_window) noexcept {
     if(!strength){cancel();return true;}
-    if((round_trip && !retain_live_pose) || (retain_live_pose && !commit_endpoint) || (commit_endpoint && (strength!=100 || mirrored || preserve_trajectory || !exclude_trajectory || !authored_channels_only || !convert_parent)) ||
+    if((push_window && !round_trip) || (round_trip && !retain_live_pose) || (retain_live_pose && !commit_endpoint) || (commit_endpoint && (strength!=100 || mirrored || preserve_trajectory || !exclude_trajectory || !authored_channels_only || !convert_parent)) ||
        (convert_parent && (!authored_channels_only || !exclude_trajectory)) || (preserve_trajectory && exclude_trajectory) || (strength!=25 && strength!=50 && strength!=100) || enabled() ||
        !native_animation_jobs::level_available())return false;
     const auto admission=snapshot();
@@ -529,15 +574,15 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     p.count=p.drained=0;p.dropped=0;p.graph_count=p.graphs_drained=0;
     p.source_graph=0;p.source_binding.reset();p.graph_source_known=p.graph_pending=false;
     p.actuator.pose_owner.withdraw();p.retain_live_pose=retain_live_pose;p.live_elapsed=0;
-    p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
+    p.push_window=push_window;p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
     p.commit_requested=commit_endpoint;p.committed=false;p.source={};p.source_view=0;
     p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
-    const auto limit=round_trip?3000u:1500u;
+    const auto limit=push_window?5000u:round_trip?3000u:1500u;
     p.until.store(p.started+limit,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms={} admitted_physics_step={} property_transaction_complete=false commit_endpoint={} retain_live_pose={} round_trip={}.",
-        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+limit,limit,p.admitted_step,commit_endpoint,retain_live_pose,round_trip);
+        "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms={} admitted_physics_step={} property_transaction_complete=false commit_endpoint={} retain_live_pose={} round_trip={} push_window={}.",
+        p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+limit,limit,p.admitted_step,commit_endpoint,retain_live_pose,round_trip,push_window);
     if(commit_endpoint)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=observed_local_profile changed=NativeGraphMirroring,Mirrored retained=BoardBackwards support_verified=false native_acceptance=false.",p.epoch);
     return true;
@@ -581,6 +626,18 @@ void tick() noexcept {
             }
         };
         log_properties("before",row.properties_before);log_properties("after",row.properties_after);
+        const auto log_input=[&](const char* phase,const Physical& value) {
+            unsigned enabled{};
+            if(value.drives)for(unsigned j=0;j<value.drives->joints.size();++j)
+                if(value.drives->joints[j].enabled)enabled|=1u<<j;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE RIDING INPUT: epoch={} job={} phase={} physics_step={} physics_at={} input_known={} state={} mode={} word0={} word1={} drives_known={} drives_enabled={} publication_known={} packet=0x{:x} board_relative={} mirrored={} preferred_mirroring={} fakie={} consumer_acceptance=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.input_known,value.state,value.mode,value.request_words[0],value.request_words[1],
+                value.drives.has_value(),enabled,value.publication.has_value(),value.publication?value.publication->packet:0,
+                value.publication?value.publication->board_relative:false,value.publication?value.publication->mirrored:false,
+                value.publication?value.publication->preferred_mirroring:false,value.publication?value.publication->fakie:false);
+        };
+        log_input("before",b);log_input("after",a);
         if(row.profile_source.known())logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE PROFILE: epoch={} job={} commit_serial={} reverse={} preferred={} source={} target={} route={} reflected_source_prepared={} reflected_source_composed={} reflected_source_current={} reflected_source_retired={} native_acceptance=false.",
             epoch,row.serial,row.commit_serial,row.reverse,static_cast<unsigned>(row.profile_source.preferred),

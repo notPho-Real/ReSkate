@@ -670,8 +670,10 @@ int main() {
     // acceptance. The actual controller must wait for each original physical
     // endpoint before committing, keep its source through the reverse blend,
     // and eventually return graph/property ownership to its initial values.
-    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<8;++interruption) {
+    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<8;++interruption) for(bool push_window:{false,true}) {
         pose_fixture::original_clock=10000;mode_on=false;level_active=true;property_mode=3;changed_property=0;
+        target[0]=1;put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
+        put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
         pair_published=false;graph_publishes_property=false;graph_mirrored=false;
         fault=live_fault=graph_fault=commit_fault=retention_fault=0;
         graph_commits=commits=reverse_samples=0;off_during_pair=false;
@@ -684,7 +686,7 @@ int main() {
             pose(rig_bodies,address(rig_physics),20,lead==RidingFoot::left?-.3f:.3f);
         };
         set_feet(initial.leading());observe_physics(local_owner,1.f/static_cast<float>(hz),false);
-        check(begin(100,false,false,true,true,true,true,true,true),"explicit profile starts one bounded native round trip");
+        check(begin(100,false,false,true,true,true,true,true,true,push_window),"explicit profile starts one bounded native round trip");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
         job.native.view=0x80000;
         if(!interruption && hz==60 && !goofy && !relative) {
@@ -696,11 +698,15 @@ int main() {
             graph_mirrored=false;
         }
         bool interrupted{};
-        for(unsigned step=1;step<=hz*3 && !probe().restoration_forwarded && !probe().failed;++step) {
+        for(unsigned step=1;step<=hz*(push_window?5u:3u) && !probe().restoration_forwarded && !probe().failed;++step) {
             pose_fixture::original_clock=10000+1000*step/hz;
             if(probe().profile && probe().elapsed==24.f)set_feet(probe().profile->target.leading());
             if(probe().committed && probe().profile)
                 (*explicit_properties)[4]=probe().profile->target.relative==RelativeRidingStance::switch_stance;
+            if(push_window && probe().committed && !probe().reverse && probe().live_elapsed>=10.f) {
+                put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,6});
+                if(probe().live_elapsed<50.f)set_feet(initial.leading());
+            }
             observe_physics(local_owner,1.f/static_cast<float>(hz),false);
             auto graph=graph_job(job);
             if(interruption && !interrupted && probe().reverse && !probe().committed &&
@@ -738,11 +744,34 @@ int main() {
             }
             check(reflected_receipts && original_receipts,
                   "reflected retention and native handback have separate observed submission evidence");
+            if(push_window)check(probe().source.velocity[2]==6 && snapshot().velocity[2]==6 &&
+                  probe().rows[0].before.velocity[2]==4,
+                  "the bounded push window retains native acceleration and admits return from the later settled source");
             check((*explicit_properties)[1]==!relative && (*explicit_properties)[4]==relative &&
                   physical_lead(snapshot())==initial.leading(),"native property and measured foot fixture return to the original configuration");
         } else check(interrupted && probe().failed && !probe().round_trip_complete && graph_commits==1 && commits==1,
                      "source replacement, stale physics, wrong stance, clip refusal, owner loss and mode change cannot publish return completion");
         mode_on=false;cancel();tick();explicit_properties.reset();
+        put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    }
+    // The action interval must not excuse steering, inverted support, a
+    // changed native motion target or a push foot that never returns.
+    {
+        auto source=snapshot();source.owner=local_owner;source.state=100;source.known=true;
+        source.sequence=1;source.velocity={0,0,4};source.axis={0,0,1};source.up={0,1,0};
+        source.center={0,0,0};source.left={0,0,.3f};source.right={0,0,-.3f};source.motion_target=target;
+        auto current=source;current.velocity={0,0,6};std::swap(current.left,current.right);
+        check(push_frame(source,current) && push_return_ready(source,current),"push acceleration keeps a coherent measured return source");
+        current.left[1]=1;
+        check(push_frame(source,current) && !push_return_ready(source,current),"a moving push foot cannot admit the return clip");
+        for(unsigned fault_kind=0;fault_kind<4;++fault_kind) {
+            auto changed=source;
+            if(fault_kind==0)changed.axis={1,0,0};
+            if(fault_kind==1)changed.up={0,-1,0};
+            if(fault_kind==2)changed.motion_target.reset();
+            if(fault_kind==3)(*changed.motion_target)[10]=-1;
+            check(!push_frame(source,changed),"push window rejects board or motion convention changes");
+        }
     }
     // Exercise the shared production actuator's preconditions directly. No
     // invalid request may reach a native clip or publish an observed graph.

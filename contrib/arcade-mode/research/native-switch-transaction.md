@@ -3046,3 +3046,31 @@ The next informative native dependency is ordinary push continuation while the
 native pose is retained. It must observe graph/child ownership, native input
 propagation, physical configuration and a subsequent supported return. It must
 not compare normal push acceleration to a no-input constant-speed envelope.
+
+### Bounded push continuation uses the shared native owner
+
+The existing development-only round-trip command has an explicit push window.
+Its first retained destination lasts90 native ticks; the reverse retains30.
+The wall limit is5seconds. This interval permits only the native push foot and
+speed change: board axis/up, travel direction, local graph/child ownership and
+the rig motion-target convention remain checked. The return source must again
+have the observed destination foot lead and supported height. Failure to settle
+ends the trial; it does not extend the window or manufacture a return source.
+
+The original physics rows now retain the authenticated drive-enable mask and
+the existing input packet/context publication, plus original request words and
+mode. These answer the selected support/push-consumer dependencies. Unknown
+values and foreign views remain explicit. No input is emitted by this command;
+one ordinary push must come from the coordinated external hardware protocol.
+
+The actual diagnostic controller passes706,130 strict ASan/UBSan checks. The
+new cases retain modeled native acceleration and temporarily moving feet while
+rejecting side/inverted board frames, absent/changed motion targets and an
+unsettled return foot. Both preferences/source stances and30/60/120Hz are covered
+offline. This does not qualify native pushing or enable production RT.
+
+One consolidated Windows validation is now necessary: the shared production
+port, cleanup integration, support reader and bounded native push path change
+compiled runtime code, and the prior2447ce35 binary cannot exercise them.
+Existing targeted tests precede the runtime build; hardware follows only a
+verified artifact and coordinated handoff.
