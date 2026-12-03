@@ -2,13 +2,32 @@
 // Native animation/renderer execution remains an independent acceptance gate.
 #include "Extension/Plugins/plugin_game.h"
 #include "Extension/Skater/skater_animation.h"
+#include "Extension/Skater/control_observer.h"
+#include <limits>
 #include <iostream>
 #include <stdexcept>
+std::uint64_t GetTickCount64() { return 1000; }
+namespace dingosdk {
+NoBailSkater observed_owner{1,2,3,4,5}, current_owner=observed_owner;
+bool owner_available=true;
+bool no_bail_skater(NoBailSkater& out) noexcept { out=current_owner;return owner_available; }
+}
+namespace dingosdk::control_observer {
+bool available=true;
+skater_control::Frame original;
+bool start(std::uintptr_t) noexcept { return available; }
+skater_control::Sample sample(NoBailSkater& out) noexcept { out=observed_owner;return {}; }
+skater_control::Frame correlate(std::uint64_t,const NoBailSkater&,skater_control::Sample,skater_control::Correlation*) noexcept {
+    return original;
+}
+}
 namespace dingosdk::multiplayer {
 bool throwdown{};
 bool local_throwdown_active() { return throwdown; }
 }
 namespace dingosdk::skater_animation {
+std::optional<NativePose> seed;
+std::optional<NativePose> native_pose() { return seed; }
 std::optional<Play> active;
 std::optional<PlaybackFrame> sampled;
 std::uint64_t serial{}, ticket{};
@@ -42,6 +61,9 @@ std::optional<float> play_time() { return active ? std::optional(active->at) : s
 namespace dingosdk::plugins {
 class Bridge : public Game {
 public:
+    std::uintptr_t base_{1};
+    bool allowed{true};
+    bool input_allowed() override { return allowed; }
 @clip_bridge_state@
 @clip_bridge_methods@
 };
@@ -53,6 +75,43 @@ int main() {
     const auto check=[&](bool ok,const char* why) { ++checks; if(!ok)throw std::runtime_error(why); };
     try {
         plugins::Bridge bridge;
+        namespace observer=control_observer;
+        observer::original.valid=true;observer::original.owner={1,2,3,4,5};
+        observer::original.owner_generation=9007199254740993ULL;
+        observer::original.physics_step=9007199254740995ULL;observer::original.sampled_at=990;
+        check(!bridge.snapshot_clip(15),"missing native pose does not fabricate a clip");
+        player::seed=player::NativePose{};
+        player::seed->base=1;player::seed->entity=2;player::seed->sequence=9007199254740997ULL;
+        player::seed->age=.01;player::seed->joints.resize(anim_studio::skeleton_joints);
+        const auto snapshot=bridge.snapshot_clip(15);
+        check(snapshot && snapshot->clip->duration()==15 && snapshot->clip->times.size()==2,
+            "snapshot freezes a native pose into the existing clip format");
+        check(snapshot->sequence==9007199254740997ULL && snapshot->owner_episode==9007199254740993ULL &&
+            snapshot->step==9007199254740995ULL && snapshot->sampled_at==990 && snapshot->age==.01,
+            "snapshot retains original owner and independent animation receipt");
+        check(snapshot->clip->frames.size()==2*anim_studio::skeleton_joints &&
+            snapshot->clip->board.size()==2 && !player::active && !player::preparations,
+            "snapshot neither borrows playback nor removes board sample");
+        for(float duration : {0.f, -.1f, 16.f, std::numeric_limits<float>::quiet_NaN()})
+            check(!bridge.snapshot_clip(duration),"invalid snapshot duration");
+        bridge.allowed=false;check(!bridge.snapshot_clip(1),"focus loss refuses pose seed");bridge.allowed=true;
+        observer::available=false;check(!bridge.snapshot_clip(1),"observer unavailable");observer::available=true;
+        observer::original.valid=false;check(!bridge.snapshot_clip(1),"uncorrelated owner");observer::original.valid=true;
+        observer::original.owner.core=9;check(!bridge.snapshot_clip(1),"full owner identity matters");observer::original.owner.core=3;
+        current_owner.rig=9;check(!bridge.snapshot_clip(1),"owner changes during native pose read");current_owner=observed_owner;
+        owner_available=false;check(!bridge.snapshot_clip(1),"owner disappears during native read");owner_available=true;
+        player::seed->entity=9;check(!bridge.snapshot_clip(1),"foreign pose refused");player::seed->entity=2;
+        for(double age : {-.01,.15,std::numeric_limits<double>::quiet_NaN()}) {
+            player::seed->age=age;check(!bridge.snapshot_clip(1),"future or stale pose refused");
+        }
+        player::seed->age=.01;
+        player::seed->joints[5].position[0]=std::numeric_limits<float>::infinity();
+        check(!bridge.snapshot_clip(1),"nonfinite body refused");player::seed->joints[5]={};
+        player::seed->board.position[0]=std::numeric_limits<float>::infinity();
+        check(!bridge.snapshot_clip(1),"nonfinite board refused");player::seed->board={};
+        player::seed->joints.pop_back();check(!bridge.snapshot_clip(1),"incomplete pose refused");
+        check(snapshot->clip->frames.size()==2*anim_studio::skeleton_joints,
+            "native updates cannot mutate a returned clip");
         auto first=std::make_shared<anim_studio::Clip>();
         first->joints=1;first->times={0,1};first->frames.resize(2);
         auto second=std::make_shared<anim_studio::Clip>(*first);

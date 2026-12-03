@@ -121,6 +121,25 @@ preserved. Both processes are stopped and the hardware lease is revoked.
 Closure SHA256:
 76f47323022483fad47355d1f47cc6f39dc2374007b93c21e5e1c4fda8aee6ca.
 
+## Casper Luau and native-pose checkpoint
+
+Luau phase migration is committed in 6ede32256c9ec8697462f8cf5805d426ae23e3c2.
+All 5,040 admission/material/drag/selection and 8,820 original-step phase
+comparisons pass. Six-second holds remain supported; three seconds is only the
+acceptance minimum.
+
+The generic snapshot API now exposes the existing fresh pre-override native
+pose as an ordinary cached clip with independent animation/physics receipts.
+It validates complete owner continuity, freshness and finite body/board data,
+uses the existing animation permission and budgets, and takes no playback or
+recording slot. The extended actual-production bridge passes 43 checks; API and
+host-fixture compilation passes with warnings as errors. Full Windows host
+execution is pending. This is a source dependency, not Casper gameplay acceptance.
+
+Next connections remain live pose authoring, physical balance/drag and native
+scoring for Casper, plus physical query/plant/hold/rebound for Wallplants. Both
+must run in the standalone plugin with historical C++ mode OFF before owner testing.
+
 ## Controlled animation migration dependency
 
 The SDK now exposes its existing bounded clip player to Luau with exact

@@ -47,6 +47,10 @@ is now source-implemented for the Casper migration. Its Luau phase coordinator
 preserves entry, indefinite hold, exits, spin and renderer-acknowledged completion
 in 8,820 original-step comparisons. It is not yet connected to the live entry
 point, pose authoring, physical balance/drag or authoritative scoring.
+The SDK also supplies a bounded fresh native-pose snapshot for live seed
+preparation. It observes the body and board without taking the recording slot,
+starting playback or claiming physical support. Live preparation and physical
+execution remain to connect and native-test.
 These are development staging boundaries, not feature deferrals.
 
 Wallplants must preserve physical entry, planted hold, rebound, map-independent

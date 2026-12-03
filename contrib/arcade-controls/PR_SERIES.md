@@ -55,6 +55,13 @@ receipt for the current phase; a request alone earns no credit. Cleanup releases
 only its owned ticket and generated joined clip. These are offline phase results,
 not physical Casper or native scoring acceptance.
 
+The same animation dependency now includes a bounded native pose snapshot:
+read-only before overrides, correlated to a complete local owner, returned as an
+ordinary cached clip with separate animation and original physics receipts.
+It reuses the current permission, cache quota, call budget and observation lease;
+editors can use it without gameplay policy or a second recording slot. Production
+bridge checks pass; full Windows and native plugin validation remain pending.
+
 ## Architecture cover note
 
 Alternative control systems need physical input history and native action

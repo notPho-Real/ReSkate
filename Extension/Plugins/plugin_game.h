@@ -994,6 +994,15 @@ public:
                                   bool /*floor*/) {
         return unavailable;
     }
+    // A local native pose before overrides, frozen as an ordinary clip. The
+    // original physics receipt correlates ownership, not simultaneous sampling.
+    // No recording slot, playback lease or physical support is acquired.
+    struct PoseSnapshot {
+        ClipRef clip;
+        std::uint64_t sequence{}, owner_episode{}, step{}, sampled_at{};
+        double age{};
+    };
+    virtual std::optional<PoseSnapshot> snapshot_clip(float /*seconds*/) { return std::nullopt; }
     // Borrow only an idle native player. The existing 150 ms controlled lease
     // expires in native playback; updates retain its ticket and blend progress.
     // This owns rendered animation, never physical support or score authority.

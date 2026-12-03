@@ -1580,6 +1580,32 @@ struct WorldApi {
         plugin.clips_.emplace(name, std::move(clip));
         lua_pushlstring(L, name.data(), name.size());
     }
+    // snapshot([seconds]): a fresh pre-override local pose held in a new clip,
+    // plus {sequence, owner_episode, step, sampled_at, age}. Reading never starts
+    // playback or takes the recording slot. No sample yet returns nil and why.
+    static int animation_snapshot(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.snapshot");
+        const double seconds = luaL_optnumber(L, 1, 1);
+        if (!std::isfinite(seconds) || seconds < .01 || seconds > 15)
+            luaL_argerror(L, 1, "a duration from 0.01 to 15 seconds");
+        constexpr std::size_t bytes = 2 * (anim_studio::skeleton_joints + 1) * 40;
+        if (bytes > plugin.limits_.clip_bytes - std::min(plugin.clip_bytes_, plugin.limits_.clip_bytes))
+            return failed(L, "not enough room in the plugin's clip cache");
+        if (!within(plugin.services_.now_ms(), plugin.control_second_, plugin.controls_, Plugin::control_budget))
+            return failed(L, "asked more than 20 times in a second");
+        auto sample = game_of(plugin).snapshot_clip(static_cast<float>(seconds));
+        if (!sample || !sample->clip) return failed(L, "a fresh local native pose is unavailable");
+        keep_clip(L, plugin, "clip:" + std::to_string(++plugin.recordings_), std::move(sample->clip));
+        lua_createtable(L, 0, 5);
+        for (const auto& [name, value] : {std::pair{"sequence", sample->sequence},
+                {"owner_episode", sample->owner_episode}, {"step", sample->step}, {"sampled_at", sample->sampled_at}}) {
+            const auto text = std::to_string(value);
+            lua_pushlstring(L, text.data(), text.size());
+            lua_setfield(L, -2, name);
+        }
+        lua_pushnumber(L, sample->age); lua_setfield(L, -2, "age");
+        return 2;
+    }
     // join(destination, source, at[, seconds]): a new destination clip whose
     // lead-in starts at the sampled source pose. This prepares data only; it
     // neither starts playback nor grants physical support or an animation lease.
@@ -4344,7 +4370,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                    {"record", animation_record}, {"recorded", animation_recorded}, {"forget", animation_forget}, {"trick", animation_trick},
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
                                    {"sample", animation_sample}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
-                                   {"join", animation_join}, {"begin_controlled", animation_begin_controlled},
+                                   {"join", animation_join}, {"snapshot", animation_snapshot}, {"begin_controlled", animation_begin_controlled},
                                    {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
                                    {"end_controlled", animation_end_controlled},
                                    {"save", animation_save}, {"game_clips", animation_game_clips},

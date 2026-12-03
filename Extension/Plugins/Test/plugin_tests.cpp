@@ -1177,6 +1177,15 @@ struct FakeGame final : Game {
                         (at > 0 || paused ? std::format(" at {:.2f}{}", at, paused ? " paused" : "") : std::string{}) + (floor ? " floor" : ""));
         return {};
     }
+    bool snapshot_available=true;
+    std::optional<PoseSnapshot> snapshot_clip(float seconds) override {
+        calls.push_back("snapshot");
+        if (!snapshot_available) return std::nullopt;
+        auto clip=std::make_shared<dingosdk::anim_studio::Clip>();
+        clip->joints=dingosdk::anim_studio::skeleton_joints;
+        clip->times={0,seconds};clip->frames.resize(2*clip->joints);clip->board.resize(2);
+        return PoseSnapshot{clip,9007199254740993ULL,9007199254740995ULL,9007199254740997ULL,9007199254740999ULL,.01};
+    }
     std::string leased_clip_owner;
     std::uint64_t leased_clip_ticket{}, next_clip_ticket{9007199254740993ULL};
     ClipRef leased_clip;
@@ -10056,6 +10065,50 @@ void plugins_animate_the_skater() {
     running(host, "dancer", environment);
 }
 
+void plugins_snapshot_native_animation() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    const std::string main=R"(
+        local a=reskate.animation
+        reskate.console.command("snapshot", "sample", function()
+            for _,seconds in {0,-1,16,math.huge,0/0} do
+                assert(not pcall(a.snapshot,seconds),"bounded duration")
+            end
+            for i=1,20 do
+                local clip,sample=assert(a.snapshot(15))
+                assert(sample.sequence=="9007199254740993" and sample.owner_episode=="9007199254740995")
+                assert(sample.step=="9007199254740997" and sample.sampled_at=="9007199254740999" and sample.age==.01)
+                local info=a.info(clip)
+                assert(info.duration==15 and info.frames==2 and info.board)
+                assert(a.sample(clip,"board",0).scale==1)
+                a.forget(clip)
+                assert(not pcall(a.info,clip),"snapshot follows ordinary clip lifetime")
+            end
+            local clip,why=a.snapshot()
+            assert(clip==nil and why:find("20 times"),"bounded sampling")
+            reskate.log("snapshot passed")
+        end)
+        reskate.console.command("missing", "unavailable", function()
+            local clip,why=a.snapshot()
+            assert(clip==nil and why:find("unavailable"),"no fabricated pose")
+            reskate.log("missing passed")
+        end)
+    )";
+    host.apply({package("snapshot", {{manifest_file,manifest(R"("console", "skater.animation")")},{"plugin/main.lua",main}})});
+    host.run_console("snapshot");
+    check(environment.logged("[snapshot] snapshot passed"),"snapshot format, duration and budget\n"+environment.all());
+    environment.now+=1001;environment.fake.snapshot_available=false;
+    host.run_console("missing");
+    check(environment.logged("[snapshot] missing passed"),"missing native snapshot\n"+environment.all());
+    const auto calls=std::count(environment.fake.calls.begin(),environment.fake.calls.end(),"snapshot");
+    host.apply({package("denied", {{manifest_file,manifest(R"("console")")},{"plugin/main.lua",R"(
+        assert(not pcall(reskate.animation.snapshot),"animation permission required")
+        reskate.log("snapshot denied")
+    )"}})});
+    check(environment.logged("[denied] snapshot denied") && std::count(environment.fake.calls.begin(),environment.fake.calls.end(),"snapshot")==calls,
+        "snapshot permission denial precedes native read\n"+environment.all());
+}
+
 void plugins_borrow_controlled_animation() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -11501,6 +11554,7 @@ int main() {
         run(plugins_server_copies_see_roles);
         run(plugins_server_copies_show_cards_and_polls);
         run(plugins_animate_the_skater);
+        run(plugins_snapshot_native_animation);
         run(plugins_borrow_controlled_animation);
         run(plugins_preload_clips_and_sounds);
         run(plugins_play_their_own_sounds);

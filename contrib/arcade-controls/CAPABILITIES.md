@@ -157,6 +157,32 @@ units compile locally. Permission, exact-token, argument, budget and host-unload
 fixtures are added; full Windows fixture execution is pending. This is a Casper
 migration dependency, not standalone Casper gameplay acceptance.
 
+## Native pose snapshot dependency
+
+`reskate.animation.snapshot([seconds])` reuses the native pre-override pose reader
+under the existing `skater.animation` permission. It returns an ordinary cached
+clip and `{sequence, owner_episode, step, sampled_at, age}`, or nil and a reason.
+The clip holds the sampled body and board for 0.01–15 seconds (default 1); this
+duration does not start playback or grant a physical hold. All identity/timestamp
+integers are exact decimal strings; age is seconds at the read.
+
+The receipt correlates the original physics owner with a separately evaluated
+animation sample; it does not assert simultaneous sampling or Manual support.
+Freshness, complete local ownership, finite joints and the post-read owner check
+are mandatory. Focus loss, stale/missing data or owner replacement refuses the
+sample. The observer expires independently; no recording slot is taken.
+Snapshots share the existing 20-per-second control-call budget and clip-memory
+quota. `animation.forget` and plugin unload release their cached data. No native
+address, memory writer, physical support or scoring authority is exposed.
+
+An editor can sample a current pose, inspect or edit the resulting clip using
+existing APIs, then forget it. Casper uses this dependency to avoid freezing a
+cached pre-Manual or pushing pose; its live preparation and physical connection
+remain to wire. The actual production bridge now passes 43 checks, including
+owner replacement, nonfinite/incomplete poses and independent clip lifetime.
+The API and plugin host fixture compile with warnings as errors. Full Windows
+host execution and native plugin use remain pending.
+
 ## Capability matrix
 
 A = reuse upstream; B = missing reusable native capability; C = plugin policy;

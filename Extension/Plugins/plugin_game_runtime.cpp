@@ -1744,6 +1744,32 @@ public:
             return nullptr;
         }
     }
+    std::optional<PoseSnapshot> snapshot_clip(float seconds) override {
+        if (!std::isfinite(seconds) || seconds < .01f || seconds > 15 ||
+            !input_allowed() || !control_observer::start(base_)) return std::nullopt;
+        NoBailSkater owner{}, after{};
+        const auto current = control_observer::sample(owner);
+        const auto now = GetTickCount64();
+        const auto original = control_observer::correlate(now, owner, current);
+        if (!original.valid || !original.owner_generation || !original.physics_step ||
+            original.owner != skater_control::Owner{owner.base, owner.entity, owner.core, owner.context, owner.rig})
+            return std::nullopt;
+        const auto sample = skater_animation::native_pose();
+        if (!sample || !sample->sequence || sample->base != owner.base || sample->entity != owner.entity ||
+            !std::isfinite(sample->age) || sample->age < 0 || sample->age >= .15 ||
+            sample->joints.size() != anim_studio::skeleton_joints || !anim_studio::finite(sample->board) ||
+            !std::all_of(sample->joints.begin(), sample->joints.end(),
+                [](const auto& joint) { return anim_studio::finite(joint); }) ||
+            !no_bail_skater(after) || after != owner) return std::nullopt;
+        auto clip = std::make_shared<anim_studio::Clip>();
+        clip->joints = static_cast<std::uint32_t>(sample->joints.size());
+        clip->times = {0, seconds};
+        clip->frames = sample->joints;
+        clip->frames.insert(clip->frames.end(), sample->joints.begin(), sample->joints.end());
+        clip->board = {sample->board, sample->board};
+        return PoseSnapshot{std::move(clip), sample->sequence, original.owner_generation,
+            original.physics_step, original.sampled_at, sample->age};
+    }
     std::string play_clip(std::string_view plugin, ClipRef clip, float speed, float blend, bool loop, float at, bool paused, bool floor) override {
         if (multiplayer::local_throwdown_active()) return "not while a throwdown runs";
         if (controlled_clip_ && controlled_clip_->plugin != plugin &&
