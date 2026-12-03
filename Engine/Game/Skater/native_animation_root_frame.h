@@ -2,6 +2,7 @@
 #include "Engine/Game/Build/20260929/animation_root_frame.h"
 #include "Engine/Game/Skater/native_animation_tag_binding.h"
 #include <cmath>
+#include <bit>
 
 namespace dingosdk {
 // Evaluated animation coordinates, never physical board orientation or stance.
@@ -11,7 +12,20 @@ struct NativeAnimationRootFrame {
     std::int32_t root{},parent{},count{},mapping_count{};
     Transform evaluated{},parent_frame{},calibrated{},calibration{};
     std::array<float,3> local_x{},local_y{},local_z{};
-    bool operator==(const NativeAnimationRootFrame&) const=default;
+    bool operator==(const NativeAnimationRootFrame& other) const noexcept {
+        // Preserve and compare all observed bits, including non-coordinate
+        // SIMD lanes. Floating equality would reject an unchanged NaN lane.
+        const auto same=[](const Transform& a,const Transform& b) {
+            return std::bit_cast<std::array<std::uint32_t,16>>(a)==
+                std::bit_cast<std::array<std::uint32_t,16>>(b);
+        };
+        return skeleton==other.skeleton && records==other.records && record==other.record &&
+            view==other.view && matrices==other.matrices && parent_node==other.parent_node &&
+            root==other.root && parent==other.parent && count==other.count && mapping_count==other.mapping_count &&
+            same(evaluated,other.evaluated) && same(parent_frame,other.parent_frame) &&
+            same(calibrated,other.calibrated) && same(calibration,other.calibration) &&
+            local_x==other.local_x && local_y==other.local_y && local_z==other.local_z;
+    }
 };
 template<class Reader,class Current>
 std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
@@ -25,7 +39,13 @@ std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
         if(!read(base+pin.rva,bytes) || bytes!=pin.bytes)return std::nullopt;
     }
     const auto transform=[](const Transform& value) {
-        for(float v:value)if(!std::isfinite(v) || std::abs(v)>=100000)return false;
+        // Match Engine/Game/Abi/linear_transform.h: only XYZ are spatial
+        // components.476F370 likewise broadcasts XYZ into its calibration
+        // product; its fourth lanes do not contribute to these coordinates.
+        for(unsigned row=0;row<4;++row)for(unsigned column=0;column<3;++column) {
+            const float v=value[row*4+column];
+            if(!std::isfinite(v) || std::abs(v)>=100000)return false;
+        }
         for(unsigned i=0;i<3;++i)for(unsigned j=0;j<=i;++j) {
             float dot{};
             for(unsigned k=0;k<3;++k)dot+=value[i*4+k]*value[j*4+k];

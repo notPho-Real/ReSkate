@@ -101,6 +101,34 @@ void animation_root_frames() {
             }
             check(!read_native_animation_root_frame(read,[]{return true;},base,core,rig));
         }
+        // Exercise every spatial and non-coordinate lane independently.
+        // An unchanged fourth-lane payload is preserved, never interpreted.
+        for(const auto address:{matrices+380*a::transform_size,matrices+2*a::transform_size,
+                                rig+a::inverse_calibration,rig+a::calibrated_root})
+            for(unsigned lane=0;lane<16;++lane)
+                for(float nonfinite:{std::numeric_limits<float>::quiet_NaN(),
+                                     std::numeric_limits<float>::infinity(),
+                                     -std::numeric_limits<float>::infinity()}) {
+                    memory=original;Transform value{};check(memory.read(address,value));
+                    value[lane]=nonfinite;memory.put(address,value);
+                    const auto observed=read_native_animation_root_frame(read,[]{return true;},base,core,rig);
+                    check(observed.has_value()==(lane%4==3));
+                    if(observed) {
+                        const auto& actual=address==rig+a::inverse_calibration?observed->calibration:
+                            address==rig+a::calibrated_root?observed->calibrated:
+                            address==matrices+380*a::transform_size?observed->evaluated:observed->parent_frame;
+                        check(std::bit_cast<std::uint32_t>(actual[lane])==std::bit_cast<std::uint32_t>(nonfinite));
+                    }
+                }
+        memory=original;unsigned padding_reads{};
+        check(!read_native_animation_root_frame([&](auto address,auto& value) {
+            if(address==rig+a::inverse_calibration) {
+                auto changed=identity;
+                changed[3]=std::bit_cast<float>(std::uint32_t{0x7fc00001}+padding_reads++);
+                memory.put(address,changed);
+            }
+            return memory.read(address,value);
+        },[]{return true;},base,core,rig));
         memory=original;unsigned reads{};
         check(!read_native_animation_root_frame([&](auto address,auto& value) {
             if(address==rig+a::root_index && ++reads==2)

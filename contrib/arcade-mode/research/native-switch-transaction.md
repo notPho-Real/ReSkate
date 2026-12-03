@@ -3341,3 +3341,20 @@ score pack and inactive plugin metadata. All230 rollback sets remain and both
 processes are stopped. Shared transport authority is revoked. Closure SHA256:
 1f59ddb113f25738bcdf0a924b262e45a8f719e7938a86827b624d2693abfe64.
 Core owns the following AC14 session; Switch work continues offline.
+
+The existing Engine/Game/Abi/linear_transform.h supplies the missing component
+qualification: the fourth SIMD lanes are not spatial coordinates.476F370's
+calibration product likewise broadcasts only XYZ into its geometric output.
+The reader now validates all12 spatial components and preserves all16 raw
+lanes. Snapshot equality compares transform bits, so an unchanged NaN in a
+fourth lane does not invalidate otherwise valid geometry; a changed payload
+still rejects the snapshot. Nonfinite XYZ, orthogonality, calibration, owner,
+allocation and coherence checks remain enforced at their original bounds.
+This does not establish which component caused the failed S32 serialization.
+
+The expanded strict ASan/UBSan regression passes4,222 checks, covering NaN and
+both infinities in every component of all four observed transforms, preservation
+of non-coordinate payloads and changes between reads.101 offline snapshot-helper
+checks also pass; failed spatial reads retain raw bytes and explicit nonfinite
+markers. Core has been offered one bounded read-only snapshot during AC14 if it
+fits its session; Switch retains no concurrent hardware access.
