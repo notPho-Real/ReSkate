@@ -4,6 +4,7 @@
 #include "arcade_stance_physics.h"
 #include "arcade_stance_animation.h"
 #include "arcade_stance_jobs.h"
+#include "arcade_stance_support.h"
 #include "arcade_stance_pose_probe.h"
 #include "Extension/Progression/local_entitlement_trigger_runtime.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -59,7 +60,7 @@ void release_contacts() noexcept {
 struct NativeStancePort {
     mutable std::mutex animation_mutex;
     StanceAnimationTransaction<> animation;
-    std::atomic<bool> watching{},owned{},ready{};
+    std::atomic<bool> watching{},owned{},ready{},support_ready{};
     struct Source {
         NoBailSkater skater{};
         StancePoseProfile profile{};
@@ -83,11 +84,11 @@ struct NativeStancePort {
     std::uint64_t foreign_views{};
     StanceRestorationBinding restoration;
     StanceNativeOperations operations() const noexcept {
-        // S29 qualifies the bounded Regular animation transaction. Physical
-        // support and downstream consumer contracts are still independent
-        // gates; passive properties cannot silently grant either capability.
+        // Native support combines original contacts and authenticated solver
+        // ownership. Downstream consumers remain an independent unavailable
+        // gate; passive animation properties cannot qualify them.
         const bool connected=ready.load(std::memory_order_acquire);
-        return {connected,connected,connected,connected,connected,false,false,2000,1000};
+        return {connected,connected,connected,connected,connected,support_ready.load(std::memory_order_acquire),false,2000,1000};
     }
     StanceTransactionFrame physical_frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now,bool cleanup=false) const noexcept {
         StanceTransactionFrame result;result.native=native;
@@ -121,11 +122,12 @@ struct NativeStancePort {
                 result.physical.motion_target_known=true;
             }
             result.physical.rigid_body_pose_known=true;result.physical.board_reference_known=true;
+            result.physical.native_support=stance_riding_support(skater,native,*pose,result.board_contact,now);
         }
         // These are authenticated rigid-body transforms, including the fixed
         // board reference8 and hips bone basis. They do not name anatomical
-        // forward or nose/tail. Support and native stance/consumer authority
-        // still require independent evidence and remain unavailable.
+        // forward or nose/tail. Contact/solver support is distinct from the
+        // physical endpoint and the still-unqualified downstream consumers.
         return result;
     }
     StanceTransactionFrame frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now) const noexcept {
@@ -832,6 +834,7 @@ void tick(std::uintptr_t base,bool gameplay) noexcept {
             if(contact_subscription)contact_owner=owner;
         }
         if(!physical_permitted)clear_physics();
+        native_port.support_ready.store(contacts_ready && drive_reader.available(base),std::memory_order_release);
     }
     native_port.poll_worker();
     if(!permitted)

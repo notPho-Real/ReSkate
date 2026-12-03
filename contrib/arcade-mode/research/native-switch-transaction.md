@@ -3024,3 +3024,25 @@ Source/support and downstream interpretation remain explicitly unavailable in
 the production capability gate. S29 remains the bounded Regular native result.
 Windows validation of this integrated port and native action/Goofy/OFF acceptance
 are outstanding. No new hardware session has been opened.
+
+### Coherent native riding support is a separate measured predicate
+
+The production support interface now combines the existing original-step board
+surface contact with authenticated current hips, foot and toe solver ownership.
+It requires enabled native joints, exact local owner/physics-step identity,
+fresh contact and a contact normal aligned with the physical board up axis.
+A side collision, disabled limb drive or stale contact remains unavailable.
+This is coherent board/solver support, not a claim of measured sole collision
+or force; physical lead, ankle height and travel remain separate endpoint checks.
+
+The actual production adapter passes296 strict ASan/UBSan checks, including
+positive support and each disabled joint/invalid-normal counterexample. This
+test now reads current native headers directly, without historical portable
+header copies. The new predicate still needs native observation through the
+selected trajectory and resulting actions. Downstream consumer qualification
+remains unavailable; production RT remains gated.
+
+The next informative native dependency is ordinary push continuation while the
+native pose is retained. It must observe graph/child ownership, native input
+propagation, physical configuration and a subsequent supported return. It must
+not compare normal push acceleration to a no-input constant-speed envelope.

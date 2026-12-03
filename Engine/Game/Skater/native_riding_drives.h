@@ -27,6 +27,7 @@ class NativeRidingDriveReader {
     std::uintptr_t base_{};
     bool attempted_{};
 public:
+    bool available(std::uintptr_t base) const noexcept {return base_ && base_==base;}
     template<class Reader>
     bool bind(Reader&& read,std::uintptr_t base) noexcept {
         namespace a=game::build::v20260929::riding_drives;

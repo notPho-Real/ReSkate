@@ -288,6 +288,30 @@ void physical_source_checks() {
     check(!native_port.frame(owner,landing,landing.sampled_at).pose_clock.generation &&
           !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),
           "a cleanup receipt from another callback cannot authorize native pose renewal");
+    tick(owner.base,true);
+    contact.contacts[0].normal={0,1,0};
+    ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;
+    contact.sampled_at=landing.sampled_at;
+    observe_physics(owner,landing,true,1.f/60);
+    const auto supported=native_port.frame(owner,landing,landing.sampled_at);
+    check(supported.physical.native_support && supported.physical.valid() &&
+          !supported.stance_authoritative && !supported.interpretation_authoritative && !available(),
+          "actual port joins native board contact and current enabled riding drives without fabricating stance or trick acceptance");
+    for(unsigned joint=0;joint<5;++joint) {
+        put(joint_enabled,0,static_cast<std::uint8_t>(31u&~(1u<<joint)));
+        ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;
+        observe_physics(owner,landing,true,1.f/60);
+        check(!native_port.frame(owner,landing,landing.sampled_at).physical.native_support,
+              "disabled native hips, foot or toe solver ownership cannot grant riding support");
+    }
+    put(joint_enabled,0,std::uint8_t{31});
+    for(const auto normal:std::array<std::array<float,3>,4>{{{1,0,0},{0,-1,0},{0,0,0},{0,10,0}}}) {
+        contact.contacts[0].normal=normal;
+        ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;
+        observe_physics(owner,landing,true,1.f/60);
+        check(!native_port.frame(owner,landing,landing.sampled_at).physical.native_support,
+              "side, inverted, missing and invalid normals cannot substitute board-surface support");
+    }
     cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token &&
                    !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at) &&
                    !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),
