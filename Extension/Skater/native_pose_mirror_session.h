@@ -20,9 +20,10 @@ struct MirrorPoseTransitionReceipt {
 // the latest original-physics observation renews a short execution lease.
 //
 // The graph's desired mirroring and its child's evaluation basis are distinct.
-// Reapplying reflection after native evaluation adopted the destination basis
-// would undo the requested configuration. Unknown/replaced children refuse;
-// their pose convention cannot be inferred from the requested graph flag.
+// The observed child can itself retain a separate construction basis. A changed
+// node evaluation value cannot prove that child adopted a new physical pose.
+// Unknown/replaced children or evaluation conventions refuse. Original handback
+// requires the explicit opposite transaction and its physical endpoint.
 class MirrorPoseSession {
     NoBailSkater owner_{};
     NativeStateFlowMirrorBinding binding_{};
@@ -72,12 +73,8 @@ public:
     // Foreign graph observations remain the caller's explicit unattributed
     // evidence; they must not be passed here as this owner's graph.
     bool observe_graph(const Job& job,const NativeStateFlowMirrorBinding& observed,std::uint64_t now) noexcept {
-        auto expected=binding_;
-        // Native evaluation may take over mirroring on the SAME child. The
-        // owning graph/node/child and target must remain independently known.
-        expected.evaluation_mirrored=observed.evaluation_mirrored;
         if(!owns(job) || !fresh(now) || !job.serial || job.serial<graph_job_ ||
-           !same_graph(expected,observed)) {withdraw();return false;}
+           !same_graph(binding_,observed)) {withdraw();return false;}
         binding_=observed;graph_job_=job.serial;return true;
     }
     // A return clip starts from this owned configuration. Both alternatives

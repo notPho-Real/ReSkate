@@ -238,7 +238,9 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
         if(p.profile)p.mirrored=p.profile->clip_mirrored();
     }
     if(owned && !p.graph_source_known && p.elapsed==0 && !p.restore_only &&
-       (!p.round_trip || p.profile) && p.source_matches(riding_properties_at(graph.job),row.job_view)) {
+       (!p.round_trip || p.profile) && (!p.round_trip || p.reverse ||
+       row.binding->mirrored==row.binding->evaluation_mirrored) &&
+       p.source_matches(riding_properties_at(graph.job),row.job_view)) {
         // Retain identity and the observed source value only. Never dereference
         // this controller outside a later independently authenticated callback.
         p.source_graph=row.observed.controller;p.source_graph_mirrored=row.binding->mirrored;

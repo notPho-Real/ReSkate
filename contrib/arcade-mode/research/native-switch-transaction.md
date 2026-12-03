@@ -2724,3 +2724,26 @@ current-owner readback and retired scope when native evaluation owns the returne
 basis. An empty reflection receipt cannot stand in for that original path.
 The actual-controller regression now passes309,672 sanitizer checks; both
 reflected and original routes expose distinct real return receipts.
+
+### Observed child mirroring contract and conservative lease correction
+
+S27's actual child table618CA18 is the mirrorable wrapper constructed at10E5300.
+Its query10E8B40 returns its+58 interface for77C7888E. That interface's slot10
+is E77780: it stores the requested value at wrapper+70 and forwards through the
+child+68 interface. The wrapper evaluator10EE290 instead scopes wrapper+71 and
+uses+72 to select its native mirror pose operation. These construction values
+are distinct from both requested mirror values and the parent node's AF byte.
+
+This closes why changing the graph does not by itself establish physical
+takeover. No wrapper memory write is added. The generic pose lease now refuses
+a changed node evaluation convention even with the same child: that change
+cannot prove the wrapper's separate pose convention. The first bounded return
+admission also requires the observed graph and node construction values to
+agree; an explicit verified reverse transaction remains the handback route.
+
+The correction passes23,073 stance and309,672 actual-controller sanitizer
+checks. It is an offline descendant of the exact c6068d5f Windows candidate.
+The S28 native protocol requires the same graph/child and unchanged evaluation
+basis throughout, so it can characterize that candidate's existing return path
+without claiming the later refusal correction was compiled into its DLL.
+The next production candidate must include and Windows-validate the correction.

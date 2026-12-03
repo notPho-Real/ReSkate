@@ -37,8 +37,6 @@ inline unsigned run() {
             check(session.renew(job,step+1,now,now),"fresh original physics renews the short pose lease");
             check(session.renew(job,step+1,now,now),"duplicate poll does not change the source token");
             auto graph=commit.after;graph.context+=step*8;
-            // A same-child native basis change stops the extra reflection.
-            if(step>hz/2)graph.evaluation_mirrored=graph.mirrored;
             check(session.observe_graph(job,graph,now),"each job independently authenticates its graph and child");
             Original original;
             const auto receipt=session.submit(job,original,now,[&](Submission& output) {
@@ -48,10 +46,10 @@ inline unsigned run() {
             });
             check(receipt.current && receipt.retired && original.calls==1,
                 "persistent pose ownership submits once and retires all per-job native ownership");
-            check(receipt.route==(step<=hz/2?MirrorPoseRoute::reflected:MirrorPoseRoute::original),
+            check(receipt.route==(MirrorPoseRoute::reflected),
                 "desired graph mirror and actual evaluation basis choose the physical operation");
         }
-        check(reflected==hz/2,"native basis takeover never receives a second reflection");
+        check(reflected==hz,"only independently owned native jobs retain the reflected physical configuration");
         session.withdraw();
         check(!session.active(),"withdrawal closes future composition without a native write");
         auto reverse=commitment(2,!source);job.serial+=1;
@@ -103,6 +101,13 @@ inline unsigned run() {
         check(!session.renew(job,2,1200,1200) && !session.active(),
             "a new physics sample cannot revive an expired pose owner");
     }
+    {
+        MirrorPoseSession session;const auto job=make_job(1);const auto commit=commitment(1,false);
+        check(session.adopt(job,commit,1,1000,1000),"basis-change fixture owns the original child");
+        auto changed=commit.after;changed.evaluation_mirrored=changed.mirrored;
+        check(!session.observe_graph(job,changed,1000) && !session.active(),
+              "a node flag change cannot prove the child's separate construction basis or physical handback");
+    }
     for(unsigned fault=0;fault<6;++fault) {
         MirrorPoseSession session;const auto job=make_job(1);const auto commit=commitment(1,false);
         check(session.adopt(job,commit,1,1000,1000),"submission fixture acquires owner");
@@ -116,9 +121,12 @@ inline unsigned run() {
             "failed native composition or post-return owner loss cannot retain the pose lease");
     }
     for(bool native_basis:{false,true})for(unsigned fault=0;fault<7;++fault) {
-        MirrorPoseSession session;const auto job=make_job(1);const auto commit=commitment(1,false);
+        MirrorPoseSession session;const auto job=make_job(1);auto commit=commitment(1,native_basis);
+        // Original-route receipt represents the explicit verified return to
+        // the unchanged construction basis, not a changed evaluation flag.
+        commit.before.evaluation_mirrored=commit.after.evaluation_mirrored=false;
         check(session.adopt(job,commit,1,1000,1000),"reverse fixture starts with a verified owned configuration");
-        auto graph=commit.after;graph.evaluation_mirrored=native_basis;
+        const auto graph=commit.after;
         check(session.observe_graph(job,graph,1000),"reverse source authenticates the current evaluation basis");
         Original original;unsigned direct{},reflected{};
         const auto clip=[&](Submission& destination) {
