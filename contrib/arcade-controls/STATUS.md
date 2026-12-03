@@ -135,7 +135,10 @@ fixtures pass. The plugin query/plant/rebound connection is still required.
 
 Luau phase migration is committed in 6ede32256c9ec8697462f8cf5805d426ae23e3c2.
 All 5,040 admission/material/drag/selection and 8,820 original-step phase
-comparisons pass. Six-second holds remain supported; three seconds is only the
+comparisons pass. The Luau coordinator also preserves the existing supported
+hold when native exit-clip preparation refuses or throws, matching the retained
+C++ exception boundary. Focused actual-Luau regressions pass without a runtime
+rebuild or another hardware trial. Six-second holds remain supported; three seconds is only the
 acceptance minimum.
 
 The generic snapshot API now exposes the existing fresh pre-override native
@@ -168,8 +171,18 @@ and Deck packaging. It skipped full integration tests and release eligibility;
 the corrected host fixture still needs that gate. Runtime artifact 15688104156
 and Deck artifact 15688435207 are development outputs, not owner candidates.
 
-The new snapshot and generic native contact-continuity changes are batched for
-a full integration run. No hardware trial is needed for this extraction alone.
+The new snapshot and generic native contact-continuity changes are batched in
+9746b73f5f9b69d3e4a1b64bfe7888e20159ecbe, full integration CI 47041350840.
+Runtime compilation, targeted and portable checks have passed; the complete
+Windows integration suite and packaging are still running. No hardware trial
+is needed for this extraction alone.
+
+The preserved 5ad94f9d development DLL is 50,177,536 bytes, SHA256
+729d071293ab6e2e32802d0c44d262d293755a917df490615615914c2b139d31.
+Installer SHA256: 85fb80073faf06b888a313d43aa7b55e8de3e13ef142ef22a395e3a367d678e5.
+Archive hashes, source provenance, all 804 gameplay-fingerprint inputs and
+embedded installer DLL equality are independently verified. This build is
+not installed or native-accepted; AC12 remains the latest native-tested pairing.
 
 Casper branch selection is now in Luau too: Manual entry, held flip exit and
 direct return preserve the retained branch/context/generation checks. The actual

@@ -88,3 +88,39 @@ do
     assert(not phase:step(row.context,row.seconds,{0,0,5}).admitted and phase.phase=="manual")
     assert(releases==2,"lost playback cannot continue physical proposals")
 end
+
+-- A native clip-cache or authoring refusal does not cancel the existing hold.
+do
+    local stops,forgets=0,0
+    local api={
+        begin_controlled=function() return "1" end,
+        controlled_frame=function() return {sequence="1",current_clip=true,at=1} end,
+        step_controlled=function() return true end,
+        end_controlled=function() stops+=1 end,
+        join=function() error("clip cache exhausted") end,
+        forget=function() forgets+=1 end,
+    }
+    local phase=Phase.new(api)
+    local c=cases.clock[1].context
+    local clips={entry={handle="entry",duration=15,frames=2,joints=1},
+        flip_exit={handle="flip",duration=.5,frames=2,joints=1}}
+    local function request(context,action,variant,branch)
+        local n=context.native
+        return {action=action,variant=variant,balance_origin=branch,context="balance",
+            owner_episode=n.owner_episode,contact_revision=n.contact_revision,action_revision=n.action_revision}
+    end
+    assert(phase:request(c,request(c,"balance_branch_one",2,0),clips))
+    for i=1,20 do
+        local row=cases.clock[1].events[i]
+        assert(phase:step(row.context,row.seconds,{0,0,5}).admitted)
+        c=row.context
+    end
+    assert(phase.phase=="hold")
+    for _,prepare in {function() error("clip cache exhausted") end,function() return nil end} do
+        api.join=prepare
+        local ok,why=phase:request(c,request(c,"balance_variant",42,2),clips)
+        assert(not ok and why=="unsupported" and phase.phase=="hold" and phase.ticket=="1")
+        assert(stops==0 and forgets==0,"refused preparation leaves the live hold untouched")
+    end
+    phase:cancel();assert(stops==1)
+end

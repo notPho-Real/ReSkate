@@ -96,8 +96,11 @@ function Phase:request(context,request,clips)
     if chosen~="entry" then
         if not self:observe(context) then return false,"cancelled" end
         -- Existing native clip joining preserves the incoming rendered pose.
-        next_clip=self.animation.join(handle,self.clips.entry.handle,self.at)
-        if not next_clip then return false,"unsupported" end
+        local prepared,joined=pcall(self.animation.join,handle,self.clips.entry.handle,self.at)
+        -- A refused authored exit must leave the current supported hold intact,
+        -- matching the retained native phase builder's exception boundary.
+        if not prepared or not joined then return false,"unsupported" end
+        next_clip=joined
     end
     if chosen=="entry" then
         self:cancel()
