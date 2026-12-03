@@ -1,6 +1,7 @@
 #include "arcade_stance_pose_probe.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "arcade_mode.h"
+#include "arcade_stance_contacts.h"
 #include "Extension/Skater/native_animation_jobs.h"
 #include "Extension/Skater/skater_physics.h"
 #include "Engine/Game/Skater/native_riding_pose.h"
@@ -22,11 +23,17 @@ struct Physical {
     std::array<float,3> left{},right{},velocity{},axis{},center{},hips_axis_z{},up{};
     std::optional<NativeRidingPose::Transform> motion_target;
     std::optional<NativeRidingTargets> foot_targets;
+    std::optional<StanceBoardContactObservation> board_contact;
+    std::uint64_t contact_reader{};
     NoBailSkater owner{};
     std::uint64_t at{},sequence{};
     std::uint32_t state{};
     bool known{};
 };
+std::atomic<std::uint64_t> contact_reader{};
+void release_contact_reader() noexcept {
+    native_contacts::release(contact_reader.exchange(0,std::memory_order_acq_rel));
+}
 struct Observation {std::mutex mutex;Physical latest{};std::uint64_t sequence{};};
 Observation& observation(){static auto* value=new Observation;return *value;}
 Physical snapshot() noexcept {
@@ -294,7 +301,16 @@ void observe_physics(const NoBailSkater& owner,float seconds,bool wipeout) noexc
             value.known=false;
     }
     auto& source=observation();std::lock_guard lock(source.mutex);
-    value.sequence=++source.sequence;source.latest=value;
+    value.sequence=++source.sequence;
+    value.contact_reader=contact_reader.load(std::memory_order_acquire);
+    if(value.known && value.contact_reader) {
+        const auto contacts=native_contacts::riding_support(value.contact_reader,owner,value.at);
+        value.board_contact=observe_stance_board_contact(contacts,
+            {owner,value.sequence,value.at,value.state,GetCurrentThreadId(),seconds});
+        // A retired subscription cannot attach a late receipt to this step.
+        if(value.contact_reader!=contact_reader.load(std::memory_order_acquire))value.board_contact.reset();
+    }
+    source.latest=value;
 }
 bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude_trajectory,bool authored_channels_only,bool convert_parent,bool commit_endpoint) noexcept {
     if(!strength){cancel();return true;}
@@ -303,9 +319,15 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
        !native_animation_jobs::level_available())return false;
     const auto admission=snapshot();
     NoBailSkater owner{};if(!no_bail_skater(owner) || !riding(owner,admission,GetTickCount64()))return false;
+    // Hook installation can synchronize native workers. Hold no transaction
+    // or physical-publication lock while preparing this shared read-only service.
+    if(commit_endpoint && !native_contacts::start(owner.base))return false;
     auto& p=probe();std::lock_guard lock(p.mutex);
     if(p.pending || !p.sampler.empty() || (commit_endpoint && (!p.publisher.available() || p.commit_quarantined)) ||
        !native_animation_jobs::start(owner.base,{interested,visit}))return false;
+    const auto subscription=commit_endpoint?native_contacts::acquire():0;
+    if(commit_endpoint && !subscription)return false;
+    contact_reader.store(subscription,std::memory_order_release);
     p.owner=owner;p.started=GetTickCount64();++p.epoch;p.level=0;p.admitted_step=admission.sequence;
     p.elapsed=0;p.strength=static_cast<float>(strength)/100.f;p.mirrored=mirrored;p.preserve_trajectory=preserve_trajectory;p.exclude_trajectory=exclude_trajectory;p.authored_channels_only=authored_channels_only;p.convert_parent=convert_parent;
     p.count=p.drained=0;p.dropped=0;
@@ -323,7 +345,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
 void cancel() noexcept {
     auto& p=probe();p.until.store(0,std::memory_order_release);
     // Waiting here pairs OFF with any in-flight native submission and release.
-    std::lock_guard lock(p.mutex);p.restore_only=true;if(p.pending)p.cancelled=true;
+    std::lock_guard lock(p.mutex);release_contact_reader();p.restore_only=true;if(p.pending)p.cancelled=true;
 }
 void tick() noexcept {
     auto& p=probe();std::array<Row,256> rows{};std::size_t count{};
@@ -335,7 +357,7 @@ void tick() noexcept {
         const auto until=p.until.load(std::memory_order_acquire);
         at=GetTickCount64();expired=until && at>until;departed=!native_animation_jobs::level_available();
         ended=!until || expired || departed;
-        if(ended)p.until.store(0,std::memory_order_release);
+        if(ended){p.until.store(0,std::memory_order_release);release_contact_reader();}
         epoch=p.epoch;dropped=p.dropped;failed=p.failed;retired=p.sampler.empty();
         elapsed=p.elapsed;cancelled=p.cancelled;complete=p.restoration_forwarded && retired && !failed;
         commit_requested=p.commit_requested;committed=p.committed;quarantined=p.commit_quarantined || !p.publisher.available();
@@ -395,6 +417,17 @@ void tick() noexcept {
                 target[8],target[9],target[10],target[12],target[13],target[14]);
         };
         log_target("before",b);log_target("after",a);
+        const auto log_contact=[&](const char* phase,const Physical& value) {
+            const auto contact=value.board_contact.value_or(StanceBoardContactObservation{});
+            const auto& hit=contact.contact;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE BOARD CONTACT: epoch={} job={} phase={} physics_step={} physics_at={} reader={} known={} contact_serial={} source_serial={} contact_at={} observed_step={} physics_thread={} seconds={} native_count={} surface_count={} bone={} kind={} shape_world=0x{:x} shape_index={} shape_generation={} body_world=0x{:x} body_index={} body_generation={} point={},{},{} normal={},{},{} foot_support_verified=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.contact_reader,value.known && value.board_contact.has_value(),
+                contact.contact_serial,contact.source_serial,contact.sampled_at,contact.observed_step,contact.physics_thread,contact.seconds,
+                contact.native_count,contact.surface_count,hit.bone,hit.kind,hit.shape.world,hit.shape.index,hit.shape.generation,
+                hit.body.world,hit.body.index,hit.body.generation,hit.point[0],hit.point[1],hit.point[2],hit.normal[0],hit.normal[1],hit.normal[2]);
+        };
+        log_contact("before",b);log_contact("after",a);
         const auto log_feet=[&](const char* phase,const Physical& value) {
             const auto targets=value.foot_targets.value_or(NativeRidingTargets{});
             const auto& left=targets.positions[0];const auto& right=targets.positions[1];

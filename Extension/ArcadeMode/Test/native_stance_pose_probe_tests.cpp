@@ -13,6 +13,9 @@ unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
 unsigned property_mode{},commits{},commit_fault{},changed_property{};
 bool pair_published{},off_during_pair{};
+bool contacts_started=true,contacts_available=true,retire_contact_during_read{};
+std::uint64_t next_contact_reader{},active_contact_reader{};
+native_contacts::Snapshot contact_snapshot{};
 NoBailSkater local_owner;
 native_animation_jobs::Client client;
 NativeClipPoseRequest last_request;
@@ -28,6 +31,23 @@ struct Original final:native_animation_jobs::Submission {
 }
 namespace dingosdk {
 bool no_bail_skater(NoBailSkater& owner) noexcept {owner=pose_fixture::local_owner;return pose_fixture::owner_available;}
+}
+namespace dingosdk::native_contacts {
+bool start(std::uintptr_t base) noexcept {return pose_fixture::contacts_started && base==pose_fixture::local_owner.base;}
+std::uint64_t acquire(Listener) noexcept {
+    using namespace pose_fixture;
+    if(!contacts_available || active_contact_reader)return 0;
+    return active_contact_reader=++next_contact_reader;
+}
+void release(std::uint64_t token) noexcept {
+    if(token && token==pose_fixture::active_contact_reader)pose_fixture::active_contact_reader=0;
+}
+Snapshot riding_support(std::uint64_t token,const NoBailSkater& owner,std::uint64_t) noexcept {
+    using namespace pose_fixture;
+    if(token!=active_contact_reader || owner!=local_owner)return {};
+    if(retire_contact_during_read)arcade_mode::stance_pose_probe::release_contact_reader();
+    return contact_snapshot;
+}
 }
 namespace dingosdk::skater_physics {bool available() noexcept {return true;}}
 namespace dingosdk::arcade_mode {bool enabled() noexcept {return pose_fixture::mode_on;}}
@@ -205,6 +225,52 @@ int main() {
         }
     }
     property_mode=0;
+    // The actual observer borrows a contact's original clock, never a pose-job
+    // clock. Its token is separate from every other contact service consumer.
+    for(unsigned hz:{30u,60u,120u}) {
+        const float seconds=1.f/static_cast<float>(hz);
+        observe_physics(local_owner,seconds,false);
+        check(begin(100,false,false,true,true,true,true),"contact observer admits the frozen endpoint recipe");
+        const auto token=contact_reader.load();
+        check(token && token==active_contact_reader,"bounded diagnostic acquires its own contact reader");
+        contact_snapshot={};contact_snapshot.owner=local_owner;contact_snapshot.source=native_contacts::Source::board;
+        contact_snapshot.serial=contact_snapshot.source_serial=19;contact_snapshot.sampled_at=GetTickCount64();
+        contact_snapshot.physics_thread=GetCurrentThreadId();contact_snapshot.seconds=seconds;
+        contact_snapshot.state=contact_snapshot.state_after=100;contact_snapshot.valid=contact_snapshot.after_valid=true;
+        contact_snapshot.count=1;auto& hit=contact_snapshot.contacts[0];
+        hit.identity_valid=hit.static_body=hit.categories_known=true;hit.bone=1;hit.normal={0,1,0};
+        observe_physics(local_owner,seconds,false);const auto observed=snapshot();
+        check(observed.board_contact && observed.contact_reader==token &&
+              observed.board_contact->contact_serial==19 && observed.board_contact->observed_step==observed.sequence &&
+              observed.board_contact->sampled_at==contact_snapshot.sampled_at,
+              "actual callback joins board contact to its exact original physical step");
+        ++contact_snapshot.owner.entity;observe_physics(local_owner,seconds,false);
+        check(!snapshot().board_contact,"foreign contact receipt remains unavailable");
+        contact_snapshot.owner=local_owner;retire_contact_during_read=true;observe_physics(local_owner,seconds,false);
+        check(!snapshot().board_contact && !contact_reader.load(),"late retired-reader receipt is rejected");
+        retire_contact_during_read=false;cancel();tick();
+        check(!active_contact_reader,"OFF releases only this diagnostic subscription");
+    }
+    for(unsigned stop=0;stop<2;++stop) {
+        observe_physics(local_owner,1.f/60.f,false);
+        check(begin(100,false,false,true,true,true,true),"contact cleanup fixture admits one bounded owner");
+        const auto token=active_contact_reader;
+        native_contacts::release(token+1);
+        check(active_contact_reader==token,"another token cannot release the active contact reader");
+        if(stop==0)probe().until.store(GetTickCount64()-1);
+        else level_active=false;
+        tick();level_active=true;
+        check(!active_contact_reader && !contact_reader.load() && !probe().pending,
+              "deadline and level departure retire contact ownership without another pose job");
+    }
+    contact_snapshot={};
+    for(unsigned fault=0;fault<2;++fault) {
+        contacts_started=fault!=0;contacts_available=fault!=1;
+        observe_physics(local_owner,1.f/60.f,false);
+        check(!begin(100,false,false,true,true,true,true) && !active_contact_reader && !probe().pending,
+              "missing contact service or exhausted readers cannot admit endpoint work");
+    }
+    contacts_started=contacts_available=true;
     for(float delta:{.5f,1.f,2.f})for(bool mirrored:{false,true})for(unsigned channel_profile:{0u,1u,2u})for(bool authored_channels_only:{false,true})for(bool convert_parent:{false,true}) {
         if(convert_parent && (channel_profile!=2 || !authored_channels_only))continue;
         const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;

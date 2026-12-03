@@ -182,6 +182,20 @@ inline unsigned run() {
             check(!observe_stance_board_contact(bad,skater,input,dt,thread),
                   "foreign, stale, cross-worker, different-step clock and non-riding contacts stay unavailable");
         }
+        StanceContactPhysicsSource original{skater,n.physics_step,n.sampled_at,n.flip.state,11,seconds};
+        check(observe_stance_board_contact(contact,original)==observed,
+              "OFF physics observer uses the same contact qualification without fabricating an input frame");
+        for(unsigned fault=0;fault<7;++fault) {
+            auto bad=original;
+            if(fault==0)bad.step=0;
+            if(fault==1)bad.state=200;
+            if(fault==2)bad.thread=0;
+            if(fault==3)++bad.owner.core;
+            if(fault==4)bad.sampled_at=contact.sampled_at-1;
+            if(fault==5)bad.sampled_at=contact.sampled_at+InputTiming::native_sample_lease_ms+1;
+            if(fault==6)bad.seconds=seconds/2;
+            check(!observe_stance_board_contact(contact,bad),"original contact join rejects missing, stale and foreign physics identity");
+        }
         StancePhysicsSource source;source.publish(owner,n,result,{},observed);
         check(source.board_contact(owner,n,100)==observed,"physics cache retains qualified board contact");
         auto replacement=*observed;replacement.contact_serial=8;

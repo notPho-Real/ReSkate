@@ -2374,3 +2374,31 @@ The reader passes84 sanitizer checks and the callback retains91730 passing
 checks. Corrected live values remain unverified. S25 stays frozen atcc1aa6d7 and
 retains its unavailable channel observations explicitly; original physical and
 motion-target observations still answer its selected persistence question.
+
+
+### Original-step board-contact evidence
+
+The bounded endpoint callback now borrows the existing shared native board-contact
+service through its own reader token. The original physics callback joins a
+qualified contact to its physical step while retaining the contact producer's
+separate serial, timestamp, thread and timestep. It uses the same qualification
+as the production physics cache without constructing an input frame while Arcade
+is OFF. Unknown, foreign, stale and retired-reader observations remain unavailable.
+The diagnostic logs the representative native wheel contact and eligible surface
+count alongside the physical feet and motion frame; it does not infer foot-to-deck
+contact, grant support authority or alter admission from these observations.
+
+Reader preparation holds neither the transaction nor physics-publication lock
+while installing the shared observer. Each bounded endpoint interval owns a
+separate subscription. OFF, deadline and level departure release it, including
+when no later animation job arrives. Late reads from a retired subscription
+cannot attach to a new physical step. The actual callback and shared qualification
+pass336 and91756 checks respectively with strict warnings and sanitizers.
+Compile-time log formatting also passes. Native contact association remains to
+be verified on the next changed candidate.
+
+S25 remains frozen atcc1aa6d7. Full Windows run46997305368 passed58 targeted,
+150 preflight and138 integration tests; the exact DLL and775 gameplay fingerprint
+inputs match its source and provenance. Core received its qualified bounded
+handoff. This later read-only contact connection is not in that artifact and does
+not change S25's selected persistence question. Production Switch remains off.
