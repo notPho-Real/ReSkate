@@ -11,6 +11,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include "Engine/Game/Skater/native_riding_pose.h"
 #include "Engine/Game/Skater/native_pose_trajectory_observation.h"
+#include "Engine/Game/Skater/native_pose_root_rotation.h"
 #include "Engine/Game/Build/20260929/arcade_stance.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Core/Log/logging.h"
@@ -129,16 +130,27 @@ RidingProperties riding_properties_at(const native_animation_jobs::Job& job) noe
 struct Trajectory {
     std::optional<NativePoseSource> source;
     std::optional<NativePoseTrajectoryObservation> pose;
+    std::optional<NativePoseRotationPair> root;
     NativePoseTrajectoryReadStage stage=NativePoseTrajectoryReadStage::source;
 };
-Trajectory trajectory(const native_animation_jobs::Job& job) noexcept {
+Trajectory trajectory(const native_animation_jobs::Job& job,const Physical& physical) noexcept {
     auto read=[](auto at,auto& out){return memory::peek(at,out);};
     Trajectory result;result.source=read_native_pose_source(read,job.owner.base,job.native.view);
     if(!result.source)return result;
     result.pose=read_native_pose_trajectory_observation(read,job.owner.base,*result.source,&result.stage);
+    // Read the definition used by this exact animation job. Physics input
+    // matrices and final render bones use separate frames and stay separate.
+    if(physical.owner==job.owner && physical.animation_root_frame) {
+        const auto current=[&] {
+            const auto observed=read_native_pose_source(read,job.owner.base,job.native.view);
+            return observed && native_pose_submission_detail::same_source(*result.source,*observed);
+        };
+        result.root=read_native_pose_rotation_pair(read,current,job.owner.base,*result.source,
+            static_cast<std::uint32_t>(physical.animation_root_frame->root));
+    }
     const auto after=read_native_pose_source(read,job.owner.base,job.native.view);
     if(!after || !native_pose_submission_detail::same_source(*result.source,*after)) {
-        result.pose.reset();result.stage=NativePoseTrajectoryReadStage::changed;
+        result.pose.reset();result.root.reset();result.stage=NativePoseTrajectoryReadStage::changed;
     }
     return result;
 }
@@ -370,7 +382,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     const auto now=GetTickCount64(),until=p.until.load(std::memory_order_acquire);
     if(!until || now>until)return;
     Row row;row.at=now;row.serial=job.serial;row.level=job.level_epoch;row.delta=job.native.delta;
-    row.before=snapshot();row.elapsed=p.elapsed;row.reach_before=reach(job);row.trajectory_before=trajectory(job);
+    row.before=snapshot();row.elapsed=p.elapsed;row.reach_before=reach(job);row.trajectory_before=trajectory(job,row.before);
     row.property_job_view=job.native.view;row.properties_before=riding_properties_at(job);
     if(enabled() || job.owner!=p.owner || (p.level && p.level!=job.level_epoch) ||
        !riding_geometry(job.owner,row.before) || now<row.before.at ||
@@ -508,7 +520,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
             if(!p.restoration_forwarded)p.failed=true;
         }
     }
-    row.after=snapshot();row.reach_after=reach(job);row.trajectory_after=trajectory(job);row.restoring=p.restore_only;
+    row.after=snapshot();row.reach_after=reach(job);row.trajectory_after=trajectory(job,row.after);row.restoring=p.restore_only;
     row.properties_after=riding_properties_at(job);
     row.reverse=p.reverse;row.commit_serial=p.commit_serial;
     if(p.profile){row.profile_source=p.profile->source;row.profile_target=p.profile->target;}
@@ -690,6 +702,17 @@ void tick() noexcept {
                 epoch,row.serial,phase,value.pose.has_value(),static_cast<unsigned>(value.stage),value.source.has_value(),value.source?value.source->view:0,
                 value.source?value.source->source_view:0,value.source?value.source->inheritance:0,
                 value.pose?value.pose->pose:0,value.pose?value.pose->definition:0);
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE SOURCE ROOT: epoch={} job={} phase={} known={} view=0x{:x} source_view=0x{:x} definition=0x{:x} layout=0x{:x} physical_authority=false.",
+                epoch,row.serial,phase,value.root.has_value(),value.source?value.source->view:0,
+                value.source?value.source->source_view:0,value.root?value.root->definition:0,value.root?value.root->layout:0);
+            if(value.root)for(unsigned j=0;j<2;++j) {
+                const auto& rotation=j?value.root->defaults:value.root->current;
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE STANCE SOURCE ROOT CHANNEL: epoch={} job={} phase={} default={} pose=0x{:x} channel={} name={} activity={} rotation={},{},{},{}.",
+                    epoch,row.serial,phase,j!=0,rotation.pose,rotation.channel,rotation.name.data(),rotation.activity,
+                    rotation.value[0],rotation.value[1],rotation.value[2],rotation.value[3]);
+            }
             if(value.pose)for(unsigned j=0;j<value.pose->channels.size();++j) {
                 const auto& channel=value.pose->channels[j];
                 logging::log(logging::Level::info,logging::Channel::skater,

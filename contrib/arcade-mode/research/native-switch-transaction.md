@@ -3397,3 +3397,44 @@ because it retains the disproven parent-frame calculation.
 RouteC remains selected. Physical paired commitment, both preferences/directions,
 downstream native gameplay and OFF restoration remain unaccepted; production RT
 and native consumer authority remain unavailable.
+
+### S33 stock source separates runtime and extracted defaults
+
+Source3d0a3059 contains the checked native local-buffer reader. One coordinated
+stock-only session used unchanged7c2cd257/DLL02a21a49, preserved the user's Goofy
+preference, performed one ordinary Y mount, and captured one read-only snapshot.
+There was no installation, console command, stance input or actuator invocation.
+Normal closure and exact preference restoration preserved all231 rollback sets,
+score assets and plugin metadata; Core independently verified the handback.
+
+The source was ordinary state100 before and after. Both matrix allocations,
+core ownership and sparse map remained unchanged. Root380 is allocated among395
+poses; the named map has27 entries and does not publish parent1. The second
+matrix array contains a near-identity local root too. Production reader replay
+succeeds with104 reads and no missing or conflicting bytes. Its availability does
+not satisfy the existing quarter-turn clip admission. Do not relax that gate
+to turn this observation into an actuator success.
+
+The final render skeleton's board root relative to placement uses another frame.
+Native clip mapping120D100 reads definition slot90, whose supported getter
+11E4C10 returns definition+138.120D114..120D149 copies that default pose's values
+through its actual layout. Therefore the extracted clip's inactive default is
+insufficient to choose the physical model's parent conversion. A checked SDK
+reader now retains the current and definition-default rotation, native layout,
+channel name/activity and source identity. The existing bounded DEV diagnostic
+records these beside the separate physics-input frame before/after original
+submission. It adds no hook, native invocation, pose write or admission bypass.
+
+Strict ASan/UBSan passes4588 orientation checks, including distinct current and
+default rotations, absolute/relative layouts, missing or changing storage,
+invalid getter pins, channel bounds and malformed quaternions. The actual bounded
+diagnostic controller also passes720560 strict-warning sanitizer checks with the
+reader connected. Runtime-default native readback and Windows validation remain pending. RouteC is still selected;
+the next dependency is the actual model/default coordinate relationship.
+Production RT, paired-actuator execution, downstream gestures and both-preference
+native acceptance remain unverified.
+
+Private capture SHA256:
+8eb09c956f826438c60e0300e5472130c9896994403b5fabc120e9eb46230f7d.
+Closure SHA256:
+681197209996904485a2224ec2cc61ca5ce35684b15c57cf0f1d58e97f1b77d5.

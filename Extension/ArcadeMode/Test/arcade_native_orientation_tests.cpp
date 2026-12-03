@@ -9,6 +9,7 @@
 #include <limits>
 #include "Engine/Game/Skater/native_push_frame.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
+#include "Engine/Game/Skater/native_pose_root_rotation.h"
 #include "Extension/ArcadeMode/arcade_stance_profile.h"
 #include <vector>
 using namespace dingosdk;
@@ -26,6 +27,77 @@ struct Memory {
         std::memcpy(&value,it->second.data(),sizeof(T));return true;
     }
 };
+void pose_root_rotations() {
+    namespace a=game::build::v20260929::native_pose;
+    namespace r=game::build::v20260929::pose_root_frame;
+    constexpr std::uintptr_t base=0x140000000,definition=0x10000,pose=0x20000,defaults=0x40000,table=0x60000;
+    constexpr std::uint32_t joint=380,index=joint*3+1,count=1301,offset=0x6000;
+    constexpr auto entry=table+a::layout_entries+a::layout_entry_size*index;
+    constexpr std::uint16_t relative=0x100;
+    const std::array<float,4> identity{0,0,0,1},quarter{0,.70710677f,0,.70710677f};
+    NativePoseSource source;source.pose=pose;source.definition=definition;
+    for(bool field_relative:{false,true})for(bool default_quarter:{false,true}) {
+        Memory memory;
+        for(const auto& pin:r::contracts)memory.put(base+pin.rva,pin.bytes);
+        memory.put(pose+a::pose_definition,definition);memory.put(definition,base+a::trajectory_definition_type);
+        memory.put(base+a::trajectory_definition_type+r::default_pose_slot,base+r::default_pose_get);
+        memory.put(base+r::default_pose_get,r::default_pose_get_prefix);
+        memory.put(base+a::trajectory_definition_type+a::definition_layout_slot,base+a::definition_layout_get);
+        memory.put(base+a::definition_layout_get,a::definition_layout_get_prefix);
+        memory.put(definition+r::default_pose,defaults);memory.put(definition+a::definition_layout,table);
+        std::array<std::int32_t,8> header{0,count-1,0x10000,0,
+            static_cast<std::int32_t>(a::layout_entries+a::layout_entry_size*count),64,0,0};
+        memory.put(table,header);memory.put(entry+a::layout_entry_bytes,std::uint32_t{16});
+        memory.put(entry+a::layout_entry_count,std::uint16_t{});
+        memory.put(entry+a::layout_entry_offset,offset);memory.put(entry+a::layout_entry_name,std::uint32_t{});
+        constexpr char name[]="fixture_native_root.q";
+        for(unsigned i=0;i<sizeof(name);++i)memory.put(table+header[4]+i,name[i]);
+        for(auto at:{pose,defaults}) {
+            const std::uint64_t tagged=field_relative?
+                (std::uint64_t{1}<<60)|((table-at-a::pose_layout)&((std::uint64_t{1}<<60)-1)):table;
+            memory.put(at+a::pose_layout,tagged);memory.put(at+a::pose_data_relative,relative);
+            memory.put(at+relative,count);memory.put(at+relative+a::pose_activity+index,std::uint8_t{0xff});
+            memory.put(at+relative+offset,at==defaults && default_quarter?quarter:identity);
+        }
+        const auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        const auto get=[&]{return read_native_pose_rotation_pair(read,[]{return true;},base,source,joint);};
+        const auto result=get();
+        check(result && result->current.value==identity && result->defaults.value==(default_quarter?quarter:identity));
+        check(result->current.channel==index && result->current.pose==pose && result->defaults.pose==defaults);
+        check(std::string_view(result->current.name.data())==name);
+        check(!read_native_pose_rotation_pair(read,[]{return false;},base,source,joint));
+        check(!read_native_pose_rotation_pair(read,[]{return true;},base,source,1024));
+        const auto original=memory;
+        for(const auto& [address,bytes]:original.cells) {
+            (void)bytes;memory=original;memory.cells.erase(address);check(!get());
+        }
+        for(unsigned fault=0;fault<14;++fault) {
+            memory=original;
+            if(fault==0)memory.put(definition+r::default_pose,pose);
+            if(fault==1)memory.put(defaults+a::pose_layout,table+8);
+            if(fault==2)memory.put(defaults+a::pose_data_relative,std::uint16_t{});
+            if(fault==3)memory.put(defaults+relative,count-1);
+            if(fault==4)memory.put(entry+a::layout_entry_bytes,std::uint32_t{12});
+            if(fault==5)memory.put(entry+a::layout_entry_count,std::uint16_t{2});
+            if(fault==6)memory.put(entry+a::layout_entry_offset,std::uint32_t{4});
+            if(fault==7)memory.put(entry+a::layout_entry_name,std::uint32_t{64});
+            if(fault==8)memory.put(defaults+relative+a::pose_activity+index,std::uint8_t{1});
+            if(fault==9)memory.put(defaults+relative+offset,std::array<float,4>{0,0,0,2});
+            if(fault==10)memory.put(defaults+relative+offset,std::array<float,4>{0,0,0,std::numeric_limits<float>::quiet_NaN()});
+            if(fault==11){auto h=header;h[0]=h[1]=-1;memory.put(table,h);}
+            if(fault==12){auto h=header;h[5]=1;memory.put(table,h);}
+            if(fault==13)memory.put(pose+a::pose_definition,definition+8);
+            check(!get());
+        }
+        memory=original;unsigned reads{};
+        const auto changing=[&](auto at,auto& value) {
+            if(at==defaults+relative+offset && ++reads==2)memory.put(at,quarter);
+            return memory.read(at,value);
+        };
+        if(!default_quarter)check(!read_native_pose_rotation_pair(changing,[]{return true;},base,source,joint));
+    }
+}
+
 void animation_root_frames() {
     namespace a=game::build::v20260929::animation_root_frame;
     constexpr std::uintptr_t base=0x140000000,core=0x10000,rig=0x20000,skeleton=0x30000,
@@ -294,7 +366,8 @@ void native_push_frames() {
     }
 }
 
-int main(){animation_root_frames();
+int main(){
+    pose_root_rotations();animation_root_frames();
     native_push_frames();
     native_bool_defaults();
     riding_publication();
