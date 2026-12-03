@@ -128,6 +128,9 @@ Current current() noexcept {
     }
     return result;
 }
+ControlFrames control_frames(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
+    return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{}};
+}
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
     return fixture::observed;
 }

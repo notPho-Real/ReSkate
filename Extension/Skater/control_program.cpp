@@ -386,11 +386,9 @@ void cancel_gesture() noexcept {
 skater_control::Owner key(const NoBailSkater& value) noexcept {
     return {value.base,value.entity,value.core,value.context,value.rig};
 }
-struct Observed {skater_control::Frame binding,action;};
-Observed frame(std::uint64_t now,NoBailSkater& owner) noexcept {
+control_observer::ControlFrames frame(std::uint64_t now,NoBailSkater& owner) noexcept {
     const auto sample=control_observer::sample(owner);
-    return {control_observer::binding_owner(now,owner,sample),
-        control_observer::correlate(now,owner,sample)};
+    return control_observer::control_frames(now,owner,sample);
 }
 void clear_locked() noexcept {
     selected.store(no_controller);

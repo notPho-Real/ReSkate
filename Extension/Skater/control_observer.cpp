@@ -116,6 +116,18 @@ Current current() noexcept {
     if(result.value.valid)result.at=GetTickCount64();
     return result;
 }
+ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owner,
+        skater_control::Sample current) noexcept {
+    std::lock_guard lock(state_mutex);
+    // A physics callback may publish between the controller's timestamp and
+    // this locked read. That newer frame cannot describe the earlier input,
+    // but it does not replace a still-current transport owner. Check transport
+    // freshness here, and retain the original clock for action correlation.
+    const auto checked_at=GetTickCount64();
+    if(physical_at>checked_at || checked_at-physical_at>150)return {};
+    return {state.binding_owner_proof(checked_at,identity(owner),current),
+        state.correlate(physical_at,identity(owner),current)};
+}
 skater_control::Frame binding_owner(std::uint64_t now,const NoBailSkater& owner,
         skater_control::Sample current) noexcept {
     std::lock_guard lock(state_mutex);

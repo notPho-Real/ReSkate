@@ -28,6 +28,13 @@ bool add_listener(Listener listener) noexcept;
 void before_level_transition(unsigned next) noexcept;
 // Independent guarded reads, not an atomic physics snapshot or a new frame.
 skater_control::Sample sample(NoBailSkater& validated_owner) noexcept;
+struct ControlFrames {
+    skater_control::Frame binding, action;
+};
+// Transport checks run at the synchronized read time. Gameplay correlation
+// keeps the caller's original physical timestamp; a newer frame grants no action.
+ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owner,
+    skater_control::Sample current) noexcept;
 // Transport continuity only; never action/context admission across a phase gap.
 skater_control::Frame binding_owner(std::uint64_t now,const NoBailSkater& owner,
     skater_control::Sample current) noexcept;

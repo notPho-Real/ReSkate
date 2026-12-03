@@ -126,6 +126,33 @@ int main(){
     const auto live=service::current();
     check(live.value==native && live.owner==original_owner && live.at==1007 &&
         last.frame==first && deliveries==1,"timed live read cannot advance original physics publication");
+    // AC09 lost the program in a poll spanning publication of the next frame.
+    // Reproduce that interleaving without changing the physical input clock.
+    test_io::clock=1008;test_io::callback(original_owner,1.f/60,false);
+    const auto concurrent=service::control_frames(1007,original_owner,native);
+    check(concurrent.binding.valid && concurrent.binding.physics_step==last.frame.physics_step,
+        "newer publication preserves the same fresh transport owner");
+    check(!concurrent.action.valid && !service::correlate(1007,original_owner,native).valid,
+        "transport continuity never attributes a future physics frame to an earlier input");
+    const auto correlated=service::control_frames(1008,original_owner,native);
+    check(correlated.binding.valid && correlated.action==last.frame,
+        "an original input at the published step retains normal action correlation");
+    test_io::clock=1009;
+    check(!service::control_frames(1010,original_owner,native).binding.valid,
+        "future caller clocks cannot acquire transport");
+    auto wrong=original_owner;++wrong.entity;
+    check(!service::control_frames(1008,wrong,native).binding.valid,
+        "transport read time never bridges a different rider");
+    auto missing=native;missing.valid=false;
+    check(!service::control_frames(1008,original_owner,missing).binding.valid,
+        "transport read time never replaces missing live evidence");
+    test_io::clock=1158;
+    check(service::control_frames(1008,original_owner,native).binding.valid,
+        "existing 150 ms transport freshness boundary remains inclusive");
+    test_io::clock=1159;
+    check(!service::control_frames(1008,original_owner,native).binding.valid &&
+        !service::control_frames(1159,original_owner,native).binding.valid,
+        "neither delayed input nor stale physics can renew transport");
     test_io::clock=1016;test_io::callback(original_owner,0,false);
     check(!last.frame.valid && !service::correlate(1016,original_owner,native).valid,"invalid native timestep withdraws source");
     test_io::clock=1032;test_io::callback(original_owner,1.f/60,false);
