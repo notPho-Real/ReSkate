@@ -3259,3 +3259,38 @@ inputs. Stop on missing source evidence or loss of coherent support; retain
 unknown/foreign rows. Only if those remain coherent should the bounded held-push
 comparison proceed. Both preferred stances and all requested downstream actions
 remain acceptance blockers. Production RT and consumer authority remain gated.
+
+### S31 native result and skeletal count correction
+
+Exact source b154acafe39657d659bfbe681896cebf2cda6ec0 passed the Windows
+development runtime build, 60 targeted tests and 150 preflight tests.
+Full integration and its crash-reporter gate were skipped by isolated-branch
+policy; these results do not qualify final integration or native gameplay.
+
+The single coordinated Regular trial authenticated the loaded DLL, selected map,
+local player and normal mount. The authored stance transaction never advanced:
+the new root reader rejected the source, elapsed remained zero, and no native
+commit occurred. The conditional held push timed out without sending input.
+The untouched raw capture remains retained and the full offline verifier rejects
+it. This is not evidence for or against the paired-frame actuator.
+
+The independent initialization snapshot exposed the defect: rig+4650 contained
+27 while the current SKATEBOARD_ROOT mapping was380. That field was incorrectly
+treated as a skeletal count. Static authentication now follows the actual count:
+skeletal virtual slot0 is FEED50, reading interface+40.476CB70 stores that result
+at subobject+24A0, and476BB3E supplies rig+8E0, giving rig+2D80.
+The corrected reader checks the getter and constructor bytes and requires both
+count publications to agree before any indexed pose read. It does not relax the
+index bound or use a guessed constant count. The captured identity calibration's
+SIMD padding is retained separately from its geometric XYZ components.
+
+The focused strict ASan/UBSan regression passes1504 checks, including mapped
+root380, the rejected27 bound, count disagreement, wrong getter, missing memory,
+owner loss and changed snapshots. Native readback of the corrected count and
+the paired stance transaction remain pending. RouteC remains selected; production
+RT and downstream consumer authority remain unavailable.
+
+Core source7c2cd257 and its exact DLL, preferences and score pack were restored.
+Both processes are stopped and all228 rollback sets are preserved; the session
+transport is revoked. Closure SHA256:
+46e81e8520bdf30d6199e9d6d69d94c15f637f0269e67534f46718c24a70d6fb.

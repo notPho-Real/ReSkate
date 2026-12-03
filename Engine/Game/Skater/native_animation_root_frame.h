@@ -35,11 +35,14 @@ std::optional<NativeAnimationRootFrame> read_native_animation_root_frame(
     };
     const auto snapshot=[&]()->std::optional<NativeAnimationRootFrame> {
         NativeAnimationRootFrame out;std::uintptr_t type{},method{},begin{},end{};
+        std::int32_t skeletal_count{};
         if(!current() || !read(rig+a::skeleton,out.skeleton) || !pointer(out.skeleton) ||
            !read(out.skeleton,type) || type!=base+a::skeleton_type ||
            !read(type+a::skeleton_parent_slot,method) || method!=base+a::skeleton_parent ||
+           !read(type+a::skeleton_count_slot,method) || method!=base+a::skeleton_count_getter ||
+           !read(out.skeleton+a::skeleton_count,skeletal_count) ||
            !read(rig+a::root_index,out.root) || !read(rig+a::joint_count,out.count) ||
-           out.count<1 || out.count>1024 || out.root<0 || out.root>=out.count ||
+           out.count<1 || out.count>1024 || out.count!=skeletal_count || out.root<0 || out.root>=out.count ||
            !read(rig+a::root_record,out.record) || !pointer(out.record) ||
            !read(rig+a::records,out.records) || !pointer(out.records) ||
            !read(out.records,begin) || begin!=out.record ||

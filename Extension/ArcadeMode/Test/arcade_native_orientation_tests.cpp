@@ -40,22 +40,27 @@ void animation_root_frames() {
         for(const auto& pin:a::contracts)memory.put(base+pin.rva,pin.bytes);
         memory.put(rig+a::skeleton,skeleton);memory.put(skeleton,base+a::skeleton_type);
         memory.put(base+a::skeleton_type+a::skeleton_parent_slot,base+a::skeleton_parent);
-        memory.put(rig+a::root_index,std::int32_t{7});memory.put(rig+a::joint_count,std::int32_t{8});
+        // S31 mapped root380; the unrelated rig field previously read as
+        // the count was27. Use a skeletal bound independent of that field.
+        memory.put(base+a::skeleton_type+a::skeleton_count_slot,base+a::skeleton_count_getter);
+        memory.put(skeleton+a::skeleton_count,std::int32_t{512});
+        memory.put(rig+a::root_index,std::int32_t{380});memory.put(rig+a::joint_count,std::int32_t{512});
         memory.put(rig+a::root_record,record);memory.put(rig+a::records,records);
         memory.put(records,record);memory.put(records+8,record+24*a::record_size);
         memory.put(record,a::root_name);memory.put(record+a::record_rotation,std::array<float,4>{0,0,0,1});
         memory.put(record+a::record_translation,std::array<float,4>{});
-        memory.put(skeleton+a::tree_root,node);memory.put(node+a::tree_key,std::int32_t{7});
+        memory.put(skeleton+a::tree_root,node);memory.put(node+a::tree_key,std::int32_t{380});
         memory.put(node+a::tree_parent,std::int32_t{2});memory.put(node+8,std::uintptr_t{});
         memory.put(rig+a::evaluated_view,view);memory.put(view,matrices);
-        memory.put(matrices+7*a::transform_size,yaw(parent_angle+local_angle));
+        memory.put(matrices+380*a::transform_size,yaw(parent_angle+local_angle));
         memory.put(matrices+2*a::transform_size,yaw(parent_angle));
         auto identity=yaw(0);identity[12]=identity[13]=identity[14]=0;
+        identity[11]=1;identity[15]=0; // Captured native SIMD padding is not a homogeneous matrix.
         memory.put(rig+a::inverse_calibration,identity);
         memory.put(rig+a::calibrated_root,yaw(parent_angle+local_angle));
         const auto read=[&](auto address,auto& value){return memory.read(address,value);};
         const auto result=read_native_animation_root_frame(read,[]{return true;},base,rig);
-        check(result && result->root==7 && result->parent==2 && result->parent_node==node);
+        check(result && result->root==380 && result->parent==2 && result->parent_node==node);
         check(std::abs(result->local_z[0]-(local_angle>0?1.f:-1.f))<.00001f &&
               std::abs(result->local_z[2])<.00001f && std::abs(result->local_y[1]-1)<.00001f);
         check(!read_native_animation_root_frame(read,[]{return false;},base,rig));
@@ -64,11 +69,11 @@ void animation_root_frames() {
             (void)bytes;memory=original;memory.cells.erase(address);
             check(!read_native_animation_root_frame(read,[]{return true;},base,rig));
         }
-        for(unsigned fault=0;fault<11;++fault) {
+        for(unsigned fault=0;fault<14;++fault) {
             memory=original;
             if(fault==0)memory.put(node+8,node);
-            if(fault==1)memory.put(node+a::tree_key,std::int32_t{6});
-            if(fault==2)memory.put(node+a::tree_parent,std::int32_t{7});
+            if(fault==1)memory.put(node+a::tree_key,std::int32_t{379});
+            if(fault==2)memory.put(node+a::tree_parent,std::int32_t{380});
             if(fault==3)memory.put(node+a::tree_parent,std::int32_t{-1});
             if(fault==4)memory.put(rig+a::joint_count,std::int32_t{1025});
             if(fault==5)memory.put(records+8,record+23*a::record_size);
@@ -78,6 +83,9 @@ void animation_root_frames() {
             if(fault==9){auto invalid=yaw(parent_angle);invalid[0]=std::numeric_limits<float>::quiet_NaN();
                 memory.put(matrices+2*a::transform_size,invalid);}
             if(fault==10)memory.put(base+a::skeleton_type+a::skeleton_parent_slot,base+a::skeleton_parent+1);
+            if(fault==11)memory.put(rig+a::joint_count,std::int32_t{27});
+            if(fault==12)memory.put(skeleton+a::skeleton_count,std::int32_t{511});
+            if(fault==13)memory.put(base+a::skeleton_type+a::skeleton_count_slot,base+a::skeleton_count_getter+1);
             check(!read_native_animation_root_frame(read,[]{return true;},base,rig));
         }
         memory=original;unsigned reads{};
