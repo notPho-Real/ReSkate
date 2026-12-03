@@ -364,6 +364,31 @@ inline unsigned run() {
               calls.construction.derives==calls.construction.pair_releases,
               "every failure pairs native stack and construction cleanup");
     }
+    for(unsigned fault=0;fault<4;++fault) {
+        auto memory=seed();native_clip_mapping_test::seed(memory,false);
+        auto read=[&](auto at,auto& value){return memory.read(at,value);};
+        NativePoseSubmissionBinding binding;check(binding.bind(read,base),"inactive channel submission binds");
+        Calls calls(memory);NativeClipPoseSampler sampler;
+        if(fault==1)calls.mapping.fault=12;
+        calls.blend.expected_second=pose;
+        NativeClipPoseRequest request{{1,2,3,4},10.f,.5f,false};
+        request.authored_channels_only=fault!=2;request.inactive_channel=4;
+        if(fault==3)request.parent_guid={1,2,3,4};
+        unsigned originals{};
+        const auto original=[&](auto out,auto,auto job,auto,auto,auto) {
+            ++originals;
+            check(job==(fault?original_job:calls.blend.output),"inactive channel failure forwards original native job");
+            return out;
+        };
+        auto current=[]{return true;};
+        NativePoseContinuation continuation(read,original,current,binding,base,base+p::submit_call_sites[0]+5,
+            view,{output,builder,original_job,owner,view,profile});
+        const auto result=sampler.sample(read,calls,base,view,1.f,1,request,continuation,[]{return asset;});
+        check(result.submission.composed==(fault==0) && originals==1 && result.retired && sampler.empty(),
+              "native sampler enforces and retires its requested inactive-channel mapping");
+        check(calls.actor.evaluates==(fault==0?1u:0u),"active or conflicting inherited channel never evaluates");
+        if(fault>=2)check(calls.actor.creates==0,"unsupported channel policy refuses before construction");
+    }
     return checks;
 }
 }

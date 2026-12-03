@@ -96,11 +96,13 @@ public:
     template<class Reader,class Calls,class Current>
     bool apply(Reader&& read,Calls& calls,std::uintptr_t base,std::uintptr_t controller,
                std::uintptr_t asset,const std::array<std::uintptr_t,2>& pair,Current&& current,
-               std::optional<std::uint32_t> parent_rotation=std::nullopt) noexcept {
+               std::optional<std::uint32_t> parent_rotation=std::nullopt,
+               std::optional<std::uint32_t> inactive_channel=std::nullopt) noexcept {
         namespace a=game::build::v20260929::native_actor;
         using native_tag_binding_detail::pointer;
         if(!empty() || !calls.bound(base) || !pointer(controller) || !pointer(asset) ||
-           !pointer(pair[0]) || !pointer(pair[1]) || !current())return false;
+           !pointer(pair[0]) || !pointer(pair[1]) || !current() ||
+           (inactive_channel && parent_rotation && *inactive_channel==*parent_rotation))return false;
         struct Inputs {
             std::uintptr_t type{},asset{},provider{},definition{},data{},resource{},mapping{},old{};
             std::uint8_t flags{};
@@ -171,13 +173,38 @@ public:
                 if(!current() || !inputs(after) || after!=before || !valid_mapping(pending_,true))return abandon();
             } else return abandon();
         }
+        // This is an observation of the new private mapping, not a request
+        // to clear an authored channel. The caller separately authenticates
+        // mirroring and the physical result; inactivity alone proves neither.
+        const auto inactive=[&](std::uintptr_t mapping) {
+            if(!inactive_channel)return true;
+            struct Activity {
+                std::uint32_t size{},offset{},bytes{},count{};std::uint8_t value{};
+                bool operator==(const Activity&) const=default;
+            } first,second;
+            const auto snapshot=[&](Activity& out) {
+                return valid_mapping(mapping,true) &&
+                    read(mapping+a::mapping_size,out.size) &&
+                    read(mapping+a::mapping_activity_offset,out.offset) &&
+                    read(mapping+a::mapping_activity_size,out.bytes) &&
+                    out.size>=a::mapping_header_size && out.size<=16*1024*1024 &&
+                    out.offset>=a::mapping_header_size && out.offset<=out.size &&
+                    out.bytes>=a::mapping_activity_header_size && out.bytes<=out.size-out.offset &&
+                    read(mapping+out.offset,out.count) && out.count>0 && out.count<=16384 &&
+                    out.count<=out.bytes-a::mapping_activity_header_size && *inactive_channel<out.count &&
+                    read(mapping+out.offset+a::mapping_activity_header_size+*inactive_channel,out.value) && !out.value;
+            };
+            return snapshot(first) && current() && snapshot(second) && first==second;
+        };
         const auto replacement=pending_;
+        if(!inactive(replacement) || !current() || !inputs(after) || after!=before ||
+           !inactive(replacement))return abandon();
         if(!calls.exchange(controller,before.old,replacement))return abandon();
         pending_=0; // Transfer our retained reference to the owned controller.
         calls.release(before.old); // Exact constructor ownership transfer.
         std::uintptr_t installed{};
         return current() && read(controller+a::clip_mapping_slot,installed) && installed==replacement &&
-            valid_mapping(replacement,true);
+            valid_mapping(replacement,true) && inactive(replacement);
     }
 };
 }

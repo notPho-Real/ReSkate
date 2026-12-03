@@ -3475,3 +3475,17 @@ d7c96f7ae988c5c5694761c80f75bd030061e8592a12edb4838422676db59b62;
 22c66fc786e78ada61b4d29e9c737ab3f082e344fabd6c34833e8f5ef1154494;
 487C340 disassembly SHA256
 adc7ed631c777fcc98a1280c01de8ec87dfccb88419170ad649df441930b5fe9.
+
+### Inherited root activity is checked at native mapping construction
+
+The shared actuator now requests zero native activity for the observed root
+rotation when its selected policy inherits that channel. The sampler checks
+the new private mapping before reference transfer and afterward; an authored,
+out-of-range or changing channel refuses evaluation. It never clears authored
+activity. Conflicting conversion/inheritance requests refuse construction, and
+known rejected mappings retire through their existing ownership path.
+
+Strict ASan/UBSan passes28322 stance-input/mapping/sampler checks and720572
+actual diagnostic/shared-actuator checks. The guard is independent of the
+pending source/default frame-policy decision. It proves mapping inactivity,
+not subsequent mirrored activity or physical support; RT remains gated.

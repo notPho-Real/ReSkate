@@ -809,6 +809,10 @@ int main() {
                   start->mirrored==profile.clip_mirrored() &&
                   (start->parent_guid!=NativePropertyGuid{})==profile.clip_parent_conversion(),
                   "production recipe preserves physical destination polarity and endpoint hold");
+            const auto inactive=*profile.clip_parent_conversion()?std::nullopt:
+                std::optional<std::uint32_t>{3u*static_cast<std::uint32_t>(profile.root_frame->root)+1};
+            check(start->inactive_channel==inactive && held->inactive_channel==inactive,
+                  "inherited destination requests native inactivity for the exact observed root rotation");
         }
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,1.f},1,1};
         for(float elapsed:{-1.f,25.f,std::numeric_limits<float>::quiet_NaN()}) {

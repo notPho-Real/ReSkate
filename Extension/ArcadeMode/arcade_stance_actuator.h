@@ -53,6 +53,11 @@ public:
         // The reflected entrance has a separate policy. Destination conversion
         // follows the measured root, including the opposite preferred stance.
         if(*conversion)out.parent_guid=stance_parent_guid;
+        else {
+            if(!profile.root_frame || profile.root_frame->root<0 || profile.root_frame->root>=1024)return std::nullopt;
+            namespace p=game::build::v20260929::pose_parent_frame;
+            out.inactive_channel=p::joint_activity_stride*static_cast<std::uint32_t>(profile.root_frame->root)+p::joint_rotation_activity;
+        }
         out.end_tick=34.f;out.hold_sample=elapsed==24.f;return out;
     }
     StanceClipReceipt sample(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission,

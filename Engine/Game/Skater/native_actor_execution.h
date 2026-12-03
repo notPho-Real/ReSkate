@@ -195,12 +195,13 @@ public:
     // A failed attempt prevents evaluation and cannot be retried on this actor.
     template<class Reader,class Calls>
     bool use_authored_clip_channels(Reader&& read,Calls& calls,
-            std::optional<std::uint32_t> parent_rotation=std::nullopt) noexcept {
+            std::optional<std::uint32_t> parent_rotation=std::nullopt,
+            std::optional<std::uint32_t> inactive_channel=std::nullopt) noexcept {
         if(state_!=NativeActorExecutionState::ready || last_step_ || mapping_attempted_ ||
            !current(read))return false;
         mapping_attempted_=true;
         const bool applied=mapping_.apply(read,calls,base_,actor_,asset_,
-            std::array<std::uintptr_t,2>{provider_,definition_},[&]{return current(read);},parent_rotation);
+            std::array<std::uintptr_t,2>{provider_,definition_},[&]{return current(read);},parent_rotation,inactive_channel);
         if(!applied)state_=NativeActorExecutionState::fault;
         else parent_rotation_=parent_rotation;
         return applied;

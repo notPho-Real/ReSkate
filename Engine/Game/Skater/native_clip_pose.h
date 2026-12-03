@@ -32,6 +32,9 @@ struct NativeClipPoseRequest {
     // Bound only this clip evaluation, leaving the original job clock intact.
     // The caller must observe reaching this phase before requesting a hold.
     std::optional<float> end_tick{};
+    // Refuse a mapping that authors this channel. This checks native activity;
+    // it neither clears the channel nor proves later mirroring preserves it.
+    std::optional<std::uint32_t> inactive_channel{};
 };
 struct NativeClipPoseResult {
     NativePoseSubmissionResult submission{};
@@ -96,6 +99,7 @@ public:
         const bool convert_parent=request.parent_guid!=std::array<std::uint32_t,4>{};
         const auto eligible=[&] {
             return empty() && !(request.preserve_trajectory && request.exclude_trajectory) &&
+                (!request.inactive_channel || (request.authored_channels_only && !convert_parent)) &&
                 (!convert_parent || (request.authored_channels_only && native_tag_binding_detail::pointer(parent_config))) &&
                 calls.bound(base) && native_tag_binding_detail::pointer(view) &&
                 serial && serial>last_serial_ && std::isfinite(delta) && delta>0 && delta<=8 &&
@@ -184,7 +188,7 @@ public:
                     result.controller=execution_.controller();
                     if(!made || !request.authored_channels_only)return made;
                     if constexpr(requires {calls.mapping;}) {
-                        return execution_.use_authored_clip_channels(constructing,calls.mapping,parent_rotation);
+                        return execution_.use_authored_clip_channels(constructing,calls.mapping,parent_rotation,request.inactive_channel);
                     } else return false;
                 },request.exclude_trajectory);
             });
