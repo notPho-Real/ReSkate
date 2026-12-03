@@ -2498,3 +2498,24 @@ macro after sharing the graph hook. Fixture names are now distinct. The passive
 graph observer declaration has a small general SDK header, so it does not import
 unrelated clip implementation headers into the producer observer. These are
 compile fixes; the selected graph transaction and frozen native contract are unchanged.
+
+### Graph-owned target publication
+
+Pre-handoff review reproduced a missing path before S26 hardware use. If the
+native graph operation itself supplies target Mirrored, the following two
+properties are already at their targets. The setter-only pair API intentionally
+refuses two unchanged values; calling it would quarantine an otherwise verified
+graph handoff. The new composed regression fails on that caller.
+
+The general pair service now exposes explicit read-only retention with the same
+occupied-cell, descriptor, view, owner and serial checks. It refuses any requested
+change and produces no attempted or published setter receipt. The endpoint
+callback selects this operation only after verified graph propagation and an
+actual target readback. Changed, inherited or unavailable values still fail the
+transaction. This does not infer physical success from a native property.
+
+Strict-warning sanitizer checks pass472 pair,641 actual worker and139005 actual
+controller checks, including graph-owned publication, OFF, owner loss and changed
+or inherited targets. The original setter path retains its unchanged-pair refusal.
+Windows validation of this correction remains required; b6917e8a is not a
+qualified S26 hardware candidate. Production RT remains unavailable.

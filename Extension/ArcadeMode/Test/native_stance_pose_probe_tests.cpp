@@ -12,7 +12,8 @@ using namespace dingosdk::arcade_mode::stance_pose_probe;
 unsigned checks{},samples{},fault{};
 bool mode_on{},owner_available=true,level_active=true,reach_available{};
 unsigned property_mode{},commits{},commit_fault{},changed_property{},graph_commits{},graph_fault{};
-bool graph_mirrored=true;
+bool graph_mirrored=true,graph_publishes_property{};
+unsigned retention_fault{};
 bool pair_published{},off_during_pair{};
 bool contacts_started=true,contacts_available=true,retire_contact_during_read{};
 std::uint64_t next_contact_reader{},active_contact_reader{};
@@ -80,7 +81,7 @@ NativeStateFlowMirrorReceipt commit_graph_mirroring(NativeStateFlowMirrorCommit&
     receipt.attempted=true;receipt.owner_current=graph_fault!=3;
     receipt.graph_and_node_updated=graph_fault==0;receipt.quarantined=graph_fault!=0;
     receipt.after=binding;receipt.after.mirrored=target;
-    if(!graph_fault)graph_mirrored=target;
+    if(!graph_fault){graph_mirrored=target;if(graph_publishes_property)pair_published=true;}
     return receipt;
 }
 std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {
@@ -147,6 +148,31 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
         if(fault==17){++observation().latest.sequence;observation().latest.at=GetTickCount64();}
     }
     return result;
+}
+NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit& publisher,const Job& job,
+        const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
+        std::uint64_t serial) noexcept {
+    using namespace pose_fixture;++commits;
+    namespace pair=arcade_mode::native_bool_pair_commit_test;
+    check(job.owner==local_owner && job.native.view==0x80000 && serial==probe().epoch &&
+          graph_commits==1 && pair_published && probe().publishing,
+          "retention follows the exact successful graph operation within its owned callback");
+    check(std::string_view(names[0])=="Animation/Dingo/Bool.Anim.Mirrored" &&
+          std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
+          !changes[0].source && !changes[0].target && changes[1].source && changes[1].target,
+          "graph-owned target selects explicit read-only pair verification");
+    auto memory=pair::fixture(false,true);bool owned=retention_fault!=1;pair::Calls calls{memory,owned};
+    for(unsigned i=0;i<2;++i)memory.put(pair::descriptors[i]-pair::c::asset_guid_prefix,changes[i].guid);
+    if(retention_fault==2)memory.put(pair::page+5,std::uint8_t{1});
+    if(retention_fault==4)memory.put(pair::view+pair::n::view_pages,std::uintptr_t{});
+    const auto receipt=publisher.retain([&](auto at,auto& value){return memory.read(at,value);},calls,
+        [&]{return owned && client.interested();},[&](std::size_t i) {
+            if(retention_fault==3 && i==1)probe().until.store(0);
+            return pair::descriptors[i];
+        },pair::base,pair::view,serial,changes);
+    check(!calls.count && !receipt.attempted() && !receipt.properties[0].published && !receipt.properties[1].published,
+          "actual retention algorithm performs no setter and invents no publication");
+    return receipt;
 }
 NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,const Job& job,
         const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
@@ -428,10 +454,10 @@ int main() {
         tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
                      "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
     }
-    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<43;++variant) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned variant=0;variant<48;++variant) {
         if(variant==27 && hz!=120)continue;
         mode_on=false;off_during_pair=false;property_mode=3;changed_property=0;pair_published=false;commits=0;
-        graph_commits=graph_fault=0;graph_mirrored=variant!=28;probe().commit_quarantined=false;
+        graph_commits=graph_fault=0;graph_publishes_property=variant>=43;retention_fault=variant>=43?variant-43:0;graph_mirrored=variant!=28;probe().commit_quarantined=false;
         probe().publisher={};probe().graph_publisher={};commit_fault=variant==27?2:(variant==10?1:0);fault=0;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
         observe_physics(local_owner,1.f/static_cast<float>(hz),false);
@@ -506,9 +532,9 @@ int main() {
          if(variant==41)std::swap(observation().latest.left,observation().latest.right);
          if(variant==42)observation().latest.at=GetTickCount64()-101;
          client.graph(graph);
-         const bool attempted=variant==0 || variant==25 || variant==26 || variant==10 || variant==27 || variant==28;
+         const bool attempted=variant==0 || variant==25 || variant==26 || variant==10 || variant==27 || variant==28 || variant>=43;
          check(commits==(attempted?1u:0u),"only fresh coherent persistent physical exchange can request the setters");
-         check(probe().committed==(variant==0 || variant==25 || variant==26 || variant==28),"a refused pair never becomes a commitment receipt");
+         check(probe().committed==(variant==0 || variant==25 || variant==26 || variant==28 || variant==43 || variant==46),"a refused pair never becomes a commitment receipt");
          if(variant==30 || variant==31 || variant==32)
              check(probe().failed && probe().restore_only && !probe().graph_pending,
                    "changed or unsupported local graph cancels a queued handoff immediately");
@@ -516,16 +542,16 @@ int main() {
               "foreign on-board graph is retained explicitly without native mutation");
          if(variant==33 || variant==34)check(graph_commits==1 && !commits && probe().commit_quarantined,
               "partial graph propagation or owner loss refuses property publication and quarantines");
-         if(variant>=29 && variant!=33 && variant!=34)check(!graph_commits,
+         if(variant>=29 && variant<=42 && variant!=33 && variant!=34)check(!graph_commits,
               "cancelled, stale or unsupported graph handoff never invokes the native setter");
-         if(variant==10)check(probe().commit_quarantined,"graph propagation followed by refused property publication stays quarantined");}
-        if(variant==0 || variant==25 || variant==28) {
+         if(variant==10 || variant==44 || variant==45 || variant==47)check(probe().commit_quarantined,"graph propagation followed by refused property publication stays quarantined");}
+        if(variant==0 || variant==25 || variant==28 || variant==43) {
             client.graph(graph_job(job));check(graph_commits==1,"duplicate graph evaluation cannot repeat the original request");
             Original forward;client.visit(job,forward);++job.serial;
             check(commits==1 && forward.calls==1 && probe().restoration_forwarded,
                   "a committed endpoint releases to one unmodified native submission without republishing");
         }
-        if(variant==26)check(!client.interested() && probe().committed && !probe().commit_quarantined,
+        if(variant==26 || variant==46)check(!client.interested() && probe().committed && !probe().commit_quarantined,
             "OFF becomes effective after the complete native pair without retaining composition ownership");
         check(first_witness.sequence<=observation().latest.sequence,"fixture preserves source step direction");
         mode_on=false;cancel();tick();
@@ -536,7 +562,7 @@ int main() {
             check(!begin(100,false,false,true,true,true,true),"a quarantined pair cannot acquire another native experiment");
         }
     }
-    property_mode=0;fault=0;pair_published=false;
+    property_mode=0;fault=0;pair_published=false;graph_publishes_property=false;
     pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
     mode_on=true;check(!begin(25,false),"production Arcade input ownership excludes the diagnostic");
     mode_on=false;level_active=false;check(!begin(25,false),"closed resident lifetime excludes the diagnostic");

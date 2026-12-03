@@ -35,6 +35,14 @@ void visit(const Job& job,Submission& submission) noexcept {
           "returning to the current job cannot retry the refused original pair");
     check(!commit_bool_pair(pair,job,{nullptr,nullptr},changes,2).attempted(),
           "missing resident names refuse both writes through the actual adapter");
+    NativeBoolPairCommit retained;
+    const std::array<NativeBoolChange,2> targets{{{{1,2,3,4},false,false},{{5,6,7,8},true,true}}};
+    const auto unowned=retain_bool_pair(retained,foreign,{nullptr,nullptr},targets,1);
+    check(!unowned.complete && !unowned.attempted() && !unowned.prepared,
+          "read-only pair verification still requires the exact borrowed job");
+    check(!retain_bool_pair(retained,job,{nullptr,nullptr},targets,1).complete &&
+          !retain_bool_pair(retained,job,{nullptr,nullptr},targets,2).complete,
+          "retention cannot replay a serial or invent missing occupied properties");
     if(mode==4)interested=false;
     if(mode==4)check(!current_job(job),"OFF closes property access before the original submission");
     if(mode!=5) {

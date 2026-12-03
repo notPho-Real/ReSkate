@@ -15,7 +15,7 @@ struct NativeBoolPairCommitReceipt {
 };
 // Two dependent native properties checked in one caller-owned animation job.
 // An unchanged source/target is a retained invariant, never a setter call. At
-// least one property must change; its receipt stays distinct from the invariant.
+// least one property must change in publish; retain is an explicit read-only check.
 // This is not an atomic setter: an incomplete attempt is explicit and quarantines
 // this publisher. It never compensates by copying old bits or retries a partial
 // change. The caller must retain the receipt through its native recovery path.
@@ -29,13 +29,29 @@ public:
     NativeBoolPairCommitReceipt publish(Reader&& read,Calls& calls,Current&& current,Resolve&& resolve,
             std::uintptr_t base,std::uintptr_t view,std::uint64_t serial,
             const std::array<NativeBoolChange,2>& changes) noexcept {
+        return evaluate<false>(read,calls,current,resolve,base,view,serial,changes);
+    }
+    // Verify two already occupied target values without invoking either setter.
+    // This receipt observes native state; it does not attribute its producer.
+    template<class Reader,class Calls,class Current,class Resolve>
+    NativeBoolPairCommitReceipt retain(Reader&& read,Calls& calls,Current&& current,Resolve&& resolve,
+            std::uintptr_t base,std::uintptr_t view,std::uint64_t serial,
+            const std::array<NativeBoolChange,2>& changes) noexcept {
+        return evaluate<true>(read,calls,current,resolve,base,view,serial,changes);
+    }
+private:
+    template<bool Retain,class Reader,class Calls,class Current,class Resolve>
+    NativeBoolPairCommitReceipt evaluate(Reader&& read,Calls& calls,Current&& current,Resolve&& resolve,
+            std::uintptr_t base,std::uintptr_t view,std::uint64_t serial,
+            const std::array<NativeBoolChange,2>& changes) noexcept {
         namespace a=game::build::v20260929::animation_values;
         namespace n=game::build::v20260929::native_actor;
         NativeBoolPairCommitReceipt result;result.serial=serial;result.quarantined=quarantined_;
         if(quarantined_ || !serial || serial<=last_serial_)return result;
         last_serial_=serial;
+        const bool both_retained=changes[0].source==changes[0].target && changes[1].source==changes[1].target;
         if(!current() || !calls.bound(base) || changes[0].guid==changes[1].guid ||
-           (changes[0].source==changes[0].target && changes[1].source==changes[1].target))return result;
+           (Retain?!both_retained:both_retained))return result;
         std::array<std::uintptr_t,2> descriptors{},cells{};
         std::array<std::uint32_t,2> keys{};
         for(std::size_t i=0;i<2;++i) {
@@ -85,7 +101,7 @@ public:
         result.owner_current=current();
         if(result.owner_current && identity())
             for(std::size_t i=0;i<2;++i)result.target_verified[i]=matches(i,changes[i].target);
-        result.complete=result.attempted() && result.owner_current &&
+        result.complete=(Retain || result.attempted()) && result.owner_current &&
             (result.retained[0] || result.properties[0].published) &&
             (result.retained[1] || result.properties[1].published) &&
             result.target_verified[0] && result.target_verified[1] && identity();

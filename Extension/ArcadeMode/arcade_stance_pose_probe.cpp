@@ -229,7 +229,9 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
                 const auto properties=riding_properties_at(graph.job);
                 if(properties[1] && properties[2] && properties[1]->view==row.job_view &&
                    properties[2]->view==row.job_view && properties[2]->value) {
-                    row.property_commit=native_animation_jobs::commit_bool_pair(p.publisher,graph.job,
+                    const auto publish=properties[1]->value?native_animation_jobs::commit_bool_pair:
+                        native_animation_jobs::retain_bool_pair;
+                    row.property_commit=publish(p.publisher,graph.job,
                         {riding_properties[1].name,riding_properties[2].name},
                         {{{riding_properties[1].guid,properties[1]->value,false},
                           {riding_properties[2].guid,true,true}}},p.epoch);

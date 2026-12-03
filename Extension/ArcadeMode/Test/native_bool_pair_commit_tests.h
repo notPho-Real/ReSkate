@@ -154,6 +154,49 @@ inline unsigned run() {
         check(r.attempted() && calls.count==1 && !r.complete && r.quarantined && !pair.available(),
               "changed or unreadable retained invariant after the setter quarantines without a compensating write");
     }
+    // A preceding native operation may already have supplied both values.
+    // Retention uses the real cell/occupancy/owner checks and never calls publish.
+    for(bool first:{false,true})for(bool second:{false,true}) {
+        auto m=fixture(first,second);bool owned=true;Calls calls{m,owned};NativeBoolPairCommit pair;
+        const std::array<NativeBoolChange,2> values{{{guids[0],first,first},{guids[1],second,second}}};
+        for(unsigned serial=1;serial<=8;++serial) {
+            const auto r=pair.retain([&](auto at,auto& value){return m.read(at,value);},calls,
+                [&]{return owned;},[](std::size_t i){return descriptors[i];},base,view,serial,values);
+            check(r.prepared && r.complete && r.owner_current && !r.quarantined &&
+                  r.retained[0] && r.retained[1] && r.target_verified[0] && r.target_verified[1],
+                  "explicit retention authenticates both occupied targets for each polarity");
+            check(!r.attempted() && !r.properties[0].published && !r.properties[1].published && !calls.count,
+                  "read-only retention never manufactures a native setter receipt");
+            check(!pair.retain([&](auto at,auto& value){return m.read(at,value);},calls,
+                [&]{return owned;},[](std::size_t i){return descriptors[i];},base,view,serial,values).complete,
+                  "retention consumes the original request serial");
+        }
+    }
+    for(unsigned fault=0;fault<11;++fault) {
+        auto m=fixture();bool owned=fault!=0;Calls calls{m,owned};NativeBoolPairCommit pair;
+        std::array<NativeBoolChange,2> values{{{guids[0],false,false},{guids[1],false,false}}};
+        if(fault==1)values[0].target=true;
+        if(fault==2)values[1].guid=values[0].guid;
+        if(fault==3)m.put(view+n::view_pages,std::uintptr_t{});
+        if(fault==4)m.put(page+a::occupied,std::uint32_t{1u<<5});
+        if(fault==5)m.put(page+6,std::uint8_t{1});
+        if(fault==6)m.put(descriptors[1]+a::key,std::uint32_t{0x01005000});
+        if(fault==7)calls.bound_value=false;
+        const auto r=pair.retain([&](auto at,auto& value){return m.read(at,value);},calls,
+            [&]{return owned;},[&](std::size_t i) {
+                if(i==1) {
+                    if(fault==8)owned=false;
+                    if(fault==9)m.put(page+5,std::uint8_t{1});
+                    if(fault==10)m.put(descriptors[0]+a::key,std::uint32_t{0x01007000});
+                }
+                return descriptors[i];
+            },base,view,1,values);
+        check(!r.complete && !r.attempted() && !calls.count,
+              "unowned, inherited, changed or aliased retention cannot establish a target");
+        check(!pair.retain([&](auto at,auto& value){return m.read(at,value);},calls,
+            []{return true;},[](std::size_t i){return descriptors[i];},base,view,1,values).complete,
+              "retention refusal cannot replay a consumed serial");
+    }
     return checks;
 }
 }

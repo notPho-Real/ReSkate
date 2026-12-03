@@ -264,6 +264,14 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& commit,const 
         [&]{return current_job(job);},[&](std::size_t i){return find_resident(names[i]);},
         r.base,job.native.view,serial,changes);
 }
+NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit& commit,const Job& job,
+        const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>& changes,
+        std::uint64_t serial) noexcept {
+    auto& r=runtime();
+    return commit.retain([](auto at,auto& value){return memory::peek(at,value);},r.booleans,
+        [&]{return current_job(job);},[&](std::size_t i){return find_resident(names[i]);},
+        r.base,job.native.view,serial,changes);
+}
 bool observe_graphs(std::uintptr_t base,GraphObserver observer) noexcept {
     auto& r=runtime();std::lock_guard lock(r.install);
     const auto existing=r.graph_observer.load(std::memory_order_acquire);

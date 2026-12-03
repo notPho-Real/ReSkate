@@ -85,6 +85,12 @@ NativeBoolCommitReceipt commit_bool(NativeBoolCommit&,const Job&,const char* nam
 NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit&,const Job&,
     const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>&,
     std::uint64_t serial) noexcept;
+// Explicit read-only verification of two occupied targets, with the same exact
+// owner/view/cell checks. Neither property may request a change; no setter
+// receipt is synthesized. The caller separately attributes any preceding action.
+NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit&,const Job&,
+    const std::array<const char*,2>& names,const std::array<NativeBoolChange,2>&,
+    std::uint64_t serial) noexcept;
 // Connected to the existing authenticated client transition hook. Closing
 // waits for in-flight composition and release before native asset teardown.
 void before_level_transition(unsigned next) noexcept;
