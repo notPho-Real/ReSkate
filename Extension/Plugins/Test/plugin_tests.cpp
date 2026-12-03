@@ -9011,6 +9011,11 @@ void plugins_use_the_games_clips() {
 
 // A clip read, sampled, cut, keyed, saved and read back from the data folder, and played held.
 void plugins_edit_clips() {
+    dingosdk::anim_studio::Clip late_clip;
+    late_clip.joints = 1;
+    late_clip.times = {0.1f, 0.5f};
+    late_clip.frames.resize(2);
+    const auto late_bytes = dingosdk::anim_studio::clip_bytes(late_clip);
     TestEnvironment environment;
     auto& game = environment.fake;
     Host host(environment, Side::client);
@@ -9037,6 +9042,8 @@ void plugins_edit_clips() {
         assert(many[8].rotation[4] == one.rotation[4] and many[8].scale == one.scale and many[394] ~= nil, "as one at a time")
         assert(many.board == nil and next(reskate.animation.sample(work, {}, 0)) == nil, "the board left out of a clip without it")
         assert(not pcall(reskate.animation.sample, work, {7, "nose"}, 0), "a joint that is not one")
+        assert(not pcall(reskate.animation.join, "late.fas", "late.fas", 0.25),
+            "a destination starting after zero cannot claim a complete lead-in")
         local joined = reskate.animation.join(rec, work, 0.5, 0.3)
         local joined_start = reskate.animation.sample(joined, "hips", 0)
         assert(math.abs(joined_start.position.y - 0.5) < 1e-4 and math.abs(joined_start.rotation[3] - 0.70711) < 1e-3,
@@ -9076,7 +9083,8 @@ void plugins_edit_clips() {
         assert(not pcall(reskate.animation.play, work, {at = 9}), "at is within the clip")
         reskate.log("edited")
     )";
-    host.apply({package("editor", {{manifest_file, manifest(R"("skater.animation", "files")")}, {"plugin/main.lua", main}})});
+    host.apply({package("editor", {{manifest_file, manifest(R"("skater.animation", "files")")}, {"plugin/main.lua", main},
+        {"late.fas", std::string(late_bytes.begin(), late_bytes.end())}})});
     ticks(host, environment, 1);
     running(host, "editor", environment);
     check(environment.logged("[editor] edited"), "A plugin edits clips\n" + environment.all());

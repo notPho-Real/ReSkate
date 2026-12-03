@@ -79,7 +79,9 @@ Animation Studio phase-join helper. Permission: `skater.animation`. It returns
 a new cached clip, preserving destination timing, marks and the tail after the
 lead-in; both input clips remain immutable. The lead-in defaults to 0.1 seconds
 and must be positive and at most 2 seconds. Source time must be finite and within
-the source clip; joint counts must match. A source board track blends into an
+the source clip; joint counts must match. The destination must start at zero
+and have positive duration so its lead-in can begin at the selected pose.
+A source board track blends into an
 existing destination board track, without inventing a missing track.
 
 Existing clip memory limits are checked before allocation. Forget/unload uses

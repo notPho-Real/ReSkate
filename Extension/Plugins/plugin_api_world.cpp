@@ -1527,6 +1527,9 @@ struct WorldApi {
         const auto source = clip_at(L, plugin, 2);
         const double at = luaL_checknumber(L, 3);
         const double seconds = luaL_optnumber(L, 4, 0.1);
+        if (source->empty() || destination->empty() || !std::isfinite(source->duration()) ||
+            !std::isfinite(destination->duration()) || destination->duration() <= 0 || destination->times.front() != 0)
+            luaL_error(L, "a phase join needs a nonempty source and a positive destination starting at zero");
         if (!std::isfinite(at) || at < 0 || at > source->duration())
             luaL_argerror(L, 3, "a time within the source clip");
         if (!std::isfinite(seconds) || seconds <= 0 || seconds > 2 || static_cast<float>(seconds) <= 0)
