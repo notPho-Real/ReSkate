@@ -3,6 +3,7 @@
 #include "arcade_stance_contacts.h"
 #include "Engine/Game/Skater/native_riding_publication.h"
 #include "Engine/Game/Skater/native_push_frame.h"
+#include "Engine/Game/Skater/native_animation_root_frame.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -145,6 +146,7 @@ struct StanceTransactionFrame {
     // Original-step propagation readback only; does not grant consumer authority.
     std::optional<NativeRidingPublication> publication{};
     std::optional<NativePushFrame> push_frame{};
+    std::optional<NativeAnimationRootFrame> animation_root_frame{};
     std::optional<StanceBoardContactObservation> board_contact{};
     StancePoseClock pose_clock{};
 };
@@ -317,6 +319,7 @@ public:
         if(last_step_<=exit_step_ || last_step_<=commit_step_)return;
         if(!frame.stance_authoritative || frame.stance!=plan_.target ||
            frame.physical.leading()!=plan_.target.leading() || !frame.physical.same_riding_height(plan_.physical_source) ||
+           !frame.push_frame || !frame.push_frame->follows(frame.physical.travel_velocity) ||
            !frame.interpretation_authoritative ||
            frame.interpretation!=plan_.target || (frame.verified_consumers&stance_all_consumers)!=stance_all_consumers) {
             cancel(StanceStop::publication_mismatch,now,port);return;

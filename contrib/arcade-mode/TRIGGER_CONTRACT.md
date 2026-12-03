@@ -64,8 +64,14 @@ has no Revert fallback and emits no synthetic B double-tap.
 Production RT remains unavailable because downstream native consumers have not
 been qualified. S29/S30 demonstrate bounded Regular physical lead exchange and
 return through the development command, not RT or complete gameplay acceptance.
-S30's short push tap observed intent and animation but did not establish held
-push acceleration. Current board contact and authenticated body/joint ownership
+S30's short push tap did not qualify acceleration. Subsequent native dataflow
+analysis identifies the Mirrored-only destination's opposed push axis. The
+current unverified candidate pairs Mirrored and BoardBackwards commitment,
+retains the native reflected pose without an extra parent conversion, and
+selects clip conversion from the observed root/parent frame. Neither Boolean
+alone identifies physical board orientation. Exit requires successor physics
+with a valid measured root frame and forward native push axis; persistence
+rejects absent, reversed or sideways push observations. Current board contact and authenticated body/joint ownership
 are required; anchor enable bits are retained observations, since they were
 clear before admission in ordinary supported riding. Native input publications
 are correlated copies, not independent proof of stance or all trick consumers.

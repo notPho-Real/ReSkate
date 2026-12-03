@@ -1,3 +1,4 @@
+#include "native_animation_root_frame_fixture.h"
 #if defined(_WIN32)
 #include <Windows.h>
 #endif
@@ -130,14 +131,17 @@ std::optional<NativeFloatObservation> read_occupied_float(const Job& job,const c
     return NativeFloatObservation{left?.75f:.25f,job.native.view};
 }
 NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job& job,Submission& submission,
-        const char* name,const NativePropertyGuid& guid,std::uint16_t compartment) noexcept {
+        const char* name,const NativePropertyGuid& guid,std::uint16_t compartment,NativePoseParentPolicy policy) noexcept {
     using namespace pose_fixture;++live_calls;
+    check(policy==probe().actuator.pose_owner.parent_policy(),"retention uses the owned parent policy");
     check(job.owner==local_owner && job.native.view==0x80000 && compartment==6 &&
           std::string_view(name)=="Animation/Dingo/BoardBackwards_Config" &&
           guid==NativePropertyGuid{0x40416a72,0xd2732219,0x726a4140,0x73d21922},
           "live handoff retains the exact local job and existing configuration");
     NativePoseLiveReflectionResult result;result.submission=submission.finish();
-    result.prepared=live_fault!=1;result.mirrored=live_fault!=2;result.parent_converted=live_fault!=3;
+    result.prepared=live_fault!=1;result.mirrored=live_fault!=2;
+    result.parent_policy=policy;
+    result.parent_converted=(policy==NativePoseParentPolicy::convert)!=(live_fault==3);
     result.submission.composed=live_fault!=4;result.submission.source_current_after_return=live_fault!=5;
     result.retired=live_fault!=6;
     if(live_fault==7)mode_on=true;
@@ -181,17 +185,19 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submissio
 }
 ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& sampler,NativePoseLiveReflection&,
         const Job& job,Submission& submission,const char* name,const NativeClipPoseRequest& request,
-        const char* parent,const NativePropertyGuid& source_guid) noexcept {
+        const char* parent,const NativePropertyGuid& source_guid,NativePoseParentPolicy policy) noexcept {
     using namespace pose_fixture;++reverse_samples;
+    check(policy==NativePoseParentPolicy::inherit,"paired return inherits the native parent frame");
     check(source_guid==NativePropertyGuid{0x40416a72,0xd2732219,0x726a4140,0x73d21922} &&
           request.mirrored==probe().profile->clip_mirrored() &&
-          (request.parent_guid==NativePropertyGuid{})==request.mirrored,
+          (request.parent_guid!=NativePropertyGuid{})==probe().profile->clip_parent_conversion(),
           "return keeps source conversion independent of the mirrored destination parent");
     check(parent && std::string_view(parent)=="Animation/Dingo/BoardBackwards_Config",
           "inherited destination does not remove the reflected source configuration");
     ReflectedClipResult result;
     result.clip=sample_clip(sampler,job,submission,name,request,request.parent_guid==NativePropertyGuid{}?nullptr:parent);
-    result.source.prepared=result.source.mirrored=result.source.parent_converted=result.source.retired=true;
+    result.source.prepared=result.source.mirrored=result.source.retired=true;
+    result.source.parent_policy=policy;result.source.parent_converted=policy==NativePoseParentPolicy::convert;
     result.source.submission=result.clip.submission;
     return result;
 }
@@ -230,8 +236,9 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
           "paired publication retains the exact native job owner and transaction serial");
     check(std::string_view(names[0])=="Animation/Dingo/Bool.Anim.Mirrored" &&
           std::string_view(names[1])=="Animation/Dingo/Bool.Anim.BoardBackwards" &&
-          changes[0].source!=changes[0].target && changes[1].source==changes[1].target,
-          "mirroring changes while the occupied board property is retained without a setter");
+          changes[0].source!=changes[0].target &&
+          (changes[1].source!=changes[1].target)==probe().round_trip,
+          "paired candidate changes both conventions; legacy diagnostic retains its board property");
     if(off_during_pair) {
         // Execute the real paired-publication algorithm against the existing
         // memory fixture. OFF arrives after the first native setter, before
@@ -254,7 +261,9 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
               receipt.quarantined==(commit_fault==2),
               "OFF preserves an owned pair, but actual native owner loss still stops and quarantines it");
         pair_published=receipt.complete;
-        if(explicit_properties && receipt.complete)(*explicit_properties)[1]=changes[0].target;
+        if(explicit_properties && receipt.complete) {
+        (*explicit_properties)[1]=changes[0].target;(*explicit_properties)[2]=changes[1].target;
+    }
         return receipt;
     }
     NativeBoolPairCommitReceipt receipt;receipt.serial=serial;receipt.prepared=true;receipt.owner_current=true;
@@ -263,7 +272,9 @@ NativeBoolPairCommitReceipt commit_bool_pair(NativeBoolPairCommit& publisher,con
     receipt.properties[0].attempted=commit_fault!=1;
     receipt.properties[0].published=receipt.complete || commit_fault==2;
     pair_published=receipt.complete;
-    if(explicit_properties && receipt.complete)(*explicit_properties)[1]=changes[0].target;
+    if(explicit_properties && receipt.complete) {
+        (*explicit_properties)[1]=changes[0].target;(*explicit_properties)[2]=changes[1].target;
+    }
     return receipt;
 }
 }
@@ -271,6 +282,15 @@ namespace dingosdk::logging {
 bool enabled(Level) noexcept{return false;}
 void write(Level,Context,Channel,std::string_view) noexcept{}
 void write(Level,Channel,std::string_view) noexcept{}
+}
+// The callback itself reads real fixture rigid bodies. Supply the separately
+// tested native root-reader boundary explicitly; this is not a game receipt.
+static void observe_fixture_physics(const dingosdk::NoBailSkater& owner,float seconds,bool flag) {
+    using namespace pose_fixture;
+    observe_physics(owner,seconds,flag);
+    auto& cache=observation();std::lock_guard lock(cache.mutex);
+    cache.latest.animation_root_frame=dingosdk::arcade_mode::fixture_animation_root_frame(
+        explicit_properties && (*explicit_properties)[0]);
 }
 int main() {
     using namespace pose_fixture;
@@ -333,7 +353,7 @@ int main() {
     // clock. Its token is separate from every other contact service consumer.
     for(unsigned hz:{30u,60u,120u}) {
         const float seconds=1.f/static_cast<float>(hz);
-        observe_physics(local_owner,seconds,false);
+        observe_fixture_physics(local_owner,seconds,false);
         check(begin(100,false,false,true,true,true,true),"contact observer admits the frozen endpoint recipe");
         const auto token=contact_reader.load();
         check(token && token==active_contact_reader,"bounded diagnostic acquires its own contact reader");
@@ -343,20 +363,20 @@ int main() {
         contact_snapshot.state=contact_snapshot.state_after=100;contact_snapshot.valid=contact_snapshot.after_valid=true;
         contact_snapshot.count=1;auto& hit=contact_snapshot.contacts[0];
         hit.identity_valid=hit.static_body=hit.categories_known=true;hit.bone=1;hit.normal={0,1,0};
-        observe_physics(local_owner,seconds,false);const auto observed=snapshot();
+        observe_fixture_physics(local_owner,seconds,false);const auto observed=snapshot();
         check(observed.board_contact && observed.contact_reader==token &&
               observed.board_contact->contact_serial==19 && observed.board_contact->observed_step==observed.sequence &&
               observed.board_contact->sampled_at==contact_snapshot.sampled_at,
               "actual callback joins board contact to its exact original physical step");
-        ++contact_snapshot.owner.entity;observe_physics(local_owner,seconds,false);
+        ++contact_snapshot.owner.entity;observe_fixture_physics(local_owner,seconds,false);
         check(!snapshot().board_contact,"foreign contact receipt remains unavailable");
-        contact_snapshot.owner=local_owner;retire_contact_during_read=true;observe_physics(local_owner,seconds,false);
+        contact_snapshot.owner=local_owner;retire_contact_during_read=true;observe_fixture_physics(local_owner,seconds,false);
         check(!snapshot().board_contact && !contact_reader.load(),"late retired-reader receipt is rejected");
         retire_contact_during_read=false;cancel();tick();
         check(!active_contact_reader,"OFF releases only this diagnostic subscription");
     }
     for(unsigned stop=0;stop<2;++stop) {
-        observe_physics(local_owner,1.f/60.f,false);
+        observe_fixture_physics(local_owner,1.f/60.f,false);
         check(begin(100,false,false,true,true,true,true),"contact cleanup fixture admits one bounded owner");
         const auto token=active_contact_reader;
         native_contacts::release(token+1);
@@ -370,7 +390,7 @@ int main() {
     contact_snapshot={};
     for(unsigned service_fault=0;service_fault<2;++service_fault) {
         contacts_started=service_fault!=0;contacts_available=service_fault!=1;
-        observe_physics(local_owner,1.f/60.f,false);
+        observe_fixture_physics(local_owner,1.f/60.f,false);
         check(!begin(100,false,false,true,true,true,true) && !active_contact_reader && !probe().pending,
               "missing contact service or exhausted readers cannot admit endpoint work");
     }
@@ -379,7 +399,7 @@ int main() {
         if(convert_parent && (channel_profile!=2 || !authored_channels_only))continue;
         const bool preserve_trajectory=channel_profile==1,exclude_trajectory=channel_profile==2;
         samples=0;fault=0;
-        observe_physics(local_owner,1.f/60.f,false);
+        observe_fixture_physics(local_owner,1.f/60.f,false);
         check(begin(100,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent) && client.interested(),"explicit valid diagnostic acquires one bounded request");
         check(!begin(25,false),"pending pose work cannot be replaced or extended");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,delta},1,1};
@@ -389,7 +409,7 @@ int main() {
                   "zero native delta preserves the request without animation advancement");
         }
         for(unsigned frame=0;frame<64;++frame) {
-            observe_physics(local_owner,1.f/60.f,false);
+            observe_fixture_physics(local_owner,1.f/60.f,false);
             Original original;client.visit(job,original);++job.serial;
             check(original.calls==1,"every diagnostic frame forwards one original native submission");
             if(probe().restore_only)break;
@@ -407,10 +427,10 @@ int main() {
         check(!begin(100,false,false,excluded,authored,true),"conversion requires the authored-only trajectory-excluded profile");
     }
     for(unsigned conversion_fault:{5u,6u}) {
-        samples=0;fault=conversion_fault;observe_physics(local_owner,1.f/60.f,false);
+        samples=0;fault=conversion_fault;observe_fixture_physics(local_owner,1.f/60.f,false);
         check(begin(100,false,false,true,true,true),"explicit conversion starts one diagnostic");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
-        observe_physics(local_owner,1.f/60.f,false);Original original;client.visit(job,original);
+        observe_fixture_physics(local_owner,1.f/60.f,false);Original original;client.visit(job,original);
         check(samples==1 && original.calls==1 && probe().failed && probe().restore_only,
               "missing configuration or conversion cannot masquerade as a successful clip");
         Original later;client.visit(job,later);check(samples==1 && later.calls==1,"conversion failure only forwards the original tail");
@@ -421,7 +441,7 @@ int main() {
     for(unsigned variant=0;variant<10;++variant) {
         samples=0;fault=0;mode_on=false;level_active=true;owner_available=true;
         put(context,stance::physics_state,std::uint32_t{100});
-        observe_physics(local_owner,1.f/60.f,false);
+        observe_fixture_physics(local_owner,1.f/60.f,false);
         check(begin(25,false),"negative begins one bounded request");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
         if(variant<4)fault=variant+1;
@@ -431,7 +451,7 @@ int main() {
         if(variant==7)job.native.delta=3.f;
         if(variant==8)job.native.delta=std::numeric_limits<float>::quiet_NaN();
         if(variant==9)probe().level=2;
-        observe_physics(local_owner,1.f/60.f,false);
+        observe_fixture_physics(local_owner,1.f/60.f,false);
         Original original;client.visit(job,original);
         check(probe().failed && probe().restore_only && !probe().restoration_forwarded && original.calls==1,
               "uncommitted, unretired, stale, changed-owner, bail, conflict and invalid-delta results restore the native path");
@@ -442,25 +462,25 @@ int main() {
     put(context,stance::physics_state,std::uint32_t{100});
     for(unsigned strength:{1u,24u,26u,49u,51u,99u,101u})
         check(!begin(strength,false),"unknown strengths cannot create an arbitrary animation experiment");
-    observe_physics(local_owner,1.f/60.f,false);
+    observe_fixture_physics(local_owner,1.f/60.f,false);
     observation().latest.at=GetTickCount64()-101;
     check(!begin(25,false),"stale physics cannot admit a native pose request");
-    observe_physics(local_owner,1.f/60.f,true);
+    observe_fixture_physics(local_owner,1.f/60.f,true);
     check(!begin(25,false),"wipeout observation invalidates admission");
-    observe_physics(local_owner,0.f,false);
+    observe_fixture_physics(local_owner,0.f,false);
     check(!begin(25,false),"invalid original physics clock invalidates admission");
-    observe_physics(local_owner,1.f/60.f,false);
+    observe_fixture_physics(local_owner,1.f/60.f,false);
     check(begin(25,false),"fresh original physics permits admission");
-    observe_physics(local_owner,1.f/60.f,false);
+    observe_fixture_physics(local_owner,1.f/60.f,false);
     {native_animation_jobs::Job first{local_owner,{0,0,0,0,0,0,0,1.f},1,1};Original forward;client.visit(first,forward);}
     observation().latest.at=GetTickCount64()-101;
     native_animation_jobs::Job stale{local_owner,{0,0,0,0,0,0,0,1.f},1,1};
     Original original;client.visit(stale,original);
     check(probe().failed && probe().restore_only && original.calls==1,"stale physics during playback restores the original graph");
     cancel();tick();
-    observe_physics(local_owner,1.f/60.f,false);fault=0;
+    observe_fixture_physics(local_owner,1.f/60.f,false);fault=0;
     check(begin(25,false),"partial trajectory fixture starts one owned native window");
-    observe_physics(local_owner,1.f/60.f,false);
+    observe_fixture_physics(local_owner,1.f/60.f,false);
     native_animation_jobs::Job partial{local_owner,{0,0,0,0,0,0,0,2.f},1,1};
     for(unsigned i=0;i<3;++i) {Original forward;client.visit(partial,forward);++partial.serial;}
     check(probe().elapsed==6.f && !probe().restoration_forwarded,
@@ -471,7 +491,7 @@ int main() {
     // S17: admission source age93ms; first job sees the same source at104ms.
     // The next original physics observation follows that job. No clip has run.
     for(unsigned hz:{30u,60u,120u})for(bool mirrored:{false,true}) {
-        samples=0;fault=0;observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        samples=0;fault=0;observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
         observation().latest.at=GetTickCount64()-93;
         check(begin(100,mirrored),"fresh S17 source admits the bounded request");
         const auto deadline=probe().until.load();const auto admitted=probe().admitted_step;
@@ -484,7 +504,7 @@ int main() {
                   probe().rows[probe().count-1].waiting_physics,
                   "waiting for the first fresh original step neither samples nor renews the deadline");
         }
-        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
         {Original forward;client.visit(job,forward);++job.serial;
          check(samples==1 && probe().elapsed==2.f && !probe().failed && last_request.mirrored==mirrored &&
                last_request.start==10.f && forward.calls==1,"a fresh successor starts exactly once at the original authored phase");}
@@ -495,12 +515,12 @@ int main() {
         cancel();tick();
     }
     for(unsigned stop=0;stop<3;++stop) {
-        samples=0;observe_physics(local_owner,1.f/60.f,false);check(begin(100,true),"waiting cancellation fixture");
+        samples=0;observe_fixture_physics(local_owner,1.f/60.f,false);check(begin(100,true),"waiting cancellation fixture");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0,0,0,2.f},1,1};
         {Original forward;client.visit(job,forward);check(!samples && !probe().failed,"same admitted physics step cannot start a clip");}
         if(stop==0)cancel();
         if(stop==1)probe().until.store(GetTickCount64()-1);
-        if(stop==2){observe_physics(local_owner,1.f/60.f,true);Original forward;client.visit(job,forward);
+        if(stop==2){observe_fixture_physics(local_owner,1.f/60.f,true);Original forward;client.visit(job,forward);
             check(probe().failed && probe().restore_only,"wipeout during pre-execution wait refuses the trajectory");cancel();}
         tick();check(!samples && !client.interested() && !probe().pending && !probe().restoration_forwarded,
                      "OFF, deadline and wipeout cannot convert a waiting request into completed animation");
@@ -511,14 +531,14 @@ int main() {
         graph_commits=graph_fault=0;graph_publishes_property=variant>=43;retention_fault=variant>=43?variant-43:0;graph_mirrored=variant!=28;probe().commit_quarantined=false;
         probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;commit_fault=variant==27?2:(variant==10?1:0);fault=0;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
-        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(begin(100,false,false,true,true,true,true),"captured Regular endpoint experiment starts");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
         // Name the view explicitly; the aggregate above retains the native argument layout.
         job.native.view=0x80000;
         if(variant==32) {
             graph_fault=1;client.graph(graph_job(job));
-            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
             const auto before_samples=samples;Original waiting;client.visit(job,waiting);++job.serial;
             check(!probe().graph_source_known && !graph_commits && samples==before_samples && !probe().elapsed,
                   "unsupported source graph cannot start a physical clip or publish a stance");
@@ -527,7 +547,7 @@ int main() {
         client.graph(graph_job(job));
         check(probe().graph_source_known && !graph_commits,"capture the graph source before any native trajectory");
         while(probe().elapsed<24.f && !probe().restore_only) {
-            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
             Original forward;client.visit(job,forward);++job.serial;
             check(forward.calls==1 && !commits,"advancement alone never commits native stance");
         }
@@ -535,7 +555,7 @@ int main() {
               "the native endpoint is actually reached before holding");
         probe().endpoint_returned_at=GetTickCount64()-80;
         pose(rig_bodies,address(rig_physics),16,-.3f);pose(rig_bodies,address(rig_physics),20,.3f);
-        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
         observation().latest.at=GetTickCount64()-60;
         if(variant==1)std::swap(observation().latest.left,observation().latest.right);
         if(variant==2)observation().latest.axis[2]=-1;
@@ -609,7 +629,7 @@ int main() {
         if(variant==27) {
             check(probe().commit_quarantined && probe().failed && !probe().committed,
                   "a partial native pair remains an explicit failed quarantined transaction");
-            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
             check(!begin(100,false,false,true,true,true,true),"a quarantined pair cannot acquire another native experiment");
         }
     }
@@ -620,7 +640,7 @@ int main() {
         mode_on=false;level_active=true;property_mode=3;changed_property=0;pair_published=false;
         live_calls=live_fault=0;probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;probe().commit_quarantined=false;
         pose(rig_bodies,address(rig_physics),16,.3f);pose(rig_bodies,address(rig_physics),20,-.3f);
-        observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(!begin(100,false,false,true,true,true,false,true),"live tail cannot bypass endpoint admission");
         check(begin(100,false,false,true,true,true,true,true),"explicit live original candidate starts");
         probe().source=snapshot();probe().source_view=0x80000;
@@ -685,7 +705,7 @@ int main() {
             pose(rig_bodies,address(rig_physics),16,lead==RidingFoot::left?.3f:-.3f);
             pose(rig_bodies,address(rig_physics),20,lead==RidingFoot::left?-.3f:.3f);
         };
-        set_feet(initial.leading());observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+        set_feet(initial.leading());observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
         check(begin(100,false,false,true,true,true,true,true,true,push_window),"explicit profile starts one bounded native round trip");
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,60.f/static_cast<float>(hz)},1,1};
         job.native.view=0x80000;
@@ -707,7 +727,7 @@ int main() {
                 put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,6});
                 if(probe().live_elapsed<50.f)set_feet(initial.leading());
             }
-            observe_physics(local_owner,1.f/static_cast<float>(hz),false);
+            observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
             auto graph=graph_job(job);
             if(interruption && !interrupted && probe().reverse && !probe().committed &&
                (interruption!=7 || probe().elapsed>=4.f)) {
@@ -723,7 +743,7 @@ int main() {
             client.graph(graph);Original native_submission;client.visit(job,native_submission);++job.serial;
             check(native_submission.calls==1,"forward, retained, reverse and restored routes each submit once");
             const auto& latest=probe().rows[probe().count-1];
-            if(latest.attempted)check(latest.parent_requested==!probe().mirrored &&
+            if(latest.attempted)check(latest.parent_requested==probe().profile->clip_parent_conversion() &&
                 latest.sample.parent_prepared==latest.parent_requested &&
                 latest.sample.parent_converted==latest.parent_requested,
                 "selected clip polarity owns only its matching parent conversion");
@@ -779,13 +799,15 @@ int main() {
         const RidingStance source{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
             relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
         StancePoseProfile profile{source,source.opposite(),0x80000,!relative,true};
+        check(!StanceNativeActuator::request(profile,0,1),"an unobserved root frame cannot select a clip conversion");
+        profile.root_frame=dingosdk::arcade_mode::fixture_animation_root_frame(goofy);
         for(float delta:{.5f,1.f,2.f}) {
             const auto start=StanceNativeActuator::request(profile,0,delta);
             const auto held=StanceNativeActuator::request(profile,24,delta);
             check(start && held && start->start==10 && held->start==34 &&
                   !start->hold_sample && held->hold_sample && held->weight==1 &&
                   start->mirrored==profile.clip_mirrored() &&
-                  (start->parent_guid==NativePropertyGuid{})==start->mirrored,
+                  (start->parent_guid!=NativePropertyGuid{})==profile.clip_parent_conversion(),
                   "production recipe preserves physical destination polarity and endpoint hold");
         }
         native_animation_jobs::Job job{local_owner,{0,0,0,0,0x80000,0,0,1.f},1,1};

@@ -1,3 +1,4 @@
+#include "native_animation_root_frame_fixture.h"
 #include "Extension/ArcadeMode/arcade_stance_animation.h"
 #include "arcade_stance_transaction_tests.h"
 #include "Extension/ArcadeMode/arcade_stance_restoration.h"
@@ -40,7 +41,9 @@ struct Calls {
         if(retained) {
             const auto receipt=pose_owner.transition(job,submission,now,make,[&](auto& target) {
                 native_animation_jobs::ReflectedClipResult out;out.clip=make(target);
-                out.source.prepared=out.source.mirrored=out.source.parent_converted=out.source.retired=true;
+                out.source.prepared=out.source.mirrored=out.source.retired=true;
+                out.source.parent_policy=pose_owner.parent_policy();
+                out.source.parent_converted=out.source.parent_policy==NativePoseParentPolicy::convert;
                 out.source.submission=out.clip.submission;return out;
             });
             result.clip=receipt.sample.clip;result.source=receipt.sample.source;result.route=receipt.route;
@@ -56,6 +59,7 @@ struct Calls {
         out.complete=fault!=2;out.quarantined=fault==2;
         if(out.complete) {
             values[1]->value=profile.target_mirrored();
+            values[2]->value=profile.target_board_backwards();
             values[4]->value=profile.target.relative==RelativeRidingStance::switch_stance;
         }
         return out;
@@ -63,9 +67,11 @@ struct Calls {
     native_animation_jobs::MirrorPoseReceipt retain(const native_animation_jobs::Job& job,
             native_animation_jobs::Submission& submission,std::uint64_t now) noexcept {
         ++retains;
-        return pose_owner.submit(job,submission,now,[](auto& target) {
+        return pose_owner.submit(job,submission,now,[&](auto& target) {
             NativePoseLiveReflectionResult out;out.submission=target.finish();out.submission.composed=true;
-            out.prepared=out.mirrored=out.parent_converted=out.retired=true;return out;
+            out.prepared=out.mirrored=out.retired=true;
+            out.parent_policy=pose_owner.parent_policy();
+            out.parent_converted=out.parent_policy==NativePoseParentPolicy::convert;return out;
         });
     }
 };
@@ -115,6 +121,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     Calls::values[0]->value=preferred==PreferredRidingStance::goofy;
     Calls::values[1]->value=source==RelativeRidingStance::natural;
     Calls::values[2]->value=true;Calls::values[4]->value=source==RelativeRidingStance::switch_stance;
+    f.current.animation_root_frame=fixture_animation_root_frame(preferred==PreferredRidingStance::goofy);
     bool graph_mirrored=false;std::uint64_t job_serial=1;
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
@@ -144,8 +151,18 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             }
             port.execution.graph(graph,binding,f.current,f.now);
             if(Calls::commits>before_commits && Calls::fault!=2)graph_mirrored=!graph_mirrored;
+            if(interruption>=6 && port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::committed &&
+               f.current.native.physics_step>port.execution.observation().physics_step) {
+                if(interruption==6)f.current.push_frame.reset();
+                if(interruption==7)f.current.push_frame->push_axis={0,0,-1};
+                if(interruption==8)f.current.animation_root_frame.reset();
+                if(interruption==9)f.current.animation_root_frame->local_z={0,0,1};
+            }
             Submission submission;port.execution.visit(job,submission,[&]{return f.current;},[&]{return f.now;});
             check(submission.calls==1,"each original job is submitted exactly once");
+            if(Calls::commits>before_commits && Calls::fault!=2)
+                check(!port.execution.observation().animation_exited,
+                      "the pre-commit physics sample cannot certify native exit");
             f.current.stance=f.current.interpretation={preferred,Calls::values[4]->value?
                 RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
             input.update(f.current,f.now,port);
@@ -199,8 +216,8 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             return;
         }
         if(interruption) {
-            check(input.phase()!=StanceTransactionPhase::completed && Calls::commits==0,
-                "changed motion, foreign view, air, sample failure and owner loss cannot commit");
+            check(input.phase()!=StanceTransactionPhase::completed && Calls::commits==(interruption>=6?1u:0u),
+                "pre-commit failures prevent publication; post-commit failures cannot report completion");
             return;
         }
         check(input.phase()==StanceTransactionPhase::completed && input.retains_pose(),"native exit and original physics settle the input transaction");
@@ -237,7 +254,7 @@ int main() {
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
-    for(unsigned interruption=0;interruption<6;++interruption)scenario(hz,preferred,source,interruption);
+    for(unsigned interruption=0;interruption<10;++interruption)scenario(hz,preferred,source,interruption);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})

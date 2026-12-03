@@ -42,7 +42,9 @@ inline unsigned run() {
     const auto check=[&](bool value,const char* why) {
         ++checks;if(!value){std::fprintf(stderr,"FAIL live pose reflection: %s\n",why);std::exit(1);}
     };
-    for(unsigned fault=0;fault<=24;++fault) {
+    for(const auto policy:{NativePoseParentPolicy::convert,NativePoseParentPolicy::inherit})
+    for(unsigned fault=0;fault<=25;++fault) {
+        const bool convert=policy==NativePoseParentPolicy::convert;
         auto memory=seed();
         namespace q=game::build::v20260929::pose_reflection;
         for(const auto& pin:q::contracts)memory.put(base+pin.rva,pin.bytes);
@@ -60,6 +62,7 @@ inline unsigned run() {
         memory.put(definition+p::trajectory_descriptor_fields[0],std::array<std::int32_t,5>{1,0,0,40,3});
         memory.put(definition+p::trajectory_descriptor_fields[1],std::array<std::int32_t,5>{2,0,0,43,3});
         Calls calls(memory);NativePoseLiveReflection operation;
+        if(!convert)calls.blend.expected_second=Mirror::result_job;
         auto read=[&](auto at,auto& value){return memory.read(at,value);};
         NativePoseSubmissionBinding binding;check(binding.bind(read,base),"native submission pins bind");
         bool active=fault!=1;auto current=[&]{return active;};
@@ -97,15 +100,15 @@ inline unsigned run() {
             NativePoseContinuation continuation(read,original,current,binding,base,
                 base+p::submit_call_sites[0]+5,view,{output,builder,original_job,owner,view,profile});
             const auto result=operation.compose(read,calls,current,base,view,serial,
-                config_asset,config_guid,continuation);
-            const bool composed=!fault || fault==18;
+                config_asset,config_guid,continuation,fault==25?static_cast<NativePoseParentPolicy>(99):policy);
+            const bool composed=!fault || fault==18 || (!convert && (fault==3 || (fault>=12 && fault<=15)));
             if(result.submission.composed!=composed)std::fprintf(stderr,
                 "reflection fault=%u prepared=%u mirrored=%u converted=%u retired=%u\n",
                 fault,unsigned(result.prepared),unsigned(result.mirrored),unsigned(result.parent_converted),unsigned(result.retired));
             check(originals==1 && result.submission.composed==composed &&
                   submitted==(composed?calls.blend.output:original_job),"unavailable transformation forwards the original exactly once");
             check(result.retired && operation.empty(),"known native ownership retires after success or cancellation");
-            const bool source_current=fault!=1 && fault!=9 && fault!=13 && fault!=18;
+            const bool source_current=fault!=1 && fault!=9 && (fault!=13 || !convert) && fault!=18;
             check(result.submission.source_current_after_return==source_current,
                   "original ownership survives a declined transform but not provider or owner replacement");
             check(calls.construction.retains==calls.construction.pose_releases &&
@@ -114,12 +117,15 @@ inline unsigned run() {
             check(calls.construction.arguments_valid && calls.blend.arguments_valid &&
                   calls.mirror.valid && calls.parent.valid && calls.parent_job.valid,
                   "operations use the live original, scoped provider and exact parent configuration");
+            if(composed)check(result.parent_policy==policy && result.parent_satisfied() &&
+                result.parent_converted==convert,"inherited frames do not fabricate parent conversion");
+            if(!convert)check(!calls.parent_job.converts,"inheritance never invokes parent conversion");
             if(!fault) {
                 const auto mirrors=calls.mirror.mirrors;
                 NativePoseContinuation duplicate(read,original,current,binding,base,
                     base+p::submit_call_sites[0]+5,view,{output,builder,original_job,owner,view,profile});
                 const auto again=operation.compose(read,calls,current,base,view,serial,
-                    config_asset,config_guid,duplicate);
+                    config_asset,config_guid,duplicate,policy);
                 check(!again.submission.composed && again.retired && calls.mirror.mirrors==mirrors,
                     "duplicate native job cannot reflect twice");
             }

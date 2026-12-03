@@ -3209,3 +3209,53 @@ Boolean failure remains a negative control: its calibrated evaluated root and
 rig placement reversed. Repeating those setters without resolving the native
 parent/root compensation is not the selected next experiment. No heading,
 velocity, push-force, fakie-provider or derived stance field is overwritten.
+
+### S31 candidate: measured parent frame and paired commitment
+
+Continues isolated switch source5bdb2572; integrated baseline remainsfa088ae3.
+The supported executable's FEFC10 constructor initializes SKATEBOARD_ROOT with
+identity rotation/translation. F8D730 passes its records through FD8F90 and
+47BE5D0 into the physics rig constructor.476CB70 resolves the skeletal index and
+inverse calibration;476F370 consumes its evaluated matrix. FEEE40 supplies the
+parent through the skeletal interface's key tree. This closes a concrete
+initialization dependency without treating BoardBackwards as a physical axis.
+
+A byte-checked, read-only reader now correlates the actual root mapping,
+skeletal parent, identity source calibration and evaluated matrices in the
+original physics callback. It refuses missing, changed, cyclic or unsupported
+frames. Clip parent conversion follows the measured parent-relative axes;
+preferred stance and Boolean labels do not choose that conversion. The reader
+has offline contract coverage but still needs exact-candidate native readback.
+
+RouteC remains preferred. The next candidate pairs native graph/Mirrored and
+BoardBackwards publication to preserve the push XOR. Its persistent native
+mirror explicitly inherits the parent frame instead of applying the additional
+half-turn used by S30. This compensation is a hypothesis to test, not a proven
+actuator. S24 remains the failed paired-state negative control: it lacked this
+persistent pose owner and changed both root and placement world frames. No
+board heading, velocity, push force or derived stance field is written.
+
+The native service now distinguishes inherited and converted parent policies
+and verifies the requested policy in each retained/return receipt. The Arcade
+coordinator waits for successor original physics after commitment: physical
+lead, coherent support/travel/motion target, measured root frame and forward
+native push input must agree before exit. A prior exit flag is cleared when
+the opposite transaction commits. The persistence boundary rejects unknown,
+reversed and sideways push inputs. These checks do not certify actual pushing
+or other native trick consumers.
+
+Focused strict ASan/UBSan results:28175 input checks before the new push gate,
+28256 with that gate;1462 orientation/root-reader checks;76566 animation
+lifecycle checks;370 original-physics adapter checks;720560 bounded diagnostic
+checks. Cases cover both preferences/directions, repeated toggles,30/60/120Hz,
+duplicate polling, cancellation/OFF, stale exit, missing root, wrong parent
+policy and opposed push. Synthetic boundary receipts remain explicitly
+synthetic. Windows validation and native behavior remain pending.
+
+The next bounded trial must first authenticate the root reader in supported
+ordinary riding, then capture one paired round trip with actual parent/root,
+physical feet, board axes, travel, motion target, native properties and push
+inputs. Stop on missing source evidence or loss of coherent support; retain
+unknown/foreign rows. Only if those remain coherent should the bounded held-push
+comparison proceed. Both preferred stances and all requested downstream actions
+remain acceptance blockers. Production RT and consumer authority remain gated.

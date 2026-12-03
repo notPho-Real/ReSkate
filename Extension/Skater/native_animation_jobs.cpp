@@ -240,7 +240,7 @@ NativeClipPoseResult sample_clip(NativeClipPoseSampler& sampler,const Job& job,S
 }
 NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection& operation,
         const Job& job,Submission& submission,const char* parent_config_name,
-        const NativePropertyGuid& guid,std::uint16_t lookup_compartment) noexcept {
+        const NativePropertyGuid& guid,std::uint16_t lookup_compartment,NativePoseParentPolicy parent_policy) noexcept {
     auto& r=runtime();
     const auto refuse=[&] {
         NativePoseLiveReflectionResult result;
@@ -268,12 +268,12 @@ NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection& operat
     if(!configuration || !memory::peek(configuration+game::build::v20260929::effects::asset_compartment,compartment) ||
        !game::build::v20260929::native_asset_scope::clip_owner(lookup_compartment,compartment))return refuse();
     return operation.compose([](auto at,auto& value){return memory::peek(at,value);},r.clips,
-        [&]{return current_job(job);},r.base,job.native.view,job.serial,configuration,guid,submission);
+        [&]{return current_job(job);},r.base,job.native.view,job.serial,configuration,guid,submission,parent_policy);
 }
 ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& sampler,
         NativePoseLiveReflection& reflection,const Job& job,Submission& submission,
         const char* name,const NativeClipPoseRequest& request,
-        const char* parent_config_name,const NativePropertyGuid& source_parent_guid) noexcept {
+        const char* parent_config_name,const NativePropertyGuid& source_parent_guid,NativePoseParentPolicy parent_policy) noexcept {
     return sample_from_reflected_original(submission,
         [&](Submission& source) noexcept {
             // The reflected source and authored destination can use different
@@ -284,7 +284,7 @@ ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler& s
         },
         [&](Submission& destination) noexcept {
             return reflect_original(reflection,job,destination,parent_config_name,
-                source_parent_guid,request.lookup_compartment);
+                source_parent_guid,request.lookup_compartment,parent_policy);
         });
 }
 std::optional<bool> read_bool(const Job& job,const char* name,const NativePropertyGuid& guid) noexcept {

@@ -1,7 +1,9 @@
+#include "native_animation_root_frame_fixture.h"
 #pragma once
 #include "Extension/ArcadeMode/arcade_stance_profile.h"
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 namespace dingosdk::arcade_mode::stance_profile_test {
 inline unsigned run() {
     unsigned checks{};
@@ -17,14 +19,30 @@ inline unsigned run() {
               "physical lead and native relative value jointly identify both preferred stances");
         check(profile->source_mirrored==mirrored && profile->board_backwards==backwards,
               "observed animation conventions are not inferred from the stance label");
+        check(!profile->clip_parent_conversion(),"a stance classification does not imply an animation root frame");
+        for(bool positive:{false,true}) {
+            const auto frame=fixture_animation_root_frame(positive);
+            const auto framed=StancePoseProfile::capture(properties,view,source.leading(),frame);
+            check(framed && framed->clip_parent_conversion()==(positive==framed->clip_mirrored()),
+                  "measured frame selects conversion independently of preference, mirroring and relative labels");
+            for(unsigned bad_axis=0;bad_axis<4;++bad_axis) {
+                auto bad=frame;
+                if(bad_axis==0)bad.local_x[0]=1;
+                if(bad_axis==1)bad.local_y[1]=-1;
+                if(bad_axis==2)bad.local_z[0]=0;
+                if(bad_axis==3)bad.local_z[0]=std::numeric_limits<float>::quiet_NaN();
+                const auto invalid=StancePoseProfile::capture(properties,view,source.leading(),bad);
+                check(invalid && !invalid->clip_parent_conversion(),"unsupported evaluated frame remains unavailable");
+            }
+        }
         check(profile->matches(properties,false) && !profile->matches(properties,true),"source is not a completed destination");
         check(profile->clip_mirrored()==(source.leading()==RidingFoot::right),"authored candidate polarity follows the physical destination");
         check(!StancePoseProfile::capture(properties,view,RidingFoot::unknown) &&
               !StancePoseProfile::capture(properties,view,source.opposite().leading()),
               "unknown or disagreeing physical foot configuration refuses classification");
-        auto destination=properties;destination[1]->value=!mirrored;
+        auto destination=properties;destination[1]->value=!mirrored;destination[2]->value=!backwards;
         check(profile->matches(destination,true,false) && !profile->matches(destination,true),
-              "a committed mirror alone cannot supply persistent relative stance");
+              "paired animation publication alone cannot supply persistent relative stance");
         destination[4]->value=!relative;
         check(profile->matches(destination,true),"destination requires actual relative publication");
         const auto reverse=StancePoseProfile::capture(destination,view,source.opposite().leading());

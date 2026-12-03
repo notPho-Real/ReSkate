@@ -29,6 +29,7 @@ class MirrorPoseSession {
     NativeStateFlowMirrorBinding binding_{};
     std::uint64_t level_{},request_{},physics_step_{},physics_at_{},graph_job_{},claimed_job_{};
     bool active_{};
+    NativePoseParentPolicy parent_policy_{NativePoseParentPolicy::convert};
     static bool same_graph(NativeStateFlowMirrorBinding a,NativeStateFlowMirrorBinding b) noexcept {
         // The evaluation context is freshly borrowed on each callback.
         a.context=b.context=0;
@@ -42,19 +43,22 @@ class MirrorPoseSession {
     }
 public:
     bool active() const noexcept {return active_;}
+    NativePoseParentPolicy parent_policy() const noexcept {return parent_policy_;}
     std::uint64_t request() const noexcept {return request_;}
     void withdraw() noexcept {active_=false;graph_job_=0;}
     bool adopt(const Job& job,const NativeStateFlowMirrorReceipt& commit,
-            std::uint64_t physics_step,std::uint64_t physics_at,std::uint64_t now) noexcept {
+            std::uint64_t physics_step,std::uint64_t physics_at,std::uint64_t now,
+            NativePoseParentPolicy parent_policy=NativePoseParentPolicy::convert) noexcept {
         auto expected=commit.before;expected.mirrored=!expected.mirrored;
-        if(active_ || !job.serial || !job.level_epoch || !job.owner.base || !job.owner.entity ||
+        if((parent_policy!=NativePoseParentPolicy::convert && parent_policy!=NativePoseParentPolicy::inherit) ||
+           active_ || !job.serial || !job.level_epoch || !job.owner.base || !job.owner.entity ||
            !job.owner.core || !job.owner.context || !job.owner.rig || !job.native.view ||
            !commit.serial || commit.serial<=request_ || !commit.attempted || !commit.owner_current ||
            !commit.graph_and_node_updated || commit.quarantined || !commit.after.controller ||
            !commit.after.asset || !commit.after.node || !commit.after.child || !commit.after.child_type ||
            commit.after.guid==std::array<std::uint32_t,4>{} || commit.after.view!=job.native.view ||
            !same_graph(expected,commit.after) || !physics_step || physics_at>now || now-physics_at>100)return false;
-        owner_=job.owner;level_=job.level_epoch;request_=commit.serial;binding_=commit.after;
+        parent_policy_=parent_policy;owner_=job.owner;level_=job.level_epoch;request_=commit.serial;binding_=commit.after;
         physics_step_=physics_step;physics_at_=physics_at;graph_job_=job.serial;claimed_job_=0;active_=true;
         return true;
     }
@@ -96,7 +100,7 @@ public:
         result.current=owns(job) && clip.submission.native_result && clip.submission.composed &&
             clip.submission.source_current_after_return && clip.retired &&
             (result.route==MirrorPoseRoute::original || (source.prepared && source.mirrored &&
-             source.parent_converted && source.submission.composed &&
+             source.parent_policy==parent_policy_ && source.parent_satisfied() && source.submission.composed &&
              source.submission.source_current_after_return && source.retired));
         if(!result.current)withdraw();
         return result;
@@ -116,7 +120,7 @@ public:
         }
         result.current=owns(job) && result.submission.native_result && result.submission.source_current_after_return &&
             (result.route==MirrorPoseRoute::original || (result.reflection.prepared &&
-             result.reflection.mirrored && result.reflection.parent_converted &&
+             result.reflection.mirrored && result.reflection.parent_policy==parent_policy_ && result.reflection.parent_satisfied() &&
              result.submission.composed && result.retired));
         if(!result.current)withdraw();
         return result;

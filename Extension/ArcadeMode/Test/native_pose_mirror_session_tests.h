@@ -26,10 +26,12 @@ inline unsigned run() {
         bool current=true;
         NativePoseSubmissionResult finish(void*,Compose) noexcept override {++calls;return {0xd0000,false,current};}
     };
+    for(const auto policy:{NativePoseParentPolicy::convert,NativePoseParentPolicy::inherit})
     for(unsigned hz:{30u,60u,120u})for(bool source:{false,true}) {
         MirrorPoseSession session;
         auto commit=commitment(1,source);auto job=make_job(1);
-        check(session.adopt(job,commit,1,1000,1000),"verified native mirror commit acquires exact pose owner");
+        check(session.adopt(job,commit,1,1000,1000,policy),"verified native mirror commit acquires exact pose owner");
+        check(session.parent_policy()==policy,"pose lease retains its explicit parent-frame policy");
         check(!session.adopt(job,commit,1,1000,1000),"one request cannot reacquire an active pose owner");
         unsigned reflected{};
         for(unsigned step=1;step<=hz;++step) {
@@ -41,7 +43,8 @@ inline unsigned run() {
             Original original;
             const auto receipt=session.submit(job,original,now,[&](Submission& output) {
                 ++reflected;NativePoseLiveReflectionResult result;result.submission=output.finish();
-                result.submission.composed=true;result.prepared=result.mirrored=result.parent_converted=result.retired=true;
+                result.submission.composed=true;result.prepared=result.mirrored=result.retired=true;
+                result.parent_policy=policy;result.parent_converted=policy==NativePoseParentPolicy::convert;
                 return result;
             });
             check(receipt.current && receipt.retired && original.calls==1,
@@ -152,6 +155,23 @@ inline unsigned run() {
             [&](Submission& destination){++reflected;ReflectedClipResult value;value.clip=clip(destination);return value;});
         check(!duplicate.current && direct+reflected==1 && !session.active(),
               "a duplicated native job cannot sample a second return clip");
+    }
+    for(const auto policy:{NativePoseParentPolicy::convert,NativePoseParentPolicy::inherit}) {
+        MirrorPoseSession session;const auto job=make_job(1);const auto commit=commitment(1,false);
+        check(!session.adopt(job,commit,1,1000,1000,static_cast<NativePoseParentPolicy>(99)),
+            "an unknown parent policy cannot acquire ownership");
+        check(session.adopt(job,commit,1,1000,1000,policy),"policy mismatch fixture acquires owner");
+        Original original;
+        const auto receipt=session.submit(job,original,1000,[&](Submission& output) {
+            NativePoseLiveReflectionResult result;result.submission=output.finish();
+            result.submission.composed=result.prepared=result.mirrored=result.retired=true;
+            result.parent_policy=policy==NativePoseParentPolicy::convert?
+                NativePoseParentPolicy::inherit:NativePoseParentPolicy::convert;
+            result.parent_converted=result.parent_policy==NativePoseParentPolicy::convert;
+            return result;
+        });
+        check(!receipt.current && !session.active() && original.calls==1,
+            "a successful operation in the wrong parent frame cannot renew the pose lease");
     }
     return checks;
 }

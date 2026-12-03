@@ -46,11 +46,13 @@ public:
     static std::optional<NativeClipPoseRequest> request(const StancePoseProfile& profile,float elapsed,float delta) noexcept {
         if(!profile.valid() || !std::isfinite(elapsed) || elapsed<0 || elapsed>24 ||
            !std::isfinite(delta) || delta<=0 || delta>2.5f)return std::nullopt;
+        const auto conversion=profile.clip_parent_conversion();
+        if(!conversion)return std::nullopt;
         NativeClipPoseRequest out{stance_clip_guid,10.f+elapsed,
             std::min(1.f,(elapsed+delta)/4.f),profile.clip_mirrored(),6,false,true,true};
-        // The reflected entrance retains its own parent conversion. A mirrored
-        // destination already matches the original board frame (S29).
-        if(!out.mirrored)out.parent_guid=stance_parent_guid;
+        // The reflected entrance has a separate policy. Destination conversion
+        // follows the measured root, including the opposite preferred stance.
+        if(*conversion)out.parent_guid=stance_parent_guid;
         out.end_tick=34.f;out.hold_sample=elapsed==24.f;return out;
     }
     StanceClipReceipt sample(const native_animation_jobs::Job& job,native_animation_jobs::Submission& submission,
@@ -67,7 +69,7 @@ public:
                 return native_animation_jobs::sample_clip(sampler,job,destination,stance_clip_name,*intent,parent);
             },[&](auto& destination) {
                 return native_animation_jobs::sample_clip_from_reflected_original(sampler,reflection,job,destination,
-                    stance_clip_name,*intent,stance_parent_name,stance_parent_guid);
+                    stance_clip_name,*intent,stance_parent_name,stance_parent_guid,pose_owner.parent_policy());
             });
             out.clip=result.sample.clip;out.source=result.sample.source;out.route=result.route;
             if(!result.current)return out;
@@ -103,12 +105,13 @@ public:
             for(const auto& value:observed)owned=owned && value && value->view==profile.view;
             if(owned && observed[0]->value==(profile.source.preferred==PreferredRidingStance::goofy) &&
                !observed[3]->value && observed[2]->value==board) {
-                const auto publish=observed[1]->value!=target?native_animation_jobs::commit_bool_pair:
-                    native_animation_jobs::retain_bool_pair;
-                out.properties=publish(properties,callback.job,
+                // Preserve the native push basis by changing both animation
+                // conventions. The owned pose supplies the separate physical
+                // frame compensation; this pair alone is not a stance action.
+                out.properties=native_animation_jobs::commit_bool_pair(properties,callback.job,
                     {stance_properties[1].name,stance_properties[2].name},
                     {{{stance_properties[1].guid,observed[1]->value,target},
-                      {stance_properties[2].guid,board,board}}},serial);
+                      {stance_properties[2].guid,board,profile.target_board_backwards()}}},serial);
                 out.complete=out.properties.complete && out.properties.owner_current && !out.properties.quarantined;
             }
         }
@@ -118,7 +121,7 @@ public:
     native_animation_jobs::MirrorPoseReceipt retain(const native_animation_jobs::Job& job,
             native_animation_jobs::Submission& submission,std::uint64_t now) noexcept {
         return pose_owner.submit(job,submission,now,[&](auto& destination) {
-            return native_animation_jobs::reflect_original(reflection,job,destination,stance_parent_name,stance_parent_guid);
+            return native_animation_jobs::reflect_original(reflection,job,destination,stance_parent_name,stance_parent_guid,6,pose_owner.parent_policy());
         });
     }
 };

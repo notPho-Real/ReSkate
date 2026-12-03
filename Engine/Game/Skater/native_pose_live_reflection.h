@@ -3,9 +3,15 @@
 #include "Engine/Game/Build/20260929/pose_reflection.h"
 
 namespace dingosdk {
+enum class NativePoseParentPolicy { convert,inherit };
 struct NativePoseLiveReflectionResult {
     NativePoseSubmissionResult submission{};
     bool prepared{},mirrored{},parent_converted{},retired{};
+    NativePoseParentPolicy parent_policy{NativePoseParentPolicy::convert};
+    bool parent_satisfied() const noexcept {
+        return (parent_policy==NativePoseParentPolicy::convert && parent_converted) ||
+            (parent_policy==NativePoseParentPolicy::inherit && !parent_converted);
+    }
 };
 // Compose an original native job through the existing mirror and parent-frame
 // kernels. The caller owns the model job and resident configuration lease.
@@ -84,10 +90,10 @@ public:
     NativePoseLiveReflectionResult compose(Reader&& read,Calls& calls,Current&& current,
             std::uintptr_t base,std::uintptr_t view,std::uint64_t serial,
             std::uintptr_t configuration,const std::array<std::uint32_t,4>& guid,
-            Submission& submission) noexcept {
+            Submission& submission,NativePoseParentPolicy parent_policy=NativePoseParentPolicy::convert) noexcept {
         namespace a=game::build::v20260929::native_actor;
         using native_tag_binding_detail::pointer;
-        NativePoseLiveReflectionResult result;
+        NativePoseLiveReflectionResult result;result.parent_policy=parent_policy;
         bool submitted{};
         const auto source=current()?read_native_pose_source(read,base,view):std::nullopt;
         const auto same_source=[&] {
@@ -98,10 +104,12 @@ public:
         const auto finish_original=[&] {
             if(!submitted){submitted=true;result.submission=submission.finish();}
         };
-        if(empty() && serial && serial>last_serial_ && pointer(configuration) &&
+        const bool convert=parent_policy==NativePoseParentPolicy::convert;
+        const bool policy_valid=convert || parent_policy==NativePoseParentPolicy::inherit;
+        if(policy_valid && empty() && serial && serial>last_serial_ && pointer(configuration) &&
            guid!=std::array<std::uint32_t,4>{} && calls.bound(base) &&
            calls.mirror.bound(base) && calls.blend.trajectory_bound(base) &&
-           calls.parent.bound(base) && calls.parent_job.bound(base) && source && same_source()) {
+           calls.parent.bound(base) && (!convert || calls.parent_job.bound(base)) && source && same_source()) {
             last_serial_=serial;
             with_native_pose_construction(read,calls.construction,base,*source,0,[&](auto context) {
                 const auto constructing=[&](auto at,auto& value) {
@@ -145,9 +153,15 @@ public:
                                 return native_clip_pose_detail::local_read(address,value,at,sizeof(evaluation)) ||
                                     read(address,value);
                             };
-                            const auto converted=parent_.compose(evaluating,calls.parent_job,profile,at,output,serial);
-                            result.parent_converted=converted && valid_job(*converted,output);
-                            if(!result.parent_converted)return std::nullopt;
+                            auto transformed=output;
+                            if(convert) {
+                                const auto converted=parent_.compose(evaluating,calls.parent_job,profile,at,output,serial);
+                                result.parent_converted=converted && valid_job(*converted,output);
+                                if(!result.parent_converted)return std::nullopt;
+                                transformed=*converted;
+                            }
+                            // Inheritance retains the mirrored parent's native frame.
+                            // It is an explicit choice, never a fallback after failure.
                             std::uintptr_t blended{};
                             // Both branches inherit trajectory activity from this same
                             // original job. Self-pairing and disjoint conversion prevent
@@ -155,8 +169,8 @@ public:
                             const auto& destination=pair;
                             const auto sets=read_native_pose_trajectory_sets(read,base,pair);
                             if(!sets || !calls.blend.blend_preserving_trajectory(input.builder,destination,
-                                   input.job,*converted,1.f,*sets,blended) ||
-                               !valid_job(blended,*converted) || blended==input.job ||
+                                   input.job,transformed,1.f,*sets,blended) ||
+                               !valid_job(blended,transformed) || blended==input.job ||
                                read_native_pose_trajectory_sets(read,base,pair)!=sets)return std::nullopt;
                             return blended;
                         });

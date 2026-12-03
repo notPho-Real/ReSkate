@@ -40,9 +40,9 @@ NativeBoolPairCommitReceipt retain_bool_pair(NativeBoolPairCommit&,const Job&,co
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job&,Submission&,const char*,
     const NativeClipPoseRequest&,const char*) noexcept {unexpected_native_call();return {};}
 ReflectedClipResult sample_clip_from_reflected_original(NativeClipPoseSampler&,NativePoseLiveReflection&,
-    const Job&,Submission&,const char*,const NativeClipPoseRequest&,const char*,const NativePropertyGuid&) noexcept {unexpected_native_call();return {};}
+    const Job&,Submission&,const char*,const NativeClipPoseRequest&,const char*,const NativePropertyGuid&,NativePoseParentPolicy) noexcept {unexpected_native_call();return {};}
 NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const Job&,Submission&,
-    const char*,const NativePropertyGuid&,std::uint16_t) noexcept {unexpected_native_call();return {};}
+    const char*,const NativePropertyGuid&,std::uint16_t,NativePoseParentPolicy) noexcept {unexpected_native_call();return {};}
 bool observe_graphs(std::uintptr_t,GraphObserver) noexcept{return false;}
 }
 namespace fixture {

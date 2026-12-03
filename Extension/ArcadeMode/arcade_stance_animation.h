@@ -155,8 +155,8 @@ public:
         if(!level_)level_=callback.job.level_epoch;
         if(!profile_ && phase_==Phase::requested && frame.native.physics_step>plan_.start_step) {
             const auto captured=StancePoseProfile::capture(Actuator::read_properties(callback.job),
-                callback.job.native.view,frame.physical.leading());
-            if(!captured || captured->source!=plan_.source || captured->target!=plan_.target ||
+                callback.job.native.view,frame.physical.leading(),frame.animation_root_frame);
+            if(!captured || !captured->clip_parent_conversion() || captured->source!=plan_.source || captured->target!=plan_.target ||
                (!retained_source_ && binding->mirrored!=binding->evaluation_mirrored)) {fail();return;}
             profile_=captured;binding_=binding;
         }
@@ -183,8 +183,9 @@ public:
         const auto receipt=actuator.commit(callback,*binding,*profile_,commit_serial_);
         if(!receipt.complete || receipt.quarantined) {fail();return;}
         actuator.pose_owner.withdraw();
-        if(!actuator.pose_owner.adopt(callback.job,receipt.graph,frame.pose_clock.step,frame.pose_clock.at,now)) {fail();return;}
+        if(!actuator.pose_owner.adopt(callback.job,receipt.graph,frame.pose_clock.step,frame.pose_clock.at,now,NativePoseParentPolicy::inherit)) {fail();return;}
         binding_=receipt.graph.after;commit_pending_=false;phase_=Phase::committed;
+        observation_.animation_exited=false;
         observation_.commit_event=true;observation_.committed_stance=plan_.target;
         observation_.committed_physical=frame.physical;
         observation_.physics_step=frame.native.physics_step;observation_.observed_at=now;
@@ -228,6 +229,14 @@ public:
                !profile_->matches(Actuator::read_properties(job),true,false) ||
                (phase_==Phase::committed && !endpoint(returned))) {fail();return;}
             if(phase_==Phase::committed) {
+                // The setter callback still sees pre-commit physics. Retain the
+                // owned pose, but wait for an original successor before exit.
+                if(returned.native.physics_step<=observation_.physics_step)return;
+                const auto destination=StancePoseProfile::capture(Actuator::read_properties(job),
+                    job.native.view,returned.physical.leading(),returned.animation_root_frame);
+                if(!destination || destination->source!=plan_.target ||
+                   !destination->clip_parent_conversion() || !returned.push_frame ||
+                   !returned.push_frame->follows(returned.physical.travel_velocity)) {fail();return;}
                 // Preserve the exact commitment witness. A later pose job
                 // cannot rename its physical step or fabricate another event.
                 observation_.animation_active=false;observation_.animation_exited=true;
@@ -329,7 +338,7 @@ public:
                     if(!previous_profile_)return StanceCleanup::unavailable;
                     const auto& previous=*previous_profile_;
                     profile_=StancePoseProfile{previous.target,previous.source,previous.view,
-                                              previous.target_mirrored(),previous.board_backwards};
+                                              previous.target_mirrored(),previous.target_board_backwards(),latest_.animation_root_frame};
                 }
                 retained_source_=binding_ && binding_->mirrored!=binding_->evaluation_mirrored;
                 phase_=Phase::restoring;restoration_transition_=restore_native_after_source_=false;
@@ -348,7 +357,7 @@ public:
         }
         if(!profile_ && retained_source_ && previous_profile_) {
             const auto& previous=*previous_profile_;
-            profile_=StancePoseProfile{previous.target,previous.source,previous.view,previous.target_mirrored(),previous.board_backwards};
+            profile_=StancePoseProfile{previous.target,previous.source,previous.view,previous.target_mirrored(),previous.target_board_backwards(),latest_.animation_root_frame};
         }
         if(!profile_ || !current(latest_,now))return StanceCleanup::unavailable;
         const auto goal=off?native_source_:plan_.source;
@@ -366,7 +375,7 @@ public:
                 graph_job_=0;commit_pending_=false;restoration_transition_=true;cleanup_deadline_=plan_.deadline;
                 observation_.cancelled=true;phase_=Phase::requested;return StanceCleanup::pending;
             }
-            profile_=StancePoseProfile{source,source.opposite(),previous.view,previous.target_mirrored(),previous.board_backwards};
+            profile_=StancePoseProfile{source,source.opposite(),previous.view,previous.target_mirrored(),previous.target_board_backwards(),latest_.animation_root_frame};
             // An original convention needs no owned reflection after its
             // unmodified submission and subsequent physical persistence.
             retained_source_=binding_ && binding_->mirrored!=binding_->evaluation_mirrored;

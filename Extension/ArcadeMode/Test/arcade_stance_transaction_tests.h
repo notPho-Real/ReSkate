@@ -49,6 +49,8 @@ struct Fixture {
         current.physical.travel_velocity={0,0,4};current.physical.board_axis={0,0,1};current.physical.board_up={0,1,0};
         current.physical.nose={0,0,0.4f};current.physical.tail={0,0,-0.4f};current.physical.hips_axis_z={1,0,0};
         current.physical.native_support=current.physical.rigid_body_pose_known=current.physical.nose_tail_known=true;
+        current.push_frame=NativePushFrame{};current.push_frame->board_axis={0,0,1};
+        current.push_frame->push_axis={0,0,1};current.push_frame->direction_sign=1;
         current.physical.physics_step=1;pose(current.stance.leading());edge();
     }
     void pose(RidingFoot foot) {
@@ -573,6 +575,15 @@ inline unsigned run() {
         if(fault==2)witness.board_up={.75f,.6614378f,0};
         f.poll();require(f.transaction.stop_reason()==StanceStop::invalid_native_evidence && !f.port.releases,
             "a coherent later poll cannot repair incoherent physical evidence at the commit boundary");
+    }
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<3;++fault) {
+        Fixture f;f.reach_exit(1000/hz);
+        if(fault==0)f.current.push_frame.reset();
+        if(fault==1)f.current.push_frame->push_axis={0,0,-1};
+        if(fault==2)f.current.push_frame->push_axis={1,0,0};
+        f.advance(1000/hz,3,false);
+        require(f.transaction.stop_reason()==StanceStop::publication_mismatch && !f.port.releases,
+                "missing, reversed or sideways native push inputs cannot complete a physical stance change");
     }
     {Fixture f;require(f.start(),"support loss fixture");f.current.physical.native_support=false;f.advance(16,0);
      require(f.transaction.stop_reason()==StanceStop::support_lost,"support loss cancels without fabricating actor completion");}

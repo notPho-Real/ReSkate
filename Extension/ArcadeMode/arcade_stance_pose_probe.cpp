@@ -32,6 +32,7 @@ struct Physical {
     std::optional<NativeRidingDrives> drives;
     std::optional<NativeRidingPublication> publication;
     std::optional<NativePushFrame> push_frame;
+    std::optional<NativeAnimationRootFrame> animation_root_frame;
     std::array<std::uint32_t,3> request_words{};
     std::uint32_t mode{};
     bool input_known{};
@@ -71,6 +72,8 @@ Physical physical(const NoBailSkater& owner) noexcept {
         result.input_known=memory::peek(owner.context+input::request_words,result.request_words) &&
             memory::peek(owner.rig+input::crouch_mode,result.mode);
     }
+    result.animation_root_frame=read_native_animation_root_frame([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},owner.base,owner.rig);
     result.foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},
         [&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
         owner.base,owner.core,owner.context);
@@ -274,7 +277,8 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
     const bool owned=!enabled() && std::isfinite(graph.delta) && graph.delta>0 && graph.delta<=2.5f && graph.job.owner==p.owner && (!p.level || p.level==graph.job.level_epoch) &&
         row.local_view && row.binding && riding(p.owner,row.physical,now);
     if(owned && p.round_trip && !p.profile && p.elapsed==0 && !p.restore_only) {
-        p.profile=StancePoseProfile::capture(riding_properties_at(graph.job),row.job_view,physical_lead(row.physical));
+        p.profile=StancePoseProfile::capture(riding_properties_at(graph.job),row.job_view,physical_lead(row.physical),row.physical.animation_root_frame);
+        if(p.profile && !p.profile->clip_parent_conversion())p.profile.reset();
         if(p.profile)p.mirrored=p.profile->clip_mirrored();
     }
     if(owned && !p.graph_source_known && p.elapsed==0 && !p.restore_only &&
@@ -345,7 +349,8 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
             row.returned_at=GetTickCount64();
             if(p.committed && p.retain_live_pose) {
                 p.actuator.pose_owner.withdraw();
-                if(!p.actuator.pose_owner.adopt(graph.job,row.graph_commit,row.physical.sequence,row.physical.at,row.returned_at))
+                if(!p.actuator.pose_owner.adopt(graph.job,row.graph_commit,row.physical.sequence,row.physical.at,row.returned_at,
+                    p.round_trip?NativePoseParentPolicy::inherit:NativePoseParentPolicy::convert))
                     p.failed=true;
             }
             p.failed=p.failed || !p.committed;p.restore_only=true;p.graph_pending=false;
@@ -519,7 +524,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         if(p.failed || !p.target_matches(row.properties_after,true) || !p.profile ||
            physical_lead(row.before)!=p.profile->target.leading())p.failed=true;
         else if(!p.reverse) {
-            const auto reverse=StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(row.before));
+            const auto reverse=StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(row.before),row.before.animation_root_frame);
             if(!reverse || reverse->source!=p.profile->target || reverse->target!=p.profile->source)p.failed=true;
             else {
                 p.profile=reverse;p.reverse=true;++p.commit_serial;p.mirrored=reverse->clip_mirrored();
@@ -588,7 +593,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
         "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms={} admitted_physics_step={} property_transaction_complete=false commit_endpoint={} retain_live_pose={} round_trip={} push_window={}.",
         p.epoch,strength,mirrored,preserve_trajectory,exclude_trajectory,authored_channels_only,convert_parent,p.started,p.started+limit,limit,p.admitted_step,commit_endpoint,retain_live_pose,round_trip,push_window);
     if(commit_endpoint)logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=observed_local_profile changed=NativeGraphMirroring,Mirrored retained=BoardBackwards support_verified=false native_acceptance=false.",p.epoch);
+        "ARCADE STANCE COMMIT REQUEST: epoch={} endpoint=34 physical_settle_ms=50 source=observed_local_profile changed=NativeGraphMirroring,Mirrored paired_board_frame={} support_verified=false native_acceptance=false.",p.epoch,p.round_trip);
     return true;
 }
 void cancel() noexcept {
@@ -647,6 +652,13 @@ void tick() noexcept {
                 push.board_axis[0],push.board_axis[1],push.board_axis[2],push.push_axis[0],push.push_axis[1],push.push_axis[2],
                 push.direction_sign,push.requested_speed,push.fallback_speed,push.forward_speed,push.request_word,
                 value.push_frame && push.follows(value.velocity));
+            const auto root=value.animation_root_frame.value_or(NativeAnimationRootFrame{});
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE ROOT FRAME: epoch={} job={} phase={} physics_step={} physics_at={} known={} root={} parent={} skeleton=0x{:x} view=0x{:x} matrices=0x{:x} local_x={},{},{} local_y={},{},{} local_z={},{},{} root_z={},{},{} parent_z={},{},{} physical_authority=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.animation_root_frame.has_value(),root.root,root.parent,
+                root.skeleton,root.view,root.matrices,root.local_x[0],root.local_x[1],root.local_x[2],
+                root.local_y[0],root.local_y[1],root.local_y[2],root.local_z[0],root.local_z[1],root.local_z[2],
+                root.evaluated[8],root.evaluated[9],root.evaluated[10],root.parent_frame[8],root.parent_frame[9],root.parent_frame[10]);
         };
         log_input("before",b);log_input("after",a);
         if(row.profile_source.known())logging::log(logging::Level::info,logging::Channel::skater,
