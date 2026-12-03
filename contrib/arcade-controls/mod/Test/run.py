@@ -19,7 +19,7 @@ for name in ("bindings","selection","input_history","setup","setup_input","launc
         "physics_input","manual_balance","manual_control","balance_input","balance_hud","balance_turn_input","camera_follow",
         "camera_orbit","camera_input","ramp_support","vert_landing","vert_takeoff","vert_trigger",
         "vert_flight","vert_input","wallplant_policy","casper_balance","casper_phase",
-        "casper_motion","casper_pose","casper_input","native_program"):
+        "casper_motion","casper_pose","casper_input","casper_seed","native_program"):
     combined+="modules["+repr(name)+"]=(function()\n"+(root/("plugin/"+name+".lua")).read_text()+"\nend)()\n"
 combined+="local catalog = (function()\n"+catalog+"\nend)()\n"+test.replace("-- MAIN",main)
 args.output.mkdir(parents=True,exist_ok=True)

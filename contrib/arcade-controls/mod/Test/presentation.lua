@@ -105,7 +105,9 @@ print(tostring(checks).." Luau presentation checks passed")
 -- gameplay owns input, baseline once, and release on OFF/map/unload.
 local function fixture()
     local f={events={},configures=0,releases=0,allowed=false,enabled=false,preparation="ready",prepares=0,logs={},enabled_logs=0}
-    local api={menu={},board={motion=function() return nil end}}
+    local api={menu={},board={motion=function() return nil end},
+        animation={prepare_controlled=function() return false end,
+            snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end}}
     api.log=function(message,level)
         check(level=="info" or level=="warn","upstream log(message, level) contract")
         if level=="info" then

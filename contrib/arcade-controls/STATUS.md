@@ -24,7 +24,7 @@ successfully. This qualifies pose construction and the generic animation
 dependencies offline, not physical Casper execution. Pivot/trigger-lifetime
 source 64dafedbe24a72c6c121f0096931e03a04984d34 is in
 [CI 47053457504](https://github.com/notPho-Real/ReSkate/actions/runs/47053457504);
-its Windows gates remain pending at this checkpoint.
+its Windows preflight now passes; runtime integration remains pending at this checkpoint.
 
 ## Mandatory mechanic connection checkpoint
 
@@ -60,6 +60,31 @@ The staged Casper coordinator must also run before Pivot dispatch and preserve
 one contextual owner. The native support/drag and scoring connections remain
 required. Wallplant still needs its geometry/hold/rebound service connection.
 Both remain mandatory enabled native acceptance gates, with the old mode OFF.
+
+## Casper live preparation connection
+
+The retained native path prepares its idle clip player before accepting X/Y.
+The generic animation.prepare_controlled() now exposes that existing preparation
+and readiness check under skater.animation. It schedules the original client-tick
+hook preparation, acquires no ticket, and preserves occupied playback. The first
+gameplay request no longer needs to serve as an implicit preparation request.
+
+casper_seed.lua now prepares clips only from a fresh pose following the current
+physical balance episode. Owner, stance, support type, original step, age and
+sample time must agree. Actual entry reauthors from the current native feet,
+preserving the retained protection against a still-finishing push. Discovery
+retries on new original steps with a bounded read budget, not a new input delay.
+Cleanup failures retain their handles and block reuse until released.
+
+Actual Lua freshness, reauthoring, refusal and cleanup fixtures pass at
+30/60/120 Hz. The API and host permission/occupied-player fixtures compile with
+warnings as errors; Windows execution remains pending for this source. This
+module is a required live-connection dependency, not completed Casper gameplay.
+The actual plugin now prepares these resources during genuine supported Manual,
+and stop/map/owner cleanup releases them. It does not enable the X/Y reservation
+or begin playback until the physical phase coordinator is connected.
+Physical drag/scoring and phase dispatch remain to connect; Wallplant's
+query/plant/rebound path also remains mandatory.
 
 ## Current development connection
 

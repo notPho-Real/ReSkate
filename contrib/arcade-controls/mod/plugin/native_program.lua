@@ -7,6 +7,7 @@ local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
 local BalanceTurnInput = require("balance_turn_input")
+local CasperSeed = require("casper_seed")
 local Selection = require("selection")
 local CameraInput = require("camera_input")
 local VertInput = require("vert_input")
@@ -101,12 +102,13 @@ function Program.definition(controller)
     return definition
 end
 
-function Program.new(input,board,camera)
+function Program.new(input,board,camera,animation)
     assert(type(input) == "table" and type(input.program) == "function"
         and type(input.program_status) == "function" and type(input.program_press) == "function" and type(input.program_decide) == "function" and type(input.program_hold) == "function" and type(input.program_steps) == "function" and type(input.program_end_balance) == "function" and type(input.program_turn) == "function", "native input programs are unavailable")
     assert(type(board)=="table" and type(board.motion)=="function","native board observation is unavailable")
+    assert(type(animation)=="table","native animation services are unavailable")
     return setmetatable({input=input,board=board,active=false,launch_input=nil,push_input=nil,
-        camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
+        casper_seed=CasperSeed.new(animation),camera_input=if camera then CameraInput.new(input,camera) else nil},Program)
 end
 
 function Program:start(controller)
@@ -207,6 +209,25 @@ function Program:poll()
         local ok,balance_why=self.balance_input:poll(rows,status)
         if not ok then self:fail(balance_why);return "unknown",balance_why end
     end
+    -- Warm only the pose resources here. Input readiness stays withdrawn until
+    -- the physical phase/drag coordinator can own the entire operation.
+    local view=self.balance_input and self.balance_input:snapshot(status)
+    local balance=status.balance
+    local capture=prefix and prefix.capture
+    local controls=capture and capture.controls
+    local context={native=if prefix and prefix.current then prefix.current else {valid=false},
+        now=if prefix then prefix.observed_at else 0,enabled=self.active and capture and capture.known,
+        manual_episode=if balance then balance.episode else "0",
+        manual_pose=if balance and balance.direction>0 then "nose_manual" else "manual",
+        manual_admitted=balance and balance.supported and balance.holding,
+        balance_active=view and view.active,balance=if view then view.position else 0,
+        competing_owner=balance and balance.releasing,
+        ollie=controls and controls.available and bit32.band(controls.buttons,0x1330)~=0}
+    if not controls or not controls.available then context.enabled=false end
+    self.casper_prepared,self.casper_preparation_why=self.casper_seed:poll(context)
+    if self.casper_seed.cleanup_pending then
+        self:fail(self.casper_seed.cleanup_pending);return "unknown",self.failure
+    end
     if self.balance_turn_input then
         local ok,turn_why=self.balance_turn_input:poll(status,prefix)
         if not ok then self:fail(turn_why);return "unknown",turn_why end
@@ -260,10 +281,14 @@ function Program:stop()
     self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.balance_turn_input=nil;self.vert_input=nil
     local camera_ok,camera_why=true,nil
     if self.camera_input then camera_ok,camera_why=pcall(self.camera_input.stop,self.camera_input) end
+    local seed_called,seed_ok,seed_why=pcall(self.casper_seed.cancel,self.casper_seed)
+    self.casper_prepared=nil;self.casper_preparation_why=nil
     local called,ok,why=pcall(self.input.program,nil)
-    self.cleanup_pending=not camera_ok or not called or ok~=true
+    self.cleanup_pending=not camera_ok or not seed_called or seed_ok~=true or not called or ok~=true
     if self.cleanup_pending then
         local problem=if not camera_ok then tostring(camera_why)
+            elseif not seed_called then tostring(seed_ok)
+            elseif seed_ok~=true then (seed_why or "native pose cleanup refused")
             elseif not called then tostring(ok) else (why or "native input release refused")
         self.failure=self.failure or problem
         return false,problem

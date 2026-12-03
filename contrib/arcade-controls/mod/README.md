@@ -269,3 +269,12 @@ qualified X→Y can retain the genuine Manual while Lua selects its phase.
 Ordinary Y still cancels. The readiness lease must follow live pose preparation;
 the mechanism is not enabled merely because the staged module is installed.
 Both Casper and Wallplant remain mandatory native-tested delivery gates.
+
+
+The package also includes casper_seed.lua: current-episode native pose
+preparation, fresh foot-pose reauthoring at entry and owned cache cleanup.
+Its matching runtime must provide animation.prepare_controlled(). The readiness
+check prepares the existing player without taking animation ownership. The
+actual plugin prepares these resources during supported Manual and releases
+them on stop/map/owner cleanup. Gameplay phase dispatch remains staged until the
+physical drag/scoring connection is complete; this is not owner-ready.

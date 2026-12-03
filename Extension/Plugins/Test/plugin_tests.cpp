@@ -1202,6 +1202,11 @@ struct FakeGame final : Game {
     std::uint64_t leased_clip_ticket{}, next_clip_ticket{9007199254740993ULL};
     ClipRef leased_clip;
     ControlledClipFrame leased_clip_frame{};
+    bool controlled_ready{true};
+    bool prepare_controlled_clip(std::string_view plugin) override {
+        calls.push_back("clip prepare "+std::string(plugin));
+        return controlled_ready && !leased_clip_ticket;
+    }
     std::uint64_t begin_controlled_clip(std::string_view plugin, ClipRef clip,
             float blend, float at, bool floor, std::string& why) override {
         if (leased_clip_ticket) { why = "native player occupied"; return 0; }
@@ -10333,6 +10338,39 @@ void the_control_plugin_authors_its_existing_pose_policy() {
     }
 }
 
+void plugins_prepare_idle_controlled_animation() {
+    TestEnvironment environment;
+    Host host(environment,Side::client);
+    host.apply({script("prepare_clip",R"(
+        assert(reskate.animation.prepare_controlled())
+    )",R"("skater.animation")")});
+    running(host,"prepare_clip",environment);
+    check(!environment.fake.leased_clip_ticket && environment.fake.leased_clip_owner.empty(),
+        "idle preparation acquires no animation owner or clip");
+    environment.fake.controlled_ready=false;
+    host.apply({script("unready_clip",R"(
+        assert(reskate.animation.prepare_controlled()==false)
+    )",R"("skater.animation")")});
+    running(host,"unready_clip",environment);
+    environment.fake.controlled_ready=true;
+    environment.fake.leased_clip_ticket=42;environment.fake.leased_clip_owner="another_plugin";
+    host.apply({script("occupied_clip",R"(
+        assert(reskate.animation.prepare_controlled()==false)
+    )",R"("skater.animation")")});
+    running(host,"occupied_clip",environment);
+    check(environment.fake.leased_clip_ticket==42 && environment.fake.leased_clip_owner=="another_plugin",
+        "preparation preserves an occupied native player");
+    const auto preparations=[&] {
+        return std::count_if(environment.fake.calls.begin(),environment.fake.calls.end(),
+            [](const std::string& call){return call.starts_with("clip prepare ");});
+    };
+    const auto before=preparations();
+    host.apply({script("denied_clip_prepare",R"(
+        assert(not pcall(reskate.animation.prepare_controlled))
+    )")});
+    running(host,"denied_clip_prepare",environment);
+    check(preparations()==before,"animation permission is required before preparation");
+}
 void plugins_snapshot_native_animation() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -11837,6 +11875,7 @@ int main() {
         run(plugins_server_copies_see_roles);
         run(plugins_server_copies_show_cards_and_polls);
         run(plugins_animate_the_skater);
+        run(plugins_prepare_idle_controlled_animation);
         run(plugins_snapshot_native_animation);
         run(plugins_solve_and_bake_native_pose_data);
         run(the_control_plugin_authors_its_existing_pose_policy);

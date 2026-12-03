@@ -1294,6 +1294,13 @@ struct WorldApi {
     }
     // Controlled playback borrows the existing idle player, with its native
     // 150 ms expiry. The ticket conveys no physical contact or action ownership.
+    static int animation_prepare_controlled(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.prepare_controlled");
+        // Idempotent O(1) preparation flag and readiness read. Installation
+        // stays in the existing client tick; no clip allocation or owner lease.
+        lua_pushboolean(L, game_of(plugin).prepare_controlled_clip(plugin.id()));
+        return 1;
+    }
     static int animation_begin_controlled(lua_State* L) {
         auto& plugin = animating(L, "reskate.animation.begin_controlled");
         auto clip = clip_at(L, plugin, 1);
@@ -4613,7 +4620,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                    {"record", animation_record}, {"recorded", animation_recorded}, {"forget", animation_forget}, {"trick", animation_trick},
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
                                    {"sample", animation_sample}, {"solve", animation_solve}, {"board_shape", animation_board_shape}, {"bake", animation_bake}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
-                                   {"join", animation_join}, {"snapshot", animation_snapshot}, {"begin_controlled", animation_begin_controlled},
+                                   {"join", animation_join}, {"snapshot", animation_snapshot}, {"prepare_controlled", animation_prepare_controlled}, {"begin_controlled", animation_begin_controlled},
                                    {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
                                    {"end_controlled", animation_end_controlled},
                                    {"save", animation_save}, {"game_clips", animation_game_clips},

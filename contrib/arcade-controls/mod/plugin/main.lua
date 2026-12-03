@@ -8,7 +8,7 @@ local ready, value = pcall(function()
         and type(reskate.input.program_clearance)=="function"
         and type(reskate.input.program_air_motion)=="function",
         "Install the matching experimental runtime to enable gameplay.")
-    return Program.new(reskate.input,reskate.board,reskate.camera)
+    return Program.new(reskate.input,reskate.board,reskate.camera,reskate.animation)
 end)
 if ready then
     gameplay=value

@@ -60,6 +60,10 @@ print(checks.." Casper admission/material/drag/selection comparisons passed; nat
 source+=(root/"Test/casper_phase.lua").read_text()
 source+="local Input=(function()\n"+(root/"plugin/casper_input.lua").read_text()+"\nend)()\n"
 source+=(root/"Test/casper_input.lua").read_text()
+
+source+="local function load_seed(build)\nlocal function require(name) if name==\"casper_balance\" then return Casper end; assert(name==\"casper_pose\");return {build=build} end\nreturn (function()\n"+(root/"plugin/casper_seed.lua").read_text()+"\nend)()\nend\n"
+source+=(root/"Test/casper_seed.lua").read_text()+"\n"
+
 path=args.output/"casper-parity.luau";path.write_text(source)
 result=subprocess.run([str(args.luau_runner),str(path)],text=True,capture_output=True)
 (args.output/"casper-parity.log").write_text(result.stdout+result.stderr)

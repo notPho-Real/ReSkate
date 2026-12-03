@@ -1784,6 +1784,11 @@ public:
         skater_animation::play(skater_animation::Play{std::move(clip), speed, blend, loop, at, paused, floor});
         return {};
     }
+    bool prepare_controlled_clip(std::string_view /*plugin*/) override {
+        if(!input_allowed() || multiplayer::local_throwdown_active())return false;
+        skater_animation::prepare_playback();
+        return skater_animation::can_play();
+    }
     std::uint64_t begin_controlled_clip(std::string_view plugin, ClipRef clip,
             float blend, float at, bool floor, std::string& why) override {
         if (multiplayer::local_throwdown_active()) { why = "not while a throwdown runs"; return 0; }

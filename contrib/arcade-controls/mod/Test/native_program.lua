@@ -1,3 +1,5 @@
+local animation={prepare_controlled=function() return false end,
+    snapshot=function() error("no supported pose") end,forget=function() error("no owned clip") end}
 local calls, reads, accepted = {}, 0, true
 local receipt={enabled=true,activation_cursor="0",physics_cursor={session="1",epoch="1",after="0"}}
 local api = {
@@ -14,7 +16,7 @@ local api = {
     program_turn = function() error("no landing input") end,
     program_steps = function() return nil end,
 }
-local instance = Program.new(api,{motion=function() return nil end})
+local instance = Program.new(api,{motion=function() return nil end},nil,animation)
 assert(instance:status() == nil and reads == 0)
 accepted = false
 local ok, why = instance:start(0)
@@ -127,7 +129,7 @@ do
                 cursor={session="1",epoch="1",after="1"}}
         end,
     }
-    local game=Program.new(native,{motion=function() error("balance owns locomotion") end})
+    local game=Program.new(native,{motion=function() error("balance owns locomotion") end},nil,animation)
     assert(game:start(0) and game:poll()=="normal")
     assert(game:balance().supported and game:balance().active)
     assert(holds[1][1]=="balance" and holds[1][2] and holds[1][3].input_sequence=="42")
@@ -196,7 +198,7 @@ do
             program_end_balance=function() error("no balance endpoint") end,
             program_turn=function() error("no landing input") end,
         }
-        f.game=Program.new(native,{motion=function() return nil end})
+        f.game=Program.new(native,{motion=function() return nil end},nil,animation)
         f.game:bind(function(event,callback)
             assert(f.events[event]==nil,"one callback per lifecycle event")
             f.events[event]=callback

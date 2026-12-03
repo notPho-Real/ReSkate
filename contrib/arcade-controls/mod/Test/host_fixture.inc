@@ -18,6 +18,7 @@ void packaged_controls_use_declared_observation_permissions() {
         assert(definition.observe_motion and definition.observe_contacts)
         assert(type(require("wallplant_policy").new)=="function")
         assert(type(require("casper_pose").build)=="function")
+        assert(require("casper_seed").new(reskate.animation))
     )";
     {
         TestEnvironment environment;
@@ -91,6 +92,7 @@ void packaged_controls_use_declared_observation_permissions() {
         files["plugin/main.lua"]=R"(
             assert(#reskate.animation.joints()>0,"packaged animation permission")
             assert(type(require("casper_pose").build)=="function")
+        assert(require("casper_seed").new(reskate.animation))
             reskate.log("packaged pose dependency available")
         )";
         host.apply({package("packaged_pose",files)});

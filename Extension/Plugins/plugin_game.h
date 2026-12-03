@@ -1012,6 +1012,9 @@ public:
         double age{};
         bool current_clip{};
     };
+    // Request normal client-thread hook preparation, then observe idle readiness.
+    // It acquires no ticket and cannot steal or cancel an existing player.
+    virtual bool prepare_controlled_clip(std::string_view /*plugin*/) { return false; }
     virtual std::uint64_t begin_controlled_clip(std::string_view /*plugin*/, ClipRef,
             float /*blend*/, float /*at*/, bool /*floor*/, std::string& why) {
         why = unavailable;
