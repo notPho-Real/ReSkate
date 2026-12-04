@@ -31,6 +31,12 @@ horizontal reach deficit; the native two-bone solver is reused. This is a
 presentation fit to separately owned physical contact, not new physics authority.
 Focused synthetic selection/playback and transformed-geometry tests pass.
 The changed solver still requires Windows compilation and native pose evidence.
+The first integration run, `47442179746`, was deliberately cancelled before
+native use: existing plugin drawn-pose reads return the native underlay. The
+replacement candidate includes at most eight development-only reports from the
+existing renderer contact receipt, with held-owner, draw freshness and expiry
+checks. It reports actual drawn endpoints separately from physical acceptance;
+release builds omit this diagnostic. No new plugin API or physics owner is added.
 
 Trial receipt `fc149957766d50cbdadf76092b79f429cb6985425df7ac9da90504d4097cbe9e`;
 closure `7fed8e0431a17a753748114d786894ae7f70ccc4da58049a63d746b6cb5837ae`;

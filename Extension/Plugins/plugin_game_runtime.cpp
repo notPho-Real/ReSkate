@@ -1978,6 +1978,30 @@ public:
            GetTickCount64()>=held.expires+held.blend_ms) {
             end_contact_clip(held.plugin,held.ticket);return;
         }
+#if defined(DINGOSDK_DEV_TOOLS)
+        // read_pose("drawn") deliberately returns the native underlay. Use the
+        // existing renderer acknowledgment to measure this owned contact after
+        // it was copied, without exporting native clips or whole pose buffers.
+        const auto evidence=skater_animation::playback_evidence(held.ticket);
+        const auto measured_at=GetTickCount64();
+        if(physical.state==Phase::holding && evidence && evidence->feet_valid &&
+           evidence->contact && evidence->draws && evidence->draws!=held.measured_draw &&
+           held.reports<8 && evidence->feet_drawn_at>=physical.started_at &&
+           evidence->feet_drawn_at<held.expires && measured_at>=evidence->feet_drawn_at &&
+           measured_at-evidence->feet_drawn_at<=100) {
+            contact_clip_->measured_draw=evidence->draws;
+            ++contact_clip_->reports;
+            const auto& contact=*evidence->contact;
+            logging::log(logging::Level::info,logging::Channel::plugins,
+                "OWNED CONTACT DRAW: ms={} sequence={} ticket={} draws={} drawn_at={} joint={} reachable={} applied={} error={} reference={},{},{} normal={},{},{} left={},{},{} right={},{},{} physical_contact_verified=false.",
+                measured_at,held.sequence,held.ticket,evidence->draws,evidence->feet_drawn_at,
+                contact.joint,contact.reachable,contact.body_frame_applied,contact.target_error,
+                contact.reference_point[0],contact.reference_point[1],contact.reference_point[2],
+                contact.normal[0],contact.normal[1],contact.normal[2],
+                evidence->left_foot[0],evidence->left_foot[1],evidence->left_foot[2],
+                evidence->right_foot[0],evidence->right_foot[1],evidence->right_foot[2]);
+        }
+#endif
         if(physical.state==Phase::released && !skater_animation::release_play(held.ticket))
             end_contact_clip(held.plugin,held.ticket);
     }
@@ -3056,6 +3080,10 @@ private:
         control_program::Binding binding;
         std::uint64_t sequence{},ticket{},expires{},blend_ms{};
         ClipRef clip;
+#if defined(DINGOSDK_DEV_TOOLS)
+        std::uint64_t measured_draw{};
+        unsigned reports{};
+#endif
     };
     std::optional<ContactClip> contact_clip_;
     struct ControlledClip {
