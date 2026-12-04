@@ -1,6 +1,7 @@
 #pragma once
 #include "body_pose.h"
 #include "arm_reach.h"
+#include "paired_contact.h"
 #include "skater_skeleton.h"
 #include <cmath>
 
@@ -73,7 +74,7 @@ inline std::optional<arm_reach::Placed> held_contact_target(
         arm_reach::contact_target(world(pose,foot),frame,point,normal);
 }
 // A held authored body can inherit the physical placement's bank and pitch.
-// Level its frame about the existing hips, then solve both feet: the observed
+// Level its frame, then fit the hips and solve both feet: the observed
 // surface endpoint and the other foot's original board-relative endpoint.
 // This is render-pose math only. A failed reach publishes none of the changes.
 inline bool level_body_contact(std::span<anim_studio::Joint> pose, std::uint16_t foot,
@@ -84,11 +85,13 @@ inline bool level_body_contact(std::span<anim_studio::Joint> pose, std::uint16_t
     std::array<Joint,skeleton_joints> result;
     std::copy(pose.begin(),pose.end(),result.begin());
     if(!level_contact_pose(result,foot))return false;
-    const auto planted=arm_reach::reach_joint(result,foot,point,1,rotation);
-    if(!planted.valid || !planted.reached)return false;
+    if(!reach_contact_pair(result,foot,point,rotation))return false;
+    if(weight==0)return true;
     const auto& body=body_joints();
     for(std::size_t i=0;i<pose.size();++i)
         if(body[i])pose[i].rotation=slerp(pose[i].rotation,result[i].rotation,weight);
+    for(unsigned k=0;k<3;++k)
+        pose[hips_joint].position[k]+=(result[hips_joint].position[k]-pose[hips_joint].position[k])*weight;
     return true;
 }
 // Solve the held authored pose before its entry/release blend. Solving an
@@ -107,7 +110,8 @@ inline bool blend_held_contact(std::span<anim_studio::Joint> native,
     clip.sample(time,sample);
     blend_body_pose(posed,sample,clip,1);
     if(!level_body_contact(posed,foot,point,rotation,1))return false;
-    blend_body_pose(native,posed,clip,weight);
+    if(weight==0)return true;
+    blend_body_pose(native,posed,clip,weight,true);
     return true;
 }
 // A surface endpoint is only a candidate until the full pose can reach it.

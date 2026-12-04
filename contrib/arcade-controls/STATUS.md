@@ -1,5 +1,43 @@
 # Arcade Controls integration status
-## Current native checkpoint — AC21, 2026-12-04
+## Current native checkpoint — AC22, 2026-12-04
+
+**Wallplants and Casper remain mandatory; the package is not owner-ready.**
+AC22 used the exact green AC21 runtime and plugin identities below:
+source `42450b53ea9f573e3bf9de4f7d4bf0bd43a5828b`, DLL
+`b3bff6304110d861fadc703ba7fdff34c4936a1299e66c884933ea47779a8930`,
+[CI 47211427108](https://github.com/notPho-Real/ReSkate/actions/runs/47211427108).
+Historical C++ gameplay remained OFF.
+
+| Boundary | Demonstrated result | Remaining issue |
+|---|---|---|
+| Wallplant physical continuation | 6.299 m/s approach, 165 ms physical hold, outward/upward rebound, native Kickflip ID 2 in 96 AIR samples with initial vertical velocity +9.716 m/s, then 105 supported landing samples. | Contact pose is not yet accepted. Preserve the demonstrated physical driver. |
+| Native scoring | A new **319-point native bank**, observed 28 times beginning at 17.392 s. Menu opened at 22.568 s; no earlier plugin shutdown. | This verifies the native contact-to-Flip route, not custom model points or authored pose. |
+| Capture | **10,598** expected, retained and drained records; complete ordinals, zero drops/overflow. | None in the completed transaction. |
+| Contact posing | Four attempts rejected all 306 clip samples; nearest leg deficits 0.369–0.416 m. Fixed hips left the wall about 1.2 m away from a leg reaching about 0.85 m. | Correct body fitting without stretching limbs or changing proven physical hold geometry. |
+| Runner | Initial new 7 m/s ceiling rejected 7.002 m/s and withheld every jump/plant input. Restoring the original maximum while retaining the corrected 6 m/s minimum allowed the completed trial. | Runner-only correction; no runtime rebuild or relaxed physical gate. |
+| Restoration | Original source/DLL, preferences, score pack and plugin metadata exactly restored; all **246** rollback sets retained. | Core session closed and authority revoked. |
+
+AC21's Casper support/return, ascending Flip and **169-point pre-OFF native
+bank** remain accepted as detailed below. Independent Casper body/board pose,
+Wallplant contact pose and the remaining integrated lifecycle/core regressions
+are still mandatory. Ground RT Switch alone is deferred.
+
+Current source adds a generic, minimum hips translation constrained by both
+native leg spans, retaining the other foot endpoint, native placement and bone
+lengths. Selection and held playback share the same solver; impossible contacts
+and invalid inputs refuse atomically. Zero-weight blending leaves the incoming
+pose untouched. Existing one-axis authoring lowering cannot correct this
+horizontal reach deficit; the native two-bone solver is reused. This is a
+presentation fit to separately owned physical contact, not new physics authority.
+Focused synthetic selection/playback and transformed-geometry tests pass.
+The changed solver still requires Windows compilation and native pose evidence.
+
+Trial receipt `fc149957766d50cbdadf76092b79f429cb6985425df7ac9da90504d4097cbe9e`;
+closure `7fed8e0431a17a753748114d786894ae7f70ccc4da58049a63d746b6cb5837ae`;
+final preservation `c2a34e2af1afcde3ce174be055cc2a386ab9aaf94af347273356c9c10bf63c73`;
+restore `2c13d38eeb3395626a3c5b984a26de02797c39d9b65d7f52daa943bbf2242e36`.
+
+## Previous native checkpoint — AC21, 2026-12-04
 
 **Wallplants and Casper remain mandatory in the standalone Luau plugin, with
 historical C++ gameplay OFF. Only direct ground RT Switch is deferred.

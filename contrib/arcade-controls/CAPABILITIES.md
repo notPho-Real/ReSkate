@@ -1,5 +1,23 @@
 # Arcade Controls: SDK and plugin boundary
-## Current mandatory mechanic checkpoint — AC21, 2026-12-04
+## Current mandatory mechanic checkpoint — AC22, 2026-12-04
+
+Both mandatory mechanics remain enabled in standalone Luau with historical C++
+gameplay OFF. On the unchanged green `42450b53` DLL, Wallplant now completed a
+165 ms physical hold, rebound, ascending native Kickflip, supported landing and
+a **319-point native bank before OFF**. All **10,598** controller records were
+retained. Exact restoration preserved all 246 rollback sets.
+
+AC21's Casper support/return and 169-point pre-OFF bank remain verified. Neither
+bank proves authored pose: Wallplant's fixed-hips contact reach and independent
+Casper body/board pose acceptance remain open. A shared native-length two-foot
+pose fit now passes focused offline tests; Windows/native validation is pending.
+Physical contact, hold, rebound and balance authority remain unchanged.
+
+This is not an owner-playtest package yet. Complete both pose gates and the
+remaining integrated lifecycle/core regressions; direct ground RT Switch alone
+is deferred. See [exact candidate and receipts](STATUS.md).
+
+## Previous mandatory mechanic checkpoint — AC21, 2026-12-04
 
 Wallplants and Casper remain mandatory, enabled standalone Luau features with
 historical C++ gameplay OFF. Only direct ground RT Switch is deferred.

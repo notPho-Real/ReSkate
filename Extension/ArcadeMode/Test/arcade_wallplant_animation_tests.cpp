@@ -186,7 +186,7 @@ int main() {
         // The native incoming hips can be somewhere else even though the
         // authored held sample and its wall contact are reachable.
         auto incoming=before;
-        incoming[anim_studio::hips_joint].position={0,1.5f,0};
+        incoming[anim_studio::hips_joint].position={0,3.f,0};
         held.turned_only[anim_studio::hips_joint]=0;
         held.frames[anim_studio::hips_joint].position=before[anim_studio::hips_joint].position;
         auto premature=incoming;
@@ -308,6 +308,108 @@ int main() {
         check(!contact_pose::select(held,2,candidates,{0,0,-1},native,true,{},&report) &&
             report.failure==contact_pose::SelectionFailure::native_pose && report.samples==0,
             "Invalid native pose reports its own cause without claiming unreachable surface");
+    }
+    {
+        using skater_animation::closest_reach_translation;
+        const auto one=closest_reach_translation({2,0,0},1,{0,0,0},2);
+        check(one && near((*one)[0],1) && near((*one)[1],0),"Single active reach bound has the minimum displacement");
+        const auto both=closest_reach_translation({2,0,0},1.5f,{0,2,0},1.5f);
+        check(both && near((*both)[0],1-std::sqrt(.125f)) &&
+            near((*both)[1],1-std::sqrt(.125f)) && near((*both)[2],0),
+            "Two active reach bounds select the nearest intersection-circle point");
+        check(!closest_reach_translation({2,0,0},.5f,{-2,0,0},.5f),
+            "Disjoint leg reach volumes refuse a hips fit");
+        check(!closest_reach_translation({NAN,0,0},1,{0,0,0},1) &&
+            !closest_reach_translation({0,0,0},0,{0,0,0},1),"Invalid reach volumes refuse");
+    }
+    // A 1.22 m endpoint cannot be reached from fixed hips by a native-sized
+    // leg. It can be reached with a bounded hips fit while the other foot
+    // stays on its original board endpoint. These are synthetic dimensions,
+    // exercised in both stances and equivalent world placements.
+    for(const auto foot:{bonecam::joint::left_foot,bonecam::joint::right_foot})
+    for(const float yaw:{0.f,47.f,143.f,275.f})
+    for(const float scale:{.8f,1.f,1.2f})
+    for(const anim_studio::Vec3 origin:{anim_studio::Vec3{0,0,0},{143,2,-136},{-30,50,70}}) {
+        using namespace anim_studio;
+        using namespace pose_math;
+        std::array<Joint,skeleton_joints> pose;
+        pose[placement_joint].position=origin;
+        pose[placement_joint].rotation=from_euler({0,yaw,0});
+        pose[placement_joint].scale={scale,scale,scale};
+        for(const auto tip:{bonecam::joint::left_foot,bonecam::joint::right_foot}) {
+            const auto knee=static_cast<std::uint16_t>(parent(tip));
+            const auto thigh=static_cast<std::uint16_t>(parent(knee));
+            pose[thigh].position={tip==foot?.1f:-.1f,0,0};
+            pose[knee].position={0,-.42f,.08f};pose[tip].position={0,-.42f,-.08f};
+        }
+        const auto before=pose;
+        const auto other=foot==bonecam::joint::left_foot?bonecam::joint::right_foot:bonecam::joint::left_foot;
+        const auto board=world(pose,other),tip=world(pose,foot);
+        const auto target=add(origin,rotate(pose[placement_joint].rotation,scaled(Vec3{.1f,0,-1.22f},scale)));
+        arm_reach::ReachDistances range;
+        check(!arm_reach::reach_joint(pose,foot,target,0,tip.rotation,&range).reached &&
+            range.valid && range.target>range.maximum,"Fixed-hips fixture reproduces the measured reach deficit");
+        check(skater_animation::reach_contact_pair(pose,foot,target,tip.rotation),
+            "Shared hips fit reaches the wall while retaining the board foot");
+        const auto planted=world(pose,foot),kept=world(pose,other);
+        check(length(sub(planted.position,target))<.0002f &&
+            length(sub(kept.position,board.position))<.0002f,"Both independently measured endpoints stay fixed");
+        const auto hips=world(pose,hips_joint),old_hips=world(before,hips_joint);
+        check(length(sub(hips.position,old_hips.position))>.3f*scale &&
+            length(sub(hips.position,old_hips.position))<.45f*scale,"Minimum hips fit is bounded by the two native leg spans");
+        for(std::size_t j=0;j<pose.size();++j) {
+            check(pose[j].scale==before[j].scale,"Contact fit cannot stretch a body scale");
+            if(j!=hips_joint)check(pose[j].position==before[j].position,"Every native bone length and placement is preserved");
+            if(!skater_animation::body_joints()[j])
+                check(pose[j].rotation==before[j].rotation,"Non-body joints retain native ownership");
+        }
+        auto failed=before;
+        const auto impossible=add(target,rotate(before[placement_joint].rotation,{0,0,-5}));
+        check(!skater_animation::reach_contact_pair(failed,foot,impossible,tip.rotation),
+            "A wall beyond the combined leg span remains unreachable");
+        for(std::size_t j=0;j<pose.size();++j)
+            check(failed[j].position==before[j].position && failed[j].rotation==before[j].rotation,
+                "A failed paired solve publishes no partial body movement");
+        Clip held;held.joints=skeleton_joints;held.times={0};held.frames.assign(before.begin(),before.end());
+        held.turned_only.resize(held.joints,1);
+        auto drawn=before;
+        check(skater_animation::blend_held_contact(drawn,held,0,foot,target,tip.rotation,1),
+            "Rotation-only native clip retains the solved hips translation at draw");
+        check(length(sub(world(drawn,foot).position,target))<.0002f &&
+            length(sub(world(drawn,other).position,board.position))<.0002f,
+            "Rendered held body uses the same reachable endpoints as selection");
+        held.frames[placement_joint]=Joint{};
+        held.frames[2].position={0,-.84f,0};
+        const std::array candidates{foot};
+        const auto normal=rotate(before[placement_joint].rotation,{0,0,1});
+        contact_pose::SelectionReport report;
+        const auto selected=contact_pose::select(held,2,candidates,{0,0,-1},before,true,
+            contact_pose::Surface{target,normal},&report);
+        check(selected.has_value() && report.failure==contact_pose::SelectionFailure::none,
+            "Actual surface selection uses the same paired reach as held playback");
+        auto zero=before;
+        check(skater_animation::blend_held_contact(zero,held,0,foot,target,tip.rotation,0),
+            "Zero-weight entry accepts the solved contact");
+        for(std::size_t j=0;j<zero.size();++j)
+            check(zero[j].position==before[j].position && zero[j].rotation==before[j].rotation,
+                "Zero-weight entry cannot move the incoming body");
+    }
+    {
+        std::array<anim_studio::Joint,anim_studio::skeleton_joints> pose;
+        for(const auto foot:{bonecam::joint::left_foot,bonecam::joint::right_foot}) {
+            pose[static_cast<std::size_t>(anim_studio::parent(foot))].position={0,-.6f,0};
+            pose[foot].position={0,-.2f,0};
+        }
+        const auto before=pose;
+        check(!skater_animation::reach_contact_pair(pose,bonecam::joint::right_foot,
+            {0,-.05f,0},{0,0,0,1}),"Paired fit cannot bypass the original minimum leg reach");
+        check(!skater_animation::reach_contact_pair(pose,bonecam::joint::right_foot,
+            {NAN,0,0},{0,0,0,1}),"Nonfinite contact cannot change hips or limbs");
+        check(!skater_animation::reach_contact_pair(pose,bonecam::joint::right_foot,
+            {0,-.7f,0},{0,0,0,0}),"Invalid contact orientation refuses before mutation");
+        for(std::size_t j=0;j<pose.size();++j)
+            check(pose[j].position==before[j].position && pose[j].rotation==before[j].rotation,
+                "Invalid or minimum-reach contacts preserve the entire original pose");
     }
     PhaseLibrary phases;
     const auto poses=load_held_poses(phases);

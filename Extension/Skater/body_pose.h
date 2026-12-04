@@ -25,7 +25,7 @@ inline void blend_body_pose(std::span<anim_studio::Joint> native,
         auto& joint = native[i];
         const float joint_weight = weight * clip.joint_weight(i);
         joint.rotation = anim_studio::slerp(joint.rotation, sample[i].rotation, joint_weight);
-        // A display turn changes the hips around the board pivot; all other
+        // A bounded body fit or display turn may translate the hips; other
         // rotation-only tracks keep the native skater's bone lengths.
         if (clip.keeps_position(i) && !(i == anim_studio::hips_joint && displayed_hips_translation)) continue;
         for (std::size_t k = 0; k < 3; ++k)

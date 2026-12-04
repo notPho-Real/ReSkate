@@ -83,8 +83,14 @@ inline std::optional<Selection> select(const anim_studio::Clip& clip,std::uint16
             if(!target)return refuse(SelectionFailure::surface);
             auto reached_pose=pose;
             arm_reach::ReachDistances distances;
-            const auto reached=arm_reach::reach_joint(reached_pose,selected,target->position,1,target->rotation,&distances);
-            if(!reached.valid || !reached.reached) {
+            bool reached{};
+            if(level_body)reached=skater_animation::reach_contact_pair(reached_pose,selected,
+                target->position,target->rotation,&distances);
+            else {
+                const auto single=arm_reach::reach_joint(reached_pose,selected,target->position,1,target->rotation,&distances);
+                reached=single.valid && single.reached;
+            }
+            if(!reached) {
                 if(distances.valid) {
                     const auto gap=std::max({0.f,distances.minimum-distances.target,distances.target-distances.maximum});
                     if(!local.closest_reach.valid || gap<local.closest_gap) {
