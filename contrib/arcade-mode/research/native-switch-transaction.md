@@ -3768,3 +3768,45 @@ S40 closure SHA256
 Private evidence and runner tests remain under S40-readiness and
 S41-source-observation. Production RT, both-preference push/trick behavior,
 repeated toggles, camera and OFF acceptance remain unavailable.
+
+### S41 delivers the push; S42 separates cached push input from physical pose
+
+Source9cf3c0dc / DLL88c6c41d passed the corrected moving admission and
+delivered the bounded destination push. Original physics measured speed rise
+from3.757 to5.049m/s after the stance commitment. Jobs16..44 retained the
+destination pose with current authenticated ownership. Job45 first reported
+an unavailable native push frame; retention then failed before the return.
+The job44 POSE sample's current_after=false is not the LIVE retention result:
+the LIVE result remained current and retired. No return or push acceptance
+is claimed. The native interval ended failed with no return commitment.
+
+The reader required the native context's cached board axis to equal a current
+rigid body8 read componentwise within.001. Supported-image instructions
+47D1E3C..47D1E51 copy the native board matrix, and47D1FCF..47D1FE4 sign that
+cached axis into the push input. They establish no atomic equality with a
+later physical read. S41's physical board pitched about.003 at the first
+unavailable sample. The rejected raw context values were not captured, so this
+is a reproduced reader defect, not a uniquely proven S41 failure cause.
+
+The corrected reader authenticates its own native producer snapshot. Physical
+board/up/travel and support remain independently checked by the caller.
+Internal signed-axis consistency, image fingerprints, owner identity, finite
+values and double reads remain mandatory. Missing or incompatible inputs do
+not become successful observations. The existing bounded diagnostic now names
+failed-read reasons; it creates no additional native hook or experiment.
+
+The regression fails before correction. The final reader tests pass4908
+checks and the actual pose controller passes1336986 checks under ASan/UBSan.
+Physical pitch, opposed push, board/up/travel changes, unavailable ownership
+and changing native snapshots are covered. Private records are retained under
+S42-push-observation, including the160-instruction /878-byte producer check.
+RouteC remains selected. Production RT and downstream consumer qualification
+remain unavailable pending the corrected native push/return trial.
+
+S41 closed normally and restored the exact installation, preferences, score
+and plugin metadata, preserving244 rollback sets. Closure SHA256
+f098356940cbf2f79d35b607efc1836f8b8dc41ae4064c995f7b722ff743dd56;
+final preservation SHA256
+3989f972f800d61bfced528d7461ddf83d566685d5cbc994cd032e674565f061.
+Authority was revoked before Core's AC21 session. No further Switch hardware
+operation is authorized until the next coordinated exclusive handoff.

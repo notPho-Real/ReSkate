@@ -7,6 +7,8 @@ namespace dingosdk::game::build::v20260929::push_frame {
 // longitudinal axis by +1/-1 selected by context13C4 mask2000. 4745060
 // consumes that signed axis for its push increment. This is separate from
 // the evaluated rig motion target and does not identify the board nose.
+// The copy at 47D1E3C..47D1E51 and signed-axis stores at 47D1FCF..47D1FE4
+// authenticate this producer's inputs, not equality with a later body8 read.
 inline constexpr std::uintptr_t core_context=0x3c0;
 inline constexpr std::uintptr_t board_axis=0x60,push_axis=0x3a0;
 inline constexpr std::uintptr_t request_word=0x13c4,direction_sign=0x1804;

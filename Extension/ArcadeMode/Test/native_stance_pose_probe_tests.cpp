@@ -848,6 +848,11 @@ int main() {
         native_push.direction_sign=1;source.push_frame=native_push;
         auto current=source;current.velocity={0,0,6};std::swap(current.left,current.right);
         check(push_frame(source,current) && push_return_ready(source,current),"push acceleration keeps a coherent measured return source");
+        // Keep the later physical pitch separate from the native cached basis.
+        current.axis={0,-.0030947765f,.9999952f};
+        current.up={0,.9999952f,.0030947765f};
+        check(push_frame(source,current),"physical pitch preserves a coherent cached native push frame");
+        current.axis=source.axis;current.up=source.up;
         constexpr float cosine=.97973108f;
         const float sine=std::sqrt(1-cosine*cosine);
         (*current.motion_target)[0]=(*current.motion_target)[10]=cosine;

@@ -33,6 +33,7 @@ struct Physical {
     std::optional<NativeRidingDrives> drives;
     std::optional<NativeRidingPublication> publication;
     std::optional<NativePushFrame> push_frame;
+    NativePushFrameStatus push_frame_status{NativePushFrameStatus::not_sampled};
     std::optional<NativeAnimationRootFrame> animation_root_frame;
     std::array<std::uint32_t,3> request_words{};
     std::uint32_t mode{};
@@ -66,9 +67,8 @@ Physical physical(const NoBailSkater& owner) noexcept {
             result.drives=source.drives.observe(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
                                                 owner.base,owner.core);
         result.publication=read_native_riding_publication(read,owner.core,owner.context);
-        const std::array<float,3> board_axis{pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
         result.push_frame=read_native_push_frame(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
-            owner.base,owner.core,owner.context,board_axis);
+            owner.base,owner.core,owner.context,&result.push_frame_status);
         namespace input=game::build::v20260929::arcade_native_probe;
         result.input_known=memory::peek(owner.context+input::request_words,result.request_words) &&
             memory::peek(owner.rig+input::crouch_mode,result.mode);
@@ -668,6 +668,9 @@ void tick() noexcept {
                 value.drives.has_value(),enabled,value.publication.has_value(),value.publication?value.publication->packet:0,
                 value.publication?value.publication->board_relative:false,value.publication?value.publication->mirrored:false,
                 value.publication?value.publication->preferred_mirroring:false,value.publication?value.publication->fakie:false);
+            if(!value.push_frame)logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE PUSH READ: epoch={} job={} phase={} physics_step={} physics_at={} status={} native_acceptance=false.",
+                epoch,row.serial,phase,value.sequence,value.at,native_push_frame_status_name(value.push_frame_status));
             const auto push=value.push_frame.value_or(NativePushFrame{});
             logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE STANCE PUSH FRAME: epoch={} job={} phase={} physics_step={} physics_at={} known={} board_axis={},{},{} push_axis={},{},{} sign={} requested_speed={} fallback_speed={} forward_speed={} request_word={} follows_travel={} consumer_acceptance=false.",

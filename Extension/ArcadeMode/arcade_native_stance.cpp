@@ -877,9 +877,8 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         };
         pose->drives=drive_reader.observe([](auto at,auto& value){return memory::peek(at,value);},
                                          current,skater.base,skater.core);
-        const std::array<float,3> board_axis{pose->board_reference[8],pose->board_reference[9],pose->board_reference[10]};
         pose->push_frame=read_native_push_frame([](auto at,auto& value){return memory::peek(at,value);},
-            current,skater.base,skater.core,skater.context,board_axis);
+            current,skater.base,skater.core,skater.context);
         pose->animation_root_frame=read_native_animation_root_frame([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core,skater.rig);
         pose->foot_targets=read_native_riding_targets([](auto at,auto& value){return memory::peek(at,value);},

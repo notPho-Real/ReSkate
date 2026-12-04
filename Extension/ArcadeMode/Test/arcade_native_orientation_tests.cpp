@@ -338,25 +338,40 @@ void native_push_frames() {
         memory.put(context+p::requested_speed,6.98f);memory.put(context+p::fallback_speed,4.f);
         memory.put(context+p::forward_speed,3.8f);
         const auto read=[&](auto at,auto& value){return memory.read(at,value);};
-        const auto observe=[&]{return read_native_push_frame(read,[]{return true;},base,core,context,axis);};
+        NativePushFrameStatus status{NativePushFrameStatus::not_sampled};
+        const auto observe=[&] {
+            const auto result=read_native_push_frame(read,[]{return true;},base,core,context,&status);
+            check((status==NativePushFrameStatus::ready)==result.has_value());
+            return result;
+        };
         const auto observed=observe();
         check(observed && observed->board_axis==axis && observed->push_axis==push);
         check(observed && observed->follows({0,0,axis_sign*4})==!reverse);
         check(observed && observed->follows({0,0,-axis_sign*4})==reverse);
         check(observed && !observed->follows({0,0,0}) && !observed->follows({4,0,0}));
         check(observed && !observed->follows({0,0,std::numeric_limits<float>::quiet_NaN()}));
+        // The native push producer caches its board basis. A later rigid-body
+        // pitch must not erase that internally coherent native input frame.
+        // S41 first lost this observation while the board pitched about .003.
+        const std::array<float,3> later_axis{0,-.0030947765f,axis_sign*.9999952f};
+        const auto cached=read_native_push_frame(read,[]{return true;},base,core,context);
+        check(cached && cached->board_axis==axis);
+        check(cached && cached->follows({later_axis[0]*4,later_axis[1]*4,later_axis[2]*4})==!reverse);
         const auto original=memory;
         for(const auto& [address,bytes]:original.cells) {
             (void)bytes;memory=original;memory.cells.erase(address);check(!observe());
         }
         for(auto address:{base+p::update,base+p::increment}) {
             memory=original;memory.cells[address][0]^=1;check(!observe());
+            check(status==NativePushFrameStatus::contract_unavailable);
         }
         for(auto offset:{p::requested_speed,p::fallback_speed,p::forward_speed,p::direction_sign}) {
             memory=original;memory.put(context+offset,std::numeric_limits<float>::quiet_NaN());check(!observe());
         }
         memory=original;memory.put(context+p::direction_sign,-sign);check(!observe());
+        check(status==NativePushFrameStatus::inconsistent_sign);
         memory=original;memory.put(context+p::push_axis,std::array<float,3>{0,0,-sign*axis_sign});check(!observe());
+        check(status==NativePushFrameStatus::inconsistent_axis);
         memory=original;memory.put(context+p::board_axis,std::array<float,3>{0,0,-axis_sign});check(!observe());
         memory=original;memory.put(core+p::core_context,context+8);check(!observe());
         for(const auto& [address,bytes]:original.cells) {
@@ -365,15 +380,18 @@ void native_push_frames() {
             check(!read_native_push_frame([&](auto at,auto& value) {
                 if(at==changing && ++visits==2)memory.cells[changing][0]^=1;
                 return memory.read(at,value);
-            },[]{return true;},base,core,context,axis));
+            },[]{return true;},base,core,context,&status));
+            check(status==NativePushFrameStatus::changed_snapshot || status==NativePushFrameStatus::snapshot_unavailable);
         }
         memory=original;
         for(unsigned lose_at:{1u,2u}) {
             unsigned visits{};
-            check(!read_native_push_frame(read,[&]{return ++visits<lose_at;},base,core,context,axis));
+            check(!read_native_push_frame(read,[&]{return ++visits<lose_at;},base,core,context,&status));
+            check(status==NativePushFrameStatus::owner_unavailable);
         }
-        check(!read_native_push_frame(read,[]{return true;},base,core+1,context,axis));
-        check(!read_native_push_frame(read,[]{return true;},base,core,context,{0,0,0}));
+        check(!read_native_push_frame(read,[]{return true;},base,core+1,context));
+        memory=original;memory.put(context+p::board_axis,std::array<float,3>{});
+        memory.put(context+p::push_axis,std::array<float,3>{});check(!observe());
     }
 }
 
