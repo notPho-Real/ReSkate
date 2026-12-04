@@ -3810,3 +3810,52 @@ final preservation SHA256
 3989f972f800d61bfced528d7461ddf83d566685d5cbc994cd032e674565f061.
 Authority was revoked before Core's AC21 session. No further Switch hardware
 operation is authorized until the next coordinated exclusive handoff.
+
+### S42 retains the push; S43 authenticates native action ownership
+
+Source667cd18e / DLL76b40792 passed Windows CI47435411572:138 integration,
+150 preflight and60 targeted tests. S42 delivered one destination push.
+All45 retained jobs16..60 returned current owned submissions; the corrected
+cached push reader stayed available. Speed rose from3.784 to6.134m/s, and
+physical board-axis/travel alignment stayed above.999995. These observations
+do not qualify pushing, persistent stance or the other native consumers.
+
+At job60 the fixed90-tick return boundary rejected the still-opposed animated
+rig target. Job61 first withdrew the owned pose; job62's target change therefore
+cannot prove a supported return. No second commitment occurred. Physical foot
+lead, animated root orientation, board orientation and travel remain distinct.
+All unavailable and foreign-view observations remain in the original capture;
+no foreign local-graph attribution was made. The session closed normally,
+restored the exact installation/preferences and preserved247 rollback sets.
+Core independently accepted closure7c03d211 and final preservationcc7cbfe4.
+
+Pinned producer1016920 reads DoingTrick at physics config278 and
+IsGenerallyPushing at150 through the owner's core630 provider and core610
+model. Either true value retains the preceding riding-direction classification
+at1016B2B. The cached physics config binds IsGenerallyPushing to
+c393378c-9398-e6a0-c393-378c9398e6a0; Push.Node publishes that same property for
+its active lifecycle. The short Anim.IsPushing event is a separate input.
+S42 did not capture these two classification-hold inputs, so it cannot distinguish
+an unfinished push from a persistent retained-pose defect.
+
+The production port previously left competing_action false. It now reads those
+authenticated native inputs and refuses ordinary-ground admission when either
+is active or their observation is unavailable. The generic reader checks
+producer bytes, config/property GUIDs, resident Boolean descriptors, owner,
+inherited source views and repeated values. Zero-key defaults remain explicitly
+identified; an absent allocated cell cannot become false. It writes nothing and
+grants no completion.6478 strict ASan/UBSan orientation checks pass. Windows
+compilation and native validation of this new admission guard remain pending.
+
+A matching read-only external observer passes189 checks. Its exact two additions
+preserve the preceding capture's input/timing AST. The next targeted capture can
+reuse DLL76b40792, the existing90-tick boundary and5000ms native bound, after
+Core's next exclusive session closes. No extra hold, input retry or DLL build is
+needed to answer the action-lifecycle question. Private source contracts, tests
+and preparation live under S43-native-action.
+
+RouteC remains selected. If the action still owns the boundary, use its verified
+exit and successor physical settling; if it has exited, correct the retained
+pose composition. Neither outcome permits relaxing physical support, native
+direction or commitment checks. Production RT, both-preference repetition,
+steering/tricks, camera and OFF acceptance remain unavailable.

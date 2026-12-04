@@ -6,6 +6,7 @@
 #include "arcade_stance_jobs.h"
 #include "arcade_stance_support.h"
 #include "arcade_stance_pose_probe.h"
+#include "Engine/Game/Skater/native_riding_actions.h"
 #include "Extension/Progression/local_entitlement_trigger_runtime.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Game/Build/image_identity.h"
@@ -126,6 +127,11 @@ struct NativeStancePort {
             result.push_frame=pose->push_frame;
             result.animation_root_frame=pose->animation_root_frame;
         }
+        // The native action lifecycle outlasts its short push-force event.
+        // A missing/changed input cannot grant an ordinary-ground transaction.
+        const auto actions=read_native_riding_actions([](auto at,auto& value){return memory::peek(at,value);},
+            [&]{NoBailSkater after{};return no_bail_skater(after) && after==skater;},skater.base,skater.core);
+        result.competing_action=!actions || actions->classification_held();
         // These are authenticated rigid-body transforms, including the fixed
         // board reference8 and hips bone basis. They do not name anatomical
         // forward or nose/tail. Contact/solver support is distinct from the

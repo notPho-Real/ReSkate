@@ -8,6 +8,7 @@
 #include <map>
 #include <limits>
 #include "Engine/Game/Skater/native_push_frame.h"
+#include "Engine/Game/Skater/native_riding_actions.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
 #include "Engine/Game/Skater/native_pose_root_rotation.h"
 #include "Extension/ArcadeMode/arcade_stance_profile.h"
@@ -15,7 +16,7 @@
 using namespace dingosdk;
 namespace layout=game::build::v20260929::animation_values;
 unsigned checks{};
-void check(bool value){++checks;if(!value)std::exit(1);}
+void check(bool value){++checks;if(!value){std::cerr<<"Native orientation check "<<checks<<" failed\n";std::exit(1);}}
 struct Memory {
     std::map<std::uintptr_t,std::vector<unsigned char>> cells;
     template<class T> void put(std::uintptr_t address,const T& value){
@@ -395,7 +396,103 @@ void native_push_frames() {
     }
 }
 
+void native_riding_action_inputs() {
+    namespace r=game::build::v20260929::riding_actions;
+    namespace n=game::build::v20260929::native_actor;
+    namespace e=game::build::v20260929::effects;
+    constexpr std::uintptr_t base=0x140000000,core=0x10000,provider=0x20000,model=0x30000,
+        config=0x40000,parent=0xa0000,view=model+layout::model_state;
+    const auto fixture=[&](bool pushing,bool trick,bool defaults,bool inherited) {
+        Memory memory;
+        for(const auto& pin:r::contracts)memory.put(base+pin.rva,pin.bytes);
+        memory.put(core+layout::provider,provider);memory.put(core+layout::model,model);
+        memory.put(provider+layout::input,config|std::uintptr_t{4});
+        memory.put(config-r::guid_prefix,r::config_guid);
+        for(unsigned i=0;i<2;++i) {
+            const std::uintptr_t descriptor=0x50000+i*0x1000,page=0x70000+i*0x1000,table=0x90000;
+            memory.put(config+(i?r::doing_trick:r::generally_pushing),descriptor|std::uintptr_t{4});
+            memory.put(descriptor-r::guid_prefix,r::action_guids[i]);
+            memory.put(descriptor+e::asset_compartment,std::uint16_t{5});
+            memory.put(descriptor+layout::type,base+layout::bool_type);
+            memory.put(descriptor+layout::secondary_type,base+layout::bool_secondary);
+            memory.put(descriptor+layout::key,defaults?0u:0x01000000u|((8u+i)<<12)|i);
+            const auto value=static_cast<std::uint8_t>(i?trick:pushing);
+            if(defaults) {
+                memory.put(descriptor,table);memory.put(table+layout::bool_default_slot,base+layout::bool_default_getter);
+                memory.put(base+layout::bool_default_getter,layout::bool_default_getter_prefix);
+                memory.put(descriptor+layout::bool_default,value);
+            } else {
+                const auto selected=inherited?parent:view;
+                if(inherited) {
+                    memory.put(view+n::view_pages+i*sizeof(std::uintptr_t),std::uintptr_t{});
+                    memory.put(view+n::view_parent,parent);
+                }
+                memory.put(selected+n::view_pages+i*sizeof(std::uintptr_t),page);
+                memory.put(page+layout::occupied,std::uint32_t{1}<<(8+i));
+                memory.put(page+8+i,value);
+            }
+        }
+        return memory;
+    };
+    for(bool pushing:{false,true})for(bool trick:{false,true})for(unsigned mode=0;mode<3;++mode) {
+        const bool defaults=mode==1,inherited=mode==2;
+        const auto memory=fixture(pushing,trick,defaults,inherited);
+        std::vector<std::uintptr_t> reads;
+        const auto result=read_native_riding_actions([&](auto at,auto& out) {
+            reads.push_back(at);return memory.read(at,out);
+        },[]{return true;},base,core);
+        check(result && result->classification_held()==(pushing || trick));
+        check(result->provider==provider && result->model==model && result->config==config && result->view==view);
+        check(result->generally_pushing.value==pushing && result->doing_trick.value==trick);
+        check(result->generally_pushing.defaulted==defaults && result->doing_trick.defaulted==defaults);
+        check(result->generally_pushing.source_view==(defaults?0:inherited?parent:view));
+        // A missing property, config link, contract or inherited cell never
+        // becomes idle merely because another observation was negative.
+        for(auto address:reads) {
+            auto missing=memory;missing.cells.erase(address);
+            check(!read_native_riding_actions([&](auto at,auto& out){return missing.read(at,out);},
+                []{return true;},base,core));
+        }
+        for(unsigned lose_at=1;lose_at<=3;++lose_at) {
+            unsigned visits{};
+            check(!read_native_riding_actions([&](auto at,auto& out){return memory.read(at,out);},
+                [&]{return ++visits<lose_at;},base,core));
+        }
+    }
+    auto memory=fixture(true,false,false,false);
+    for(unsigned fault=0;fault<8;++fault) {
+        auto bad=memory;
+        switch(fault) {
+        case 0:bad.put(config-r::guid_prefix,NativePropertyGuid{});break;
+        case 1:bad.put(0x50000-r::guid_prefix,r::action_guids[1]);break;
+        case 2:bad.put(0x50000+layout::key,std::uint32_t{0x04008000});break;
+        case 3:bad.put(0x50000+e::asset_compartment,std::uint16_t{6});break;
+        case 4:bad.put(0x70008,std::uint8_t{2});break;
+        case 5:bad.put(core+layout::model,model+1);break;
+        case 6:bad.put(0x50000+layout::secondary_type,base+layout::float_secondary);break;
+        case 7:bad.put(config+r::generally_pushing,std::uintptr_t{});break;
+        }
+        check(!read_native_riding_actions([&](auto at,auto& out){return bad.read(at,out);},
+            []{return true;},base,core));
+    }
+    for(auto address:{core+layout::model,config+r::generally_pushing,
+                     std::uintptr_t{0x70008},std::uintptr_t{0x70000}+layout::occupied,
+                     view+n::view_pages}) {
+        auto changing=memory;unsigned reads{};
+        check(!read_native_riding_actions([&](auto at,auto& out) {
+            if(at==address && ++reads==2)changing.cells.erase(at);
+            return changing.read(at,out);
+        },[]{return true;},base,core));
+    }
+    auto inherited=fixture(true,false,false,true);
+    inherited.put(parent+n::view_pages,std::uintptr_t{});
+    inherited.put(parent+n::view_parent,view);
+    check(!read_native_riding_actions([&](auto at,auto& out){return inherited.read(at,out);},
+        []{return true;},base,core));
+}
+
 int main(){
+    native_riding_action_inputs();
     pose_root_rotations();animation_root_frames();
     native_push_frames();
     native_bool_defaults();
