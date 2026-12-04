@@ -1,23 +1,28 @@
 # Arcade Controls: SDK and plugin boundary
-## Current mandatory mechanic checkpoint — contact continuation
+## Current mandatory mechanic checkpoint — AC21, 2026-12-04
 
-Wallplants and Casper are mandatory, enabled standalone Luau features with
+Wallplants and Casper remain mandatory, enabled standalone Luau features with
 historical C++ gameplay OFF. Only direct ground RT Switch is deferred.
 This is not yet an owner-playtest package.
 
-Source now restores the existing native airborne stick gesture after a proven
-physical contact release, preserving Luau selection policy and the single
-deterministic input owner. The ordinary immediate Ollie/Nollie-to-Flip native
-route remains unchanged. Physical completion, original-edge provenance, binding,
-flight, conflict and cancellation checks prevent stale or duplicate execution.
+Green `42450b53` now demonstrates Casper entry/hold/direct return with **5.278
+continuous seconds of physical one-truck support**, an ascending native Kickflip,
+supported landing and a new **169-point native bank before OFF/menu**. All 10,600
+controller records were retained. Casper's model-only custom points remain
+separate; independent authored pose acceptance is still required.
 
-The shared activation/ownership correction and contact routing pass focused
-offline tests. Parent CI exposed one outdated transport-ownership test, now
-corrected without weakening action correlation or invalid-physics cancellation.
-A new full build and exact-candidate native verification are still required.
-Contact-pose reach and uninterrupted Casper banking/animation remain open;
-both mechanics must pass before delivery. See [current evidence](STATUS.md)
-for exact prior DLL/package identities and remaining gates.
+Wallplant's 10,598-record trial failed its approach prerequisite before plant
+input: the runner admitted a slower takeoff than the successful AC20 reference
+and reached the wall below required clearance. Correct the runner without
+changing physical acceptance thresholds or rebuilding runtime. Contact-pose
+reach and the changed native airborne continuation route remain open.
+
+Luau retains selection policy. The SDK reuses the single deterministic input
+owner and authenticated physical release to route contact follow-ups through
+the existing native AIR gesture. Focused tests and full CI pass. Exact native
+acceptance for that route remains required. Both complete mechanics and focused
+lifecycle/core regressions must pass before delivery. See [current evidence](STATUS.md)
+for exact DLL/package/CI identities, receipt hashes and restoration.
 
 ## Previous mandatory mechanic checkpoint — AC19, 2026-12-03
 

@@ -1,47 +1,53 @@
 # Arcade Controls integration status
-## Current source checkpoint — contact continuation, 2026-12-03
+## Current native checkpoint — AC21, 2026-12-04
 
 **Wallplants and Casper remain mandatory in the standalone Luau plugin, with
-historical C++ gameplay OFF. Only direct ground RT Switch is deferred. The
-package is not owner-ready.** AC19/AC20 native receipts below remain unchanged.
+historical C++ gameplay OFF. Only direct ground RT Switch is deferred.
+The package is not owner-ready.**
 
-The AC20 Flip divergence is now corrected in source: after an authenticated
-completed physical contact hold/rebound, a fresh original Flip press uses the
-existing native authored airborne gesture through the same deterministic stick
-owner. It does not resubmit the exhausted jump-transition evaluator. Bindings
-and trick selection stay in Luau; the SDK chooses the authenticated execution
-route. Immediate Ollie/Nollie-to-Flip retains its existing native launch route.
-No new animations, input delays, collision exemptions or physics thresholds.
+Exact tested source `42450b53ea9f573e3bf9de4f7d4bf0bd43a5828b`;
+[full CI 47211427108 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47211427108).
+DLL SHA-256 `b3bff6304110d861fadc703ba7fdff34c4936a1299e66c884933ea47779a8930`
+(50,401,280 bytes), runtime artifact `15780526130`, Deck artifact `15779364310`.
+Installer SHA-256 `02efde52865e2fba0c1f5985885b88dc9a8ab813e2e039e607496adc72d1a799`.
+Public plugin ZIP `b5ffe6c3039082fd14e3e417ba494e04312fd1707c96cfdc6b2463982edcfe1c`;
+private observed ZIP `e3dabd581f453e3b96868eb148364ca253946de644a1c10cb3d15d43d258a36c`.
+The observed package adds bounded read-only program/joint logging; gameplay
+policy and actuators match the public package. Native map and 30 Hz physics
+cadence, loaded DLL and original controller inputs were authenticated.
 
-Physical completion must precede the original press, match the program binding
-and flight, and identify an actual contact. Holding/cancelled, foreign or future
-receipts cannot fall back to a launch request or replay the input. Native action
-conflicts, landing, changed flight/stance, owner loss and OFF cancel delivery.
-An input-delivery receipt still does not prove native trick execution.
+| Boundary | Actual result | Remaining gate |
+|---|---|---|
+| Casper support and continuation | Entry, hold and direct Manual return; 205 consecutive valid one-truck samples over **5.278 seconds**, with unchanged freshness checks. Balance stayed within 0.038 of center. Ollie-out produced native Kickflip ID 2 in 32 AIR samples, first vertical velocity +2.841 m/s, then supported landing. | Independent authored body/board pose acceptance and remaining lifecycle regressions. Phase/ticket observations alone do not establish physical pose. |
+| Native bank | A new **169-point native line**, containing two native sequences, appeared 18.699 s into the trial and persisted for 49 observations. Plugin remained active through banking; menu opened at 27.126 s, then input-ownership cancellation occurred. | Casper's separate model-only 639 custom points are **not** this native bank. External score reads are non-atomic; repeated native-model agreement is retained. |
+| Controller capture | Casper: **10,600** expected/retained/drained. Wallplant: **10,598**. Complete ordinals, zero drops and overflow. | No capture-completeness failure. The Casper worker emitted raw JSON while the caller expected an envelope; retained bytes were decoded offline without replay. |
+| Wallplant approach | No plant was attempted: the runner admitted 4.600 m/s versus AC20's 6.299 m/s, then reached the wall below its existing 0.75 m clearance. The contact gate timed out and withheld plant/Flip input; native wipeout followed. | Test prerequisite failure; it does not exercise or disprove the changed rebound-to-Flip route. Correct speed qualification before repeating. AC20's contact-pose reach defect remains unresolved. |
+| Setup and cleanup | A menu consumed the initial stock remount. Screenshot established the cause; closing that menu allowed the bounded remount without another teleport. Normal game close and exact restoration succeeded; all **245 rollback sets** preserved. | No restoration failure. Core hardware authority revoked. |
 
-Focused offline results: **89,450 production control-program checks**, including
-30/60/120 Hz, Ollie/Nollie identity, retired selection, physical release, stale
-receipts and cancellation; production controller-route regression passes
-(including 894 route checks); 240 shared native-observation checks pass.
+Source changes on this candidate separate a readable unpublished client action
+from transport-owner loss, without granting action authority. A fresh Flip after
+authenticated completed contact release uses the existing native authored AIR
+gesture through the same deterministic stick owner, instead of the exhausted
+jump-transition evaluator. Ordinary immediate Ollie/Nollie-to-Flip is unchanged.
+Binding, flight, original press/release, receipt, conflict and cancellation checks
+remain mandatory. Focused tests passed: **89,450 production control-program
+checks**, the production controller-route regression and 240 observation checks.
+Full CI is green; post-Wallplant native actor execution is still unverified.
 
-Parent 7841e6b01b0d40d4e04c811866911c1a76b3a197 CI 47206562323
-compiled its Windows preflight, then failed one obsolete controller-route test:
-it still expected a readable unpublished client action to revoke transport.
-The fixture now distinguishes that action-authority gap from an actually invalid
-physics publication, which still revokes ownership. Do not describe the parent
-as green. The consolidated follow-up requires fresh full CI and native testing.
+Casper receipt `d02efb52d31ab6030584ce39215b47e770aec0922561c9ea20e290ee2edc2471`;
+Wallplant receipt `5e573b53a53a2adc785ee8e3e514f8b56a2e0c6dcd7be0195ebbe411e95ea5b7`.
+Closure `b96a2cf9da35aac4b0f6c1182a83a36f315afc0380c60f4669013cf07643ec2b`;
+final preservation `0cf27e2b6f0ec7ec30d63c495087999df3134043403ca440a8b27280c9b00381`.
+Original source `7c2cd2576b468baa6110f87058108fcf71fe6a6a` and DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`
+are restored, including exact settings, preferences, score pack and plugin metadata;
+plugin absent, game/launcher stopped.
 
-Next native experiment: verify sustained Casper ownership and natural pre-OFF
-banking after the shared transport correction, then measure the actual Wallplant
-foot/hip/contact geometry and native airborne continuation. A bounded private
-read-only joint observer is prepared; no reach or clearance threshold is relaxed.
-The physical contact-pose reach deficit remains unresolved. Both complete native
-mechanic gates and integrated lifecycle regressions remain mandatory.
-
-Switch S40 ended without an admitted moving stance transaction. Its exact stock
-DLL/settings/preferences/score/plugin metadata restoration was independently
-verified, with all 242 prior rollback sets preserved (243 total), plugin absent
-and processes stopped. Core retains the next exclusive hardware slot.
+Next: qualify the retained successful approach speed offline, then obtain the
+missing native contact geometry and rebound continuation on this same green DLL.
+Do not rebuild runtime for runner-only corrections or repeat accepted Casper
+banking without a new reason. Resolve physical pose gates and complete focused
+integrated core/lifecycle regressions before owner delivery.
 
 ## Previous mandatory mechanic checkpoint — AC20, 2026-12-03
 
