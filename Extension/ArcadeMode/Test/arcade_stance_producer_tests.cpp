@@ -228,20 +228,6 @@ void physical_source_checks() {
               "OFF promotion never waits on the native worker");
         cancel_poll.get();native_port.pending_cancel.reset();native_port.published=saved_publication;
     }
-    check(!native_port.frame(owner,native,100).competing_action,
-          "actual port admits only an observed idle native action state");
-    put(push_values,8,std::uint8_t{1});
-    check(native_port.frame(owner,native,100).competing_action,
-          "whole native push ownership blocks Switch even without a short IsPushing event");
-    put(push_values,8,std::uint8_t{0});put(trick_values,8,std::uint8_t{1});
-    check(native_port.frame(owner,native,100).competing_action,
-          "native trick ownership independently blocks Switch");
-    put(trick_values,8,std::uint8_t{0});put(push_property,0,dingosdk::NativePropertyGuid{});
-    check(native_port.frame(owner,native,100).competing_action,
-          "unknown native action identity cannot become idle admission");
-    put(push_property,0,actions::action_guids[0]);
-    check(!native_port.frame(owner,native,100).competing_action,
-          "fresh authenticated idle actions clear only the competing-action gate");
     auto frame=native_port.frame(owner,native,100);
     check(frame.board_contact && frame.board_contact->source_serial==7 && frame.board_contact->sampled_at==99 &&
           !frame.physical.native_support,"actual physics adapter retains board contacts without inventing foot support");
@@ -405,6 +391,36 @@ void physical_source_checks() {
         check(!native_port.frame(owner,landing,landing.sampled_at).physical.native_support,
               "side, inverted, missing and invalid normals cannot substitute board-surface support");
     }
+    const auto advance_actions=[&] {
+        ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;
+        contact.sampled_at=landing.sampled_at;
+        observe_physics(owner,landing,true,1.f/60);
+        return native_port.frame(owner,landing,landing.sampled_at);
+    };
+    check(!advance_actions().competing_action,
+          "actual port admits only an observed idle native action state");
+    put(push_values,8,std::uint8_t{1});
+    check(!native_port.frame(owner,landing,landing.sampled_at).competing_action,
+          "duplicate input polling cannot replace the original action snapshot");
+    check(advance_actions().competing_action,
+          "whole native push ownership blocks Switch even without a short IsPushing event");
+    put(push_values,8,std::uint8_t{0});
+    observe_physics(owner,landing,true,1.f/60);
+    check(native_port.frame(owner,landing,landing.sampled_at).competing_action,
+          "duplicate original callback cannot replace already published action ownership");
+    put(trick_values,8,std::uint8_t{1});
+    check(advance_actions().competing_action,
+          "native trick ownership independently blocks Switch");
+    put(trick_values,8,std::uint8_t{0});put(push_property,0,dingosdk::NativePropertyGuid{});
+    check(advance_actions().competing_action,
+          "unknown native action identity cannot become idle admission");
+    put(push_property,0,actions::action_guids[0]);
+    check(native_port.frame(owner,landing,landing.sampled_at).competing_action,
+          "a repaired descriptor cannot renew an unavailable original observation");
+    check(!advance_actions().competing_action,
+          "fresh authenticated idle actions clear only the competing-action gate");
+    check(native_port.frame(owner,landing,landing.sampled_at+InputTiming::native_sample_lease_ms+1).competing_action,
+          "expired physical observation cannot authorize idle action admission");
     cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token &&
                    !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at) &&
                    !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),

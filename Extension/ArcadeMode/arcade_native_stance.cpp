@@ -92,7 +92,7 @@ struct NativeStancePort {
         return {connected,connected,connected,connected,connected,support_ready.load(std::memory_order_acquire),false,2000,1000};
     }
     StanceTransactionFrame physical_frame(const NoBailSkater& skater,const InputNativeContext& native,std::uint64_t now,bool cleanup=false) const noexcept {
-        StanceTransactionFrame result;result.native=native;
+        StanceTransactionFrame result;result.native=native;result.competing_action=true;
         result.owner.entity=skater.entity;result.owner.core=skater.core;result.owner.generation=native.generations.owner;
         result.enabled=!cleanup && permitted;result.gameplay=!cleanup && permitted;
         std::lock_guard physics_lock(physics_mutex);
@@ -125,13 +125,9 @@ struct NativeStancePort {
             result.physical.rigid_body_pose_known=true;result.physical.board_reference_known=true;
             result.physical.native_support=stance_riding_support(skater,native,*pose,result.board_contact,now);
             result.push_frame=pose->push_frame;
+            result.competing_action=!pose->actions || pose->actions->classification_held();
             result.animation_root_frame=pose->animation_root_frame;
         }
-        // The native action lifecycle outlasts its short push-force event.
-        // A missing/changed input cannot grant an ordinary-ground transaction.
-        const auto actions=read_native_riding_actions([](auto at,auto& value){return memory::peek(at,value);},
-            [&]{NoBailSkater after{};return no_bail_skater(after) && after==skater;},skater.base,skater.core);
-        result.competing_action=!actions || actions->classification_held();
         // These are authenticated rigid-body transforms, including the fixed
         // board reference8 and hips bone basis. They do not name anatomical
         // forward or nose/tail. Contact/solver support is distinct from the
@@ -883,6 +879,10 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         };
         pose->drives=drive_reader.observe([](auto at,auto& value){return memory::peek(at,value);},
                                          current,skater.base,skater.core);
+        // Action state shares the original pose clock; input polling cannot
+        // replace it or renew an unavailable observation.
+        pose->actions=read_native_riding_actions([](auto at,auto& value){return memory::peek(at,value);},
+            current,skater.base,skater.core);
         pose->push_frame=read_native_push_frame([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core,skater.context);
         pose->animation_root_frame=read_native_animation_root_frame([](auto at,auto& value){return memory::peek(at,value);},

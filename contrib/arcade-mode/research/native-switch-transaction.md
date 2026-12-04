@@ -3851,7 +3851,7 @@ headers, with only OS/logging/profile boundaries, and owns the full test image
 range needed by both producer checks. Windows compilation and native validation
 of this new admission guard remain pending.
 
-A matching read-only external observer passes189 checks. Its exact two additions
+A matching read-only external observer passes196 checks. Its bounded additions
 preserve the preceding capture's input/timing AST. The next targeted capture can
 reuse DLL76b40792, the existing90-tick boundary and5000ms native bound, after
 Core's next exclusive session closes. No extra hold, input retry or DLL build is
@@ -3863,3 +3863,16 @@ exit and successor physical settling; if it has exited, correct the retained
 pose composition. Neither outcome permits relaxing physical support, native
 direction or commitment checks. Production RT, both-preference repetition,
 steering/tricks, camera and OFF acceptance remain unavailable.
+
+
+The native action observation now travels with the original physics pose and
+its owner/step/lease. Duplicate input polls and duplicate callbacks cannot
+replace it; an expired, unavailable or foreign observation blocks admission.
+This avoids mixing a new action read with an older physical pose. The actual
+adapter passes388 strict ASan/UBSan checks, including changed action values,
+unavailable descriptors, duplicate callbacks and expired observations.
+
+CI47448302734 did not run Windows preflight: the push diagnostic marker skips
+that job on this isolated branch. It supplies no Windows validation. The
+existing workflow_dispatch tests_only input is the appropriate test preflight
+path; native acceptance and a new runtime build remain separate.
