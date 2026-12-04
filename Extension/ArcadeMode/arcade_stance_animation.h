@@ -23,6 +23,7 @@ private:
     std::uint64_t level_{},graph_job_{},last_job_{},commit_serial_{},pose_generation_{},cleanup_generation_{},cleanup_start_step_{};
     std::uint64_t endpoint_at_{},endpoint_step_{},stable_at_{},stable_step_{};
     std::uint64_t restore_at_{},restore_step_{},cleanup_deadline_{};
+    std::optional<std::uint64_t> pending_off_;
     float elapsed_{};
     bool retained_source_{},commit_pending_{},original_returned_{},restoration_transition_{},restored_owned_{},restore_native_after_source_{};
     unsigned foreign_graphs_{};
@@ -34,7 +35,7 @@ private:
         return job.owner==skater_ && job.serial && job.level_epoch &&
             (!level_ || job.level_epoch==level_) && job.native.view==plan_.owner.animation;
     }
-    bool current(const StanceTransactionFrame& frame,std::uint64_t now,bool ground=true) const noexcept {
+    bool current(const StanceTransactionFrame& frame,std::uint64_t now,bool ground=true,bool allow_action=false) const noexcept {
         const auto& n=frame.native;
         auto expected=plan_.owner;
         if(cleanup_generation_)expected.generation=cleanup_generation_;
@@ -44,7 +45,7 @@ private:
             frame.pose_clock.at==n.sampled_at &&
             n.required && n.fresh(now) && n.physics_step>=(cleanup_generation_?cleanup_start_step_:plan_.start_step) &&
             (!ground || (!n.airborne && !n.rail_family && n.flip.valid && n.flip.state==100 &&
-             n.flip.mode<=1 && !frame.competing_action && frame.physical.valid() &&
+             n.flip.mode<=1 && (allow_action || !frame.competing_action) && frame.physical.valid() &&
              frame.physical.physics_step==n.physics_step));
     }
     bool coherent(const StanceTransactionFrame& frame) const noexcept {
@@ -57,7 +58,7 @@ private:
             frame.physical.same_riding_height(plan_.physical_source);
     }
     void fail() noexcept {
-        phase_=Phase::failed;commit_pending_=false;observation_.cancelled=true;
+        phase_=Phase::failed;commit_pending_=false;pending_off_.reset();observation_.cancelled=true;
         actuator.pose_owner.withdraw();
     }
     bool return_to_native(const StanceTransactionFrame& frame,const StancePoseProfile& previous,
@@ -117,7 +118,7 @@ public:
     const std::optional<StancePoseProfile>& profile() const noexcept {return profile_;}
     float elapsed() const noexcept {return elapsed_;}
     unsigned foreign_graphs() const noexcept {return foreign_graphs_;}
-    bool busy() const noexcept {return phase_==Phase::requested || phase_==Phase::animating ||
+    bool busy() const noexcept {return pending_off_.has_value() || phase_==Phase::requested || phase_==Phase::animating ||
         phase_==Phase::committed || phase_==Phase::restoring;}
     bool request(const StanceTransactionPlan& plan,const NoBailSkater& owner,std::uint64_t now) noexcept {
         if(busy() || phase_==Phase::failed || !actuator.available() || !plan.owner.valid() ||
@@ -263,6 +264,11 @@ public:
                     }
                 }
             }
+            if(pending_off_) {
+                latest_=returned;
+                const auto requested=*pending_off_;
+                if(cancel(plan_,returned_at,true,requested)==StanceCleanup::unavailable)fail();
+            }
             return;
         }
         if(!coherent(frame) || !profile_->matches(Actuator::read_properties(job),false,false)) {
@@ -297,7 +303,9 @@ public:
            frame.pose_clock.step!=frame.native.physics_step)return false;
         const auto old_generation=cleanup_generation_,old_step=cleanup_start_step_;
         cleanup_generation_=binding.generation();cleanup_start_step_=binding.step();
-        if(!current(frame,now)) {
+        // A completed pose may keep its existing owner while OFF waits for
+        // action exit. This changes clocks only; it cannot start a return.
+        if(!current(frame,now,true,phase_==Phase::retained)) {
             cleanup_generation_=old_generation;cleanup_start_step_=old_step;return false;
         }
         latest_=frame;return true;
@@ -312,11 +320,24 @@ public:
     // reflected) source can settle back without publishing any native state.
     StanceCleanup cancel(const StanceTransactionPlan& plan,std::uint64_t now,bool off=false,
                          std::uint64_t requested_at=0) noexcept {
+        if(pending_off_) {
+            off=true;
+            requested_at=requested_at?std::min(requested_at,*pending_off_):*pending_off_;
+        }
         if(!requested_at)requested_at=now;
         if(requested_at>now || requested_at>std::numeric_limits<std::uint64_t>::max()-1000 ||
            now>=requested_at+1000)return StanceCleanup::unavailable;
         if(plan.serial!=plan_.serial || plan.owner!=plan_.owner)return StanceCleanup::unavailable;
         if(phase_==Phase::restored)return cleanup();
+        if(off && phase_==Phase::retained && latest_.competing_action) {
+            if(!actuator.pose_owner.active() || !current(latest_,now,true,true))
+                return StanceCleanup::unavailable;
+            // An occupied or unavailable native action cannot admit a return.
+            // Continue the already owned pose; only an original successor can
+            // clear this gate. Repeated OFF requests keep the first deadline.
+            pending_off_=requested_at;return StanceCleanup::pending;
+        }
+        pending_off_.reset();
         if(phase_==Phase::retained && restored_owned_) {
             if(!off)return cleanup();
             // A prior cancellation already settled its source and kept that
@@ -403,6 +424,7 @@ public:
         observation_.cancelled=true;return StanceCleanup::pending;
     }
     StanceCleanup cleanup() const noexcept {
+        if(pending_off_)return StanceCleanup::pending;
         return phase_==Phase::retained && restored_owned_?StanceCleanup::source_pose_restored:
             phase_==Phase::restored?StanceCleanup::restored:
             (phase_==Phase::restoring || restoration_transition_)?StanceCleanup::pending:StanceCleanup::unavailable;

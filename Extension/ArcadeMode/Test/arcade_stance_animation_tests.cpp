@@ -118,7 +118,7 @@ struct Port {
     }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
-void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0,unsigned retained_motion=0) {
+void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0,unsigned retained_motion=0,unsigned retained_action=0) {
     stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
     f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
     if(retained_motion==8)f.current.physical.board_reference_known=true;
@@ -269,6 +269,9 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                       port.execution.actuator.pose_owner.active(),
                       "completed stance survives subsequent ordinary riding motion");
             }
+            if(retained_action) {
+                f.current.competing_action=true;native(true);
+            }
             auto restoration_source=f.current.physical;
             const auto before_restoration_commits=Calls::commits;
             input.restore(StanceStop::off,f.now,port);
@@ -288,6 +291,39 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             check(port.execution.uses_cleanup() && f.current.native.generations.owner==9 &&
                   input.plan().owner.generation==1 && !f.current.enabled && !f.current.gameplay,
                   "OFF uses the distinct linked cleanup clock without renaming RT or enabling input");
+            if(retained_action) {
+                const auto requested_at=f.now;const auto samples=Calls::samples,commits=Calls::commits;
+                if(retained_action>=3) {
+                    if(retained_action==3)++port.owner.entity;
+                    if(retained_action==4)f.current.native.airborne=true;
+                    if(retained_action==5)f.current.physical.native_support=false;
+                    native(true);
+                    check(input.phase()==StanceTransactionPhase::faulted &&
+                          !port.execution.actuator.pose_owner.active() &&
+                          Calls::samples==samples && Calls::commits==commits,
+                          "pending OFF refuses changed ownership, airborne state or missing physical support");
+                    return;
+                }
+                const auto waiting=retained_action==2?1000/(1000/hz)+2:hz/10;
+                for(unsigned step=0;step<waiting && input.phase()==StanceTransactionPhase::cleanup;++step) {
+                    native(true);
+                    check(Calls::samples==samples && Calls::commits==commits,
+                          "OFF cannot sample a return or publish state while a native action owns the source");
+                    if(f.now<requested_at+1000) {
+                        check(port.execution.cancel(input.plan(),f.now,true)==StanceCleanup::pending,
+                              "repeated OFF stays pending on the first cancellation deadline");
+                        check(port.execution.actuator.pose_owner.active() &&
+                              port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained,
+                              "pending OFF preserves the existing native pose until action exit");
+                    }
+                }
+                if(retained_action==2) {
+                    check(input.phase()==StanceTransactionPhase::faulted,
+                          "native action cannot extend the original OFF deadline");
+                    return;
+                }
+                f.current.competing_action=false;
+            }
             for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step)native(true);
             if(input.phase()!=StanceTransactionPhase::cancelled ||
                port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restored)
@@ -315,6 +351,10 @@ int main() {
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
     for(unsigned phase:{2u,20u,24u,25u})for(unsigned cancel_first:{0u,1u,2u,3u})scenario(hz,preferred,source,0,phase,cancel_first);
+    for(unsigned hz:{30u,60u,120u})
+    for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(unsigned action:{1u,2u,3u,4u,5u})scenario(hz,preferred,source,0,0,0,0,action);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})

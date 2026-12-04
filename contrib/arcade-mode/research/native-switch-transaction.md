@@ -3876,3 +3876,25 @@ CI47448302734 did not run Windows preflight: the push diagnostic marker skips
 that job on this isolated branch. It supplies no Windows validation. The
 existing workflow_dispatch tests_only input is the appropriate test preflight
 path; native acceptance and a new runtime build remain separate.
+
+
+### OFF preserves an owned pose while native action exit is pending
+
+The new action admission guard exposed a production lifecycle defect: OFF
+during a native action rejected the cleanup clock before it could restore a
+completed stance. The focused regression failed at that boundary.
+
+The existing animation transaction now keeps one pending OFF timestamp while
+its retained pose owner continues submitting. No opposite clip or state
+commitment is allowed until a fresh owned ground observation clears the action
+gate. A missing action observation remains blocked. The original1000ms cleanup
+deadline includes the wait and return; repeated cancellation cannot extend it.
+Owner changes, airborne transitions and lost physical support still fail.
+
+Strict ASan/UBSan passes145922 production animation lifecycle checks and388
+actual adapter checks. Coverage includes both preferences and toggle directions,
+30/60/120Hz, action exit, repeated OFF, expiry and loss of owner/support.
+Windows validation of this new lifecycle change and native OFF acceptance are
+pending. Run47449257236 tests the preceding80787e9b action-reader/cache change
+only. S43 can still reuse the validated667cd18e diagnostic DLL because its
+read-only action characterization does not execute this production OFF path.
