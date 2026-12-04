@@ -75,10 +75,14 @@ void physical_source_checks() {
     const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
     const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
     namespace push=dingosdk::game::build::v20260929::push_frame;
-    std::vector<unsigned char> push_image(push::update-push::increment+push::update_prefix.size());
-    const auto image_base=address(push_image)-push::increment;
-    put(push_image,0,push::increment_prefix);
-    put(push_image,push::update-push::increment,push::update_prefix);
+    namespace actions=dingosdk::game::build::v20260929::riding_actions;
+    // One owned image range covers both producer contracts; no unrelated host
+    // address is borrowed when the actual adapter checks its new action reader.
+    std::vector<unsigned char> push_image(push::update-actions::update+push::update_prefix.size());
+    const auto image_base=address(push_image)-actions::update;
+    put(push_image,push::increment-actions::update,push::increment_prefix);
+    put(push_image,push::update-actions::update,push::update_prefix);
+    for(const auto& pin:actions::contracts)put(push_image,pin.rva-actions::update,pin.bytes);
     owner={image_base,0x20000,address(core_bytes),address(context_bytes),address(rig_bytes)};
     image=image_base; // This fixture owns both code fingerprints and native body allocations.
     put(context_bytes,push::board_axis,std::array<float,3>{0,0,1});
@@ -88,6 +92,26 @@ void physical_source_checks() {
     put(context_bytes,push::fallback_speed,4.f);
     put(context_bytes,push::forward_speed,4.f);
     namespace a=dingosdk::game::build::v20260929::animation_values;
+    std::vector<unsigned char> action_provider(0x40),action_model(0x80),action_config(0x300),
+        push_property(0xb0),trick_property(0xb0),push_values(0x740),trick_values(0x740);
+    const auto configuration=address(action_config)+actions::guid_prefix;
+    put(core_bytes,a::provider,address(action_provider));put(core_bytes,a::model,address(action_model));
+    put(action_provider,a::input,configuration);
+    put(action_config,0,actions::config_guid);
+    namespace effects=dingosdk::game::build::v20260929::effects;
+    for(unsigned i=0;i<2;++i) {
+        auto& property=i?trick_property:push_property;
+        auto& values=i?trick_values:push_values;
+        const auto descriptor=address(property)+actions::guid_prefix;
+        put(action_config,actions::guid_prefix+(i?actions::doing_trick:actions::generally_pushing),descriptor);
+        put(property,0,actions::action_guids[i]);
+        put(property,actions::guid_prefix+effects::asset_compartment,std::uint16_t{5});
+        put(property,actions::guid_prefix+a::type,image_base+a::bool_type);
+        put(property,actions::guid_prefix+a::secondary_type,image_base+a::bool_secondary);
+        put(property,actions::guid_prefix+a::key,std::uint32_t{0x01008000u+i});
+        put(action_model,a::pages+i*sizeof(std::uintptr_t),address(values));
+        put(values,a::occupied,std::uint32_t{1}<<8);
+    }
     put(core_bytes,a::frame_source,address(packet));put(core_bytes,a::state_root,address(state_root));
     put(state_root,a::export_state,address(exported));
     put(packet,a::frame_flags,std::array<std::uint8_t,5>{0,0,0,1,0});
@@ -204,6 +228,20 @@ void physical_source_checks() {
               "OFF promotion never waits on the native worker");
         cancel_poll.get();native_port.pending_cancel.reset();native_port.published=saved_publication;
     }
+    check(!native_port.frame(owner,native,100).competing_action,
+          "actual port admits only an observed idle native action state");
+    put(push_values,8,std::uint8_t{1});
+    check(native_port.frame(owner,native,100).competing_action,
+          "whole native push ownership blocks Switch even without a short IsPushing event");
+    put(push_values,8,std::uint8_t{0});put(trick_values,8,std::uint8_t{1});
+    check(native_port.frame(owner,native,100).competing_action,
+          "native trick ownership independently blocks Switch");
+    put(trick_values,8,std::uint8_t{0});put(push_property,0,dingosdk::NativePropertyGuid{});
+    check(native_port.frame(owner,native,100).competing_action,
+          "unknown native action identity cannot become idle admission");
+    put(push_property,0,actions::action_guids[0]);
+    check(!native_port.frame(owner,native,100).competing_action,
+          "fresh authenticated idle actions clear only the competing-action gate");
     auto frame=native_port.frame(owner,native,100);
     check(frame.board_contact && frame.board_contact->source_serial==7 && frame.board_contact->sampled_at==99 &&
           !frame.physical.native_support,"actual physics adapter retains board contacts without inventing foot support");

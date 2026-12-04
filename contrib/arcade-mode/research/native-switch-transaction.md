@@ -3844,8 +3844,12 @@ is active or their observation is unavailable. The generic reader checks
 producer bytes, config/property GUIDs, resident Boolean descriptors, owner,
 inherited source views and repeated values. Zero-key defaults remain explicitly
 identified; an absent allocated cell cannot become false. It writes nothing and
-grants no completion.6478 strict ASan/UBSan orientation checks pass. Windows
-compilation and native validation of this new admission guard remain pending.
+grants no completion.6478 strict ASan/UBSan orientation checks pass. The actual
+production adapter passes380 checks; removing only the new admission assignment
+reproduces the active-push regression. The adapter test now uses current native
+headers, with only OS/logging/profile boundaries, and owns the full test image
+range needed by both producer checks. Windows compilation and native validation
+of this new admission guard remain pending.
 
 A matching read-only external observer passes189 checks. Its exact two additions
 preserve the preceding capture's input/timing AST. The next targeted capture can
