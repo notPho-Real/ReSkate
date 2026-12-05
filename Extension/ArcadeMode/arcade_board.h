@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Game/Input/button_pulse.h"
 #include <cstdint>
 
 namespace dingosdk::arcade_mode {
@@ -16,26 +17,26 @@ public:
         const auto held = static_cast<std::uint16_t>(buttons & pair);
         const auto edges = static_cast<std::uint16_t>(held & ~previous_);
         previous_ = held;
-        if (!held) { armed_ = true; waiting_ = latched_ = consumed_ = pulsing_ = false; return out; }
+        if (!held) { armed_ = true; waiting_ = latched_ = consumed_ = false; pulse_.reset(); return out; }
         if (!armed_) return out;
         if (!latched_ && edges) {
             if (!waiting_) { first_ = now; waiting_ = true; }
             if (held == pair) {
                 latched_ = true;
                 if (now - first_ <= window_ms && permitted && !(buttons & ~pair)) {
-                    began_ = now; consumed_ = pulsing_ = true;
+                    consumed_ = true; pulse_.start(now,pulse_ms);
                 }
             }
         }
         if (waiting_ && now - first_ > window_ms) latched_ = true;
         if (consumed_) out.buttons &= static_cast<std::uint16_t>(~pair);
-        if (!permitted || now - began_ >= pulse_ms) pulsing_ = false;
-        if (pulsing_) { out.buttons |= native_y; out.pulse = true; }
+        if (pulse_.sample(now,permitted)) { out.buttons |= native_y; out.pulse = true; }
         return out;
     }
 private:
-    bool armed_{}, waiting_{}, latched_{}, consumed_{}, pulsing_{}, sampled_{};
+    bool armed_{}, waiting_{}, latched_{}, consumed_{}, sampled_{};
     std::uint16_t previous_{};
-    std::uint64_t first_{}, began_{}, previous_time_{};
+    std::uint64_t first_{}, previous_time_{};
+    input::ButtonPulse pulse_;
 };
 }

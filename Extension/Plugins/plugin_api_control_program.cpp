@@ -249,6 +249,7 @@ int configure(lua_State* L) {
         else if(action=="fs_pop_shove_it")rule.action=control_program::Action::fs_pop_shove_it;
         else if(action=="fs_shove_it_360")rule.action=control_program::Action::fs_shove_it_360;
         else if(action=="frontfoot_impossible")rule.action=control_program::Action::frontfoot_impossible;
+        else if(action=="board_interaction")rule.action=control_program::Action::board_interaction;
         else if(action=="rail_align")rule.action=control_program::Action::rail_align;
         else if(action=="rail_nose")rule.action=control_program::Action::rail_nose;
         else if(action=="rail_tail")rule.action=control_program::Action::rail_tail;
@@ -317,7 +318,7 @@ int configure(lua_State* L) {
     for(const auto& binding:definition.air_sticks)
         for(const auto& rule:definition.rules)
             for(std::size_t i=0;i<rule.pattern.count;++i)
-                if(rule.pattern.steps[i].source==input::ControlSource::buttons &&
+                if(rule.action!=control_program::Action::board_interaction && rule.pattern.steps[i].source==input::ControlSource::buttons &&
                    rule.pattern.steps[i].code==static_cast<std::int16_t>(binding.control))
                     luaL_error(L,"a held stick source cannot also select another action");
     return result(L,game_of(plugin).configure_input_program(plugin.id(),std::move(definition)));

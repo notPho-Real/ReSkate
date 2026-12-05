@@ -9,6 +9,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
 #include "Engine/Game/Settings/simulation_time.h"
+#include "Engine/Game/Skater/native_board_interaction.h"
 #include <set>
 #include <cstdlib>
 #include <iostream>
@@ -17,6 +18,7 @@ namespace fixture {
 using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
+unsigned board_fault{};
 bool actor_permitted{},request_allowed=true,action_published=true,native_ready=true;
 const char* binding_refusal{};
 std::uint64_t session{},next_session{},next_ticket{};
@@ -128,6 +130,29 @@ std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catal
 namespace dingosdk::control_observer {
 bool add_listener(Listener listener) noexcept {fixture::listener=listener;return true;}
 skater_control::Sample sample(NoBailSkater& owner,const char** refusal) noexcept {if(refusal)*refusal=nullptr;owner=fixture::rider;return {};}
+bool board_interaction(const NoBailSkater&,const skater_control::Frame& frame) noexcept {
+    namespace addr=game::build::v20260929;
+    unsigned resolutions{};
+    const auto resolve=[&](skater_control::Owner& owner) {
+        owner=frame.owner;
+        if(fixture::board_fault==1 || (fixture::board_fault==2 && ++resolutions==2))++owner.core;
+        return fixture::board_fault!=3;
+    };
+    const auto read=[&](std::uintptr_t address,auto& value) {
+        if(fixture::board_fault==4)return false;
+        if(address==frame.owner.core+addr::skater_state::trick_state_offset)value=static_cast<std::remove_reference_t<decltype(value)>>(0x10000);
+        else if(address==0x10000+addr::skater_state::offboard_state_offset)value=static_cast<std::remove_reference_t<decltype(value)>>(0x20000);
+        else if(address==0x20000+addr::skater_state::ragdoll_offset)value=fixture::board_fault==5;
+        else if(address==0x20000+addr::skater_state::in_the_air_offset)value=fixture::board_fault==6;
+        else if(address==frame.owner.context+addr::skater_state::physics_state_offset)
+            value=static_cast<std::remove_reference_t<decltype(value)>>(frame.state+(fixture::board_fault==7?1u:0u));
+        else return false;
+        return true;
+    };
+    skater_control::Sample sample;sample.valid=frame.valid;sample.state=frame.state;
+    sample.crouch_mode=frame.mode;sample.words[1]=frame.contacts;
+    return skater_control::native_board_interaction_safe(sample,frame.owner,read,resolve);
+}
 Current current() noexcept {
     ++fixture::publication_reads;
     if(!fixture::publication_available)return {};
@@ -3502,5 +3527,97 @@ int main(){
         }
     }
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
+    for(const unsigned rate:{30u,60u,120u})for(const unsigned first:{8u,9u})
+    for(const unsigned separation:{0u,33u,100u,399u,400u,401u})for(const bool offboard:{false,true}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::board_fault=0;fixture::observed.airborne=false;fixture::observed.state=offboard?504:100;
+        fixture::observed.mode=1;fixture::observed.contacts=0xc000;fixture::observed.flip_id=-1;
+        auto value=definition();value.rules.clear();value.capture_buttons=0x8300;value.control_order={8,9};
+        for(unsigned prefix:{8u,9u}) {
+            program::Rule rule;rule.action=program::Action::board_interaction;
+            rule.pattern.count=2;rule.pattern.window_ms=400;rule.pattern.required_tags=2;
+            rule.pattern.steps[0]={input::ControlSource::buttons,static_cast<std::int16_t>(prefix),input::ControlEdge::press};
+            rule.pattern.steps[1]={input::ControlSource::buttons,static_cast<std::int16_t>(17-prefix),input::ControlEdge::press};
+            value.rules.push_back(rule);
+        }
+        check(program::configure("board",value,100).empty(),"board rules configure on the existing journal");
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        fixture::step(101,rate);pad.buttons=static_cast<std::uint16_t>(1u<<first);
+        program::observe(0,pad,101,true);auto output=pad;check(program::mask(0,output) && !(output.buttons&0x8000),"single shoulder never toggles");
+        const auto at=101+separation;fixture::step(at,rate);pad.buttons=0x300;program::observe(0,pad,at,true);
+        output=pad;check(program::mask(0,output) && bool(output.buttons&0x8000)==(separation<400),"original overlapping pair retains 400 ms dispatcher deadline");
+        fixture::step(at+119,rate);pad.buttons=0;program::observe(0,pad,at+119,true);output=pad;
+        check(program::mask(0,output) && bool(output.buttons&0x8000)==(separation<400),"quick release retains bounded native pulse");
+        fixture::step(at+120,rate);program::observe(0,pad,at+120,true);output=pad;
+        check(program::mask(0,output) && !(output.buttons&0x8000),"native pulse ends at 120 ms");
+        if(separation==0) {
+            fixture::step(at+200,rate);pad.buttons=0x300;program::observe(0,pad,at+200,true);output=pad;
+            check(program::mask(0,output) && (output.buttons&0x8000),"full release permits a fresh pair");
+            fixture::step(at+320,rate);program::observe(0,pad,at+320,true);output=pad;program::mask(0,output);
+            for(unsigned i=0;i<4;++i) {
+                fixture::step(at+330+i*10,rate);pad.buttons=i==0?0x100:i==2?0x200:0x300;
+                program::observe(0,pad,at+330+i*10,true);output=pad;program::mask(0,output);
+                check(!(output.buttons&0x8000),"alternating partial releases cannot rearm without both neutral");
+            }
+            fixture::step(at+370,rate);pad.buttons=0;program::observe(0,pad,at+370,true);
+            fixture::step(at+380,rate);pad.buttons=0x300;program::observe(0,pad,at+380,true);output=pad;
+            check(program::mask(0,output) && (output.buttons&0x8000),"both-neutral rearms after rejected partial releases");
+        }
+
+        program::release("board");
+    }
+    for(unsigned rate:{30u,60u,120u})for(unsigned fault=0;fault<12;++fault) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;fixture::board_fault=0;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.flip_id=-1;
+        auto value=definition();value.rules.clear();value.capture_buttons=0x9300;value.control_order={8,9,12};
+        value.air_sticks={{8,-31783,0,12,250,120,0x30230},{9,31783,0,12,250,120,0x30130}};
+        program::Rule rule;rule.action=program::Action::board_interaction;
+        rule.pattern.count=2;rule.pattern.window_ms=400;rule.pattern.required_tags=2;
+        rule.pattern.steps[0]={input::ControlSource::buttons,8,input::ControlEdge::press};
+        rule.pattern.steps[1]={input::ControlSource::buttons,9,input::ControlEdge::press};value.rules.push_back(rule);
+        check(program::configure("board",value,100).empty(),"board and original air shoulder ownership share the journal");
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        if(fault==9)fixture::observed.airborne=true,fixture::observed.state=201;
+        fixture::step(101,rate);pad.buttons=fault==10?0x1100:0x100;program::observe(0,pad,101,true);
+        if(fault==8) {pad.buttons=0;program::observe(0,pad,102,true);}
+        if(fault==9) {fixture::observed.airborne=true;fixture::observed.state=201;fixture::step(102,rate);program::observe(0,pad,102,true);}
+        if(fault==10) {pad.buttons|=0x1000;program::observe(0,pad,102,true);}
+        if(fault>=8) {
+            fixture::observed.airborne=false;fixture::observed.state=100;
+            fixture::step(110,rate);pad.buttons=fault==8?0x200:0x300;program::observe(0,pad,110,true);
+        } else {fixture::step(110,rate);pad.buttons=0x300;program::observe(0,pad,110,true);}
+        auto out=pad;program::mask(0,out);
+        if(fault>=8 && fault<=10) {
+            check(!(out.buttons&0x8000),"released, airborne consumed and prewind consumed prefixes cannot mint a board chord");
+        } else {
+            check((out.buttons&0x8000)!=0,"cancellation fixture first owns a native pulse");
+            if(fault==0)program::observe(0,pad,111,false);
+            if(fault==1)program::release("board");
+            if(fault==2)fixture::gesture_permitted=false;
+            if(fault==3)fixture::observed.airborne=true,fixture::observed.state=201;
+            if(fault==4)fixture::action_published=false;
+            if(fault==5)++fixture::observed.owner_generation;
+            if(fault==6)fixture::step(111,rate,true);
+            if(fault==7)pad.buttons|=0x1000;
+            if(fault==11)fixture::observed.state=504,fixture::board_fault=5;
+            program::observe(0,pad,112,true);out=pad;program::mask(0,out);
+            check(!(out.buttons&0x8000),"focus OFF animation air publication owner wipeout conflicts and ragdoll cancel native pulse");
+            fixture::gesture_permitted=true;fixture::action_published=true;fixture::board_fault=0;
+            fixture::observed.airborne=false;fixture::observed.state=100;fixture::step(113,rate);
+            pad.buttons=0x300;program::observe(0,pad,113,true);out=pad;program::mask(0,out);
+            check(!(out.buttons&0x8000),"restored safety never replays a consumed held board chord");
+        }
+        program::release("board");
+    }
+    fixture::reset_frame();fixture::observed.airborne=false;fixture::observed.state=504;
+    for(unsigned fault=0;fault<=7;++fault) {
+        fixture::board_fault=fault;
+        check(control_observer::board_interaction(fixture::rider,fixture::observed)==(fault==0),
+            "production offboard predicate independently rejects ragdoll, airborne, reads and owner changes");
+    }
+    fixture::board_fault=0;program::cancel_all();
     std::cout<<checks<<" production control program checks passed\n";
 }

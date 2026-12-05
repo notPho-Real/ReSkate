@@ -21,6 +21,8 @@ struct Current {
 };
 // Guarded live read with its own clock, never an original physics frame.
 Current current() noexcept;
+// Original action correlation and the existing native equipment safety read.
+bool board_interaction(const NoBailSkater&,const skater_control::Frame&) noexcept;
 using Listener = void (*)(const Observation&) noexcept;
 // Process-lifetime native consumers only. No Luau executes in this callback.
 bool start(std::uintptr_t image_base) noexcept;

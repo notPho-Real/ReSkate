@@ -1,4 +1,5 @@
 #include "control_observer.h"
+#include "Engine/Game/Skater/native_board_interaction.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/control_observation.h"
@@ -130,6 +131,20 @@ Current current() noexcept {
     result.value=sample(result.owner);
     if(result.value.valid)result.at=GetTickCount64();
     return result;
+}
+bool board_interaction(const NoBailSkater& expected,const skater_control::Frame& original) noexcept {
+    NoBailSkater before{},after{};
+    const auto captured=sample(before);
+    if(before!=expected || !original.valid || correlate(GetTickCount64(),before,captured)!=original)return false;
+    const auto resolve=[](skater_control::Owner& owner) {
+        NoBailSkater native{};
+        if(!no_bail_skater(native))return false;
+        owner=identity(native);return true;
+    };
+    if(!skater_control::native_board_interaction_safe(captured,identity(expected),
+        [](auto address,auto& value){return memory::peek(address,value);},resolve))return false;
+    const auto closing=sample(after);
+    return after==before && closing==captured && correlate(GetTickCount64(),after,closing)==original;
 }
 ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owner,
         skater_control::Sample current) noexcept {

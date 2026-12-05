@@ -14,6 +14,7 @@
 #include "Engine/Game/Skater/rail_pop.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "Engine/Game/Input/control_edges.h"
+#include "Engine/Game/Input/button_pulse.h"
 #include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/press_claims.h"
 #include <algorithm>
@@ -106,6 +107,13 @@ void reset_resistance() noexcept {
 }
 Capture captured{};
 skater_control::Frame captured_binding{};
+struct BoardInput {
+    input::ButtonPulse pulse;
+    skater_control::Owner owner{};
+    std::uint64_t generation{};
+    std::uint16_t controls{};
+} board_input;
+std::uint16_t board_rearm_controls{};
 // Same original capture as the output packet; never repoll older native history in mask().
 bool captured_push_contact{};
 struct AirStickHold {
@@ -518,7 +526,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
+    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};board_input={};board_rearm_controls=0;reset_resistance();
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
@@ -674,6 +682,9 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // Configuration may bind the frame after the observer publishes it but
     // before its listener dispatch completes. That same frame neither revokes
     // a new owner nor advances playback for a second time.
+    if(board_input.controls && (!current.valid || current.owner!=board_input.owner ||
+       current.owner_generation!=board_input.generation ||
+       !control_observer::board_interaction(rider,current)))board_input={};
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
@@ -794,6 +805,20 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         }
         if(rule.direction && (*rule.direction<0 || *rule.direction>9 || *rule.direction==5))
             return "invalid terminal direction";
+        if(rule.action==Action::board_interaction) {
+            if(rule.pattern.required_tags!=2 || rule.pattern.count!=2 || rule.after_release ||
+               rule.pattern.opposed_axis || !(definition.capture_buttons&0x8000u))
+                return "board interaction requires an original captured two-button ground overlap";
+            const auto a=rule.pattern.steps[0],b=rule.pattern.steps[1];
+            if(a.source!=input::ControlSource::buttons || b.source!=a.source ||
+               a.edge!=input::ControlEdge::press || b.edge!=a.edge ||
+               a.code<4 || a.code>15 || b.code<4 || b.code>15 || a.code==b.code ||
+               !(definition.capture_buttons&(1u<<a.code)) || !(definition.capture_buttons&(1u<<b.code)))
+                return "board interaction needs two distinct captured original button presses";
+            for(const auto code:{a.code,b.code})if(std::find(definition.control_order.begin(),
+                definition.control_order.end(),static_cast<unsigned>(code))==definition.control_order.end())
+                return "board interaction requires observed original controls";
+        }
         if(rule.action==Action::grab) {
             if(!grabs::find(rule.grab) || (rule.pattern.required_tags!=1 && !rule.after_release) ||
                rule.cancel_controls&~0x3ffffu || !rule.pattern.count ||
@@ -845,7 +870,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         if(balance_action(rule.action) && (!definition.balance || !rule.pattern.opposed_axis ||
            (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=2)))
             return "balance requires a declared policy and original opposing throws";
-        if(rule.action!=Action::grab && !rail_action(rule.action) && !flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
+        if(rule.action!=Action::grab && rule.action!=Action::board_interaction && !rail_action(rule.action) && !flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
             return "unsupported native action";
         if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || balance_turn(rule.action) || (rule.pattern.required_tags!=2 && rule.pattern.required_tags!=4)))
             return "a released-pop follow-up requires an original ground or rail action";
@@ -884,7 +909,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             return "held stick preparation requires a captured original button";
         for(const auto& rule:definition.rules)
             for(std::size_t i=0;i<rule.pattern.count;++i)
-                if(channel(rule.pattern.steps[i])==stick.control)
+                if(channel(rule.pattern.steps[i])==stick.control && rule.action!=Action::board_interaction)
                     return "a held stick source cannot also select another action";
     }
     const auto compiled=input::SequenceProgram::make(std::span(rules).first(definition.rules.size()));
@@ -990,7 +1015,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
+    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};board_input={};board_rearm_controls=0;reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -1708,6 +1733,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
+    if(!(physical->buttons&board_rearm_controls))board_rearm_controls=0;
     captured_binding=observed.binding;
     captured_push_contact=supported;
     if(conflict || !supported)push_until=0;
@@ -1937,6 +1963,33 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(own_rail_flight && (action==Action::grab || flip_identity(action)) &&
        (!launch_live || !launch_release_sent || !launch_jump_observed ||
         current.physics_step!=launch_frame.physics_step))return;
+    if(action==Action::board_interaction) {
+        std::uint16_t controls{};
+        for(std::size_t i=0;i<rule.pattern.count;++i)controls|=static_cast<std::uint16_t>(1u<<rule.pattern.steps[i].code);
+        if(board_rearm_controls || board_input.controls || !current.valid || current.airborne || current.rail_family ||
+           (captured.pad.buttons&controls)!=controls || (captured.pad.buttons&~controls) ||
+           captured.controls.triggers || gesture_playback.busy() || pending_decision.active ||
+           grab_input.active || rail.active() || (balance && balance->busy()) || push_until>now ||
+           air_motion_pending.load() || resistance_active.load() || reserved_turn.sequence ||
+           !actor::permits_gesture(session,rider) ||
+           !control_observer::board_interaction(rider,current))return;
+        const auto first=match.footprint.events[0];
+        for(const auto& event:journal.events()) {
+            if(event.sequence<first || event.sequence>terminal)continue;
+            // An intervening release/repress is not an overlapping pair. Every
+            // accepted edge must belong to the same original grounded owner.
+            if(event.token.source!=input::ControlSource::buttons || event.token.code<0 ||
+               event.token.code>15 || !(controls&(1u<<event.token.code)))continue;
+            if(event.token.edge!=input::ControlEdge::press ||
+               !event.origin.valid || event.origin.airborne || event.origin.rail_family ||
+               event.origin.owner!=current.owner || event.origin.owner_generation!=current.owner_generation ||
+               event.origin.contact_generation!=current.contact_generation ||
+               event.origin.mode_generation!=current.mode_generation ||
+               event.origin.action_generation!=current.action_generation)return;
+        }
+        board_input.owner=current.owner;board_input.generation=current.owner_generation;
+        board_rearm_controls=controls;board_input.controls=controls;board_input.pulse.start(now,120);++progress.requests;return;
+    }
     if(rail_action(action)) {
         const auto control=static_cast<unsigned>(original->token.code);
         const bool held_button=(captured.pad.buttons&(1u<<control))!=0;
@@ -2123,6 +2176,17 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_axes&2u)output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
+    if(board_input.controls) {
+        const bool permitted=captured.origin.valid && captured.origin.owner==board_input.owner &&
+            captured.origin.owner_generation==board_input.generation &&
+            !(captured.pad.buttons&~board_input.controls) && !captured.controls.triggers &&
+            !gesture_playback.busy() && !pending_decision.active && !grab_input.active &&
+            !rail.active() && (!balance || !balance->busy()) && !air_motion_pending.load() &&
+            !resistance_active.load() && !reserved_turn.sequence &&
+            actor::permits_gesture(session,rider) && control_observer::board_interaction(rider,captured.origin);
+        if(board_input.pulse.sample(physical_at,permitted)) {output.buttons|=0x8000;return true;}
+        board_input={};
+    }
     apply_air_sticks(output);
     if(push_until && physical_at<push_until && captured.push_permitted &&
        (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {

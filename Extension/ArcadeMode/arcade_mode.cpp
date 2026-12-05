@@ -1,6 +1,7 @@
 #include "Extension/World/local_population_controls.h"
 #include "arcade_mode.h"
 #include "Extension/Skater/control_observer.h"
+#include "Engine/Game/Skater/native_board_interaction.h"
 #include "Extension/Skater/trick_gestures.h"
 #include "arcade_custom_flatland_runtime.h"
 #include "arcade_custom_score_display.h"
@@ -1448,24 +1449,16 @@ bool native_board_speed(float& speed) noexcept {
 }
 
 bool native_board_toggle_safe(const NativeRequestSample& sample) noexcept {
-    namespace layout = game::build::v20260929::skater_state;
-    if (!sample.valid) return false;
-    if (sample.state == 100 && sample.crouch_mode == 1 && (sample.words[1] & 0xc000u) == 0xc000u) return true;
-    if (sample.state != game::build::v20260929::no_bail::offboard_physics_state) return false;
-    // Reuse Hall of Meat's native offboard flags to distinguish standing from a bail.
-    NoBailSkater owner{}, after{};
-    std::uintptr_t trick{}, offboard{};
-    std::uint8_t ragdoll{}, airborne{};
-    std::uint32_t current{};
-    const bool safe = no_bail_skater(owner) &&
-        memory::peek(owner.core + layout::trick_state_offset, trick) &&
-        memory::peek(trick + layout::offboard_state_offset, offboard) &&
-        memory::peek(offboard + layout::ragdoll_offset, ragdoll) && ragdoll == 0 &&
-        memory::peek(offboard + layout::in_the_air_offset, airborne) && airborne <= 1 &&
-        memory::peek(owner.context + layout::physics_state_offset, current) && current == sample.state &&
-        no_bail_skater(after) && owner.core == after.core && owner.context == after.context &&
-        owner.rig == after.rig && owner.entity == after.entity;
-    return safe && airborne == 0;
+    const auto resolve=[](skater_control::Owner& owner) {
+        NoBailSkater native{};
+        if(!no_bail_skater(native))return false;
+        owner={native.base,native.entity,native.core,native.context,native.rig};return true;
+    };
+    skater_control::Owner owner{};
+    if(!resolve(owner))return false;
+    return skater_control::native_board_interaction_safe(
+        skater_control::Sample{sample.valid,sample.state,sample.crouch_mode,sample.words},owner,
+        [](auto address,auto& value){return memory::peek(address,value);},resolve);
 }
 }
 

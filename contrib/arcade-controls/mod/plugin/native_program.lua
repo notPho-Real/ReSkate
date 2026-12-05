@@ -105,6 +105,15 @@ function Program.definition(controller)
             })
         end
     end
+    -- Preserve the retained dispatcher overlap window; native output is a
+    -- separate 120 ms pulse. Air/prewind claims cannot become a fresh pair.
+    for _,pair in {{8,9},{9,8}} do
+        table.insert(definition.rules,{
+            action="board_interaction",context="grounded",priority=0,window_ms=400,
+            steps={{source="button",code=pair[1],edge="press"},
+                {source="button",code=pair[2],edge="press"}},
+        })
+    end
     return definition
 end
 

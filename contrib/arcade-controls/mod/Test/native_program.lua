@@ -64,7 +64,14 @@ end
 assert(definition.axis_projection.axis=="y" and definition.axis_projection.positive==12800
     and definition.axis_projection.negative==13057 and definition.axis_projection.axis_multiplier==3
     and definition.axis_projection.cross_multiplier==2)
-assert(#definition.rules==66 and definition.balance.acquisition_ms==1200)
+assert(#definition.rules==68 and definition.balance.acquisition_ms==1200)
+for index,pair in {{8,9},{9,8}} do
+    local rule=definition.rules[66+index]
+    assert(rule.action=="board_interaction" and rule.context=="grounded" and rule.window_ms==400)
+    assert(#rule.steps==2 and rule.steps[1].code==pair[1] and rule.steps[2].code==pair[2])
+    for _,step in rule.steps do assert(step.source=="button" and step.edge=="press") end
+end
+
 assert(definition.balance_input.prefix==14 and definition.balance_input.control==15
     and definition.balance_input.window_ms==300 and definition.balance_input.cancel_controls==0x1330)
 local rail_at=58

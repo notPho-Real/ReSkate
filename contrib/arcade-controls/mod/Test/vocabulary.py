@@ -68,7 +68,7 @@ for _,row in modules.catalog do print("presentation\\t"..row.key) end
         if rule["action"] == "grab":
             assert rule["grab"] in native_grabs, rule
         elif rule["action"] not in {"select_held", "ollie", "balance_front", "balance_rear",
-                                    "rail_align", "rail_nose", "rail_tail"}:
+                                    "rail_align", "rail_nose", "rail_tail", "board_interaction"}:
             assert rule["action"] in native_flips, rule
     selected_flips = {row["action"] for row in rules if row["action"] in native_flips}
     selected_grabs = {row["grab"] for row in rules if row["action"] == "grab"}
