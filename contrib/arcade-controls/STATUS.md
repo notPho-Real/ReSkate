@@ -1,6 +1,66 @@
 # Arcade Controls integration status
 
-## Current regression — AC25, 2026-12-04
+## Current regression — AC26, 2026-12-04
+
+**Not owner-ready.** Standalone Luau gameplay remains active with historical C++
+gameplay OFF. Accepted AC23 Wallplant and Casper evidence is preserved.
+
+Runtime source `e82a9b84a40f395f5e57d47ea17267ef73242263`;
+[full integration CI 47466440208 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47466440208),
+including Windows runtime, integration, Deck packaging and release eligibility.
+Runtime artifact **15911665975**, Deck artifact **15912115611**.
+DLL SHA-256 `1d432872c20491105c0831f9bc366d300502300f9f1e309db6cb2e69dc779ad8`
+(50,412,032 bytes); embedded and independently recomputed source fingerprint
+`c9cfd1dab109520eb16ea9b2507c49183af3a7b21a0853f5472251dee9d6deba`.
+Public package remains the AC23 package. Private observer package
+`5ba0d7e4d1a09aa0c0f1ca354ef0ba5646756ffec4639ea951dad27111b2d3ef`
+changes logging only.
+
+* **Accepted Manual compound:** 3.292 seconds of physical Manual, original RT,
+  physical Pivot (independent board **187.31°**, hips **166.44°**), same-episode
+  successor balance, Ollie and ascending native Kickflip (**+4.023 m/s**),
+  supported landing, then a new authoritative **231-point bank (119 + 112)**
+  before OFF. All **10,598** controller records retained; zero drops/overflow.
+  One unavailable repeated read and one rear-wheel-plus-body contact were
+  independently classified; neither demonstrates a front-truck putdown.
+  No gameplay visual HUD screenshot is claimed.
+* **Landing Revert correction confirmed physically:** the first vert trial
+  completed independent board/hips rotation **174.9° / 166.0°**. It then had a
+  genuine **118 ms native / 108 ms externally sampled both-truck gap** before
+  Manual support. All **11,194** records retained. Later Ollie/Flip were withheld;
+  no complete-line bank is claimed.
+* **Causal runner correction:** the unchanged legacy gesture schedule left only
+  149 ms of native Manual preparation, versus approximately 300 ms in retained
+  seamless references. A single variant opened the existing fresh-owner
+  state101 gate immediately after original RT release, preserving gesture
+  intervals and physical thresholds. The same DLL passed the original physical
+  Revert and seamless Manual-entry predicates, with **28** uninterrupted
+  qualified samples over **0.837 seconds**. Physical Manual remained supported
+  for **54 qualified samples over 1.716 seconds before cleanup**. AC15 observer
+  logging exceeded **50 lines/second**, leaving a **233 ms** balance-meter gap.
+  The unchanged freshness guard stopped feedback before Ollie/Flip; physical
+  support remained intact. Capture **8,384/8,384**, zero drops. Full three-second
+  continuation and bank remain unverified.
+* **LT Level Out observation limit:** genuine vert flight, one fresh original
+  airborne LT edge, supported landing and **11,198/11,198** capture are verified.
+  The private observer omitted native clearance/submission receipts, so Level
+  Out execution itself is unverified. No production failure follows solely
+  from this missing observation.
+
+Manual compound receipt SHA-256:
+`eed0380e8db91ce821a929779cf17660af3844cab2feb9653da8d4a8e6801d33`.
+First vert receipt SHA-256:
+`13c6281a0ae6ad610614386662cc4158dcfe0de66096a2006b4babf6fc830d06`.
+Early-101 continuation receipt SHA-256:
+`7da4ef247f0d629a9a0700b0ff2c135e1c1d1f7b58ff076a57ed0e1b8332a42f`.
+
+Core retains exclusive hardware authority for the bounded AC26 session. The
+original DLL/settings/preferences and all 253 rollback sets are preserved.
+Next: correct observer completeness, finish the full vert line and repeatability,
+then Level Out, qualified rotation, grind continuation, Casper Flip and lifecycle.
+Direct grounded Switch remains deferred. No physical acceptance threshold changed.
+
+## Previous regression — AC25, 2026-12-04
 
 ### Session closed; consolidated runtime building
 
