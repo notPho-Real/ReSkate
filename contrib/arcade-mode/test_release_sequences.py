@@ -72,6 +72,24 @@ class SequenceTests(unittest.TestCase):
         worker.configure_feedback.assert_called_with(None)
         session.pad.neutral.assert_called()
 
+    def test_prepare_failure_is_checkpointed_and_neutralized_without_next_fixture(self):
+        session, worker = ReplaySession(), Mock()
+        worker.waiters = {key: (lambda c, a: {'status': 'READY'})
+                          for name in sequences.ORDER for key, _ in sequences.recipe(name)['gates'].values()}
+        failure = RuntimeError('fixture owner changed during preparation')
+        failure.partial_run = {'input_may_have_been_sent': False}
+        worker.prepare.side_effect = failure
+        with self.assertRaisesRegex(RuntimeError, 'fixture owner changed'):
+            sequences.run_batch(session, worker)
+        self.assertEqual(worker.prepare.call_count, 1)
+        worker.finish.assert_not_called()
+        session.pad.frame.assert_not_called()
+        worker.configure_feedback.assert_called_once_with(None)
+        session.pad.neutral.assert_called_once_with()
+        failed = worker.checkpoint.call_args.args[0][-1]
+        self.assertTrue(failed['interrupted'])
+        self.assertFalse(failed['partial_run']['input_may_have_been_sent'])
+
     def test_gate_count_remains_bounded(self):
         with self.assertRaises(ValueError):
             robot.validate_phase_conditions([(0, [])] * 6,

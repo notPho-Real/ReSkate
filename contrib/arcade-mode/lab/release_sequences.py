@@ -141,8 +141,8 @@ def run_batch(session, worker, names=ORDER):
                 raise ValueError('Missing physical gate: ' + name)
     receipts = []
     for spec in specs:
-        worker.prepare(spec)
         try:
+            worker.prepare(spec)
             worker.configure_feedback(spec['feedback'])
             delivery = run_trial(session, spec, worker.waiters)
             # finish must retain evidence even when a prerequisite times out.
