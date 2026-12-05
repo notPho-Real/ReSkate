@@ -4125,3 +4125,20 @@ implementation byte-identical to source 837e4284. That prior source's Windows
 tests-only validation is green: 150 preflight and 60 targeted tests, with no DLL
 build. Windows validation of this recorder and native acceptance remain pending.
 The frozen 2c604d07 S44 candidate/protocol and Core candidate are unchanged.
+
+### Original physics steps sharing a millisecond
+
+The stance source cache accepts distinct original physics steps with the same
+GetTickCount64 timestamp. The original producer increments its step for each
+callback; millisecond equality is possible during catch-up and does not identify
+a duplicate. Previously that valid successor cleared pose and ownership caches.
+Backward steps/timestamps still withdraw the cache, and a repeated step requires
+the exact original InputNativeContext, including time and action lineage.
+A successor cannot borrow the prior pose; its own complete observation is cached.
+
+The focused actual source target reproduced the previous rejection, then passed
+29177 stance-input checks under ASan/UBSan after the correction. Regressions cover
+same-millisecond successor ownership, pose/publication caching and exact duplicate
+retention, plus backward time and changed same-step context rejection. Receipts:
+S44-physics-same-ms. No interpretation gate, timeout bound, native operation or
+hardware acceptance changed.

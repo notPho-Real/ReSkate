@@ -18,9 +18,10 @@ public:
         if(!owner.valid() || !native.required || !native.generations.owner ||
            !native.fresh(native.sampled_at)) {clear();return false;}
         if(owner==owner_ && native.generations.owner==native_.generations.owner) {
+            // Distinct original steps may share GetTickCount64's millisecond.
+            // A repeated step still requires the exact original context.
             if(native.physics_step<native_.physics_step || native.sampled_at<native_.sampled_at ||
-               (native.physics_step==native_.physics_step && native!=native_) ||
-               (native.physics_step>native_.physics_step && native.sampled_at<=native_.sampled_at)) {
+               (native.physics_step==native_.physics_step && native!=native_)) {
                 clear();return false;
             }
             if(native.physics_step==native_.physics_step)return true;

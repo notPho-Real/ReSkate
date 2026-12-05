@@ -164,16 +164,36 @@ inline unsigned run() {
         source.publish(owner,landing,result);
         check(source.current(owner,landing,landing.sampled_at)!=nullptr,
               "same original landing callback can add its separately measured ground pose");
-        for(unsigned fault=0;fault<7;++fault) {
+        {
+            StancePhysicsSource catch_up;catch_up.publish(owner,landing,result);
+            auto next=landing;++next.physics_step;next.flip.step=next.physics_step;
+            check(catch_up.publish_owner(owner,next),
+                  "new original physics step may share the prior millisecond");
+            check(catch_up.owner_observation(owner,1,next.sampled_at)==next &&
+                  !catch_up.current(owner,landing,landing.sampled_at) && !catch_up.current(owner,next,next.sampled_at),
+                  "same-millisecond successor preserves ownership without borrowing the prior pose");
+            const NativeRidingPublication publication{0xb00000,false,false,true,false};
+            catch_up.publish(owner,next,result,publication);
+            check(catch_up.current(owner,next,next.sampled_at) &&
+                  catch_up.owner_board(owner,next,next.sampled_at)==result->board_physics &&
+                  catch_up.publication(owner,next,next.sampled_at) &&
+                  catch_up.publication(owner,next,next.sampled_at)->packet==publication.packet,
+                  "same-millisecond successor retains its own complete pose and publication");
+            check(catch_up.publish_owner(owner,next) &&
+                  catch_up.current(owner,next,next.sampled_at),
+                  "exact duplicate retains the same-millisecond successor cache");
+        }
+        for(unsigned fault=0;fault<8;++fault) {
             StancePhysicsSource rejected;rejected.publish(owner,landing,result);
             auto bad=landing;
             if(fault==0)--bad.physics_step;
             if(fault==1)--bad.sampled_at;
             if(fault==2)++bad.sampled_at;
-            if(fault==3)++bad.physics_step;
+            if(fault==3){++bad.physics_step;--bad.sampled_at;}
             if(fault==4)bad.generations.owner=0;
             if(fault==5)bad.required=false;
             if(fault==6)bad.valid=false;
+            if(fault==7)++bad.generations.action;
             check(!rejected.publish_owner(owner,bad),"invalid original owner clock refuses publication");
             check(!rejected.owner_observation(owner,1,landing.sampled_at) &&
                   !rejected.current(owner,landing,landing.sampled_at),
