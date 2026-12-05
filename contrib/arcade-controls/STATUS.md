@@ -1,8 +1,8 @@
 # Arcade Controls integration status
 
-## Pending runtime — bounded publication continuity
+## Integrated runtime — bounded publication continuity
 
-**Native verification pending.** Source through `9a709fdc` includes four P0
+Source through `9a709fdc` includes four P0
 corrections for unavailable live-action publications:
 
 * Already admitted shoulder holds retain fresh original ownership without
@@ -22,11 +22,67 @@ The combined production control program passes **98,235 checks** under both
 strict compilation and AddressSanitizer/UndefinedBehaviorSanitizer. Actual Luau
 composition tests pass, including Manual/Casper/Flip/Manual at 30/60/120 Hz;
 **18,671** presentation and **20,724** package/lifecycle checks also pass.
-Full integration CI and a changed-candidate native regression remain required.
-No AC26 result below is attributed to these new source changes. Historical C++
+Full integration CI passed for `5d4041d8`; changed-candidate native verification
+is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
-## Current regression — AC26, 2026-12-04
+## Current regression — AC27, 2026-12-04
+
+**Not owner-ready; native batch in progress.** Runtime source
+`5d4041d80c92c0695ba9840a77fd51c51c56ada7`;
+[full integration CI 47475333400 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47475333400).
+Runtime artifact **15915686500**, Deck artifact **15915463358**.
+DLL SHA-256 `e1b738143b58a79327b4d22e087e9067a8e9ab80f79d4ecb7e1553a7a0e7c7f6`
+(50,412,032 bytes); embedded and recomputed source fingerprint
+`164505f1031cb4bc25fa1c60d07ea65df3bda7334390fc268337c3ae3cd65298`.
+Experimental installer SHA-256
+`1a24873ed8c6bd5ed11114ebd16b84555fcc95d19f847547f5420bc2620fffca`.
+Public standalone plugin ZIP SHA-256
+`f39ea770d3280ff6d1ecbeb4ec16dddc9f7cff6af3e0d141cb27e6753c217bf1`
+(98,561 bytes). Native testing uses an insertion-only private observer package
+`bf506383eb9a0cb3e4365287d3eecee4c1289bb4e3c0cf798f690101543278d2`;
+stripping the five observation insertions reproduces the public package.
+
+* **First complete vert line passed:** genuine vert takeoff, original RT,
+  independently measured physical board/hips Revert **168.47° / 157.09°**,
+  uninterrupted one-truck successor admission (29 qualified samples), then
+  **3.391 seconds / 123 qualified samples** of physical Manual with no
+  uncertain support samples. Ollie and ascending native Kickflip reached
+  **+2.112 m/s**; 133 supported landing samples followed. A new authoritative
+  **403-point bank (2 + 176 + 225)** was observed 36 times before OFF.
+* Controller capture **11,195/11,195**, zero drops/overflow and complete ordinals.
+  Original physical-Revert and seamless-handoff predicates independently replay
+  exactly. No log-rate warning or pre-OFF control cancellation occurred.
+* The private observer now bounds PROGRAM logging and resets its counter per
+  activation. This resolves the observed AC26 feedback gap without changing
+  gameplay timing or relaxing freshness/physical thresholds.
+
+First complete-line receipt SHA-256:
+`0dcf27d7aed6c14e11d77724f85a46ad93050730267be520cdb8ea6b079724ff`.
+The first repeat retained all **11,198** controller records but never became
+airborne: its approach peaked at **2.942 m**, below the lip, versus **5.365 m**
+in the successful flight. RT and later inputs were withheld. This is a failed
+takeoff prerequisite, not evidence of a Revert/Manual handoff regression.
+A test-only alternative starts 3 m farther from the ramp; native acceleration,
+the controller sequence and physical acceptance thresholds are unchanged.
+
+The longer-run-up trial reached native AIR and a seamless physical Manual
+successor, but the observer rejected one explicitly unstable hips read before
+state101, outside the measured rotation interval. Feedback never started and
+the trial later bailed; full-line acceptance is not claimed. Offline replay
+retains **170.54° board / 160.64° hips** and unchanged seamless-support proof.
+The observer correction removes only that redundant pre-measurement check;
+every measured turn row still requires stable hips, and owner, stance, maximum
+sample gap, rotation and physical-support thresholds remain unchanged. The
+accepted first result reproduces exactly and eight negative controls pass.
+
+Repeatability, LT/RT Level Out, qualified airborne rotation, grind continuation,
+Casper Flip and lifecycle regressions remain in progress. The accepted AC26
+Manual/Pivot line and AC23 Wallplant/Casper evidence remain preserved.
+Direct grounded Switch remains deferred. This is an experimental fork candidate;
+the accepted updater and upstream repository are unchanged.
+
+## Previous regression — AC26, 2026-12-04
 
 **Not owner-ready.** Standalone Luau gameplay remains active with historical C++
 gameplay OFF. Accepted AC23 Wallplant and Casper evidence is preserved.
