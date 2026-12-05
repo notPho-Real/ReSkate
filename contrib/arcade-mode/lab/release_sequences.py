@@ -116,8 +116,8 @@ def run_batch(session, worker, names=ORDER):
     receipts = []
     for spec in specs:
         worker.prepare(spec)
-        worker.configure_feedback(spec['feedback'])
         try:
+            worker.configure_feedback(spec['feedback'])
             delivery = run_trial(session, spec, worker.waiters)
             # finish must retain evidence even when a prerequisite times out.
             receipt = worker.finish(spec, delivery)
@@ -125,7 +125,16 @@ def run_batch(session, worker, names=ORDER):
             worker.checkpoint(receipts)
             if delivery.get('delivery_timing', {}).get('condition_failed') or receipt.get('accepted') is not True:
                 break
+        except BaseException as error:
+            # A lost acknowledgement is never a reason to replay. Preserve the
+            # existing session's partial receipt before abandoning this batch.
+            worker.checkpoint(receipts + [{'name': spec['name'], 'accepted': False,
+                'interrupted': True, 'partial_run': getattr(error, 'partial_run', None),
+                'delivery_timing': getattr(error, 'delivery_timing', None)}])
+            raise
         finally:
-            worker.configure_feedback(None)
-            session.pad.neutral()
+            try:
+                worker.configure_feedback(None)
+            finally:
+                session.pad.neutral()
     return receipts

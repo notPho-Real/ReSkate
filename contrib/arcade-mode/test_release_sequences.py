@@ -77,6 +77,22 @@ class SequenceTests(unittest.TestCase):
             robot.validate_phase_conditions([(0, [])] * 6,
                 {i: {'condition': 'native-riding', 'timeout_ms': 100} for i in range(6)}, lambda: None)
 
+    def test_interruption_is_checkpointed_without_replay_even_if_feedback_cleanup_fails(self):
+        session, worker = ReplaySession(), Mock()
+        worker.waiters = {key: (lambda c, a: {'status': 'READY'})
+                          for key, _ in sequences.recipe('manual-pivot')['gates'].values()}
+        failure = RuntimeError('observer lost')
+        failure.partial_run = {'input_may_have_been_sent': True}
+        worker.finish.side_effect = failure
+        worker.configure_feedback.side_effect = [None, RuntimeError('feedback cleanup')]
+        with self.assertRaises(RuntimeError):
+            sequences.run_batch(session, worker, ('manual-pivot',))
+        receipt = worker.checkpoint.call_args.args[0][-1]
+        self.assertTrue(receipt['interrupted'])
+        self.assertTrue(receipt['partial_run']['input_may_have_been_sent'])
+        self.assertEqual(worker.prepare.call_count, 1)
+        session.pad.neutral.assert_called()
+
 
 if __name__ == '__main__':
     unittest.main()
