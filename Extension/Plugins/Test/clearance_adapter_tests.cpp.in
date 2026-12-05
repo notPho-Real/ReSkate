@@ -1,0 +1,168 @@
+// Compile the actual RuntimeGame orchestration. Platform clock, owned-program
+// service and surface service are substituted; their own production suites
+// separately exercise native ownership, world fences and ray geometry.
+#include "Extension/Plugins/plugin_game.h"
+#include <cstdlib>
+#include <iostream>
+namespace dingosdk {
+namespace fixture {
+std::uint64_t now=100;
+bool allowed=true,authority=true,action=true,scope=true,claimed=true,lose_binding=false;
+unsigned bindings{},cancel_calls{},queue_calls{},press_calls{},claim_calls{},advances{};
+control_program::Binding binding{1,2,3,0,{1,2,3,4,5}};
+skater_control::Frame frame;
+void reset() {
+    now=100;allowed=authority=action=scope=claimed=true;lose_binding=false;
+    bindings=cancel_calls=queue_calls=press_calls=claim_calls=advances=0;
+    frame={};frame.valid=true;frame.sampled_at=100;frame.physics_step=7;
+    frame.owner=binding.owner;frame.owner_generation=binding.owner_generation;
+}
+}
+std::uint64_t GetTickCount64(){return fixture::now;}
+bool input_allowed(){return fixture::allowed;}
+std::string boost_refusal(){return {};}
+namespace control_program {
+std::optional<Binding> binding(std::string_view owner,std::uint64_t) noexcept {
+    ++fixture::bindings;
+    if(owner!="owner" || (fixture::lose_binding && fixture::bindings>1))return std::nullopt;
+    return fixture::binding;
+}
+std::optional<MotionAuthority> motion_authority(const Binding&,std::uint32_t,std::uint64_t) noexcept {
+    if(!fixture::authority)return std::nullopt;
+    MotionAuthority result;result.action=fixture::frame;result.action.valid=fixture::action;return result;
+}
+std::optional<Press> press(std::string_view,unsigned,std::uint64_t sequence,bool claim,std::uint64_t,bool) noexcept {
+    ++fixture::press_calls;if(claim)++fixture::claim_calls;
+    Press result;result.sequence=sequence;result.at=100;result.origin=result.current=fixture::frame;
+    result.claimed=fixture::claimed;return result;
+}
+void cancel_air_motion(std::string_view,std::uint64_t,std::uint64_t) noexcept {++fixture::cancel_calls;}
+std::string queue_air_motion(std::string_view,const AirMotionRequest& request,std::uint64_t) {
+    ++fixture::queue_calls;
+    return request.sequence && fixture::claimed?std::string{}:std::string{"original claim absent"};
+}
+std::optional<AirMotionReceipt> air_motion_receipt(std::string_view) noexcept {
+    AirMotionReceipt result;result.sequence=9;return result;
+}
+}
+namespace local_surface_scope {
+struct TestHit {
+    surface_probe::Vec point{},normal{};
+    surface_probe::Shape body{};
+    surface_probe::OwnerStamp world_owner{};
+};
+struct Clearance {
+    static constexpr unsigned maximum_rays=128;
+    enum class State {pending,clear};
+    State status=State::pending;bool observe{};unsigned count{},done{};
+    std::vector<std::optional<TestHit>> observations;
+    bool observes_hits()const{return observe;}
+    State state()const{return status;}
+    unsigned completed()const{return done;}
+    auto hits()const{return observations;}
+    std::vector<TestHit> dependencies()const{return {};}
+    bool retain_observations(const Clearance& prior){return prior.observe && prior.status==State::clear;}
+};
+bool begin_clearance(const skater_control::Frame&,Clearance& batch,std::span<const surface_probe::Segment> rays,
+        std::uint64_t,bool observe) {
+    batch.observe=observe;batch.count=static_cast<unsigned>(rays.size());return fixture::scope;
+}
+bool advance_clearance(const skater_control::Frame&,Clearance& batch,body_query::Budget&,unsigned& rays) {
+    ++fixture::advances;if(!fixture::scope)return false;
+    const auto spent=std::min(rays,batch.count-batch.done);rays-=spent;batch.done+=spent;
+    if(batch.done==batch.count)batch.status=Clearance::State::clear;
+    if(batch.observe)batch.observations.resize(batch.done);
+    return true;
+}
+}
+namespace plugins {
+class RuntimeClearanceAdapter {
+public:
+    using InputAirMotion=Game::InputAirMotion;
+@clearance_adapter_methods@
+@clearance_adapter_state@
+};
+}
+}
+unsigned checks{};
+void check(bool condition,const char* why){++checks;if(!condition){std::cerr<<why<<'\n';std::exit(1);}}
+int main(){
+    using namespace dingosdk;
+    using Request=control_clearance::Request;using State=control_clearance::State;
+    using Motion=plugins::Game::InputAirMotion;
+    const auto request=[] {
+        Request r;r.operation=Request::Operation::observe;r.session=1;r.epoch=2;r.step=7;
+        r.control=17;r.valid_until=150;r.rays.resize(2);return r;
+    };
+    for(unsigned fault=0;fault<13;++fault) {
+        fixture::reset();plugins::RuntimeClearanceAdapter runtime;auto r=request();
+        if(fault==1)r.operation=Request::Operation::begin;
+        if(fault==2)r.retain_ticket=1;
+        if(fault==3)r.valid_until=151;
+        if(fault==4)r.session=3;
+        if(fault==5)r.epoch=3;
+        if(fault==6)r.step=8;
+        if(fault==7)fixture::authority=false;
+        if(fault==8)fixture::action=false;
+        if(fault==9)fixture::scope=false;
+        if(fault==10)fixture::lose_binding=true;
+        if(fault==11)fixture::now=99;
+        if(fault==12)fixture::frame.owner_generation++;
+        const auto result=runtime.input_program_clearance("owner",r,2,8);
+        check((result.state==State::observed)==(fault==0),"sequence-zero admission and closing fences");
+        check(!fixture::press_calls && !fixture::claim_calls && !fixture::queue_calls,
+              "pretrigger observation never reads/claims an edge or queues motion");
+    }
+    for(unsigned fault=0;fault<7;++fault) {
+        fixture::reset();plugins::RuntimeClearanceAdapter runtime;auto r=request();
+        auto result=runtime.input_program_clearance("owner",r,1,8);
+        check(result.state==State::pending && result.rays==1 && result.completed==1,"first poll spends only provided rays");
+        r.operation=Request::Operation::poll;r.ticket=result.ticket;
+        if(fault==1)fixture::now=150;
+        if(fault==2)fixture::authority=false;
+        if(fault==3)fixture::scope=false;
+        if(fault==4)r.ticket++;
+        if(fault==5)fixture::allowed=false;
+        result=runtime.input_program_clearance(fault==6?"foreign":"owner",r,1,8);
+        check((result.state==State::observed)==(fault==0),"poll preserves original lease and ownership");
+        check(!fixture::cancel_calls,"sequence-zero poll revocation cannot cancel installed AIR alignment");
+    }
+    fixture::reset();plugins::RuntimeClearanceAdapter runtime;auto r=request();
+    auto result=runtime.input_program_clearance("owner",r,2,8);
+    Motion motion;motion.operation=Motion::Operation::submit;motion.ticket=result.ticket;
+    check(!runtime.input_air_motion("owner",motion) && !fixture::queue_calls,"observed ticket cannot become AIR authority");
+    r.retain_ticket=result.ticket;r.sequence=9;r.operation=Request::Operation::begin;
+    check(runtime.input_program_clearance("owner",r,2,8).state==State::unavailable,
+          "a claimed request cannot inherit sequence-zero observations as authenticated dependencies");
+    r.operation=Request::Operation::cancel;
+    runtime.input_program_clearance("owner",r,0,0);
+    check(!fixture::cancel_calls,"cancelling pretrigger query cannot cancel alignment");
+    fixture::reset();plugins::RuntimeClearanceAdapter claimed_runtime;r=request();r.sequence=9;
+    result=claimed_runtime.input_program_clearance("owner",r,2,8);
+    r.operation=Request::Operation::begin;r.retain_ticket=result.ticket;
+    result=claimed_runtime.input_program_clearance("owner",r,2,8);
+    check(result.state==State::clear,"same claimed sequence retains authenticated observations");
+    motion.ticket=result.ticket;
+    check(claimed_runtime.input_air_motion("owner",motion).has_value() && fixture::queue_calls==1,
+          "claimed clearance revalidates and reaches the existing motion queue");
+    check(!fixture::claim_calls,"query and submission never manufacture an original claim");
+    for(unsigned fault=0;fault<6;++fault) {
+        fixture::reset();plugins::RuntimeClearanceAdapter owned;r=request();r.sequence=9;
+        result=owned.input_program_clearance("owner",r,2,8);
+        r.operation=Request::Operation::begin;r.retain_ticket=result.ticket;
+        if(fault==1)r.sequence=10;
+        if(fault==2)r.control=16;
+        if(fault==3)r.valid_until=151;
+        if(fault==4)r.retain_ticket++;
+        if(fault==5)fixture::now=150;
+        check((owned.input_program_clearance("owner",r,2,8).state==State::clear)==(fault==0),
+              "retention requires exact prior ticket, control, sequence and original deadline");
+    }
+    fixture::reset();plugins::RuntimeClearanceAdapter unclaimed;r=request();
+    r.sequence=9;r.operation=Request::Operation::begin;fixture::claimed=false;
+    result=unclaimed.input_program_clearance("owner",r,2,8);motion.ticket=result.ticket;
+    check(result.state==State::clear && !unclaimed.input_air_motion("owner",motion),
+          "clear geometry leaves original input claim enforcement to the production queue boundary");
+    check(fixture::queue_calls==1 && !fixture::claim_calls,"adapter never turns a read into an input claim");
+    std::cout<<checks<<" production clearance adapter checks passed\n";
+}
