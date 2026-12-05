@@ -1,3 +1,6 @@
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "arcade_native_stance.h"
+#endif
 #include "arcade_native_flip_transition.h"
 #include "arcade_native_grab_transition.h"
 #include "arcade_native_flip_entry.h"
@@ -130,6 +133,9 @@ struct Evaluation { Lease lease{}; std::uintptr_t ptm{}; bool initialized{}; flo
 thread_local Evaluation* evaluating{};
 bool commit(std::uintptr_t path,std::uintptr_t result,std::uintptr_t parameters,bool update) {
     auto* e=evaluating;
+#if defined(DINGOSDK_DEV_TOOLS)
+    const auto observation=native_stance::before_launch_commit(path,result,e!=nullptr);
+#endif
     if (e && path==e->ptm+0x70 && valid(e->lease) && in_air(e->lease)) {
         float duration{};std::int32_t selected{};
         if (read(e->ptm+0x20,duration) && duration>1e30f && state(e->lease,0,selected) && selected==e->lease.requested) {
@@ -146,9 +152,16 @@ bool commit(std::uintptr_t path,std::uintptr_t result,std::uintptr_t parameters,
         std::lock_guard lock(mutex);
         if (lease.serial==e->lease.serial) lease.initialized_ptm=e->ptm;
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    native_stance::after_launch_commit(observation,committed);
+#endif
     return committed;
 }
 std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std::uintptr_t context) {
+#if defined(DINGOSDK_DEV_TOOLS)
+    auto observation=native_stance::before_launch_evaluate(ptm,context,delta);
+    native_stance::LaunchProbeScope observation_scope(observation);
+#endif
     const auto l=snapshot();
     Evaluation e{l,ptm};
     auto* previous=evaluating;
@@ -156,6 +169,9 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
         pointer(context+8)==l.block+0x48 && pointer(ptm)==image+0x617e0d0 &&
         guid_is(pointer(ptm+0x8960),contract::launch_ptm);
     evaluating=eligible?&e:nullptr;
+#if defined(DINGOSDK_DEV_TOOLS)
+    if(eligible)native_stance::LaunchProbeScope::contaminate();
+#endif
     const auto result=original_evaluate(ptm,output,delta,context);
     evaluating=previous;
     // Zero-delta prediction creates disposable controllers. Only the real
@@ -174,6 +190,9 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
             }
         }
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    native_stance::after_launch_evaluate(observation,context);
+#endif
     return result;
 }
 }

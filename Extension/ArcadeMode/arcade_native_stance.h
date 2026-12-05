@@ -4,6 +4,7 @@
 #include "Extension/Skater/no_bail.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Engine/Game/Skater/native_actor_observation.h"
+#include "arcade_launch_observation.h"
 #endif
 
 namespace dingosdk::native_animation_jobs {struct Client;}
@@ -30,6 +31,11 @@ void cancel() noexcept;
 #if defined(DINGOSDK_DEV_TOOLS)
 // Bounded observation of native property producers, including Arcade OFF.
 bool capture_producers(unsigned milliseconds) noexcept;
+// Read-only scopes on the existing PTM callbacks, independent of input leases.
+LaunchProbeTicket before_launch_evaluate(std::uintptr_t ptm,std::uintptr_t context,float delta) noexcept;
+LaunchCommitTicket before_launch_commit(std::uintptr_t path,std::uintptr_t result,bool contaminated) noexcept;
+void after_launch_commit(const LaunchCommitTicket&,bool committed) noexcept;
+void after_launch_evaluate(LaunchProbeTicket&,std::uintptr_t context) noexcept;
 // Passive extensions of the existing shared ActorController hooks. A ticket
 // cannot attach to a later capture or a replacement native actor/model.
 struct ActorProbeTicket {

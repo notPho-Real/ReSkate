@@ -20,6 +20,10 @@
 #include <Windows.h>
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Extension/Skater/native_animation_graphs.h"
+#include "arcade_mode.h"
+#include "Engine/Game/Skater/animation_values.h"
+#include "Engine/Game/Skater/native_launch_enum.h"
+#include "Engine/Game/Build/20260929/arcade_native_probe.h"
 #include "Engine/Game/Skater/native_bool_default.h"
 #include "Engine/Game/Build/supported_build.h"
 #include "Engine/Game/Skater/native_blendspace_observation.h"
@@ -28,6 +32,7 @@
 #include "Engine/Game/Skater/native_pose_source.h"
 #include <intrin.h>
 #include <string_view>
+#include <cstring>
 #endif
 
 namespace dingosdk::arcade_mode::native_stance {
@@ -386,6 +391,12 @@ struct ProducerCapture {
     bool blendspace_attached{},stateflow_attached{},bool_tag_attached{};
     std::uint64_t epoch{};
     bool pending{},attached{};
+    std::optional<NativeLaunchModelBinding> launch_model;
+    std::optional<NativeLaunchEnumBinding> launch_enum;
+    std::array<LaunchProbeTicket,1024> launches{};
+    std::size_t launch_count{},launches_drained{};
+    std::uint64_t launch_serial{},launch_started{},launch_paired{},launch_foreign{},launch_generation{};
+    bool launch_retired{};
 } producer;
 // Preserve the native return register as well as its arguments. Nothing here
 // invokes the setter except the original game invocation being observed.
@@ -476,6 +487,78 @@ struct PreserveLastError {
     DWORD value=GetLastError();
     ~PreserveLastError(){SetLastError(value);}
 };
+
+// The existing input journal publishes this cleanup proof before mode/route
+// gates. It preserves its original owner generation, physics step and time.
+std::optional<NativeInputFrame> launch_physics_sample(std::uint64_t now) noexcept {
+    namespace p=game::build::v20260929::arcade_native_probe;
+    if(producer.launch_retired || !producer.launch_model || producer.launch_model->model!=producer.model)return {};
+    NoBailSkater before{},after{};
+    if(!no_bail_skater(before) || before!=producer.owner ||
+       !native_launch_enum_detail::model_current([](auto at,auto& value){return memory::peek(at,value);},
+           before.base,*producer.launch_model)) {
+        producer.launch_retired=true;return {};
+    }
+    NativeRequestSample sample{};
+    sample.valid=memory::peek(before.context+p::request_words,sample.words) &&
+        memory::peek(before.context+p::selected_state,sample.state) &&
+        memory::peek(before.rig+p::crouch_mode,sample.crouch_mode);
+    MotionCleanupProof proof;
+    (void)native_air_context(now,{before.base,before.entity,before.core,before.context,before.rig},sample,&proof);
+    const auto& frame=proof.observed;
+    if(!proof.inspected || !frame.valid || frame.owner!=NativeInputOwner{
+            before.base,before.entity,before.core,before.context,before.rig} ||
+       !frame.owner_generation || !frame.physics_step || now<frame.sampled_at ||
+       now-frame.sampled_at>InputTiming::native_sample_lease_ms ||
+       !no_bail_skater(after) || after!=before)return {};
+    if(producer.launch_generation && producer.launch_generation!=frame.owner_generation) {
+        // Keep optional storage alive while a nested reader holds its binding;
+        // retirement revokes all current predicates until the next capture.
+        producer.launch_retired=true;return {};
+    }
+    producer.launch_generation=frame.owner_generation;
+    return frame;
+}
+bool launch_current(const NativeInputFrame& before,std::uint64_t epoch,NativeLaunchScope scope) noexcept {
+    const auto now=GetTickCount64();
+    if(!producer.pending || producer.epoch!=epoch || now>=producer.until.load(std::memory_order_acquire))return false;
+    namespace a=game::build::v20260929::launch_selection;
+    std::uintptr_t view{};
+    if(scope.view!=producer.model+a::model_view ||
+       !memory::peek(scope.context+a::evaluation_view,view) || view!=scope.view)return false;
+    const auto after=launch_physics_sample(now);
+    return after && launch_physics_continuity(before,*after);
+}
+std::optional<std::int32_t> launch_current_flip(const NativeInputFrame& frame,std::uint64_t epoch,NativeLaunchScope scope) noexcept {
+    if(!producer.launch_enum)return {};
+    return read_native_launch_enum([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return launch_current(frame,epoch,scope);},producer.owner.base,*producer.launch_enum);
+}
+void prepare_launch_binding(const NoBailSkater& owner) noexcept {
+    producer.launch_model={};producer.launch_enum={};producer.launch_generation=0;producer.launch_retired=false;
+    const auto current=[&] {
+        NoBailSkater after{};return no_bail_skater(after) && after==owner;
+    };
+    const auto read=[](auto at,auto& value){return memory::peek(at,value);};
+    producer.launch_model=prepare_native_launch_model(read,current,owner.base,owner.entity,owner.core);
+    if(!producer.launch_model || producer.launch_model->model!=producer.model) {
+        producer.launch_model={};return;
+    }
+    // The existing bounded discovery reader can omit a signed -1 value. In
+    // that case bind by exact GUID/type and configured membership once; the
+    // enum remains signed and its value is independently read on each callback.
+    try {
+        const auto values=animation_values::read(owner.base,owner.core);
+        const auto selected=values.find("Animation/Dingo/EnumGS.Anim.CurrentFlipTrick");
+        if(selected!=values.end() && !selected->second.boolean && !selected->second.real &&
+           !selected->second.defaulted)
+            producer.launch_enum=prepare_native_launch_enum(read,current,owner.base,*producer.launch_model,
+                selected->second.descriptor,selected->second.output);
+    } catch(...) {producer.launch_enum={};}
+    if(!producer.launch_enum)
+        producer.launch_enum=discover_native_launch_enum(read,current,owner.base,*producer.launch_model);
+}
+
 using ActorFactory=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,std::uintptr_t);
 ActorFactory original_actor_factory{};
 // A foreign construction view is reported as foreign, never attributed to the
@@ -705,6 +788,8 @@ void drain_producers() noexcept {
     std::array<ProducerRow,64> rows{};std::array<ActorRow,64> actors{};
     std::array<FactoryRow,16> factories{};
     std::array<BlendspaceRow,16> blendspaces{};
+    std::array<LaunchProbeTicket,16> launches{};std::size_t launch_count{};
+    std::uint64_t launch_total{},launch_unpaired{},launch_foreign{};bool launch_bound{};
     std::size_t count{},actor_count{},factory_count{},blendspace_count{};
     std::uint64_t epoch{},dropped{},total{},actor_total{},actor_rejected{},actor_unpaired{},foreign_view{};
     std::uint64_t factory_total{},factory_rejected{},factory_unpaired{};
@@ -723,9 +808,14 @@ void drain_producers() noexcept {
             factories[factory_count++]=producer.factories[producer.factories_drained++];
         while(blendspace_count<blendspaces.size() && producer.blendspaces_drained<producer.blendspace_count)
             blendspaces[blendspace_count++]=producer.blendspaces[producer.blendspaces_drained++];
+        while(launch_count<launches.size() && producer.launches_drained<producer.launch_count)
+            launches[launch_count++]=producer.launches[producer.launches_drained++];
         ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count &&
-            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count && producer.blendspaces_drained==producer.blendspace_count;
-        if(ended){actor_total=producer.actor_count;actor_rejected=producer.actor_rejected;
+            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count && producer.blendspaces_drained==producer.blendspace_count && producer.launches_drained==producer.launch_count;
+        if(ended){launch_total=producer.launch_count;launch_unpaired=producer.launch_started-producer.launch_paired;
+            launch_foreign=producer.launch_foreign;launch_bound=producer.launch_enum.has_value();
+            producer.launch_enum={};producer.launch_model={};
+            actor_total=producer.actor_count;actor_rejected=producer.actor_rejected;
             actor_unpaired=producer.actor_started-producer.actor_paired;foreign_view=producer.actor_foreign_view;
             factory_total=producer.factory_count;factory_rejected=producer.factory_rejected;
             factory_unpaired=producer.factory_started-producer.factory_paired;
@@ -805,6 +895,32 @@ void drain_producers() noexcept {
             row.parent.sample.guid[0],row.parent.sample.guid[1],row.parent.sample.guid[2],row.parent.sample.guid[3],
             row.parent.sample.child,row.parent.sample.view,row.parent.epoch?static_cast<int>(row.parent.sample.mirrored):-1);
     }
+
+    for(std::size_t i=0;i<launch_count;++i) {
+        const auto& row=launches[i];
+        const auto a=row.before.value_or(NativeLaunchPtmObservation{});
+        const auto b=row.after.value_or(NativeLaunchPtmObservation{});
+        const auto s=row.selection.value_or(NativeLaunchSelectionObservation{});
+        std::array<std::uint32_t,4> database_guid{},sequence_guid{};
+        std::memcpy(database_guid.data(),s.database_guid.data(),s.database_guid.size());
+        std::memcpy(sequence_guid.data(),s.sequence_guid.data(),s.sequence_guid.size());
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE LAUNCH: epoch={} serial={} before_ms={} after_ms={} status={} ptm={} view={} before_known={} after_known={} before_asset={} after_asset={} selection_asset={} before_tick={} after_tick={} before_duration={} after_duration={} delta={} current_before_known={} current_before={} current_after_known={} current_after={} owner_generation={} physics_step={} physics_ms={} after_step={} after_physics_ms={} commits={} committed={} unmatched={} selection_known={} key={} database={} clip={} sequence={} selection_mirrored={} initialization={} advanced={} contaminated={} selection_changed={} parent_parity=unavailable effective_pose=unavailable consumer_authority=false.",
+            row.epoch,row.serial,row.before_ms,row.after_ms,static_cast<unsigned>(row.status),row.scope.ptm,row.scope.view,
+            row.before.has_value(),row.after.has_value(),a.asset,b.asset,s.ptm.asset,a.tick,b.tick,a.duration,b.duration,row.delta,
+            row.current_before.has_value(),row.current_before.value_or(-1),row.current_after.has_value(),row.current_after.value_or(-1),
+            row.physics_before.owner_generation,row.physics_before.physics_step,row.physics_before.sampled_at,
+            row.physics_after.physics_step,row.physics_after.sampled_at,row.commits,row.committed,row.unmatched_commits,
+            row.selection.has_value(),s.key,s.database,s.clip,s.sequence,s.selection_mirrored,row.initialization,row.advanced,
+            row.contaminated,row.selection_changed);
+        if(row.selection)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE LAUNCH SELECTION: epoch={} serial={} clip_index={} sample_index={} database_guid_words_le={:08x},{:08x},{:08x},{:08x} sequence_guid_words_le={:08x},{:08x},{:08x},{:08x} table_length=unavailable sample_semantics=unavailable.",
+            row.epoch,row.serial,s.clip_index,s.sample_index,database_guid[0],database_guid[1],database_guid[2],database_guid[3],
+            sequence_guid[0],sequence_guid[1],sequence_guid[2],sequence_guid[3]);
+    }
+    if(ended)logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE LAUNCH END: epoch={} rows={} unpaired={} foreign_views={} current_binding={} inherited_enum=unavailable physical_completion=unverified.",
+        epoch,launch_total,launch_unpaired,launch_foreign,launch_bound);
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE PRODUCER END: epoch={} rows={} dropped={} actor_rows={} actor_rejected={} actor_unpaired={} actor_foreign_view={} factory_rows={} factory_rejected={} factory_unpaired={} blendspace_rows={} blendspace_rejected={} blendspace_unpaired={} all_native_producers_covered=false physical_completion=unverified.",
         epoch,total,dropped,actor_total,actor_rejected,actor_unpaired,foreign_view,factory_total,factory_rejected,factory_unpaired,
@@ -959,6 +1075,105 @@ void cancel_pending() noexcept {
     transaction.cancel(StanceStop::manual_or_action,GetTickCount64(),native_port);
 }
 #if defined(DINGOSDK_DEV_TOOLS)
+
+LaunchProbeTicket before_launch_evaluate(std::uintptr_t ptm,std::uintptr_t context,float delta) noexcept {
+    if(!producer.until.load(std::memory_order_acquire))return {};
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return {};}
+    const auto now=GetTickCount64();
+    if(!producer.pending || now>=producer.until.load(std::memory_order_acquire))return {};
+    LaunchProbeTicket ticket;ticket.epoch=producer.epoch;ticket.serial=++producer.launch_serial;
+    ticket.before_ms=now;ticket.delta=delta;ticket.scope.ptm=ptm;ticket.scope.context=context;
+    ++producer.launch_started;
+    namespace a=game::build::v20260929::launch_selection;
+    if(!memory::peek(context+a::evaluation_view,ticket.scope.view)) {
+        ticket.status=LaunchProbeStatus::ptm_unavailable;return ticket;
+    }
+    if(ticket.scope.view!=producer.model+a::model_view) {
+        ticket.status=LaunchProbeStatus::foreign_view;++producer.launch_foreign;return ticket;
+    }
+    const auto physics=launch_physics_sample(now);
+    if(!physics){ticket.status=LaunchProbeStatus::owner_unavailable;return ticket;}
+    ticket.physics_before=*physics;
+    ticket.before=read_native_launch_ptm([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return launch_current(*physics,ticket.epoch,ticket.scope);},producer.owner.base,ticket.scope,a::launch_asset_guid);
+    ticket.status=ticket.before?LaunchProbeStatus::ready:LaunchProbeStatus::ptm_unavailable;
+    ticket.current_before=launch_current_flip(*physics,ticket.epoch,ticket.scope);
+    return ticket;
+}
+LaunchCommitTicket before_launch_commit(std::uintptr_t path,std::uintptr_t result,bool contaminated) noexcept {
+    auto* parent=LaunchProbeScope::current();
+    if(!parent || !parent->epoch)return {};
+    const PreserveLastError error;
+    if(contaminated)LaunchProbeScope::contaminate();
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){parent->selection_changed=true;producer.dropped.fetch_add(1,std::memory_order_relaxed);return {};}
+    if(!producer.pending || producer.epoch!=parent->epoch)return {};
+    namespace a=game::build::v20260929::launch_selection;
+    if(parent->status!=LaunchProbeStatus::ready || path!=parent->scope.ptm+a::motion_path) {
+        ++parent->unmatched_commits;return {};
+    }
+    ++parent->commits;
+    LaunchCommitTicket ticket{parent,parent->epoch,parent->serial,path,result};
+    ticket.before=read_native_launch_selection([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return LaunchProbeScope::current()==parent && launch_current(parent->physics_before,parent->epoch,parent->scope);},
+        producer.owner.base,parent->scope,path,result,a::launch_asset_guid,a::ground_database_guid);
+    if(!ticket.before || !parent->before ||
+       !launch_ptm_identity(ticket.before->ptm,*parent->before))parent->selection_changed=true;
+    return ticket;
+}
+void after_launch_commit(const LaunchCommitTicket& ticket,bool committed) noexcept {
+    auto* parent=LaunchProbeScope::current();
+    if(!parent || parent!=ticket.parent || !ticket.epoch || parent->epoch!=ticket.epoch ||
+       parent->serial!=ticket.serial)return;
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){parent->selection_changed=true;producer.dropped.fetch_add(1,std::memory_order_relaxed);return;}
+    if(!producer.pending || producer.epoch!=ticket.epoch)return;
+    namespace a=game::build::v20260929::launch_selection;
+    const auto after=read_native_launch_selection([](auto at,auto& value){return memory::peek(at,value);},
+        [&]{return LaunchProbeScope::current()==parent && launch_current(parent->physics_before,parent->epoch,parent->scope);},
+        producer.owner.base,parent->scope,ticket.path,ticket.result,a::launch_asset_guid,a::ground_database_guid);
+    if(committed)++parent->committed;
+    if(!committed || !ticket.before || !after || ticket.before->key!=after->key ||
+       !launch_selection_identity(*ticket.before,*after)) {parent->selection_changed=true;return;}
+    if(!parent->before || !launch_ptm_identity(after->ptm,*parent->before) ||
+       (parent->selection && !launch_selection_identity(*parent->selection,*after)))parent->selection_changed=true;
+    parent->selection=*after;
+}
+void after_launch_evaluate(LaunchProbeTicket& ticket,std::uintptr_t context) noexcept {
+    if(!ticket.epoch || LaunchProbeScope::current()!=&ticket)return;
+    const PreserveLastError error;
+    std::unique_lock lock(producer.mutex,std::try_to_lock);
+    if(!lock.owns_lock()){producer.dropped.fetch_add(1,std::memory_order_relaxed);return;}
+    if(!producer.pending || ticket.epoch!=producer.epoch)return;
+    ticket.after_ms=GetTickCount64();
+    if(ticket.after_ms<ticket.before_ms || ticket.after_ms>=producer.until.load(std::memory_order_acquire))
+        ticket.status=LaunchProbeStatus::expired;
+    else if(ticket.status==LaunchProbeStatus::ready) {
+        const auto physics=launch_physics_sample(ticket.after_ms);
+        if(!physics || !launch_physics_continuity(ticket.physics_before,*physics))
+            ticket.status=LaunchProbeStatus::owner_changed;
+        else {
+            ticket.physics_after=*physics;
+            namespace a=game::build::v20260929::launch_selection;
+            if(context==ticket.scope.context)
+                ticket.after=read_native_launch_ptm([](auto at,auto& value){return memory::peek(at,value);},
+                    [&]{return LaunchProbeScope::current()==&ticket && launch_current(*physics,ticket.epoch,ticket.scope);},
+                    producer.owner.base,ticket.scope,a::launch_asset_guid);
+            if(!ticket.after)ticket.status=LaunchProbeStatus::ptm_unavailable;
+            ticket.current_after=launch_current_flip(*physics,ticket.epoch,ticket.scope);
+            if(ticket.status==LaunchProbeStatus::ready && (!ticket.commits || !ticket.selection))
+                ticket.status=LaunchProbeStatus::selection_unavailable;
+        }
+    }
+    classify_launch_observation(ticket);
+    ++producer.launch_paired;
+    if(producer.launch_count<producer.launches.size())producer.launches[producer.launch_count++]=ticket;
+    else producer.dropped.fetch_add(1,std::memory_order_relaxed);
+}
+
 void observed_actor_initialized(std::uintptr_t actor,float start_tick,
                                 std::uintptr_t view,std::uintptr_t parameters) noexcept {
     if(!producer.until.load(std::memory_order_acquire))return;
@@ -1090,6 +1305,9 @@ bool capture_producers(unsigned milliseconds) noexcept {
         HookBatch batch;if(hook_enable(target)!=HookOk)return false;producer.bool_tag_attached=true;
     }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
+    prepare_launch_binding(skater);
+    producer.launch_count=producer.launches_drained=0;
+    producer.launch_started=producer.launch_paired=producer.launch_foreign=0;
     producer.count=producer.drained=0;producer.commit_route_attempts=0;
     producer.actor_count=producer.actors_drained=0;producer.actor_rejected=0;
     producer.actor_started=producer.actor_paired=producer.actor_foreign_view=0;

@@ -4086,3 +4086,42 @@ raw-database bit changes. Independent review found no further concrete defect.
 No runtime hook, flip eligibility, post-pop entry, intent write or diagnostic
 protocol changed. Future observation must use a separate passive scope, never
 the existing lease-gated flip actuator. Windows/native validation is pending.
+
+### Bounded passive launch recorder
+
+The existing development producer capture now observes the existing PTM
+evaluate/commit callbacks through a separate nested TLS scope. It does not widen
+ordinary-flip eligibility, invoke post-pop entry, add hooks or write native
+state. Unavailable nested callbacks suspend outer attribution; ordinary-flip
+actuator intervals are marked contaminated and cannot qualify as advancement.
+Foreign views and no-commit timing remain explicit retained observations.
+
+Preparation binds the occupied local CurrentFlip enum once by exact GUID/type
+and configured graph membership, including signed -1 when generic discovery
+omits it. Callback reads revalidate component-model/core-model equality,
+provider, tagged graph membership, descriptor key, page and occupancy. The
+OFF-independent original-physics cleanup receipt retains its original owner
+generation, step and time. An observed generation break retires the binding
+until another capture. Missing cells never imply an inherited/default value.
+
+Selection ownership joins evaluation entry, commit and evaluation exit by
+scope, asset pointer and GUID. Review found and closed a temporary same-GUID
+asset replacement gap; the regression retains the replacement selection while
+refusing advancement even after the original asset is restored. The selection
+mirror bit remains a construction-key observation. Parent parity, effective
+pose, physical pop end and consumer interpretation remain unavailable. The
+clip-table length is still unqualified. No previous selection is reused for
+callbacks without a matching commit. Initialization describes a duration
+transition only; advancement describes stable positive PTM timing with a
+matching successful commit and local enum/owner continuity, not physical
+completion. Cross-capture completions remain unpaired counts in the old capture.
+
+The actual producer adapter and unchanged flip wrappers pass 802 strict
+ASan/UBSan checks, including original argument/return/last-error forwarding,
+nested scopes, foreign views, expiry, owner/selection changes, unavailable
+CurrentFlip and no native mutation. The existing orientation target passes
+6881 checks. Removing only the new development blocks leaves the flip
+implementation byte-identical to source 837e4284. That prior source's Windows
+tests-only validation is green: 150 preflight and 60 targeted tests, with no DLL
+build. Windows validation of this recorder and native acceptance remain pending.
+The frozen 2c604d07 S44 candidate/protocol and Core candidate are unchanged.

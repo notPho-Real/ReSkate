@@ -1,6 +1,8 @@
 #pragma once
 #include "Engine/Game/Build/fingerprint.h"
 #include "arcade_held_flip.h"
+#include "arcade_flip_transition.h"
+#include "animation_values.h"
 
 namespace dingosdk::game::build::v20260929::launch_selection {
 // Supported image fbce74d5e28ef525dbba2cb4adbebc13405bdbd88f31bc940bca45e4ae88b8f9.
@@ -31,4 +33,23 @@ inline constexpr std::array<Fingerprint,9> contracts{{
  {0xef3025,{0x49,0xc1,0xed,0x0c,0x81,0xe1,0xff,0x07,0x00,0x00,0x41,0x81,0xe5,0xff,0x3f,0x00,0x00,0x49,0xc1,0xe5,0x04,0xc5,0xf8,0x29,0xb4,0x24,0xc0,0x00,0x00,0x00,0x4c,0x8b}},
  {0x106a519,{0x48,0x8d,0x4e,0x70,0xc4,0xc1,0x78,0x28,0xc9,0xe8,0x59,0xaa,0xe6,0xff,0x48,0x8d,0x56,0x30,0x48,0x8d,0x8c,0x24,0x60,0x01,0x00,0x00,0xe8,0xb8,0xb2,0xe1,0xff,0x48}},
 }};
+// Passive CurrentFlip binding uses the existing local animation descriptor
+// contracts. Its signed value may be -1; no default or inheritance is assumed.
+inline constexpr auto current_flip_guid=arcade_flip_transition::current;
+inline constexpr auto launch_asset_guid=arcade_flip_transition::launch_ptm;
+inline constexpr Guid ground_database_guid{0x87,0x83,0xbe,0x52,0xdd,0xef,0x2c,0x2d,0x52,0xbe,0x83,0x87,0xef,0xdd,0x2d,0x2c};
+inline constexpr auto collection=arcade_held_flip::collection,collection_owner=arcade_held_flip::collection_owner;
+inline constexpr auto collection_count=arcade_held_flip::collection_count,components=arcade_held_flip::components;
+inline constexpr auto component_stride=arcade_held_flip::component_stride,component_type=arcade_held_flip::component_type;
+inline constexpr auto animatable=arcade_held_flip::animatable,holder=arcade_held_flip::holder;
+inline constexpr auto state_block=arcade_held_flip::state_block,block_type=arcade_held_flip::block_type;
+inline constexpr unsigned component_limit=128;
+inline constexpr auto model=animation_values::model,provider=animation_values::provider,model_view=animation_values::model_state;
+inline constexpr auto input=animation_values::input,output=animation_values::output,graph_bytes=animation_values::graph_bytes;
+inline constexpr auto descriptor_type=animation_values::type,descriptor_secondary=animation_values::secondary_type;
+inline constexpr auto descriptor_key=animation_values::key,enum_type=animation_values::enum_type,enum_secondary=animation_values::enum_secondary;
+inline constexpr auto pages=animation_values::pages,occupied=animation_values::occupied,last_value=animation_values::last_value;
+inline constexpr unsigned key_type_shift=24,key_offset_shift=12;
+inline constexpr std::uint32_t key_offset_mask=0x7ff,key_page_mask=0xfff;
+
 }

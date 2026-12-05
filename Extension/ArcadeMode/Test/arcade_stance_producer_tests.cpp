@@ -18,6 +18,17 @@ inline bool peek(std::uintptr_t at,float& value) noexcept {
 }
 }
 #include "Extension/ArcadeMode/arcade_native_stance.cpp"
+// The portable fixture never enters native writes. Translate only the platform
+// exception syntax so the unchanged ordinary-flip wrapper can be exercised.
+#if !defined(_WIN32)
+#define __try try
+#define __except(...) catch(...)
+#endif
+#include "Extension/ArcadeMode/arcade_native_flip_transition.cpp"
+#if !defined(_WIN32)
+#undef __try
+#undef __except
+#endif
 #include <cstdlib>
 #include <chrono>
 #include <future>
@@ -38,6 +49,10 @@ Snapshot riding_support(std::uint64_t selected,const NoBailSkater& owner,std::ui
     if(!selected || selected!=token || test_snapshot.owner!=owner)return {};
     auto result=test_snapshot;result.physics_thread=GetCurrentThreadId();return result;
 }
+}
+namespace dingosdk::arcade_mode::native_grab {
+bool blocks_flip(const NoBailSkater&) noexcept {return false;}
+void before_transition(std::uintptr_t,float) noexcept {}
 }
 namespace dingosdk::arcade_mode::stance_jobs {
 bool start(std::uintptr_t,Owner) noexcept {return false;}
@@ -748,6 +763,10 @@ namespace dingosdk {
 bool no_bail_skater(NoBailSkater& value) noexcept {value=fixture::owner;return fixture::owner_available;}
 HookStatus WINAPI hook_prepare(void*,void*,void**) {return HookNotInitialized;}
 HookStatus WINAPI hook_enable(void*) {return HookNotInitialized;}
+HookStatus WINAPI hook_disable(void*) {return HookNotInitialized;}
+HookStatus WINAPI hook_remove(void*) {return HookNotInitialized;}
+HookStatus WINAPI hook_queue_enable(void*) {return HookNotInitialized;}
+HookStatus WINAPI hook_apply_queued() {return HookNotInitialized;}
 HookBatch::HookBatch() noexcept=default;
 HookBatch::~HookBatch()=default;
 }
@@ -758,6 +777,7 @@ bool enabled(Level) noexcept{return false;}
 void write(Level,Context,Channel,std::string_view) noexcept{}
 void write(Level,Channel,std::string_view) noexcept{}
 }
+#include "arcade_launch_observation_tests.h"
 int main() {
     using namespace dingosdk::arcade_mode::native_stance;
     using fixture::check;
@@ -1034,6 +1054,7 @@ int main() {
     cancel();
     check(dingosdk::arcade_mode::stance_pose_probe::cancellations==probe_cancellations,
           "production controller withdrawal cannot cancel an independently owned OFF-only physical probe");
+    launch_fixture::checks();
     fixture::physical_source_checks();
     std::cout<<fixture::checks<<" native producer adapter checks passed\n";
 }
