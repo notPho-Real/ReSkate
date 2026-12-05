@@ -8176,7 +8176,7 @@ void plugins_compile_bounded_input_programs() {
             assert(not pcall(reskate.input.program,malformed))
             local competing=board_definition();competing.rules[1].action="kickflip"
             assert(not pcall(reskate.input.program,competing))
-        )",R"("input.write","skater.control")")});
+        )",R"("input.write","skater.control","input","skater.read")")});
         running(board_host,"board_program",board_environment);
         const auto& parsed=board_environment.fake.input_program;
         check(board_environment.fake.input_program_writes==1 && parsed && parsed->rules.size()==2 &&
@@ -8196,6 +8196,16 @@ void plugins_compile_bounded_input_programs() {
             running(denied,"denied_board",denied_environment);
             check(!denied_environment.fake.input_program_writes && !denied_environment.fake.input_program_reads,
                 "board configuration release and status retain both existing session permissions");
+        }
+        for(const auto permissions:{R"("input.write","skater.control","input")",
+                                   R"("input.write","skater.control","skater.read")"}) {
+            TestEnvironment denied_environment;Host denied(denied_environment,Side::client);
+            denied.apply({script("denied_board_reads",board_definition+R"(
+                assert(not pcall(reskate.input.program,board_definition()))
+            )",permissions)});
+            running(denied,"denied_board_reads",denied_environment);
+            check(!denied_environment.fake.input_program_writes,
+                "shared shoulder observation retains both original input and skater read permissions");
         }
     }
     for(const auto action:{"rail_align","rail_nose","rail_tail"}) {
