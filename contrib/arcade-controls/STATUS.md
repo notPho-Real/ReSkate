@@ -57,6 +57,50 @@ stripping the five observation insertions reproduces the public package.
   activation. This resolves the observed AC26 feedback gap without changing
   gameplay timing or relaxing freshness/physical thresholds.
 
+* **Casper Flip accepted:** exact original X/Y entry and X/X exit; **5.167
+  seconds / 162 physical balance samples**, ten fresh renderer frames through
+  the complete 0.6-second flip, successor Manual, ascending native Kickflip,
+  supported landing and a new **60-point native bank (40 + 20)**. All **10,598**
+  controller records retained. Sampled native video shows held Casper, body
+  lift and board flip, return to Manual with stable HUD, and airborne follow-up.
+  Initial entry animation is covered by retained AC23 evidence; custom model
+  points are excluded from native scoring.
+* **Natural vert return evidenced:** genuine AIR followed by **6.397 seconds**
+  of supported riding (174 qualified four-wheel samples). A later wipeout
+  occurred 1.31 seconds after the recipe ended, after coasting far beyond the
+  landing area; its cause is unproven and the entire passive tail is not
+  accepted as clean. Capture **11,199/11,199**; no LT/RT input.
+* **Airborne rotation failed:** original LB was held in authenticated AIR, but
+  the returned stick remained neutral throughout. Full sampled yaw confirms
+  no hidden half/full turn: maximum excursion **4.28° board / 18.80° hips**,
+  with unchanged fakie state. Camera observations (329), ascending Kickflip and
+  a new **114-point native bank** passed independently; post-180 interpretation
+  remains unverified. Capture **10,598/10,598**, clean focus-triggered OFF.
+* **LT Level Out executed once:** original LT, matching native AIR owner/frame,
+  qualified claim, complete clearance query and SDK motion submission within
+  the original deadline. Physical velocity and board pitch changed; the board
+  then caught the ramp lip in native state 404 (Nose Blunt Stall), without a
+  four-wheel ground landing. Capture **11,196/11,196**, no replay or pre-OFF
+  cancellation. This proves actuation, not the required complete return.
+  The following RT setup refused the stationary stall because its reset admits
+  only riding/off-board states; RT input was withheld. Reset recovery is a
+  test-runner issue distinct from the Level Out landing limitation.
+* **Repeatability remains blocked:** two observer defects were isolated and
+  corrected without changing runtime or physical limits: an irrelevant torn
+  hips read before measurement, and omission of an authentic earlier state101
+  entry-gate sample. A subsequent complete-evidence trial still failed genuine
+  Manual admission: physical Revert passed **167.64° / 157.32°**, but the first
+  ground return had Manual intent 0 and both-truck contact. The identical
+  original gesture produced no replacement native right-stick pressure.
+  The retained program sequence advances to the recognized terminal input,
+  localizing the failure after recognition and before native balance preparation;
+  the precise refusal remains under investigation.
+
+Casper Flip receipt SHA-256:
+`b4d7522bc8e506b4d12542a214ef28304c57b87c264a947bbcddabae566f2963`.
+Camera/rotation receipt SHA-256:
+`611e2dbf4ee32d23b95262574ef3a1a9866aeb2082a9c31d203dad59f3eb3653`.
+
 First complete-line receipt SHA-256:
 `0dcf27d7aed6c14e11d77724f85a46ad93050730267be520cdb8ea6b079724ff`.
 The first repeat retained all **11,198** controller records but never became
@@ -76,8 +120,8 @@ every measured turn row still requires stable hips, and owner, stance, maximum
 sample gap, rotation and physical-support thresholds remain unchanged. The
 accepted first result reproduces exactly and eight negative controls pass.
 
-Repeatability, LT/RT Level Out, qualified airborne rotation, grind continuation,
-Casper Flip and lifecycle regressions remain in progress. The accepted AC26
+Repeatability, LT/RT Level Out, qualified airborne rotation, grind continuation
+and lifecycle regressions remain in progress. The accepted AC26
 Manual/Pivot line and AC23 Wallplant/Casper evidence remain preserved.
 Direct grounded Switch remains deferred. This is an experimental fork candidate;
 the accepted updater and upstream repository are unchanged.
