@@ -28,10 +28,11 @@ gameplay remains OFF, and physical admission thresholds are unchanged.
 
 ## Current regression — AC29, 2026-12-05
 
-**Not owner-ready.** The exact development diagnostic from `704c8601`, DLL
+**Not owner-ready; AC29 closed and exactly restored.** The development diagnostic
+from `704c8601`, DLL
 `fa8ab9363c874d8cd08b60b6da6bc6efd69238ca9106c20030666665923ec7ca`,
-is installed and its mapped image is verified. The unchanged standalone Luau
-observer package `801fb8ea1c48770d16d313798ac79cca06428af0c5697adda213723965a0259d`
+was installed and its mapped image verified for this session. The unchanged
+standalone Luau observer package `801fb8ea1c48770d16d313798ac79cca06428af0c5697adda213723965a0259d`
 loaded successfully. Historical C++ gameplay remains OFF.
 
 * **Airborne rotation failure reproduced with a causal witness.** The fresh
@@ -62,7 +63,7 @@ loaded successfully. Historical C++ gameplay remains OFF.
   The correction is not installed or native-accepted yet. It is committed as
   `c3a91cf2ed103e5451d9397aa4f6b4ad302fd3f1`;
   [full integration CI 47509771735](https://github.com/notPho-Real/ReSkate/actions/runs/47509771735)
-  is in progress. No new DLL is installed during the remaining AC29 checks.
+  is still pending. No new DLL was installed during AC29.
 * **LT Level Out:** original LT reached native action 201 and was exclusively
   claimed for its flight. All **72 clearance probes** passed before native motion
   submission. The physical trace contains **46 AIR samples**, peak height
@@ -115,7 +116,32 @@ not to the newly integrated shoulder correction.
 Diagnostic receipt SHA-256:
 `4585b3586fe43fa8493d11585bca3651d6507fd7a772b8456768953e2516f6a6`.
 The exact `704c8601` development CI/artifact identities are retained below.
-The AC29 session remains active under exclusive Core ownership.
+
+**No actual grind trial occurred.** The owned rail reached its authenticated
+asset, transform, generation/revision and stationary reset. The development-only
+geometry diagnostic armed, but its sampling gate still requires historical C++
+Arcade mode to be enabled. With that mode correctly OFF, it timed out with zero
+samples. This is an observer limitation, not a demonstrated rail geometry or
+playability defect. The 129-ray diagnostic remains unverified; it is not a
+substitute for actual native rail contact, traversal, pop, Flip, landing and bank
+acceptance. Historical C++ mode was not enabled to bypass the gate.
+
+**AC29 closed normally and was exactly restored.** The owned rail was removed
+before closure (generation 8, revision 10 to 12, then absent). Original source
+`7c2cd2576b468baa6110f87058108fcf71fe6a6a` and DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`
+were restored, along with exact current files, preferences and plugin metadata;
+the score pack is unchanged and the test plugin is absent. All **257 rollback
+sets**, including every prior set, remain intact. Game and launcher processes
+are stopped and AC29 transport authority is revoked. The pending `c3a91cf2`
+correction has not been installed or native-accepted.
+
+| Closure evidence | SHA-256 |
+| --- | --- |
+| Owned rail cleanup | `460c31b95f3bab58d693158ea3dd1da17fe0f20f4f4487a1f9b183a0eca62b49` |
+| Exact restoration | `7bff66a0eaaa9f9cea2b6153e0d4589e6a5eeef6612a5ec09ee9b8468baef9de` |
+| Final preservation | `91e6596060a942bc13630fab0c4965ad42ee5269150b69ac2f0a118d1cddc853` |
+| Closed session | `876a75f92c0ceab1c8539a87c49876ac6bf610228eba89b0954e10b7842c8ee5` |
 
 ## Previous regression — AC28, 2026-12-05
 
