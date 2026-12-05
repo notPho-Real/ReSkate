@@ -3,7 +3,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(control_mod "${PROJECT_SOURCE_DIR}/contrib/arcade-controls/mod")
 add_executable(dingosdk_control_plugin_vm "${control_mod}/Test/luau_test.cpp")
 target_link_libraries(dingosdk_control_plugin_vm PRIVATE dingosdk_luau)
-foreach(policy setup push binding manual camera ramp landing takeoff wallplant casper)
+foreach(policy setup push binding manual camera ramp landing takeoff wallplant casper transfer)
     add_executable(dingosdk_control_${policy}_reference "${control_mod}/Test/${policy}_reference.cpp")
     target_include_directories(dingosdk_control_${policy}_reference PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME control_plugin_${policy} COMMAND "${Python3_EXECUTABLE}" -I -B
