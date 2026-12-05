@@ -3541,6 +3541,10 @@ int main(){
             rule.pattern.steps[1]={input::ControlSource::buttons,static_cast<std::int16_t>(17-prefix),input::ControlEdge::press};
             value.rules.push_back(rule);
         }
+        auto malformed=value;malformed.rules[0].pattern.count=1;
+        check(!program::configure("board",malformed,100).empty(),"actual native configure rejects a one-press board action");
+        auto uncaptured=value;uncaptured.capture_buttons=0x8200;
+        check(!program::configure("board",uncaptured,100).empty(),"actual native configure rejects an uncaptured board source");
         check(program::configure("board",value,100).empty(),"board rules configure on the existing journal");
         input::PadOutput pad{};program::observe(0,pad,100,true);
         fixture::step(101,rate);pad.buttons=static_cast<std::uint16_t>(1u<<first);

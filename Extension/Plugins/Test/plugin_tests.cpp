@@ -8150,6 +8150,54 @@ void plugins_compile_bounded_input_programs() {
             "semantic flip names retain their typed native action");
     }
     }
+    {
+        const auto board_definition=definition+R"(
+            local function board_definition()
+                local d=definition();d.capture_buttons=0x9300;d.capture_axes=12;d.control_order={8,9,12}
+                d.air_sticks={
+                    {control=8,x=-31783,y=0,prepare_control=12,preparation_ms=250,neutral_delay_ms=120,cancel_controls=0x30230},
+                    {control=9,x=31783,y=0,prepare_control=12,preparation_ms=250,neutral_delay_ms=120,cancel_controls=0x30130},
+                }
+                d.rules={}
+                for _,pair in {{8,9},{9,8}} do
+                    table.insert(d.rules,{action="board_interaction",context="grounded",window_ms=400,
+                        steps={{source="button",code=pair[1],edge="press"},
+                            {source="button",code=pair[2],edge="press"}}})
+                end
+                return d
+            end
+        )";
+        TestEnvironment board_environment;Host board_host(board_environment,Side::client);
+        board_host.apply({script("board_program",board_definition+R"(
+            assert(reskate.input.program(board_definition()))
+            local uncaptured=board_definition();uncaptured.capture_buttons=0x9200
+            assert(not pcall(reskate.input.program,uncaptured))
+            local malformed=board_definition();malformed.rules[1].steps[1].edge="held"
+            assert(not pcall(reskate.input.program,malformed))
+            local competing=board_definition();competing.rules[1].action="kickflip"
+            assert(not pcall(reskate.input.program,competing))
+        )",R"("input.write","skater.control")")});
+        running(board_host,"board_program",board_environment);
+        const auto& parsed=board_environment.fake.input_program;
+        check(board_environment.fake.input_program_writes==1 && parsed && parsed->rules.size()==2 &&
+            parsed->air_sticks.size()==2 && parsed->rules[0].action==dingosdk::control_program::Action::board_interaction &&
+            parsed->rules[1].action==dingosdk::control_program::Action::board_interaction &&
+            parsed->rules[0].pattern.required_tags==2 && parsed->rules[0].pattern.window_ms==400 &&
+            parsed->rules[0].pattern.steps[0].code==8 && parsed->rules[0].pattern.steps[1].code==9 &&
+            parsed->rules[1].pattern.steps[0].code==9 && parsed->rules[1].pattern.steps[1].code==8,
+            "board API preserves both original shoulder orders and only its shared air-stick exemption");
+        for(const auto permissions:{R"("input.write")",R"("skater.control")",""}) {
+            TestEnvironment denied_environment;Host denied(denied_environment,Side::client);
+            denied.apply({script("denied_board",board_definition+R"(
+                assert(not pcall(reskate.input.program,board_definition()))
+                assert(not pcall(reskate.input.program,nil))
+                assert(not pcall(reskate.input.program_status))
+            )",permissions)});
+            running(denied,"denied_board",denied_environment);
+            check(!denied_environment.fake.input_program_writes && !denied_environment.fake.input_program_reads,
+                "board configuration release and status retain both existing session permissions");
+        }
+    }
     for(const auto action:{"rail_align","rail_nose","rail_tail"}) {
         TestEnvironment rail_environment;
         Host rail_host(rail_environment,Side::client);
