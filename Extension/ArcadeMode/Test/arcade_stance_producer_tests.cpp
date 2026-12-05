@@ -1,5 +1,22 @@
 // Exercise the actual native adapter with a fake original setter. No game,
 // hook installation or synthetic stance transition is involved.
+// Observe only test-fixture float reads; production uses its unchanged memory API.
+// The overload delegates every read and can alter one returned snapshot for the
+// deterministic torn-read case. It never changes the fixture's native memory.
+#include "Engine/Core/Platform/memory.h"
+namespace steering_fixture {
+std::uintptr_t watched{};
+unsigned reads{};
+bool torn{};
+}
+namespace dingosdk::memory {
+inline bool peek(std::uintptr_t at,float& value) noexcept {
+    const bool result=peek<float>(at,value);
+    if(at==steering_fixture::watched && result && ++steering_fixture::reads==2 && steering_fixture::torn)
+        value+=.25f;
+    return result;
+}
+}
 #include "Extension/ArcadeMode/arcade_native_stance.cpp"
 #include <cstdlib>
 #include <chrono>
@@ -76,13 +93,18 @@ void physical_source_checks() {
     const auto put=[](auto& bytes,std::size_t at,const auto& value){std::memcpy(bytes.data()+at,&value,sizeof(value));};
     namespace push=dingosdk::game::build::v20260929::push_frame;
     namespace actions=dingosdk::game::build::v20260929::riding_actions;
-    // One owned image range covers both producer contracts; no unrelated host
-    // address is borrowed when the actual adapter checks its new action reader.
-    std::vector<unsigned char> push_image(push::update-actions::update+push::update_prefix.size());
-    const auto image_base=address(push_image)-actions::update;
-    put(push_image,push::increment-actions::update,push::increment_prefix);
-    put(push_image,push::update-actions::update,push::update_prefix);
-    for(const auto& pin:actions::contracts)put(push_image,pin.rva-actions::update,pin.bytes);
+    namespace steering=dingosdk::game::build::v20260929::riding_steering;
+    // Own every checked byte window rather than borrowing addresses outside
+    // the fixture when the actual production reader authenticates its inputs.
+    constexpr auto image_begin=steering::contracts.front().rva;
+    std::uintptr_t image_end=push::update+push::update_prefix.size();
+    for(const auto& pin:steering::contracts)image_end=std::max(image_end,pin.rva+pin.bytes.size());
+    std::vector<unsigned char> push_image(image_end-image_begin);
+    const auto image_base=address(push_image)-image_begin;
+    put(push_image,push::increment-image_begin,push::increment_prefix);
+    put(push_image,push::update-image_begin,push::update_prefix);
+    for(const auto& pin:actions::contracts)put(push_image,pin.rva-image_begin,pin.bytes);
+    for(const auto& pin:steering::contracts)put(push_image,pin.rva-image_begin,pin.bytes);
     owner={image_base,0x20000,address(core_bytes),address(context_bytes),address(rig_bytes)};
     image=image_base; // This fixture owns both code fingerprints and native body allocations.
     put(context_bytes,push::board_axis,std::array<float,3>{0,0,1});
@@ -92,7 +114,7 @@ void physical_source_checks() {
     put(context_bytes,push::fallback_speed,4.f);
     put(context_bytes,push::forward_speed,4.f);
     namespace a=dingosdk::game::build::v20260929::animation_values;
-    std::vector<unsigned char> action_provider(0x40),action_model(0x80),action_config(0x300),
+    std::vector<unsigned char> action_provider(0x40),action_model(0x80),action_config(0x450),
         push_property(0xb0),trick_property(0xb0),push_values(0x740),trick_values(0x740);
     const auto configuration=address(action_config)+actions::guid_prefix;
     put(core_bytes,a::provider,address(action_provider));put(core_bytes,a::model,address(action_model));
@@ -112,6 +134,20 @@ void physical_source_checks() {
         put(action_model,a::pages+i*sizeof(std::uintptr_t),address(values));
         put(values,a::occupied,std::uint32_t{1}<<8);
     }
+    std::array<std::vector<unsigned char>,4> steering_properties;
+    for(unsigned i=0;i<steering_properties.size();++i) {
+        auto& property=steering_properties[i];property.resize(0xb0);
+        const auto descriptor=address(property)+steering::guid_prefix;
+        put(action_config,steering::guid_prefix+steering::config_fields[i],descriptor);
+        put(property,0,steering::property_guids[i]);
+        put(property,steering::guid_prefix+effects::asset_compartment,std::uint16_t{5});
+        put(property,steering::guid_prefix+a::type,image_base+(i==3?a::bool_type:a::float_type));
+        put(property,steering::guid_prefix+a::secondary_type,image_base+(i==3?a::bool_secondary:a::float_secondary));
+    }
+    put(context_bytes,steering::turning,-.75f);put(context_bytes,steering::damping,.25f);
+    put(context_bytes,steering::hard_turn,.5f);put(context_bytes,steering::kickturn_override,-.125f);
+    steering_fixture::watched=owner.context+steering::turning;
+    steering_fixture::reads=0;steering_fixture::torn=false;
     put(core_bytes,a::frame_source,address(packet));put(core_bytes,a::state_root,address(state_root));
     put(state_root,a::export_state,address(exported));
     put(packet,a::frame_flags,std::array<std::uint8_t,5>{0,0,0,1,0});
@@ -253,6 +289,28 @@ void physical_source_checks() {
     check(frame.push_frame && frame.push_frame->follows(frame.physical.travel_velocity) &&
           frame.push_frame->requested_speed==6.98f && !frame.interpretation_authoritative && !frame.verified_consumers,
           "actual original-physics adapter retains push inputs without granting consumer acceptance");
+    check(frame.steering && cached && cached->steering==frame.steering &&
+          frame.steering->core==owner.core && frame.steering->context==owner.context &&
+          frame.steering->config==configuration && frame.steering->turning==-.75f &&
+          frame.steering->damping==.25f && frame.steering->hard_turn==.5f &&
+          frame.steering->kickturn_override==-.125f && steering_fixture::reads==2,
+          "one original physics callback reads steering once with its repeated-snapshot guard");
+    const auto cached_steering=frame.steering;
+    put(context_bytes,steering::turning,.875f);
+    for(unsigned poll=0;poll<3;++poll) {
+        const auto duplicate=native_port.frame(owner,native,100+poll);
+        check(duplicate.steering==cached_steering && duplicate.native==native &&
+              duplicate.owner==frame.owner && steering_fixture::reads==2 &&
+              !duplicate.interpretation_authoritative && !duplicate.verified_consumers &&
+              !native_port.operations().interpretation && !available(),
+              "input polls preserve steering owner/time/value without reading memory or granting RT");
+    }
+    put(context_bytes,steering::turning,-.75f);
+    check(!native_port.frame(owner,native,100+InputTiming::native_sample_lease_ms+1).steering,
+          "steering expires with its original physical sample");
+    auto foreign_steering_owner=owner;++foreign_steering_owner.entity;
+    check(!native_port.frame(foreign_steering_owner,native,100).steering,
+          "steering cannot cross the cached local owner identity");
     check(frame.physical.rigid_body_pose_known && frame.physical.board_reference_known &&
           frame.physical.hips_axis_z==std::array<float,3>{0,0,1} &&
           frame.physical.board_up==std::array<float,3>{0,1,0} &&
@@ -335,6 +393,7 @@ void physical_source_checks() {
     tick(owner.base,true);
     ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;
     ++cleanup.physics_step;cleanup.sampled_at=landing.sampled_at;
+    const auto paired_steering_reads=steering_fixture::reads;
     observe_physics(owner,landing,true,1.f/60,MotionCleanupProof{cleanup});
     const auto paired=native_port.frame(owner,landing,landing.sampled_at);
     check(paired.pose_clock==StancePoseClock{9,1001,landing.sampled_at} &&
@@ -347,6 +406,11 @@ void physical_source_checks() {
           clean_frame.owner.board==paired.owner.board && !clean_frame.enabled && !clean_frame.gameplay &&
           clean_frame.board_contact && clean_frame.board_contact->observed_step==1001,
           "cleanup frame keeps its own actual contact and body observation without input authority");
+    check(paired.steering && clean_frame.steering==paired.steering &&
+          steering_fixture::reads==paired_steering_reads+2 &&
+          paired.native.physics_step==landing.physics_step && clean_frame.native.physics_step==cleanup.physics_step &&
+          paired.native.sampled_at==clean_frame.native.sampled_at,
+          "one original steering read feeds both owned caches without renaming their independent clocks");
     const auto paired_subscription=contact_subscription;
     ++landing.generations.owner;++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;
     ++cleanup.physics_step;cleanup.sampled_at=landing.sampled_at;
@@ -403,6 +467,34 @@ void physical_source_checks() {
         observe_physics(owner,landing,true,1.f/60);
         return native_port.frame(owner,landing,landing.sampled_at);
     };
+    // Run each steering refusal through the actual original-physics producer.
+    // Repairing memory or polling cannot fill a missing cached observation.
+    for(unsigned fault=0;fault<4;++fault) {
+        steering_fixture::reads=0;steering_fixture::torn=fault==2;
+        if(fault==0)put(action_config,steering::guid_prefix+steering::config_fields[0],std::uintptr_t{});
+        if(fault==1)put(steering_properties[0],0,steering::property_guids[1]);
+        if(fault==3)put(context_bytes,steering::turning,std::numeric_limits<float>::infinity());
+        const auto unavailable=advance_actions();
+        check(!unavailable.steering && unavailable.physical.rigid_body_pose_known &&
+              !unavailable.interpretation_authoritative && !unavailable.verified_consumers &&
+              !native_port.operations().interpretation && !available(),
+              "missing foreign torn or nonfinite steering refuses only its observation and grants no authority");
+        if(fault==2)check(steering_fixture::reads==2,
+                         "actual original callback rejects unequal repeated steering reads");
+        steering_fixture::torn=false;
+        put(action_config,steering::guid_prefix+steering::config_fields[0],
+            address(steering_properties[0])+steering::guid_prefix);
+        put(steering_properties[0],0,steering::property_guids[0]);
+        put(context_bytes,steering::turning,-.75f);
+        const auto reads=steering_fixture::reads;
+        check(!native_port.frame(owner,landing,landing.sampled_at).steering && steering_fixture::reads==reads,
+              "repaired native memory cannot replace unavailable steering during input polling");
+        observe_physics(owner,landing,true,1.f/60);
+        check(!native_port.frame(owner,landing,landing.sampled_at).steering,
+              "duplicate original callback cannot replace unavailable steering for the same physics token");
+        check(advance_actions().steering.has_value(),
+              "only a fresh original successor can publish repaired steering");
+    }
     check(!advance_actions().competing_action,
           "actual port admits only an observed idle native action state");
     put(push_values,8,std::uint8_t{1});
@@ -556,6 +648,7 @@ void physical_source_checks() {
                    !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at) &&
                    !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),
                    "unowned OFF releases contacts and both original observer caches");
+    steering_fixture::watched=0;steering_fixture::torn=false;
     native_contacts::test_snapshot={};owner=saved_owner;drive_reader=saved_drive_reader;image=saved_image;
     }
 }

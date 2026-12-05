@@ -6,6 +6,7 @@
 #include "Engine/Game/Skater/native_riding_targets.h"
 #include "Engine/Game/Skater/native_push_frame.h"
 #include "Engine/Game/Skater/native_riding_actions.h"
+#include "Engine/Game/Skater/native_riding_steering.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
 #include <array>
 #include <cmath>
@@ -30,6 +31,8 @@ struct NativeRidingPose {
     std::optional<NativePushFrame> push_frame;
     // Whole native action ownership on this same original physics observation.
     std::optional<NativeRidingActions> actions;
+    // Cached steering inputs on this same physics sample, never turn success.
+    std::optional<NativeRidingSteering> steering;
     std::optional<NativeAnimationRootFrame> animation_root_frame;
 };
 // Only call in the original local physics step after skater_physics::start has

@@ -4034,3 +4034,27 @@ S43 contains about2687ms of contiguous whole-Push observations, with exit after
 withdrawal. It does not establish a sufficient cleanup budget under continued
 ownership. S44 must still test native action exit and the opposite transaction
 inside its existing5000ms diagnostic bound. No diagnostic or Core code changed.
+
+### Cached steering input ownership
+
+The ordinary-ground path4834EE0 calls4839AC0, whose Turning path reaches4742AC0
+through47455E0. It consumes context1844 Turning and1870 HardTurn; a nonzero1874
+override replaces the computed scalar before47DF3D0. Producer1005200 selects
+Turning sign from backwards timer5E0 independently of the paired stance flags.
+The override is cleared before the conditional Balance/IsInKickTurn path.
+47DF3D0 filters into the board holder and writes board-physics26B0/26B4; final
+world response and producer-phase ordering remain unqualified.
+
+A general read-only reader now authenticates the configured local owner,
+provider/model, configuration and four descriptor GUID/type bindings, plus28
+supported-build byte windows. It double-reads finite cached Turning, Damping,
+HardTurn and override values. It does not read live graph cells, claim source-view
+provenance or infer the earlier sign selection from a current backwards timer.
+
+The existing original-physics observer caches this optional result with its
+owner/step/time. Input and animation polling only copy it. Missing, foreign,
+torn or stale evidence remains unavailable and never grants interpretation.
+The actual orientation target passes6802 and actual production adapter574 strict
+ASan/UBSan checks. Independent review found no concrete defect. No new hook,
+write, diagnostic protocol or production gate was added. Windows and native
+validation of these later changes remain pending.

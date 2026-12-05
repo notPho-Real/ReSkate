@@ -4,6 +4,7 @@
 #include "Engine/Game/Skater/native_riding_publication.h"
 #include "Engine/Game/Skater/native_push_frame.h"
 #include "Engine/Game/Skater/native_riding_actions.h"
+#include "Engine/Game/Skater/native_riding_steering.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
 #include <array>
 #include <cmath>
@@ -167,6 +168,8 @@ struct StanceTransactionFrame {
     std::optional<NativeRidingPublication> publication{};
     std::optional<NativePushFrame> push_frame{};
     std::optional<NativeRidingActions> actions{};
+    // Optional cached inputs share native owner/step/time; no interpretation authority.
+    std::optional<NativeRidingSteering> steering{};
     StancePushRoutingObservation push_routing{};
     std::optional<NativeAnimationRootFrame> animation_root_frame{};
     std::optional<StanceBoardContactObservation> board_contact{};

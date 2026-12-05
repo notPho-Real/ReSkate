@@ -9,6 +9,7 @@
 #include <limits>
 #include "Engine/Game/Skater/native_push_frame.h"
 #include "Engine/Game/Skater/native_riding_actions.h"
+#include "Engine/Game/Skater/native_riding_steering.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
 #include "Engine/Game/Skater/native_pose_root_rotation.h"
 #include "Extension/ArcadeMode/arcade_stance_profile.h"
@@ -491,7 +492,102 @@ void native_riding_action_inputs() {
         []{return true;},base,core));
 }
 
+
+void native_riding_steering_inputs() {
+    namespace r=game::build::v20260929::riding_steering;
+    namespace b=game::build::v20260929::rigid_bodies;
+    namespace e=game::build::v20260929::effects;
+    constexpr std::uintptr_t base=0x140000000,core=0x10000,context=0x20000,
+        provider=0x30000,model=0x40000,config=0x50000;
+    const auto fixture=[&](bool tagged) {
+        Memory memory;
+        for(const auto& pin:r::contracts)memory.put(base+pin.rva,pin.bytes);
+        memory.put(core+b::core_context,context);
+        memory.put(core+layout::provider,provider);memory.put(core+layout::model,model);
+        memory.put(provider+layout::input,config|(tagged?std::uintptr_t{4}:0));
+        memory.put(config-r::guid_prefix,r::config_guid);
+        for(unsigned i=0;i<4;++i) {
+            const std::uintptr_t descriptor=0x60000+i*0x1000;
+            memory.put(config+r::config_fields[i],descriptor|(tagged?std::uintptr_t{4}:0));
+            memory.put(descriptor-r::guid_prefix,r::property_guids[i]);
+            memory.put(descriptor+e::asset_compartment,std::uint16_t{5});
+            memory.put(descriptor+layout::type,base+(i==3?layout::bool_type:layout::float_type));
+            memory.put(descriptor+layout::secondary_type,base+(i==3?layout::bool_secondary:layout::float_secondary));
+        }
+        memory.put(context+r::turning,-.75f);memory.put(context+r::damping,.25f);
+        memory.put(context+r::hard_turn,.5f);memory.put(context+r::kickturn_override,-.125f);
+        return memory;
+    };
+    for(bool tagged:{false,true}) {
+        auto memory=fixture(tagged);
+        const auto read=[&](auto at,auto& out){return memory.read(at,out);};
+        const auto get=[&]{return read_native_riding_steering(read,[]{return true;},base,core,context);};
+        const auto result=get();
+        check(result && result->core==core && result->context==context &&
+            result->provider==provider && result->model==model && result->config==config);
+        check(result->turning==-.75f && result->damping==.25f &&
+            result->hard_turn==.5f && result->kickturn_override==-.125f);
+        // Neither a current graph value nor a current backwards timer is part
+        // of this cached snapshot. Opposed/override inputs remain observable.
+        const auto original=memory;
+        for(float turning:{-1.f,0.f,1.f,std::numeric_limits<float>::max()}) {
+            memory=original;memory.put(context+r::turning,turning);
+            const auto value=get();check(value && value->turning==turning);
+        }
+        memory=original;
+        for(unsigned lose_at=1;lose_at<=4;++lose_at) {
+            unsigned visits{};
+            check(!read_native_riding_steering(read,[&]{return ++visits<lose_at;},base,core,context));
+        }
+        check(!read_native_riding_steering(read,[]{return true;},base,core,context+8));
+        check(!read_native_riding_steering(read,[]{return true;},base,core+8,context));
+        check(!read_native_riding_steering(read,[]{return true;},base+1,core,context));
+        for(const auto& [at,bytes]:original.cells) {
+            (void)bytes;memory=original;memory.cells.erase(at);check(!get());
+        }
+        for(const auto& pin:r::contracts) {
+            memory=original;auto bytes=pin.bytes;bytes[0]^=1;
+            memory.put(base+pin.rva,bytes);check(!get());
+        }
+        for(auto field:{r::turning,r::damping,r::hard_turn,r::kickturn_override})
+            for(float value:{std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),
+                             -std::numeric_limits<float>::infinity()}) {
+                memory=original;memory.put(context+field,value);check(!get());
+            }
+        for(unsigned i=0;i<4;++i)for(unsigned fault=0;fault<5;++fault) {
+            memory=original;const std::uintptr_t descriptor=0x60000+i*0x1000;
+            if(fault==0)memory.put(descriptor-r::guid_prefix,r::property_guids[(i+1)%4]);
+            if(fault==1)memory.put(descriptor+layout::type,base+(i==3?layout::float_type:layout::bool_type));
+            if(fault==2)memory.put(descriptor+layout::secondary_type,base+(i==3?layout::float_secondary:layout::bool_secondary));
+            if(fault==3)memory.put(descriptor+e::asset_compartment,std::uint16_t{0xffff});
+            if(fault==4)memory.put(config+r::config_fields[i],std::uintptr_t{0x60000+(i+1)%4*0x1000});
+            check(!get());
+        }
+        memory=original;memory.put(config-r::guid_prefix,NativePropertyGuid{});check(!get());
+        memory=original;memory.put(provider+layout::input,config|std::uintptr_t{2});check(!get());
+        // The entire identity and values are reread. A witnessed change in
+        // any dependency, including tagged pointer identity, refuses the sample.
+        for(const auto& [changed,bytes]:original.cells) {
+            (void)bytes;
+            bool contract{};for(const auto& pin:r::contracts)contract|=changed==base+pin.rva;
+            if(contract)continue;
+            memory=original;unsigned visits{};const auto changed_address=changed;
+            check(!read_native_riding_steering([&](auto at,auto& out) {
+                if(at==changed_address && ++visits==2)memory.cells[at][0]^=1;
+                return memory.read(at,out);
+            },[]{return true;},base,core,context));
+        }
+        memory=original;unsigned visits{};
+        check(!read_native_riding_steering([&](auto at,auto& out) {
+            if(at==provider+layout::input && ++visits==2)
+                memory.put(at,config|(tagged?std::uintptr_t{0}:std::uintptr_t{4}));
+            return memory.read(at,out);
+        },[]{return true;},base,core,context));
+    }
+}
+
 int main(){
+    native_riding_steering_inputs();
     native_riding_action_inputs();
     pose_root_rotations();animation_root_frames();
     native_push_frames();

@@ -127,6 +127,7 @@ struct NativeStancePort {
             result.physical.native_support=stance_riding_support(skater,native,*pose,result.board_contact,now);
             result.push_frame=pose->push_frame;
             result.actions=pose->actions;
+            result.steering=pose->steering;
             result.competing_action=!pose->actions || pose->actions->classification_held();
             result.animation_root_frame=pose->animation_root_frame;
         }
@@ -893,6 +894,10 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
         // replace it or renew an unavailable observation.
         pose->actions=read_native_riding_actions([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core);
+        // Steering is observed once here with the original physics cache.
+        // Input/animation consumers only copy it; it grants no interpretation.
+        pose->steering=read_native_riding_steering([](auto at,auto& value){return memory::peek(at,value);},
+            current,skater.base,skater.core,skater.context);
         pose->push_frame=read_native_push_frame([](auto at,auto& value){return memory::peek(at,value);},
             current,skater.base,skater.core,skater.context);
         pose->animation_root_frame=read_native_animation_root_frame([](auto at,auto& value){return memory::peek(at,value);},
