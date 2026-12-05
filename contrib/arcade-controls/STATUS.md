@@ -26,6 +26,28 @@ Full integration CI passed for `5d4041d8`; changed-candidate native verification
 is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
+## Corrections awaiting native validation
+
+Source through `37410597` fixes two demonstrated input-lifecycle defects:
+
+* The pending shoulder path accepts only the authenticated released Ollie/Nollie
+  it already owns while that native gesture finishes. An exact delayed original
+  callback cannot cancel the edge merely because its publication clock predates
+  the input. The original 150 ms bound, native permissions and current-frame
+  output requirements remain unchanged; the right-stick gesture is untouched.
+* Luau advances past an unowned A edge with unavailable original context without
+  selecting a trick or shutting down the whole program. Owned setup failures,
+  lost history and actual controller/rider revocation still fail closed.
+
+The composed C++ suite passes **100,605 release / 101,226 dev checks** under
+AddressSanitizer/UndefinedBehaviorSanitizer and warnings as errors, including
+both shoulders and Ollie/Nollie at 30/60/120 Hz. The complete existing Luau
+composition suite passes, including the retained completed-Ollie-to-rail-input
+sequence. Both new regression cases fail against their preceding implementation.
+These fixes have **not** received native acceptance. The next development build
+also records bounded rejected rail-pop context to distinguish admission failure
+from observer publication without changing native eligibility.
+
 ## Current regression — AC30, 2026-12-05
 
 **Not owner-ready; AC30 closed and exactly restored.** Exact source
@@ -94,6 +116,7 @@ processes are stopped.
 
 | Closure evidence | SHA-256 |
 | --- | --- |
+| Immutable session closure | `abe099286d22587a8a72d0de499c8f9edb36daae850eafa668a1bd2340b4dc2e` |
 | Owned rail removed | `0dad4c8f8533bd5db1ae9ab7443fd7ebccaf7cac3a712617ce18352235a10af3` |
 | Normal close | `3878d11e4e500e7c661b8890f77ce3c55251551f0d23ea1fd8c53d6a354a78ca` |
 | Exact restoration | `946a73569a6d3bc3c0c7289ff2bc3ee28ca87c179e13a69fcd4040a8b7a87e3d` |
