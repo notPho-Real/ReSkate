@@ -112,6 +112,7 @@ public:
         }
         return turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
     }
+    bool balance_turn_active() const noexcept {return turn_link_.direction!=0;}
     bool support_turn_active() const noexcept {return support_sequence_!=0;}
     bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}

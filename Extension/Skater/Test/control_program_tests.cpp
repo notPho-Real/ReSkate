@@ -1974,12 +1974,20 @@ int main(){
                 // do not reject or claim completion at the first wheel return.
                 fixture::body_angle=initial+pi*std::min(1.f,static_cast<float>(i)*1.5f/static_cast<float>(rate));
                 publish(at,i<rate/2?101:100,nose?0x8000:0x4000);
+                // A native turn can change before its action publication
+                // catches up. The authenticated transport owner and original
+                // physics remain intact; AC24 motivates this regression.
+                fixture::action_published=i!=std::max(1u,rate/8);
                 // Held RT and changed LS cannot create another command or
                 // change the direction already chosen by its original edge.
                 program::observe(0,rt,at,true);
                 check(program::hold("test",program::Hold::balance,true,at,balance_identity.input_sequence).empty(),
                     "same original balance renewal continues through native turn ownership");
                 masked=rt;program::mask(0,masked);
+                fixture::action_published=true;
+                if(i==std::max(1u,rate/8))
+                    check(masked.left_x || masked.left_y,
+                        "an already owned turn survives a bounded action-publication gap");
                 const auto turn_balance=program::status("test")->balance;
                 check(turn_balance.holding && turn_balance.episode==balance_identity.episode &&
                     turn_balance.input_sequence==balance_identity.input_sequence && masked.right_y==(nose?20000:-20000),

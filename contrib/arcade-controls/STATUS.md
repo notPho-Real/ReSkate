@@ -1,6 +1,51 @@
 # Arcade Controls integration status
 
-## Current native checkpoint — AC23, 2026-12-04
+## Current regression — AC24, 2026-12-04
+
+**Not owner-ready. AC23 Wallplant and Casper acceptance remains preserved.**
+AC24 exercised the standalone Manual/Pivot chain on the same green
+`4796856a17697ea442209ad3bf6dbfa96bb42b51` runtime and package identified below,
+with historical C++ gameplay OFF.
+
+* **Verified:** 130 consecutive physical Manual samples over **3.444 seconds**,
+  maximum gap 69.3 ms. All **10,598** expected controller records retained and
+  drained, complete ordinals, zero drops/overflow.
+* **Failed:** original RT began the native turn trajectory, but its final
+  controller output stopped after **140 ms**, before the bottom/crossing
+  portion. Native state 101 appeared, but no physical 180 completed; support
+  returned to both trucks. The continuing-Manual gate withheld Ollie and Flip.
+  This is not a Pivot or compound-bank pass.
+* **Source correction:** the production fixture reproduces cancellation when
+  the live action is temporarily uncorrelated with original physics. An already
+  admitted balance turn now retains its bounded output using the existing
+  authenticated original-owner frame. New requests remain blocked; missing
+  action evidence cannot acknowledge successor delivery. Freshness, actor
+  conflicts, physical cancellation and OFF remain enforced.
+* **Offline verification:** the new regression fails before the correction and
+  passes afterward across both stance directions, both balances and 30/60/120 Hz.
+  **89,474 production checks** and all four affected CTest groups pass.
+  Windows compilation and changed-candidate native confirmation remain pending.
+* **Instrumentation:** 474 of 475 independent board/hips reads were valid; the
+  unstable read was rejected. These external observations are non-atomic.
+  Exact native causality of the reproduced publication gap remains to be
+  confirmed. No physics threshold was relaxed.
+* **Runner correction:** balance feedback now runs until the actual 9.2-second
+  Ollie deadline, instead of stopping at seven seconds. Seven focused checks
+  pass; this does not change gameplay timing.
+* **Restoration:** original DLL, settings, preferences, score pack and plugin
+  metadata exactly restored, plugin absent and processes stopped. All **250**
+  rollback sets preserved; Core hardware authority revoked.
+
+Next: compile the ownership correction, validate the same focused Pivot chain,
+then continue the outstanding vert combo and lifecycle regressions. Do not
+repeat AC23 pose acceptance without an affected change.
+
+Trial receipt `2d1d3afab49e2dd04ec441bf4923d52e1bc5e9532effcd6219d962bf40331c91`;
+closure `6ce000f9cbe2e18783f19ee492d49e1e6f0b654628912daf9ba9c2b8749ebb77`;
+final preservation `e3b60b32fce6a29489ead56a95aaab1a72db844439a58446c2996124b4621d58`;
+restore `e451918bef8a0631d4d3a79a7f9ada43050ad0b6337c191584540505842aa16a`.
+
+## Accepted native checkpoint — AC23, 2026-12-04
 
 **Wallplants and Casper are enabled in standalone Luau; historical C++ gameplay
 remained OFF. Both missing pose gates now have native evidence. The complete
