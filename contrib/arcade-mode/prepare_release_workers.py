@@ -6,19 +6,47 @@ import json
 from pathlib import Path
 import re
 import sys
+import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'lab'))
-from release_worker_adapter import jobs, SCENARIOS
+from release_worker_adapter import jobs, SCENARIOS, RELEASE_PREREQUISITES, OBSERVER_PACKAGE_BYTES, compact_comments
 from bind_levelout_worker import bind as bind_levelout
 from repair_balance_gate import repair
+
+
+def reserve_reset_receipt_time(source):
+    matches = [kw.value for n in ast.walk(ast.parse(source))
+               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'ExperimentSession'
+               for kw in n.keywords if kw.arg == 'max_seconds'
+               and isinstance(kw.value, ast.Constant) and kw.value.value == 180]
+    if len(matches) != 1 or matches[0].lineno != matches[0].end_lineno:
+        raise ValueError('Expected one retained 180-second map-reset watchdog')
+    node = matches[0]
+    lines = source.encode().splitlines(keepends=True)
+    line = lines[node.lineno-1]
+    lines[node.lineno-1] = line[:node.col_offset] + b'150' + line[node.end_col_offset:]
+    return b''.join(lines).decode()
 
 
 def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides=None):
     plan = jobs(scenarios)
     overrides = overrides or {}
-    if not set(overrides) <= {job.name for job in plan}:
-        raise ValueError('Override is not a fixed job in this selected plan')
+    if not set(overrides) <= {job.name for job in plan if job.kind == 'trial'}:
+        raise ValueError('Override is not a fixed trial in this selected plan')
+    package = preparation/'grind-casper/rate64/Arcade-Controls-observed-rate64.zip'
+    raw_package = package.read_bytes()
+    if (len(raw_package) != OBSERVER_PACKAGE_BYTES
+            or hashlib.sha256(raw_package).hexdigest() != RELEASE_PREREQUISITES['observer_package_sha256']):
+        raise ValueError('Expected the reviewed rate64 observation package')
+    with zipfile.ZipFile(package) as archive:
+        names = archive.namelist()
+        if len(names) != 40 or len(set(names)) != 40 or any(not name.startswith('arcade-controls/') for name in names):
+            raise ValueError('Unexpected observation package manifest')
+        files = {name.split('/', 1)[1]: hashlib.sha256(archive.read(name)).hexdigest() for name in names}
+    manifest_bytes = (json.dumps(files, indent=2)+'\n').encode()
+    if hashlib.sha256(manifest_bytes).hexdigest() != RELEASE_PREREQUISITES['observer_manifest_sha256']:
+        raise ValueError('Observation file manifest changed')
     trials = {
-        'manual_pivot': observed/'ac25_manual_pivot.template.py',
+        'manual_pivot': observed/'ac25_manual_pivot_feedback-payload.py',
         'casper_flip': preparation/'grind-casper/casper-flip.observed.template.py',
         'natural_return': preparation/'vert/natural_return.template.py',
         'vert_combo': preparation/'vert/vert_combo.template.py',
@@ -48,6 +76,9 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides
         else:
             path = trials[job.scenario]
         raw = path.read_bytes()
+        if (job.kind == 'trial' and job.scenario == 'manual_pivot'
+                and hashlib.sha256(raw).hexdigest() != RELEASE_PREREQUISITES['manual_pivot_input_sha256']):
+            raise ValueError('Expected the latest reviewed Pivot feedback worker')
         source = raw.decode()
         overridden = job.name in overrides
         if not overridden and job.kind == 'trial' and job.scenario in ('manual_pivot', 'casper_flip'):
@@ -73,11 +104,17 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides
             lines=source.encode().splitlines(keepends=True);line=lines[node.lineno-1]
             lines[node.lineno-1]=line[:node.col_offset]+repr(events).encode()+line[node.end_col_offset:]
             source=b''.join(lines).decode()
+        if job.scenario == 'same_map_reset':
+            source = reserve_reset_receipt_time(source)
         ast.parse(source)
+        before_comments = hashlib.sha256(source.encode()).hexdigest()
+        source = compact_comments(source)
         data=source.encode()
         record={'name':job.name,'kind':job.kind,'scenario':job.scenario,
                 'reviewed_override':overridden,
                 'input_sha256':hashlib.sha256(raw).hexdigest(),'template_sha256':hashlib.sha256(data).hexdigest(),
+                'before_comment_compaction_sha256':before_comments,
+                'comment_compaction_ast_and_bytecode_equal':True,
                 'unbound_tokens':sorted(set(re.findall(r'UNBOUND_[A-Z_]+',source))),
                 'requires_owned_rail_receipt':job.scenario=='grind_flip'}
         staged.append((job.name+'.template.py',data,record))
@@ -94,6 +131,8 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides
             with target.open('xb') as stream:stream.write(data)
     manifest={'schema':1,'native_executed':False,'hardware_ready':False,
               'process_and_candidate_binding':'Core existing frozen-worker procedure',
+              'release_prerequisites':RELEASE_PREREQUISITES,
+              'installed_observer_verification':'Core must verify installed files and attest these pins before binding authority',
               'workers':[record for _,_,record in staged]}
     (output/'preparation.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest

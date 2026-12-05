@@ -19,12 +19,30 @@ def run(transport_path, authority_path, checkpoint_path, scenarios, compressed_r
     spec.loader.exec_module(transport)
     if (transport.AUTHORITY_ROOT / 'handoff-authority.json').resolve() != authority_path.resolve():
         raise RuntimeError('Transport and adapter authority paths differ')
-    def checkpoint(rows):
-        checkpoint_path.write_text(json.dumps({'native_acceptance': 'unverified', 'operations': rows}, indent=2)+'\n')
+    latest = []
+    def checkpoint(rows, failure=None):
+        nonlocal latest
+        latest = list(rows)
+        value = {'native_acceptance': 'unverified', 'operations': latest,
+                 'automatic_retry_allowed': False,
+                 'cleanup_required': failure is not None or any(r.get('cleanup_required') for r in rows),
+                 'cleanup_owner': 'Core',
+                 'remote_completion_unknown': any(r.get('remote_completion_unknown') for r in rows)}
+        if failure is not None:
+            value['failure'] = type(failure).__name__ + ': ' + str(failure)[:500]
+            value['next_action'] = ('Core verifies the previous remote worker has finished, then performs '
+                                    'its existing serialized close, restore and preservation checks; no replay.')
+        checkpoint_path.write_text(json.dumps(value, indent=2)+'\n')
     adapter = CoreWorkerAdapter(transport.execute, transport.ROOT,
         lambda: json.loads(authority_path.read_text()), authority['source'], authority['dll_sha256'],
         compressed_receipts=compressed_receipts)
-    return adapter.run(jobs(scenarios), checkpoint)
+    try:
+        return adapter.run(jobs(scenarios), checkpoint)
+    except BaseException as error:
+        # A timeout can leave a remote job finishing its own neutralization.
+        # Never launch cleanup input concurrently or claim the lifecycle tail ran.
+        checkpoint(latest, failure=error)
+        raise
 
 
 if __name__ == '__main__':

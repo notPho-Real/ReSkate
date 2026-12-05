@@ -33,8 +33,16 @@ Preparation and integration (no DLL rebuild):
 
 1. Run `prepare_release_workers.py --preparation <AC25 preparation> --observed
    <AC25 observed> --output <new directory> --rail-setup <Core reviewed setup>`.
-   This copies retained workers, corrects the101 bail predicate, binds signed Level
-   Out predicates and mirrors the RB rotation edge. It refuses changed schedules.
+   This requires the reviewed feedback worker 13810a44 and rate64 observation ZIP 5ba0d7e4
+   (99,907 bytes, full file manifest 8d614567). It refuses the older Pivot template or
+   a different package. Core verifies the installed package after its reviewed
+   unload/reload and copies `RELEASE_PREREQUISITES` into authority's
+   `release_prerequisites` before executing the batch. These pins are prerequisites,
+   not native acceptance. Preparation corrects the 101 bail predicate, binds signed
+   Level Out predicates and mirrors the RB rotation edge. It refuses changed schedules.
+   Comment tokens are removed with exact AST and compiled-code equality; strings,
+   docstrings and line numbers remain intact. Map-reset's inner watchdog is 150s,
+   reserving 30s inside the unchanged 180s outer limit for cleanup and receipt return.
    Select scenarios with repeated `--scenario` to omit unavailable fixtures.
 2. Core binds the emitted templates through its existing process/candidate/fixture
    procedure. Unbound tokens are rejected before the adapter sends any input.
@@ -48,7 +56,20 @@ Preparation and integration (no DLL rebuild):
 4. Core runs `run_release_workers.py --transport <pinned copy> --authority
    <existing handoff-authority.json> --checkpoint <new receipt file>` using the
    same selected scenarios. Existing started/result/uncertain markers prevent
-   replay. The entry point verifies the transport hash before loading it.
+   replay. The entry point verifies the transport hash before loading it. Every
+   final bound worker's exact LZMA loader size is checked before the first operation;
+   the existing strict 64KiB guard remains unchanged. Trials explicitly retain 120s
+   outer timeouts and raw receipts.
+
+The adapter refuses explicit native bails/offboard states, observer failures,
+unconfirmed neutralization, error-only scoring observations and explicit failed
+native assessments before the next reset. This is a failure gate, not a replacement
+for Core's independent mechanic acceptance review. On failure its checkpoint marks
+`cleanup_required`, `cleanup_owner=Core` and whether remote completion is unknown.
+It never retries or starts teardown input while a previous remote worker may still
+be finishing. Core confirms completion and uses its existing serialized close,
+restore and preservation procedure. The normal lifecycle test tail is not full
+session teardown and is not claimed to have run after an earlier failure.
 
 `test_release_worker_adapter.py` executes the complete entry point with an inert
 filesystem transport, tests every ordered job and checkpoint, and injects source,

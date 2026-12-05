@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'lab'))
-from release_worker_adapter import CoreWorkerAdapter, Job, jobs, checked_receipt, MEGA_PARK
+from release_worker_adapter import CoreWorkerAdapter, Job, jobs, checked_receipt, MEGA_PARK, RELEASE_PREREQUISITES, preflight_loaders
 from release_predicates import level_out_ready
 
 SOURCE, DLL = 'a'*40, 'b'*64
@@ -19,8 +19,8 @@ def receipt(job):
         value.update(frame={'sha256': 'f'*64}, loaded={'sha256': DLL})
     if job.kind == 'trial':
         value.update(menu_reopened_ns=20, final_logs=['Controls enabled.', 'Controls stopped: focus'],
-            trial={'input_sent': True, 'delivery_timing': {'dropped': 0, 'samples': [1]}},
-            samples=[{'state': 100}], native_scoring=[{'observed': True}],
+            trial={'input_sent': True, 'neutralized': True, 'delivery_timing': {'dropped': 0, 'samples': [1]}},
+            samples=[{'state': 100}], native_scoring=[{'stable_root_bytes': True, 'active': {'owner': 1}}],
             controller_capture={'expected': 3, 'retained': 3, 'drained': 3, 'dropped': 0,
                                 'producer_complete': 'true', 'overflow': 'false', 'ordinal_complete': True})
     if job.kind == 'lifecycle':
@@ -72,10 +72,35 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(json.loads(checkpoint.read_text())['operations'], result)
             with self.assertRaises(RuntimeError):run(transport, path, checkpoint, ['manual_pivot'])
 
+    def test_entry_point_failure_writes_explicit_core_cleanup_handoff(self):
+        from run_release_workers import run
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp);plan = jobs(['manual_pivot'])
+            _, authority, _ = self.fixture(root, plan)
+            authority['slot_started'] = time.time()
+            transport = root/'transport.py'
+            transport.write_text('from pathlib import Path\nimport subprocess\n'
+                +'ROOT=AUTHORITY_ROOT=Path('+repr(tmp)+')\n'
+                +'def execute(name,pin,timeout=None):\n'
+                +' (ROOT/(name+"-started.json")).write_text("{}")\n'
+                +' raise subprocess.TimeoutExpired("inert transport",timeout)\n')
+            authority['transport_sha256'] = hashlib.sha256(transport.read_bytes()).hexdigest()
+            path = root/'handoff-authority.json';path.write_text(json.dumps(authority))
+            checkpoint = root/'checkpoint.json'
+            with self.assertRaises(Exception):run(transport, path, checkpoint, ['manual_pivot'])
+            result = json.loads(checkpoint.read_text())
+            self.assertTrue(result['cleanup_required'])
+            self.assertTrue(result['remote_completion_unknown'])
+            self.assertFalse(result['automatic_retry_allowed'])
+            self.assertEqual(result['cleanup_owner'], 'Core')
+            self.assertEqual(len(result['operations']), 1)
+            self.assertIn('previous remote worker has finished', result['next_action'])
+            self.assertEqual(len(list(root.glob('*-started.json'))), 1)
+
     def fixture(self, root, plan, mutate=None):
         authority = dict(source=SOURCE, dll_sha256=DLL, operation_owner='Core-AC25', exclusive_release=True,
             transport_revoked=False, queued_actions=[], slot_started=1, slot_seconds=1800, session='one',
-            transport_sha256='c'*64, workers={})
+            transport_sha256='c'*64, workers={}, release_prerequisites=dict(RELEASE_PREREQUISITES))
         lookup = {job.name: job for job in plan}
         for job in plan:
             path = root/(job.name+'-payload.py')
@@ -121,6 +146,65 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(history[-1][-1]['status'],'stopped_no_retry')
                 with self.assertRaises(RuntimeError):adapter.run(jobs(),lambda _:None)
                 self.assertEqual(len(calls),4)
+
+    def test_native_and_observation_failures_withhold_next_reset(self):
+        for fault in ('bail', 'offboard', 'score_owner', 'observer', 'neutralization', 'native_fail', 'video'):
+            def mutate(data, authority, count):
+                if count != 4:return
+                if fault == 'bail':data['samples'] = [{'state': 500}]
+                elif fault == 'offboard':data['samples'] = [{'state': 504}]
+                elif fault == 'score_owner':data['native_scoring'] = [{'error': 'owner lost'}]
+                elif fault == 'observer':data['observer_error'] = 'owner lost'
+                elif fault == 'neutralization':data['trial']['neutralized'] = False
+                elif fault == 'native_fail':data['native_acceptance'] = {'status': 'FAIL'}
+                else:data['video'] = {'error': 'capture interrupted'}
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                adapter, _, calls = self.fixture(Path(tmp), jobs(), mutate)
+                checkpoints = []
+                with self.assertRaises(RuntimeError):
+                    adapter.run(jobs(), lambda rows: checkpoints.append(copy.deepcopy(rows)))
+                self.assertEqual(len(calls), 4)
+                failed = checkpoints[-1][-1]
+                self.assertTrue(failed['cleanup_required'])
+                self.assertEqual(failed['cleanup_owner'], 'Core')
+                self.assertFalse(failed['automatic_retry_allowed'])
+                self.assertFalse(failed['remote_completion_unknown'])
+
+    def test_missing_or_stale_rate64_and_feedback_pins_refuse_before_input(self):
+        for key in RELEASE_PREREQUISITES:
+            with tempfile.TemporaryDirectory() as tmp:
+                adapter, authority, calls = self.fixture(Path(tmp), jobs())
+                authority['release_prerequisites'][key] = '0'*64
+                with self.assertRaises(RuntimeError):adapter.run(jobs(), lambda _:None)
+                self.assertEqual(calls, [])
+
+    def test_oversized_final_worker_refuses_entire_batch_before_input(self):
+        import random
+        randomizer = random.Random(47)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp);adapter, authority, calls = self.fixture(root, jobs())
+            path = root/(jobs()[-1].name+'-payload.py')
+            path.write_text('#'+''.join(randomizer.choice('abcdefghijklmnopqrstuvwxyz0123456789') for _ in range(120000))+'\n')
+            authority['workers'][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(RuntimeError, 'loader limit'):
+                adapter.run(jobs(), lambda _:None)
+            self.assertEqual(calls, [])
+
+    def test_execute_timeout_records_unknown_completion_and_never_runs_cleanup(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, _, calls = self.fixture(Path(tmp), jobs())
+            def timed_out(name, pin, **kwargs):
+                calls.append(name)
+                raise subprocess.TimeoutExpired('inert transport', kwargs['timeout'])
+            adapter.execute = timed_out
+            history = []
+            with self.assertRaises(subprocess.TimeoutExpired):
+                adapter.run(jobs(), lambda rows:history.append(copy.deepcopy(rows)))
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(history[-1][-1]['remote_completion_unknown'])
+            self.assertTrue(history[-1][-1]['cleanup_required'])
+            self.assertFalse(history[-1][-1]['automatic_retry_allowed'])
 
     def test_all_worker_pins_and_prior_attempts_preflight_before_input(self):
         for fault in ('pin','attempt','authority'):

@@ -4,28 +4,53 @@ import tempfile
 import unittest
 from bind_levelout_worker import bind as bind_levelout, OLD
 from bind_release_transport import bind as bind_transport
-from release_worker_adapter import jobs
+from release_worker_adapter import jobs, compact_comments, loader_size, LOADER_LIMIT
+from prepare_release_workers import reserve_reset_receipt_time
 
 
 class BindingTests(unittest.TestCase):
-    def test_current_workers_are_copied_exactly_and_unknown_jobs_refused(self):
-        from prepare_release_workers import prepare
+    def test_current_trial_keeps_its_schedule_and_cannot_override_prerequisites(self):
+        import prepare_release_workers as preparation
         import hashlib
+        import json
+        import zipfile
+        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             worker = root/'reviewed.py'
             data = b'# Core reviewed compact receipt and current runup\nvalue = 2.4\n'
             worker.write_bytes(data)
-            plan = jobs(['vert_combo'])
-            overrides = {job.name: worker for job in plan}
-            result = prepare(root, root, root/'out', ['vert_combo'], overrides=overrides)
-            for record in result['workers']:
+            overrides = {'ac25_vert_combo_trial': worker}
+            package = root/'grind-casper/rate64/Arcade-Controls-observed-rate64.zip'
+            package.parent.mkdir(parents=True)
+            files = {f'file{i}.lua': hashlib.sha256(b'-- inert').hexdigest() for i in range(40)}
+            with zipfile.ZipFile(package, 'w') as archive:
+                for name in files:archive.writestr('arcade-controls/'+name, b'-- inert')
+            pins = dict(observer_package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
+                        observer_manifest_sha256=hashlib.sha256((json.dumps(files, indent=2)+'\n').encode()).hexdigest())
+            setup = 'try:\n session.pad.neutral();read_logs(baseline=True)\n command("arcademode off")\nfinally: pass\n'
+            for name in ('vert/vert_setup.template.py', 'ac25_manual_setup.template.py'):
+                path = root/name;path.parent.mkdir(parents=True, exist_ok=True);path.write_text(setup)
+            for name in ('ac12_plugins.template.py', 'ac12_page.template.py', 'lifecycle/stock-off-unload.template.py'):
+                path = root/name;path.parent.mkdir(parents=True, exist_ok=True);path.write_text('value = 1\n')
+            (root/'lifecycle/same-map-reset.template.py').write_text('with ExperimentSession(max_seconds=180): pass\n')
+            with patch.object(preparation, 'RELEASE_PREREQUISITES', pins), patch.object(preparation, 'OBSERVER_PACKAGE_BYTES', package.stat().st_size):
+                result = preparation.prepare(root, root, root/'out', ['vert_combo'], overrides=overrides)
+                record = next(r for r in result['workers'] if r['name']=='ac25_vert_combo_trial')
                 self.assertTrue(record['reviewed_override'])
-                self.assertEqual(record['template_sha256'], hashlib.sha256(data).hexdigest())
-                self.assertEqual((root/'out'/(record['name']+'.template.py')).read_bytes(), data)
+                compact = compact_comments(data.decode()).encode()
+                self.assertEqual(record['input_sha256'], hashlib.sha256(data).hexdigest())
+                self.assertEqual(record['template_sha256'], hashlib.sha256(compact).hexdigest())
+                self.assertEqual((root/'out'/(record['name']+'.template.py')).read_bytes(), compact)
+                package.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    preparation.prepare(root, root, root/'rejected', ['vert_combo'], overrides=overrides)
+            overrides['ac25_vert_combo_setup'] = worker
+            with self.assertRaises(ValueError):
+                preparation.prepare(root, root, root/'rejected', ['vert_combo'], overrides=overrides)
             overrides['arbitrary_command'] = worker
             with self.assertRaises(ValueError):
-                prepare(root, root, root/'rejected', ['vert_combo'], overrides=overrides)
+                preparation.prepare(root, root, root/'rejected', ['vert_combo'], overrides=overrides)
             self.assertFalse((root/'rejected').exists())
 
     def test_level_out_binds_signed_gate_and_early_ascent_only(self):
@@ -40,6 +65,41 @@ class BindingTests(unittest.TestCase):
                 self.assertIn("out['level_out_origin']=row", result)
                 with self.assertRaises(ValueError):bind_levelout(result, phase)
             with self.assertRaises(ValueError):bind_levelout(source.replace('2.35', '2.30'), 'ascent')
+
+    def test_comments_only_compaction_preserves_strings_and_compiled_execution(self):
+        import marshal
+        source = ('# standalone comment\n'
+                  'value = "# this is a string"  # trailing comment\n'
+                  'def call():\n'
+                  '    """# preserved docstring"""\n'
+                  '    return value + " café" # unicode comment é\n')
+        compact = compact_comments(source)
+        self.assertIn('"# this is a string"', compact)
+        self.assertIn('"""# preserved docstring"""', compact)
+        self.assertNotIn('trailing comment', compact)
+        self.assertEqual(source.count('\n'), compact.count('\n'))
+        self.assertEqual(marshal.dumps(compile(source, '<frozen worker>', 'exec')),
+                         marshal.dumps(compile(compact, '<frozen worker>', 'exec')))
+        before, after = {}, {}
+        exec(source, before);exec(compact, after)
+        self.assertEqual(before['call'](), after['call']())
+
+    def test_comments_can_cross_loader_limit_without_changing_execution(self):
+        import random
+        randomizer = random.Random(47)
+        noise = ''.join(randomizer.choice('abcdefghijklmnopqrstuvwxyz0123456789') for _ in range(120000))
+        source = '#'+noise+'\nanswer = 42\n'
+        self.assertGreaterEqual(loader_size(source.encode()), LOADER_LIMIT)
+        compact = compact_comments(source)
+        self.assertLess(loader_size(compact.encode()), LOADER_LIMIT)
+        self.assertEqual(ast.dump(ast.parse(source)), ast.dump(ast.parse(compact)))
+
+    def test_map_reset_reserves_outer_cleanup_time_without_changing_inputs(self):
+        source = 'with ExperimentSession(max_seconds=180,max_trials=1) as session:\n session.run("reset",[(0,[])],2)\n'
+        result = reserve_reset_receipt_time(source)
+        self.assertEqual(result, source.replace('max_seconds=180', 'max_seconds=150'))
+        with self.assertRaises(ValueError):reserve_reset_receipt_time(result)
+        with self.assertRaises(ValueError):reserve_reset_receipt_time(source+source)
 
     def test_transport_extends_only_two_literal_lists(self):
         source = ("def execute(name,pin):\n assert name in ('ac25_manual_pivot',) and pin\n"

@@ -5,6 +5,12 @@ lease acquisition or authority mutation exists here. Plans name only fixed jobs;
 the existing transport remains responsible for worker, process and hardware pins.
 """
 from dataclasses import dataclass
+import ast
+import base64
+import io
+import lzma
+import marshal
+import tokenize
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +21,57 @@ SCENARIOS = ('manual_pivot', 'casper_flip', 'natural_return', 'levelout_lt_ascen
              'vert_combo', 'grind_flip', 'ordinary_180_lb', 'ordinary_180_rb')
 LIFECYCLE = ('stock_off_unload', 'same_map_reset')
 MEGA_PARK = 'levels/game/dingolevel_reskate_skate3_megapark/dingolevel_reskate_skate3_megapark'
+
+# Core must attest these exact private inputs after its reviewed host reload.
+# This is a prerequisite binding, not a native gameplay acceptance claim.
+RELEASE_PREREQUISITES = {
+    'observer_package_sha256': '5ba0d7e4d1a09aa0c0f1ca354ef0ba5646756ffec4639ea951dad27111b2d3ef',
+    'observer_manifest_sha256': '8d61456768e5ea3e2868f54bb0208c5ef6c1f4ee9659fd9d8fe9d7af48b025c8',
+    'manual_pivot_input_sha256': '13810a44d3e1041050e69bc712056007f50460aaacd4d7a4b26a45c731fa8533',
+}
+OBSERVER_PACKAGE_BYTES = 99907
+LOADER_LIMIT = 65536
+
+
+def compact_comments(source):
+    """Remove comment tokens only; preserve strings, line numbers and execution."""
+    lines = source.splitlines(keepends=True)
+    comments = [token for token in tokenize.generate_tokens(io.StringIO(source).readline)
+                if token.type == tokenize.COMMENT]
+    for token in reversed(comments):
+        start, finish = token.start, token.end
+        if start[0] != finish[0]:
+            raise ValueError('Unexpected multiline comment token')
+        line = lines[start[0]-1]
+        lines[start[0]-1] = line[:start[1]] + line[finish[1]:]
+    result = ''.join(lines)
+    if ast.dump(ast.parse(source), include_attributes=False) != ast.dump(ast.parse(result), include_attributes=False):
+        raise ValueError('Comment compaction changed the worker AST')
+    if marshal.dumps(compile(source, '<frozen worker>', 'exec')) != marshal.dumps(compile(result, '<frozen worker>', 'exec')):
+        raise ValueError('Comment compaction changed compiled worker code')
+    return result
+
+
+def loader_size(payload):
+    """Exact existing LZMA loader; evaluate its final bound size without execution."""
+    pin = hashlib.sha256(payload).hexdigest()
+    encoded = base64.b85encode(lzma.compress(payload, format=lzma.FORMAT_XZ, preset=6)).decode()
+    loader = ("import base64,lzma,hashlib;p=lzma.decompress(base64.b85decode(" + repr(encoded)
+              + "),memlimit=16777216);assert len(p)==" + str(len(payload))
+              + " and hashlib.sha256(p).hexdigest()==" + repr(pin)
+              + ";exec(compile(p,'<reviewed S21 pose window>','exec'))")
+    return len(loader)
+
+
+def preflight_loaders(root, plan):
+    sizes = {}
+    for job in plan:
+        size = loader_size((Path(root)/(job.name+'-payload.py')).read_bytes())
+        if size >= LOADER_LIMIT:
+            raise RuntimeError('Frozen worker exceeds the transport loader limit: ' + job.name)
+        sizes[job.name] = size
+    return sizes
+
 
 
 @dataclass(frozen=True)
@@ -48,8 +105,15 @@ def checked_receipt(data, job, source, dll_sha256=None):
     if not isinstance(data, dict) or data.get('source') != source:
         raise RuntimeError('Receipt source mismatch')
     if any(data.get(k) for k in ('error', 'errors', 'gameplay_error', 'partial_run',
-                                  'log_collector_error', 'physical_contact_failures')):
+                                  'log_collector_error', 'physical_contact_failures', 'observer_error',
+                                  'owner_failure', 'pose_capture_error')):
         raise RuntimeError('Worker interrupted or retained a native failure')
+    acceptance = data.get('native_acceptance')
+    if (isinstance(acceptance, str) and acceptance.lower() in ('fail', 'failed', 'rejected')
+            or isinstance(acceptance, dict) and str(acceptance.get('status', '')).lower() in ('fail', 'failed', 'rejected')):
+        raise RuntimeError('Worker retained an explicit native failure')
+    if isinstance(data.get('video'), dict) and data['video'].get('error'):
+        raise RuntimeError('Required visual observation failed')
     maps = [data[k] for k in ('map', 'map_before', 'map_after', 'map_final') if k in data]
     if ((job.kind not in ('plugins', 'page') and not maps)
             or any(not isinstance(m, dict) or m.get('sublevel', '').lower() != MEGA_PARK for m in maps)):
@@ -60,6 +124,8 @@ def checked_receipt(data, job, source, dll_sha256=None):
     if job.kind == 'trial':
         trial = data.get('trial', {})
         timing = trial.get('delivery_timing', {})
+        if trial.get('neutralized') is not True:
+            raise RuntimeError('Trial neutralization is unconfirmed')
         if (not trial.get('input_sent') or timing.get('condition_failed') or timing.get('interrupted')
                 or timing.get('dropped') != 0 or not timing.get('samples')):
             raise RuntimeError('Trial delivery incomplete')
@@ -71,8 +137,15 @@ def checked_receipt(data, job, source, dll_sha256=None):
                 or capture.get('overflow') not in (False, 'false')
                 or capture.get('ordinal_complete') is not True):
             raise RuntimeError('Native controller capture incomplete')
-        if not data.get('samples') or not data.get('native_scoring'):
+        samples, scoring = data.get('samples'), data.get('native_scoring')
+        if (not isinstance(samples, list) or not samples or not isinstance(scoring, list) or not scoring
+                or any(not isinstance(row, dict) or type(row.get('state')) is not int for row in samples)):
             raise RuntimeError('Physical or scoring observations missing')
+        if any(500 <= row['state'] <= 504 for row in samples):
+            raise RuntimeError('Native bail or offboard state observed; next input withheld')
+        if not any(isinstance(row, dict) and not row.get('error') and row.get('stable_root_bytes') is True
+                   and isinstance(row.get('active'), dict) and row['active'] for row in scoring):
+            raise RuntimeError('No stable native scoring owner observation')
         program_events = [line for line in data.get('final_logs', [])
                           if 'Controls enabled.' in line or 'Controls stopped:' in line]
         if not data.get('menu_reopened_ns') or not program_events or 'Controls stopped:' not in program_events[-1]:
@@ -142,6 +215,8 @@ class CoreWorkerAdapter:
         now = self.wall_clock()
         if not authority['slot_started'] <= now <= authority['slot_started'] + authority['slot_seconds']:
             raise RuntimeError('Core slot expired')
+        if authority.get('release_prerequisites') != RELEASE_PREREQUISITES:
+            raise RuntimeError('Reviewed feedback worker and installed rate64 observer prerequisites missing')
         pins = authority.get('workers', {})
         for job in plan:
             name = job.name + '-payload.py'
@@ -182,6 +257,7 @@ class CoreWorkerAdapter:
             for suffix in ('-started.json', '.json', '-uncertain.json'):
                 if (self.root / (job.name + suffix)).exists():
                     raise RuntimeError('Previously attempted operation must not be replayed: ' + job.name)
+        preflight_loaders(self.root, plan)  # All final bound payloads, before any execute call.
         started = self.clock()
         receipts = []
         for job in plan:
@@ -204,7 +280,9 @@ class CoreWorkerAdapter:
                 data = json.loads(path.read_text())
                 record.update(receipt_sha256=digest(path), status=checked_receipt(data, job, self.source, self.dll))
             except BaseException:
-                record['status'] = 'stopped_no_retry'
+                record.update(status='stopped_no_retry', cleanup_required=True,
+                              cleanup_owner='Core', automatic_retry_allowed=False,
+                              remote_completion_unknown=not (self.root/(job.name+'.json')).exists())
                 checkpoint(receipts)
                 raise
             checkpoint(receipts)
