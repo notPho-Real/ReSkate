@@ -653,6 +653,38 @@ void clearance_batch_checks() {
     const auto same=[](const SurfaceGeometryContext& a,const SurfaceGeometryContext& b,std::uint64_t)noexcept {
         return a==b;
     };
+    for(unsigned allowance:{1u,2u,8u,64u}) {
+        Fixture f;f.allow_world_owner=f.unknown=true;
+        Batch batch;
+        check(batch.begin(f.live,Fixture::request().segments,f.time,f.time+150,true),
+              "read-only surface batch begins through the existing transaction");
+        for(unsigned turn=0;batch.state()==State::pending && turn<6;++turn) {
+            body_query::Budget budget{64-allowance};
+            const auto before=f.calls;
+            batch.advance(f.api(),f.live,budget,same);
+            check(f.calls-before<=allowance,"surface hits share the native cast budget");
+        }
+        check(batch.state()==State::clear && batch.observes_hits() && batch.hits().size()==5,
+              "surface observation completion remains distinguishable from empty-path clearance");
+        for(const auto& hit:batch.hits())check(hit && hit->world_owner.value && hit->normal[1]>.9f,
+              "surface result retains native normal and internal owner stamp");
+        body_query::Budget exhausted{64};
+        check(batch.advance(f.api(),f.live,exhausted,same)==State::clear,
+              "completed geometry revalidates without a new ray");
+        Batch continuation;
+        const std::array<surface_probe::Segment,1> path{{{{0,3,0},{1,3,0}}}};
+        check(continuation.begin(f.live,path,f.time,f.time+100) && continuation.retain_observations(batch),
+              "clearance retains observed owners without a second query implementation");
+        check(!continuation.observes_hits() && !continuation.dependencies().empty(),
+              "geometry provenance is independent of empty-path results");
+        f.world_owner.generation++;
+        check(batch.advance(f.api(),f.live,exhausted,same)==State::rejected,
+              "surface incarnation replacement revokes completed observations");
+        const auto before=f.calls;
+        check(continuation.advance(f.api(),f.live,exhausted,same)==State::rejected && before==f.calls,
+              "retained destination replacement rejects before any clearance cast");
+        check(f.calls==f.pops && f.calls==f.frees,"surface observation retains native allocation cleanup");
+    }
     std::array<surface_probe::Segment,72> rays{};
     for(std::size_t i=0;i<rays.size();++i) {
         const auto x=static_cast<float>(i);

@@ -1559,7 +1559,7 @@ public:
         const auto now=GetTickCount64();
         const auto binding=control_program::binding(plugin,now);
         if(!binding){cancel_owned();return result;}
-        if(request.operation==Operation::begin) {
+        if(request.operation==Operation::begin || request.operation==Operation::observe) {
             if(request.session!=binding->session || request.epoch!=binding->epoch ||
                request.rays.empty() || request.rays.size()>control_clearance::maximum_rays ||
                request.control>=18 || !request.sequence || !request.step ||
@@ -1576,7 +1576,17 @@ public:
             std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
             for(unsigned i=0;i<next.count;++i)rays[i]={request.rays[i].from,request.rays[i].to};
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
-                    std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
+                    std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline,
+                    request.operation==Operation::observe))return result;
+            if(request.retain_ticket) {
+                if(!clearance_ || clearance_->plugin!=plugin || clearance_->ticket!=request.retain_ticket ||
+                   clearance_->binding!=*binding || clearance_->sequence!=request.sequence ||
+                   clearance_->control!=request.control || now>=clearance_->deadline ||
+                   request.valid_until>clearance_->deadline)return result;
+                body_query::Budget no_casts{body_query::native_cast_limit};unsigned no_rays{};
+                if(!local_surface_scope::advance_clearance(clearance_->frame,clearance_->batch,no_casts,no_rays) ||
+                   !next.batch.retain_observations(clearance_->batch))return result;
+            }
             next.ticket=++next_clearance_;
             if(clearance_)control_program::cancel_air_motion(clearance_->plugin,now,clearance_->sequence);
             clearance_=std::move(next);
@@ -1603,6 +1613,19 @@ public:
         result.ticket=query.ticket;result.count=query.count;
         result.completed=static_cast<unsigned>(query.batch.completed());
         result.state=query.batch.state()==local_surface_scope::Clearance::State::clear?State::clear:State::pending;
+        if(result.state==State::clear && query.batch.observes_hits()) {
+            result.state=State::observed;
+            const auto hits=query.batch.hits();
+            result.surfaces.resize(hits.size());
+            for(std::size_t i=0;i<hits.size();++i)if(hits[i]) {
+                auto& surface=result.surfaces[i];
+                surface.valid=true;surface.point=hits[i]->point;surface.normal=hits[i]->normal;
+                surface.group=static_cast<unsigned>(i+1);
+                for(std::size_t j=0;j<i;++j)if(hits[j] && hits[j]->world_owner==hits[i]->world_owner) {
+                    surface.group=result.surfaces[j].group;break;
+                }
+            }
+        }
         return result;
     }
     std::optional<control_program::AirMotionReceipt> input_air_motion(std::string_view plugin,
@@ -1628,7 +1651,8 @@ public:
         }
         if(request.operation!=Operation::submit || !clearance_ || clearance_->plugin!=plugin ||
            clearance_->ticket!=request.ticket || clearance_->binding!=*binding ||
-           now>=clearance_->deadline || clearance_->batch.state()!=local_surface_scope::Clearance::State::clear)
+           now>=clearance_->deadline || clearance_->batch.observes_hits() ||
+           clearance_->batch.state()!=local_surface_scope::Clearance::State::clear)
             return std::nullopt;
         auto& query=*clearance_;
         // A completed batch still revalidates its world/exclusion lifetime and
@@ -1645,6 +1669,10 @@ public:
         control_program::AirMotionRequest native{query.binding,query.control,query.sequence,
             query.frame.physics_step,query.deadline,request.velocity,request.gravity,
             request.limits,request.cancel_controls};
+        for(const auto& hit:query.batch.dependencies()) {
+            if(native.surface_count==native.surfaces.size())return std::nullopt;
+            native.surfaces[native.surface_count++]={hit.body,hit.world_owner};
+        }
         if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);

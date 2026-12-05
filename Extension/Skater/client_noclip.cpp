@@ -2211,6 +2211,17 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
        state.busy.test_and_set(std::memory_order_acquire))return false;
     SourceBusyScope busy{state.busy};
     try {
+        const auto surfaces_current=[&] {
+            if(execution.request.surface_count>execution.request.surfaces.size())return false;
+            for(unsigned i=0;i<execution.request.surface_count;++i) {
+                const auto& surface=execution.request.surfaces[i];
+                surface_probe::OwnerStamp current{};
+                if(!surface.owner.value || !native_contacts::static_world_owner(surface.shape,current) ||
+                   current!=surface.owner)return false;
+            }
+            return true;
+        };
+        source_require(surfaces_current(),"Native flight query surfaces changed.");
         const auto now=GetTickCount64();
         source_require(now<execution.request.valid_until && !multiplayer_session_active() &&
             !state.trial.debug.noclip && !state.trial.debug.park_editor,
@@ -2256,12 +2267,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             GetTickCount64()<execution.request.valid_until,
             "Native flight phase changed before submission.");
         reader.verify();
+        source_require(surfaces_current(),"Native flight query surfaces changed before submission.");
         source_require(trainer::submit_native_air_trajectory(owner.base,trajectory.object,trajectory.parameters),
             "Native AIR submission refused.");
         reader.verify();
         NoBailSkater after{};
         source_require(no_bail_skater(after) && after==owner && GetTickCount64()<execution.request.valid_until,
             "Native flight ownership changed before body publication.");
+        source_require(surfaces_current(),"Native flight query surfaces changed before body publication.");
         native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
             [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
         applied=rebased.velocity;

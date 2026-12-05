@@ -278,6 +278,8 @@ struct AirMotionRequest {
     float gravity{};
     body_motion::Limits limits{};
     std::uint32_t cancel_controls{};
+    std::array<surface_probe::OwnedSurface,64> surfaces{};
+    unsigned surface_count{};
 };
 struct AirMotionReceipt {
     enum class State { none,pending,submitted,refused };

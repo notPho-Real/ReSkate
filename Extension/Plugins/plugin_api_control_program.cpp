@@ -581,12 +581,15 @@ int clearance(lua_State* L) {
     if(!lua_isnoneornil(L,1)) {
         luaL_checktype(L,1,LUA_TTABLE);
         const auto operation=text_field(L,1,"operation");
-        if(operation=="begin") {
-            request.operation=Operation::begin;
+        if(operation=="begin" || operation=="observe") {
+            request.operation=operation=="begin"?Operation::begin:Operation::observe;
             request.session=exact_field(L,1,"session",true);
             request.epoch=exact_field(L,1,"epoch",true);
             request.sequence=exact_field(L,1,"sequence",true);
             request.step=exact_field(L,1,"step",true);
+            lua_getfield(L,1,"retain_ticket");
+            const bool retain=!lua_isnil(L,-1);lua_pop(L,1);
+            if(retain)request.retain_ticket=exact_field(L,1,"retain_ticket",true);
             request.control=number_field(L,1,"control",17,0,true);
             lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
             const auto until=lua_tonumber(L,-1);lua_pop(L,1);
@@ -624,21 +627,49 @@ int clearance(lua_State* L) {
             lua_pop(L,1);
         } else if(operation=="poll") {
             request.operation=Operation::poll;request.ticket=exact_field(L,1,"ticket",true);
-        } else if(operation!="cancel")luaL_error(L,"clearance operation is begin, poll or cancel");
+        } else if(operation!="cancel")luaL_error(L,"clearance operation is begin, observe, poll or cancel");
     }
     const auto rays=ControlProgramApi::ray_allowance(plugin),casts=ControlProgramApi::native_allowance(plugin);
     const auto receipt=game_of(plugin).input_program_clearance(plugin.id(),request,rays,casts);
     using State=control_clearance::State;
     const bool accounted=ControlProgramApi::account(plugin,receipt,rays,casts);
-    const bool progress=receipt.state==State::pending || receipt.state==State::clear;
+    const bool finished=receipt.state==State::clear || receipt.state==State::observed;
+    const bool progress=receipt.state==State::pending || finished;
     if(!accounted || (progress && (!receipt.ticket || !receipt.count ||
        receipt.count>control_clearance::maximum_rays || receipt.completed>receipt.count ||
-       (receipt.state==State::clear)!=(receipt.completed==receipt.count))) ||
+       finished!=(receipt.completed==receipt.count))) ||
        (!progress && receipt.state!=State::unavailable && receipt.state!=State::cancelled))
         return failed(L,"invalid native clearance receipt");
     if(receipt.state==State::unavailable)return failed(L,"native clearance is unavailable");
     lua_createtable(L,0,6);
-    lua_pushstring(L,receipt.state==State::clear?"clear":receipt.state==State::pending?"pending":"cancelled");lua_setfield(L,-2,"status");
+    if(receipt.state==State::observed) {
+        if(receipt.surfaces.size()!=receipt.count)return failed(L,"invalid surface observation count");
+        for(const auto& surface:receipt.surfaces)if(surface.valid) {
+            if(!surface.group || surface.group>receipt.count)return failed(L,"invalid surface observation group");
+            double normal_length{};
+            for(unsigned axis=0;axis<3;++axis) {
+                if(!std::isfinite(surface.point[axis]) || std::abs(surface.point[axis])>100000 ||
+                   !std::isfinite(surface.normal[axis]))return failed(L,"invalid surface observation vector");
+                normal_length+=double(surface.normal[axis])*surface.normal[axis];
+            }
+            if(std::abs(normal_length-1)>.02)return failed(L,"invalid surface observation normal");
+        }
+        lua_createtable(L,static_cast<int>(receipt.surfaces.size()),0);
+        for(std::size_t i=0;i<receipt.surfaces.size();++i) {
+            const auto& surface=receipt.surfaces[i];lua_createtable(L,0,4);
+            lua_pushboolean(L,surface.valid);lua_setfield(L,-2,"valid");
+            field_number(L,"group",surface.group);
+            for(const auto name:{"point","normal"}) {
+                const auto& value=name==std::string_view("point")?surface.point:surface.normal;
+                lua_createtable(L,3,0);
+                for(unsigned axis=0;axis<3;++axis){lua_pushnumber(L,value[axis]);lua_rawseti(L,-2,static_cast<int>(axis+1));}
+                lua_setfield(L,-2,name);
+            }
+            lua_rawseti(L,-2,static_cast<int>(i+1));
+        }
+        lua_setfield(L,-2,"surfaces");
+    }
+    lua_pushstring(L,receipt.state==State::observed?"observed":receipt.state==State::clear?"clear":receipt.state==State::pending?"pending":"cancelled");lua_setfield(L,-2,"status");
     identity(L,"ticket",receipt.ticket);
     field_number(L,"completed",receipt.completed);field_number(L,"count",receipt.count);
     field_number(L,"native_casts",receipt.native_casts);field_number(L,"rays",receipt.rays);

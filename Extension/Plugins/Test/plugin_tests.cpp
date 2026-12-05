@@ -1307,7 +1307,7 @@ struct FakeGame final : Game {
         ++input_clearance_calls;input_clearance_owner=owner;
         input_clearance_budgets.push_back({rays,casts});
         using Operation=dingosdk::control_clearance::Request::Operation;
-        if(request.operation==Operation::begin)input_clearance_request=request;
+        if(request.operation==Operation::begin || request.operation==Operation::observe)input_clearance_request=request;
         if(request.operation==Operation::cancel) {
             dingosdk::control_clearance::Result cancelled;
             cancelled.state=dingosdk::control_clearance::State::cancelled;return cancelled;
@@ -7718,6 +7718,8 @@ void plugins_query_owned_clearance() {
             R"("input.write","skater.control","input","skater.read","world.raycast")"}) {
         host.apply({script("denied_query",request+R"(
             assert(not pcall(reskate.input.program_clearance,request()))
+            local observation=request();observation.operation="observe"
+            assert(not pcall(reskate.input.program_clearance,observation))
             assert(not pcall(reskate.input.program_clearance,{operation="poll",ticket="1"}))
             assert(not pcall(reskate.input.program_clearance,nil))
         )",missing)});
@@ -7731,6 +7733,34 @@ void plugins_query_owned_clearance() {
         assert(value.status=="clear" and value.completed==72 and value.ticket=="7")
     )",permissions)});
     running(host,"completed_query",environment);
+    environment.fake.input_clearance_result={State::observed,8,1,1,1,1,true,
+        {{true,{1,2,3},{0,1,0},1}}};
+    host.apply({script("observed_query",request+R"(
+        local d=request();d.operation="observe";d.rays={d.rays[1]};d.retain_ticket="7"
+        local value=reskate.input.program_clearance(d)
+        assert(value.status=="observed" and value.ticket=="8" and #value.surfaces==1)
+        local surface=value.surfaces[1]
+        assert(surface.valid and surface.point[2]==2 and surface.normal[2]==1 and surface.group==1)
+        assert(surface.body==nil and surface.owner==nil and surface.address==nil)
+        d.retain_ticket=7;assert(not pcall(reskate.input.program_clearance,d))
+    )",permissions)});
+    running(host,"observed_query",environment);
+    check(environment.fake.input_clearance_request.operation==dingosdk::control_clearance::Request::Operation::observe &&
+          environment.fake.input_clearance_request.retain_ticket==7,
+          "observations retain only an exact scoped ticket and copied geometry");
+    for(unsigned fault=0;fault<4;++fault) {
+        auto& result=environment.fake.input_clearance_result;
+        result={State::observed,8,1,1,1,1,true,{{true,{1,2,3},{0,1,0},1}}};
+        if(fault==0)result.surfaces.clear();
+        if(fault==1)result.surfaces[0].normal={0,0,0};
+        if(fault==2)result.surfaces[0].point[0]=std::numeric_limits<float>::infinity();
+        if(fault==3)result.surfaces[0].group=2;
+        host.apply({script("bad_observation",request+R"(
+            local d=request();d.operation="observe";d.rays={d.rays[1]}
+            assert(reskate.input.program_clearance(d)==nil)
+        )",permissions)});
+        running(host,"bad_observation",environment);
+    }
     for(unsigned fault=0;fault<5;++fault) {
         environment.fake.input_clearance_result={State::clear,7,72,72,8,8,true};
         auto& bad=environment.fake.input_clearance_result;

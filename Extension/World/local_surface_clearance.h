@@ -10,15 +10,16 @@ using Clearance=surface_probe::ClearanceBatch<Context>;
 // input session and spend that plugin's shared query budget.
 inline bool begin_clearance(const skater_control::Frame& original,Clearance& batch,
                             std::span<const surface_probe::Segment> rays,
-                            std::uint64_t deadline) noexcept {
+                            std::uint64_t deadline,bool observe_hits=false) noexcept {
     batch.cancel();
     struct Request {
         Clearance& batch;std::span<const surface_probe::Segment> rays;
         std::uint64_t deadline;
-    } request{batch,rays,deadline};
+        bool observe_hits;
+    } request{batch,rays,deadline,observe_hits};
     const bool accepted=visit(original,[](void* user,const Api& api,const Context& context) noexcept {
         auto& r=*static_cast<Request*>(user);
-        return r.batch.begin(context,r.rays,api.now(api.user),r.deadline);
+        return r.batch.begin(context,r.rays,api.now(api.user),r.deadline,r.observe_hits);
     },&request);
     if(!accepted)batch.cancel();
     return accepted;

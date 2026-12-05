@@ -21,6 +21,9 @@ struct OwnerStamp {
     std::uint64_t value{};
     bool operator==(const OwnerStamp&) const = default;
 };
+// Internal immutable provenance carried from a query to the existing writer.
+// Neither field is serialized to a plugin.
+struct OwnedSurface {Shape shape;OwnerStamp owner;};
 enum class Phase : std::uint8_t { unavailable, client, park, collision_response, motion_admission };
 template<class Observation> struct Context {
     std::array<std::uintptr_t, 5> owner{};
