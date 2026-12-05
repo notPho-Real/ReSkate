@@ -1309,7 +1309,11 @@ std::string queue_prepared_motion(std::string_view owner,const PreparedMotionReq
 std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept {
     std::lock_guard lock(mutex);
     if(!program || plugin!=owner || !current_locked())return std::nullopt;
-    return air_receipt;
+    auto result=air_receipt;
+    result.alignment_expires=0;
+    if(result.sequence && alignment.motion.request.sequence==result.sequence)
+        result.alignment_expires=alignment.expires;
+    return result;
 }
 void cancel_air_motion(std::string_view owner,std::uint64_t now,std::uint64_t expected_sequence) noexcept {
     std::lock_guard lock(mutex);

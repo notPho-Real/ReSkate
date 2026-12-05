@@ -7808,6 +7808,7 @@ void plugins_request_owned_air_motion() {
         local receipt=reskate.input.program_air_motion(request())
         assert(receipt.status=="pending" and receipt.ticket=="9007199254740993")
         assert(receipt.sequence=="18446744073709551615" and receipt.at==1234)
+        assert(receipt.alignment_expires==0)
         assert(reskate.input.program_air_motion({operation="poll",ticket=receipt.ticket}).status=="pending")
         assert(reskate.input.program_air_motion(nil).status=="pending")
         for _,change in {
@@ -7858,10 +7859,13 @@ void plugins_request_owned_air_motion() {
     }
     check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
     receipt.state=Receipt::State::submitted;receipt.frame.valid=true;receipt.frame.physics_step=42;
-    receipt.velocity={4,-2,6};environment.fake.input_air_result=receipt;
+    receipt.velocity={4,-2,6};receipt.alignment_expires=3734;environment.fake.input_air_result=receipt;
     host.apply({script("submitted_motion",request+R"(
         local r=reskate.input.program_air_motion(request())
         assert(r.status=="submitted" and r.frame.step=="42" and r.velocity[2]==-2)
+        assert(r.alignment_expires==3734)
+        local polled=reskate.input.program_air_motion({operation="poll",ticket=r.ticket})
+        assert(polled.alignment_expires==3734 and polled.at==1234)
         assert(r.accepted==nil and r.banked==nil)
     )",permissions)});
     running(host,"submitted_motion",environment);

@@ -453,6 +453,9 @@ void air_motion_cases() {
         fixture::motion_position={11,22,33};fixture::motion_velocity={4,5,6};
         auto def=definition();def.capture_triggers=3;def.observe_motion=true;
         check(program::configure("flight",def,100).empty(),"native motion program configures");
+        const auto empty_receipt=program::air_motion_receipt("flight");
+        check(empty_receipt && !empty_receipt->sequence && !empty_receipt->alignment_expires,
+              "program without a motion request exposes no installed alignment");
         program::observe(0,neutral,100,true);fixture::step(110);
         program::observe(0,trigger,120,true);
         const auto edge=program::press("flight",17,0,false,120);
@@ -555,7 +558,16 @@ void air_motion_cases() {
         request.normal={.8f,.6f,0};request.angular_rate=2.5f;request.alignment_ms=2500;
         check(program::queue_air_motion("flight",request,120).empty(),"bounded alignment queues with the same AIR transaction");
         check(!program::air_alignment(5,4,121),"queueing grants no target alignment");
+        check(program::air_motion_receipt("flight")->alignment_expires==0,
+              "pending receipt has no installed alignment lease");
         program::execute_air_motion(3,125,air_writer);
+        const auto installed=program::air_motion_receipt("flight");
+        check(installed && installed->sequence==request.sequence && installed->alignment_expires==2625,
+              "receipt identifies the installed alignment for this submitted sequence");
+        check(!program::air_motion_receipt("foreign"),"foreign plugin cannot observe the alignment receipt");
+        check(program::air_motion_receipt("flight")->alignment_expires==2625 &&
+              program::air_motion_receipt("flight")->at==125,
+              "receipt polling does not renew or modify the installed lease");
         if(fault==1)program::release("flight");
         if(fault==2)program::cancel_air_motion("flight",126);
         if(fault==3)fixture::observed.flip_id=2;
@@ -564,6 +576,9 @@ void air_motion_cases() {
         if(fault==6)program::cancel_air_motion("flight",126,request.sequence);
         if(fault==7)program::cancel_air_motion("foreign",126);
         const auto held=program::air_alignment(5,4,127);
+        const auto receipt=program::air_motion_receipt("flight");
+        check(!receipt || receipt->alignment_expires==(held?2625u:0u),
+              "receipt observes installed lease removal without claiming physical success");
         check(bool(held)==(fault==0 || fault==6 || fault==7),
               "alignment yields to OFF, explicit cancel, actor, landing and owner loss; query retirement cannot replay or cancel submitted motion");
         if(held)check(held->expires==2625 && held->motion.request.normal==request.normal,

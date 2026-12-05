@@ -744,10 +744,11 @@ int air_motion(lua_State* L) {
         !std::all_of(receipt->velocity.begin(),receipt->velocity.end(),
             [](float value){return std::isfinite(value) && std::abs(value)<1000;}))))
         return failed(L,"invalid native motion receipt");
-    lua_createtable(L,0,6);
+    lua_createtable(L,0,7);
     lua_pushstring(L,names[state]);lua_setfield(L,-2,"status");
     identity(L,"ticket",request.ticket);identity(L,"sequence",receipt->sequence);
     field_number(L,"at",static_cast<double>(receipt->at));
+    field_number(L,"alignment_expires",static_cast<double>(receipt->alignment_expires));
     native_frame(L,receipt->frame);lua_setfield(L,-2,"frame");
     lua_createtable(L,3,0);
     for(unsigned axis=0;axis<3;++axis) {

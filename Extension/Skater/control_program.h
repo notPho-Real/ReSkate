@@ -290,6 +290,9 @@ struct AirMotionReceipt {
     std::uint64_t sequence{},at{};
     skater_control::Frame frame{};
     std::array<float,3> velocity{};
+    // Installed lease only, not physical target adoption. Zero means absent;
+    // a past expiry can remain until the physics consumer retires the object.
+    std::uint64_t alignment_expires{};
 };
 // Input reservation for a bounded native operation at original AIR position
 // preparation. The fixed C++ consumer must validate its own geometry, measured
