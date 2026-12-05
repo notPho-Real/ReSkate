@@ -343,6 +343,80 @@ void air_stick_cases() {
         out=deliver(4380);
         check(out.left_x==1234,"activation baselines held controls without inventing a press");
     }
+    // Original physics and live action publication do not arrive atomically.
+    // Exercise the production recognizer/mask with both listener orderings;
+    // only a previously admitted physical hold may survive the gap.
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})
+    for(bool prepared:{false,true})for(bool late_listener:{false,true})for(unsigned gaps:{1u,2u,3u}) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase,bool dispatch=true) {
+            skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,-1,6},false,1.f/static_cast<float>(hz));
+            if(dispatch && fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(100,prepared?100:201);
+        check(program::configure("stick",config(),100).empty(),"publication-gap spin configures");
+        input::PadOutput pad{};pad.left_x=321;pad.left_y=-123;
+        program::observe(0,pad,100,true);
+        pad.buttons=static_cast<std::uint16_t>((1u<<side)|(prepared?0x1000u:0u));
+        publish(110,prepared?100:201);program::observe(0,pad,110,true);
+        const auto original=program::press("stick",side,0,false,110);
+        check(original && !program::press("stick",side,original->sequence,true,110),
+            "spin owns one original shoulder before publication gap");
+        std::uint64_t at=110;
+        for(unsigned gap=0;gap<gaps;++gap) {
+            at+=(1000u+hz-1)/hz;
+            publish(at,prepared?100:201,!late_listener);
+            fixture::action_published=false;program::observe(0,pad,at,true);
+            auto out=pad;program::mask(0,out);
+            check(out.left_x==pad.left_x && out.left_y==pad.left_y,
+                "uncorrelated capture supplies no native spin or preparation output");
+            check(!(out.buttons&(1u<<side)),"owned shoulder remains masked across publication gap");
+            if(late_listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+            fixture::action_published=true;
+        }
+        at+=(1000u+hz-1)/hz;pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        publish(at,201,!late_listener);program::observe(0,pad,at,true);
+        if(late_listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        auto out=pad;program::mask(0,out);
+        check(out.left_x==(side==8?-31783:31783) && !out.left_y,
+            "same owned shoulder resumes spin when publication correlation returns");
+        const auto after=program::press("stick",side,0,false,at);
+        check(after && after->sequence==original->sequence && after->at==original->at &&
+            !program::press("stick",side,after->sequence,true,at),
+            "publication gap neither replays the edge nor renews its physical timestamp");
+        program::release("stick");out=pad;
+        check(!program::mask(0,out) && out==pad,"OFF restores stock input after recovered spin");
+    }
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(unsigned fault=0;fault<9;++fault) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase) {
+            skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,-1,6},false,1.f/static_cast<float>(hz));
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(100,201);check(program::configure("stick",config(),100).empty(),"gap cancellation fixture configures");
+        input::PadOutput pad{};pad.left_x=321;pad.left_y=-123;
+        program::observe(0,pad,100,true);
+        if(fault!=0)pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        publish(110,201);program::observe(0,pad,110,true);
+        fixture::action_published=false;
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        if(fault==1) {pad.buttons=0;program::observe(0,pad,120,true);pad.buttons=static_cast<std::uint16_t>(1u<<side);}
+        if(fault==2)publish(120,100);
+        if(fault==3)++fixture::rider.entity;
+        if(fault==7)publish(120,301);
+        if(fault==8)program::release("stick");
+        const auto gap_at=fault==6?262u:121u;
+        program::observe(0,fault==5?std::optional<input::PadOutput>{}:pad,gap_at,fault!=4);
+        auto out=pad;program::mask(0,out);
+        check(out.left_x==321 && out.left_y==-123,"gap never supplies uncorrelated stick output");
+        fixture::action_published=true;fixture::rider={1,2,3,4,5};
+        publish(gap_at+1,201);program::observe(0,pad,gap_at+1,true);
+        out=pad;program::mask(0,out);
+        check(out.left_x==321 && out.left_y==-123,
+            "new gap edge, release, landing, owner/focus/input loss, stale frame, rail or OFF cannot revive a held spin");
+    }
     for(const char* profile:{"melon","nosegrab"}) {
         prepare();skater_control::State native;
         const auto publish=[&](std::uint64_t at,unsigned phase) {

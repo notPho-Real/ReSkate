@@ -1608,10 +1608,14 @@ bool stick_owner() noexcept {
         actor::permits_air_steering(session,rider,ticket,owned_grab):
         actor::permits_gesture(session,rider);
 }
-void observe_air_sticks(const skater_control::Frame& current,std::uint64_t now) noexcept {
+void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) noexcept {
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         const auto& binding=program->definition.air_sticks[index];
         auto& hold=air_sticks[index];
+        // A missing live correlation cannot erase an admitted physical hold.
+        // The authenticated original frame may only continue or revoke it;
+        // new edges and emitted stick output still require live correlation.
+        const auto& current=action.valid || !hold.active?action:captured_binding;
         const auto& original=presses.get(binding.control);
         const bool source=original.press.sequence && !original.released &&
             (captured.pad.buttons&(1u<<binding.control));
