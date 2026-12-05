@@ -59,7 +59,10 @@ loaded successfully. Historical C++ gameplay remains OFF.
   release and **99,522** development checks; actual observer tests pass **194**
   in both configurations, under warnings-as-errors and ASan/UBSan. These include
   the retained AC29 publication sequence and both shoulders at 30/60/120 Hz.
-  The correction is not installed or native-accepted yet.
+  The correction is not installed or native-accepted yet. It is committed as
+  `c3a91cf2ed103e5451d9397aa4f6b4ad302fd3f1`;
+  [full integration CI 47509771735](https://github.com/notPho-Real/ReSkate/actions/runs/47509771735)
+  is in progress. No new DLL is installed during the remaining AC29 checks.
 * **LT Level Out:** original LT reached native action 201 and was exclusively
   claimed for its flight. All **72 clearance probes** passed before native motion
   submission. The physical trace contains **46 AIR samples**, peak height
@@ -76,6 +79,31 @@ loaded successfully. Historical C++ gameplay remains OFF.
   **15 points** before OFF; the previous 118-point bank was excluded. Original
   controller capture completed **10,598/10,598**, zero drops. No synthetic trick
   request substituted for the physical LT/A/X sequence.
+
+**Map reload and stock restoration passed with separately retained setup corrections.**
+Native load 3 activated the same approved map in **7.05 seconds**. Stock Y mounted
+the skater after the normal offboard spawn; the test teleport also required a
+normal remount. The final continuation completed **2,651/2,651 controller
+records**, zero new drops, with **1,480** qualified second-edge packets matching
+all seven original input fields. LT was present in **88/88** first-edge and
+**87/87** second-edge packets on the same controller. All **90** camera
+observations contained no plugin writer. Controls stayed OFF.
+
+The first load attempt typed a malformed path because the runner omitted slash
+and underscore key names; explicit key names corrected it. Subsequent setup
+failures demanded mounted state 100 while stock gameplay was correctly on foot
+in state 504. The completed continuation used the existing stock mount and
+unchanged physical thresholds. No map was reloaded again to fix that setup.
+These were runner defects, not demonstrated plugin gameplay defects. This
+establishes OFF map/owner replacement and stock restoration, not an active
+program surviving across a map load; cancellation remains separately covered.
+
+| Native receipt | SHA-256 |
+| --- | --- |
+| Rejected malformed load attempt | `fe770f00b0007713ffefc4bafeaa80203c12c5658c6ced96300480e5e1ef1535` |
+| Actual load 3; stock offboard arrival | `81fd95ddc98bc1e6a9e54e5565d6b56d5f221772c384a538c514b95b3b8d6683` |
+| Stock mount; teleport offboard arrival | `7046afbf3e024f0bbf96d6e5fdd2babc1a688ba39795e19503f8248018ea2bd2` |
+| Final mount, complete capture and stock/camera pass | `bd768d9448177bfbf9bdfd9fafeddb141de2483db6397d7b379ffdc37fca7c51` |
 
 LT Level Out receipt SHA-256:
 `49eb6f331dc14f2a31d061bff8a128bee5e88082c8ff38c4bc8201435faf67c7`.
