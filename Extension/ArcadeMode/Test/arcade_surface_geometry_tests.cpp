@@ -654,7 +654,9 @@ void clearance_batch_checks() {
         return a==b;
     };
     for(unsigned allowance:{1u,2u,8u,64u}) {
-        Fixture f;f.allow_world_owner=f.unknown=true;
+        // Observation reads native contact vectors, unlike empty-path tests.
+        // Use the existing measured-ground fixture to populate those arrays.
+        Fixture f;f.allow_world_owner=f.unknown=f.partitioned_ground=true;
         Batch batch;
         check(batch.begin(f.live,Fixture::request().segments,f.time,f.time+150,true),
               "read-only surface batch begins through the existing transaction");
@@ -684,6 +686,20 @@ void clearance_batch_checks() {
         check(continuation.advance(f.api(),f.live,exhausted,same)==State::rejected && before==f.calls,
               "retained destination replacement rejects before any clearance cast");
         check(f.calls==f.pops && f.calls==f.frees,"surface observation retains native allocation cleanup");
+    }
+    for(unsigned fault:{1u,2u,3u,4u}) {
+        Fixture f;f.allow_world_owner=f.unknown=f.partitioned_ground=true;
+        if(fault==1)f.missing_normal=true;
+        if(fault==2)f.bad_normal=true;
+        if(fault==3)f.bad_position=true;
+        if(fault==4)f.partitioned_ground=false; // No native hit vectors populated.
+        Batch batch;
+        check(batch.begin(f.live,Fixture::request().segments,f.time,f.time+150,true),
+              "malformed observation starts without fabricating geometry");
+        body_query::Budget budget{};
+        check(batch.advance(f.api(),f.live,budget,same)==State::rejected,
+              "missing or malformed native vectors cannot become observed geometry");
+        check(f.calls==f.pops && f.calls==f.frees,"rejected observations release query storage");
     }
     std::array<surface_probe::Segment,72> rays{};
     for(std::size_t i=0;i<rays.size();++i) {
