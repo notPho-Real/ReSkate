@@ -172,6 +172,28 @@ class TransferTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 acceptance.physics_rows(pages, '1', '2')
 
+    def test_continuation_needs_two_distinct_contacts_before_and_after(self):
+        for before in (True, False):
+            spec, receipt, contract = evidence()
+            for page in receipt['physics_pages']:
+                for row in page['rows']:
+                    i = int(row['sequence'])-2
+                    if (before and 8 <= i < 20) or (not before and i > 20):
+                        row['contacts']['publication'] = '1000'
+            self.assertFalse(acceptance.grade(spec, receipt, contract)['accepted'])
+
+    def test_flat_original_source_is_valid_for_descending_acid_drop(self):
+        spec, receipt, contract = evidence()
+        spec = sequences.recipe('acid-drop', 'forward', 'open')
+        contract.update(action='acid-drop', fixture=spec['fixture'], source_normal=[0, 1, 0])
+        source = receipt['physics_pages'][0]['rows'][0]
+        source['motion']['board_position'] = source['motion']['root_position'] = [0, 3, 0]
+        for contact in source['contacts']['records']:
+            contact.update(point=[0, 3, 0], normal=[0, 1, 0])
+        receipt['physics_pages'][0]['rows'][1]['motion']['velocity'][1] = -1
+        result = acceptance.grade(spec, receipt, contract)
+        self.assertTrue(result['accepted'], result)
+
     def test_each_missing_contact_identity_or_support_fails(self):
         for fault in ('identity_valid', 'static_body', 'owner_known', 'surface_revision',
                       'known', 'publication', 'root_known', 'wrong-region', 'wrong-normal',
@@ -234,8 +256,8 @@ class TransferTests(unittest.TestCase):
         for tail in sequences.TAILS[2:]:
             spec, receipt, contract = evidence()
             spec['tail'] = tail
-            before = dict(observed_at=1040, receipt=dict(receipt['motion_receipt'], alignment_expires=3500))
-            after = dict(observed_at=1080, receipt=dict(receipt['motion_receipt'], alignment_expires=0))
+            before = dict(observed_before=1035, observed_at=1040, receipt=dict(receipt['motion_receipt'], alignment_expires=3500))
+            after = dict(observed_before=1075, observed_at=1080, receipt=dict(receipt['motion_receipt'], alignment_expires=0))
             receipt['alignment_polls'] = [before, after]
             if tail == 'cancel-input':
                 row = receipt['physics_pages'][0]['rows'][3]
@@ -251,6 +273,10 @@ class TransferTests(unittest.TestCase):
             grade = acceptance.grade(spec, receipt, contract)
             self.assertTrue(grade['accepted'], grade)
             self.assertTrue(grade['alignment_cancelled'])
+            if tail == 'cancel-input':
+                ambiguous = copy.deepcopy(receipt)
+                ambiguous['alignment_polls'][1]['observed_before'] = 1050
+                self.assertFalse(acceptance.grade(spec, ambiguous, contract)['accepted'])
             self.assertFalse(grade['destination_landed'])
             for fault in ('never-installed', 'already-expired', 'wrong-sequence', 'not-withdrawn'):
                 changed = copy.deepcopy(receipt)

@@ -51,7 +51,9 @@ def recipe(action, direction, geometry, tail='flip', trigger='rt', hz=30):
     return deepcopy(dict(name=name, action=action, direction=direction, geometry=geometry,
         tail=tail, trigger=trigger, hz=hz, fixture='-'.join((action, direction, geometry)),
         events=events, gates=gates, duration=duration, capture_frames=0, feedback=None,
-        bank_tail_seconds=0 if tail.startswith('cancel-') else 14, required=REQUIRED))
+        bank_tail_seconds=0 if tail.startswith('cancel-') else 14,
+        required=REQUIRED + (('alignment-receipt',) if tail.startswith('cancel-') else ())
+            + (('native-lifecycle',) if lifecycle else ())))
 
 
 def matrix():
@@ -66,7 +68,7 @@ def matrix():
 def run(session, worker, spec):
     """One existing-session trial; missing capture prerequisites withhold input.
 
-    prepare/finish/checkpoint are the existing worker protocol. prepare must
+    prepare/finish/checkpoint are a transfer facade around Core's worker. prepare must
     return the names of capabilities actually bound for this exact fixture;
     a capability name is only permission to collect, never native acceptance.
     """
@@ -78,7 +80,7 @@ def run(session, worker, spec):
             raise ValueError('Missing physical gate: ' + name)
     try:
         bound = worker.prepare(spec)
-        missing = sorted(set(REQUIRED) - set(bound or ()))
+        missing = sorted(set(spec['required']) - set(bound or ()))
         if missing:
             receipt = {'name': spec['name'], 'accepted': False, 'input_sent': False,
                        'missing_prerequisites': missing}

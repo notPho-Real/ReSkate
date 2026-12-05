@@ -1,7 +1,7 @@
 """Strict offline grading of retained native data for transfer fixtures.
 
-physics_pages are unchanged reskate.input.program_steps results. Their contact
-records come from the authenticated completed original processor, not AC25's
+physics_pages preserve the proof fields of reskate.input.program_steps results.
+Their contact records come from the authenticated completed original processor, not AC25's
 external raw-memory contact reads. Destination identity is an independently
 reviewed exclusive physical region; no cross-publication group-number join is
 made. This does not establish persistent query-shape identity across flight.
@@ -49,7 +49,8 @@ def fixture(contract, spec, source, dll):
                 for i in range(3)), 'source and destination regions overlap')
     for name in ('source_normal', 'destination_normal'):
         normal = contract.get(name)
-        require(vector(normal) and abs(sum(x*x for x in normal)-1) <= .02 and .15 <= normal[1] <= .92,
+        require(vector(normal) and abs(sum(x*x for x in normal)-1) <= .02
+                and (-.01 <= normal[1] <= 1 if name == 'source_normal' else .15 <= normal[1] <= .92),
                 'invalid reviewed surface normal')
     normal = contract['destination_normal']
     direction = contract.get('travel_direction')
@@ -61,7 +62,7 @@ def fixture(contract, spec, source, dll):
 
 
 def physics_rows(pages, session, epoch):
-    require(isinstance(pages, list) and 0 < len(pages) <= 128, 'missing or excessive original physics pages')
+    require(isinstance(pages, list) and 0 < len(pages) <= 256, 'missing or excessive original physics pages')
     rows, sequence, step, at = [], 0, 0, -1
     for page in pages:
         require(page.get('status') == 'ready' and page.get('lost') == '0', 'lost native physics history')
@@ -159,10 +160,11 @@ def cancellation(spec, receipt, rows, owner, motion, adopted):
     polls = receipt.get('alignment_polls', [])
     require(isinstance(polls, list), 'missing installed-alignment observations')
     installed = [p for p in polls if type(p.get('observed_at')) in (int, float)
+        and type(p.get('observed_before')) in (int, float)
         and p.get('receipt', {}).get('sequence') == motion['sequence']
         and p['receipt'].get('ticket') == motion['ticket']
         and type(p['receipt'].get('alignment_expires')) in (int, float)
-        and adopted['at'] <= p['observed_at'] < p['receipt']['alignment_expires']]
+        and adopted['at'] <= p['observed_before'] <= p['observed_at'] < p['receipt']['alignment_expires']]
     require(installed, 'no observed installed alignment before cancellation')
     if spec['tail'] == 'cancel-input':
         for prior in installed:
@@ -177,7 +179,8 @@ def cancellation(spec, receipt, rows, owner, motion, adopted):
             if cancelled is None:
                 continue
             cleared = next((p for p in polls if type(p.get('observed_at')) in (int, float)
-                and cancelled['at'] <= p['observed_at'] < expiry
+                and type(p.get('observed_before')) in (int, float)
+                and cancelled['at'] <= p['observed_before'] <= p['observed_at'] < expiry
                 and p.get('receipt', {}).get('sequence') == motion['sequence']
                 and p['receipt'].get('ticket') == motion['ticket'] and p['receipt'].get('alignment_expires') == 0), None)
             if cleared and any(row['at'] > cleared['observed_at'] and row['context'].get('valid')
@@ -295,10 +298,16 @@ def grade(spec, receipt, contract):
             result['accepted'] = True
             return result
         landed = [row for row in rows if row['at'] > adopted['at'] and destination_support(row, owner, region, normal)]
-        publications = {row['contacts']['publication'] for row in landed}
-        require(len(publications) >= 2, 'no two original destination wheel-support publications')
+        distinct = []
+        publications = set()
+        for row in landed:
+            if row['contacts']['publication'] not in publications:
+                distinct.append(row)
+                publications.add(row['contacts']['publication'])
+        require(len(distinct) >= 2, 'no two original destination wheel-support publications')
         a, b = contract['source_normal'], normal
-        alignment = (a[0]*b[0]+a[2]*b[2])/math.sqrt((a[0]**2+a[2]**2)*(b[0]**2+b[2]**2))
+        horizontal = math.sqrt((a[0]**2+a[2]**2)*(b[0]**2+b[2]**2))
+        alignment = (a[0]*b[0]+a[2]*b[2])/horizontal if horizontal > .0001 else 0
         drop = origins[-1]['motion']['board_position'][1]-landed[0]['motion']['board_position'][1]
         require(sum((landed[0]['motion']['board_position'][i]-origins[-1]['motion']['board_position'][i])
                     * contract['travel_direction'][i] for i in (0, 2)) > 0,
@@ -313,11 +322,12 @@ def grade(spec, receipt, contract):
             require(any(adopted['at'] < row['at'] < landed[0]['at'] and row['context'].get('valid')
                         and row['context'].get('state') == 201 and row['context'].get('flip_known') is True
                         and row['context'].get('flip_id') == 2 for row in rows), 'no native Kickflip continuation before destination landing')
-        continued = next((row for row in rows if row['at'] > landed[1]['at']
+        continued = next((row for row in rows if row['at'] > distinct[1]['at']
             and row['context'].get('valid') is True and row['context'].get('airborne') is True
             and row['context'].get('state') == 201 and row['context'].get('flip_known') is True
             and row['context'].get('flip_id') == 2), None)
-        require(continued is not None and any(row['at'] > continued['at'] for row in landed),
+        returned = [row for row in distinct if continued is not None and row['at'] > continued['at']]
+        require(continued is not None and len(returned) >= 2,
                 'missing physical post-destination Kickflip and supported return')
         # Keep Linux monotonic bank clocks separate from native physics times.
         start, cut = receipt.get('trial_start_ns'), receipt.get('menu_reopened_ns')
@@ -326,8 +336,7 @@ def grade(spec, receipt, contract):
         baseline_rows = [s for s in scores if type(s.get('ns')) is int and s['ns'] < start]
         require(baseline_rows, 'missing pretrial native bank baseline')
         baseline = {bank_identity(s.get('active', {}).get('0x2da1d43e', {})) for s in baseline_rows}
-        returned = next(row for row in landed if row['at'] > continued['at'])
-        landing_seen = max(captured_at[row['sequence']] for row in landed[:2] + [returned])
+        landing_seen = max(captured_at[row['sequence']] for row in distinct[:2] + returned[:2])
         identities = {}
         for score in scores:
             identity = bank_identity(score.get('active', {}).get('0x2da1d43e', {}))
