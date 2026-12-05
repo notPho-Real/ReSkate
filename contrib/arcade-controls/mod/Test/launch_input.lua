@@ -310,3 +310,43 @@ do
     assert(#h.calls==2 and h.input.released,"the next owned release does not replay its decision")
 end
 print("Completed Ollie to refused rail A to fresh selected launch continuity passed")
+
+-- The fixed native rail witness can confirm before or after Lua observes its
+-- invalid original A. Cursor advancement owns no native setup or release.
+for _,hz in {30,60,120} do
+    for _,poll_before_confirmation in {false,true} do
+        for _,refused in {false,true} do
+            local h=harness()
+            h:edge(12,"1",1001,false);h:poll(1002)
+            h:edge(12,"2",1003,true);h:poll(1004)
+            h.status.gesture_delivery="delivered";h.status.decision_dependency="0"
+            h:poll(1005)
+            local prior_sent=h.input.sent
+            h:edge(12,"3",1041,false);h.rows[12][2].origin.valid=false
+            h.status={gesture_press="1",gesture_release="2",decision_dependency="0",gesture_delivery="delivered"}
+            if poll_before_confirmation then
+                h.unpublished=true
+                assert(h:poll(1042)=="normal" and h.input.processed=="3" and #h.calls==1,
+                    "pending uncorrelated A advances without consuming native rail authority")
+            end
+            h.unpublished=false
+            if not refused then
+                h.status={gesture_press="3",gesture_release="0",decision_dependency="0",gesture_delivery="holding"}
+            end
+            assert(h:poll(1041+1000/hz)=="normal" and h.input.processed=="3" and #h.calls==1
+                and h.input.command=="1" and h.input.sent==prior_sent,
+                "later fixed native confirmation cannot replay or replace the completed Lua command")
+            h:edge(12,"4",1120,true)
+            h.rows[12][2].release_origin.valid=false
+            assert(h:poll(1120+1000/hz)=="normal" and h.input.processed=="4" and #h.calls==1
+                and not h.rows[12][2].origin.valid and not h.rows[12][2].claimed
+                and h.input.trigger.sequence=="0",
+                "real fixed native release needs no script acknowledgment or repaired origin")
+            h:edge(12,"5",1200,false)
+            assert(h:poll(1200+1000/hz)=="normal" and #h.calls==2
+                and h.calls[2].press=="5" and h.calls[2].release=="0",
+                "refused or confirmed fixed rail command leaves the next original launch usable")
+        end
+    end
+end
+print("Fixed native rail confirmation before/after actual Lua polling preserves physical edge ownership")

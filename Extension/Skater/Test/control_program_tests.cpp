@@ -1266,7 +1266,150 @@ void prepared_followup_cases() {
     motion_receipt_fixture::value={};motion_receipt_fixture::binding={};
 }
 }
+namespace {
+void rail_mode_witness_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    const auto saved=fixture::catalog;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    for(std::uint8_t id:{std::uint8_t{1},std::uint8_t{16}}) {
+        fixture::catalog->prepared.emplace_back(id,id==16,skater_actions::NativeGestureContext::from_grind,
+            std::vector<skater_actions::StickStep>{{0,0,-20000},{18,0,22000},{21,0,0},{56,0,0}});
+        fixture::catalog->prepared.emplace_back(id,id==16,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,-20000},{18,0,22000},{21,0,0},{56,0,0}});
+    }
+    const auto run=[&](unsigned hz,unsigned before_mode,unsigned live_mode,unsigned order,unsigned fault,bool nollie=false,unsigned confirmed_mode=3) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::publication_available=false;fixture::diagnostic_active=false;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned mode) {
+            skater_control::Sample value{true,401,mode};
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,-1,6},false,1.f/static_cast<float>(hz));
+            fixture::diagnostic_sample=value;fixture::diagnostic_clock=at;
+        };
+        const auto dispatch=[&](const skater_control::Frame& value) {
+            fixture::listener({fixture::rider,{},{},value,value.sampled_at,1.f/static_cast<float>(hz),false});
+        };
+        auto config=definition();config.control_order={12,14};config.capture_buttons=0x5000;
+        auto& rule=config.rules[0];rule.action=nollie?program::Action::nollie:program::Action::ollie;
+        rule.pattern.required_tags=4;rule.pattern.steps[0].code=12;
+        if(fault==1)rule.pattern.required_tags=2;
+        if(fault==2)rule.action=program::Action::select_held;
+        if(fault==27 || fault==28) {rule.pattern.window_ms=22;rule.pattern.inclusive_boundary=fault==28;}
+        publish(1000,before_mode);
+        const auto error=program::configure("rail-witness",config,1000);
+        if(fault==2) {check(!error.empty(),"script-selected rail setup remains unsupported");return;}
+        check(error.empty(),"private rail witness configures fixed native recipes");
+        fixture::diagnostic_active=true;input::PadOutput pad{};
+        program::observe(0,pad,1000,true);
+        publish(1030,before_mode);
+        const auto origin=fixture::observed;
+        if(order==0)dispatch(origin);
+        fixture::diagnostic_sample.crouch_mode=live_mode;fixture::diagnostic_clock=1041;
+        if(fault==3)fixture::diagnostic_sample.state=403;
+        if(fault==4)fixture::diagnostic_sample.words[1]=0x4000;
+        if(fault==5)fixture::diagnostic_sample.words[0]=0x20;
+        if(fault==6)fixture::diagnostic_sample.valid=false;
+        if(fault==7)fixture::observed.selection_object=0;
+        if(fault==8)fixture::observed.selection_generation=0;
+        if(fault==9)fixture::gesture_permitted=false;
+        if(fault==10)fixture::observed.sampled_at=1042;
+        if(fault==29)fixture::diagnostic_sample.crouch_mode=3;
+        pad.buttons=0x1000;program::observe(0,pad,1041,true);
+        auto out=pad;program::mask(0,out);
+        check(!out.right_y && program::status("rail-witness")->requests==0,"uncorrelated rail edge emits no setup");
+        const auto edge=program::press("rail-witness",12,0,false,1041);
+        check((!edge && (fault==6 || fault==10)) ||
+            (edge && !edge->origin.valid && !program::press("rail-witness",12,edge->sequence,true,1041)),
+            "private witness never repairs or grants a generic claim on the original edge");
+        fixture::gesture_permitted=true;
+        if(fault==9)program::observe(0,pad,1041,true); // Same timestamp may not retry a refused edge.
+        if(order!=0) {
+            auto callback=origin;
+            if(fault==11)--callback.sampled_at;
+            if(fault==12)++callback.owner_generation;
+            dispatch(callback);
+            if(order==2)dispatch(callback);
+        }
+        if(fault==13) {pad.buttons=0;fixture::diagnostic_clock=1042;program::observe(0,pad,1042,true);}
+        if(fault==14) {program::cancel_all();check(program::configure("rail-witness",config,1042).empty(),"OFF/map replacement drops pending witness");}
+        if(fault==15) {fixture::gesture_permitted=false;program::tick(1042,true);fixture::gesture_permitted=true;}
+        if(fault==16) {fixture::diagnostic_sample.state=403;program::tick(1042,true);}
+        if(fault==36) {fixture::gesture_permitted=false;out=pad;program::mask(0,out);fixture::gesture_permitted=true;}
+        if(fault==30)program::tick(1030,true); // Only original callback dispatch has the clock exception.
+        const auto confirmation=fault==17?1192u:fault==31?1191u:1063u;
+        if(fault==17 || fault==31) {
+            publish(1100,live_mode);dispatch(fixture::observed); // Continuous physics, without confirming input.
+        }
+        const auto published_mode=confirmed_mode==3?live_mode:confirmed_mode;
+        publish(confirmation,published_mode);
+        if(fault==37)++fixture::observed.owner.entity;
+        if(fault==38) {fixture::observed.state=403;fixture::diagnostic_sample.state=403;++fixture::observed.action_generation;}
+        if(fault==39) {fixture::observed.mode=3;fixture::diagnostic_sample.crouch_mode=3;}
+        if(fault==40)fixture::observed.flip_known=false;
+        if(fault==18)++fixture::observed.owner_generation;
+        if(fault==19)++fixture::observed.action_generation;
+        if(fault==20)fixture::observed.contact_generation+=2;
+        if(fault==21)++fixture::observed.mode_generation;
+        if(fault==22)++fixture::observed.selection_generation;
+        if(fault==23)++fixture::observed.selection_object;
+        if(fault==24)++fixture::observed.airborne_episode;
+        if(fault==25)++fixture::observed.air_departure;
+        if(fault==26)++fixture::observed.physics_step;
+        if(fault==32) {fixture::observed.state=701;fixture::observed.rail_family=false;fixture::diagnostic_sample.state=701;}
+        if(fault==33) {fixture::observed.flip_id=1;++fixture::observed.action_generation;}
+        if(fault==34) {fixture::observed.contacts=0x4000;fixture::diagnostic_sample.words[1]=0x4000;}
+        if(fault==35) {fixture::observed.stance_and_push=0x20;fixture::diagnostic_sample.words[0]=0x20;}
+        if(order!=2)dispatch(fixture::observed);
+        program::observe(0,pad,confirmation,true);out=pad;program::mask(0,out);
+        const bool admitted=!fault || fault==28 || fault==31 || fault==34;
+        if((out.right_y==-20000)!=admitted)std::cerr<<"rail witness rate="<<hz<<" order="<<order<<" fault="<<fault<<" output="<<out.right_y<<'\n';
+        check((out.right_y==-20000)==admitted,"only continuous original configured rail proof admits the native setup");
+        if(order==2)dispatch(fixture::observed);
+        if(admitted) {
+            const auto status=program::status("rail-witness");
+            check(status && status->requests==1 && status->gesture.press_sequence==edge->sequence &&
+                status->gesture.pressed_at==1041 && !status->decision_dependency,
+                "fixed rail setup retains original physical identity/time without a Lua decision dependency");
+            const auto unchanged=program::press("rail-witness",12,edge->sequence,false,confirmation);
+            check(unchanged && !unchanged->origin.valid && unchanged->at==1041,
+                "confirmed private setup leaves the original script receipt immutable");
+            program::observe(0,pad,confirmation,true);
+            check(program::status("rail-witness")->requests==1,"same held edge cannot restart native setup");
+            const auto release_at=confirmation+2*1000/hz+1;
+            for(unsigned step=1;step<=2;++step) {
+                const auto at=confirmation+step*1000/hz;
+                publish(at,published_mode);dispatch(fixture::observed);
+                program::observe(0,pad,at,true);out=pad;program::mask(0,out);
+            }
+            pad.buttons=0;fixture::diagnostic_clock=release_at;program::observe(0,pad,release_at,true);
+            out=pad;program::mask(0,out);
+            const auto released=program::status("rail-witness");
+            if(!released || !released->gesture.release_sequence || out.right_y!=22000)
+                std::cerr<<"release rate="<<hz<<" modes="<<before_mode<<","<<live_mode<<" order="<<order<<" fault="<<fault
+                    <<" nollie="<<nollie<<" out="<<out.right_y<<" release="<<(released?released->gesture.release_sequence:0)
+                    <<" phase="<<(released?static_cast<int>(released->gesture.phase):-1)<<'\n';
+            check(released && released->gesture.release_sequence && released->gesture.released_at==release_at &&
+                released->gesture.press_sequence==edge->sequence && out.right_y==22000,
+                "real physical release owns exactly one from-grind endpoint");
+        } else {
+            fixture::diagnostic_clock=confirmation+1;program::observe(0,pad,confirmation+1,true);out=pad;program::mask(0,out);
+            check(!out.right_y,"removing a pending refusal never replays its held edge");
+        }
+        program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
+    };
+    for(unsigned hz:{30u,60u,120u})for(unsigned before:{0u,1u,2u})for(unsigned live:{0u,1u,2u})if(before!=live)
+        for(unsigned order:{0u,1u,2u})for(bool nollie:{false,true})run(hz,before,live,order,0,nollie);
+    // AC31: immutable401/mode2, live401/mode0 at original A+11ms,
+    // then correlated401/mode1. Confirmation need not repeat the live mode.
+    for(unsigned hz:{30u,60u,120u})for(unsigned order:{0u,1u,2u})run(hz,2,0,order,0,false,1);
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=1;fault<=40;++fault)run(hz,2,0,1,fault);
+    fixture::catalog=saved;
+}
+}
 int main(){
+    rail_mode_witness_cases();
     using namespace dingosdk;
     namespace program=control_program;
     // AC16: original balance directions also reached stock session-marker
