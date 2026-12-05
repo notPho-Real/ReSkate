@@ -41,24 +41,51 @@ MAX_IMAGE = 8 * 1024 * 1024
 def capabilities(proc=Path("/proc"), device=Path("/dev/uinput")):
     """Only reads: no open of uinput, signal, directory creation or game access."""
     gamescope, game = [], []
+    processes, compositor_argv = [], {}
     for path in proc.glob("[0-9]*"):
         try:
             if path.stat().st_uid != os.getuid():
                 continue
-            comm = (path / "comm").read_text().strip()
+            processes.append((path, (path / "comm").read_text().strip()))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return {"ready": False, "reason": "Process inspection incomplete"}
+    # Inventory every comm and authenticate every compositor before searching
+    # for a game witness: a later compositor must still make ownership ambiguous.
+    for path, comm in processes:
+        if comm not in ("gamescope", "gamescope-wl"):
+            continue
+        try:
             argv = (path / "cmdline").read_bytes().split(b"\0")
+            compositor_argv[path.name] = argv
             # /proc/PID/exe is EACCES on the observed SteamOS compositor. Use
             # comm + argv0 + UID + caught handler; never change permissions.
-            if comm in ("gamescope", "gamescope-wl") and argv[0].rsplit(b"/", 1)[-1] == b"gamescope":
+            if argv[0].rsplit(b"/", 1)[-1] == b"gamescope":
                 status = (path / "status").read_text().splitlines()
                 caught = next(int(line.split()[1], 16) for line in status if line.startswith("SigCgt:"))
                 if caught & (1 << (signal.SIGUSR2 - 1)):
                     gamescope.append(int(path.name))
-            if any(arg.replace(b"\\", b"/").rsplit(b"/", 1)[-1].lower() == b"skate.exe" for arg in argv):
-                game.append(int(path.name))
         except FileNotFoundError:
+            compositor_argv[path.name] = None
             continue
         except (OSError, ValueError, StopIteration):
+            return {"ready": False, "reason": "Process inspection incomplete"}
+    # comm only orders the search; argv still authenticates the game. Once one
+    # exists, unrelated noncompositor argv (including unreadable argv) cannot
+    # change bool(game). No process identity or validity is cached across calls.
+    for path, comm in sorted(processes, key=lambda item: item[1].casefold() != "skate.exe"):
+        try:
+            argv = (compositor_argv[path.name] if path.name in compositor_argv else
+                    (path / "cmdline").read_bytes().split(b"\0"))
+            if argv is None:
+                continue
+            if any(arg.replace(b"\\", b"/").rsplit(b"/", 1)[-1].lower() == b"skate.exe" for arg in argv):
+                game.append(int(path.name))
+                break
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
             return {"ready": False, "reason": "Process inspection incomplete"}
     try:
         mode = device.lstat().st_mode

@@ -4429,3 +4429,49 @@ The already frozen push/observed-inverse trial still uses 1b24ec60 and remains
 first in the Switch queue after Core's exclusive release. A later recorder DLL
 build is deferred until its specific native experiment is needed. Core's
 owner-playtest candidate receives no unverified Switch functionality.
+
+### S45 repeated native source with expired host readiness
+
+The coordinated second attempt used the same verified 1b24ec60 diagnostic and
+the frozen neutral-revalidation protocol. Forward physical exchange is again
+verified at job 16: signed foot lead along travel changes from -0.343623m to
++0.313621m at 3.77507m/s. Owned composition persists through job 125, with
+coherent physical board/travel direction. This capture contains no destination
+Push acceleration; S44's separate positive acceleration evidence remains intact.
+
+Four native READY observations at jobs 17, 18, 21 and 24 failed the unchanged
+host readiness bound at ages 120, 124, 137 and 145ms. Native source receipts were
+current at their own completion; their clocks remain distinct from the host
+readiness observation. The subsequent native recheck reached elapsed step 22
+against the existing limit of 18 and refused. Destination input_sent and
+input_may_have_been_sent are both false, with no delivered destination input.
+The capture's top-level input_sent refers to its earlier stock approach.
+
+All 5660 log rows, 181 external observations and 506 unknown records are retained;
+native dropped count is zero. No Push, inverse, second commitment or postwithdraw
+handback is established. Route C remains selected, and production RT and
+downstream gameplay remain unavailable. No native timing limit is relaxed and
+no retry was made. Normal close and exact stock restoration completed in 576s,
+preserving all 258 prior rollback sets plus the new 259th, exact preferences,
+files and plugin metadata. Core independently accepted the hardware return.
+This installation restoration does not establish in-game OFF handback.
+
+Source inspection identifies redundant process-command reads in the host
+readiness scan. An offline actual-wrapper replay reproduces repeated stale
+handoffs with a slow scan and current native predicate. The capture does not
+measure individual scan durations, so scan cost versus scheduling contention
+remains unseparated. The selected correction reduces discovery work while
+retaining the check-start timestamp, 100ms freshness, complete compositor
+uniqueness proof, original phase deadline and fresh native revalidation.
+
+
+The corrected discovery path passes 168 focused tests (68 robot and 100 existing
+conditioned callers). Its actual-wrapper model reduces command-line reads from
+100 to 2 while still reading all 100 ownership and comm records and the
+compositor handler. Under the same modeled read costs, the old function rejects
+four READY results without a write; the corrected function admits the first
+READY with one write. These costs are a model, not Deck measurements. Negative
+controls retain refusal for ambiguous compositors, missing required facts,
+false game hints and stale evidence. After a positive game argv witness,
+unrelated noncompositor argv is no longer needed and cannot veto readiness.
+All other production definitions in the host robot remain unchanged.

@@ -18,6 +18,200 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lab import robot, controller
 
 
+class FakeReadinessProc:
+    """Count actual capabilities reads; costs are a model, not Deck timings."""
+    def __init__(self, charge=lambda seconds: None):
+        self.charge, self.reads, self.errors = charge, [], {}
+        self.rows = {str(pid): dict(uid=os.getuid(), comm="helper", argv=b"helper\0",
+                                   status="SigCgt:\t0\n") for pid in range(1, 101)}
+        self.rows["1"].update(comm="gamescope", argv=b"/usr/bin/gamescope\0",
+                             status="SigCgt:\t%x\n" % (1 << (signal.SIGUSR2 - 1)))
+        self.rows["100"].update(comm="Skate.exe", argv=b"Z:\\game\\Skate.exe\0")
+
+    def read(self, pid, field):
+        self.reads.append((pid, field))
+        self.charge(.00065 if field == "argv" else .00005)
+        if (pid, field) in self.errors:
+            raise self.errors[pid, field]
+        return self.rows[pid][field]
+
+    def glob(self, pattern):
+        assert pattern == "[0-9]*"
+        return [self.Entry(self, pid) for pid in self.rows]
+
+    class Entry:
+        def __init__(self, proc, pid, field=None):
+            self.proc, self.name, self.field = proc, pid, field
+
+        def __truediv__(self, field):
+            return type(self)(self.proc, self.name, "argv" if field == "cmdline" else field)
+
+        def stat(self):
+            return Mock(st_uid=self.proc.read(self.name, "uid"))
+
+        def read_text(self):
+            return self.proc.read(self.name, self.field)
+
+        def read_bytes(self):
+            return self.proc.read(self.name, self.field)
+
+
+class ReadinessScanTests(unittest.TestCase):
+    def setUp(self):
+        for patcher in (patch.object(robot.sys, "platform", "linux"),
+                        patch.object(robot.platform, "machine", return_value="x86_64"),
+                        patch.object(robot.os, "pidfd_open", create=True),
+                        patch.object(robot.signal, "pidfd_send_signal", create=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def check(self, proc):
+        return robot.capabilities(proc, Path("/dev/null"))
+
+    def test_all_owner_facts_but_only_two_argv_reads_for_known_game_hint(self):
+        proc = FakeReadinessProc()
+        self.assertTrue(self.check(proc)["ready"])
+        self.assertEqual(sum(f == "uid" for _, f in proc.reads), 100)
+        self.assertEqual(sum(f == "comm" for _, f in proc.reads), 100)
+        self.assertEqual([p for p, f in proc.reads if f == "argv"], ["1", "100"])
+        self.assertEqual([p for p, f in proc.reads if f == "status"], ["1"])
+
+    def test_hint_is_not_authentication_and_nonhint_game_is_found(self):
+        for false_hint in (False, True):
+            proc = FakeReadinessProc()
+            proc.rows["100"]["comm"] = "wine64"
+            if false_hint:
+                proc.rows["2"]["comm"] = "Skate.exe"
+            self.assertTrue(self.check(proc)["ready"])
+            self.assertEqual(sum(f == "argv" for _, f in proc.reads), 100)
+        proc.rows["100"]["argv"] = b"helper\0"
+        self.assertFalse(self.check(proc)["ready"])
+        proc.rows["100"]["argv"] = b"wine64\0Z:\\game\\Skate.exe\0--argument\0"
+        self.assertTrue(self.check(proc)["ready"])  # An interior argv token, not raw cmdline text.
+
+    def test_compositor_after_game_is_still_checked(self):
+        proc = FakeReadinessProc()
+        proc.rows["101"] = dict(proc.rows["1"])
+        self.assertEqual(self.check(proc)["gamescope_pids"], [1, 101])
+        self.assertFalse(self.check(proc)["ready"])
+        for field in ("comm", "argv", "status"):
+            with self.subTest(field=field):
+                proc.errors = {("101", field): PermissionError("required fact unreadable")}
+                self.assertEqual(self.check(proc), {"ready": False, "reason": "Process inspection incomplete"})
+
+    def test_required_failures_and_irrelevant_argv_after_witness(self):
+        for pid, field in (("2", "comm"), ("2", "uid"), ("1", "argv"),
+                           ("1", "status"), ("100", "argv")):
+            proc = FakeReadinessProc()
+            proc.errors[pid, field] = PermissionError("required fact unreadable")
+            with self.subTest(pid=pid, field=field):
+                self.assertEqual(self.check(proc), {"ready": False, "reason": "Process inspection incomplete"})
+        proc = FakeReadinessProc()
+        proc.errors["2", "argv"] = PermissionError("irrelevant after witness")
+        self.assertTrue(self.check(proc)["ready"])
+        self.assertNotIn(("2", "argv"), proc.reads)
+        proc.rows["100"]["comm"] = "wine64"
+        self.assertFalse(self.check(proc)["ready"])  # Before any witness, fail closed.
+
+    def test_disappearance_foreign_uid_and_handler_failure(self):
+        for field in ("uid", "comm", "argv"):
+            proc = FakeReadinessProc()
+            proc.rows["100"]["comm"] = "wine64"
+            proc.errors["2", field] = FileNotFoundError("exited")
+            with self.subTest(field=field):
+                self.assertTrue(self.check(proc)["ready"])
+        proc = FakeReadinessProc()
+        proc.rows["2"]["uid"] += 1
+        proc.errors["2", "comm"] = PermissionError("foreign owner")
+        self.assertTrue(self.check(proc)["ready"])
+        for status in ("SigCgt:\t0\n", "no handler record", "SigCgt:\tbadvalue\n"):
+            proc = FakeReadinessProc()
+            proc.rows["1"]["status"] = status
+            self.assertFalse(self.check(proc)["ready"])
+        for field in ("argv", "status"):
+            proc = FakeReadinessProc()
+            proc.errors["1", field] = FileNotFoundError("compositor exited")
+            self.assertFalse(self.check(proc)["ready"])
+
+    def test_actual_session_can_handoff_after_bounded_native_work(self):
+        # Actual capabilities, monitor predicate/refresh and session/replay.
+        # A deterministic scheduler delivers one scan on start/neutral refresh.
+        # Per-read cost and 40ms native work model the observed liveness failure;
+        # neither is a measured Deck scan duration or proof of native acceptance.
+        now, watches, jobs, active_writes = [1.0], [], [], []
+        def advance(seconds):
+            now[0] += seconds
+        proc = FakeReadinessProc(advance)
+        actual_check, actual_monitor, actual_replay = robot.capabilities, robot.ReadinessMonitor, robot.replay
+        scan_durations = []
+        self.handoff_evidence = dict(jobs=jobs, active_writes=active_writes,
+                                     scan_durations=scan_durations, watches=watches)
+        def check():
+            began = now[0]
+            result = actual_check(proc, Path("/dev/null"))
+            scan_durations.append(now[0] - began)
+            return result
+        def monitor(*args, **kwargs):
+            watch = actual_monitor(*args, **kwargs)
+            watches.append(watch)
+            running, loop_count = [False], [0]
+            def is_set():
+                loop_count[0] += 1
+                return loop_count[0] > 1
+            def scan():
+                loop_count[0] = 0
+                running[0] = True
+                watch._run()
+                running[0] = False
+            def wait(seconds):
+                if not running[0]:
+                    advance(seconds)
+                    scan()
+            watch.stop = Mock(is_set=is_set, wait=wait)
+            watch.start, watch.close = scan, lambda: None
+            return watch
+        def waiter(spec, alive):
+            alive()
+            if len(jobs) == 4:
+                raise RuntimeError("bounded native admission exhausted")
+            jobs.append(17 + len(jobs))
+            advance(.040)
+            return {"status": "READY", "job": jobs[-1]}
+        pad = Mock(kernel_pad={"samples": []}, sdl_observation={"samples": []})
+        pad.frame.side_effect = active_writes.append
+        future = Mock()
+        future.done.return_value = False
+        future.result.return_value = []
+        pool = Mock()
+        pool.__enter__ = Mock(return_value=pool)
+        pool.__exit__ = Mock(return_value=False)
+        pool.submit.return_value = future
+        session = robot.ExperimentSession(max_seconds=55, max_trials=1)
+        session.pad, session.pid, session.deadline = pad, 1, 56.0
+        session.manager = Mock(__exit__=Mock())
+        session._arm = Mock()
+        def run_replay(*args, **kwargs):
+            return actual_replay(*args, **kwargs, clock=lambda: now[0], sleep=lambda seconds: advance(max(seconds, 1e-9)))
+        with patch.object(robot, "capabilities", side_effect=check), \
+             patch.object(robot, "ReadinessMonitor", side_effect=monitor), \
+             patch.object(robot, "replay", side_effect=run_replay), \
+             patch.object(robot.time, "monotonic", side_effect=lambda: now[0]), \
+             patch.object(robot.concurrent.futures, "ThreadPoolExecutor", return_value=pool):
+            try:
+                result = session.run("modeled-handoff", [(0, [(1, robot.BUTTONS["X"], 1)])], .001,
+                    capture_frames=0, phase_conditions={0: {"condition": "native-riding", "timeout_ms": 1500}},
+                    condition_waiter=waiter)
+            except RuntimeError as error:
+                self.handoff_evidence["partial_run"] = getattr(error, "partial_run", None)
+                raise
+        self.assertEqual(jobs, [17])
+        self.assertEqual(active_writes, [[(1, robot.BUTTONS["X"], 1)]])
+        self.assertEqual(result["delivery_timing"]["conditions"][0]["rejected_handoffs"], [])
+        self.assertTrue(all(abs(cost - .01135) < 1e-9 for cost in scan_durations))
+        self.assertLessEqual(watches[0].last_check["age_ms"], 100)
+        self.assertEqual(result["game_response"], "UNVERIFIED")
+
+
 class RobotTests(unittest.TestCase):
     def test_stale_readiness_stops_input_without_claiming_process_exit(self):
         status = {'ready': True, 'gamescope_pids': [17]}
