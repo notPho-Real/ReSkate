@@ -4187,3 +4187,40 @@ successfully; absence of that operation is not the explanation. Node evaluation
 mirroring is a distinct initialization value and cannot be forced to match the
 graph flag. Further work must establish the actual destination frame and native
 consumer contracts, without replacing the physical result with a label.
+
+
+### Observed post-push inverse
+
+The development push/return diagnostic now preserves an immutable initial
+physical/profile/graph destination and captures its own fresh post-push inverse
+source separately. Known preferred stance, occupied local properties, paired
+commitment and pose ownership remain required. Derived RidingFakie is observed
+through the authored interval, never written. Whole-Push exit, measured board
+contact, coherent travel and feet, and stable actual root/target conventions
+must precede the inverse. Duplicate polling cannot settle the source; changed
+observations or backwards clocks reset it. Ordinary production profile and
+commitment matching remain strict.
+
+The return uses the existing authored native clip, native pose ownership and
+authenticated graph/Boolean-pair operations. After native handback, a measured
+candidate requires the original profile, all spatial target/evaluated/calibrated
+root axes, current-job original graph binding and fresh physical feet/board
+observations over 50ms. Momentum is compared with the inverse entrance, preserving
+the push acceleration. This candidate does not establish foot support, full
+restoration, native consumer interpretation or production RT acceptance.
+
+Both retained directions independently validate properties against their actual
+returned physics step. The setter's own step may still contain the prior relative
+publication; the first successor and inverse admission require the target value.
+Focused regressions cover missing after-properties, crossed-step publication,
+duplicate contradictions, clock rollback, foreign roots, and physics advancing
+only inside native submission. The actual diagnostic passes 3,218,655 ASan/UBSan
+checks; release-mode profile checks pass 960 with development helpers absent.
+
+The fixed development push-window cap is now 6000ms. S44's later observed stable
+source occurs around 4561ms, after that old diagnostic had already withdrawn.
+S39's observed inverse, retained interval and settled original successor took
+1138ms, projecting 5699ms under comparable scheduling. This is a bounded empirical
+budget, not proof that an owned S44 source will settle or that the inverse works.
+Input timing and production deadlines are unchanged. Windows compilation and
+exact-candidate native validation remain pending. Core retains hardware priority.

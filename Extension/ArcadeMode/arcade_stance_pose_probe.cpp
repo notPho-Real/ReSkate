@@ -214,9 +214,73 @@ bool action_frame(const Physical& source,const Physical& current,std::uintptr_t 
     return a.view==view && b.view==view && a.provider==b.provider &&
         a.model==b.model && a.config==b.config;
 }
+// Compare spatial axes, never transform padding or world translation. The
+// observed source may be the original convention or its measured half turn.
+bool frame_alignment(const Physical& a,const Physical& b,bool allow_opposed=false) noexcept {
+    if(!a.motion_target || !b.motion_target || !a.animation_root_frame || !b.animation_root_frame)return false;
+    const auto aligned=[&](const auto& x,const auto& y,unsigned offset,bool opposite) {
+        double dot{},xx{},yy{};
+        for(unsigned i=offset;i<offset+3;++i) {
+            if(!std::isfinite(x[i]) || !std::isfinite(y[i]))return false;
+            dot+=static_cast<double>(x[i])*y[i];xx+=static_cast<double>(x[i])*x[i];yy+=static_cast<double>(y[i])*y[i];
+        }
+        return xx>0 && yy>0 && (opposite?std::abs(dot):dot)>.99*std::sqrt(xx*yy);
+    };
+    const auto& x=*a.animation_root_frame;const auto& y=*b.animation_root_frame;
+    if(x.skeleton!=y.skeleton || x.records!=y.records || x.record!=y.record || x.view!=y.view ||
+       x.matrices!=y.matrices || x.local_matrices!=y.local_matrices || x.parent_node!=y.parent_node ||
+       x.root!=y.root || x.parent!=y.parent || x.count!=y.count || x.mapping_count!=y.mapping_count)return false;
+    for(unsigned offset:{0u,4u,8u}) {
+        const bool opposite=allow_opposed && offset!=4;
+        if(!aligned(*a.motion_target,*b.motion_target,offset,opposite) ||
+           !aligned(x.evaluated,y.evaluated,offset,opposite) ||
+           !aligned(x.calibrated,y.calibrated,offset,opposite))return false;
+    }
+    return aligned(x.local_x,y.local_x,0,false) && aligned(x.local_y,y.local_y,0,false) &&
+        aligned(x.local_z,y.local_z,0,false);
+}
+bool measured_board_support(const Physical& value) noexcept {
+    return value.board_contact && value.board_contact->owner==value.owner &&
+        value.board_contact->observed_step==value.sequence && value.board_contact->surface_count &&
+        value.at>=value.board_contact->sampled_at && value.at-value.board_contact->sampled_at<=100;
+}
+bool observed_source_geometry(const Physical& initial,const Physical& current) noexcept {
+    auto measured=initial;measured.velocity=current.velocity;
+    return measured_board_support(initial) && measured_board_support(current) &&
+        push_frame(initial,current) && opposite_endpoint(measured,current) &&
+        frame_alignment(initial,current,true);
+}
+bool restored_geometry(const Physical& initial,const Physical& inverse,const Physical& current) noexcept {
+    auto exchanged=initial;std::swap(exchanged.left,exchanged.right);exchanged.velocity=inverse.velocity;
+    return measured_board_support(initial) && measured_board_support(current) &&
+        opposite_endpoint(exchanged,current) && frame_alignment(initial,current);
+}
 struct PushReturnBoundary {
     bool seen{},ready{};
-    std::uint64_t last_step{},stable_at{},stable_step{};
+    std::uint64_t last_step{},last_at{},stable_at{},stable_step{};
+    Physical stable_source{};
+    std::optional<bool> stable_fakie;
+    bool observe_actual(const Physical& source,const Physical& current,bool fakie) noexcept {
+        const bool clock_valid=!last_step || (current.sequence>=last_step && current.at>=last_at &&
+            (current.sequence!=last_step || current.at==last_at));
+        const bool eligible=clock_valid && current.actions && !current.actions->classification_held() &&
+            observed_source_geometry(source,current);
+        if(clock_valid && current.actions)seen=seen || current.actions->generally_pushing.value;
+        // Entry observations must invalidate an interval even if a later
+        // submission returns a clear successor, or the entry repeats a step.
+        if(!seen || !eligible || current.sequence<last_step ||
+           (stable_step && (current.at<stable_source.at || fakie!=stable_fakie ||
+                            !frame_alignment(stable_source,current)))) {
+            ready=false;stable_at=stable_step=0;stable_fakie.reset();
+        }
+        const bool fresh=current.sequence>last_step;
+        if(clock_valid && fresh){last_step=current.sequence;last_at=current.at;}
+        if(!seen || !eligible || !fresh)return ready;
+        if(!stable_step) {
+            stable_source=current;stable_fakie=fakie;stable_at=current.at;stable_step=current.sequence;
+        } else ready=current.sequence>stable_step && current.at>=stable_at && current.at-stable_at>=50;
+        return ready;
+    }
     bool observe(const Physical& source,const Physical& current) noexcept {
         if(current.sequence<=last_step)return ready;
         last_step=current.sequence;
@@ -243,7 +307,9 @@ struct Row {
     NativePoseLiveReflectionResult live_pose{};
     NativePoseSubmissionResult live_submission{};
     bool live_current{},live_retired{};
-    bool live_attempted{},reverse{};
+    bool live_attempted{},reverse{},observed_inverse_admitted{},observed_source_fakie{};
+    bool physical_return_candidate{},post_withdraw{};
+    std::uint64_t original_step{},original_at{},withdraw_step{},withdraw_at{},original_graph_job{},original_graph_step{},original_graph_at{};
     native_animation_jobs::MirrorPoseRoute live_route{};
     NativePoseLiveReflectionResult transition_source{};
     RidingStance profile_source{},profile_target{};
@@ -281,16 +347,28 @@ struct Probe {
     unsigned dropped{};
     StanceNativeActuator actuator;
     bool retain_live_pose{},round_trip{},reverse{},round_trip_complete{},push_window{};
-    std::optional<StancePoseProfile> profile;
-    std::uint64_t commit_serial{};
+    std::optional<StancePoseProfile> profile,original_profile;
+    std::optional<StanceObservedInverseSource> observed_inverse;
+    Physical original_source{};
+    std::optional<NativeStateFlowMirrorBinding> original_binding;
+    bool physical_return_candidate{};
+    std::uint64_t withdraw_step{},withdraw_at{},return_stable_step{},return_stable_at{},return_last_step{},return_last_at{};
+    std::uint64_t original_graph_job{},original_graph_step{},original_graph_at{};
+    // Relative publication may lag the setter within its original step. The
+    // first successor must show the target, and inverse admission always does.
+    std::uint64_t commit_serial{},paired_commit_step{};
     float live_limit() const noexcept {return round_trip?30.f:12.f;}
     bool retain_live() const noexcept {return (push_window && !reverse) || live_elapsed<live_limit();}
     PushReturnBoundary push_return{};
     bool source_matches(const RidingProperties& properties,std::uintptr_t view) const noexcept {
-        return profile?profile->view==view && profile->matches(properties,false):captured_regular_source(properties,view);
+        return profile?profile->view==view &&
+            (observed_inverse?(profile->diagnostic_owned(properties,false) &&
+                (elapsed>0 || properties[3]->value==observed_inverse->riding_fakie)):profile->matches(properties,false)):
+            captured_regular_source(properties,view);
     }
     bool target_matches(const RidingProperties& properties,bool relative=false) const noexcept {
-        if(profile)return profile->matches(properties,true,relative);
+        if(profile)return push_window && committed?
+            profile->diagnostic_owned(properties,true,relative):profile->matches(properties,true,relative);
         constexpr std::array<bool,5> expected{false,false,true,false,true};
         for(std::size_t i=0;i<(relative?5u:4u);++i)
             if(!properties[i] || properties[i]->view!=source_view || properties[i]->value!=expected[i])return false;
@@ -371,7 +449,9 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
         if(p.until.load(std::memory_order_acquire)==until && GetTickCount64()<=until) {
             row.attempted=true;
             if(p.profile) {
-                const auto committed=p.actuator.commit(graph,*row.binding,*p.profile,p.commit_serial);
+                const auto committed=p.observed_inverse?
+                    p.actuator.commit_observed_inverse(graph,*row.binding,*p.observed_inverse,p.commit_serial):
+                    p.actuator.commit(graph,*row.binding,*p.profile,p.commit_serial);
                 row.graph_commit=committed.graph;row.property_commit=committed.properties;
                 p.committed=committed.complete;
             } else {
@@ -399,6 +479,7 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
                 (row.graph_commit.attempted && !p.committed);
             row.returned_at=GetTickCount64();
             if(p.committed && p.retain_live_pose) {
+                p.paired_commit_step=row.physical.sequence;
                 p.actuator.pose_owner.withdraw();
                 if(!p.actuator.pose_owner.adopt(graph.job,row.graph_commit,row.physical.sequence,row.physical.at,row.returned_at,
                     p.round_trip?NativePoseParentPolicy::inherit:NativePoseParentPolicy::convert))
@@ -413,6 +494,18 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
             std::optional{row.graph_commit.after}:row.binding;
         if(!binding || !p.actuator.pose_owner.renew(graph.job,row.physical.sequence,row.physical.at,now) ||
            !p.actuator.pose_owner.observe_graph(graph.job,*binding,now))p.failed=true;
+    }
+    if(p.push_window && p.reverse && p.committed) {
+        auto expected=p.original_binding;
+        auto observed=row.graph_commit.graph_and_node_updated?
+            std::optional{row.graph_commit.after}:row.binding;
+        if(expected)expected->context=0;
+        if(observed)observed->context=0;
+        p.original_graph_job=0;
+        if(owned && expected && observed==expected) {
+            p.original_graph_job=graph.job.serial;p.original_graph_step=row.physical.sequence;
+            p.original_graph_at=row.physical.at;
+        }
     }
     if(p.graph_count<p.graphs.size())p.graphs[p.graph_count++]=row;else ++p.dropped;
 }
@@ -447,11 +540,18 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         (!p.committed && row.before.actions->classification_held()))) {
         p.failed=true;p.restore_only=true;
     }
+    if(p.push_window && p.reverse && !p.committed && p.elapsed==0 && !p.restore_only &&
+       (!observed_source_geometry(p.original_source,row.before) || !frame_alignment(p.source,row.before))) {
+        p.failed=true;p.restore_only=true;
+    }
     const auto next=p.elapsed+job.native.delta;
     bool finishing=p.commit_requested && p.committed && !p.restoration_forwarded;
     if(!p.restore_only && !row.waiting_physics && job.native.delta>0 && (p.commit_requested || next<24.f)) {
         if(p.commit_requested && !p.source.known) {
             p.source=row.before;p.source_view=job.native.view;
+            if(p.push_window && !p.reverse) {
+                p.original_source=p.source;p.original_profile=p.profile;p.original_binding=p.source_binding;
+            }
             double speed2{},lead{};
             for(unsigned i=0;i<3;++i){speed2+=static_cast<double>(p.source.velocity[i])*p.source.velocity[i];
                 lead+=static_cast<double>(p.source.left[i]-p.source.right[i])*p.source.velocity[i];}
@@ -542,8 +642,10 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         if(job.native.view==p.source_view && job.native.delta>0 &&
            riding(job.owner,row.before,now) &&
            (p.push_window && !p.reverse?push_frame(p.source,row.before):opposite_endpoint(p.source,row.before)) &&
-           p.target_matches(row.properties_before) &&
+           p.target_matches(row.properties_before,p.push_window && row.before.sequence>p.paired_commit_step) &&
            p.actuator.pose_owner.renew(job,row.before.sequence,row.before.at,now)) {
+            if(p.push_window && !p.reverse)
+                p.push_return.observe_actual(p.original_source,row.before,row.properties_before[3]->value);
             row.live_attempted=true;
             const auto owned=p.actuator.retain(job,submission,now);
             row.live_pose=owned.reflection;row.live_route=owned.route;
@@ -564,11 +666,20 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         // of our blend interval, not authored actor or physical completion.
         if(finishing) {
             p.restoration_forwarded=row.sample.submission.native_result!=0;
+            if(p.push_window && p.reverse && p.restoration_forwarded) {
+                p.withdraw_step=row.before.sequence;p.withdraw_at=GetTickCount64();
+            }
             if(!p.restoration_forwarded)p.failed=true;
         }
     }
     row.after=snapshot();row.reach_after=reach(job);row.trajectory_after=trajectory(job,row.after);row.restoring=p.restore_only;
     row.properties_after=riding_properties_at(job);
+    if(p.push_window && p.committed && row.live_attempted &&
+       (!p.target_matches(row.properties_after,row.after.sequence>p.paired_commit_step) ||
+        !action_frame(p.source,row.after,job.native.view) || !riding(job.owner,row.after,GetTickCount64()) ||
+        row.after.sequence<row.before.sequence || row.after.at<row.before.at ||
+        (row.after.sequence==row.before.sequence && row.after.at!=row.before.at) ||
+        (p.reverse?!opposite_endpoint(p.source,row.after):!push_frame(p.original_source,row.after))))p.failed=true;
     row.reverse=p.reverse;row.commit_serial=p.commit_serial;
     if(p.profile){row.profile_source=p.profile->source;row.profile_target=p.profile->target;}
     // This bounded trial exercises the same native return operation after a
@@ -578,14 +689,11 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         // Keep the owned native pose through the actual whole-Push lifecycle.
         // The short animation tag and elapsed tick count cannot authorize a
         // return. The existing wall deadline still bounds every submission.
-        if(!action_frame(p.source,row.after,job.native.view) ||
-           !riding(job.owner,row.after,GetTickCount64()) ||
-           row.after.sequence<row.before.sequence || row.after.at<row.before.at) {
-            p.failed=true;return_ready=false;
-        } else {
-            const bool before_ready=p.push_return.observe(p.source,row.before);
-            return_ready=p.push_return.observe(p.source,row.after) && before_ready;
-        }
+        // Entry was processed before retain, so a bad boundary cannot
+        // disappear behind an in-flight native successor.
+        const bool before_ready=p.push_return.ready;
+        return_ready=p.push_return.observe_actual(p.original_source,row.after,row.properties_after[3]->value) &&
+            before_ready && row.properties_before[3]->value==row.properties_after[3]->value;
     }
     row.push_return=p.push_return;row.push_return_ready=return_ready;
     if(p.round_trip && !p.failed && !p.cancelled && p.committed &&
@@ -593,16 +701,54 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
         if(p.failed || !p.target_matches(row.properties_after,true) || !p.profile ||
            physical_lead(row.before)!=p.profile->target.leading())p.failed=true;
         else if(!p.reverse) {
-            const auto reverse=StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(row.before),row.before.animation_root_frame,
-                StanceNativeActuator::read_root(job,row.before.animation_root_frame));
+            const auto actual=p.push_window?row.after:row.before;
+            if(p.push_window && p.original_profile)
+                p.observed_inverse=StanceObservedInverseSource::capture(*p.original_profile,row.properties_after,
+                    physical_lead(actual),actual.animation_root_frame,StanceNativeActuator::read_root(job,actual.animation_root_frame));
+            const auto reverse=p.push_window?
+                (p.observed_inverse?std::optional{p.observed_inverse->profile}:std::nullopt):
+                StancePoseProfile::capture(row.properties_after,p.source_view,physical_lead(actual),actual.animation_root_frame,
+                    StanceNativeActuator::read_root(job,actual.animation_root_frame));
             if(!reverse || reverse->source!=p.profile->target || reverse->target!=p.profile->source)p.failed=true;
             else {
+                row.observed_inverse_admitted=p.push_window;
+                row.observed_source_fakie=p.observed_inverse && p.observed_inverse->riding_fakie;
+                row.original_step=p.original_source.sequence;row.original_at=p.original_source.at;
                 p.profile=reverse;p.reverse=true;++p.commit_serial;p.mirrored=reverse->clip_mirrored();
-                p.source=row.before;p.elapsed=p.live_elapsed=0;p.restore_only=p.committed=false;
+                p.source=actual;p.elapsed=p.live_elapsed=0;p.restore_only=p.committed=false;
                 p.source_graph=0;p.source_binding.reset();p.graph_source_known=p.graph_pending=false;
                 p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
             }
-        } else p.round_trip_complete=true;
+        } else if(!p.push_window)p.round_trip_complete=true;
+    }
+    if(p.push_window && p.reverse && p.restoration_forwarded && !p.failed && !p.cancelled) {
+        row.post_withdraw=true;row.withdraw_step=p.withdraw_step;row.withdraw_at=p.withdraw_at;
+        row.original_graph_job=p.original_graph_job;row.original_graph_step=p.original_graph_step;
+        row.original_graph_at=p.original_graph_at;
+        const auto eligible=[&](const Physical& value,const RidingProperties& properties) {
+            return p.original_profile && p.original_profile->matches(properties,false) &&
+                riding(p.owner,value,GetTickCount64()) && value.sequence>p.withdraw_step &&
+                value.at>=p.withdraw_at && action_frame(p.original_source,value,job.native.view) &&
+                !value.actions->classification_held() && restored_geometry(p.original_source,p.source,value);
+        };
+        const bool ordered=row.after.sequence>=row.before.sequence && row.after.at>=row.before.at &&
+            (row.after.sequence!=row.before.sequence || row.after.at==row.before.at) &&
+            (!p.return_last_step || (row.before.sequence>=p.return_last_step && row.before.at>=p.return_last_at &&
+             (row.before.sequence!=p.return_last_step || row.before.at==p.return_last_at)));
+        if(!ordered || p.original_graph_job!=job.serial ||
+           !eligible(row.before,row.properties_before) || !eligible(row.after,row.properties_after)) {
+            p.return_stable_step=p.return_stable_at=0;p.physical_return_candidate=false;
+        } else for(const auto* value:{&row.before,&row.after}) {
+            if(value->sequence<=p.return_last_step)continue;
+            if(!p.return_stable_step){p.return_stable_step=value->sequence;p.return_stable_at=value->at;}
+            else if(value->sequence>p.return_stable_step && value->at>=p.return_stable_at &&
+                    value->at-p.return_stable_at>=50)p.physical_return_candidate=true;
+            p.return_last_step=value->sequence;p.return_last_at=value->at;
+        }
+        if(ordered) {p.return_last_step=row.after.sequence;p.return_last_at=row.after.at;}
+        row.physical_return_candidate=p.physical_return_candidate;
+        // Existing observations do not prove foot-to-deck support or all
+        // consumers. Even this post-withdraw candidate is not full acceptance.
     }
     row.commit_requested=p.commit_requested;row.endpoint_returned_at=p.endpoint_returned_at;
     row.endpoint_source_step=p.endpoint_source_step;row.stable_at=p.stable_at;row.stable_step=p.stable_step;
@@ -653,11 +799,17 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     p.count=p.drained=0;p.dropped=0;p.graph_count=p.graphs_drained=0;
     p.source_graph=0;p.source_binding.reset();p.graph_source_known=p.graph_pending=false;
     p.actuator.pose_owner.withdraw();p.retain_live_pose=retain_live_pose;p.live_elapsed=0;
-    p.push_return={};p.push_window=push_window;p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
+    p.push_return={};p.original_source={};p.original_profile.reset();p.original_binding.reset();
+    p.observed_inverse.reset();p.physical_return_candidate=false;
+    p.withdraw_step=p.withdraw_at=p.return_stable_step=p.return_stable_at=p.return_last_step=p.return_last_at=0;
+    p.original_graph_job=p.original_graph_step=p.original_graph_at=p.paired_commit_step=0;
+    p.push_window=push_window;p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
     p.commit_requested=commit_endpoint;p.committed=false;p.source={};p.source_view=0;
     p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
-    const auto limit=push_window?5000u:round_trip?3000u:1500u;
+    // S44's late stable source plus S39's measured inverse and handback
+    // exceed five seconds. This fixed diagnostic cap adds no production lease.
+    const auto limit=push_window?6000u:round_trip?3000u:1500u;
     p.until.store(p.started+limit,std::memory_order_release);
     logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE POSE BEGIN: epoch={} strength={} mirrored={} preserve_trajectory={} exclude_trajectory={} authored_channels_only={} convert_parent={} started={} deadline={} authored_start=10 authored_span=24 wall_limit_ms={} admitted_physics_step={} property_transaction_complete=false commit_endpoint={} retain_live_pose={} round_trip={} push_window={}.",
@@ -747,6 +899,17 @@ void tick() noexcept {
             static_cast<unsigned>(row.profile_source.relative),static_cast<unsigned>(row.profile_target.relative),
             static_cast<unsigned>(row.live_route),row.transition_source.prepared,row.transition_source.submission.composed,
             row.transition_source.submission.source_current_after_return,row.transition_source.retired);
+        if(row.observed_inverse_admitted)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE OBSERVED INVERSE: epoch={} job={} source_step={} source_at={} source_phase=after source_fakie={} original_step={} original_at={} original_fakie=false native_acceptance=false.",
+            epoch,row.serial,row.after.sequence,row.after.at,row.observed_source_fakie,row.original_step,row.original_at);
+        if(row.observed_inverse_admitted)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE INVERSE SOURCE GEOMETRY: epoch={} job={} physics_step={} physics_at={} left={},{},{} right={},{},{} velocity={},{},{} board_axis={},{},{} board_up={},{},{} board_center={},{},{} support_verified=false native_acceptance=false.",
+            epoch,row.serial,a.sequence,a.at,a.left[0],a.left[1],a.left[2],a.right[0],a.right[1],a.right[2],
+            a.velocity[0],a.velocity[1],a.velocity[2],a.axis[0],a.axis[1],a.axis[2],
+            a.up[0],a.up[1],a.up[2],a.center[0],a.center[1],a.center[2]);
+        if(row.post_withdraw)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE POST WITHDRAW: epoch={} job={} withdraw_step={} withdraw_at={} physics_step={} physics_at={} physical_return_candidate={} original_graph_job={} original_graph_step={} original_graph_at={} support_verified=false full_restoration=false native_acceptance=false.",
+            epoch,row.serial,row.withdraw_step,row.withdraw_at,row.after.sequence,row.after.at,row.physical_return_candidate,row.original_graph_job,row.original_graph_step,row.original_graph_at);
         if(row.live_attempted)logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE RETURN GATE: epoch={} job={} push_seen={} observed_step={} stable_at={} stable_step={} ready={} native_acceptance=false.",
             epoch,row.serial,row.push_return.seen,row.push_return.last_step,row.push_return.stable_at,

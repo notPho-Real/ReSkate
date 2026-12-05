@@ -66,6 +66,22 @@ struct StancePoseProfile {
         if(!current || !defaults)return std::nullopt;
         return *current!=(clip_mirrored()?!*defaults:*defaults);
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    // Diagnostic ownership excludes the derived physics flag, but still
+    // requires its occupied local observation. Production matches stays strict.
+    bool diagnostic_owned(const StanceProperties& properties,bool destination,bool require_relative=true) const noexcept {
+        if(!valid())return false;
+        const auto stance=destination?target:source;
+        const std::array<bool,5> expected{stance.preferred==PreferredRidingStance::goofy,
+            destination?target_mirrored():source_mirrored,
+            destination?target_board_backwards():board_backwards,false,
+            stance.relative==RelativeRidingStance::switch_stance};
+        for(std::size_t i=0;i<(require_relative?5u:4u);++i)
+            if(!properties[i] || properties[i]->view!=view ||
+               (i!=3 && properties[i]->value!=expected[i]))return false;
+        return true;
+    }
+#endif
     bool matches(const StanceProperties& properties,bool destination,bool require_relative=true) const noexcept {
         if(!valid())return false;
         const auto stance=destination?target:source;
@@ -78,5 +94,32 @@ struct StancePoseProfile {
             if(!properties[i] || properties[i]->view!=view || properties[i]->value!=expected[i])return false;
         return true;
     }
+
 };
+#if defined(DINGOSDK_DEV_TOOLS)
+// A measured source for one diagnostic inverse, not a production profile or
+// permission to reinterpret a property. Its destination is the immutable
+// profile from before this diagnostic's own first paired commitment.
+struct StanceObservedInverseSource {
+    StancePoseProfile profile{},original{};
+    bool riding_fakie{};
+    static std::optional<StanceObservedInverseSource> capture(const StancePoseProfile& original,
+            const StanceProperties& properties,RidingFoot lead,
+            const std::optional<NativeAnimationRootFrame>& root,
+            const std::optional<NativePoseRotationPair>& animation) noexcept {
+        if(!original.diagnostic_owned(properties,true) || lead!=original.target.leading() ||
+           !root || !animation)return std::nullopt;
+        StancePoseProfile inverse{original.target,original.source,original.view,
+            original.target_mirrored(),original.target_board_backwards(),root,animation};
+        if(!inverse.clip_parent_conversion())return std::nullopt;
+        return StanceObservedInverseSource{inverse,original,properties[3]->value};
+    }
+    bool valid() const noexcept {
+        return original.valid() && profile.valid() && profile.view==original.view &&
+            profile.source==original.target && profile.target==original.source &&
+            profile.source_mirrored==original.target_mirrored() &&
+            profile.board_backwards==original.target_board_backwards();
+    }
+};
+#endif
 }

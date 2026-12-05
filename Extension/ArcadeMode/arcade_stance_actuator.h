@@ -101,10 +101,32 @@ public:
     StanceCommitReceipt commit(const native_animation_jobs::Graph& callback,
             const NativeStateFlowMirrorBinding& binding,const StancePoseProfile& profile,
             std::uint64_t serial) noexcept {
+        return commit_impl(callback,binding,profile,serial,false);
+    }
+#if defined(DINGOSDK_DEV_TOOLS)
+    StanceCommitReceipt commit_observed_inverse(const native_animation_jobs::Graph& callback,
+            const NativeStateFlowMirrorBinding& binding,const StanceObservedInverseSource& source,
+            std::uint64_t serial) noexcept {
+        if(!source.valid())return {};
+        return commit_impl(callback,binding,source.profile,serial,true);
+    }
+#endif
+private:
+    StanceCommitReceipt commit_impl(const native_animation_jobs::Graph& callback,
+            const NativeStateFlowMirrorBinding& binding,const StancePoseProfile& profile,
+            std::uint64_t serial,bool observed_inverse) noexcept {
+        const auto source_matches=[&](const StanceProperties& values) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            if(observed_inverse)return profile.diagnostic_owned(values,false,false);
+#else
+            (void)observed_inverse;
+#endif
+            return profile.matches(values,false,false);
+        };
         StanceCommitReceipt out;out.quarantined=quarantined;
         out.unattributed=callback.observed.view!=callback.job.native.view || binding.view!=callback.job.native.view;
         if(!available() || out.unattributed || !profile.valid() || profile.view!=binding.view ||
-           binding.guid!=stance_graph_guid || !profile.matches(read_properties(callback.job),false,false))return out;
+           binding.guid!=stance_graph_guid || !source_matches(read_properties(callback.job)))return out;
         out.graph=native_animation_jobs::commit_graph_mirroring(graph,callback,binding,serial,!binding.mirrored);
         if(out.graph.graph_and_node_updated && out.graph.owner_current && !out.graph.quarantined) {
             // The graph may already publish the Boolean. Retain that observed
@@ -114,7 +136,7 @@ public:
             bool owned=true;
             for(const auto& value:observed)owned=owned && value && value->view==profile.view;
             if(owned && observed[0]->value==(profile.source.preferred==PreferredRidingStance::goofy) &&
-               !observed[3]->value && observed[2]->value==board) {
+               (!observed[3]->value || observed_inverse) && observed[2]->value==board) {
                 // Preserve the native push basis by changing both animation
                 // conventions. The owned pose supplies the separate physical
                 // frame compensation; this pair alone is not a stance action.
@@ -128,6 +150,7 @@ public:
         quarantined=out.graph.quarantined || out.properties.quarantined || (out.graph.attempted && !out.complete);
         out.quarantined=quarantined;return out;
     }
+public:
     native_animation_jobs::MirrorPoseReceipt retain(const native_animation_jobs::Job& job,
             native_animation_jobs::Submission& submission,std::uint64_t now) noexcept {
         return pose_owner.submit(job,submission,now,[&](auto& destination) {

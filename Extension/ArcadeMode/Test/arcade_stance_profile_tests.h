@@ -68,6 +68,28 @@ inline unsigned run() {
               "paired animation publication alone cannot supply persistent relative stance");
         destination[4]->value=!relative;
         check(profile->matches(destination,true),"destination requires actual relative publication");
+#if defined(DINGOSDK_DEV_TOOLS)
+        auto actual=destination;actual[3]->value=true;
+        const auto observed=StanceObservedInverseSource::capture(*profile,actual,source.opposite().leading(),
+            fixture_animation_root_frame(goofy),fixture_animation_root_rotations(goofy));
+        check(observed && observed->valid() && observed->riding_fakie &&
+              observed->profile.source==profile->target && observed->profile.target==profile->source,
+              "DEV inverse names its actual derived source and immutable original destination");
+        check(!profile->matches(actual,true) && !StancePoseProfile::capture(actual,view,source.opposite().leading()),
+              "DEV source does not relax ordinary production matching or admission");
+        for(unsigned index=0;index<actual.size();++index) {
+            auto bad=actual;bad[index].reset();
+            check(!StanceObservedInverseSource::capture(*profile,bad,source.opposite().leading(),
+                fixture_animation_root_frame(goofy),fixture_animation_root_rotations(goofy)),
+                "observed inverse still needs every occupied local property");
+            bad=actual;bad[index]->view+=8;
+            check(!profile->diagnostic_owned(bad,true),"derived observation cannot borrow a foreign source");
+            if(index!=3) {
+                bad=actual;bad[index]->value=!bad[index]->value;
+                check(!profile->diagnostic_owned(bad,true),"owned preferred pair and relative properties stay exact");
+            }
+        }
+#endif
         const auto reverse=StancePoseProfile::capture(destination,view,source.opposite().leading());
         check(reverse && reverse->target==source && reverse->target_mirrored()==mirrored &&
               reverse->matches(properties,true),"a subsequent original request reverses the same conventions");

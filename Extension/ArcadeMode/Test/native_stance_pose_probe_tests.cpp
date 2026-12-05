@@ -10,6 +10,7 @@ static std::uint64_t pose_probe_test_time() noexcept {return pose_fixture::origi
 // by a fixture. This does not execute a game clip or establish physical success.
 #include "Extension/ArcadeMode/arcade_stance_pose_probe.cpp"
 #include "native_bool_pair_commit_tests.h"
+#include "arcade_stance_profile_tests.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -23,7 +24,9 @@ unsigned property_mode{},commits{},commit_fault{},changed_property{},graph_commi
 bool graph_mirrored=true,graph_publishes_property{};
 unsigned retention_fault{},live_calls{},live_fault{},reverse_samples{};
 std::optional<std::array<bool,5>> explicit_properties;
-bool pair_published{},off_during_pair{};
+bool pair_published{},off_during_pair{},profile_support_fixture{};
+bool missing_after_retain{},track_retained_properties{},reverse_step_fault{};
+unsigned retained_property_reads{},finish_advance_ms{};
 bool contacts_started=true,contacts_available=true,retire_contact_during_read{};
 std::uint64_t next_contact_reader{},active_contact_reader{};
 native_contacts::Snapshot contact_snapshot{};
@@ -40,7 +43,13 @@ void check(bool value,const char* message) {
 struct Original final:native_animation_jobs::Submission {
     unsigned calls{};
     NativePoseSubmissionResult finish(void*,native_animation_jobs::Compose) noexcept override {
-        ++calls;return {0x90000,false,true};
+        ++calls;
+        if(finish_advance_ms || (reverse_step_fault && probe().reverse && probe().committed)) {
+            original_clock+=finish_advance_ms?finish_advance_ms:1;
+            auto& value=observation().latest;++value.sequence;value.at=original_clock;
+            if(value.board_contact){value.board_contact->observed_step=value.sequence;value.board_contact->sampled_at=value.at;}
+        }
+        return {0x90000,false,true};
     }
 };
 }
@@ -117,6 +126,8 @@ std::optional<NativeBoolObservation> read_occupied_bool(const Job& job,const cha
     const auto found=std::find_if(expected.begin(),expected.end(),
         [&](const auto& property){return std::string_view(property.name)==name && property.guid==guid;});
     check(found!=expected.end(),"riding property names retain exact supported asset identities");
+    if(track_retained_properties && ++retained_property_reads>5 &&
+       found-expected.begin()==3)return std::nullopt;
     if(explicit_properties)return NativeBoolObservation{(*explicit_properties)[static_cast<std::size_t>(found-expected.begin())],job.native.view};
     if(!property_mode)return std::nullopt;
     bool value=property_mode>=3?(((!pair_published && std::string_view(name)=="Animation/Dingo/Bool.Anim.Mirrored") ||
@@ -151,6 +162,11 @@ NativePoseLiveReflectionResult reflect_original(NativePoseLiveReflection&,const 
     result.retired=live_fault!=6;
     if(live_fault==7)mode_on=true;
     if(live_fault==8)changed_property=1;
+    if(live_fault==9) {
+        ++original_clock;auto& value=observation().latest;++value.sequence;value.at=original_clock;
+        if(value.board_contact){value.board_contact->observed_step=value.sequence;value.board_contact->sampled_at=value.at;}
+    }
+    if(missing_after_retain){track_retained_properties=true;retained_property_reads=0;}
     return result;
 }
 NativeClipPoseResult sample_clip(NativeClipPoseSampler&,const Job& job,Submission& submission,
@@ -296,6 +312,15 @@ static void observe_fixture_physics(const dingosdk::NoBailSkater& owner,float se
     auto& cache=observation();std::lock_guard lock(cache.mutex);
     cache.latest.animation_root_frame=dingosdk::arcade_mode::fixture_animation_root_frame(
         explicit_properties && (*explicit_properties)[0]);
+    auto& root=*cache.latest.animation_root_frame;
+    root.evaluated=root.calibrated=root.local_root=root.calibration=
+        std::array<float,16>{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    if(profile_support_fixture) {
+        dingosdk::arcade_mode::StanceBoardContactObservation support;
+        support.owner=owner;support.observed_step=cache.latest.sequence;support.sampled_at=cache.latest.at;
+        support.contact_serial=support.source_serial=cache.latest.sequence;support.surface_count=1;
+        cache.latest.board_contact=support;
+    }
     // The push reader has its own owner/fingerprint tests. Supply its
     // result at the original-physics boundary, separate from the rig target.
     dingosdk::NativePushFrame push;
@@ -308,6 +333,7 @@ static void observe_fixture_physics(const dingosdk::NoBailSkater& owner,float se
 }
 int main() {
     using namespace pose_fixture;
+    checks+=dingosdk::arcade_mode::stance_profile_test::run();
     namespace state=dingosdk::game::build::v20260929::skater_state;
     namespace body=dingosdk::game::build::v20260929::skater_body;
     namespace stance=dingosdk::game::build::v20260929::arcade_stance;
@@ -744,7 +770,10 @@ int main() {
     // acceptance. The actual controller must wait for each original physical
     // endpoint before committing, keep its source through the reverse blend,
     // and eventually return graph/property ownership to its initial values.
-    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<16;++interruption) for(bool push_window:{false,true}) for(bool delayed_physics:{false,true}) {
+    for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<19;++interruption) for(bool push_window:{false,true}) for(bool delayed_physics:{false,true}) for(bool observed_case:{false,true}) {
+        if(observed_case && (!push_window || interruption || hz!=60 || delayed_physics))continue;
+        profile_support_fixture=true;missing_after_retain=track_retained_properties=false;retained_property_reads=0;
+        reverse_step_fault=interruption==18;
         if(interruption>=8 && !push_window)continue;
         pose_fixture::original_clock=10000;mode_on=false;level_active=true;property_mode=3;changed_property=0;
         target[0]=1;put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,target);
@@ -752,6 +781,7 @@ int main() {
         pair_published=false;graph_publishes_property=false;graph_mirrored=false;
         fault=live_fault=graph_fault=commit_fault=retention_fault=0;
         graph_commits=commits=reverse_samples=0;off_during_pair=false;
+        if(interruption==17)live_fault=9;
         probe().actuator.properties={};probe().actuator.graph={};probe().actuator.quarantined=false;probe().commit_quarantined=false;
         const RidingStance initial{goofy?PreferredRidingStance::goofy:PreferredRidingStance::regular,
             relative?RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
@@ -773,7 +803,7 @@ int main() {
             graph_mirrored=false;
         }
         bool interrupted{};
-        for(unsigned step=1;step<=hz*(push_window?5u:3u) && !probe().restoration_forwarded && !probe().failed;++step) {
+        for(unsigned step=1;step<=hz*(push_window?6u:3u) && !(push_window?probe().physical_return_candidate:probe().restoration_forwarded) && !probe().failed;++step) {
             pose_fixture::original_clock=10000+1000*step/hz;
             if(probe().profile && probe().elapsed==24.f)set_feet(probe().profile->target.leading());
             if(probe().committed && probe().profile)
@@ -792,10 +822,26 @@ int main() {
                 }
                 put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,moving_target);
             }
+            if(observed_case) {
+                const bool opposed=!probe().restoration_forwarded &&
+                    (probe().reverse || (probe().committed && probe().live_elapsed>=50.f));
+                (*explicit_properties)[3]=!probe().restoration_forwarded &&
+                    (probe().reverse || (probe().committed &&
+                    ((probe().live_elapsed>=90.f && probe().live_elapsed<95.f) || probe().live_elapsed>=110.f)));
+                auto actual_target=target;
+                if(opposed){actual_target[0]*=-1;actual_target[10]*=-1;}
+                put(rig,dingosdk::game::build::v20260929::client_source_spawn::rig_world_motion_target,actual_target);
+            }
             observe_fixture_physics(local_owner,1.f/static_cast<float>(hz),false);
+            if(observed_case && !probe().restoration_forwarded &&
+               (probe().reverse || (probe().committed && probe().live_elapsed>=50.f))) {
+                auto& frame=*observation().latest.animation_root_frame;
+                frame.evaluated[0]*=-1;frame.evaluated[10]*=-1;frame.calibrated=frame.evaluated;
+            }
             if(push_window && probe().committed && !probe().reverse) {
                 auto& actions=observation().latest.actions;
                 const auto live=probe().live_elapsed;
+                if(interruption==16 && live>=110.f)missing_after_retain=true;
                 actions->generally_pushing.value=interruption!=11 && live>=10.f &&
                     (live<110.f || interruption==12 || (interruption==14 && live>=112.f && live<116.f));
                 actions->doing_trick.value=interruption==15 && live>=110.f && live<120.f;
@@ -819,7 +865,7 @@ int main() {
                 if(interruption==4){fault=1;}
                 if(interruption==5){++job.owner.entity;graph.job=job;}
                 if(interruption==6){mode_on=true;}
-                if(interruption==7){(*explicit_properties)[3]=true;}
+                if(interruption==7){if(push_window)(*explicit_properties)[0]=!goofy;else (*explicit_properties)[3]=true;}
             }
             client.graph(graph);Original native_submission;client.visit(job,native_submission);++job.serial;
             if(GetTickCount64()>probe().until.load()) {
@@ -828,7 +874,7 @@ int main() {
                 break;
             }
             check(native_submission.calls==1,"forward, retained, reverse and restored routes each submit once");
-            if(push_window && (interruption<8 || interruption>=14) && observation().latest.actions &&
+            if(push_window && (interruption<8 || interruption==14 || interruption==15) && observation().latest.actions &&
                observation().latest.actions->classification_held())
                 check(!probe().reverse && !probe().failed && probe().actuator.pose_owner.active(),
                       "whole native Push retains ownership past the former 90-tick return boundary");
@@ -838,9 +884,17 @@ int main() {
                 latest.sample.parent_converted==latest.parent_requested,
                 "selected clip polarity owns only its matching parent conversion");
         }
-        if(!interruption || interruption>=14) {
-            check(!probe().failed && probe().round_trip_complete && probe().restoration_forwarded,
-                  "both preferred/source profiles finish the native return schedule");
+        if(!interruption || interruption==14 || interruption==15) {
+            if(probe().failed || !(push_window?probe().physical_return_candidate:probe().round_trip_complete) || !probe().restoration_forwarded)
+                std::fprintf(stderr,"case hz=%u goofy=%u relative=%u push=%u delayed=%u observed=%u failed=%u reverse=%u committed=%u forwarded=%u graph=%llu rows=%zu stable=%llu at=%llu now=%llu\n",
+                    hz,goofy,relative,push_window,delayed_physics,observed_case,probe().failed,probe().reverse,probe().committed,
+                    probe().restoration_forwarded,static_cast<unsigned long long>(probe().original_graph_job),probe().count,
+                    static_cast<unsigned long long>(probe().return_stable_step),static_cast<unsigned long long>(probe().return_stable_at),
+                    static_cast<unsigned long long>(GetTickCount64()));
+            check(!probe().failed && (push_window?probe().physical_return_candidate:probe().round_trip_complete) &&
+                  probe().restoration_forwarded,"both preferred/source profiles finish their measured return schedule");
+            if(push_window)check(!probe().round_trip_complete,
+                "post-withdraw measured geometry cannot invent missing foot support or full native acceptance");
             check(graph_commits==2 && commits==2 && !graph_mirrored && reverse_samples>0,
                   "return uses a separate verified commit and reflected-source clip before native handback");
             unsigned reflected_receipts{},original_receipts{};
@@ -859,20 +913,122 @@ int main() {
                   "the bounded push window retains native acceleration and admits return from the later settled source");
             check((*explicit_properties)[1]==!relative && (*explicit_properties)[4]==relative &&
                   physical_lead(snapshot())==initial.leading(),"native property and measured foot fixture return to the original configuration");
+            if(observed_case && !goofy && !relative) {
+                probe().physical_return_candidate=false;
+                probe().return_stable_step=probe().return_stable_at=probe().return_last_step=probe().return_last_at=0;
+                for(unsigned duplicate=0;duplicate<8;++duplicate) {
+                    client.graph(graph_job(job));Original native_submission;client.visit(job,native_submission);++job.serial;
+                    check(!probe().physical_return_candidate,"duplicate postwithdraw jobs cannot settle physical return");
+                }
+                finish_advance_ms=17;
+                for(unsigned fresh=0;fresh<4;++fresh) {
+                    const auto before=snapshot();
+                    client.graph(graph_job(job));Original native_submission;client.visit(job,native_submission);++job.serial;
+                    check(snapshot().sequence==before.sequence+1 && snapshot().at==before.at+17,
+                        "fixture advances original physics only inside native submission");
+                }
+                finish_advance_ms=0;
+                check(probe().physical_return_candidate && !probe().round_trip_complete,
+                    "after-only successors settle candidate without inventing full restoration");
+                const auto stable=snapshot();
+                observation().latest.animation_root_frame->evaluated[0]=0;
+                observation().latest.animation_root_frame->evaluated[1]=1;
+                observation().latest.animation_root_frame->evaluated[4]=-1;
+                observation().latest.animation_root_frame->evaluated[5]=0;
+                client.graph(graph_job(job));Original rolled;client.visit(job,rolled);++job.serial;
+                check(!probe().physical_return_candidate,"same longitudinal axis cannot hide changed root roll after withdrawal");
+                observation().latest=stable;probe().original_binding->child++;
+                client.graph(graph_job(job));Original foreign_graph;client.visit(job,foreign_graph);++job.serial;
+                check(!probe().physical_return_candidate && !probe().original_graph_job,
+                    "missing original graph identity prevents a postwithdraw return candidate");
+                probe().original_binding->child--;
+            }
+
+        } else if(interruption==18) {
+            check(probe().failed && probe().reverse && !probe().round_trip_complete &&
+                  !probe().physical_return_candidate && graph_commits==2 && commits==2,
+                "second commitment cannot retain a successor with stale native relative publication");
+            check(probe().rows[probe().count-1].after.sequence>probe().paired_commit_step &&
+                  (*explicit_properties)[4]==!relative,
+                "reverse returned observation uses its own successor step, not the setter's entry step");
         } else if(interruption>=8) {
             check(!probe().reverse && !probe().round_trip_complete && graph_commits==1 && commits==1,
                   "missing or foreign actions, absent push, unfinished action and unsettled target cannot admit return");
-            if(interruption<=10)check(probe().failed,"changed action identity fails the owned transaction");
+            if(interruption<=10 || interruption>=16)check(probe().failed,"changed action identity fails the owned transaction");
+            if(interruption==17)check(probe().rows[probe().count-1].after.sequence>probe().paired_commit_step &&
+                (*explicit_properties)[4]==relative,"an in-flight successor cannot borrow setter-entry time to skip relative publication");
             const auto deadline=probe().until.load();
-            check(deadline==15000,"waiting for actual action exit never extends the five-second deadline");
+            check(deadline==16000,"waiting for actual action exit never extends the fixed six-second diagnostic deadline");
             pose_fixture::original_clock=deadline+1;tick();
             check(!probe().pending && !probe().actuator.pose_owner.active() && !probe().round_trip_complete &&
                   (probe().failed || !probe().restoration_forwarded),
                   "expiry withdraws ownership without inventing a completed return");
         } else check(interrupted && probe().failed && !probe().round_trip_complete && graph_commits==1 && commits==1,
                      "source replacement, stale physics, wrong stance, clip refusal, owner loss and mode change cannot publish return completion");
-        mode_on=false;cancel();tick();explicit_properties.reset();
+        mode_on=false;missing_after_retain=track_retained_properties=reverse_step_fault=false;cancel();tick();explicit_properties.reset();
         put(board_bodies,state::body_velocity_offset,std::array<float,3>{0,0,4});
+    }
+    // The DEV observed inverse admits an explicitly measured opposite root
+    // convention. Derived Fakie is recorded, never written or made authority.
+    {
+        auto initial=snapshot();initial.owner=local_owner;initial.known=true;initial.state=100;
+        initial.sequence=1;initial.at=100;initial.velocity={0,0,4};initial.axis={0,0,1};initial.up={0,1,0};
+        initial.center={};initial.left={0,0,.3f};initial.right={0,0,-.3f};initial.motion_target=target;
+        initial.actions=NativeRidingActions{0x81000,0x7ffb8,0x82000,0x80000,{false,false,0x80000},{false,true,0}};
+        NativePushFrame push;push.board_axis=push.push_axis=initial.axis;push.direction_sign=1;initial.push_frame=push;
+        StanceBoardContactObservation support;support.owner=initial.owner;support.observed_step=initial.sequence;
+        support.sampled_at=initial.at;support.surface_count=1;initial.board_contact=support;
+        auto actual=initial;std::swap(actual.left,actual.right);actual.velocity={0,0,6};
+        (*actual.motion_target)[0]*=-1;(*actual.motion_target)[10]*=-1;
+        actual.animation_root_frame->evaluated[0]*=-1;actual.animation_root_frame->evaluated[10]*=-1;
+        actual.animation_root_frame->calibrated=actual.animation_root_frame->evaluated;
+        check(observed_source_geometry(initial,actual) && !push_return_ready(initial,actual),
+            "opposed evaluated root and target are explicit source evidence, not original restoration");
+        PushReturnBoundary gate;
+        const auto observe=[&](Physical& value,bool fakie) {
+            if(value.board_contact){value.board_contact->observed_step=value.sequence;value.board_contact->sampled_at=value.at;}
+            return gate.observe_actual(initial,value,fakie);
+        };
+        actual.sequence=2;actual.at=110;actual.actions->generally_pushing.value=true;
+        check(!observe(actual,true) && gate.seen,"owned whole action is observed before inverse admission");
+        actual.actions->generally_pushing.value=false;actual.sequence=3;actual.at=120;
+        check(!observe(actual,true),"first idle sample is not settled");
+        actual.sequence=4;actual.at=170;
+        check(observe(actual,true),"fresh stable observed Fakie true frame permits candidate source");
+        check(!observe(actual,false) && !gate.stable_step,
+            "contradictory Fakie on duplicate step immediately invalidates ready source");
+        actual.sequence=5;actual.at=180;check(!observe(actual,false),"changed Fakie begins a new interval");
+        actual.sequence=6;actual.at=230;check(observe(actual,false),"new interval independently settles");
+        auto changed=actual;(*changed.motion_target)[8]=1;(*changed.motion_target)[10]=0;
+        check(!observe(changed,false) && !gate.stable_step,
+            "contradictory target on duplicate step invalidates before a successor returns");
+        actual.sequence=7;actual.at=240;check(!observe(actual,true),"clear successor cannot reuse stale interval");
+        actual.sequence=8;actual.at=290;check(observe(actual,true),"clear successor needs its own fifty milliseconds");
+        changed=actual;changed.animation_root_frame->evaluated[8]=1;changed.animation_root_frame->evaluated[10]=0;
+        check(!observe(changed,true),"same-step changed evaluated root cancels ready source");
+        actual.sequence=9;actual.at=300;check(!observe(actual,true),"root recovery starts new stable clock");
+        actual.sequence=10;actual.at=340;check(!observe(actual,true),"subthreshold later step remains pending");
+        actual.sequence=11;actual.at=330;check(!observe(actual,true) && !gate.stable_step,
+            "newer original step with backward timestamp resets interval");
+        actual.sequence=12;actual.at=360;check(!observe(actual,true),"clock recovery cannot reuse pre-rollback anchor");
+        actual.at=361;check(!observe(actual,true) && !gate.stable_step,
+            "same original step with mismatched timestamp resets interval");
+
+        for(unsigned fault_kind=0;fault_kind<5;++fault_kind) {
+            auto bad=actual;
+            if(fault_kind==0)bad.animation_root_frame.reset();
+            if(fault_kind==1)++bad.animation_root_frame->view;
+            if(fault_kind==2)bad.animation_root_frame->local_z={0,0,1};
+            if(fault_kind==3)(*bad.motion_target)[10]=std::numeric_limits<float>::quiet_NaN();
+            if(fault_kind==4)bad.owner.entity++;
+            check(!observed_source_geometry(initial,bad),"missing foreign or changed source frame refuses observed inverse");
+        }
+        auto restored=initial;restored.velocity=actual.velocity;
+        check(restored_geometry(initial,actual,restored),"return preserves gained speed and immutable original frame");
+        restored.velocity=initial.velocity;
+        check(!restored_geometry(initial,actual,restored),"old pre-push speed cannot replace inverse-entry momentum");
+        restored=actual;
+        check(!restored_geometry(initial,actual,restored),"opposite observed source cannot masquerade as final return");
     }
     // An animated rig target is not the board or native signed push axis.
     // It must settle before return, but cannot alone declare lost travel.
