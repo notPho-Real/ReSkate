@@ -99,8 +99,8 @@ class RobotTests(unittest.TestCase):
             return {'status': 'READY'}
         result = robot.replay(Mock(), [(0, [('a',)]), (.2, [('b',)]), (.4, [('c',)])], .6,
             lambda: True, clock=lambda: now[0], sleep=lambda dt: now.__setitem__(0, now[0] + dt),
-            phase_conditions={0: {'condition': 'native-riding', 'timeout_ms': 100},
-                              1: {'condition': 'native-riding', 'timeout_ms': 100}}, condition_waiter=wait)
+            phase_conditions={0: {'condition': 'native-riding', 'timeout_ms': 200},
+                              1: {'condition': 'native-riding', 'timeout_ms': 200}}, condition_waiter=wait)
         self.assertEqual([r['write_ms'] for r in result['samples']], [100, 400, 600])
         self.assertAlmostEqual(now[0], .8)
 
@@ -514,6 +514,119 @@ class RobotTests(unittest.TestCase):
                     condition_waiter=condition)
                 self.assertEqual(result['delivery_timing']['conditions'][0]['status'], 'READY')
                 self.assertEqual(active_writes(), [[(1, 304, 1)]])
+
+    def run_condition_handoff(self, outcome='ready', timeout_ms=1500):
+        ready = {'ready': True, 'gamescope_pids': [12]}
+        now = [0.0]
+        pad = self.pad()
+        pad.frame = Mock(wraps=pad.frame)
+        monitor = robot.ReadinessMonitor(ready, 12, 0, clock=lambda: now[0])
+        monitor.start = Mock()
+        monitor.close = Mock()
+        calls = []
+        def active_writes():
+            return [c.args[0] for c in pad.frame.call_args_list if any(x[2] for x in c.args[0])]
+        def refresh(delay):
+            self.assertEqual(active_writes(), [])
+            now[0] += delay
+            if outcome == 'owner':
+                monitor.snapshot = (now[0], dict(ready, gamescope_pids=[13]))
+            elif outcome == 'backwards':
+                now[0] = -.01
+            elif outcome == 'failed':
+                monitor.failed.set()
+            elif outcome != 'no-refresh':
+                monitor.snapshot = (now[0], ready)
+        monitor.stop.wait = Mock(side_effect=refresh)
+        def condition(spec, alive):
+            self.assertEqual(active_writes(), [])
+            self.assertTrue(alive())
+            calls.append(dict(spec))
+            if (len(calls) == 1 and outcome != 'fresh') or outcome == 'always-stale':
+                now[0] += .103  # Exact S45 READY -> stale writer handoff.
+            elif outcome == 'deadline':
+                now[0] = 1.501
+            elif outcome == 'session':
+                now[0] = 600.01
+            return {'status': 'TIMEOUT' if len(calls) > 1 and outcome == 'changed' else 'READY',
+                    'native_job': 19 + len(calls) - 1}
+        future = Mock()
+        future.done.return_value = True
+        def capture_result():
+            if outcome == 'capture' and len(calls) >= 2:
+                raise RuntimeError('capture failed during revalidation')
+            return []
+        future.result.side_effect = capture_result
+        original_replay = robot.replay
+        def replay(device, events, duration, alive, **kwargs):
+            if outcome == 'neutral-deadline':
+                original_neutral = device.neutral
+                def slow_neutral():
+                    original_neutral()
+                    now[0] += 1.501
+                device.neutral = slow_neutral
+            return original_replay(device, events, 0, alive, clock=lambda: now[0], **kwargs)
+        result = error = None
+        with patch.object(robot, 'capabilities', return_value=ready), \
+             patch.object(robot, 'Gamepad', return_value=pad), patch.object(robot.time, 'sleep'), \
+             patch.object(robot.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(robot, 'ReadinessMonitor', return_value=monitor), \
+             patch.object(robot, 'screenshot'), patch.object(robot, 'periodic', return_value=[]), \
+             patch.object(robot, 'replay', side_effect=replay), \
+             patch.object(robot.signal, 'alarm'), patch.object(robot.signal, 'signal'), \
+             patch.object(robot.concurrent.futures, 'ThreadPoolExecutor') as executor:
+            executor.return_value.__enter__.return_value.submit.return_value = future
+            with robot.ExperimentSession() as session:
+                try:
+                    result = session.run('handoff', [(0, [(1, 307, 1)])], .85, capture_frames=0,
+                        phase_conditions={0: {'condition': 'native-riding', 'timeout_ms': timeout_ms}},
+                        condition_waiter=condition)
+                except RuntimeError as caught:
+                    error = caught
+        return result, error, calls, active_writes(), now[0]
+
+    def test_ready_age103_handoff_refreshes_and_rechecks_native_condition(self):
+        result, error, calls, writes, _ = self.run_condition_handoff()
+        self.assertIsNone(error)
+        self.assertEqual(writes, [[(1, 307, 1)]])
+        self.assertEqual(len(calls), 2)
+        self.assertLess(calls[1]['timeout_ms'], calls[0]['timeout_ms'])
+        condition = result['delivery_timing']['conditions'][0]
+        self.assertEqual(condition['native_job'], 20)
+        self.assertEqual(condition['rejected_handoffs'][0]['condition']['native_job'], 19)
+        self.assertEqual(condition['rejected_handoffs'][0]['readiness']['age_ms'], 103)
+
+    def test_handoff_never_reuses_ready_after_refresh_or_extends_deadline(self):
+        for mode in ('changed', 'deadline', 'owner', 'failed', 'backwards', 'capture', 'session', 'no-refresh', 'always-stale'):
+            with self.subTest(mode=mode):
+                result, error, calls, writes, now = self.run_condition_handoff(mode)
+                self.assertEqual(writes, [])
+                self.assertLessEqual(len(calls), 8)
+                if error:
+                    evidence = error.delivery_timing['rejected_handoffs']
+                else:
+                    self.assertTrue(result['delivery_timing']['condition_failed'])
+                    evidence = result['delivery_timing']['conditions'][0]['rejected_handoffs']
+                self.assertEqual(evidence[0]['condition']['native_job'], 19)
+                if mode in ('capture', 'session'):
+                    self.assertEqual(evidence[-1]['condition']['native_job'], 20)
+                    self.assertEqual(evidence[-1]['reason'], 'context_failure')
+                if mode not in ('deadline', 'session'):
+                    self.assertLess(now, 1.5)
+
+    def test_neutral_write_time_does_not_renew_condition_deadline(self):
+        result, error, calls, writes, _ = self.run_condition_handoff('neutral-deadline')
+        self.assertIsNone(result)
+        self.assertIn('deadline', str(error))
+        self.assertEqual(calls, [])
+        self.assertEqual(writes, [])
+
+    def test_fresh_handoff_preserves_native_waiter_minimum_specification(self):
+        result, error, calls, writes, _ = self.run_condition_handoff('fresh', timeout_ms=100)
+        self.assertIsNone(error)
+        self.assertEqual([c['timeout_ms'] for c in calls], [100])
+        self.assertEqual(writes, [[(1, 307, 1)]])
+        self.assertEqual(result['delivery_timing']['conditions'][0]['rejected_handoffs'], [])
 
     def test_slow_worker_check_keeps_start_timestamp(self):
         ready = {'ready': True, 'gamescope_pids': [12]}

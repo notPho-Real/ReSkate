@@ -4291,6 +4291,58 @@ production RT availability is added.
 The frozen1b24ec60 diagnostic passed full Windows integration (138 tests),
 Windows preflight (150), targeted tests (60) and Linux integration (57).
 Subsequent contact-order and endpoint-placement changes passed150 Windows
-preflight and60 targeted tests atff076257. This later handback correction still
-needs Windows validation and exact-candidate native acceptance. Core hardware
+preflight and60 targeted tests atff076257. This later handback correction passed 150 Windows preflight and 60 targeted
+tests at db0f1368; exact-candidate native acceptance remains pending. Core hardware
 and packaging remain independent.
+
+
+### S45 condition handoff interruption
+
+The exact 1b24ec60 diagnostic completed one bounded session. The frozen checker
+confirms the forward physical exchange at job 16: signed left/right foot lead
+relative to world travel changes from -0.344032m to +0.313624m at 3.783882m/s.
+The physical board longitudinal axis and travel remain aligned. Preferred Goofy,
+animation mirroring, board-backwards publication and relative input interpretation
+remain separate observations; this is not downstream gameplay acceptance.
+
+The conditional destination push made no input writes. Its native prerequisite
+reported READY at job 19, but the next input-readiness check observed age 103ms
+against the unchanged 100ms bound. Context readiness and owner identity still
+matched, and the worker neutralized and cancelled. There is no whole-Push
+interval, observed inverse source, second commitment or verified handback in
+this capture. All 5112 log rows, 173 external samples and unknown/unattributed
+records are retained. S44's measured physical exchange, whole-Push acceleration
+from 3.784 to 6.105m/s and coherent board/travel remain independent positive
+evidence, not a result borrowed by S45.
+
+Route C remains preferred: reuse the authored push-transition clip with verified
+native pose, graph and paired-property ownership. The next implementation step
+addresses the neutral readiness handoff without weakening freshness or extending
+the original deadline; a refreshed handoff must revalidate its native condition.
+The existing compiled diagnostic can then answer the still-missing post-Push
+inverse question. Production RT, both preferred stances and directions, repeated
+toggles, downstream native tricks and uncomposed OFF restoration remain pending.
+
+The game closed normally and exact baseline 7c2cd257 was restored. Preferences,
+installation files, score assets and plugin metadata matched the preflight;
+all 254 prior rollback sets plus the new 255th were preserved. The Switch lease
+was revoked and returned to Core before its deadline. No repeat was attempted;
+Core retains hardware priority.
+
+
+### Fresh neutral condition handoff
+
+The existing lab input journal now holds the controller neutral while refreshing
+stale readiness. A READY native condition cannot survive that wait: the predicate
+must run again within the original phase deadline. Rejected READY observations
+are retained, rereads are bounded, and the final writer still requires readiness
+at most 100ms old. Neutralization time counts against the original condition
+budget rather than creating a new deadline.
+
+The actual session/replay regression first reproduced S45's zero-write failure.
+All 62 robot tests and 100 conditioned-input caller tests pass after the change.
+Negative controls cover a changed native condition, owner changes, failed or
+stale observers, backwards clocks, capture failure, exhausted phase/session
+budgets and repeated stale results. These are transport checks, not native stance
+or gameplay acceptance. The next private capture also needs fresh native-job
+correlation; readiness refresh alone cannot authorize an old pose record.

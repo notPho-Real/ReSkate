@@ -334,7 +334,7 @@ def validate_phase_conditions(events, conditions, waiter):
 
 
 def replay(pad, events, duration, alive, sleep=time.sleep, clock=time.monotonic,
-           phase_conditions=None, condition_waiter=None):
+           phase_conditions=None, condition_waiter=None, condition_waiter_with_deadline=False):
     if phase_conditions:
         validate_phase_conditions(events, phase_conditions, condition_waiter)
     start = clock()
@@ -350,10 +350,15 @@ def replay(pad, events, duration, alive, sleep=time.sleep, clock=time.monotonic,
                 if not alive():
                     raise RuntimeError("Input readiness unavailable; test stopped")
                 sleep(max(0, min(0.05, offset + shift - (clock() - start))))
+            phase_deadline = None
             if phase_conditions and index in phase_conditions:
                 began = clock()
+                phase_deadline = began + phase_conditions[index]['timeout_ms'] / 1000
                 pad.neutral()  # The preceding pose is never held during a condition wait.
-                result = condition_waiter(phase_conditions[index], alive)
+                if condition_waiter_with_deadline:
+                    result = condition_waiter(phase_conditions[index], alive, phase_deadline)
+                else:
+                    result = condition_waiter(phase_conditions[index], alive)
                 completed = clock()
                 if (completed < began or completed - began > phase_conditions[index]['timeout_ms'] / 1000 + .100 or
                         not isinstance(result, dict) or result.get('status') not in ('READY', 'TIMEOUT')):
@@ -370,6 +375,8 @@ def replay(pad, events, duration, alive, sleep=time.sleep, clock=time.monotonic,
             check_at = clock()
             if not alive():
                 raise RuntimeError("Input readiness unavailable; test stopped")
+            if phase_deadline is not None and clock() >= phase_deadline:
+                raise RuntimeError('Phase condition deadline reached before input')
             if changes:
                 write_at = clock()
                 input_attempted = True
@@ -390,6 +397,8 @@ def replay(pad, events, duration, alive, sleep=time.sleep, clock=time.monotonic,
     except BaseException as error:
         timing.update(interrupted=True, interrupted_phase=min(index, 255),
                       elapsed_ms=round(max(0, min(120000, (clock() - start) * 1000)), 3))
+        if hasattr(error, 'rejected_handoffs'):
+            timing['rejected_handoffs'] = copy.deepcopy(error.rejected_handoffs)
         error.delivery_timing = copy.deepcopy(timing)
         error.input_may_have_been_sent = input_attempted
         raise
@@ -731,17 +740,58 @@ class ExperimentSession:
                         raise readiness_failure()
                     return True
 
-                def wait_neutral_condition(condition, _alive):
-                    # replay has already neutralized the pad. A late observer
-                    # may refresh during this existing prerequisite wait, but
-                    # cannot extend its deadline or authorize stale input.
-                    deadline = time.monotonic() + condition['timeout_ms'] / 1000
+                def wait_neutral_condition(condition, _alive, phase_deadline):
+                    # The pad stays neutral through refresh and revalidation.
+                    # Never carry a READY result across a wait for new readiness.
+                    deadline = min(self.deadline, phase_deadline)
+                    rejected = []
+                    refreshes = 0
                     def neutral_alive():
+                        nonlocal refreshes
                         context_alive()
-                        if not watch.ready() and not watch.wait_initial_ready(context_alive, deadline):
-                            raise readiness_failure()
+                        if self._clock() >= deadline:
+                            raise RuntimeError('Phase condition deadline reached while neutral')
+                        if not watch.ready():
+                            refreshes += 1
+                            if not watch.wait_initial_ready(context_alive, deadline):
+                                raise readiness_failure()
                         return True
-                    return condition_waiter(condition, neutral_alive)
+                    try:
+                        for attempt in range(8):
+                            neutral_alive()
+                            remaining_ms = math.floor((deadline - self._clock()) * 1000)
+                            # Existing native waiters validate a 100ms minimum.
+                            # Their first call keeps the original specification;
+                            # neutral_alive still enforces the absolute deadline.
+                            if remaining_ms <= 0 or (attempt and remaining_ms < 100):
+                                break
+                            retry_condition = condition if not attempt else dict(condition, timeout_ms=remaining_ms)
+                            before_refresh = refreshes
+                            result = condition_waiter(retry_condition, neutral_alive)
+                            try:
+                                context_alive()
+                                now = self._clock()
+                            except BaseException:
+                                rejected.append(dict(condition=copy.deepcopy(result), reason='context_failure'))
+                                raise
+                            if not isinstance(result, dict) or result.get('status') not in ('READY', 'TIMEOUT'):
+                                raise RuntimeError('Invalid phase condition result')
+                            fresh = watch.ready()
+                            if result['status'] == 'TIMEOUT':
+                                return dict(result, rejected_handoffs=rejected)
+                            if now < deadline and fresh and refreshes == before_refresh:
+                                return dict(result, rejected_handoffs=rejected)
+                            rejected.append(dict(condition=copy.deepcopy(result),
+                                readiness=dict(watch.last_check),
+                                reason='deadline' if now >= deadline else
+                                    'readiness_refreshed' if refreshes != before_refresh else 'stale_readiness'))
+                            if now >= deadline:
+                                break
+                        return dict(status='TIMEOUT', cause='neutral_handoff_unavailable',
+                                    rejected_handoffs=rejected)
+                    except BaseException as error:
+                        error.rejected_handoffs = copy.deepcopy(rejected)
+                        raise
                 failure = None
                 try:
                     # A slow preflight remains timestamped at its start. Obtain
@@ -754,7 +804,8 @@ class ExperimentSession:
                         raise RuntimeError('Insufficient session time for trial')
                     if phase_conditions:
                         delivery_timing = replay(pad, events, duration, alive,
-                            phase_conditions=phase_conditions, condition_waiter=wait_neutral_condition)
+                            phase_conditions=phase_conditions, condition_waiter=wait_neutral_condition,
+                            condition_waiter_with_deadline=True)
                     else:
                         delivery_timing = replay(pad, events, duration, alive)
                     pad.neutral()  # Never hold the final phase while capture drains.
