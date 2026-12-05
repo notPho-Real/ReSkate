@@ -603,6 +603,70 @@ void air_stick_cases() {
 #endif
 
 #if defined(DINGOSDK_DEV_TOOLS)
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<10;++fault) {
+        prepare();fixture::shoulder_diagnostics.clear();skater_control::State native;
+        const auto saved_catalog=fixture::catalog;
+        fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>(*saved_catalog);
+        for(std::uint8_t id:{std::uint8_t{1},std::uint8_t{2}})
+            fixture::catalog->prepared.emplace_back(id,false,skater_actions::NativeGestureContext::from_grind,
+                std::vector<skater_actions::StickStep>{{0,0,-20000},{18,0,22000},{21,0,0},{56,0,0}});
+        fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,-20000},{18,0,22000},{21,0,0},{56,0,0}});
+        auto d=config();auto rail=d.rules.front();rail.action=program::Action::ollie;
+        rail.pattern.required_tags=4;rail.pattern.steps[0].code=12;
+        if(fault==3)rail.pattern.required_tags=2;
+        if(fault==4)rail.action=program::Action::kickflip;
+        if(fault==5)rail.pattern.steps[0].code=14;
+        if(fault==6)rail.pattern.steps[0].edge=input::ControlEdge::release;
+        if(fault!=2)d.rules.push_back(rail);
+        skater_control::Sample value{true,fault==7?100u:401u,0};
+        fixture::observed=native.observe(1000,{1,2,3,4,5},value,{true,-1,6},false,1.f/static_cast<float>(hz));
+        fixture::diagnostic_sample=value;fixture::diagnostic_clock=1000;
+        const auto error=program::configure("stick",d,1000);
+        if(fault==6) {
+            check(!error.empty() && fixture::shoulder_diagnostics.empty(),"release-only rail launch remains invalid and cannot log");
+            fixture::catalog=saved_catalog;continue;
+        }
+        check(error.empty(),"configured rail diagnostic fixture");
+        fixture::diagnostic_active=true;input::PadOutput pad{};
+        program::observe(0,pad,1000,true);
+        if(fault!=1)fixture::diagnostic_sample.crouch_mode=2;
+        if(fault==8 || fault==9)fixture::diagnostic_sample.state=402;
+        if(fault==8)fixture::diagnostic_sample.crouch_mode=0;
+        const auto at=1000+1000/hz;fixture::diagnostic_clock=at;pad.buttons=0x1000;
+        program::observe(0,pad,at,true);
+        const bool logged=fault==0 || fault==8 || fault==9;
+        check(fixture::shoulder_diagnostics.size()==unsigned(logged),"only configured original rail pop with invalid action logs");
+        if(logged) {
+            const auto& line=fixture::shoulder_diagnostics.back();
+            const auto mask=fault==0?64:fault==8?32:96;
+            check(line.starts_with("ARCADE RAIL POP EDGE: control=12 ") &&
+                line.find("mismatches="+std::to_string(mask)+" ")!=std::string::npos &&
+                line.find("state=401 mode=0 ")!=std::string::npos && line.find("rail=1 ")!=std::string::npos &&
+                line.size()<1600 && line.back()=='.',"rail formatter retains actual same-lock mismatch operands");
+            const auto original=program::press("stick",12,0,false,at);
+            check(original && !original->origin.valid && program::status("stick")->requests==0,
+                "rail diagnostic never qualifies or submits the invalid original edge");
+            // Mix both configured families: the total budget remains four,
+            // rather than four shoulder lines plus another four rail lines.
+            for(unsigned i=1;i<=5;++i) {
+                fixture::diagnostic_clock=at+i*3;program::observe(0,pad,at+i*3,true);
+                check(fixture::shoulder_diagnostics.size()==std::min(i,4u),"held rail/shoulder packets cannot spend diagnostic budget");
+                pad.buttons=0;program::observe(0,pad,at+i*3,true);
+                check(fixture::shoulder_diagnostics.size()==std::min(i,4u),"rail/shoulder releases never log");
+                pad.buttons=i%2?0x100:0x1000;fixture::diagnostic_clock=at+i*3+1;
+                program::observe(0,pad,at+i*3+1,true);
+            }
+            check(fixture::shoulder_diagnostics.size()==4 &&
+                fixture::shoulder_diagnostics[1].starts_with("ARCADE SHOULDER EDGE: control=8 ") &&
+                fixture::shoulder_diagnostics[2].starts_with("ARCADE RAIL POP EDGE: control=12 "),
+                "configured rail and shoulder edges share four unchanged-format diagnostic lines");
+        }
+        fixture::diagnostic_active=false;program::release("stick");fixture::catalog=saved_catalog;
+    }
+#endif
+
+#if defined(DINGOSDK_DEV_TOOLS)
     prepare();fixture::shoulder_diagnostics.clear();
     auto unmapped=config();unmapped.air_sticks.clear();
     check(program::configure("stick",unmapped,100).empty(),"unmapped shoulder fixture configures");

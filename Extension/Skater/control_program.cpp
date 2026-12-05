@@ -120,26 +120,39 @@ void check_pending_sticks(const skater_control::Frame&,std::uint64_t,bool origin
 void check_pending_observation(const control_observer::ControlFrames&,std::uint64_t) noexcept;
 std::array<AirStickHold,8> air_sticks;
 #if defined(DINGOSDK_DEV_TOOLS)
-unsigned rejected_shoulder_edges{};
-void report_rejected_shoulder(unsigned control,std::uint64_t sequence,std::uint64_t at,
+unsigned rejected_input_edges{};
+void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t at,
         const control_observer::ControlFrames& observed) noexcept {
-    if(rejected_shoulder_edges>=4 || observed.action.valid ||
-       (control!=8 && control!=9))return;
-    const auto configured=std::any_of(program->definition.air_sticks.begin(),
-        program->definition.air_sticks.end(),[&](const auto& value){return value.control==control;});
-    if(!configured)return;
-    ++rejected_shoulder_edges;
+    if(rejected_input_edges>=4 || observed.action.valid)return;
+    const bool shoulder=(control==8 || control==9) &&
+        std::any_of(program->definition.air_sticks.begin(),program->definition.air_sticks.end(),
+            [&](const auto& value){return value.control==control;});
+    // The existing plugin compiler maps context="rail" to required_tags=4.
+    // Restrict A diagnostics to a configured native rail pop and original rail
+    // evidence; a rail rule must not turn every unrelated ground A into a log.
+    const bool rail_pop=control==12 && observed.correlation.observed.valid &&
+        observed.correlation.observed.rail_family &&
+        std::any_of(program->definition.rules.begin(),program->definition.rules.end(),[](const auto& rule) {
+            const auto& pattern=rule.pattern;
+            return (rule.action==Action::ollie || rule.action==Action::nollie) &&
+                pattern.required_tags==4 && pattern.count==1 && !rule.after_release &&
+                pattern.steps[0].source==input::ControlSource::buttons && pattern.steps[0].code==12 &&
+                pattern.steps[0].edge==input::ControlEdge::press;
+        });
+    if(!shoulder && !rail_pop)return;
+    ++rejected_input_edges;
     const auto& origin=observed.correlation.observed;
     const auto& live=observed.live;
     // No raw owners or selection objects: generations and predicate operands
     // distinguish a forward state gap from future/zero/other mismatches.
     char message[1600]{};
     const auto length=std::snprintf(message,sizeof(message),
-        "ARCADE SHOULDER EDGE: control=%u sequence=%llu at=%llu checked_at=%llu mismatches=%u "
+        "%s: control=%u sequence=%llu at=%llu checked_at=%llu mismatches=%u "
         "binding_valid=%u original_valid=%u original_at=%llu original_step=%llu future=%u age_ms=%llu "
         "owner_generation=%llu contact_generation=%llu action_generation=%llu mode_generation=%llu selection_generation=%llu "
         "state=%u mode=%u contacts=%u stance=%u flip_known=%u flip=%d airborne=%u episode=%llu departure=%llu "
         "start_known=%u start_at=%llu rail=%u live_valid=%u live_state=%u live_mode=%u live_contacts=%u live_stance=%u.",
+        shoulder?"ARCADE SHOULDER EDGE":"ARCADE RAIL POP EDGE",
         control,static_cast<unsigned long long>(sequence),static_cast<unsigned long long>(at),
         static_cast<unsigned long long>(observed.checked_at),observed.correlation.mismatches,
         unsigned(observed.binding.valid),unsigned(origin.valid),static_cast<unsigned long long>(origin.sampled_at),
@@ -552,7 +565,7 @@ std::int32_t retired_native_pop(const skater_control::Frame& original,
 }
 void clear_locked(const char* why="native input was released") noexcept {
 #if defined(DINGOSDK_DEV_TOOLS)
-    rejected_shoulder_edges=0;
+    rejected_input_edges=0;
 #endif
     selected.store(no_controller);
     native_contacts::release(contact_subscription);contact_subscription=0;
@@ -1051,7 +1064,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     progress.physics_cursor={session,physics.epoch,physics.after};
 
 #if defined(DINGOSDK_DEV_TOOLS)
-    rejected_shoulder_edges=0;
+    rejected_input_edges=0;
 #endif
     selected.store(program->definition.controller);
     return {};
@@ -1908,7 +1921,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,pop},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
 #if defined(DINGOSDK_DEV_TOOLS)
-        if(token.edge==input::ControlEdge::press)report_rejected_shoulder(control,sequence,now,observed);
+        if(token.edge==input::ControlEdge::press)report_rejected_edge(control,sequence,now,observed);
 #endif
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
