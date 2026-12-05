@@ -59,15 +59,75 @@ Native plugin activation completed cleanly; historical C++ gameplay remains OFF.
   peak (**3.967 versus 6.176**). Capture completed **11,198/11,198**, and the trial
   ended OFF. This is a test prerequisite failure, not evidence of a plugin LT
   failure; a fresh clean OFF observation is required before the next reset.
-* Normal-close and rollback procedures remain guarded. AC28 closure and exact
-  restoration are pending; prior AC23, AC26 and AC27 accepted results remain
-  preserved under their original scopes.
+* **Natural no-trigger vert return observed:** the first withheld-LT trial
+  nevertheless contains 18 physical native AIR samples, ascent and descent,
+  then supported riding. Native riding observations continue for 13.661 seconds
+  after the last AIR publication, without a bail state. Original LT and RT remain
+  zero throughout the complete capture. This is narrow natural-return evidence,
+  not LT Level Out acceptance or a new scoring result.
+* A longer LT approach did not resolve the apex prerequisite. Retained input
+  proves the runner released forward before its conditional approach wait, so
+  the extra runway added coasting. A separate attempt stopped before input
+  because its target check still used the old reset position. Both are retained
+  as test setup defects; production timing and physical gates are unchanged.
+* **User OFF and camera ownership restoration passed retained replay.** All
+  **5,960 unblocked** original/returned controller pairs match across seven
+  gameplay fields. The initial verifier incorrectly included menu-blocked
+  packets; all **760 blocked** pairs satisfy upstream neutralization and packet
+  marking instead. Input capture is **10,598/10,598**; camera capture is **89/89**
+  with owned writes followed by restoration and no resumed writes.
+* **Host unload/reload occurred:** the off command was acknowledged, the on
+  command requested source rechecking, and a fresh native host loaded the plugin
+  at 01:34:30.519. The initial observer checked before this asynchronous step.
+  Post-load capture is **2,651/2,651**, with all **2,428 unblocked** pairs matching.
+  Its first LT press reached kernel/SDL but was absent from original native
+  input; other fingerprint inputs arrived. This remains an unresolved delivery
+  limitation before SDK output, not evidence of Arcade output leakage.
+* **Post-load stock/camera passed a bounded same-controller diagnostic:** all
+  **2,432 unblocked** pairs match and **68 blocked** pairs satisfy neutralization.
+  The first LT edge was absent in 88 positive-stick packets; the second fresh
+  edge was present in all **87**, with complete RT/A/X inputs. Capture is
+  **2,651/2,651**, zero drops. OFF-camera capture is **90/90**, with no plugin
+  writes or unexpected reacquisition. This establishes the tested restoration
+  behavior without claiming the first-edge translation mechanism is resolved.
+* Steam's idle screen initially withheld that diagnostic before any input.
+  Read-only inventory authenticated the unchanged game; one guarded Escape
+  restored game focus. The accepted transaction followed that measured recovery.
+* **AC28 closed normally and was exactly restored.** Original source
+  `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+  `02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`,
+  current files, preferences and plugin metadata match the preserved baseline.
+  All **256 rollback sets** remain intact. No owned rail was created, and AC28
+  authority is revoked. Closure receipt SHA-256:
+  `e0bcac22fbe5ae6781b8f5866183324b6142b1eece3fa9aadfc705705e82d17c`.
+  Prior accepted results retain their original scope.
 
-The next development build adds bounded, development-only diagnostics for the
-original rejected shoulder edge. It preserves the same locked live sample and
-correlation mismatch without changing input admission, timestamps or output.
-Focused dev/release program and observer tests passed with address/undefined
-behavior sanitizers; Windows compilation and new native diagnostics are pending.
+Development diagnostic source
+`704c8601a3d08e551aa47f87d572db8fe7b2cb17` passed
+[CI 47503643958](https://github.com/notPho-Real/ReSkate/actions/runs/47503643958).
+Its seven development gates passed; this was **not full integration**. Runtime
+artifact **15926576330**, Deck artifact **15927030392**, DLL SHA-256
+`fa8ab9363c874d8cd08b60b6da6bc6efd69238ca9106c20030666665923ec7ca`
+(50,414,080 bytes), installer SHA-256
+`c4df517ac5e17e88686d0120402c58210080f563e17c32b60703cb1fa6b71083`.
+Downloaded archive digests, source fingerprint and embedded installer DLL match.
+This diagnostic is not installed or native-verified. AC28 used the 5d DLL and is now closed.
+
+The diagnostic preserves the same locked live sample and correlation mismatch
+for a rejected original shoulder edge without changing admission, timestamps or
+output. Focused dev/release program and observer tests passed with sanitizers.
+The causal rotation defect remains unresolved; this build does not fix it.
+
+Additional AC28 receipt SHA-256 values:
+
+* User-OFF capture:
+  `6b72698e3dfcd7b59343fd3c91f99adb36e788b264d1a594b06d8acde6b4ac96`.
+* Observed host reload and post-load capture:
+  `265f527810684f7e2f9613f049bc65aea8a7fd5a60808e669d47772c0f26f882`.
+* No-input focus refusal:
+  `72a82b05f0b326d76e0af09a0a59f77ad170109a87cdd693f05b1f02dc42197e`.
+* Accepted post-load stock/camera:
+  `3d212d2ffd3287602847092a4e422a936dda20939117fdb15f828078e02b0b75`.
 
 Ordinary-rotation receipt SHA-256:
 `39ae0fb9c03d99affe4b575a64ce6b66d943443e0ae8ac72e01a278ededf9282`.
