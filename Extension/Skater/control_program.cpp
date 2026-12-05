@@ -19,6 +19,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#if defined(DINGOSDK_DEV_TOOLS)
+#include <cstdio>
+#endif
 #include <memory>
 #include <mutex>
 
@@ -114,6 +117,44 @@ struct AirStickHold {
     bool active{},prepared{};
 };
 std::array<AirStickHold,8> air_sticks;
+#if defined(DINGOSDK_DEV_TOOLS)
+unsigned rejected_shoulder_edges{};
+void report_rejected_shoulder(unsigned control,std::uint64_t sequence,std::uint64_t at,
+        const control_observer::ControlFrames& observed) noexcept {
+    if(rejected_shoulder_edges>=4 || observed.action.valid ||
+       (control!=8 && control!=9))return;
+    const auto configured=std::any_of(program->definition.air_sticks.begin(),
+        program->definition.air_sticks.end(),[&](const auto& value){return value.control==control;});
+    if(!configured)return;
+    ++rejected_shoulder_edges;
+    const auto& origin=observed.correlation.observed;
+    const auto& live=observed.live;
+    // No raw owners or selection objects: generations and predicate operands
+    // distinguish a forward state gap from future/zero/other mismatches.
+    char message[1600]{};
+    const auto length=std::snprintf(message,sizeof(message),
+        "ARCADE SHOULDER EDGE: control=%u sequence=%llu at=%llu checked_at=%llu mismatches=%u "
+        "binding_valid=%u original_valid=%u original_at=%llu original_step=%llu future=%u age_ms=%llu "
+        "owner_generation=%llu contact_generation=%llu action_generation=%llu mode_generation=%llu selection_generation=%llu "
+        "state=%u mode=%u contacts=%u stance=%u flip_known=%u flip=%d airborne=%u episode=%llu departure=%llu "
+        "start_known=%u start_at=%llu rail=%u live_valid=%u live_state=%u live_mode=%u live_contacts=%u live_stance=%u.",
+        control,static_cast<unsigned long long>(sequence),static_cast<unsigned long long>(at),
+        static_cast<unsigned long long>(observed.checked_at),observed.correlation.mismatches,
+        unsigned(observed.binding.valid),unsigned(origin.valid),static_cast<unsigned long long>(origin.sampled_at),
+        static_cast<unsigned long long>(origin.physics_step),unsigned(origin.sampled_at>at),
+        static_cast<unsigned long long>(at>=origin.sampled_at?at-origin.sampled_at:0),
+        static_cast<unsigned long long>(origin.owner_generation),static_cast<unsigned long long>(origin.contact_generation),
+        static_cast<unsigned long long>(origin.action_generation),static_cast<unsigned long long>(origin.mode_generation),
+        static_cast<unsigned long long>(origin.selection_generation),unsigned(origin.state),unsigned(origin.mode),
+        unsigned(origin.contacts),unsigned(origin.stance_and_push),unsigned(origin.flip_known),int(origin.flip_id),
+        unsigned(origin.airborne),static_cast<unsigned long long>(origin.airborne_episode),
+        static_cast<unsigned long long>(origin.air_departure),unsigned(origin.airborne_started_known),
+        static_cast<unsigned long long>(origin.airborne_started_at),unsigned(origin.rail_family),unsigned(live.valid),
+        unsigned(live.state),unsigned(live.crouch_mode),unsigned(live.words[1]&0xc000u),unsigned(live.words[0]&0x60u));
+    if(length>0 && static_cast<std::size_t>(length)<sizeof(message))
+        control_observer::report_shoulder_edge({message,static_cast<std::size_t>(length)});
+}
+#endif
 std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
 unsigned support_turn_control{18};
@@ -508,6 +549,9 @@ std::int32_t retired_native_pop(const skater_control::Frame& original,
     return *native;
 }
 void clear_locked(const char* why="native input was released") noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    rejected_shoulder_edges=0;
+#endif
     selected.store(no_controller);
     native_contacts::release(contact_subscription);contact_subscription=0;
     actor::release_session(session);
@@ -1002,6 +1046,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     const auto physics=physics_history.tail_cursor();
     progress.physics_cursor={session,physics.epoch,physics.after};
 
+#if defined(DINGOSDK_DEV_TOOLS)
+    rejected_shoulder_edges=0;
+#endif
     selected.store(program->definition.controller);
     return {};
 }
@@ -1735,6 +1782,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const auto pop=retired_native_pop(observed.action,owner_now,now);
         journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,pop},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(token.edge==input::ControlEdge::press)report_rejected_shoulder(control,sequence,now,observed);
+#endif
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
             if(control<18 && (pending_decision.controls&(1u<<control)))pending_decision.dependency=sequence;
