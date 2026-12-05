@@ -179,7 +179,7 @@ bool rail_action(Action value) noexcept {
     return value==Action::rail_align || value==Action::rail_nose || value==Action::rail_tail;
 }
 void cancel_rail() noexcept {rail.cancel();rail_input={};}
-void capture_rail(const skater_control::Frame& current) noexcept {
+void capture_rail() noexcept {
     if(!rail_input.active)return;
     for(const auto& event:journal.events()) {
         if(event.sequence<=rail_input.sequence || event.token.source!=rail_input.control.source ||
@@ -187,7 +187,7 @@ void capture_rail(const skater_control::Frame& current) noexcept {
         const std::array footprint{event.sequence};(void)journal.consume(footprint,2);
         cancel_rail();return;
     }
-    if(!current.valid || !rail.active() || grab_conflict(rail_input.cancel_controls))cancel_rail();
+    if(!rail.active() || grab_conflict(rail_input.cancel_controls))cancel_rail();
 }
 skater_actions::NeutralStickDelivery neutral_delivery;
 struct RepeatInput {
@@ -1802,9 +1802,12 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // the later identical listener delivery is harmless. Skipped frames still
     // revoke the rail actuator through the same continuity check.
     if(observed.action.valid)rail.observe(observed.action);
+    // Original physics can continue or revoke an already selected rail method
+    // while live action correlation is absent; it cannot admit another input.
+    else if(rail_input.active)rail.observe(observed.binding);
     const auto preceding_rail_input=rail_input;
     const bool preceding_rail_active=rail.active();
-    capture_rail(observed.action);
+    capture_rail();
     capture_repeat(observed.action,now,gesture_tick);
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
@@ -2195,10 +2198,12 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         }
     }
     if(rail_input.active) {
-        const auto value=rail.sample(physical_at,true,true,captured.origin.valid &&
+        // Keep the existing expiry/conflict checks during a publication gap,
+        // but do not emit native pressure until live correlation returns.
+        const auto value=rail.sample(physical_at,true,true,
             actor::permits_gesture(session,rider),gesture_playback.busy() || pending_decision.active ||
             repeat_input.playback.busy() || (balance && balance->busy()) || grab_conflict(rail_input.cancel_controls));
-        if(value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
+        if(captured.origin.valid && value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
         if(!rail.active())cancel_rail();
     }
     if(balance && balance_delivery.owns_stick)
