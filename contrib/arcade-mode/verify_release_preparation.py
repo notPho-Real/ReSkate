@@ -12,8 +12,8 @@ CASES = {
     'casper-flip': 'grind-casper/casper-flip.observed.template.py',
     'grind-pop-flip': 'grind-casper/grind-pop-flip-bank.template.py',
     'ordinary-180-lb': 'lifecycle/ordinary-180.inputs-only.template.py',
-    'level-out-ascending-lt': 'vert/levelout_lt.template.py',
-    'level-out-ascending-rt': 'vert/levelout_rt.template.py',
+    'level-out-descending-lt': 'vert/levelout_lt.template.py',
+    'level-out-descending-rt': 'vert/levelout_rt.template.py',
     'vert-revert-manual': 'vert/vert_combo.template.py',
 }
 

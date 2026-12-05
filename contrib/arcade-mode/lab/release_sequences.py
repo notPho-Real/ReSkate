@@ -60,9 +60,10 @@ def recipe(name):
                   'level-out-descending-lt', 'level-out-descending-rt'):
         control = 2 if name.endswith('-lt') else 5
         phase = 'descending' if '-descending-' in name else 'ascending'
+        at = 2.35 if phase == 'descending' else 1.05
         common.update(fixture='p50-vert', duration=8, feedback=None,
             events=[edge(0, 3, 1, -28000), edge(1, 3, 1, 0),
-                    edge(2.35, 3, control, 255), edge(2.45, 3, control, 0)],
+                    edge(at, 3, control, 255), edge(round(at+.1, 2), 3, control, 0)],
             gates={1: ('approach-release', 1200), 2: ('qualified-vert-' + phase, 700)})
     elif name == 'vert-no-trigger':
         common.update(fixture='p50-vert', duration=8, feedback=None,

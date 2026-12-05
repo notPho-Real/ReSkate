@@ -21,42 +21,53 @@ vert/Revert/Manual sequence without changing its edge spacing. Four Level Out
 variants use qualified ascending/descending gates; these variants are prepared
 sequences, not previously accepted native captures.
 
-Import `release_sequences`, keep one already verified ExperimentSession open,
-and call `run_batch(session, worker)`. The worker adapter must supply:
+The consolidated executable path is `run_release_workers.py`, using
+`lab/release_worker_adapter.py` over Core’s existing frozen `execute` transport.
+It serializes 49 fixed operations: setup, Plugins tab, page and trial for eleven
+scenarios, then a stationary setup/page flow, stock OFF/unload and same-map reload.
+Each existing worker retains its ExperimentSession lock and watchdog. One candidate
+installation, game launch and final restoration serve the batch. Collection never
+sets native acceptance to PASS; Core independently grades the retained evidence.
 
-* `waiters`: named physical predicates from the retained AC24/AC01 workers. Every
-  required name is resolved before the first input. These predicates must verify
-  original owner/freshness and the corresponding physical condition; never replace
-  them with generic riding checks. New Level Out predicates remain to bind.
-* `prepare(spec)`: verify candidate, Mega Park, local owner, physics cadence and
-  fixture; arm/drain capture and establish a separate score baseline per trial.
-* `configure_feedback(interval)`: configure the existing balance feedback in the
-  nominal replay clock, excluding accumulated condition waits. None disables it.
-* `finish(spec, delivery)`: retain captures, observe the bounded 14-second bank
-  tail before OFF/menu and independently grade physical and native score evidence.
-  Return `accepted: true` only after every required gate passes.
-* `checkpoint(receipts)`: persist each result before another fixture begins.
+Preparation and integration (no DLL rebuild):
 
-Any unmet native outcome stops this batch; no failed input is replayed. Preparation
-and collection stay in the reviewed worker rather than a second transport. The
-dispatcher performs no installation, game launch, rollback or authority operation.
-The retained fixture setup, observer, source/DLL/package pinning and final exact
-restoration remain mandatory. This is not yet an end-to-end bound hardware bundle.
+1. Run `prepare_release_workers.py --preparation <AC25 preparation> --observed
+   <AC25 observed> --output <new directory> --rail-setup <Core reviewed setup>`.
+   This copies retained workers, corrects the101 bail predicate, binds signed Level
+   Out predicates and mirrors the RB rotation edge. It refuses changed schedules.
+   Select scenarios with repeated `--scenario` to omit unavailable fixtures.
+2. Core binds the emitted templates through its existing process/candidate/fixture
+   procedure. Unbound tokens are rejected before the adapter sends any input.
+   The removed rail is never assumed present; a fresh owned geometry/reset receipt
+   remains mandatory. Neither preparation nor this branch acquires authority.
+3. `bind_release_transport.py <existing transport> <new transport copy>` extends
+   only its fixed operation and LZMA-loader lists. All existing authority, package,
+   worker, timeout and no-replay checks remain byte-identical. Core reviews/pins
+   that copy and the payloads in its existing session; do not replace an active
+   transport during another operation.
+4. Core runs `run_release_workers.py --transport <pinned copy> --authority
+   <existing handoff-authority.json> --checkpoint <new receipt file>` using the
+   same selected scenarios. Existing started/result/uncertain markers prevent
+   replay. The entry point verifies the transport hash before loading it.
 
-The subsequently located AC25 preparation supplies the owned Mega Park rail setup,
-ordinary-180 and lifecycle workers. The catalog now includes its exact grind-pop-
-Flip, LB rotation/steer/Flip and stock-packet schedules; RB is the mirrored shoulder
-variant. `verify_release_preparation.py <AC25 preparation directory>` independently
-compares six event schedules via AST literals without executing worker code.
-All six comparisons pass. LT is evdev axis2, RT axis5; neither is a shoulder.
+`test_release_worker_adapter.py` executes the complete entry point with an inert
+filesystem transport, tests every ordered job and checkpoint, and injects source,
+map, capture, input-condition, authority and lifecycle failures. The offline run
+never contacts hardware. `test_release_preparation.py` verifies that transport
+binding changes only two literal lists and refuses changed Level Out schedules.
 
-Outstanding bindings are the shared worker adapter, signed ascent/descent Level Out
-predicates and lifecycle interventions. Reuse AC25's `stock-off-unload.template.py`
-and `same-map-reset.template.py` after gameplay. Menu-mediated OFF/unload proves
-focus then unload, not direct active-lease cancellation. The old rail was removed;
-Core must establish a new owned fixture using the retained create/geometry/reset
-checks. No existing coordinates or object identity are assumed live.
-Do not present this patch as complete end-to-end hardware acceptance coverage.
+Level Out ascent now arms at nominal1.05s after the original approach gate;
+descent retains2.35s. Both retain the700ms wait and100ms trigger hold. The old
+2.35s schedule misses ascent in retained P50/P51. `replay_levelout_gates.py
+<CAPTURE.json>...` verifies both signed windows against original native velocity,
+owner, AIR201, contact and freshness evidence. Apex is neither signed case.
+This replay establishes prerequisites, not acceptance of new physical inputs.
+
+Lifecycle bindings use the retained `stock-off-unload.template.py` and
+`same-map-reset.template.py`. They require complete input/camera capture footers,
+stock raw/returned packet equality and fresh unload/reload/map receipts. The OFF
+path is menu-mediated focus withdrawal, not a direct active-lease cancellation.
+The independent active-owner/stale-input tests remain required offline evidence.
 
 Independent migration replay on the unchanged production modules passed using the
 existing host reference binaries and pinned Luau VM: 1,076,159 takeoff/flight/live
