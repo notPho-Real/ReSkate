@@ -2,9 +2,50 @@
 
 ## Current regression — AC25, 2026-12-04
 
-### Follow-up checkpoint — same runtime, quieter observer
+### Session closed; consolidated runtime building
 
-* Observer package \`5ba0d7e4d1a09aa0c0f1ca354ef0ba5646756ffec4639ea951dad27111b2d3ef\`
+Runtime source `e82a9b84a40f395f5e57d47ea17267ef73242263` contains the two
+bounded ownership corrections below.
+[Full integration CI 47466440208](https://github.com/notPho-Real/ReSkate/actions/runs/47466440208)
+is running. Targeted, Linux, macOS and Linux integration checks passed; Windows
+compilation and packaging remain pending. No native result below is attributed
+to this untested new DLL.
+
+Additional same-`38de7b60` results:
+
+* Ordinary-180/camera trial retained **10,600** controller records and **306**
+  valid camera observations. The shoulder edge occurred during launch state103,
+  after A release and before AIR, so it qualified neither prewind nor a fresh
+  airborne edge. No 180 acceptance is claimed. The corrected runner waits for
+  authenticated AIR before the original shoulder gesture; gameplay is unchanged.
+* That trial independently demonstrated an ascending native Kickflip
+  (**+4.14 m/s** vertical velocity), supported landing and a new **114-point**
+  native bank before OFF. Selected camera follow remained coherent during
+  ordinary travel and steering. Post-180 interpretation remains unverified.
+* Grind preparation placed one owned rail, then its position observer compared
+  a native skater-origin height with a physical board/root height. The failed
+  setup stopped before mounting or grind input. The runner correction uses the
+  measured physical baseline; native fixture ownership and tolerances remain
+  unchanged. This is a test setup defect, not a demonstrated grind defect.
+* Exact native editor undo removed that owned rail. The game and launcher
+  closed normally. Original DLL, settings, preferences, score pack and plugin
+  metadata exactly match the pre-session baseline; the plugin is absent.
+  All **251** rollback sets are preserved and Core session authority is revoked.
+  Both private observer packages and complete captures remain archived.
+
+Closure receipt SHA-256:
+`65fed57df6bd36aa29bd165266b2cdf542e680229727ec172fff83fb7937739c`.
+Restoration receipt SHA-256:
+`022b05babc27845659ae8606aa2e78673fcd6386fade9f8d49f6db6475feaa3a`.
+
+Next installation: verify the changed Manual/Pivot and landing-Revert paths,
+then complete Level Out, qualified rotation, grind continuation, Casper Flip
+and lifecycle regressions with independent resets and native scoring baselines.
+Direct grounded Switch remains deferred; accepted AC23 evidence remains intact.
+
+### Earlier follow-up — same runtime, quieter observer
+
+* Observer package `5ba0d7e4d1a09aa0c0f1ca354ef0ba5646756ffec4639ea951dad27111b2d3ef`
   is installed with the same DLL. Removing its two private logging blocks
   reproduces exact AC23 gameplay modules; the other 38 files are unchanged.
 * The fresh-process Manual attempt stopped at entry, before RT/A/X. Original
@@ -23,7 +64,7 @@
   fix changes physics thresholds, admission or missing-action acknowledgement.
   Both regressions fail before their respective fixes; **96,877** production
   checks pass after both. Exact native causation remains an inference pending
-  changed-candidate confirmation. Source through \`9a67f6fa\` awaits Windows/CI.
+  changed-candidate confirmation. Source through `9a67f6fa` awaits Windows/CI.
 * Independent no-trigger return passed its scoped gate: native AIR, supported
   return, then **153** stable same-owner four-wheel samples over **4.829 s**,
   max gap 64.7 ms through nominal trial end. All triggers stayed zero; capture
@@ -34,11 +75,9 @@
   This establishes neither Level Out failure nor acceptance. Identical RT is
   withheld pending a reliably qualified takeoff.
 
-Core retains exclusive hardware authority. The original observer package and
-preference snapshot remain archived; a distinct snapshot protects the current
-observer installation. Final rollback is still pending. Next: build the two
-related corrections together, confirm Manual/Revert continuation, and complete
-independent Level Out, rotation, grind, Casper Flip and lifecycle gates.
+At this earlier checkpoint, Core retained exclusive hardware authority. Both
+observer packages and preference snapshots have since been preserved and the
+final rollback completed, as recorded above.
 
 **Not owner-ready. Accepted AC23 Wallplant and Casper evidence is preserved.**
 Historical C++ gameplay remains OFF; all trials use the standalone Luau plugin.
@@ -75,7 +114,8 @@ Public gameplay package remains the AC23 package identified below.
   being corrected; no landing-Revert gameplay conclusion follows from this trial.
 * **Hardware:** current game and launcher closed normally for observer
   replacement; candidate DLL remains installed under exclusive Core authority.
-  Final rollback has not yet occurred. No hardware handoff is authorized.
+  That intermediate replacement was followed by the verified final rollback
+  recorded above.
 
 Next: finish the Pivot → Ollie → ascending Flip → native bank line with reliable
 telemetry, then the complete vert line and remaining Level Out, grind, Casper Flip,
