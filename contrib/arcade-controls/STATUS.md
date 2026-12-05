@@ -1,5 +1,31 @@
 # Arcade Controls integration status
 
+## Pending runtime — bounded publication continuity
+
+**Native verification pending.** Source through `9a709fdc` includes four P0
+corrections for unavailable live-action publications:
+
+* Already admitted shoulder holds retain fresh original ownership without
+  admitting a new edge or emitting replacement stick output from a missing
+  live action.
+* Selected rail pressure retains its original owner across a publication gap;
+  replacement pressure still requires a correlated live action.
+* An already accepted balance-input pair retains its existing reservation.
+  Missing publications neither recognize a new pair nor renew the native
+  hold leases; the original 100 ms expiry remains enforced.
+* An owned Casper phase retains fresh original Manual support and its controlled
+  animation frame across duplicate client polls. Such polls do not advance
+  animation, claim input or renew drag; stale evidence, owner changes, invalid
+  support and cancellation still release the phase.
+
+The combined production control program passes **98,235 checks** under both
+strict compilation and AddressSanitizer/UndefinedBehaviorSanitizer. Actual Luau
+composition tests pass, including Manual/Casper/Flip/Manual at 30/60/120 Hz;
+**18,671** presentation and **20,724** package/lifecycle checks also pass.
+Full integration CI and a changed-candidate native regression remain required.
+No AC26 result below is attributed to these new source changes. Historical C++
+gameplay remains OFF, and physical admission thresholds are unchanged.
+
 ## Current regression — AC26, 2026-12-04
 
 **Not owner-ready.** Standalone Luau gameplay remains active with historical C++
@@ -12,7 +38,7 @@ Runtime artifact **15911665975**, Deck artifact **15912115611**.
 DLL SHA-256 `1d432872c20491105c0831f9bc366d300502300f9f1e309db6cb2e69dc779ad8`
 (50,412,032 bytes); embedded and independently recomputed source fingerprint
 `c9cfd1dab109520eb16ea9b2507c49183af3a7b21a0853f5472251dee9d6deba`.
-Public package remains the AC23 package. Private observer package
+The package used for these AC26 receipts was the AC23 package. Private observer package
 `5ba0d7e4d1a09aa0c0f1ca354ef0ba5646756ffec4639ea951dad27111b2d3ef`
 changes logging only.
 
@@ -54,8 +80,8 @@ First vert receipt SHA-256:
 Early-101 continuation receipt SHA-256:
 `7da4ef247f0d629a9a0700b0ff2c135e1c1d1f7b58ff076a57ed0e1b8332a42f`.
 
-Core retains exclusive hardware authority for the bounded AC26 session. The
-original DLL/settings/preferences and all 253 rollback sets are preserved.
+The AC26 session is closed and the original installation restored. Its captures
+and rollback sets remain preserved.
 Next: correct observer completeness, finish the full vert line and repeatability,
 then Level Out, qualified rotation, grind continuation, Casper Flip and lifecycle.
 Direct grounded Switch remains deferred. No physical acceptance threshold changed.
