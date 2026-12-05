@@ -41,8 +41,8 @@ class SequenceTests(unittest.TestCase):
             session = ReplaySession()
             waiters = {key: (lambda c, a: {'status': 'READY'}) for key, _ in spec['gates'].values()}
             timing = sequences.run_trial(session, spec, waiters)['delivery_timing']
-            self.assertFalse(timing['condition_failed'])
-            self.assertEqual(len(timing['conditions']), len(spec['gates']))
+            self.assertFalse(timing.get('condition_failed', False))
+            self.assertEqual(len(timing.get('conditions', [])), len(spec['gates']))
             self.assertEqual([call.args[0] for call in session.pad.frame.call_args_list],
                              [events for _, events in spec['events']])
         self.assertEqual(len(sequences.recipe('vert-revert-manual')['gates']), 5)

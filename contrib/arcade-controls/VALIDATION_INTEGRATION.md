@@ -42,9 +42,20 @@ dispatcher performs no installation, game launch, rollback or authority operatio
 The retained fixture setup, observer, source/DLL/package pinning and final exact
 restoration remain mandatory. This is not yet an end-to-end bound hardware bundle.
 
-Current outstanding bindings: Mega Park grind setup (tracked fixture is Stadium1),
-ordinary 180 camera/stance sequence, lifecycle interventions and Level Out physical
-waiters. Do not present this patch as complete acceptance coverage for those gates.
+The subsequently located AC25 preparation supplies the owned Mega Park rail setup,
+ordinary-180 and lifecycle workers. The catalog now includes its exact grind-pop-
+Flip, LB rotation/steer/Flip and stock-packet schedules; RB is the mirrored shoulder
+variant. `verify_release_preparation.py <AC25 preparation directory>` independently
+compares six event schedules via AST literals without executing worker code.
+All six comparisons pass. LT is evdev axis2, RT axis5; neither is a shoulder.
+
+Outstanding bindings are the shared worker adapter, signed ascent/descent Level Out
+predicates and lifecycle interventions. Reuse AC25's `stock-off-unload.template.py`
+and `same-map-reset.template.py` after gameplay. Menu-mediated OFF/unload proves
+focus then unload, not direct active-lease cancellation. The old rail was removed;
+Core must establish a new owned fixture using the retained create/geometry/reset
+checks. No existing coordinates or object identity are assumed live.
+Do not present this patch as complete end-to-end hardware acceptance coverage.
 
 Independent migration replay on the unchanged production modules passed using the
 existing host reference binaries and pinned Luau VM: 1,076,159 takeoff/flight/live
