@@ -421,6 +421,131 @@ void physical_source_checks() {
           "fresh authenticated idle actions clear only the competing-action gate");
     check(native_port.frame(owner,landing,landing.sampled_at+InputTiming::native_sample_lease_ms+1).competing_action,
           "expired physical observation cannot authorize idle action admission");
+    // Exercise the actual frame join using this fixture's authenticated
+    // cached physics readers, not a fabricated consumer-success mask.
+    {
+        const auto saved_source=native_port.published.source;
+        const auto saved_ready=native_port.ready.load(),saved_support=native_port.support_ready.load();
+        native_port.ready.store(true);native_port.support_ready.store(true);
+        contact.contacts[0].normal={0,1,0};
+        const auto routing=[&](PreferredRidingStance preferred,RelativeRidingStance relative,
+                               bool mirrored,bool backwards,StanceVector axis=StanceVector{0,0,1}) {
+            const RidingStance stance{preferred,relative};
+            const bool basis=backwards!=mirrored;
+            const bool preferred_mirror=preferred==PreferredRidingStance::goofy?mirrored:!mirrored;
+            put(packet,a::frame_flags,std::array<std::uint8_t,5>{
+                static_cast<std::uint8_t>(basis),0,static_cast<std::uint8_t>(mirrored),
+                static_cast<std::uint8_t>(preferred_mirror),0});
+            put(exported,a::exported_flags,std::array<std::uint8_t,3>{
+                0,static_cast<std::uint8_t>(mirrored),static_cast<std::uint8_t>(preferred_mirror)});
+            put(context_bytes,a::basis_context,basis?a::basis_mask:0u);
+            put(context_bytes,a::mirrored_context,mirrored?a::mirrored_mask:0u);
+            put(context_bytes,a::preferred_mirroring_context,preferred_mirror?a::preferred_mirroring_mask:0u);
+            put(context_bytes,push::board_axis,axis);
+            const float sign=basis?-1.f:1.f;
+            for(auto& component:axis)component*=sign;
+            put(context_bytes,push::push_axis,axis);put(context_bytes,push::direction_sign,sign);
+            const float lead=stance.leading()==RidingFoot::left?.3f:-.3f;
+            pose(rig_bodies,address(rig_physics),16,lead);pose(rig_bodies,address(rig_physics),20,-lead);
+            const auto view=address(action_model)+a::model_state;
+            StanceProperties properties;
+            const std::array<bool,5> values{preferred==PreferredRidingStance::goofy,mirrored,backwards,false,
+                relative==RelativeRidingStance::switch_stance};
+            for(unsigned i=0;i<values.size();++i)properties[i]=dingosdk::NativeBoolObservation{values[i],view};
+            const auto profile=StancePoseProfile::capture(properties,view,stance.leading());
+            check(profile.has_value(),"routing fixture captures the existing local property profile");
+            (void)advance_actions();
+            native_port.published.source=NativeStancePort::Source{owner,*profile,address(board_physics),
+                landing.generations.owner,landing.physics_step,landing.sampled_at};
+            return native_port.frame(owner,landing,landing.sampled_at);
+        };
+        for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+        for(auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance}) {
+            for(bool mirrored:{false,true}) {
+                const auto observed=routing(preferred,relative,mirrored,mirrored);
+                const auto& receipt=observed.push_routing;
+                check(receipt.direction==StancePushDirection::forward &&
+                      receipt.coverage()==StanceRoutingCoverage::native_push_input &&
+                      receipt.stance==RidingStance{preferred,relative} && receipt.owner==observed.owner &&
+                      receipt.physics_step==landing.physics_step && receipt.physics_at==landing.sampled_at &&
+                      receipt.profile_step==landing.physics_step && receipt.profile_at==landing.sampled_at &&
+                      receipt.provider==address(action_provider) && receipt.model==address(action_model) &&
+                      receipt.config==configuration && receipt.view==address(action_model)+a::model_state &&
+                      receipt.publication.packet==address(packet) && receipt.mirrored==mirrored &&
+                      receipt.board_backwards==mirrored,
+                      "paired commitment retains forward native push routing and exact owner/profile/view provenance");
+                check(observed.stance_authoritative && !observed.interpretation_authoritative &&
+                      !observed.interpretation.known() && !observed.verified_consumers &&
+                      !native_port.operations().interpretation && !native_port.operations().complete() && !available(),
+                      "partial push-input coverage never grants interpretation, action success or production RT");
+            }
+            const auto reversed=routing(preferred,relative,true,false);
+            check(reversed.push_routing.direction==StancePushDirection::opposed &&
+                  reversed.push_routing.coverage()==StanceRoutingCoverage::native_push_input,
+                  "a Mirrored-only profile exposes its opposed authenticated push input without hiding the observation");
+            const auto sideways=routing(preferred,relative,false,false,{1,0,0});
+            check(sideways.push_routing.direction==StancePushDirection::sideways &&
+                  sideways.push_routing.coverage()==StanceRoutingCoverage::native_push_input,
+                  "an authenticated cached sideways push axis is distinct from an unavailable observation");
+        }
+        (void)routing(PreferredRidingStance::regular,RelativeRidingStance::natural,false,false);
+        const auto coherent_source=*native_port.published.source;
+        for(unsigned fault=0;fault<16;++fault) {
+            native_port.published.source=coherent_source;
+            auto& source=*native_port.published.source;
+            if(fault==0)native_port.published.source.reset();
+            if(fault==1)++source.skater.entity;
+            if(fault==2)++source.skater.context;
+            if(fault==3)++source.skater.rig;
+            if(fault==4)++source.board;
+            if(fault==5)++source.generation;
+            if(fault==6)++source.step;
+            if(fault==7)source.step=0;
+            if(fault==8)++source.at;
+            if(fault==9)source.at=0;
+            if(fault==10)++source.profile.view;
+            if(fault==11)source.profile.source_mirrored=true;
+            if(fault==12)source.profile.board_backwards=true;
+            if(fault==13)source.profile.source={PreferredRidingStance::goofy,RelativeRidingStance::natural};
+            if(fault==15)--source.at;
+            const auto at=landing.sampled_at+(fault==14?InputTiming::native_sample_lease_ms+1:0);
+            const auto rejected=native_port.frame(owner,landing,at);
+            check(rejected.push_routing.direction==StancePushDirection::unavailable &&
+                  rejected.push_routing.coverage()==StanceRoutingCoverage::unavailable &&
+                  !rejected.interpretation_authoritative && !rejected.verified_consumers && !available(),
+                  "missing, mismatched, stale or foreign profile sources cannot qualify partial routing");
+        }
+        native_port.published.source=coherent_source;
+        --native_port.published.source->step;--native_port.published.source->at;
+        const auto historical=native_port.frame(owner,landing,landing.sampled_at);
+        check(historical.push_routing.direction==StancePushDirection::forward &&
+              historical.push_routing.profile_step==coherent_source.step-1 &&
+              historical.push_routing.physics_step==coherent_source.step &&
+              historical.push_routing.profile_at==coherent_source.at-1,
+              "a fresh matching historical profile keeps its own clock instead of borrowing the current physics step");
+        native_port.published.source->at=coherent_source.at;
+        const auto shared_millisecond=native_port.frame(owner,landing,landing.sampled_at);
+        check(shared_millisecond.push_routing.direction==StancePushDirection::forward &&
+              shared_millisecond.push_routing.profile_step==coherent_source.step-1 &&
+              shared_millisecond.push_routing.physics_step==coherent_source.step &&
+              shared_millisecond.push_routing.profile_at==coherent_source.at &&
+              shared_millisecond.push_routing.physics_at==coherent_source.at,
+              "an older source step may share the current millisecond without losing either original clock");
+        for(unsigned fault=0;fault<4;++fault) {
+            (void)routing(PreferredRidingStance::regular,RelativeRidingStance::natural,false,false);
+            if(fault==0)put(exported,a::exported_flags,std::array<std::uint8_t,3>{1,0,1});
+            if(fault==1)put(push_values,8,std::uint8_t{1});
+            if(fault==2)put(context_bytes,push::direction_sign,-1.f);
+            if(fault==3)contact.contacts[0].normal={1,0,0};
+            const auto rejected=advance_actions();
+            check(rejected.push_routing.direction==StancePushDirection::unavailable &&
+                  rejected.push_routing.coverage()==StanceRoutingCoverage::unavailable,
+                  "unavailable publication, active action, invalid push producer or missing support cannot qualify neutral routing");
+            put(push_values,8,std::uint8_t{0});contact.contacts[0].normal={0,1,0};
+        }
+        native_port.published.source=saved_source;
+        native_port.ready.store(saved_ready);native_port.support_ready.store(saved_support);
+    }
     cancel();check(!contact_subscription && !contact_owner_generation && !native_contacts::token &&
                    !physical_source.owner_observation(clock_owner,landing.generations.owner,landing.sampled_at) &&
                    !cleanup_source.owner_observation(clock_owner,cleanup.sampled_at),

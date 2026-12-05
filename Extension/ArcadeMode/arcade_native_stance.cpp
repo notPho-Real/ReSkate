@@ -5,6 +5,7 @@
 #include "arcade_stance_animation.h"
 #include "arcade_stance_jobs.h"
 #include "arcade_stance_support.h"
+#include "arcade_stance_routing.h"
 #include "arcade_stance_pose_probe.h"
 #include "Engine/Game/Skater/native_riding_actions.h"
 #include "Extension/Progression/local_entitlement_trigger_runtime.h"
@@ -125,6 +126,7 @@ struct NativeStancePort {
             result.physical.rigid_body_pose_known=true;result.physical.board_reference_known=true;
             result.physical.native_support=stance_riding_support(skater,native,*pose,result.board_contact,now);
             result.push_frame=pose->push_frame;
+            result.actions=pose->actions;
             result.competing_action=!pose->actions || pose->actions->classification_held();
             result.animation_root_frame=pose->animation_root_frame;
         }
@@ -144,6 +146,9 @@ struct NativeStancePort {
             result.owner.animation=observed->profile.view;result.stance=observed->profile.source;
             result.stance_authoritative=result.physical.measured_leading()==result.stance.leading();
             result.ordinary_forward=native.flip.state==100 && native.flip.mode<=1 && !native.airborne && !native.rail_family;
+            result.push_routing=observe_stance_push_routing(result,observed->profile,
+                {observed->skater.entity,observed->skater.core,observed->profile.view,observed->board,observed->generation},
+                observed->step,observed->at,now);
         }
         // Native interpretation remains unavailable until its actual consumers
         // qualify. This publication neither rewrites nor fabricates trick state.

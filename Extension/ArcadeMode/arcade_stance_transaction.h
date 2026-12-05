@@ -3,6 +3,7 @@
 #include "arcade_stance_contacts.h"
 #include "Engine/Game/Skater/native_riding_publication.h"
 #include "Engine/Game/Skater/native_push_frame.h"
+#include "Engine/Game/Skater/native_riding_actions.h"
 #include "Engine/Game/Skater/native_animation_root_frame.h"
 #include <array>
 #include <cmath>
@@ -136,6 +137,25 @@ struct StancePoseClock {
     std::uint64_t generation{},step{},at{};
     bool operator==(const StancePoseClock&) const=default;
 };
+// Neutral input routing is observable even when no downstream action has run.
+// Coverage here names the authenticated push-input path only; it cannot supply
+// StanceConsumer bits or qualify production gameplay.
+enum class StancePushDirection { unavailable,opposed,sideways,forward };
+enum class StanceRoutingCoverage { unavailable,native_push_input };
+struct StancePushRoutingObservation {
+    StancePushDirection direction{};
+    StanceTransactionOwner owner{};
+    RidingStance stance{};
+    std::uint64_t physics_step{},physics_at{},profile_step{},profile_at{};
+    std::uintptr_t provider{},model{},config{},view{};
+    bool mirrored{},board_backwards{};
+    NativeRidingPublication publication{};
+    NativePushFrame push{};
+    StanceRoutingCoverage coverage() const noexcept {
+        return direction==StancePushDirection::unavailable?StanceRoutingCoverage::unavailable:
+            StanceRoutingCoverage::native_push_input;
+    }
+};
 struct StanceTransactionFrame {
     InputNativeContext native{};
     StanceTransactionOwner owner{};
@@ -146,6 +166,8 @@ struct StanceTransactionFrame {
     // Original-step propagation readback only; does not grant consumer authority.
     std::optional<NativeRidingPublication> publication{};
     std::optional<NativePushFrame> push_frame{};
+    std::optional<NativeRidingActions> actions{};
+    StancePushRoutingObservation push_routing{};
     std::optional<NativeAnimationRootFrame> animation_root_frame{};
     std::optional<StanceBoardContactObservation> board_contact{};
     StancePoseClock pose_clock{};

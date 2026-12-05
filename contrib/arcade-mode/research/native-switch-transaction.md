@@ -3968,3 +3968,20 @@ animation lifecycle checks and388 actual production-adapter checks pass under
 strict ASan/UBSan. This later OFF change is not in the2c604d07 DLL. Its Windows
 and native validation remain pending. Production RT and unsupported downstream
 consumer authority remain unavailable; Core receives no unverified Switch code.
+
+### Partial native push-input routing observation
+
+The production adapter now joins its cached original-physics action, push,
+support and native publication observations to the independently captured local
+graph profile. The receipt retains both clocks, local owner and provider/model/
+configuration identities. Forward, opposed, sideways and unavailable input
+remain distinct. Same-step sources require the same timestamp; an older graph
+step may share the current millisecond without becoming a newer observation.
+
+This is evidence for the authenticated push-input path only. It grants no
+consumer-success bits or interpretation authority and does not enable RT.
+No additional memory read, hook, input or state write is introduced. The actual
+adapter passes522 strict ASan/UBSan checks, including all four stance pairs,
+opposed/sideways input, foreign or stale sources and absent action/support data.
+Independent review found no false consumer-success publication. Windows and
+native validation remain pending; the frozen S44 DLL is unchanged.
