@@ -669,6 +669,15 @@ PublicationSample read_publication(const control_observer::Observation& observat
     return {true,after.at,first.value.state,first.value.crouch_mode,
         first.value.words[1]&0xc000u,first.value.words[0]&0x60u,checked.mismatches,motion,{}};
 }
+bool board_permitted(const skater_control::Frame& current) noexcept {
+    return current.valid && current.owner==board_input.owner &&
+        current.owner_generation==board_input.generation &&
+        !(captured.pad.buttons&~board_input.controls) && !captured.controls.triggers &&
+        !gesture_playback.busy() && !pending_decision.active && !grab_input.active &&
+        !rail.active() && (!balance || !balance->busy()) && !air_motion_pending.load() &&
+        !resistance_active.load() && !reserved_turn.sequence &&
+        actor::permits_gesture(session,rider) && control_observer::board_interaction(rider,current);
+}
 void physics_step(const control_observer::Observation& observation) noexcept {
     if(selected.load()==no_controller)return;
     std::lock_guard lock(mutex);
@@ -682,9 +691,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // Configuration may bind the frame after the observer publishes it but
     // before its listener dispatch completes. That same frame neither revokes
     // a new owner nor advances playback for a second time.
-    if(board_input.controls && (!current.valid || current.owner!=board_input.owner ||
-       current.owner_generation!=board_input.generation ||
-       !control_observer::board_interaction(rider,current)))board_input={};
+    if(board_input.controls && !board_permitted(current))board_input={};
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
@@ -1747,6 +1754,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         physical->left_trigger,physical->right_trigger};
     const auto digital=input::normalize_controls(raw,now,true,program->definition.gates);
     captured.controls=digital;
+    // Every original boundary can retire output; a conflict that clears before
+    // the next delivery cannot revive an already cancelled pulse.
+    if(board_input.controls && !board_permitted(captured.origin))board_input={};
     ++progress.samples;
     const bool continuous=journal.advance(now);
     if(!continuous){clear_locked("original controller timestamp ordering changed");return;}
@@ -2177,13 +2187,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
     if(board_input.controls) {
-        const bool permitted=captured.origin.valid && captured.origin.owner==board_input.owner &&
-            captured.origin.owner_generation==board_input.generation &&
-            !(captured.pad.buttons&~board_input.controls) && !captured.controls.triggers &&
-            !gesture_playback.busy() && !pending_decision.active && !grab_input.active &&
-            !rail.active() && (!balance || !balance->busy()) && !air_motion_pending.load() &&
-            !resistance_active.load() && !reserved_turn.sequence &&
-            actor::permits_gesture(session,rider) && control_observer::board_interaction(rider,captured.origin);
+        const bool permitted=board_permitted(captured.origin);
         if(board_input.pulse.sample(physical_at,permitted)) {output.buttons|=0x8000;return true;}
         board_input={};
     }

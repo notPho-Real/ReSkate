@@ -3567,7 +3567,7 @@ int main(){
 
         program::release("board");
     }
-    for(unsigned rate:{30u,60u,120u})for(unsigned fault=0;fault<12;++fault) {
+    for(unsigned rate:{30u,60u,120u})for(unsigned fault=0;fault<14;++fault) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;fixture::board_fault=0;
         fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
@@ -3603,6 +3603,8 @@ int main(){
             if(fault==6)fixture::step(111,rate,true);
             if(fault==7)pad.buttons|=0x1000;
             if(fault==11)fixture::observed.state=504,fixture::board_fault=5;
+            if(fault==12) {fixture::gesture_permitted=false;fixture::step(111,rate);fixture::gesture_permitted=true;}
+            if(fault==13) {pad.buttons|=0x1000;program::observe(0,pad,111,true);pad.buttons=0x300;}
             program::observe(0,pad,112,true);out=pad;program::mask(0,out);
             check(!(out.buttons&0x8000),"focus OFF animation air publication owner wipeout conflicts and ragdoll cancel native pulse");
             fixture::gesture_permitted=true;fixture::action_published=true;fixture::board_fault=0;
