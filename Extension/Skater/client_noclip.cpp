@@ -2104,7 +2104,7 @@ bool input_air_target(std::uintptr_t rig,std::uintptr_t context,const void* supp
         if(request.surface_count>request.surfaces.size())return false;
         for(unsigned i=0;i<request.surface_count;++i) {
             surface_probe::OwnerStamp current{};const auto& surface=request.surfaces[i];
-            if(!native_contacts::static_world_owner(surface.shape,current) || current!=surface.owner)return false;
+            if(!native_contacts::detail::static_world_owner(surface.shape,current) || current!=surface.owner)return false;
         }
         return true;
     };
@@ -2258,7 +2258,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             for(unsigned i=0;i<execution.request.surface_count;++i) {
                 const auto& surface=execution.request.surfaces[i];
                 surface_probe::OwnerStamp current{};
-                if(!surface.owner.value || !native_contacts::static_world_owner(surface.shape,current) ||
+                if(!surface.owner.value || !native_contacts::detail::static_world_owner(surface.shape,current) ||
                    current!=surface.owner)return false;
             }
             return true;
