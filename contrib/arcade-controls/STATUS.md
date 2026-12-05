@@ -1,5 +1,51 @@
 # Arcade Controls integration status
-## Current native checkpoint — AC22, 2026-12-04
+
+## Current native checkpoint — AC23, 2026-12-04
+
+**Wallplants and Casper are enabled in standalone Luau; historical C++ gameplay
+remained OFF. Both missing pose gates now have native evidence. The complete
+owner-playtest package still awaits the integrated regressions below.**
+
+Tested source `4796856a17697ea442209ad3bf6dbfa96bb42b51`;
+[full CI 47443103718 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47443103718).
+DLL SHA-256 `dbb6f3b2aab0e4cd307cfc04cca1eb44aa9acd1a2404ddc959e2ef2a01507b9f`
+(50,411,008 bytes), runtime artifact `15901468711`, Deck artifact `15902320162`.
+Installer SHA-256 `21dd074f805b56a75391f6ef9a3ff06a8cade31b752d6251b26e8fdba79f61db`.
+Public plugin ZIP `dcd7f2a745bb1d4a0be05229288b7d4ab57a2030ffcced7a9a63f654082df019`;
+private observed ZIP `3c112d1992b61cfd4c20f512ca33424cc55d1a3614eecaac157bfc1e9f88d703`.
+Observed modules add read-only evidence; gameplay policy matches the public package.
+Loaded DLL, original input, Mega Park and native 30 Hz were authenticated.
+
+| Boundary | Native result | Qualification |
+|---|---|---|
+| Wallplant pose and physical hold | Three actual renderer measurements; final two target errors below **0.000008 m**, no contact-pose refusals. Video shows the planted foot and retained board foot. Independently measured **192 ms physical hold**, seven physical targets and committed rebound. | The generic fit preserves native limb lengths and the proven physical driver. Render measurements alone are not collision evidence. |
+| Wallplant continuation | Native Kickflip ID 2 in **85 AIR samples**, first vertical velocity **+13.303 m/s**, then **102 supported landing samples** and a new **320-point native bank**. | Bank appeared at 17.317 s and persisted for 28 observations before the menu at 22.481 s. |
+| Casper pose and continuity | In-hold image shows the intended inverted-board/body pose and stable Casper HUD, matching the retained reference. **205 consecutive physical one-truck samples over 5.345 s**, maximum gap 73.3 ms; held balance magnitude at most 0.055. Direct Manual return, Ollie, ascending native Kickflip and supported landing completed. | Native Manual support and authored board presentation remain separate mechanisms. This does not claim inverted collision geometry. |
+| Casper banking | New **64-point native line**, comprising native sequences of 42 and 22 points; observed 52 times starting at 18.023 s, before the menu at 26.957 s. Native Kickflip appeared in 28 AIR samples, first vertical velocity +3.527 m/s. | Casper custom points remain model-only and are not included as native trick credit. External score reads are non-atomic; repeated native-model agreement is retained. |
+| Capture | Casper **10,599** and completed Wallplant **10,593** expected/retained/drained records; complete ordinals, zero drops/overflow. | No capture-completeness defect in either completed transaction. |
+| Initial Wallplant prerequisite | First approach reached only 4.6 m/s; the existing gate withheld all jump/plant input. Its complete 10,597-record capture showed the runner neutralizing forward input at the nominal two-second condition boundary. | Runner-only correction extended initial approach to 2.8 s. All later edge intervals, speed/heading/clearance gates and runtime source remained unchanged; the corrected approach passed. |
+| Restoration | Original source/DLL, preferences including database sidecars, settings, score pack and plugin metadata exactly restored; plugin absent, game/launcher stopped. All **248 rollback sets** preserved; Core authority revoked. | A separate bounded Switch diagnostic may run only under its own exclusive handoff. |
+
+The generic paired-contact fit and shared selection/playback path passed
+**155,671 focused checks**, five affected host targets, and full Windows/Linux
+integration CI. No physical admission threshold was relaxed. The development-only
+renderer observer is bounded and absent from release builds.
+
+Remaining owner gates: standalone Manual/Pivot compound combo, grind entry/exit,
+complete Vert → Revert → uninterrupted Manual → ascending Flip → native bank,
+Casper Flip and relevant cancellation paths, ordinary 180 stance/camera behavior,
+and explicit OFF/unload/map/owner/input-conflict restoration. Preserve these
+accepted pose/continuation receipts; repeat only when an affected change or a
+specific remaining acceptance question requires it. Ground RT Switch alone is
+deferred. No upstream PR or accepted updater was changed.
+
+Casper receipt `d2333e73d025737fee6ed605d501ae28c878a87a3187be7b3be3acb09349fbb3`;
+Wallplant receipt `ca341390c5ade91cf609c8dfa2eb1a78f4ef9c09684a93aa1c4352e90d79e144`.
+Closure `ebff031889d1b539a8bc8fa4beb1e002ddf38284a88b0d006a7d8061c90c41af`;
+final preservation `488000798efacec2af6a2fec0b007c6cacbf4c18c631826cb422f7d36d164119`;
+restore `3e2f6d25caff6783bac8b2944c110103f5b582a707acb6ec76a166bb282491ad`.
+
+## Previous native checkpoint — AC22, 2026-12-04
 
 **Wallplants and Casper remain mandatory; the package is not owner-ready.**
 AC22 used the exact green AC21 runtime and plugin identities below:
