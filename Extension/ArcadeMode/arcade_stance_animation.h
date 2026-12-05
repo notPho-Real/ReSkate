@@ -59,6 +59,15 @@ private:
         return coherent(frame) && frame.physical.leading()==plan_.target.leading() &&
             frame.physical.same_riding_height(plan_.physical_source);
     }
+    bool settled_off_source(const StanceTransactionFrame& frame) const noexcept {
+        const auto& physical=frame.physical;
+        return !frame.competing_action && profile_ && physical.leading()==profile_->target.leading() &&
+            physical.same_riding_height(plan_.physical_source) &&
+            frame.push_frame && frame.push_frame->follows(physical.travel_velocity) &&
+            (!off_settled_source_ || (physical.same_board_direction(*off_settled_source_) &&
+             physical.same_travel_direction(*off_settled_source_) &&
+             physical.same_motion_target(*off_settled_source_) && frame.native.sampled_at>=off_settled_at_));
+    }
     void fail() noexcept {
         phase_=Phase::failed;commit_pending_=false;pending_off_.reset();observation_.cancelled=true;
         off_settled_source_.reset();off_last_step_=off_settled_at_=0;
@@ -229,6 +238,18 @@ public:
                !actuator.pose_owner.renew(job,frame.pose_clock.step,frame.pose_clock.at,now)) {
                 fail();submission.finish();return;
             }
+            if(pending_off_) {
+                if(!current(frame,now,true,true) || frame.native.physics_step<off_last_step_) {
+                    fail();submission.finish();return;
+                }
+                // Native submission may publish a clear successor after this
+                // entry was unsettled. Revoke the old interval now; only the
+                // returned observation may admit a return after submission.
+                if(!settled_off_source(frame)) {
+                    off_last_step_=frame.native.physics_step;
+                    off_settled_source_.reset();off_settled_at_=0;
+                }
+            }
             const auto result=actuator.retain(job,submission,now);
             const auto returned=snapshot();const auto returned_at=clock();
             if(!result.current || !result.retired || !current(returned,returned_at,phase_==Phase::committed) ||
@@ -349,13 +370,7 @@ public:
             if(latest_.native.physics_step==off_last_step_)return StanceCleanup::pending;
             off_last_step_=latest_.native.physics_step;
             const auto& physical=latest_.physical;
-            if(!profile_ || physical.leading()!=profile_->target.leading() ||
-               !physical.same_riding_height(plan_.physical_source) ||
-               !latest_.push_frame || !latest_.push_frame->follows(physical.travel_velocity) ||
-               (off_settled_source_ && (!physical.same_board_direction(*off_settled_source_) ||
-                !physical.same_travel_direction(*off_settled_source_) ||
-                !physical.same_motion_target(*off_settled_source_) ||
-                latest_.native.sampled_at<off_settled_at_))) {
+            if(!settled_off_source(latest_)) {
                 off_settled_source_.reset();off_settled_at_=0;
                 return StanceCleanup::pending;
             }

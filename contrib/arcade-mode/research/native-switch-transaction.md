@@ -3985,3 +3985,23 @@ adapter passes522 strict ASan/UBSan checks, including all four stance pairs,
 opposed/sideways input, foreign or stale sources and absent action/support data.
 Independent review found no false consumer-success publication. Windows and
 native validation remain pending; the frozen S44 DLL is unchanged.
+
+### Pending OFF checks both native submission boundaries
+
+Independent review found an interleaving gap in the settling change: a renewed
+action or unsettled entry could become clear during native submission, allowing
+the returned observation to borrow the previous interval. The regression
+reproduced that premature return before correction.
+
+An authenticated unsettled callback entry now revokes the old interval before
+retention. It cannot change transaction phase or start an opposite clip during
+the submission. Only post-submission validation can begin a new settled interval
+or admit return. The first1000ms deadline, owner/support cancellation and normal
+idle OFF remain unchanged.
+
+The actual animation target passes193454 strict ASan/UBSan checks. The new
+regressions change the original snapshot inside retention for renewed action,
+wrong foot lead and changed motion target across both preferences/directions
+at30/60/120Hz. Independent review confirms the entry/return gap is closed.
+This separate production change still needs Windows and native validation;
+the frozen2c604d07 S44 experiment and Core candidate are unaffected.
