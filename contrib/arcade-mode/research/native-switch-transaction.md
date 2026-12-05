@@ -4421,7 +4421,9 @@ The private checker separately accounts for callback and inter-callback changes.
 These synthetic checks do not establish native graph continuity, an Ollie,
 physical support or safe ownership transfer. The next native reference must join
 the original input and authenticated launch evidence without treating a state
-number as action identity. Windows validation of this recorder is pending.
+number as action identity. Windows found a fixture-only shadowed name; its
+correction in c1a377ce passes all 60 targeted tests in run 47506771461, including
+the actual producer adapter. No runtime DLL was built or deployed.
 
 The already frozen push/observed-inverse trial still uses 1b24ec60 and remains
 first in the Switch queue after Core's exclusive release. A later recorder DLL
