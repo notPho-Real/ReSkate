@@ -1281,6 +1281,9 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
            [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
        !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits)))
         return "invalid bounded motion request";
+    // A newly admitted motion supersedes the previous target lease, even if
+    // its writer later refuses or the new request asks for no alignment.
+    alignment={};
     air_motion={source->frame,copied,request};motion_boundary=boundary;
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};

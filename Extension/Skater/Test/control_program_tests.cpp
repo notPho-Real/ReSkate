@@ -560,6 +560,22 @@ void air_motion_cases() {
         if(held)check(held->expires==2625 && held->motion.request.normal==request.normal,
                       "alignment lifetime starts at native submission and never renews");
     }
+    {
+        auto request=prepare();air_writer_fault=0;
+        request.normal={.8f,.6f,0};request.angular_rate=2.5f;request.alignment_ms=2500;
+        check(program::queue_air_motion("flight",request,120).empty(),"first alignment request queues");
+        program::execute_air_motion(3,125,air_writer);
+        check(program::air_alignment(5,4,126).has_value(),"submitted motion owns the alignment lease");
+        program::observe(0,neutral,127,true);fixture::step(130);
+        program::observe(0,trigger,135,true);
+        const auto edge=program::press("flight",17,0,false,135);
+        check(edge && edge->sequence>request.sequence,"replacement motion has a new original edge");
+        check(program::press("flight",17,edge->sequence,true,135)->claimed,"replacement edge is independently claimed");
+        request.sequence=edge->sequence;request.step=edge->current.physics_step;request.valid_until=170;
+        request.alignment_ms=0;
+        check(program::queue_air_motion("flight",request,135).empty(),"replacement motion without alignment queues");
+        check(!program::air_alignment(5,4,136),"a new owned motion retires the previous destination alignment");
+    }
     // AC14: a controller edge follows its source step. A full edge lifetime
     // would extend the separate snapshot lifetime; cap both, never renew either.
     {

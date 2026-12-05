@@ -22,7 +22,8 @@ existing AIR writer. Surface observations cannot themselves serve as clearance.
 All existing six permissions and shared logical/native query budgets still apply.
 The optional `program_air_motion.alignment` lease uses the existing physical target
 callback, native rig angular limit and measured body travel. OFF, reconfiguration,
-owner replacement, another actor, landing and explicit cancellation revoke it.
+owner replacement, another actor, landing, a newly admitted motion and explicit
+cancellation revoke it.
 There is no new input journal, raycaster, physics hook or trajectory/body writer.
 
 The native classifier oracle covers3600 cases. The full fan oracle checks720
@@ -34,7 +35,7 @@ also passes15 positive transfers under the shared64-cast callback budget at
 passes60/120 Hz and explicitly refuses all three actions at30 Hz when discovery
 exhausts the original150ms edge. These are executable timing fixtures, not a
 claim about destination density or callback timing in the game. The VM
-passes1,079,249 takeoff/flight/submission checks.89,541 portable production input
+passes1,079,249 takeoff/flight/submission checks.89,552 portable production input
 checks include the new alignment lifecycle. Windows runtime, SDK and surface-query
 checks run through the existing CI graph; inspect the exact commit run before
 integration. No hardware was used.
