@@ -26,9 +26,9 @@ Full integration CI passed for `5d4041d8`; changed-candidate native verification
 is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
-## Current regression — AC27, 2026-12-04
+## Current regression — AC27, updated 2026-12-05
 
-**Not owner-ready; native batch in progress.** Runtime source
+**Not owner-ready; AC27 closed and exactly restored.** Runtime source
 `5d4041d80c92c0695ba9840a77fd51c51c56ada7`;
 [full integration CI 47475333400 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47475333400).
 Runtime artifact **15915686500**, Deck artifact **15915463358**.
@@ -57,6 +57,35 @@ stripping the five observation insertions reproduces the public package.
   activation. This resolves the observed AC26 feedback gap without changing
   gameplay timing or relaxing freshness/physical thresholds.
 
+* **Second complete vert line accepted:** unchanged runtime, bounded private
+  admission observer. Physical Revert **167.42° board / 153.93° hips**, 26
+  uninterrupted successor-support samples, then **3.405 seconds** of Manual.
+  Of 96 samples, 93 were qualified and three reported a pose changing during
+  the read; all three retained stable rear-truck contact. Maximum gap between
+  qualified samples was **91.85 ms**, below the unchanged 150 ms limit.
+  Ascending native Kickflip appeared in nine samples (**+4.522 m/s** maximum);
+  117 supported four-wheel landing samples followed. A new **510-point native
+  line (112 + 173 + 225)** transferred from active to previous line and persisted
+  in 33 observations before OFF. All **11,197** controller records were retained.
+* **Focused rotation output verified:** all 72 original LB-held packets returned
+  the intended native steering, beginning at the first edge. The new observer
+  proves valid matching original/current AIR ownership. Independent physical
+  measurements reached **137.31° board / 167.32° hips**, followed by supported
+  fakie landing. This establishes actuation, not the full-180 acceptance gate.
+  It does not explain the earlier neutral-output trial or establish that an
+  observation-only change corrected gameplay.
+* **Lifecycle runner correction:** the earlier 20-second mask-127 capture was
+  rejected before capture admission. Standalone controller-only capture uses
+  mask 96; corrected workers are prepared, not native-accepted. Camera ownership
+  and restoration passed 90/90 observations independently. Stock input parity
+  and host unload/reload remain pending.
+* The additional observer changes only bounded logs in one module; stripping
+  them restores the original observer byte-for-byte. Normal Plugin Manager
+  approval produced a fresh native host-load acknowledgement. Immediate console
+  re-enable after changing files could approve a cached fingerprint; this is a
+  test-deployment limitation, not evidence of a gameplay defect. Steam idle focus
+  and a missing private runner helper were corrected without runtime changes.
+
 * **Casper Flip accepted:** exact original X/Y entry and X/X exit; **5.167
   seconds / 162 physical balance samples**, ten fresh renderer frames through
   the complete 0.6-second flip, successor Manual, ascending native Kickflip,
@@ -70,7 +99,7 @@ stripping the five observation insertions reproduces the public package.
   occurred 1.31 seconds after the recipe ended, after coasting far beyond the
   landing area; its cause is unproven and the entire passive tail is not
   accepted as clean. Capture **11,199/11,199**; no LT/RT input.
-* **Airborne rotation failed:** original LB was held in authenticated AIR, but
+* **Earlier airborne rotation failed:** original LB was held in authenticated AIR, but
   the returned stick remained neutral throughout. Full sampled yaw confirms
   no hidden half/full turn: maximum excursion **4.28° board / 18.80° hips**,
   with unchanged fakie state. Camera observations (329), ascending Kickflip and
@@ -85,7 +114,7 @@ stripping the five observation insertions reproduces the public package.
   The following RT setup refused the stationary stall because its reset admits
   only riding/off-board states; RT input was withheld. Reset recovery is a
   test-runner issue distinct from the Level Out landing limitation.
-* **Repeatability remains blocked:** two observer defects were isolated and
+* **Earlier repeatability failure remains unexplained:** two observer defects were isolated and
   corrected without changing runtime or physical limits: an irrelevant torn
   hips read before measurement, and omission of an authentic earlier state101
   entry-gate sample. A subsequent complete-evidence trial still failed genuine
@@ -95,6 +124,21 @@ stripping the five observation insertions reproduces the public package.
   The retained program sequence advances to the recognized terminal input,
   localizing the failure after recognition and before native balance preparation;
   the precise refusal remains under investigation.
+
+Second complete-line receipt SHA-256:
+`d318880a399c773143e9285d9b12eff7f1e07194f0d62507b61bdd7fa82030e3`.
+Focused rotation receipt SHA-256:
+`4bebe8ea5f8a6bdd7498b476ee8dd9f0412ac07b25c528cedb54a8a6669c7388`.
+Additional private observer ZIP SHA-256:
+`801fb8ea1c48770d16d313798ac79cca06428af0c5697adda213723965a0259d`.
+No runtime rebuild or new CI was needed for observation and runner corrections.
+The session is closed: original DLL, settings, preferences and plugin metadata
+match the pre-install snapshot; all **254 rollback sets** are preserved, and the
+experimental plugin is absent. The restored-fingerprint approval card initially
+blocked normal close; choosing Keep off allowed normal closure without forced
+termination. Core hardware authority is revoked.
+Closure receipt SHA-256:
+`8c8038bd163379dd67001c5e45d100a8b5bcc8620be636a0b16b67ecc54f5443`.
 
 Casper Flip receipt SHA-256:
 `b4d7522bc8e506b4d12542a214ef28304c57b87c264a947bbcddabae566f2963`.
