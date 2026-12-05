@@ -26,7 +26,42 @@ Full integration CI passed for `5d4041d8`; changed-candidate native verification
 is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
-## Current regression — AC28, 2026-12-05
+## Current regression — AC29, 2026-12-05
+
+**Not owner-ready.** The exact development diagnostic from `704c8601`, DLL
+`fa8ab9363c874d8cd08b60b6da6bc6efd69238ca9106c20030666665923ec7ca`,
+is installed and its mapped image is verified. The unchanged standalone Luau
+observer package `801fb8ea1c48770d16d313798ac79cca06428af0c5697adda213723965a0259d`
+loaded successfully. Historical C++ gameplay remains OFF.
+
+* **Airborne rotation failure reproduced with a causal witness.** The fresh
+  original LB edge was at native time 2,878,336,351 ms. The same locked read
+  retained a valid 13 ms-old native frame: action 200, mode 0, no contact,
+  known jump and airborne episode. The live read still had action 200, but
+  mode 2. The only failed correlation predicate was **mode_changed (64)**.
+  Owner, state, contact, stance, freshness and timestamp predicates passed.
+* All **100 packets over 400 ms** retained zero returned LX. Physical board
+  rotation was **−1.65°**, hips **+3.60°**, and fakie stayed false. Later valid
+  publications did not recover the rejected original edge.
+* Capture was **10,600/10,600**, zero drops, with no runner errors. The reset
+  authenticated Mega Park, stationary native riding and matching 30 Hz physics
+  and cached clocks.
+* A later ascending native Kickflip and supported landing were observed.
+  This trial does not add bank acceptance: two non-atomic score-array reads
+  changed during sampling. That observation limitation does not establish a
+  gameplay banking defect; the accepted AC27 transactions retain their scope.
+* A narrow original-edge admission correction is under implementation. It
+  must preserve strict general action correlation and immutable input history,
+  prove actor/conflict ownership at the physical edge, and emit no steering
+  until a current native frame confirms the same jump. No correction is
+  installed or native-accepted yet.
+
+Diagnostic receipt SHA-256:
+`4585b3586fe43fa8493d11585bca3651d6507fd7a772b8456768953e2516f6a6`.
+The exact `704c8601` development CI/artifact identities are retained below.
+The AC29 session remains active under exclusive Core ownership.
+
+## Previous regression — AC28, 2026-12-05
 
 **Proof of concept remains blocked; not owner-ready.** AC28 uses unchanged
 runtime source `5d4041d80c92c0695ba9840a77fd51c51c56ada7` and DLL SHA-256
@@ -111,7 +146,8 @@ artifact **15926576330**, Deck artifact **15927030392**, DLL SHA-256
 (50,414,080 bytes), installer SHA-256
 `c4df517ac5e17e88686d0120402c58210080f563e17c32b60703cb1fa6b71083`.
 Downloaded archive digests, source fingerprint and embedded installer DLL match.
-This diagnostic is not installed or native-verified. AC28 used the 5d DLL and is now closed.
+AC28 used the 5d DLL and is closed. The diagnostic is now installed and observed
+in AC29 above; its causal correction remains unimplemented in the installed DLL.
 
 The diagnostic preserves the same locked live sample and correlation mismatch
 for a rejected original shoulder edge without changing admission, timestamps or
