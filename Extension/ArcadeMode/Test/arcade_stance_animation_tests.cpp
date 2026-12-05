@@ -15,8 +15,10 @@ void check(bool value,const char* message) {
 }
 struct Submission final:native_animation_jobs::Submission {
     unsigned calls{};
+    NativePoseSubmissionResult result{0x90000,false,true};
+    std::function<void()> during_finish{};
     NativePoseSubmissionResult finish(void*,native_animation_jobs::Compose) noexcept override {
-        ++calls;return {0x90000,false,true};
+        ++calls;if(during_finish)during_finish();return result;
     }
 };
 // Native ABI boundary only. The production animation transaction, input
@@ -125,7 +127,7 @@ struct Port {
     }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
-void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0,unsigned retained_motion=0,unsigned retained_action=0) {
+void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance source,unsigned interruption,unsigned off_phase=0,unsigned cancel_first=0,unsigned retained_motion=0,unsigned retained_action=0,unsigned handback_fault=0) {
     stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
     f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
     if(retained_motion==8)f.current.physical.board_reference_known=true;
@@ -139,6 +141,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     f.current.animation_root_frame->local_x={1,0,0};
     f.current.animation_root_frame->local_y={0,1,0};
     f.current.animation_root_frame->local_z={0,0,1};
+    bool handback_seen=false,handback_injected=false,handback_duplicates_done=false;std::uint64_t uncomposed_step{},uncomposed_at{};
     bool graph_mirrored=false,motion_changed=false,off_unsettled=false,off_unstable_target=false,off_footprint=false,off_height=false;std::uint64_t job_serial=1;unsigned containment_fault{};
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
@@ -192,7 +195,8 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 if(interruption==5)++job.owner.entity;
                 if(interruption==10)f.current.physical.left_foot[0]+=1;
             }
-            port.execution.graph(graph,binding,f.current,f.now);
+            const bool handback_entry=port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::handing_back;
+            if(!(handback_entry && handback_fault==12))port.execution.graph(graph,binding,f.current,f.now);
             if(Calls::commits>before_commits && Calls::fault!=2)graph_mirrored=!graph_mirrored;
             if(interruption>=6 && port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::committed &&
                f.current.native.physics_step>port.execution.observation().physics_step) {
@@ -201,7 +205,37 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 if(interruption==8)f.current.animation_root_frame.reset();
                 if(interruption==9)Calls::native_root->current.value={0,0,0,1};
             }
-            Submission submission;port.execution.visit(job,submission,[&]{return f.current;},[&]{return f.now;});
+            const auto before_retains=Calls::retains;
+            Submission submission;
+            if(handback_entry && !handback_injected) {
+                handback_seen=true;handback_injected=true;
+                if(handback_fault==1)submission.result.native_result=0;
+                if(handback_fault==2)submission.result.composed=true;
+                if(handback_fault==3)submission.result.source_current_after_return=false;
+                submission.during_finish=[&] {
+                    if(handback_fault==4)Calls::values[1]->value=!Calls::values[1]->value;
+                    if(handback_fault==5)f.current.physical.native_support=false;
+                    if(handback_fault==6)std::swap(f.current.physical.left_foot,f.current.physical.right_foot);
+                    if(handback_fault==7)f.current.physical.board_axis={0,0,-1};
+                    if(handback_fault==8)++f.current.owner.entity;
+                    if(handback_fault==9)--f.current.native.sampled_at,--f.current.pose_clock.at;
+                    if(handback_fault==10)--f.now;
+                    if(handback_fault==11)f.now=port.execution.plan().deadline+1;
+                };
+            }
+            port.execution.visit(job,submission,[&]{return f.current;},[&]{return f.now;});
+            if(handback_entry && port.execution.cleanup()==StanceCleanup::pending) {
+                if(!uncomposed_step) {uncomposed_step=f.current.native.physics_step;uncomposed_at=f.current.native.sampled_at;}
+                check(!port.execution.actuator.pose_owner.active() && port.execution.busy(),
+                      "uncomposed handback remains busy and pending without reacquiring the pose");
+            }
+            if(handback_entry && port.execution.cleanup()==StanceCleanup::restored)
+                check(uncomposed_step && f.current.native.physics_step>uncomposed_step &&
+                      f.current.native.sampled_at-uncomposed_at>=50,
+                      "full restored requires fresh persistent physics after uncomposed handback");
+            if(Calls::retains>before_retains && !port.execution.actuator.pose_owner.active())
+                check(port.execution.cleanup()!=StanceCleanup::restored,
+                      "composed submission and withdrawal alone cannot report restored");
             check(submission.calls==1,"each original job is submitted exactly once");
             if(Calls::commits>before_commits && Calls::fault!=2)
                 check(!port.execution.observation().animation_exited,
@@ -511,11 +545,46 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                       Calls::samples==samples && Calls::commits==commits,
                       "fifty milliseconds of successor physics admits return within the first OFF deadline");
             }
-            for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step)native(true);
+            for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step) {
+                native(true);
+                if(handback_fault==13 && !handback_duplicates_done && port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::handing_back) {
+                    handback_duplicates_done=true;
+                    const auto samples=Calls::samples,commits=Calls::commits,retains=Calls::retains;
+                    const auto deadline=port.execution.plan().deadline;
+                    for(unsigned duplicate=0;duplicate<5;++duplicate) {
+                        f.now+=10;native(false);
+                        check(port.execution.cleanup()==StanceCleanup::pending &&
+                              port.execution.plan().deadline==deadline && Calls::samples==samples &&
+                              Calls::commits==commits && Calls::retains==retains,
+                              "duplicate handback jobs cannot advance physics, sample, commit or extend cleanup");
+                    }
+                }
+            }
+            if(handback_fault && handback_fault!=13) {
+                check(handback_seen && input.phase()==StanceTransactionPhase::faulted &&
+                      port.execution.cleanup()==StanceCleanup::unavailable &&
+                      !port.execution.actuator.pose_owner.active(),
+                      "uncomposed handback refuses missing return, composition, changed properties, physical state, owner, clocks or graph");
+                return;
+            }
+            const bool delayed_handback=hz==30 && (retained_action==6 || retained_action==7 ||
+                retained_action==9 || retained_action==10 || retained_action==11 ||
+                retained_action==12 || retained_action==20);
+            if(delayed_handback) {
+                check(handback_seen && input.phase()==StanceTransactionPhase::faulted &&
+                      f.now>=first_off_at+1000 && port.execution.cleanup()==StanceCleanup::unavailable &&
+                      port.execution.plan().deadline==first_off_at+1000 &&
+                      !port.execution.actuator.pose_owner.active(),
+                      "delayed native action cannot borrow composed time or extend the first OFF handback deadline");
+                std::printf("bounded OFF unavailable: hz=%u preferred=%u source=%u action=%u elapsed=%llu handback_seen=%s\n",
+                    hz,static_cast<unsigned>(preferred),static_cast<unsigned>(source),retained_action,
+                    static_cast<unsigned long long>(f.now-first_off_at),handback_seen?"true":"false");
+                return;
+            }
             if(input.phase()!=StanceTransactionPhase::cancelled ||
                port.execution.phase()!=StanceAnimationTransaction<Calls>::Phase::restored)
-                std::fprintf(stderr,"OFF motion case hz=%u preferred=%u source=%u motion=%u input=%u animation=%u elapsed=%g now=%llu deadline=%llu\n",
-                    hz,static_cast<unsigned>(preferred),static_cast<unsigned>(source),retained_motion,
+                std::fprintf(stderr,"OFF motion case hz=%u preferred=%u source=%u motion=%u action=%u input=%u animation=%u elapsed=%g now=%llu deadline=%llu\n",
+                    hz,static_cast<unsigned>(preferred),static_cast<unsigned>(source),retained_motion,retained_action,
                     static_cast<unsigned>(input.phase()),static_cast<unsigned>(port.execution.phase()),
                     static_cast<double>(port.execution.elapsed()),static_cast<unsigned long long>(f.now),
                     static_cast<unsigned long long>(port.execution.plan().deadline));
@@ -530,6 +599,10 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
 }
 }
 int main() {
+    for(unsigned hz:{30u,60u,120u})
+    for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(unsigned fault=1;fault<=13;++fault)scenario(hz,preferred,source,0,0,0,0,0,fault);
     {
         stance_transaction_test::Fixture f;Port port;
         check(f.start(),"source footprint request fixture admits");

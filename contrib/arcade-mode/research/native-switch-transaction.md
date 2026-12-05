@@ -4263,3 +4263,34 @@ include changed commitment witnesses, whole-frame motion, unknown/parallel axes,
 sideways displacement, active Push and OFF recovery without baseline rebasing.
 This remains later offline work outside frozen1b24ec60, with no new native reads,
 physical writes or interpretation authority. Windows validation is pending.
+
+
+### Uncomposed native handback before OFF completion
+
+The committed return previously reported restoration after observing its
+composed endpoint and withdrawing ownership. That did not observe the game's
+unmodified submission. A focused production-path regression reproduces the
+premature completion.
+
+Restoration now remains pending through an explicit handback phase. The same
+owner, graph binding, target properties, physical support and endpoint must
+survive an uncomposed native submission. Fresh successor physics then establishes
+at least50ms of persistence. Missing native return, composition, changed owners,
+properties, physical state or clocks cannot report restoration. Duplicate jobs
+do not advance physics or extend the first1000ms cleanup deadline. A restored
+source that still owns an earlier stance remains a separate retained result.
+
+Strict compilation and ASan/UBSan each pass362296 checks. Normal idle OFF still
+passes for both preferred stances, both directions and30/60/120Hz. Exactly28
+deliberately delayed30Hz action cases now exhaust the original deadline after
+entering handback and report unavailable; they previously borrowed composed time.
+Whole-Push OFF compatibility remains unqualified because observed native Push
+can outlast this cleanup bound. No native operation, interpretation capability or
+production RT availability is added.
+
+The frozen1b24ec60 diagnostic passed full Windows integration (138 tests),
+Windows preflight (150), targeted tests (60) and Linux integration (57).
+Subsequent contact-order and endpoint-placement changes passed150 Windows
+preflight and60 targeted tests atff076257. This later handback correction still
+needs Windows validation and exact-candidate native acceptance. Core hardware
+and packaging remain independent.
