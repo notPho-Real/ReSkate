@@ -58,16 +58,40 @@ def recipe(name):
                    9: ('manual-lifetime-exit', 700)})
     elif name in ('level-out-ascending-lt', 'level-out-ascending-rt',
                   'level-out-descending-lt', 'level-out-descending-rt'):
-        control = 4 if name.endswith('-lt') else 5
+        control = 2 if name.endswith('-lt') else 5
         phase = 'descending' if '-descending-' in name else 'ascending'
-        common.update(fixture='p50-vert', duration=10.2, feedback=None,
+        common.update(fixture='p50-vert', duration=8, feedback=None,
             events=[edge(0, 3, 1, -28000), edge(1, 3, 1, 0),
-                    edge(1.1, 3, control, 255), edge(1.18, 3, control, 0)],
-            gates={1: ('approach-release', 1200), 2: ('qualified-vert-' + phase, 3000)})
+                    edge(2.35, 3, control, 255), edge(2.45, 3, control, 0)],
+            gates={1: ('approach-release', 1200), 2: ('qualified-vert-' + phase, 700)})
     elif name == 'vert-no-trigger':
-        common.update(fixture='p50-vert', duration=10.2, feedback=None,
+        common.update(fixture='p50-vert', duration=8, feedback=None,
             events=[edge(0, 3, 1, -28000), edge(1, 3, 1, 0)],
             gates={1: ('approach-release', 1200)})
+    elif name == 'grind-pop-flip':
+        common.update(fixture='ac25-owned-megapark-rail', duration=6, feedback=None,
+            events=[edge(0, 3, 1, 0), edge(.1, 3, 1, -28000), edge(.5, 3, 1, 0),
+                    edge(.9, 1, A, 1), edge(1.2, 1, A, 0), edge(1.25, 1, Y, 1),
+                    (1.6, [(1, A, 1), (1, Y, 0)]), edge(1.85, 1, A, 0),
+                    edge(1.884, 1, X, 1), edge(1.984, 1, X, 0)],
+            gates={5: ('native-rail-entry-air', 600), 6: ('native-grind', 1500)})
+    elif name in ('ordinary-180-lb', 'ordinary-180-rb'):
+        shoulder = 310 if name.endswith('lb') else 311
+        common.update(fixture='flat-manual', duration=6.8, feedback=None,
+            events=[(0, [(3, 0, 0), (3, 1, 0), (3, 16, 0), (3, 17, 0)]),
+                    edge(.1, 3, 1, -28000), edge(.5, 3, 1, 0),
+                    edge(.9, 1, A, 1), edge(1.2, 1, A, 0),
+                    edge(1.36, 1, shoulder, 1), edge(1.65, 1, shoulder, 0),
+                    edge(2.6, 3, 0, 16000), edge(2.95, 3, 0, -16000), edge(3.3, 3, 0, 0),
+                    edge(3.5, 1, A, 1), edge(3.8, 1, A, 0),
+                    edge(3.834, 1, X, 1), edge(3.934, 1, X, 0)],
+            gates={7: ('supported-after-ordinary-air', 1500)})
+    elif name == 'stock-packet-restoration':
+        common.update(fixture='plugin-off-stock', duration=1.5, feedback=None, bank_tail_seconds=0,
+            events=[(0, [(3, 0, 28000), (3, 2, 255)]),
+                    (.35, [(3, 0, -28000), (3, 2, 0), (3, 5, 255)]),
+                    (.7, [(3, 0, 0), (3, 5, 0), (1, A, 1)]),
+                    (.85, [(1, A, 0), (1, X, 1)]), edge(1, 1, X, 0)], gates={})
     else:
         raise ValueError('Unknown reviewed release sequence')
     conditions = {i: {'condition': 'native-riding', 'timeout_ms': timeout}
@@ -80,7 +104,8 @@ def recipe(name):
 
 ORDER = ('manual-pivot', 'casper-flip', 'vert-no-trigger',
          'level-out-ascending-lt', 'level-out-ascending-rt',
-         'level-out-descending-lt', 'level-out-descending-rt', 'vert-revert-manual')
+         'level-out-descending-lt', 'level-out-descending-rt', 'vert-revert-manual',
+         'grind-pop-flip', 'ordinary-180-lb', 'ordinary-180-rb', 'stock-packet-restoration')
 
 
 def run_trial(session, spec, waiters):
