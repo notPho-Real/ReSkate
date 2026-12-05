@@ -1,5 +1,84 @@
 # Arcade Controls integration status
 
+## Current regression — AC31, 2026-12-05
+
+**Not owner-ready; AC31 closed and exactly restored.** Exact source
+`ee056f94bcefbcf7b75a4e65ec36f568818e30c4` passed
+[development CI 47516691866, run 797](https://github.com/notPho-Real/ReSkate/actions/runs/47516691866).
+Provenance is **development / diagnostic-only**, not full integration.
+Standalone Luau is active; historical C++ gameplay remains OFF. Accepted
+AC23–AC29 evidence retains its recorded scope.
+
+DLL SHA-256 `53d04142ce4f7cb738a4a7347aed7554f187ba166d1575a32d4084029d2c9b78`
+(50,419,200 bytes); installer
+`9e1fa79de17e24225b8278805434abb179c338a7e1ff05cf58747587e8fbbd86`.
+Public package `277f3b9654eaa7496a6c0c4ea6f1828b7bd0706ae8463dfa8600ffe9f449dc66`;
+observer package `5866fc776f227a14bac1a12da091d3a2bd0a72d7a3e08681aefef58860e612b7`.
+Both contain 40 files; stripping the retained observer additions reproduces
+all new public-package bytes exactly.
+
+* **Shoulder output recovers; combined rotation acceptance remains open.** LB
+  maps **96/100** held packets, versus zero in AC30, with mode confirmation
+  after **16 ms**. Its original AIR-only measurement, **149.46° board /
+  180.62° hips**, fails; the reviewed shared complete-Ollie interval passes
+  at **151.063° / 169.846°**, with **18.784°** disagreement. RB maps **99/99**
+  held packets. Its original AIR-only interval passes at **−156.110° /
+  −151.150°**, but the same complete-Ollie rule fails at **−152.574° /
+  −143.494°**: hips are **6.506°** short. Both intervals remain in evidence;
+  these separate passes do not establish combined rotation acceptance.
+  Native hips counterrotate **7.656°** before RB, explaining the interval
+  difference. AC30's zero-mapped negative also fails the shared rule
+  (**−0.043° / −7.192°**). Steering and selected-camera gates pass within
+  their observed scope; fakie observations remain separate.
+* **RB banking is independently observed.** A new authoritative **124-point
+  native bank (102 + 22)** excludes the prior 218-point baseline. Controller
+  capture is complete, **10,598/10,598**. This does not satisfy the failed
+  complete-Ollie rotation gate. A bounded 450 ms hold is being prepared for
+  a later trial with unchanged physical bounds; it has not been executed.
+* **Later Flip, landing and bank remain independently observed.** Seven
+  ascending native Flip-2 samples reach **+4.419 m/s**, followed by supported
+  landing and **124 new native bank points**. Controller capture is complete,
+  **10,597/10,597**. These results do not satisfy the failed rotation gate.
+* **Grind traversal passes a partial gate; pop still fails.** There are **19**
+  native 401/403 rows over **0.734 s**, with **3.217 m** of traversal and a
+  partial **39-point native bank**; capture is complete, **10,599/10,599**.
+  Reviewed video frames show the 50-50 grind, traversal, leaving the rail and
+  39-point bank; they do not show a Flip.
+  The previous shutdown of the entire plugin is fixed. Actual pop is refused with
+  mode-changed status **64**: original state 401/mode 2 versus current
+  state 401/mode 0, at **11 ms** age. No grind-pop-Flip acceptance is claimed.
+* **Owned rail cleanup completed.** Native undo removed the exact generation 5,
+  revision 7 fixture to revision 9; it is absent and the editor is closed.
+* **Manual compound passes its scoped native gate.** Physical Manual lasts
+  **3.255016 s** before RT, with **103 qualified samples** and one unavailable
+  read bracketed by **66.933 ms**. Physical Pivot measures **187.856° board /
+  167.330° hips**, with **20.526°** disagreement; the turn completes while
+  support and balance remain held in the same episode. Successor Manual has
+  **100 qualified samples** and two uncertain reads bracketed by **39.615 /
+  67.206 ms**, with no observed both-truck putdown. These observation gaps
+  remain below the existing **150 ms** bound; they are not omitted from review.
+  Eleven ascending native Flip-2 samples reach **+4.124 m/s**, followed by
+  **183 stable four-wheel return samples**. A new authoritative **218-point
+  native bank (117 + 101)** excludes the prior 39-point baseline and persists
+  for **49 stable observations**, with zero score-read errors. Controller
+  capture is complete, **10,598/10,598**.
+
+LB receipt: `d4f6aa8d8bbb6317ed3a17b7d9d8a207e775f8b2c0eb70718444d3ddee22cab9`.
+RB receipt: `94ad9f54558faf3ffd4abeea920e0e1fed2af1e775b7a921ebba0ce518f89312`.
+Grind receipt: `bcc72fbde84004fa4bf9a0151092bd507a2178721c4ff98ef478d023cd31f3dc`.
+Cleanup receipt: `e4b3fb74e5390ec4890572791eba0a52634953739860d0df0e965f59adbf7174`.
+Manual compound receipt: `1b29832427308f4d877545e5e3abc721781a6e8fc943d5c2f1ed589f2ccdfc4a`.
+
+The subsequent rail-pop correction is integrated as `46d65bff`. It preserves
+original input timestamps and passes **103,011 development checks** under
+sanitizers, **102,159 release checks**, and the actual Luau tests. Native
+validation remains pending; the AC31 results above belong to `ee056f94`.
+
+AC31 closed normally and restored source `7c2cd257` / DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+All **260 rollback sets** remain preserved, including all prior 259 unchanged.
+Closure receipt: `ed45e6d5abea70034e59db8ba66dd96981f6dea572e97dcde4bebdc7e5cd5c97`.
+
 ## Integrated runtime — bounded publication continuity
 
 Source through `9a709fdc` includes four P0
@@ -26,7 +105,9 @@ Full integration CI passed for `5d4041d8`; changed-candidate native verification
 is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
-## Corrections awaiting native validation
+## Pre-AC31 source checkpoint
+
+The subsequent native outcomes are recorded in the AC31 section above.
 
 Source through `37410597` fixes two demonstrated input-lifecycle defects:
 
@@ -44,11 +125,12 @@ AddressSanitizer/UndefinedBehaviorSanitizer and warnings as errors, including
 both shoulders and Ollie/Nollie at 30/60/120 Hz. The complete existing Luau
 composition suite passes, including the retained completed-Ollie-to-rail-input
 sequence. Both new regression cases fail against their preceding implementation.
-These fixes have **not** received native acceptance. The next development build
-also records bounded rejected rail-pop context to distinguish admission failure
-from observer publication without changing native eligibility.
+At this checkpoint, these fixes had **not** received native acceptance. The
+planned development build also added bounded rejected rail-pop context to
+distinguish admission failure from observer publication without changing native
+eligibility.
 
-## Current regression — AC30, 2026-12-05
+## Previous regression — AC30, 2026-12-05
 
 **Not owner-ready; AC30 closed and exactly restored.** Exact source
 `c3a91cf2ed103e5451d9397aa4f6b4ad302fd3f1` passed
