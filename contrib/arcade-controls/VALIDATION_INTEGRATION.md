@@ -63,6 +63,19 @@ descent retains2.35s. Both retain the700ms wait and100ms trigger hold. The old
 owner, AIR201, contact and freshness evidence. Apex is neither signed case.
 This replay establishes prerequisites, not acceptance of new physical inputs.
 
+The default templates preserve the historical runup. For Core's newer reviewed
+trials, pass `prepare_release_workers.py --worker FIXED_JOB=REVIEWED_FILE` for
+each replacement. Overrides are copied byte-for-byte, parsed and hashed; no
+timing or predicate rewrite is applied. Core must review and bind those exact
+workers through its existing procedure. In particular, the newer 2.4-second
+stock-push approach needs its corresponding reviewed Level Out gate timings;
+historical template preparation does not establish that approach as native-ready.
+For a compact trial envelope, pass `run_release_workers.py
+--compressed-receipt-job ac25_vert_combo_trial` (repeat for other fixed trials).
+This selects the existing frozen transport's strict decompression checks, and
+does not introduce another decoder or permit arbitrary job names. The offline
+entry-point regression exercises all 49 jobs with mixed receipt modes.
+
 Lifecycle bindings use the retained `stock-off-unload.template.py` and
 `same-map-reset.template.py`. They require complete input/camera capture footers,
 stock raw/returned packet equality and fresh unload/reload/map receipts. The OFF

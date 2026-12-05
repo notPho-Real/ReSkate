@@ -41,6 +41,15 @@ def receipt(job):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_compressed_mode_is_limited_to_selected_fixed_trials(self):
+        with self.assertRaises(ValueError):
+            CoreWorkerAdapter(None, Path('.'), None, SOURCE, DLL,
+                              compressed_receipts=['ac25_vert_combo_setup'])
+        adapter = CoreWorkerAdapter(None, Path('.'), None, SOURCE, DLL,
+                                    compressed_receipts=['ac25_vert_combo_trial'])
+        with self.assertRaises(ValueError):
+            adapter.run(jobs(['manual_pivot']), lambda rows: None)
+
     def test_entry_point_executes_complete_offline_transport_and_checkpoint(self):
         from run_release_workers import run
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,13 +60,14 @@ class AdapterTests(unittest.TestCase):
             values = {job.name: receipt(job) for job in jobs()}
             transport.write_text('from pathlib import Path\nimport json\nROOT=AUTHORITY_ROOT=Path('+repr(tmp)+')\n'
                 +'receipts='+repr(values)+'\n'
-                +'def execute(name,pin,timeout=None):\n'
+                +'def execute(name,pin,timeout=None,compressed_receipt=False):\n'
+                +' assert compressed_receipt == (name=="ac25_vert_combo_trial")\n'
                 +' (ROOT/(name+"-started.json")).write_text("{}")\n'
                 +' (ROOT/(name+".json")).write_text(json.dumps(receipts[name]))\n')
             authority['transport_sha256'] = hashlib.sha256(transport.read_bytes()).hexdigest()
             path = root/'handoff-authority.json';path.write_text(json.dumps(authority))
             checkpoint = root/'checkpoint.json'
-            result = run(transport, path, checkpoint, [j.scenario for j in jobs() if j.kind=='trial'])
+            result = run(transport, path, checkpoint, [j.scenario for j in jobs() if j.kind=='trial'], ['ac25_vert_combo_trial'])
             self.assertEqual(len(result), 49)
             self.assertEqual(json.loads(checkpoint.read_text())['operations'], result)
             with self.assertRaises(RuntimeError):run(transport, path, checkpoint, ['manual_pivot'])

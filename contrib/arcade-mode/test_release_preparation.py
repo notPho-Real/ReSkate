@@ -8,6 +8,26 @@ from release_worker_adapter import jobs
 
 
 class BindingTests(unittest.TestCase):
+    def test_current_workers_are_copied_exactly_and_unknown_jobs_refused(self):
+        from prepare_release_workers import prepare
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            worker = root/'reviewed.py'
+            data = b'# Core reviewed compact receipt and current runup\nvalue = 2.4\n'
+            worker.write_bytes(data)
+            plan = jobs(['vert_combo'])
+            overrides = {job.name: worker for job in plan}
+            result = prepare(root, root, root/'out', ['vert_combo'], overrides=overrides)
+            for record in result['workers']:
+                self.assertTrue(record['reviewed_override'])
+                self.assertEqual(record['template_sha256'], hashlib.sha256(data).hexdigest())
+                self.assertEqual((root/'out'/(record['name']+'.template.py')).read_bytes(), data)
+            overrides['arbitrary_command'] = worker
+            with self.assertRaises(ValueError):
+                prepare(root, root, root/'rejected', ['vert_combo'], overrides=overrides)
+            self.assertFalse((root/'rejected').exists())
+
     def test_level_out_binds_signed_gate_and_early_ascent_only(self):
         for axis in (2, 5):
             source = ("events=[(0, []), (1, []), (2.35, [(3, AXIS, 255)]), (2.45, [(3, AXIS, 0)])]\n"

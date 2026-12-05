@@ -121,12 +121,15 @@ def checked_receipt(data, job, source, dll_sha256=None):
 
 class CoreWorkerAdapter:
     def __init__(self, execute, receipt_root, read_authority, source, dll_sha256,
-                 clock=time.monotonic, wall_clock=time.time):
+                 clock=time.monotonic, wall_clock=time.time, compressed_receipts=()):
         self.execute = execute
         self.root = Path(receipt_root)
         self.read_authority = read_authority
         self.source, self.dll = source, dll_sha256
         self.clock, self.wall_clock = clock, wall_clock
+        self.compressed = frozenset(compressed_receipts)
+        if not self.compressed <= {job.name for job in jobs() if job.kind == 'trial'}:
+            raise ValueError('Compressed envelopes are limited to fixed trial jobs')
 
     def authority(self, plan):
         authority = self.read_authority()
@@ -153,6 +156,8 @@ class CoreWorkerAdapter:
         valid = {job for job in jobs()}
         if not plan or len(plan) > len(valid) or len(set(plan)) != len(plan) or any(j not in valid for j in plan):
             raise ValueError('Invalid bounded native batch')
+        if not self.compressed <= {job.name for job in plan}:
+            raise ValueError('Compressed receipt job is absent from the selected plan')
         # Preserve the retained setup -> Plugins tab -> observed page -> trial
         # flow. UI helpers take the same exclusive device lock as the trial.
         # Lifecycle stays last;
@@ -194,7 +199,7 @@ class CoreWorkerAdapter:
                 # Existing transport performs and records neutralization and its
                 # per-operation timeout. This adapter never retries a lost ACK.
                 self.execute(job.name, current['workers'][job.name + '-payload.py'],
-                             timeout=timeout)
+                             timeout=timeout, compressed_receipt=job.name in self.compressed)
                 path = self.root / (job.name + '.json')
                 data = json.loads(path.read_text())
                 record.update(receipt_sha256=digest(path), status=checked_receipt(data, job, self.source, self.dll))

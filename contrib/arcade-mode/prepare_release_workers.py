@@ -12,8 +12,11 @@ from bind_levelout_worker import bind as bind_levelout
 from repair_balance_gate import repair
 
 
-def prepare(preparation, observed, output, scenarios, rail_setup=None):
+def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides=None):
     plan = jobs(scenarios)
+    overrides = overrides or {}
+    if not set(overrides) <= {job.name for job in plan}:
+        raise ValueError('Override is not a fixed job in this selected plan')
     trials = {
         'manual_pivot': observed/'ac25_manual_pivot.template.py',
         'casper_flip': preparation/'grind-casper/casper-flip.observed.template.py',
@@ -25,7 +28,9 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None):
     }
     staged = []
     for job in plan:
-        if job.kind == 'lifecycle':
+        if job.name in overrides:
+            path = overrides[job.name]
+        elif job.kind == 'lifecycle':
             path = preparation/'lifecycle'/('stock-off-unload.template.py' if job.scenario=='stock_off_unload' else 'same-map-reset.template.py')
         elif job.kind in ('plugins', 'page'):
             path = observed/('ac12_'+job.kind+'.template.py')
@@ -44,7 +49,8 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None):
             path = trials[job.scenario]
         raw = path.read_bytes()
         source = raw.decode()
-        if job.kind == 'trial' and job.scenario in ('manual_pivot', 'casper_flip'):
+        overridden = job.name in overrides
+        if not overridden and job.kind == 'trial' and job.scenario in ('manual_pivot', 'casper_flip'):
             # Accept already-corrected templates only if the erroneous predicate
             # is absent and the known corrected assertion is present.
             try:source = repair(source)
@@ -53,9 +59,9 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None):
                 if (source.count('last["state"] not in range(500,504)') != 1
                         or any(ast.dump(n.test) == old for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Assert))):
                     raise
-        if job.kind == 'trial' and job.scenario.startswith('levelout_'):
+        if not overridden and job.kind == 'trial' and job.scenario.startswith('levelout_'):
             source = bind_levelout(source, job.scenario.split('_')[2])
-        if job.kind == 'trial' and job.scenario == 'ordinary_180_rb':
+        if not overridden and job.kind == 'trial' and job.scenario == 'ordinary_180_rb':
             nodes = [n.value for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Assign)
                      and any(isinstance(t, ast.Name) and t.id=='events' for t in n.targets)
                      and isinstance(n.value, ast.List) and len(n.value.elts)==14]
@@ -70,6 +76,7 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None):
         ast.parse(source)
         data=source.encode()
         record={'name':job.name,'kind':job.kind,'scenario':job.scenario,
+                'reviewed_override':overridden,
                 'input_sha256':hashlib.sha256(raw).hexdigest(),'template_sha256':hashlib.sha256(data).hexdigest(),
                 'unbound_tokens':sorted(set(re.findall(r'UNBOUND_[A-Z_]+',source))),
                 'requires_owned_rail_receipt':job.scenario=='grind_flip'}
@@ -99,6 +106,13 @@ if __name__=='__main__':
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--scenario',action='append',choices=SCENARIOS)
     parser.add_argument('--rail-setup',type=Path)
+    parser.add_argument('--worker',action='append',default=[],metavar='FIXED_JOB=REVIEWED_FILE',
+                        help='Copy Core’s newer reviewed worker unchanged; it retains every existing acceptance gate')
     args=parser.parse_args()
-    result=prepare(args.preparation,args.observed,args.output,args.scenario or SCENARIOS,args.rail_setup)
+    overrides={}
+    for entry in args.worker:
+        name,separator,path=entry.partition('=')
+        if not separator or not path or name in overrides:parser.error('Worker override must be unique FIXED_JOB=FILE')
+        overrides[name]=Path(path)
+    result=prepare(args.preparation,args.observed,args.output,args.scenario or SCENARIOS,args.rail_setup,overrides)
     print(json.dumps({'prepared_workers':len(result['workers']),'hardware_ready':False}))
