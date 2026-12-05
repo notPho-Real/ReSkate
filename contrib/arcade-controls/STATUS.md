@@ -26,7 +26,53 @@ Full integration CI passed for `5d4041d8`; changed-candidate native verification
 is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
-## Current regression — AC27, updated 2026-12-05
+## Current regression — AC28, 2026-12-05
+
+**Proof of concept remains blocked; not owner-ready.** AC28 uses unchanged
+runtime source `5d4041d80c92c0695ba9840a77fd51c51c56ada7` and DLL SHA-256
+`e1b738143b58a79327b4d22e087e9067a8e9ab80f79d4ecb7e1553a7a0e7c7f6`.
+[Full integration CI 47475333400 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47475333400).
+The private observer package is
+`801fb8ea1c48770d16d313798ac79cca06428af0c5697adda213723965a0259d`.
+Native plugin activation completed cleanly; historical C++ gameplay remains OFF.
+
+* **Ordinary 180 failed:** the original early-AIR LB edge had no valid native
+  action frame. Later current/captured AIR frames became valid, but the original
+  edge remained invalid. All 100 held packets over 400 ms returned neutral LX.
+  Physical rotation was **−1.65° board / +3.58° hips**, with fakie still false.
+  Complete capture **10,598/10,598** and no runner errors establish the observed
+  failure; a longer hold did not recover the original edge. The cause of the
+  invalid original action frame is not yet established.
+* A later ascending native Kickflip and new **114-point native bank** passed
+  independently. They do not satisfy the failed half-turn acceptance gate.
+* **RT Level Out: attributable submission and supported return observed.** The
+  original RT edge produced claim 17 for owner 6 / flight 3, with **72/72 clear
+  probes** and native submission within its deadline. The first four-wheel native
+  riding return was at **5.159 seconds**, followed by **190 same-owner supported
+  rows** through 11.202 seconds. Capture completed **11,197/11,197**. This supports
+  the immediate return only: a later offboard state at 11.340 seconds makes the
+  whole coast unclean. Across all 33 same-owner AIR rows, board pitch changed
+  continuously from **87.10° to 70.51°**, then **70.12°** at supported return.
+  The preserved controller hands subsequent alignment to native AIR.
+* **LT parity was withheld by the physical approach gate; no LT edge was sent.**
+  The approach was slower than RT (**5.59 versus 7.03 m/s**), with a lower measured
+  peak (**3.967 versus 6.176**). Capture completed **11,198/11,198**, and the trial
+  ended OFF. This is a test prerequisite failure, not evidence of a plugin LT
+  failure; a fresh clean OFF observation is required before the next reset.
+* Normal-close and rollback procedures remain guarded. AC28 closure and exact
+  restoration are pending; prior AC23, AC26 and AC27 accepted results remain
+  preserved under their original scopes.
+
+The next development build adds bounded, development-only diagnostics for the
+original rejected shoulder edge. It preserves the same locked live sample and
+correlation mismatch without changing input admission, timestamps or output.
+Focused dev/release program and observer tests passed with address/undefined
+behavior sanitizers; Windows compilation and new native diagnostics are pending.
+
+Ordinary-rotation receipt SHA-256:
+`39ae0fb9c03d99affe4b575a64ce6b66d943443e0ae8ac72e01a278ededf9282`.
+
+## Previous regression — AC27, updated 2026-12-05
 
 **Not owner-ready; AC27 closed and exactly restored.** Runtime source
 `5d4041d80c92c0695ba9840a77fd51c51c56ada7`;

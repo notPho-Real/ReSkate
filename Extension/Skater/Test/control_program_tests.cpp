@@ -14,6 +14,12 @@
 #include <iostream>
 #include <limits>
 namespace fixture {
+#if defined(DINGOSDK_DEV_TOOLS)
+bool diagnostic_active{};
+dingosdk::skater_control::Sample diagnostic_sample{};
+std::uint64_t diagnostic_clock{};
+std::vector<std::string> shoulder_diagnostics;
+#endif
 using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
@@ -144,7 +150,23 @@ Current current() noexcept {
     }
     return result;
 }
-ControlFrames control_frames(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+void report_shoulder_edge(std::string_view message) noexcept {fixture::shoulder_diagnostics.emplace_back(message);}
+#endif
+ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_control::Sample) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    if(fixture::diagnostic_active) {
+        skater_control::View view;view.publish(fixture::observed);
+        const skater_control::Owner rider{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        ControlFrames result;
+        result.live=fixture::diagnostic_sample;result.checked_at=fixture::diagnostic_clock;
+        result.binding=view.binding_owner_proof(result.checked_at,rider,result.live);
+        result.action=view.correlate(at,rider,result.live,&result.correlation);
+        return result;
+    }
+#else
+    (void)at;(void)owner;
+#endif
     return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
@@ -343,6 +365,79 @@ void air_stick_cases() {
         out=deliver(4380);
         check(out.left_x==1234,"activation baselines held controls without inventing a press");
     }
+
+#if defined(DINGOSDK_DEV_TOOLS)
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<6;++fault)for(unsigned side:{8u,9u}) {
+        prepare();fixture::shoulder_diagnostics.clear();
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state) {
+            skater_control::Sample value{true,state,2};
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,1,6},false,1.f/static_cast<float>(hz));
+            fixture::diagnostic_sample=value;fixture::diagnostic_clock=at;
+        };
+        publish(100,200);check(program::configure("stick",config(),100).empty(),"diagnostic fixture configures");
+        fixture::diagnostic_active=true;
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        const auto edge=100+1000/hz;
+        if(fault==2)publish(100,201);
+        if(fault==4)publish(edge+1,200);
+        fixture::diagnostic_clock=std::max<std::uint64_t>(edge,fixture::observed.sampled_at);
+        if(fault==1 || fault==5)fixture::diagnostic_sample.state=201;
+        if(fault==2)fixture::diagnostic_sample.state=200;
+        if(fault==3)fixture::diagnostic_sample.state=0;
+        if(fault==5){fixture::diagnostic_sample.crouch_mode=1;fixture::diagnostic_sample.words[1]=0x4000;fixture::diagnostic_sample.words[0]=0x40;}
+        if(fault) {
+            pad.buttons=0x4000;program::observe(0,pad,edge-2,true);
+            pad.buttons=0;program::observe(0,pad,edge-1,true);
+            check(fixture::shoulder_diagnostics.empty(),"nonshoulder press and release cannot consume shoulder diagnostic budget");
+        }
+        pad.buttons=1u<<side;program::observe(0,pad,edge,true);auto packet=pad;program::mask(0,packet);
+        check(packet.left_x==(fault?0:(side==8?-31783:31783)),"diagnostics do not change original edge admission or output");
+        check(fixture::shoulder_diagnostics.size()==unsigned(fault!=0),"only rejected configured shoulder edges log");
+        if(fault) {
+            const auto& line=fixture::shoulder_diagnostics.back();
+            const auto expected=fault==4?8u:fault==5?480u:32u;
+            check(line.find("mismatches="+std::to_string(expected)+" ")!=std::string::npos &&
+                line.find("at="+std::to_string(edge)+" ")!=std::string::npos &&
+                line.find("control="+std::to_string(side)+" ")!=std::string::npos && line.size()<1600 && line.back()=='.',
+                "actual production formatter retains exact edge time and mismatch facts within one bounded line");
+            // Future publication is now old enough to correlate; preserve another
+            // rejected state comparison for the budget/repress portion only.
+            if(fault==4)fixture::diagnostic_sample.state=201;
+            for(unsigned i=1;i<=6;++i) {
+                fixture::diagnostic_clock=edge+i*3;
+                program::observe(0,pad,fixture::diagnostic_clock,true);
+                check(fixture::shoulder_diagnostics.size()==std::min<unsigned>(i,4),"held repeated polls do not log");
+                pad.buttons=0;program::observe(0,pad,fixture::diagnostic_clock,true);
+                check(fixture::shoulder_diagnostics.size()==std::min<unsigned>(i,4),"release does not log");
+                pad.buttons=1u<<side;++fixture::diagnostic_clock;program::observe(0,pad,fixture::diagnostic_clock,true);
+            }
+            check(fixture::shoulder_diagnostics.size()==4,"original shoulder diagnostic budget is four per activation");
+            program::release("stick");fixture::diagnostic_active=false;
+            check(program::configure("stick",config(),edge+30).empty(),"reacquisition resets diagnostic budget");
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=edge+30;
+            pad.buttons=0;program::observe(0,pad,edge+30,true);
+            pad.buttons=1u<<side;fixture::diagnostic_clock=edge+31;program::observe(0,pad,edge+31,true);
+            check(fixture::shoulder_diagnostics.size()==5,"new activation can emit its first rejected edge");
+        }
+        fixture::diagnostic_active=false;
+    }
+#endif
+
+#if defined(DINGOSDK_DEV_TOOLS)
+    prepare();fixture::shoulder_diagnostics.clear();
+    auto unmapped=config();unmapped.air_sticks.clear();
+    check(program::configure("stick",unmapped,100).empty(),"unmapped shoulder fixture configures");
+    fixture::action_published=false;
+    input::PadOutput unconfigured{};program::observe(0,unconfigured,100,true);
+    unconfigured.buttons=256;program::observe(0,unconfigured,101,true);
+    unconfigured.buttons=0;program::observe(0,unconfigured,102,true);
+    unconfigured.buttons=512;program::observe(0,unconfigured,103,true);
+    check(fixture::shoulder_diagnostics.empty(),"unconfigured LB and RB do not log");
+    program::observe(0,unconfigured,104,false);
+    check(fixture::shoulder_diagnostics.empty(),"lost input cannot invent an original diagnostic edge");
+    fixture::action_published=true;
+#endif
     // Original physics and live action publication do not arrive atomically.
     // Exercise the production recognizer/mask with both listener orderings;
     // only a previously admitted physical hold may survive the gap.

@@ -562,6 +562,7 @@ struct ControlSurfaceCallback {")
 ]=] "" control_observer_source "${control_observer_source}")
     string(REPLACE [=[#include <Windows.h>
 ]=] "" control_observer_source "${control_observer_source}")
+    string(REPLACE "#include \"Engine/Core/Log/logging.h\"\n" "" control_observer_source "${control_observer_source}")
     configure_file(Extension/Skater/Test/control_observer_tests.cpp.in
         "${CMAKE_CURRENT_BINARY_DIR}/control_observer_tests.cpp" @ONLY)
     add_executable(dingosdk_control_observer_tests "${CMAKE_CURRENT_BINARY_DIR}/control_observer_tests.cpp")

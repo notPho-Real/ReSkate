@@ -1,6 +1,9 @@
 #pragma once
 #include "Engine/Game/Skater/native_control_state.h"
 #include "no_bail.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include <string_view>
+#endif
 
 // Original local physics observations for deterministic input/action services.
 // This internal C++ interface supplies no command and exposes no plugin memory.
@@ -33,7 +36,16 @@ skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal
 struct ControlFrames {
     skater_control::Frame binding, action;
     const char* refusal{}; // First failed transport check, never execution authority.
+#if defined(DINGOSDK_DEV_TOOLS)
+    // The same locked correlation attempt, copied only for bounded diagnostics.
+    skater_control::Sample live{};
+    skater_control::Correlation correlation{};
+    std::uint64_t checked_at{};
+#endif
 };
+#if defined(DINGOSDK_DEV_TOOLS)
+void report_shoulder_edge(std::string_view message) noexcept;
+#endif
 // Transport checks run at the synchronized read time. Gameplay correlation
 // keeps the caller's original physical timestamp; a newer frame grants no action.
 ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owner,
