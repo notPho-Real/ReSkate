@@ -81,7 +81,8 @@ class AdapterTests(unittest.TestCase):
             transport = root/'transport.py'
             transport.write_text('from pathlib import Path\nimport subprocess\n'
                 +'ROOT=AUTHORITY_ROOT=Path('+repr(tmp)+')\n'
-                +'def execute(name,pin,timeout=None):\n'
+                +'def execute(name,pin,timeout=None,compressed_receipt=False):\n'
+                +' assert compressed_receipt is False\n'
                 +' (ROOT/(name+"-started.json")).write_text("{}")\n'
                 +' raise subprocess.TimeoutExpired("inert transport",timeout)\n')
             authority['transport_sha256'] = hashlib.sha256(transport.read_bytes()).hexdigest()
