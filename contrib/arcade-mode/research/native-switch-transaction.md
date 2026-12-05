@@ -4346,3 +4346,24 @@ stale observers, backwards clocks, capture failure, exhausted phase/session
 budgets and repeated stale results. These are transport checks, not native stance
 or gameplay acceptance. The next private capture also needs fresh native-job
 correlation; readiness refresh alone cannot authorize an old pose record.
+
+
+The private push prerequisite also rejects six reproduced false READY cases:
+unchanged cached job, foreign epoch, released live owner, absent current ground,
+reversed current travel and current whole-Push. It now indexes one immutable log
+prefix, requires matching current-job graph/pose/support/action witnesses, and
+compares them with a separately fresh live sample. A revalidated READY requires
+a newer native job. Native and host clocks remain distinct; no atomic cross-clock
+join is inferred. Unknown and foreign records remain in the capture.
+
+The helper passes 21 replay tests with 49 subtests against retained S44/S45
+inputs. Five assembled-callback tests cover full-sample brackets, predicate
+computation time, refusal and deadlines. The next preparation passes 387 checks,
+including every known rollback entry and full-width process bindings. Removing
+only unreferenced score/UI definitions brings this private worker below the
+unchanged loader cap. The original oversized revision remains preserved.
+
+These changes reuse the already verified 1b24ec60 binary. No runtime compilation
+or automatic deployment is needed for this host-only correction. Core has the
+hardware; a fresh later closure and exclusive release are required for the one
+prepared follow-up. Production RT remains unavailable pending native acceptance.
