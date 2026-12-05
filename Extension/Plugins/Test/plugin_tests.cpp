@@ -8132,7 +8132,11 @@ void plugins_compile_bounded_input_programs() {
     for(const auto action:{dingosdk::control_program::Action::kickflip,dingosdk::control_program::Action::heelflip,
             dingosdk::control_program::Action::impossible,dingosdk::control_program::Action::pop_shove_it,
             dingosdk::control_program::Action::hardflip,dingosdk::control_program::Action::inward_heelflip,
-            dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip}) {
+            dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip,
+            dingosdk::control_program::Action::shove_it_360,dingosdk::control_program::Action::hardflip_360,
+            dingosdk::control_program::Action::inward_heelflip_360,dingosdk::control_program::Action::flip_360,
+            dingosdk::control_program::Action::heelflip_360,dingosdk::control_program::Action::fs_pop_shove_it,
+            dingosdk::control_program::Action::fs_shove_it_360,dingosdk::control_program::Action::frontfoot_impossible}) {
         // Each generated package has the helper's same fingerprint. A fresh
         // host exercises each script instead of correctly retaining the first.
         TestEnvironment flip_environment;

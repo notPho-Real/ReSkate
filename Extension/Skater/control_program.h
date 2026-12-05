@@ -19,7 +19,7 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail, shove_it_360, hardflip_360, inward_heelflip_360, flip_360, heelflip_360, fs_pop_shove_it, fs_shove_it_360, frontfoot_impossible };
 constexpr const skater_actions::flips::Identity* flip_identity(Action action) noexcept {
     switch(action) {
     case Action::kickflip:return skater_actions::flips::find("kickflip");
@@ -30,6 +30,14 @@ constexpr const skater_actions::flips::Identity* flip_identity(Action action) no
     case Action::inward_heelflip:return skater_actions::flips::find("inward_heelflip");
     case Action::varial_kickflip:return skater_actions::flips::find("varial_kickflip");
     case Action::varial_heelflip:return skater_actions::flips::find("varial_heelflip");
+    case Action::shove_it_360:return skater_actions::flips::find("shove_it_360");
+    case Action::hardflip_360:return skater_actions::flips::find("hardflip_360");
+    case Action::inward_heelflip_360:return skater_actions::flips::find("inward_heelflip_360");
+    case Action::flip_360:return skater_actions::flips::find("flip_360");
+    case Action::heelflip_360:return skater_actions::flips::find("heelflip_360");
+    case Action::fs_pop_shove_it:return skater_actions::flips::find("fs_pop_shove_it");
+    case Action::fs_shove_it_360:return skater_actions::flips::find("fs_shove_it_360");
+    case Action::frontfoot_impossible:return skater_actions::flips::find("frontfoot_impossible");
     default:return nullptr;
     }
 }

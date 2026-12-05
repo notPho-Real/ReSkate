@@ -2562,6 +2562,43 @@ int main(){
         program::release("test");masked=pressed;
         check(!program::mask(0,masked) && masked==pressed,"directional mappings restore original stock input on unload");
     }
+    // These retained native identities use the same actor admission as the
+    // original eight flips. This does not invent a fixed-layout binding or
+    // reinterpret repeated base-trick input as a different native actor.
+    const std::array recovered_flips{
+        FlipCase{0,program::Action::shove_it_360,10,28},
+        FlipCase{0,program::Action::hardflip_360,15,26},
+        FlipCase{0,program::Action::inward_heelflip_360,12,30},
+        FlipCase{0,program::Action::flip_360,11,29},
+        FlipCase{0,program::Action::heelflip_360,14,27},
+        FlipCase{0,program::Action::fs_pop_shove_it,7,22},
+        FlipCase{0,program::Action::fs_shove_it_360,13,25},
+        FlipCase{0,program::Action::frontfoot_impossible,37,39}};
+    for(const auto& target:recovered_flips)for(bool nollie:{false,true})
+        for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<4;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        fixture::observed.flip_id=nollie?16:1;
+        auto mapped=definition();mapped.rules[0].action=target.action;
+        check(program::configure("test",mapped,100).empty(),"retained extended flip configures through existing action service");
+        program::observe(0,up,100,true);
+        const auto at=100+1000/hz;
+        fixture::step(at,hz);
+        if(fault==1)fixture::action_published=false;
+        if(fault==2)fixture::native_ready=false;
+        if(fault==3)++fixture::observed.owner_generation;
+        const auto before=fixture::requests;
+        program::observe(0,down,at,true);
+        check(fixture::requests==before+(fault==0?1u:0u),
+            "extended flips retain original action, actor and owner admission at every cadence");
+        if(fault==0)check(fixture::selection==(nollie?target.nollie:target.ordinary),
+            "extended flip selects exact retained ordinary or Nollie identity");
+        fixture::action_published=fixture::native_ready=true;
+        program::observe(0,down,at+1,true);
+        check(fixture::requests==before+(fault==0?1u:0u),
+            "held extended flip never replays or borrows a later publication");
+        program::release("test");masked=down;
+        check(!program::mask(0,masked) && masked==down,"extended action unload restores original input");
+    }
     namespace grab=skater_actions::grabs;
     const auto grab_definition=[](std::string name) {
         auto value=definition();value.capture_buttons=0x7000;value.capture_triggers=3;

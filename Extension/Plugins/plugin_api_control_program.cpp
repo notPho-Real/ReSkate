@@ -241,6 +241,14 @@ int configure(lua_State* L) {
         else if(action=="inward_heelflip")rule.action=control_program::Action::inward_heelflip;
         else if(action=="varial_kickflip")rule.action=control_program::Action::varial_kickflip;
         else if(action=="varial_heelflip")rule.action=control_program::Action::varial_heelflip;
+        else if(action=="shove_it_360")rule.action=control_program::Action::shove_it_360;
+        else if(action=="hardflip_360")rule.action=control_program::Action::hardflip_360;
+        else if(action=="inward_heelflip_360")rule.action=control_program::Action::inward_heelflip_360;
+        else if(action=="flip_360")rule.action=control_program::Action::flip_360;
+        else if(action=="heelflip_360")rule.action=control_program::Action::heelflip_360;
+        else if(action=="fs_pop_shove_it")rule.action=control_program::Action::fs_pop_shove_it;
+        else if(action=="fs_shove_it_360")rule.action=control_program::Action::fs_shove_it_360;
+        else if(action=="frontfoot_impossible")rule.action=control_program::Action::frontfoot_impossible;
         else if(action=="rail_align")rule.action=control_program::Action::rail_align;
         else if(action=="rail_nose")rule.action=control_program::Action::rail_nose;
         else if(action=="rail_tail")rule.action=control_program::Action::rail_tail;
