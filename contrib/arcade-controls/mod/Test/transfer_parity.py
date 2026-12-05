@@ -107,6 +107,65 @@ for _,action in {"spine","hip","acid_drop"} do
     end
 end
 local searches=0
+local budgeted_transfers=0
+for _,hz in {30,60,120} do for _,action in {"spine","hip","acid_drop"} do for _,dense in {false,true} do
+    local fixture=nil
+    for _,case in cases do if case.action==action then fixture=case;break end end
+    local now,budget,ticket,pending,floors=1000,64,0,nil,0
+    local source={position=fixture.from.position,velocity=fixture.from.velocity,seconds=1/hz,
+        native={step="1",sampled_at=1000,state=201,contacts=0,flip_known=true,flip_id=-1}}
+    local controller={previous=source,origin=fixture.origin,
+        direction=function() return fixture.direction end,gravity=function() return 9.81 end,
+        pending=function() return now<1150 end}
+    local function query(request)
+        if request.operation~="poll" then
+            ticket+=1;pending={request=request,ticket=tostring(ticket),completed=0}
+            if request.operation=="observe" and #request.rays==5 then floors+=1;pending.found=dense or floors==1 end
+        else assert(request.ticket==pending.ticket) end
+        if now>=pending.request.valid_until then return nil end
+        local count=#pending.request.rays
+        local spend=math.min(budget,count-pending.completed)
+        budget-=spend;pending.completed+=spend
+        local complete=pending.completed==count
+        local result={ticket=pending.ticket,count=count,completed=pending.completed,
+            status=if not complete then "pending" elseif pending.request.operation=="begin" then "clear" else "observed"}
+        if complete and pending.request.operation=="observe" then
+            result.surfaces={}
+            for i,ray in pending.request.rays do
+                if count==5 and not pending.found then result.surfaces[i]={valid=false};continue end
+                local normal=if count==15 then {0,1,0} else fixture.patch.normal
+                local point={}
+                if count==9 then
+                    for axis=1,3 do point[axis]=(ray.from[axis]+ray.to[axis])*.5 end
+                else
+                    local center=if count==15 then {0,math.max(fixture.origin.point[2],fixture.patch.point[2]),0} else fixture.patch.point
+                    local offsets={{0,0},{-.025,0},{.025,0},{0,-.025},{0,.025}}
+                    local offset=offsets[(i-1)%5+1]
+                    point={center[1]+offset[1],center[2]-(normal[1]*offset[1]+normal[3]*offset[2])/normal[2],center[3]+offset[2]}
+                end
+                result.surfaces[i]={valid=true,point=point,normal=normal,group=1}
+            end
+        end
+        return result
+    end
+    local driver=Live.new(query,{session="1",epoch="2"})
+    local held,status
+    for turn=1,30 do
+        budget=64;now=1000+(turn-1)*1000/hz
+        source.native.sampled_at=math.floor(now);source.native.step=tostring(turn)
+        held,status=driver:poll({observed_at=now,current={step=tostring(turn)}},
+            {control=17,sequence="7",deadline=1150},controller)
+        if status~="pending" then break end
+    end
+    if dense and hz==30 then
+        assert(not held,"dense discovery cannot extend the original input deadline")
+    else
+        assert(held and held.plan.action==action and status=="ready","budgeted "..action.." at "..hz)
+        assert(floors==25 and held.completed==72 and now<1150,"full fan and footprint precede submission")
+        assert(now-held.source.native.sampled_at<50,"budgeted transfer source lease preserved")
+        budgeted_transfers+=1
+    end
+end end end
 for _,hz in {30,60,120} do for _,gravity in {0,9.81} do
     local now,budget,ticket,pending=1000,64,0,nil
     local source={position={0,4,0},velocity={6,2,0},seconds=1/hz,
@@ -217,7 +276,7 @@ for _,seconds in {0,.249,2.501,math.huge,0/0} do
 end
 case.origin.valid=false
 assert(not Transfer.destination(case.from,case.origin,case.patch,case.direction,9.81,.8))
-print(#cases.." retained classifications and "..searches.." complete fan/minimum-cost searches passed; no native authority granted")
+print(#cases.." retained classifications, "..searches.." complete fan/minimum-cost searches and "..budgeted_transfers.." cadence-budgeted transfers passed; no native authority granted")
 '''
 path = args.output/'transfer-tests.luau'
 path.write_text(source)

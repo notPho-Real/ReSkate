@@ -29,6 +29,11 @@ The native classifier oracle covers3600 cases. The full fan oracle checks720
 minimum-cost searches; live adapter fixtures cover all three categories, delayed
 receipts, obstruction, changed tickets, owner loss and expiration.603 native
 alignment cases match the retained function exactly. The existing pinned Luau VM
+also passes15 positive transfers under the shared64-cast callback budget at
+30/60/120 Hz. A sparse destination passes all three cadences; an all-hit fan
+passes60/120 Hz and explicitly refuses all three actions at30 Hz when discovery
+exhausts the original150ms edge. These are executable timing fixtures, not a
+claim about destination density or callback timing in the game. The VM
 passes1,079,249 takeoff/flight/submission checks.89,541 portable production input
 checks include the new alignment lifecycle. Windows runtime, SDK and surface-query
 checks run through the existing CI graph; inspect the exact commit run before
