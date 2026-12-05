@@ -2133,7 +2133,7 @@ int main(){
 
     // AC17 original ordering: balance RS is delivered before a queued push
     // publishes its opposite truck. Exercise the real native proof wiring.
-    for(unsigned hz:{30u,60u,120u}) {
+    for(unsigned hz:{30u,60u,120u}) for(bool correlation_gap:{false,true}) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         const auto base=1150000u+hz*100u;
         fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
@@ -2151,6 +2151,13 @@ int main(){
         for(unsigned i=1;i<=hz*4;++i) {
             const auto elapsed=static_cast<std::uint64_t>(i)*1000/hz;
             const auto at=base+2+elapsed;
+            // Live phase changes can precede original physics publication.
+            // An unavailable action read cannot erase native push recovery.
+            if(correlation_gap && elapsed>=167 && elapsed<267) {
+                fixture::action_published=false;
+                program::observe(0,up,at-1,true);
+                fixture::action_published=true;
+            }
             fixture::observed.stance_and_push=elapsed<167?0x40u:0;
             const auto contact=elapsed<267?0x8000u:elapsed<367?0xc000u:0x4000u;
             if(contact!=fixture::observed.contacts)++fixture::observed.contact_generation;
@@ -2171,6 +2178,53 @@ int main(){
         }
         program::release("test");masked=up;program::mask(0,masked);
         check(masked==up,"release restores exact stock packet after native push handoff");
+    }
+
+    // Losing a live correlation must not extend recovery or survive a real
+    // original-physics, owner, wipeout or lifecycle boundary.
+    for(unsigned hz:{30u,60u,120u}) for(unsigned boundary=0;boundary<5;++boundary) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        const auto base=1170000u+hz*100u+boundary*1000u;
+        fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
+        fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
+        auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        controlled.rules[0].pattern.required_tags=2;
+        controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        check(program::configure("test",controlled,base).empty(),"push recovery boundary fixture configures");
+        program::observe(0,up,base,true);
+        auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
+        program::observe(0,first,base+1,true);program::observe(0,opposite,base+2,true);
+        masked=opposite;program::mask(0,masked);
+        const auto identity=program::status("test")->balance.input_sequence;
+        fixture::observed.stance_and_push=0x40;fixture::step(base+33,hz);
+        program::observe(0,up,base+33,true);
+        check(program::hold("test",program::Hold::balance,true,base+33,identity).empty(),
+            "existing original balance input retains its lease");
+        fixture::action_published=false;program::observe(0,up,base+34,true);
+        fixture::action_published=true;
+        fixture::observed.stance_and_push=0;
+        fixture::observed.contacts=0x8000;++fixture::observed.contact_generation;
+        if(boundary==0) {
+            fixture::step(base+233,hz);program::observe(0,up,base+233,true);
+            check(program::hold("test",program::Hold::balance,true,base+233,identity).empty(),
+                "renew output lease independently of native recovery age");
+            masked=up;program::mask(0,masked);
+            check(masked.right_y==-20000 && !program::status("test")->balance.supported,
+                "exact200ms push recovery keeps pressure without admitting opposite support");
+            fixture::step(base+234,hz);program::observe(0,up,base+234,true);
+            masked=up;program::mask(0,masked);
+            check(masked.right_y==0 && !program::status("test")->balance.holding,
+                "201ms opposite contact cancels despite fresh lease and prior correlation gap");
+        } else {
+            if(boundary==1)fixture::observed.valid=false;
+            if(boundary==2)++fixture::observed.owner.rig;
+            if(boundary==4)program::cancel_all();
+            else fixture::step(base+66,hz,boundary==3);
+            program::observe(0,up,base+67,true);masked=up;program::mask(0,masked);
+            check(!program::status("test") && masked==up,
+                "original invalidity, replacement, wipeout and lifecycle reset restore stock input");
+        }
+        program::release("test");
     }
 
     for(unsigned scenario=0;scenario<10;++scenario) {

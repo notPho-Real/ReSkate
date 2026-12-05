@@ -381,6 +381,10 @@ bool push_conflict(const input::PadOutput& pad) noexcept {
         std::abs(static_cast<int>(pad.right_x))>=9000 || std::abs(static_cast<int>(pad.right_y))>=9000;
 }
 bool push_support(const skater_control::Frame& value) noexcept {
+    // An unavailable live correlation is not a native push observation.
+    // Original owner/physics failure still clears the program; a fresh phase
+    // still resets or expires the existing bounded recovery proof below.
+    if(!value.valid)return false;
     return push_contact.poll(value.sampled_at,value.valid && !value.airborne && !value.rail_family,
         value.state,value.mode,value.contacts,(value.stance_and_push&0x40u)!=0,false);
 }
