@@ -289,8 +289,12 @@ bool balance_action(Action action) noexcept {return action==Action::balance_rear
 bool balance_turn(Action action) noexcept {
     return action==Action::balance_turn_frontside || action==Action::balance_turn_backside;
 }
-bool refresh_balance_input(const skater_control::Frame& current,std::uint64_t now) noexcept {
+bool refresh_balance_input(const skater_control::Frame& action,std::uint64_t now) noexcept {
     if(!program->definition.balance_input)return false;
+    // Preserve only an already accepted original pair during live publication
+    // gaps. Existing support/claim/lease checks still revoke it, and this path
+    // neither recognizes another pair nor renews either native hold lease.
+    const auto& current=action.valid || !balance_input.accepted?action:captured_binding;
     const auto& policy=*program->definition.balance_input;
     const auto& terminal=presses.get(policy.control);
     const auto reject=[&] {
