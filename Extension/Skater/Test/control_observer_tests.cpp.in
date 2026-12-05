@@ -140,12 +140,10 @@ int main(){
         "newer publication preserves the same fresh transport owner");
     check(!concurrent.action.valid && !service::correlate(1007,original_owner,native).valid,
         "transport continuity never attributes a future physics frame to an earlier input");
-#if defined(DINGOSDK_DEV_TOOLS)
     check(concurrent.live==native && concurrent.checked_at==1008 &&
         concurrent.correlation.observed==last.frame &&
         concurrent.correlation.mismatches==skater_control::Correlation::future_frame,
         "diagnostic records the same locked future-frame refusal without borrowing its timestamp");
-#endif
     const auto correlated=service::control_frames(1008,original_owner,native);
     check(correlated.binding.valid && correlated.action==last.frame,
         "an original input at the published step retains normal action correlation");
@@ -194,10 +192,9 @@ int main(){
     test_io::memory.erase(original_owner.rig+contract::crouch_mode);
     test_io::clock=1112;test_io::callback(original_owner,1.f/60,false);
     check(!last.frame.valid && !last.sample.valid,"incomplete required native reads invalidate publication");
-#if defined(DINGOSDK_DEV_TOOLS)
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<6;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<7;++fault) {
         service::state={};
-        skater_control::Sample original{true,fault==1?201u:200u,2};
+        skater_control::Sample original{true,fault==1?201u:200u,fault==6?0u:2u};
         const auto physical=2000+1000/hz;
         test_io::clock=physical+(fault==3?1:0);
         const auto published=service::state.observe(test_io::clock,
@@ -208,14 +205,14 @@ int main(){
         if(fault==2)current.state=0;
         if(fault==4){current.state=201;current.crouch_mode=1;current.words[1]=0x4000;current.words[0]=0x40;}
         if(fault==5)current.valid=false;
+        if(fault==6)current.crouch_mode=2;
         const auto result=service::control_frames(physical,original_owner,current);
         using C=skater_control::Correlation;
         const unsigned expected=fault<=2?C::state_changed:fault==3?C::future_frame:
-            fault==4?(C::state_changed|C::mode_changed|C::contacts_changed|C::stance_changed):C::invalid_sample;
+            fault==4?(C::state_changed|C::mode_changed|C::contacts_changed|C::stance_changed):fault==5?C::invalid_sample:C::mode_changed;
         check(!result.action.valid && result.live==current && result.checked_at==test_io::clock &&
             result.correlation.observed==published && result.correlation.mismatches==expected,
             "same-lock diagnostic distinguishes forward/reverse/zero/future/combined/invalid reads at each cadence");
     }
-#endif
     std::cout<<checks<<" production observer checks passed\n";
 }

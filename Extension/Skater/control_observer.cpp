@@ -157,14 +157,10 @@ ControlFrames control_frames(std::uint64_t physical_at, const NoBailSkater& owne
     case F::future:refusal="native physics publication is ahead of the transport clock";break;
     case F::expired:refusal="native physics owner publication expired";break;
     }
-#if defined(DINGOSDK_DEV_TOOLS)
     ControlFrames result{binding,{},refusal};
     result.live=current;result.checked_at=checked_at;
     result.action=state.correlate(physical_at,identity(owner),current,&result.correlation);
     return result;
-#else
-    return {binding,state.correlate(physical_at,identity(owner),current),refusal};
-#endif
 }
 #if defined(DINGOSDK_DEV_TOOLS)
 void report_shoulder_edge(std::string_view message) noexcept {

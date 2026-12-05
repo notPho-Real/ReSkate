@@ -36,12 +36,10 @@ skater_control::Sample sample(NoBailSkater& validated_owner,const char** refusal
 struct ControlFrames {
     skater_control::Frame binding, action;
     const char* refusal{}; // First failed transport check, never execution authority.
-#if defined(DINGOSDK_DEV_TOOLS)
-    // The same locked correlation attempt, copied only for bounded diagnostics.
+    // Same locked correlation evidence; never a relaxed action frame.
     skater_control::Sample live{};
     skater_control::Correlation correlation{};
     std::uint64_t checked_at{};
-#endif
 };
 #if defined(DINGOSDK_DEV_TOOLS)
 void report_shoulder_edge(std::string_view message) noexcept;
