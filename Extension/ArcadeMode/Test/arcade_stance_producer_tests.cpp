@@ -9,7 +9,22 @@ std::uintptr_t watched{};
 unsigned reads{};
 bool torn{};
 }
+namespace onboard_read_fixture {
+std::uintptr_t watched{},alternate{};
+unsigned reads{};
+bool aba{};
+void (*after_read)(){};
+}
 namespace dingosdk::memory {
+inline bool peek(std::uintptr_t at,std::uintptr_t& value) noexcept {
+    const bool result=peek<std::uintptr_t>(at,value);
+    if(result && at==onboard_read_fixture::watched) {
+        const auto read=++onboard_read_fixture::reads;
+        if(onboard_read_fixture::aba && (read==3 || read==4))value=onboard_read_fixture::alternate;
+        if(read==5 && onboard_read_fixture::after_read)onboard_read_fixture::after_read();
+    }
+    return result;
+}
 inline bool peek(std::uintptr_t at,float& value) noexcept {
     const bool result=peek<float>(at,value);
     if(at==steering_fixture::watched && result && ++steering_fixture::reads==2 && steering_fixture::torn)
@@ -17,7 +32,15 @@ inline bool peek(std::uintptr_t at,float& value) noexcept {
     return result;
 }
 }
+// Header declarations keep the real platform symbol. Only this included
+// adapter sees the test clock; its default path delegates without adjustment.
+namespace onboard_clock_fixture {
+std::uint64_t offset{};
+std::uint64_t now() noexcept {return ::GetTickCount64()+offset;}
+}
+#define GetTickCount64 onboard_clock_fixture::now
 #include "Extension/ArcadeMode/arcade_native_stance.cpp"
+#undef GetTickCount64
 // The portable fixture never enters native writes. Translate only the platform
 // exception syntax so the unchanged ordinary-flip wrapper can be exercised.
 #if !defined(_WIN32)
@@ -815,6 +838,194 @@ std::uintptr_t stateflow(std::uintptr_t controller,std::uintptr_t output,float d
     return observe_blendspace_evaluate(blend_controller,blend_output,delta,blend_context);
 }
 
+unsigned onboard_effect{},onboard_calls{};
+std::uintptr_t onboard_controller{},onboard_context{},onboard_node{},onboard_other_node{},onboard_other_child{},onboard_model_cell{};
+std::uintptr_t onboard_original(std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
+    using namespace dingosdk::arcade_mode::native_stance;
+    namespace a=dingosdk::game::build::v20260929::stateflow_mirroring;
+    namespace n=dingosdk::game::build::v20260929::native_actor;
+    ++onboard_calls;
+    check(GetLastError()==123 && controller==onboard_controller && output==0x50000 &&
+          delta==1.f && context==onboard_context,"onboard wrapper preserves original call and caller error");
+    const auto put=[](std::uintptr_t address,const auto& value){std::memcpy(reinterpret_cast<void*>(address),&value,sizeof(value));};
+    if(onboard_effect==1)put(onboard_node+a::node_controller,onboard_other_child);
+    if(onboard_effect==2)put(onboard_controller+n::stateflow_child,onboard_other_node);
+    if(onboard_effect==3)put(onboard_node+a::node_evaluation_mirrored,std::uint8_t{1});
+    if(onboard_effect==4)put(onboard_node+a::node_suppressed,std::uint8_t{1});
+    if(onboard_effect==5)owner_available=false;
+    if(onboard_effect==6)++producer.epoch;
+    if(onboard_effect==7)producer.until=GetTickCount64();
+    if(onboard_effect==8)++cleanup_proof.observed.owner_generation;
+    if(onboard_effect==9)producer.pending=false;
+    if(onboard_effect==10) {
+        ++cleanup_proof.observed.physics_step;
+        cleanup_proof.observed.airborne=true;cleanup_proof.observed.state=200;
+    }
+    SetLastError(345);return 0x11223344;
+}
+void onboard_checks() {
+    using namespace dingosdk;
+    using namespace dingosdk::arcade_mode;
+    using namespace dingosdk::arcade_mode::native_stance;
+    namespace a=game::build::v20260929::stateflow_mirroring;
+    namespace n=game::build::v20260929::native_actor;
+    namespace values=game::build::v20260929::animation_values;
+    const auto saved_owner=owner;const auto saved_proof=cleanup_proof;
+    const auto address=[](auto& bytes){return reinterpret_cast<std::uintptr_t>(bytes.data());};
+    const auto put=[](auto& bytes,std::size_t offset,const auto& value){std::memcpy(bytes.data()+offset,&value,sizeof(value));};
+    std::vector<unsigned char> image_bytes(a::graph_interface_type+a::setter_slot+8-a::node_type);
+    std::array<unsigned char,values::model+sizeof(std::uintptr_t)> core_bytes{};
+    std::array<unsigned char,0x80> model_bytes{},context_bytes{},evaluation{},child{},other_child{};
+    std::array<unsigned char,0xc0> graph{},asset{},node{},other_node{};
+    const auto base=address(image_bytes)-a::node_type;
+    owner={base,0x20000,address(core_bytes),address(context_bytes),0x30000};
+    put(core_bytes,values::model,address(model_bytes));
+    put(image_bytes,a::graph_interface_type+a::setter_slot-a::node_type,base+a::graph_setter);
+    put(image_bytes,a::node_interface_type+a::setter_slot-a::node_type,base+a::node_setter);
+    put(graph,0,base+n::stateflow_type);put(graph,n::stateflow_asset,address(asset)+16);
+    put(graph,a::interface_offset,base+a::graph_interface_type);
+    put(graph,n::stateflow_mirrored,std::uint8_t{1});
+    put(asset,16,base+n::stateflow_asset_type);put(asset,0,stance_graph_guid);
+    put(child,0,base+0x100);put(other_child,0,base+0x200);
+    onboard_controller=address(graph);onboard_context=address(evaluation);
+    onboard_node=address(node);onboard_other_node=address(other_node);onboard_other_child=address(other_child);
+    onboard_model_cell=owner.core+values::model;
+    const auto reset=[&] {
+        onboard_clock_fixture::offset=0;
+        owner_available=true;producer.owner=owner;producer.model=address(model_bytes);
+        put(core_bytes,values::model,address(model_bytes));
+        producer.pending=true;producer.until=GetTickCount64()+5000;++producer.epoch;
+        producer.onboard_count=producer.onboard_drained=0;
+        producer.onboard_started=producer.onboard_paired=producer.onboard_unattributed=0;
+        producer.dropped=0;onboard_effect=0;
+        onboard_read_fixture::watched=onboard_read_fixture::alternate=0;
+        onboard_read_fixture::reads=0;onboard_read_fixture::aba=false;onboard_read_fixture::after_read=nullptr;
+        put(asset,0,stance_graph_guid);
+        put(graph,n::stateflow_child,address(node));
+        for(auto* target:{&node,&other_node}) {
+            target->fill(0);put(*target,0,base+a::node_type);
+            put(*target,a::interface_offset,base+a::node_interface_type);
+            put(*target,a::node_controller,address(child));
+            put(*target,a::node_mirrored,std::uint8_t{1});
+        }
+        put(evaluation,n::evaluation_view,address(model_bytes)+values::model_state);
+        NativeInputFrame frame;frame.valid=true;frame.owner={owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        frame.owner_generation=7;frame.physics_step=19;frame.sampled_at=GetTickCount64();frame.state=100;
+        cleanup_proof=MotionCleanupProof{frame};
+    };
+    const auto invoke=[&] {
+        const auto calls=onboard_calls;const auto outer=executing_stateflow;
+        SetLastError(123);
+        check(observe_stateflow_evaluate(&onboard_original,onboard_controller,0x50000,1.f,onboard_context)==0x11223344 &&
+              GetLastError()==345 && onboard_calls==calls+1 &&
+              executing_stateflow.epoch==outer.epoch && executing_stateflow.invocation==outer.invocation,
+              "onboard capture forwards one native call/result/error and restores TLS scope");
+    };
+    reset();invoke();
+    check(producer.onboard_count==1 && producer.onboard_started==1 && producer.onboard_paired==1,
+          "matching onboard callback has one bounded paired row");
+    const auto& stable=producer.onboard[0];
+    check(stable.before.binding && stable.after.binding && stable.binding_unchanged &&
+          stable.before.local_view && stable.after.local_view && stable.within_window &&
+          stable.physics_continuous && stable.before.physics.physics_step==19 &&
+          stable.native_result==0x11223344,"stable onboard binding retains actual original physics and native return");
+    for(unsigned effect:{1u,2u,3u,4u}) {
+        reset();onboard_effect=effect;invoke();
+        check(producer.onboard_count==1 && !producer.onboard[0].binding_unchanged &&
+              producer.onboard[0].after.graph.has_value(),"replaced child/node/evaluation basis or unavailable binding remains a raw paired row");
+        if(effect==4)check(!producer.onboard[0].after.binding,"suppressed native node is unavailable, never substituted");
+    }
+    reset();onboard_read_fixture::watched=address(graph)+n::stateflow_child;
+    onboard_read_fixture::alternate=address(other_node);onboard_read_fixture::aba=true;invoke();
+    check(producer.onboard_count==1 && producer.onboard[0].before.graph_stable &&
+          producer.onboard[0].before.binding && producer.onboard[0].before.binding->node==address(other_node) &&
+          producer.onboard[0].before.graph->child==address(node) &&
+          !producer.onboard[0].before.binding_stable && !producer.onboard[0].binding_unchanged,
+          "ABA graph and binding reads retain raw mismatch without claiming stable correspondence");
+    reset();onboard_read_fixture::watched=address(graph)+n::stateflow_child;
+    onboard_read_fixture::after_read=[]{owner_available=false;};invoke();
+    check(producer.onboard_count==1 && !producer.onboard[0].before.owner_current &&
+          !producer.onboard[0].before.local_view && !producer.onboard[0].before.physics.valid,
+          "owner lost during boundary reads clears local and physics attribution");
+    reset();onboard_read_fixture::watched=address(graph)+n::stateflow_child;
+    onboard_read_fixture::after_read=[] {
+        const std::uintptr_t missing{};
+        std::memcpy(reinterpret_cast<void*>(onboard_model_cell),&missing,sizeof(missing));
+    };invoke();
+    check(!producer.onboard[0].before.owner_current && !producer.onboard[0].before.local_view &&
+          !producer.onboard[0].before.physics.valid && producer.onboard_unattributed==1,
+          "model changed during reads cannot preserve local or original-physics attribution");
+    reset();put(evaluation,n::evaluation_view,address(model_bytes)+values::model_state+8);invoke();
+    check(producer.onboard_count==1 && producer.onboard_unattributed==1 &&
+          !producer.onboard[0].before.local_view && producer.onboard[0].before.binding &&
+          producer.onboard[0].binding_unchanged,"foreign matching graph stays explicitly foreign even with stable binding");
+    reset();put(node,a::node_suppressed,std::uint8_t{1});invoke();
+    check(producer.onboard_count==1 && !producer.onboard[0].before.binding &&
+          producer.onboard[0].before.graph && !producer.onboard[0].binding_unchanged,
+          "unknown matching binding retains its original raw graph");
+    reset();onboard_effect=5;invoke();
+    check(producer.onboard_count==1 && !producer.onboard[0].after.owner_current &&
+          !producer.onboard[0].after.physics.valid && producer.onboard[0].after.graph,
+          "owner change retains raw callback without attributing physics");
+    reset();onboard_effect=8;invoke();
+    check(producer.onboard_count==1 && !producer.onboard[0].physics_continuous &&
+          producer.onboard[0].after.physics.owner_generation==8,"cleanup generation change is preserved, not joined");
+    reset();onboard_effect=10;invoke();
+    check(producer.onboard[0].physics_continuous && producer.onboard[0].after.physics.airborne &&
+          producer.onboard[0].after.physics.physics_step==20,"ground-to-air proof preserves its own original cleanup clock");
+    reset();onboard_read_fixture::watched=onboard_model_cell;
+    onboard_read_fixture::after_read=[]{onboard_clock_fixture::offset=151;};invoke();
+    const auto& aged=producer.onboard[0];
+    check(aged.before.physics.valid && !aged.after.physics.valid && !aged.physics_continuous &&
+          aged.after.physics.physics_step==19 && aged.after.binding && aged.binding_unchanged &&
+          aged.within_window && aged.after.read_completed_ms>=aged.after.physics.sampled_at+151 &&
+          aged.after.read_completed_ms>aged.after_ms,
+          "copied original-physics proof aging past 150ms stays raw but unavailable at read completion");
+    reset();producer.until=GetTickCount64()+25;
+    const auto fixed_until=producer.until.load();
+    onboard_read_fixture::watched=onboard_model_cell;
+    onboard_read_fixture::after_read=[]{onboard_clock_fixture::offset=50;};invoke();
+    const auto& expired=producer.onboard[0];
+    check(expired.before_ms<=expired.before.read_completed_ms &&
+          expired.before.read_completed_ms<=expired.after_ms &&
+          expired.after_ms<fixed_until && expired.after.read_completed_ms>=fixed_until &&
+          !expired.within_window && expired.after.physics.valid && expired.after.binding &&
+          producer.onboard_paired==1,
+          "boundary completion crossing fixed window remains explicit despite fresh copied physics");
+    reset();onboard_effect=7;invoke();
+    check(producer.onboard_count==1 && !producer.onboard[0].within_window &&
+          producer.onboard_paired==1,"late return stays explicit and cannot qualify current continuity");
+    for(unsigned effect:{6u,9u}) {
+        reset();onboard_effect=effect;invoke();
+        check(!producer.onboard_count && producer.onboard_started==1 && !producer.onboard_paired,
+              "replaced or closed epoch leaves entry unpaired without cross-capture attribution");
+    }
+    reset();cleanup_proof={};invoke();
+    check(producer.onboard_count==1 && !producer.onboard[0].before.physics.valid &&
+          !producer.onboard[0].physics_continuous,"missing original physics does not discard graph or invent a clock");
+    reset();producer.onboard_count=producer.onboard.size();invoke();
+    check(producer.onboard_count==producer.onboard.size() && producer.dropped==1 &&
+          producer.onboard_paired==1,"onboard fixed buffer loss is explicit and bounded");
+    reset();put(asset,0,std::array<std::uint32_t,4>{1,2,3,4});invoke();
+    check(!producer.onboard_count && !producer.onboard_started,"unselected graph creates no onboard claim");
+    reset();
+    for(unsigned i=0;i<18;++i)invoke();
+    producer.until=0;producer.drained=producer.count;producer.actors_drained=producer.actor_count;
+    producer.factories_drained=producer.factory_count;producer.blendspaces_drained=producer.blendspace_count;
+    producer.launches_drained=producer.launch_count;
+    drain_producers();
+    check(producer.pending && producer.onboard_drained==16 && producer.onboard_count==18,
+          "capture cannot end before its bounded onboard drain is complete");
+    drain_producers();
+    check(!producer.pending && producer.onboard_drained==18 && producer.onboard_started==producer.onboard_paired &&
+          producer.dropped==0,"final onboard drain preserves paired and loss counts before end");
+    onboard_read_fixture::watched=0;onboard_read_fixture::after_read=nullptr;
+    onboard_clock_fixture::offset=0;
+    std::cout<<"OnboardRow host bytes="<<sizeof(OnboardRow)<<"; drain rows use heap storage\n";
+    owner=saved_owner;owner_available=true;cleanup_proof=saved_proof;
+    producer.pending=false;producer.until=0;producer.onboard_count=producer.onboard_drained=0;
+}
+
 }
 namespace dingosdk {
 bool no_bail_skater(NoBailSkater& value) noexcept {value=fixture::owner;return fixture::owner_available;}
@@ -1111,6 +1322,7 @@ int main() {
     cancel();
     check(dingosdk::arcade_mode::stance_pose_probe::cancellations==probe_cancellations,
           "production controller withdrawal cannot cancel an independently owned OFF-only physical probe");
+    fixture::onboard_checks();
     launch_fixture::checks();
     fixture::physical_source_checks();
     std::cout<<fixture::checks<<" native producer adapter checks passed\n";

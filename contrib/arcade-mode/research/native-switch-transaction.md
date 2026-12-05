@@ -4394,5 +4394,36 @@ owned composition ended; that evidence cannot relax production interpretation.
 The frozen 1b24ec60 push/observed-inverse experiment and Core candidate are unchanged.
 Focused strict and ASan/UBSan runs each pass 392936 checks, including 144 new
 cases across both preferred stances, both directions and 30/60/120Hz. Windows
-validation is pending. Production RT remains unavailable and exact-candidate
-native acceptance is pending.
+run 47504059305 passes all 150 preflight and 60 targeted tests for 61c0cb12.
+Production RT remains unavailable and exact-candidate native acceptance is pending.
+
+
+### Outer graph continuity across a native launch
+
+The existing nearest launch-parent observation does not establish whether the
+outer on-board StateFlow keeps the node, child and inherited evaluation basis
+borrowed by the stance owner. The retained source hierarchy places launch below
+that graph, but static ancestry cannot prove runtime continuity. Before adding
+an enabled-mode consumer fixture, the existing development-only producer wrapper
+now records this exact graph on both sides of its original evaluation.
+
+The bounded rows preserve the actual return value, full owner and property-view
+identity, graph and child bindings, inherited mirroring and the original cleanup
+physics receipt. Repeated reads must agree with each other and the initial graph.
+Read completion independently bounds physics freshness and the fixed capture
+window. Unknown or foreign views, owner changes, late returns, unpaired callbacks
+and dropped rows remain explicit. No native write, hook, address, input operation
+or production authority is added.
+
+The actual adapter fixture passes 1104 strict sanitizer checks, including changed
+node/child/basis, torn reads, lost ownership, expired receipts and bounded drains.
+The private checker separately accounts for callback and inter-callback changes.
+These synthetic checks do not establish native graph continuity, an Ollie,
+physical support or safe ownership transfer. The next native reference must join
+the original input and authenticated launch evidence without treating a state
+number as action identity. Windows validation of this recorder is pending.
+
+The already frozen push/observed-inverse trial still uses 1b24ec60 and remains
+first in the Switch queue after Core's exclusive release. A later recorder DLL
+build is deferred until its specific native experiment is needed. Core's
+owner-playtest candidate receives no unverified Switch functionality.

@@ -371,6 +371,21 @@ struct BlendspaceRow {
     bool local_view{};
     StateFlowScope parent{};
 };
+struct OnboardBoundary {
+    std::uint64_t read_completed_ms{};
+    std::optional<NativeStateFlowObservation> graph;
+    std::optional<NativeStateFlowMirrorBinding> binding;
+    NoBailSkater owner{};
+    NativeInputFrame physics{};
+    bool owner_current{},local_view{},graph_stable{},binding_stable{};
+};
+struct OnboardRow {
+    std::uint64_t epoch{},invocation{},before_ms{},after_ms{};
+    std::uintptr_t context{},native_result{};
+    float delta{};
+    OnboardBoundary before{},after{};
+    bool within_window{},binding_unchanged{},physics_continuous{};
+};
 struct ProducerCapture {
     std::mutex mutex;
     std::atomic<std::uint64_t> until{},dropped{};
@@ -400,6 +415,9 @@ struct ProducerCapture {
     std::uint64_t launch_serial{},launch_started{},launch_paired{},launch_foreign{},launch_generation{};
     bool launch_retired{};
     std::uint64_t stateflow_invocation{};
+    std::array<OnboardRow,1024> onboard{};
+    std::size_t onboard_count{},onboard_drained{};
+    std::uint64_t onboard_started{},onboard_paired{},onboard_unattributed{};
 } producer;
 // Preserve the native return register as well as its arguments. Nothing here
 // invokes the setter except the original game invocation being observed.
@@ -675,25 +693,111 @@ std::uintptr_t observe_actor_factory(std::uintptr_t secondary,std::uintptr_t out
 }
 using BlendspaceEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,float,std::uintptr_t);
 BlendspaceEvaluate original_blendspace_evaluate{};
+bool same_onboard_graph(const NativeStateFlowObservation& a,const NativeStateFlowObservation& b) noexcept {
+    return a.controller==b.controller && a.asset==b.asset && a.child==b.child &&
+        a.view==b.view && a.guid==b.guid && a.mirrored==b.mirrored;
+}
+OnboardBoundary onboard_boundary(std::uintptr_t controller,std::uintptr_t context,std::uint64_t now) noexcept {
+    OnboardBoundary out;
+    const auto read=[](auto at,auto& value){return memory::peek(at,value);};
+    out.graph=read_native_stateflow(read,producer.owner.base,controller,context);
+    std::uintptr_t model{};
+    out.owner_current=no_bail_skater(out.owner) && out.owner==producer.owner &&
+        read(out.owner.core+animation::model,model) && model==producer.model;
+    out.local_view=out.owner_current && out.graph && out.graph->view==model+animation::model_state;
+    if(out.graph && out.graph->guid==stance_graph_guid) {
+        // Keep foreign matching graphs as raw observations. Supplying their
+        // actual view authenticates shape, never local ownership or mutation.
+        out.binding=read_native_stateflow_mirror_binding(read,producer.owner.base,controller,
+            context,out.graph->view,stance_graph_guid);
+        const auto repeated=read_native_stateflow_mirror_binding(read,producer.owner.base,controller,
+            context,out.graph->view,stance_graph_guid);
+        out.binding_stable=out.binding && repeated && *out.binding==*repeated &&
+            out.binding->controller==out.graph->controller && out.binding->asset==out.graph->asset &&
+            out.binding->node==out.graph->child && out.binding->view==out.graph->view &&
+            out.binding->guid==out.graph->guid && out.binding->mirrored==(out.graph->mirrored!=0);
+    }
+    const auto repeated_graph=read_native_stateflow(read,producer.owner.base,controller,context);
+    out.graph_stable=out.graph && repeated_graph && same_onboard_graph(*out.graph,*repeated_graph);
+    // This is an optional original-physics receipt, not a new animation clock.
+    // Missing publication or lock contention stays unavailable.
+    std::unique_lock lock(physics_mutex,std::try_to_lock);
+    if(lock.owns_lock() && out.owner_current && cleanup_proof.inspected) {
+        const auto& frame=cleanup_proof.observed;
+        if(frame.valid && frame.owner==NativeInputOwner{out.owner.base,out.owner.entity,out.owner.core,out.owner.context,out.owner.rig} &&
+           frame.owner_generation && frame.physics_step && now>=frame.sampled_at &&
+           now-frame.sampled_at<=InputTiming::native_sample_lease_ms)out.physics=frame;
+    }
+    if(lock.owns_lock())lock.unlock();
+    NoBailSkater after{};std::uintptr_t model_after{};
+    out.owner_current=out.owner_current && no_bail_skater(after) && after==out.owner &&
+        read(after.core+animation::model,model_after) && model_after==model;
+    out.local_view=out.owner_current && out.local_view;
+    if(!out.owner_current)out.physics={};
+    out.read_completed_ms=GetTickCount64();
+    // The proof can age while the boundary reads run. Retain its raw receipt,
+    // but only mark it available when still fresh after the last read.
+    if(out.physics.valid && (out.read_completed_ms<now ||
+       out.read_completed_ms<out.physics.sampled_at ||
+       out.read_completed_ms-out.physics.sampled_at>InputTiming::native_sample_lease_ms))
+        out.physics.valid=false;
+    return out;
+}
 std::uintptr_t observe_stateflow_evaluate(native_animation_jobs::GraphEvaluate original_stateflow_evaluate,std::uintptr_t controller,std::uintptr_t output,float delta,std::uintptr_t context) {
     if(!producer.until.load(std::memory_order_acquire))return original_stateflow_evaluate(controller,output,delta,context);
-    StateFlowScope current;
+    StateFlowScope current;std::optional<OnboardRow> onboard;
     {
         const PreserveLastError error;
         std::unique_lock lock(producer.mutex,std::try_to_lock);
         if(!lock.owns_lock())producer.dropped.fetch_add(1,std::memory_order_relaxed);
         else if(producer.pending && GetTickCount64()<producer.until.load(std::memory_order_acquire)) {
+            const auto now=GetTickCount64();
+            const auto sample=read_native_stateflow([](auto at,auto& v){return memory::peek(at,v);},producer.owner.base,controller,context);
             NoBailSkater owner{};std::uintptr_t model{};
             if(no_bail_skater(owner) && owner==producer.owner &&
-               memory::peek(owner.core+animation::model,model) && model==producer.model) {
-                const auto sample=read_native_stateflow([](auto at,auto& v){return memory::peek(at,v);},owner.base,controller,context);
-                if(sample)current={producer.epoch,*sample,context,++producer.stateflow_invocation};
+               memory::peek(owner.core+animation::model,model) && model==producer.model && sample)
+                current={producer.epoch,*sample,context,++producer.stateflow_invocation};
+            if(sample && sample->guid==stance_graph_guid) {
+                OnboardRow row;row.epoch=producer.epoch;
+                row.invocation=current.invocation?current.invocation:++producer.stateflow_invocation;
+                row.before_ms=now;row.context=context;row.delta=delta;
+                row.before=onboard_boundary(controller,context,now);
+                // Preserve the matching anchor even if the repeated read lost
+                // the graph; that loss cannot silently remove this callback.
+                if(!row.before.graph)row.before.graph=sample;
+                ++producer.onboard_started;
+                if(!row.before.local_view)++producer.onboard_unattributed;
+                onboard=std::move(row);
             }
         }
     }
     struct Scope {StateFlowScope previous=executing_stateflow;~Scope(){executing_stateflow=previous;}} scope;
     executing_stateflow=current;
-    return original_stateflow_evaluate(controller,output,delta,context);
+    const auto result=original_stateflow_evaluate(controller,output,delta,context);
+    if(onboard) {
+        const PreserveLastError error;
+        std::unique_lock lock(producer.mutex,std::try_to_lock);
+        if(!lock.owns_lock())producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        else if(producer.pending && producer.epoch==onboard->epoch) {
+            auto& row=*onboard;row.native_result=result;row.after_ms=GetTickCount64();
+            row.after=onboard_boundary(controller,context,row.after_ms);
+            row.within_window=row.before_ms<=row.before.read_completed_ms &&
+                row.before.read_completed_ms<=row.after_ms && row.after_ms<=row.after.read_completed_ms &&
+                row.after.read_completed_ms<producer.until.load(std::memory_order_acquire);
+            row.binding_unchanged=row.before.graph_stable && row.after.graph_stable &&
+                row.before.binding_stable && row.after.binding_stable &&
+                row.before.binding && row.after.binding && *row.before.binding==*row.after.binding;
+            row.physics_continuous=row.before.physics.valid && row.after.physics.valid &&
+                launch_physics_continuity(row.before.physics,row.after.physics);
+            ++producer.onboard_paired;
+            if(row.before.local_view && !row.after.local_view)++producer.onboard_unattributed;
+            if(producer.onboard_count<producer.onboard.size())producer.onboard[producer.onboard_count++]=row;
+            else producer.dropped.fetch_add(1,std::memory_order_relaxed);
+        }
+        // A closed/replaced epoch counts this entry as unpaired. Never attach
+        // its return to the next capture or manufacture a completion.
+    }
+    return result;
 }
 using BoolTagEvaluate=std::uintptr_t(*)(std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uintptr_t);
 BoolTagEvaluate original_bool_tag_evaluate{};
@@ -814,6 +918,8 @@ void append_actor(const ActorRow& row) noexcept {
     else producer.dropped.fetch_add(1,std::memory_order_relaxed);
 }
 void drain_producers() noexcept {
+    std::vector<OnboardRow> onboard;
+    std::uint64_t onboard_total{},onboard_unpaired{},onboard_unattributed{};
     std::array<ProducerRow,64> rows{};std::array<ActorRow,64> actors{};
     std::array<FactoryRow,16> factories{};
     std::array<BlendspaceRow,16> blendspaces{};
@@ -839,8 +945,14 @@ void drain_producers() noexcept {
             blendspaces[blendspace_count++]=producer.blendspaces[producer.blendspaces_drained++];
         while(launch_count<launches.size() && producer.launches_drained<producer.launch_count)
             launches[launch_count++]=producer.launches[producer.launches_drained++];
+        const auto onboard_available=std::min<std::size_t>(16,producer.onboard_count-producer.onboard_drained);
+        onboard.reserve(onboard_available);
+        while(onboard.size()<onboard_available)
+            onboard.push_back(producer.onboard[producer.onboard_drained++]);
         ended=!producer.until.load(std::memory_order_acquire) && producer.drained==producer.count &&
-            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count && producer.blendspaces_drained==producer.blendspace_count && producer.launches_drained==producer.launch_count;
+            producer.actors_drained==producer.actor_count && producer.factories_drained==producer.factory_count && producer.blendspaces_drained==producer.blendspace_count && producer.launches_drained==producer.launch_count && producer.onboard_drained==producer.onboard_count;
+        if(ended){onboard_total=producer.onboard_count;onboard_unpaired=producer.onboard_started-producer.onboard_paired;
+            onboard_unattributed=producer.onboard_unattributed;}
         if(ended){launch_total=producer.launch_count;launch_unpaired=producer.launch_started-producer.launch_paired;
             launch_foreign=producer.launch_foreign;launch_bound=producer.launch_enum.has_value();
             producer.launch_enum={};producer.launch_model={};
@@ -961,6 +1073,29 @@ void drain_producers() noexcept {
             row.epoch,row.serial,s.clip_index,s.sample_index,database_guid[0],database_guid[1],database_guid[2],database_guid[3],
             sequence_guid[0],sequence_guid[1],sequence_guid[2],sequence_guid[3]);
     }
+    for(std::size_t i=0;i<onboard.size();++i) {
+        const auto& row=onboard[i];
+        const auto emit=[&](const char* phase,const OnboardBoundary& boundary) {
+            const auto graph=boundary.graph.value_or(NativeStateFlowObservation{});
+            const auto binding=boundary.binding.value_or(NativeStateFlowMirrorBinding{});
+            const auto& physical=boundary.physics;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE ONBOARD BINDING: epoch={} invocation={} phase={} before_ms={} after_ms={} read_completed_ms={} delta={} native_result={} within_window={} graph_known={} graph_stable={} controller={} asset={} entry_child={} view={} guid_words_le={:08x},{:08x},{:08x},{:08x} graph_mirrored={} binding_known={} binding_stable={} binding_unchanged={} context={} node={} child={} child_type={} pipeline={} mirrored={} evaluation_mirrored={} local_view={} owner_current={} owner_base={} owner_entity={} owner_core={} owner_context={} owner_rig={} physics_known={} physics_owner={} physics_owner_base={} physics_owner_core={} physics_owner_context={} physics_owner_rig={} physics_generation={} physics_step={} physics_ms={} physics_state={} physics_airborne={} physics_continuous={} physics_domain=original_cleanup consumer_authority=false physical_completion=unverified.",
+                row.epoch,row.invocation,phase,row.before_ms,row.after_ms,boundary.read_completed_ms,row.delta,row.native_result,row.within_window,
+                boundary.graph.has_value(),boundary.graph_stable,graph.controller,graph.asset,graph.child,graph.view,
+                graph.guid[0],graph.guid[1],graph.guid[2],graph.guid[3],graph.mirrored,
+                boundary.binding.has_value(),boundary.binding_stable,row.binding_unchanged,row.context,
+                binding.node,binding.child,binding.child_type,binding.pipeline,binding.mirrored,binding.evaluation_mirrored,
+                boundary.local_view,boundary.owner_current,boundary.owner.base,boundary.owner.entity,boundary.owner.core,
+                boundary.owner.context,boundary.owner.rig,physical.valid,physical.owner.entity,physical.owner.base,physical.owner.core,
+                physical.owner.context,physical.owner.rig,physical.owner_generation,
+                physical.physics_step,physical.sampled_at,physical.state,physical.airborne,row.physics_continuous);
+        };
+        emit("entry",row.before);emit("exit",row.after);
+    }
+    if(ended)logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE STANCE ONBOARD END: epoch={} rows={} unpaired={} unattributed_callbacks={} consumer_authority=false physical_completion=unverified.",
+        epoch,onboard_total,onboard_unpaired,onboard_unattributed);
     if(ended)logging::log(logging::Level::info,logging::Channel::skater,
         "ARCADE STANCE LAUNCH END: epoch={} rows={} unpaired={} foreign_views={} current_binding={} inherited_enum=unavailable physical_completion=unverified.",
         epoch,launch_total,launch_unpaired,launch_foreign,launch_bound);
@@ -1359,6 +1494,8 @@ bool capture_producers(unsigned milliseconds) noexcept {
     }
     producer.owner=skater;producer.model=model;producer.descriptors=descriptors;
     prepare_launch_binding(skater);
+    producer.onboard_count=producer.onboard_drained=0;
+    producer.onboard_started=producer.onboard_paired=producer.onboard_unattributed=0;
     producer.launch_count=producer.launches_drained=0;
     producer.launch_started=producer.launch_paired=producer.launch_foreign=0;
     producer.count=producer.drained=0;producer.commit_route_attempts=0;
