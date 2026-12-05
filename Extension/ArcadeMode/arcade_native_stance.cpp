@@ -305,6 +305,8 @@ constexpr std::array<std::string_view,4> producer_names{
 struct StateFlowScope {
     std::uint64_t epoch{};
     NativeStateFlowObservation sample{};
+    std::uintptr_t context{};
+    std::uint64_t invocation{};
 };
 thread_local StateFlowScope executing_stateflow;
 struct BoolTagScope {
@@ -397,6 +399,7 @@ struct ProducerCapture {
     std::size_t launch_count{},launches_drained{};
     std::uint64_t launch_serial{},launch_started{},launch_paired{},launch_foreign{},launch_generation{};
     bool launch_retired{};
+    std::uint64_t stateflow_invocation{};
 } producer;
 // Preserve the native return register as well as its arguments. Nothing here
 // invokes the setter except the original game invocation being observed.
@@ -519,6 +522,32 @@ std::optional<NativeInputFrame> launch_physics_sample(std::uint64_t now) noexcep
     producer.launch_generation=frame.owner_generation;
     return frame;
 }
+
+NativeLaunchParentScope launch_parent_scope() noexcept {
+    const auto& current=executing_stateflow;
+    NativeLaunchParentScope out;
+    out.epoch=current.epoch;out.invocation=current.invocation;
+    out.graph=current.sample.controller;out.asset=current.sample.asset;
+    out.context=current.context;out.view=current.sample.view;out.entry_node=current.sample.child;
+    std::memcpy(out.guid.data(),current.sample.guid.data(),out.guid.size());
+    return out;
+}
+NativeLaunchParentObservation launch_parent_sample(const LaunchProbeTicket& ticket,bool entered) noexcept {
+    const auto current=[&] {
+        const auto now=GetTickCount64();
+        if(!ticket.physics_before.valid || !producer.pending || ticket.epoch!=producer.epoch ||
+           ticket.parent_scope.epoch!=ticket.epoch ||
+           now>=producer.until.load(std::memory_order_acquire) ||
+           ticket.parent_scope!=launch_parent_scope() ||
+           (entered && LaunchProbeScope::current()!=&ticket))return false;
+        const auto physics=launch_physics_sample(now);
+        return physics && launch_physics_continuity(ticket.physics_before,*physics);
+    };
+    return read_native_launch_parent([](auto at,auto& value){return memory::peek(at,value);},
+        current,producer.owner.base,ticket.parent_scope,ticket.scope,
+        producer.model+game::build::v20260929::launch_selection::model_view);
+}
+
 bool launch_current(const NativeInputFrame& before,std::uint64_t epoch,NativeLaunchScope scope) noexcept {
     const auto now=GetTickCount64();
     if(!producer.pending || producer.epoch!=epoch || now>=producer.until.load(std::memory_order_acquire))return false;
@@ -658,7 +687,7 @@ std::uintptr_t observe_stateflow_evaluate(native_animation_jobs::GraphEvaluate o
             if(no_bail_skater(owner) && owner==producer.owner &&
                memory::peek(owner.core+animation::model,model) && model==producer.model) {
                 const auto sample=read_native_stateflow([](auto at,auto& v){return memory::peek(at,v);},owner.base,controller,context);
-                if(sample)current={producer.epoch,*sample};
+                if(sample)current={producer.epoch,*sample,context,++producer.stateflow_invocation};
             }
         }
     }
@@ -901,6 +930,20 @@ void drain_producers() noexcept {
         const auto a=row.before.value_or(NativeLaunchPtmObservation{});
         const auto b=row.after.value_or(NativeLaunchPtmObservation{});
         const auto s=row.selection.value_or(NativeLaunchSelectionObservation{});
+        const auto emit_parent=[&](const char* phase,const NativeLaunchParentObservation& parent) {
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE LAUNCH PARENT: epoch={} serial={} phase={} status={} repeated_stable={} interval_stable={} graph_epoch={} invocation={} graph={} graph_asset={} graph_context={} entry_view={} entry_node={} current_view={} current_graph_type={} current_graph_asset={} local_view={} node={} node_type={} node_asset={} node_child={} child_type={} adapter={} adapter_child={} adapter_mapping={} wrapper={} wrapper_type={} wrapper_asset={} tagged_config={} config_asset={} configuration={} configuration_type={} wrapper_child={} ptm={} ptm_asset={} launch_context={} launch_view={} view_parent={} view_root={} node_mirrored={} node_evaluation_mirrored={} wrapper_parity={} candidate_only=true foreign_attribution=false consumer_authority=false.",
+                row.epoch,row.serial,phase,static_cast<unsigned>(parent.status),parent.stable,row.parent_interval_stable,
+                parent.scope.epoch,parent.scope.invocation,parent.scope.graph,parent.scope.asset,parent.scope.context,
+                parent.scope.view,parent.scope.entry_node,parent.graph_view,parent.graph_type,parent.graph_asset,parent.local_view,parent.node,parent.node_type,
+                parent.node_asset,parent.node_child,parent.child_type,parent.adapter,parent.adapter_child,parent.adapter_mapping,
+                parent.wrapper,parent.wrapper_type,parent.wrapper_asset,parent.tagged_config,parent.config_asset,
+                parent.configuration,parent.configuration_type,parent.wrapper_child,parent.launch.ptm,parent.ptm_asset,
+                parent.launch.context,parent.launch.view,parent.view_parent,parent.view_root,
+                parent.node_mirrored,parent.node_evaluation_mirrored,parent.wrapper_parity);
+        };
+        emit_parent("entry",row.parent_before);emit_parent("exit",row.parent_after);
+
         std::array<std::uint32_t,4> database_guid{},sequence_guid{};
         std::memcpy(database_guid.data(),s.database_guid.data(),s.database_guid.size());
         std::memcpy(sequence_guid.data(),s.sequence_guid.data(),s.sequence_guid.size());
@@ -1090,12 +1133,14 @@ LaunchProbeTicket before_launch_evaluate(std::uintptr_t ptm,std::uintptr_t conte
     if(!memory::peek(context+a::evaluation_view,ticket.scope.view)) {
         ticket.status=LaunchProbeStatus::ptm_unavailable;return ticket;
     }
+    ticket.parent_scope=launch_parent_scope();
+    const auto physics=launch_physics_sample(now);
+    if(physics)ticket.physics_before=*physics;
+    ticket.parent_before=launch_parent_sample(ticket,false);
     if(ticket.scope.view!=producer.model+a::model_view) {
         ticket.status=LaunchProbeStatus::foreign_view;++producer.launch_foreign;return ticket;
     }
-    const auto physics=launch_physics_sample(now);
     if(!physics){ticket.status=LaunchProbeStatus::owner_unavailable;return ticket;}
-    ticket.physics_before=*physics;
     ticket.before=read_native_launch_ptm([](auto at,auto& value){return memory::peek(at,value);},
         [&]{return launch_current(*physics,ticket.epoch,ticket.scope);},producer.owner.base,ticket.scope,a::launch_asset_guid);
     ticket.status=ticket.before?LaunchProbeStatus::ready:LaunchProbeStatus::ptm_unavailable;
@@ -1168,6 +1213,9 @@ void after_launch_evaluate(LaunchProbeTicket& ticket,std::uintptr_t context) noe
                 ticket.status=LaunchProbeStatus::selection_unavailable;
         }
     }
+    ticket.parent_after=launch_parent_sample(ticket,true);
+    ticket.parent_interval_stable=ticket.parent_before.stable && ticket.parent_after.stable &&
+        ticket.parent_before==ticket.parent_after;
     classify_launch_observation(ticket);
     ++producer.launch_paired;
     if(producer.launch_count<producer.launches.size())producer.launches[producer.launch_count++]=ticket;

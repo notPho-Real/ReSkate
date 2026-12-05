@@ -2,6 +2,7 @@
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "arcade_native_input_state.h"
 #include "Engine/Game/Skater/native_launch_selection.h"
+#include "Engine/Game/Skater/native_launch_parent_observation.h"
 #include <cmath>
 
 namespace dingosdk::arcade_mode::native_stance {
@@ -15,6 +16,9 @@ struct LaunchProbeTicket {
     std::optional<NativeLaunchPtmObservation> before{},after{};
     std::optional<std::int32_t> current_before{},current_after{};
     std::optional<NativeLaunchSelectionObservation> selection{};
+    NativeLaunchParentScope parent_scope{};
+    NativeLaunchParentObservation parent_before{},parent_after{};
+    bool parent_interval_stable{};
     float delta{};
     unsigned commits{},committed{},unmatched_commits{};
     LaunchProbeStatus status{LaunchProbeStatus::owner_unavailable};

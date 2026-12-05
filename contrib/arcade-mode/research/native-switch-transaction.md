@@ -4142,3 +4142,48 @@ same-millisecond successor ownership, pose/publication caching and exact duplica
 retention, plus backward time and changed same-step context rejection. Receipts:
 S44-physics-same-ms. No interpretation gate, timeout bound, native operation or
 hardware acceptance changed.
+
+
+### Scoped launch parent observations
+
+The development recorder now retains the current StateFlow node and its bounded
+child chain at PTM entry and exit: direct BoardBackwards wrapper, or the supported
+native mirror adapter followed by that wrapper. Both derived-view parent edges
+are observed while their callbacks are live. The original graph context and a
+distinct invocation serial prevent attribution from a prior graph-entry sample.
+Unknown, changed and unavailable shapes remain explicit. Foreign views remain
+unattributed even when a candidate chain repeats unchanged; no inherited enum,
+effective mirroring, persistent stance or consumer authority is inferred.
+
+The actual adapter passes953 ASan/UBSan checks. Independent review verified all14
+supported-image byte windows. The advancement classifier and ordinary-flip
+wrapper are unchanged. Prior recorder source13f3fa5e passes150 Windows preflight
+and60 targeted tests; this extension still requires Windows validation.
+
+### S44 owned push exit and failed return
+
+The exact2c604d07 diagnostic completed one bounded native trial. All251 prior
+rollback sets were preserved plus its own snapshot; original DLL, preference
+files, settings, score assets and plugin metadata were restored, and hardware
+authority was returned to Core before its deadline. No retry occurred.
+
+The first commitment exchanged measured foot lead from-0.344m to+0.314m.
+Owned continuation spans jobs16 through84; speed rose from3.784 to6.105m/s,
+with board/travel cosine above0.999995. Native whole-Push spans jobs21 through84.
+The first idle frame85 reports RidingFakie=true while the paired commitments
+remain present. Its rig target is opposite the initial target. The retained
+profile guard therefore rejects this context; no inverse profile, reverse
+sampling or second commitment occurs. The five-second window ends failed with
+zero dropped observations. All114 native jobs,368 external samples, unknown
+pre-admission rows and failed tail are retained outside the repository.
+
+S43 withdrew at job61 before action exit; S44 demonstrates ownership through
+the entire push. Increasing the timeout alone cannot solve the observed guard
+failure. Physical foot/body change and coherent travel remain positive evidence,
+distinct from unresolved native interpretation and unsuccessful restoration.
+The local root basis remains near its source convention while the composed
+evaluated root and world rig target reverse. The graph mirror operation did run
+successfully; absence of that operation is not the explanation. Node evaluation
+mirroring is a distinct initialization value and cannot be forced to match the
+graph flag. Further work must establish the actual destination frame and native
+consumer contracts, without replacing the physical result with a label.

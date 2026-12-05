@@ -34,9 +34,19 @@ std::uintptr_t fake_evaluate(std::uintptr_t ptm,std::uintptr_t output,float delt
     const float advanced=2.0f;std::memcpy(reinterpret_cast<void*>(ptm+a::tick),&advanced,sizeof(advanced));
     SetLastError(789);return 0x12345678;
 }
+std::uintptr_t expected_graph{},selected_node{};
+std::uintptr_t fake_parent_evaluate(std::uintptr_t graph,std::uintptr_t output,float delta,std::uintptr_t) {
+    fixture::check(graph==expected_graph,"actual graph callback owns selected candidate fixture");
+    std::memcpy(reinterpret_cast<void*>(graph+game::build::v20260929::launch_parent::graph_child),&selected_node,sizeof(selected_node));
+    return native_flip::evaluate(expected_ptm,output,delta,expected_context);
+}
+std::uintptr_t fake_unavailable_parent(std::uintptr_t,std::uintptr_t,float,std::uintptr_t) {
+    auto row=before_launch_evaluate(expected_ptm,expected_context,1);
+    LaunchProbeScope scope(row);after_launch_evaluate(row,expected_context);return 0;
+}
 void checks() {
     const auto previous_owner=fixture::owner;
-    std::vector<unsigned char> image_bytes(0x106a600),entity(0x100),core(0x700),context(0x1500),rig(0x5a00),
+    std::vector<unsigned char> image_bytes(0x12a5400),entity(0x100),core(0x700),context(0x1500),rig(0x5a00),
         collection(0x60),component(0x80),animatable(0x100),holder(0x20),model(0x100),provider(0x80),
         graph(0x500),descriptor_bytes(0x180),page(0x900),ptm(0x8980),evaluation(0x20),
         asset_bytes(0x100),database_bytes(0x100),clips(0x20),clip(0x60),sequence_bytes(0x80),result(0x20);
@@ -261,6 +271,168 @@ void checks() {
         fixture::check(previous.before && !replacement.before && producer.launch_retired,
             "original physics epoch break retires cached same-pointer enum binding");
         fixture::check(!begin().before,"retired binding cannot reacquire within the same capture");
+    }
+    reset();
+
+    reset();
+    {
+        namespace parent_layout=game::build::v20260929::launch_parent;
+        std::vector<unsigned char> parent_graph(0x150),parent_asset(0x100),parent_context(0x20),
+            old_node(0xc0),active_node(0xc0),node_asset(0xc0),adapter(0x888),mapping(0x40),
+            wrapper(0x90),wrapper_asset(0x70),config_asset(0x80),configuration(0x60),derived_view(0x40);
+        const auto graph_address=address(parent_graph),parent_asset_address=address(parent_asset)+a::guid_prefix;
+        const auto node_asset_address=address(node_asset)+a::guid_prefix;
+        const auto wrapper_asset_address=address(wrapper_asset)+a::guid_prefix;
+        const auto config_address=address(config_asset)+a::guid_prefix;
+        for(const auto& pin:parent_layout::contracts)put(image_bytes,pin.rva,pin.bytes);
+        put(parent_graph,0,base+parent_layout::graph_type);
+        put(parent_graph,parent_layout::graph_asset,parent_asset_address);
+        put(parent_asset,a::guid_prefix,base+parent_layout::graph_asset_type);
+        auto graph_guid=a::launch_asset_guid;graph_guid[0]^=2;put(parent_asset,0,graph_guid);
+        put(parent_graph,parent_layout::graph_child,address(active_node));
+        put(parent_context,parent_layout::evaluation_view,address(model)+a::model_view);
+        put(active_node,0,base+parent_layout::node_type);
+        put(active_node,parent_layout::node_asset,node_asset_address);
+        put(node_asset,0,parent_layout::node_guid);
+        put(active_node,parent_layout::node_child,address(wrapper));
+        put(wrapper,0,base+parent_layout::wrapper_type);
+        put(wrapper,parent_layout::wrapper_asset,wrapper_asset_address);
+        put(wrapper_asset,a::guid_prefix,base+parent_layout::wrapper_asset_type);
+        put(wrapper_asset,0,parent_layout::wrapper_guid);
+        put(wrapper_asset,a::guid_prefix+parent_layout::asset_config,config_address|a::object_tag);
+        put(config_asset,a::guid_prefix,base+parent_layout::config_asset_type);
+        put(config_asset,0,parent_layout::config_guid);
+        put(configuration,0,base+parent_layout::configuration_type);
+        put(wrapper,parent_layout::wrapper_config,address(configuration));
+        put(wrapper,parent_layout::wrapper_child,address(ptm));
+        put(adapter,0,base+parent_layout::adapter_type);
+        put(adapter,parent_layout::adapter_child,address(wrapper));
+        put(adapter,parent_layout::adapter_mapping,address(mapping));
+        put(adapter,parent_layout::adapter_view+parent_layout::view_parent,address(model)+a::model_view);
+        put(derived_view,parent_layout::view_parent,address(adapter)+parent_layout::adapter_view);
+        const auto activate=[&] {
+            const auto graph=read_native_stateflow([](auto at,auto& value){return memory::peek(at,value);},
+                base,graph_address,address(parent_context));
+            fixture::check(graph.has_value(),"parent fixture graph anchor is readable");
+            executing_stateflow={producer.epoch,*graph,address(parent_context),++producer.stateflow_invocation};
+        };
+        activate();
+        row=evaluate(1,false);
+        fixture::check(row.parent_before.status==NativeLaunchParentStatus::direct_candidate &&
+            row.parent_after.status==NativeLaunchParentStatus::direct_candidate && row.parent_interval_stable,
+            "bounded direct parent chain is stable raw evidence");
+        fixture::check(!row.advanced,"parent shape cannot replace missing native commit");
+        reset();put(active_node,parent_layout::node_child,address(adapter));
+        put(evaluation,a::evaluation_view,address(derived_view));activate();
+        row=evaluate(1,true);
+        fixture::check(row.parent_before.status==NativeLaunchParentStatus::derived_candidate &&
+            row.parent_interval_stable && row.parent_before.adapter==address(adapter) &&
+            row.parent_before.view_parent==address(adapter)+parent_layout::adapter_view &&
+            row.parent_before.view_root==address(model)+a::model_view,
+            "derived candidate retains exact adapter and both view edges");
+        fixture::check(row.status==LaunchProbeStatus::foreign_view && !row.before && !row.current_before &&
+            !row.current_after && !row.advanced && !row.selection,
+            "plausible derived shape never attributes foreign PTM enum selection or advancement");
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        {
+            auto changed=begin();LaunchProbeScope scope(changed);
+            put(wrapper,parent_layout::wrapper_child,address(ptm)+8);
+            after_launch_evaluate(changed,address(evaluation));
+            fixture::check(changed.parent_before.status==NativeLaunchParentStatus::derived_candidate &&
+                changed.parent_after.status==NativeLaunchParentStatus::wrong_ptm && !changed.parent_interval_stable,
+                "changed current child survives as separate raw exit evidence");
+            put(wrapper,parent_layout::wrapper_child,address(ptm));
+        }
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        {
+            auto changed=begin();LaunchProbeScope scope(changed);++executing_stateflow.invocation;
+            after_launch_evaluate(changed,address(evaluation));
+            fixture::check(changed.parent_after.status==NativeLaunchParentStatus::owner_unavailable &&
+                !changed.parent_interval_stable,"same-pointer graph invocation replacement invalidates scope lifetime");
+        }
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        {
+            auto changed=begin();LaunchProbeScope scope(changed);
+            put(derived_view,parent_layout::view_parent,address(model)+a::model_view);
+            after_launch_evaluate(changed,address(evaluation));
+            fixture::check(changed.parent_after.status==NativeLaunchParentStatus::unsupported_view &&
+                !changed.parent_interval_stable,"changed derived view edge is never inferred local");
+            put(derived_view,parent_layout::view_parent,address(adapter)+parent_layout::adapter_view);
+        }
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        {
+            auto changed=begin();LaunchProbeScope scope(changed);
+            put(parent_graph,parent_layout::graph_asset,parent_asset_address+8);
+            after_launch_evaluate(changed,address(evaluation));
+            fixture::check(changed.parent_after.status==NativeLaunchParentStatus::graph_changed &&
+                changed.parent_after.graph_asset==parent_asset_address+8 && !changed.parent_interval_stable,
+                "changed graph asset remains visible beside original scope anchor");
+            put(parent_graph,parent_layout::graph_asset,parent_asset_address);
+        }
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        {
+            const auto scope=launch_parent_scope();
+            const NativeLaunchScope launch{address(ptm),address(evaluation),address(derived_view)};
+            unsigned child_reads{};
+            const auto torn=[&](auto at,auto& value) {
+                const bool good=memory::peek(at,value);
+                if constexpr(std::is_same_v<std::remove_cvref_t<decltype(value)>,std::uintptr_t>)
+                    if(at==address(wrapper)+parent_layout::wrapper_child && ++child_reads==2)value+=8;
+                return good;
+            };
+            const auto value=read_native_launch_parent(torn,[]{return true;},base,scope,launch,address(model)+a::model_view);
+            fixture::check(value.status==NativeLaunchParentStatus::changed && !value.stable,
+                "reader refuses a torn child chain without mutating native memory");
+            const auto saved=image_bytes[parent_layout::contracts[0].rva];
+            image_bytes[parent_layout::contracts[0].rva]^=1;
+            fixture::check(begin().parent_before.status==NativeLaunchParentStatus::contract_mismatch,
+                "wrong supported-build byte window refuses parent candidate");
+            image_bytes[parent_layout::contracts[0].rva]=saved;
+        }
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        put(active_node,parent_layout::node_child,address(mapping));
+        put(mapping,0,base+parent_layout::wrapper_type+8);
+        row=evaluate(1,false);
+        fixture::check(row.parent_before.status==NativeLaunchParentStatus::unknown_child &&
+            row.parent_before.node_child==address(mapping) &&
+            row.parent_before.child_type==base+parent_layout::wrapper_type+8,
+            "unknown child runtime type is retained without traversing arbitrary shapes");
+        put(active_node,parent_layout::node_child,address(adapter));
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        {
+            const auto before_graph=parent_graph,before_node=active_node,before_adapter=adapter,
+                before_wrapper=wrapper,before_view=derived_view;
+            row=evaluate(1,false);
+            fixture::check(parent_graph==before_graph && active_node==before_node &&
+                adapter==before_adapter && wrapper==before_wrapper && derived_view==before_view,
+                "candidate reader never mutates graph node adapter wrapper or view");
+        }
+        reset();put(evaluation,a::evaluation_view,address(derived_view));
+        put(parent_graph,parent_layout::graph_child,address(old_node));
+        expected_graph=graph_address;selected_node=address(active_node);
+        expected_ptm=address(ptm);expected_result=address(result);expected_context=address(evaluation);
+        put(page,value_offset,std::int32_t{1});
+        native_flip::original_evaluate=&fake_evaluate;native_flip::original_commit=&fake_commit;
+        executing_stateflow={};SetLastError(123);
+        fixture::check(observe_stateflow_evaluate(&fake_parent_evaluate,graph_address,23,1.0f,address(parent_context))==0x12345678 &&
+            GetLastError()==789,"existing graph wrapper forwards original launch without holding observer lock");
+        const auto& selected=producer.launches[0];
+        fixture::check(selected.parent_before.scope.entry_node==address(old_node) &&
+            selected.parent_before.node==address(active_node) &&
+            selected.parent_before.status==NativeLaunchParentStatus::derived_candidate &&
+            selected.status==LaunchProbeStatus::foreign_view && !selected.advanced && !executing_stateflow.epoch,
+            "fresh nested launch reads node selected after graph entry and restores scope");
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        const auto outer=executing_stateflow;
+        (void)observe_stateflow_evaluate(&fake_unavailable_parent,0,23,1.0f,address(parent_context));
+        fixture::check(producer.launches[0].parent_before.status==NativeLaunchParentStatus::unavailable_scope &&
+            executing_stateflow.invocation==outer.invocation,
+            "unavailable nested graph suspends parent attribution and restores prior scope");
+        reset();put(evaluation,a::evaluation_view,address(derived_view));activate();
+        --executing_stateflow.epoch;
+        fixture::check(begin().parent_before.status==NativeLaunchParentStatus::owner_unavailable,
+            "old graph capture cannot attach to a replacement launch epoch");
+        executing_stateflow={};
     }
     reset();
     auto a_frame=cleanup_state.correlate(GetTickCount64(),{base,address(entity),address(core),address(context),address(rig)},sample);
