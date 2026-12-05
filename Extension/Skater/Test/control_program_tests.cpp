@@ -2915,6 +2915,40 @@ int main(){
         program::release("test");output=grind_button;
         check(!program::mask(0,output) && output==grind_button,"rail OFF restores original stock controller");
     }
+    for(unsigned rate:{30u,60u,120u})for(bool late_listener:{false,true})for(bool same_ms:{false,true})
+    for(const auto action:{program::Action::rail_align,program::Action::rail_nose,program::Action::rail_tail}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        check(program::configure("test",rail_definition(action),100).empty(),"rail live-gap fixture configures");
+        const input::PadOutput grind_button{0x8000};
+        program::observe(0,up,100,true);program::observe(0,grind_button,101,true);
+        const int expected=action==program::Action::rail_nose?20000:action==program::Action::rail_tail?-20000:0;
+        std::uint64_t at=101;
+        for(unsigned index=0;index<5;++index) {
+            if(!same_ms || !(index%2))at+=(1000u+rate-1)/rate;
+            ++fixture::observed.physics_step;fixture::observed.sampled_at=at;
+            fixture::observed.physics_seconds=1.f/static_cast<float>(rate);
+            if(index==1) {
+                fixture::observed.airborne=false;fixture::observed.rail_family=true;fixture::observed.state=401;
+                ++fixture::observed.contact_generation;++fixture::observed.action_generation;
+            }
+            const auto dispatch=[&] {fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(rate),false});};
+            if(!late_listener)dispatch();
+            fixture::action_published=index==0 || index==4;
+            program::observe(0,grind_button,at,true);auto output=up;program::mask(0,output);
+            check(output.right_y==(fixture::action_published?expected:0) && !output.right_x,
+                "owned rail method resumes after live gaps and emits nothing while uncorrelated");
+            if(late_listener)dispatch();
+            check(program::status("test")->requests==1,"rail gap and duplicate timestamp never repeat the input request");
+        }
+        fixture::action_published=false;
+        program::observe(0,up,at+1,true);auto output=up;program::mask(0,output);
+        check(!output.right_y,"original release still cancels recovered rail pressure");
+        program::observe(0,grind_button,at+2,true);
+        fixture::action_published=true;program::observe(0,grind_button,at+3,true);
+        output=up;program::mask(0,output);
+        check(!output.right_y && program::status("test")->requests==1,
+            "a fresh press during an uncorrelated gap cannot inherit the retired rail owner");
+    }
     program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
     fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;fixture::observed.contacts=0xc000;
     check(program::configure("test",rail_definition(program::Action::rail_tail),100).empty(),"rail publication-order setup");
@@ -2930,7 +2964,7 @@ int main(){
     fixture::listener({fixture::rider,{}, {},fixture::observed,110,1.f/60.f,false});
     published_rail=up;program::mask(0,published_rail);
     check(published_rail.right_y==-20000,"identical later physics listener cannot cancel the admitted rail owner");
-    for(unsigned fault=0;fault<7;++fault) {
+    for(bool live_gap:{false,true})for(unsigned fault=0;fault<7;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         check(program::configure("test",rail_definition(program::Action::rail_tail),100).empty(),"rail cancellation setup");
         const input::PadOutput grind_button{0x8000};
@@ -2942,9 +2976,11 @@ int main(){
         if(fault==4)fixture::observed.sampled_at=1;
         if(fault!=4)fixture::step(110);
         auto conflict=grind_button;if(fault==5)conflict.buttons|=0x4000;
+        fixture::action_published=!live_gap;
         program::observe(0,conflict,fault==4?251:110,fault!=6);
         auto output=up;program::mask(0,output);
         check(!output.right_x && !output.right_y,"owner loss, skipped physics, missing/stale proof, competing actor/input and OFF retire rail pressure");
+        fixture::action_published=true;
     }
     program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
     for(unsigned axes=0;axes<16;++axes) {
