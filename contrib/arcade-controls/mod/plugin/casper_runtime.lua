@@ -92,6 +92,38 @@ function Runtime:sample(row,view)
     if self.phase.phase=="manual" then self:withdraw() end
 end
 function Runtime:poll(status,prefix,view)
+    -- A client action read can miss correlation between original publications.
+    -- Retain only an already owned phase backed by recent original physics;
+    -- this path advances no animation, claims no input and renews no writer.
+    local phase=self.phase
+    local prior_native=phase.context and phase.context.native
+    if prior_native and phase.previous and phase.previous.owner_episode==prior_native.owner_episode
+        and not later(prior_native.step,phase.previous.step) then prior_native=phase.previous end
+    local balance=status.balance
+    local original=prefix and prefix.capture
+    local controls=original and original.controls
+    local now=prefix and prefix.observed_at
+    local held=if prior_native and now then context(prior_native,now,balance,view,original) else nil
+    local captured_native=original and original.context
+    local captured_agrees=not captured_native or not captured_native.valid
+        or (held and captured_native.owner_episode==prior_native.owner_episode
+            and captured_native.request_flags==prior_native.request_flags
+            and Policy.supported(context(captured_native,now,balance,view,original)))
+    if phase.phase~="manual" and prefix and prefix.current and not prefix.current.valid
+        and prior_native and phase.context and prior_native.valid
+        and prior_native.owner_episode==phase.context.native.owner_episode
+        and prior_native.request_flags==phase.context.native.request_flags
+        and held and Policy.supported(held) and captured_agrees
+        and original and original.known and controls and controls.available
+        and original.at<=now and now-original.at<=150
+        and bit32.band(controls.buttons,0x1330)==0
+        and balance and balance.holding and balance.supported and not balance.releasing
+        and balance.episode==phase.context.manual_episode
+        and balance.input_sequence==phase.context.manual_input_sequence
+        and (balance.direction>0)==(phase.context.manual_pose=="nose_manual")
+        and view and view.active and phase.animation.controlled_frame(phase.ticket) then
+        return true
+    end
     local c=context(prefix and prefix.current,prefix and prefix.observed_at,
         status.balance,view,prefix and prefix.capture)
     local prior=self.phase.phase

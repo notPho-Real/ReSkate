@@ -17,6 +17,7 @@ for _,hz in {30,60,120} do
     local stops,drag_writes,drag_releases,turns=0,0,0,0
     local drag,ready=false,false
     local conflicts=0
+    local client_gap=false
     local animation={
         game_clips=function() return nil,"loading" end,info=function() error("not loaded") end,
     mirror=function() error("not loaded") end,begin_contact=function() error("no physical contact") end,
@@ -40,7 +41,9 @@ for _,hz in {30,60,120} do
     }
     local function later(a,b) return #a>#b or (#a==#b and a>b) end
     local function prefix()
-        return {capture=original,current=native,origin=native,observed_at=now,tail=tail,
+        local current=table.clone(native)
+        if client_gap then current.valid=false end
+        return {capture=original,current=current,origin=native,observed_at=now,tail=tail,
             sequence="0",cursor=tail,at=0,claimed=false,released=false,
             release_sequence="0",release_at=0,lost=false}
     end
@@ -119,16 +122,46 @@ for _,hz in {30,60,120} do
             release_origin=table.clone(native),direction=0})
         return tail
     end
+    local function publication_gap()
+        local saved_native,saved_original,saved_now=native,original,now
+        local held_ticket,held_phase,elapsed,count,writes=ticket,game.casper.phase.phase,
+            game.casper.phase.elapsed,#claims,drag_writes
+        for _,capture_gap in {false,true} do
+            native=table.clone(saved_native);native.valid=false
+            original=table.clone(saved_original);original.context=table.clone(saved_native)
+            original.context.valid=not capture_gap
+            for callback=1,3 do
+                -- Several client callbacks may observe the same physical step.
+                now=saved_now
+                game:poll()
+                assert(game.active,game.failure)
+                assert(ticket==held_ticket and game.casper.phase.phase==held_phase,
+                    "an unavailable client action must not destroy an authenticated Casper phase")
+                assert(game.casper.phase.elapsed==elapsed and #claims==count and drag_writes==writes,
+                    "publication gaps neither advance animation nor claim input or renew physical drag")
+            end
+        end
+        native,original,now=saved_native,saved_original,saved_now
+    end
     tick();tick()
     assert(ready and not ticket and not drag,"prepared balance alone does not play or drag")
     local first=press(14);tick();local last=press(15);tick()
     assert(ticket and game.casper.phase.phase=="entry" and drag and #claims==2)
+    publication_gap()
     assert(claims[1]==first and claims[2]==last)
     local elapsed=game.casper.phase.elapsed
     assert(game:poll()=="normal" and game.casper.phase.elapsed==elapsed,
         "extra client callbacks cannot advance the original physics clock")
     for _=1,math.ceil(hz*.5) do tick() end
     assert(game.casper.phase.phase=="hold" and game:balance().active)
+    publication_gap()
+    local original_ticket=ticket
+    client_gap=true
+    for _=1,3 do tick() end
+    assert(ticket==original_ticket and game.casper.phase.phase=="hold",
+        "fresh original physics can continue an owned hold before client action publication")
+    client_gap=false
+    tick()
     for _,control in {16,17} do
         original.controls=table.clone(original.controls)
         original.controls.triggers=if control==16 then 1 else 2
@@ -145,6 +178,7 @@ for _,hz in {30,60,120} do
     local flip_first=press(14);tick();local flip_last=press(14);tick()
     assert(game.casper.phase.phase=="flip_exit" and claims[#claims-1]==flip_first
         and claims[#claims]==flip_last)
+    publication_gap()
     for _=1,hz do tick() end
     assert(game.casper.phase.phase=="manual" and not ticket and not drag and game:balance().active)
     local entry_credit,flip_credit=0,0
@@ -171,8 +205,47 @@ for _,hz in {30,60,120} do
     assert(game:balance().trick=="Casper")
     press(14);tick();press(15);tick()
     assert(game.casper.phase.phase=="direct_exit" and not drag)
+    publication_gap()
     for _=1,hz do tick() end
     assert(not ticket and not drag and game:balance().active and game:balance().trick==nil)
+    for _,fault in {"expired","clock","unknown","controls","future_input","stale_input",
+        "launch","episode","input","pose","support","holding","release","meter","inactive",
+        "player","captured_owner","captured_flags","captured_support","live_owner"} do
+        press(14);tick();press(15);tick()
+        assert(ticket and drag)
+        local saved_native,saved_original,saved_balance,saved_now=native,original,balance,now
+        local saved_frame=animation.controlled_frame
+        native=table.clone(native);native.valid=false
+        original=table.clone(original);original.controls=table.clone(original.controls)
+        original.context=table.clone(original.context)
+        balance=table.clone(balance);status.balance=balance
+        local view=game:balance()
+        if fault=="expired" then now+=151;original.at=now
+        elseif fault=="clock" then now-=1
+        elseif fault=="unknown" then original.known=false
+        elseif fault=="controls" then original.controls.available=false
+        elseif fault=="future_input" then original.at=now+1
+        elseif fault=="stale_input" then original.at=now-151
+        elseif fault=="launch" then original.controls.buttons=0x1000
+        elseif fault=="episode" then balance.episode="99"
+        elseif fault=="input" then balance.input_sequence="99"
+        elseif fault=="pose" then balance.direction=1
+        elseif fault=="support" then balance.supported=false
+        elseif fault=="holding" then balance.holding=false
+        elseif fault=="release" then balance.releasing=true
+        elseif fault=="meter" then view.position=0/0
+        elseif fault=="inactive" then view.active=false
+        elseif fault=="player" then animation.controlled_frame=function() return nil end
+        elseif fault=="captured_owner" then original.context.owner_episode="99"
+        elseif fault=="captured_flags" then original.context.request_flags=0x40
+        elseif fault=="captured_support" then original.context.contacts=0
+        elseif fault=="live_owner" then native.valid=true;native.owner_episode="99" end
+        assert(game.casper:poll(status,prefix(),view))
+        assert(not ticket and not drag,"a publication gap cannot hide cancellation: "..fault)
+        native,original,balance,now=saved_native,saved_original,saved_balance,saved_now
+        status.balance=balance;animation.controlled_frame=saved_frame
+        tick()
+    end
     -- OFF during an owned hold releases the player, reservation and drag.
     press(14);tick();press(15);tick()
     assert(ticket and drag)
