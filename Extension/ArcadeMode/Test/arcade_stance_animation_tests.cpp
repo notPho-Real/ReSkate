@@ -132,7 +132,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     f.current.animation_root_frame->local_x={1,0,0};
     f.current.animation_root_frame->local_y={0,1,0};
     f.current.animation_root_frame->local_z={0,0,1};
-    bool graph_mirrored=false,motion_changed=false;std::uint64_t job_serial=1;
+    bool graph_mirrored=false,motion_changed=false,off_unsettled=false;std::uint64_t job_serial=1;
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
         const auto native=[&](bool fresh) {
@@ -165,6 +165,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 if(retained_motion==7)std::swap(f.current.physical.left_foot,f.current.physical.right_foot);
                 if(retained_motion==8)f.current.physical.left_foot[1]+=.2f;
             }
+            if(off_unsettled)std::swap(f.current.physical.left_foot,f.current.physical.right_foot);
             native_animation_jobs::Job job{port.owner,{0,0,0,0,f.current.owner.animation,0,0,60.f/static_cast<float>(hz)},job_serial++,1};
             NativeStateFlowMirrorBinding binding{0x400000,0x410000,0x420000,0x430000,0,0x440000,
                 job.native.view,stance_graph_guid,graph_mirrored,false,0x450000};
@@ -293,7 +294,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                   "OFF uses the distinct linked cleanup clock without renaming RT or enabling input");
             if(retained_action) {
                 const auto requested_at=f.now;const auto samples=Calls::samples,commits=Calls::commits;
-                if(retained_action>=3) {
+                if(retained_action>=3 && retained_action<=5) {
                     if(retained_action==3)++port.owner.entity;
                     if(retained_action==4)f.current.native.airborne=true;
                     if(retained_action==5)f.current.physical.native_support=false;
@@ -323,6 +324,52 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                     return;
                 }
                 f.current.competing_action=false;
+                native(true);
+                check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                      Calls::samples==samples && Calls::commits==commits,
+                      "action exit starts physical settling without sampling an opposite clip");
+                const auto first_clear_at=f.now;
+                for(unsigned duplicate=0;duplicate<4;++duplicate) {
+                    native(false);
+                    check(port.execution.cancel(input.plan(),f.now,true)==StanceCleanup::pending &&
+                          port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                          Calls::samples==samples && Calls::commits==commits,
+                          "duplicate jobs and OFF polls cannot settle original physics");
+                }
+                check(port.execution.cancel(input.plan(),f.now+75,true)==StanceCleanup::pending &&
+                      port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained,
+                      "elapsed wall time cannot settle a repeated original physics sample");
+                auto settled_from=first_clear_at;
+                if(retained_action>=6) {
+                    const auto push=f.current.push_frame;
+                    if(retained_action==6)f.current.competing_action=true;
+                    else if(retained_action==9)off_unsettled=true;
+                    else f.current.push_frame.reset();
+                    native(true);
+                    check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                          Calls::samples==samples && Calls::commits==commits,
+                          "renewed action, unsettled feet or unavailable push frame resets OFF settling");
+                    if(retained_action==8) {
+                        while(f.now<requested_at+1000 && input.phase()==StanceTransactionPhase::cleanup)native(true);
+                        check(input.phase()==StanceTransactionPhase::faulted &&
+                              Calls::samples==samples && Calls::commits==commits &&
+                              !port.execution.actuator.pose_owner.active(),
+                              "unsettled physical frames cannot extend the first OFF deadline");
+                        return;
+                    }
+                    f.current.competing_action=false;f.current.push_frame=push;off_unsettled=false;
+                    native(true);settled_from=f.now;
+                }
+                while(f.now-settled_from<50) {
+                    check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                          Calls::samples==samples && Calls::commits==commits,
+                          "OFF keeps the source pose throughout the original-physics settling interval");
+                    native(true);
+                }
+                check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::requested &&
+                      port.execution.plan().deadline==requested_at+1000 &&
+                      Calls::samples==samples && Calls::commits==commits,
+                      "fifty milliseconds of successor physics admits return within the first OFF deadline");
             }
             for(unsigned step=0;step<hz && input.phase()==StanceTransactionPhase::cleanup;++step)native(true);
             if(input.phase()!=StanceTransactionPhase::cancelled ||
@@ -354,7 +401,7 @@ int main() {
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
-    for(unsigned action:{1u,2u,3u,4u,5u})scenario(hz,preferred,source,0,0,0,0,action);
+    for(unsigned action:{1u,2u,3u,4u,5u,6u,7u,8u,9u})scenario(hz,preferred,source,0,0,0,0,action);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})

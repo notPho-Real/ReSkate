@@ -24,6 +24,8 @@ private:
     std::uint64_t endpoint_at_{},endpoint_step_{},stable_at_{},stable_step_{};
     std::uint64_t restore_at_{},restore_step_{},cleanup_deadline_{};
     std::optional<std::uint64_t> pending_off_;
+    std::optional<StancePhysicalObservation> off_settled_source_;
+    std::uint64_t off_last_step_{},off_settled_at_{};
     float elapsed_{};
     bool retained_source_{},commit_pending_{},original_returned_{},restoration_transition_{},restored_owned_{},restore_native_after_source_{};
     unsigned foreign_graphs_{};
@@ -59,6 +61,7 @@ private:
     }
     void fail() noexcept {
         phase_=Phase::failed;commit_pending_=false;pending_off_.reset();observation_.cancelled=true;
+        off_settled_source_.reset();off_last_step_=off_settled_at_=0;
         actuator.pose_owner.withdraw();
     }
     bool return_to_native(const StanceTransactionFrame& frame,const StancePoseProfile& previous,
@@ -132,6 +135,7 @@ public:
         if(retained && (owner!=skater_ || !profile_ || plan.source!=profile_->target))return false;
         if(!retained){native_source_=plan.source;pose_generation_=0;}
         cleanup_generation_=cleanup_start_step_=0;
+        off_settled_source_.reset();off_last_step_=off_settled_at_=0;
         plan_=plan;skater_=owner;retained_source_=retained;++commit_serial_;
         previous_profile_=profile_;profile_.reset();if(!retained)binding_.reset();
         level_=graph_job_=last_job_=0;
@@ -329,15 +333,40 @@ public:
            now>=requested_at+1000)return StanceCleanup::unavailable;
         if(plan.serial!=plan_.serial || plan.owner!=plan_.owner)return StanceCleanup::unavailable;
         if(phase_==Phase::restored)return cleanup();
-        if(off && phase_==Phase::retained && latest_.competing_action) {
-            if(!actuator.pose_owner.active() || !current(latest_,now,true,true))
+        if(off && phase_==Phase::retained && (latest_.competing_action || pending_off_)) {
+            if(!actuator.pose_owner.active() || !current(latest_,now,true,true) ||
+               latest_.native.physics_step<off_last_step_)
                 return StanceCleanup::unavailable;
-            // An occupied or unavailable native action cannot admit a return.
-            // Continue the already owned pose; only an original successor can
-            // clear this gate. Repeated OFF requests keep the first deadline.
-            pending_off_=requested_at;return StanceCleanup::pending;
+            // An action's first clear frame can still carry its moving foot.
+            // Keep the existing pose until original successor physics proves
+            // a settled return source; polls never renew the first OFF deadline.
+            pending_off_=requested_at;
+            if(latest_.competing_action) {
+                off_last_step_=latest_.native.physics_step;
+                off_settled_source_.reset();off_settled_at_=0;
+                return StanceCleanup::pending;
+            }
+            if(latest_.native.physics_step==off_last_step_)return StanceCleanup::pending;
+            off_last_step_=latest_.native.physics_step;
+            const auto& physical=latest_.physical;
+            if(!profile_ || physical.leading()!=profile_->target.leading() ||
+               !physical.same_riding_height(plan_.physical_source) ||
+               !latest_.push_frame || !latest_.push_frame->follows(physical.travel_velocity) ||
+               (off_settled_source_ && (!physical.same_board_direction(*off_settled_source_) ||
+                !physical.same_travel_direction(*off_settled_source_) ||
+                !physical.same_motion_target(*off_settled_source_) ||
+                latest_.native.sampled_at<off_settled_at_))) {
+                off_settled_source_.reset();off_settled_at_=0;
+                return StanceCleanup::pending;
+            }
+            if(!off_settled_source_) {
+                off_settled_source_=physical;off_settled_at_=latest_.native.sampled_at;
+                return StanceCleanup::pending;
+            }
+            if(latest_.native.sampled_at-off_settled_at_<StanceTransaction::persistence_ms)
+                return StanceCleanup::pending;
         }
-        pending_off_.reset();
+        pending_off_.reset();off_settled_source_.reset();off_last_step_=off_settled_at_=0;
         if(phase_==Phase::retained && restored_owned_) {
             if(!off)return cleanup();
             // A prior cancellation already settled its source and kept that

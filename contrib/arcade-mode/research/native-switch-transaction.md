@@ -3938,3 +3938,33 @@ RouteC remains selected. A single changed-runtime Windows build is needed to
 test whether the real retained pose settles after push exit and completes its
 authored return inside the existing bound. Production RT and full gameplay
 acceptance remain unavailable.
+
+### Production OFF waits for a settled action exit
+
+The S44 candidate2c604d07 passed full Windows CI47454608116:150 preflight,
+138 integration,60 targeted and the early crash test, plus57 Linux integration
+tests. Exact artifact15906418065 contains DLL82a1cd7b; its797-file source
+fingerprint and manifest match2c604d07. It has not been installed or native
+accepted. Core has exclusive AC25 scheduling priority.
+
+An independent bounded review found no confirmed defect in the S44 controller.
+It found two offline verifier correlations to correct: each motion-target phase
+must use its own physics step, and an idle graph commitment must be joined to
+its exact step/time rather than forbidding later action onset in the same job.
+The corrected verifier passes79 checks and preserves all original physical,
+contact, travel, native-commit and explicit-unattributed evidence requirements.
+
+A separate production review exposed premature OFF return after action exit:
+the first clear sample could still carry a moving foot. Pending OFF now keeps
+its existing native pose until50ms of fresh original physics establishes a
+supported target lead, coherent push frame and stable board/travel/motion target.
+Renewed action or unsettled physical evidence resets this interval. Duplicate
+polls cannot advance it. Ordinary idle OFF and the first1000ms cleanup deadline
+remain unchanged; neither the diagnostic's5000ms bound nor a new request is
+borrowed for cleanup.
+
+The focused regression fails before this correction. Afterward,173234 actual
+animation lifecycle checks and388 actual production-adapter checks pass under
+strict ASan/UBSan. This later OFF change is not in the2c604d07 DLL. Its Windows
+and native validation remain pending. Production RT and unsupported downstream
+consumer authority remain unavailable; Core receives no unverified Switch code.
