@@ -1,4 +1,5 @@
 #include "Engine/Game/Skater/native_orientation.h"
+#include "Engine/Game/Skater/native_launch_selection.h"
 #include "Engine/Game/Skater/native_riding_publication.h"
 #include "Engine/Game/Skater/native_bool_default.h"
 #include "Extension/ArcadeMode/arcade_input_policy.h"
@@ -29,6 +30,7 @@ struct Memory {
         std::memcpy(&value,it->second.data(),sizeof(T));return true;
     }
 };
+#include "native_launch_selection_tests.h"
 void pose_root_rotations() {
     namespace a=game::build::v20260929::native_pose;
     namespace r=game::build::v20260929::pose_root_frame;
@@ -587,6 +589,7 @@ void native_riding_steering_inputs() {
 }
 
 int main(){
+    launch_selection_observations();
     native_riding_steering_inputs();
     native_riding_action_inputs();
     pose_root_rotations();animation_root_frames();

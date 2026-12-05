@@ -4058,3 +4058,31 @@ The actual orientation target passes6802 and actual production adapter574 strict
 ASan/UBSan checks. Independent review found no concrete defect. No new hook,
 write, diagnostic protocol or production gate was added. Windows and native
 validation of these later changes remain pending.
+
+### Passive launch-selection boundary
+
+TrickLaunch.Default wraps the existing ground-trick PTM with the already
+authenticated BoardBackwards configuration. Distinct Ollie/Nollie rows and their
+AnimEndsFakie values do not establish effective launch mirroring. The inspected
+six ordinary sequences have no direct BoardBackwards tag/import; inherited
+child tags and the actual local wrapper still require native observation.
+
+A new unwired read-only helper observes a current callback's PTM identity,
+finite timing and selected database/clip/sequence/key. Nine interior byte
+contracts avoid existing detoured entries. EF2F70 consumes key bit0 through a
+temporary construction-view override; this is selection_mirrored, not final
+pose mirroring or persistent stance. It leaves CurrentFlip, wrapper parity,
+advancement, physical pop end and consumer authority unavailable.
+
+Independent review corrected result+8 to a raw database pointer: native code
+dereferences it without masking. Only clip/sequence object references are
+tagged, and the clip-table address preserves bit2. The table length remains
+unqualified; the helper reads one native-selected slot without inventing a count.
+Its caller must independently authenticate the live temporary callback and local
+owner; a matching PTM path alone is insufficient.
+
+The actual orientation target passes6881 strict ASan/UBSan checks, including
+raw-database bit changes. Independent review found no further concrete defect.
+No runtime hook, flip eligibility, post-pop entry, intent write or diagnostic
+protocol changed. Future observation must use a separate passive scope, never
+the existing lease-gated flip actuator. Windows/native validation is pending.
