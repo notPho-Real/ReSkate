@@ -5,7 +5,7 @@ import unittest
 from bind_levelout_worker import bind as bind_levelout, OLD
 from bind_release_transport import bind as bind_transport
 from release_worker_adapter import jobs, compact_comments, loader_size, LOADER_LIMIT
-from prepare_release_workers import reserve_reset_receipt_time
+from prepare_release_workers import reserve_reset_receipt_time, bind_setup_entry
 
 
 class BindingTests(unittest.TestCase):
@@ -100,6 +100,43 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(result, source.replace('max_seconds=180', 'max_seconds=150'))
         with self.assertRaises(ValueError):reserve_reset_receipt_time(result)
         with self.assertRaises(ValueError):reserve_reset_receipt_time(source+source)
+
+    def test_first_setup_preserves_gameplay_and_following_reset_closes_cancelled_page(self):
+        source = ('try:\n'
+                  ' session.pad.neutral();read_logs(baseline=True)\n'
+                  ' command("arcademode off")\n'
+                  ' command("teleport")\n'
+                  'finally:session.pad.neutral()\n'
+                  'xd("key","--clearmodifiers","Insert")\n')
+        first = bind_setup_entry(source, menu_open=False)
+        following = bind_setup_entry(source, menu_open=True)
+        self.assertEqual(first, source)
+        self.assertEqual(bind_setup_entry(following, menu_open=True), following)
+        with self.assertRaises(ValueError):bind_setup_entry(following, menu_open=False)
+        from types import SimpleNamespace
+        menu = [False]
+        history = []
+        def xd(*args):
+            self.assertEqual(args, ('key', '--clearmodifiers', 'Insert'))
+            menu[0] = not menu[0]
+            history.append(('menu', menu[0]))
+        def command(value):
+            self.assertFalse(menu[0], 'Reset input must not run into the open plugin page')
+            history.append(('command', value))
+        env = dict(session=SimpleNamespace(pad=SimpleNamespace(neutral=lambda: None)),
+                   read_logs=lambda **_: None, xd=xd, command=command,
+                   time=SimpleNamespace(sleep=lambda seconds: self.assertEqual(seconds, .2)))
+        exec(first, env)
+        self.assertTrue(menu[0])
+        # The page/trial closes the page for gameplay and reopens it at cancellation.
+        exec(following, env)
+        self.assertTrue(menu[0])
+        self.assertEqual(history, [('command', 'arcademode off'), ('command', 'teleport'),
+                                  ('menu', True), ('menu', False),
+                                  ('command', 'arcademode off'), ('command', 'teleport'), ('menu', True)])
+        with self.assertRaises(ValueError):bind_setup_entry(source.replace('arcademode off', 'unknown'), True)
+        with self.assertRaises(ValueError):bind_setup_entry(source+source, True)
+        with self.assertRaises(ValueError):bind_setup_entry(following.replace('time.sleep(.2)', 'time.sleep(.4)'), True)
 
     def test_transport_extends_only_two_literal_lists(self):
         source = ("def execute(name,pin):\n assert name in ('ac25_manual_pivot',) and pin\n"

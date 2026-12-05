@@ -43,6 +43,10 @@ Preparation and integration (no DLL rebuild):
    Comment tokens are removed with exact AST and compiled-code equality; strings,
    docstrings and line numbers remain intact. Map-reset's inner watchdog is 150s,
    reserving 30s inside the unchanged 180s outer limit for cleanup and receipt return.
+   The first setup enters from Core-observed gameplay. Later setups close the
+   cancelled plugin page with the retained Insert edge before reset commands;
+   the setup then reopens the page for Plugins/page/trial. Unknown setup preambles
+   are refused, including an owned-rail setup without this reviewed entry flow.
    Select scenarios with repeated `--scenario` to omit unavailable fixtures.
 2. Core binds the emitted templates through its existing process/candidate/fixture
    procedure. Unbound tokens are rejected before the adapter sends any input.
@@ -86,13 +90,16 @@ This replay establishes prerequisites, not acceptance of new physical inputs.
 
 The default templates preserve the historical runup. For Core's newer reviewed
 trials, pass `prepare_release_workers.py --worker FIXED_JOB=REVIEWED_FILE` for
-each replacement. Overrides are copied byte-for-byte, parsed and hashed; no
-timing or predicate rewrite is applied. Core must review and bind those exact
+each replacement trial. Overrides keep their timing and predicates, but receive
+the same AST/bytecode-verified comment compaction and final loader preflight.
+They cannot replace setup, lifecycle or package prerequisites, and the Manual
+feedback worker still requires its exact reviewed pin. Core must review and bind those exact
 workers through its existing procedure. In particular, the newer 2.4-second
 stock-push approach needs its corresponding reviewed Level Out gate timings;
 historical template preparation does not establish that approach as native-ready.
-For a compact trial envelope, pass `run_release_workers.py
---compressed-receipt-job ac25_vert_combo_trial` (repeat for other fixed trials).
+Raw JSON is the default, including Core's current 2.4-second stock-push worker.
+Only for a reviewed compact trial envelope, pass `run_release_workers.py
+--compressed-receipt-job FIXED_TRIAL_JOB` (repeat if needed).
 This selects the existing frozen transport's strict decompression checks, and
 does not introduce another decoder or permit arbitrary job names. The offline
 entry-point regression exercises all 49 jobs with mixed receipt modes.

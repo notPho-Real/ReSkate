@@ -27,6 +27,34 @@ def reserve_reset_receipt_time(source):
     return b''.join(lines).decode()
 
 
+def bind_setup_entry(source, menu_open):
+    """Retain gameplay entry first; close the cancelled page before later resets."""
+    # Console Escape closes only the console (overlay_input.cpp), so it cannot
+    # supply this menu transition. Reuse the already reviewed reset's Insert edge.
+    neutral = ast.parse('session.pad.neutral();read_logs(baseline=True)').body
+    close = ast.parse('xd("key","--clearmodifiers","Insert");time.sleep(.2)').body
+    command = ast.parse('command("arcademode off")').body[0]
+    same = lambda left, right: ast.dump(left) == ast.dump(right)
+    candidates = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Try)
+                  and len(node.body) >= 3 and all(same(a, b) for a, b in zip(node.body[:2], neutral))]
+    if len(candidates) != 1:
+        raise ValueError('Unknown retained setup entry')
+    body = candidates[0].body
+    already_closed = len(body) >= 5 and all(same(a, b) for a, b in zip(body[2:4], close))
+    index = 4 if already_closed else 2
+    if not same(body[index], command) or (already_closed and not menu_open):
+        raise ValueError('Setup menu state or reset preamble changed')
+    if not menu_open or already_closed:
+        return source
+    lines = source.splitlines(keepends=True)
+    node = body[index]
+    prefix = lines[node.lineno-1][:len(lines[node.lineno-1])-len(lines[node.lineno-1].lstrip())]
+    lines.insert(node.lineno-1, prefix+'xd("key","--clearmodifiers","Insert");time.sleep(.2)\n')
+    result = ''.join(lines)
+    ast.parse(result)
+    return result
+
+
 def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides=None):
     plan = jobs(scenarios)
     overrides = overrides or {}
@@ -81,6 +109,8 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides
             raise ValueError('Expected the latest reviewed Pivot feedback worker')
         source = raw.decode()
         overridden = job.name in overrides
+        if job.kind == 'setup':
+            source = bind_setup_entry(source, menu_open=job != plan[0])
         if not overridden and job.kind == 'trial' and job.scenario in ('manual_pivot', 'casper_flip'):
             # Accept already-corrected templates only if the erroneous predicate
             # is absent and the known corrected assertion is present.
@@ -116,6 +146,7 @@ def prepare(preparation, observed, output, scenarios, rail_setup=None, overrides
                 'before_comment_compaction_sha256':before_comments,
                 'comment_compaction_ast_and_bytecode_equal':True,
                 'unbound_tokens':sorted(set(re.findall(r'UNBOUND_[A-Z_]+',source))),
+                'setup_entry':('cancelled_plugin_page' if job != plan[0] else 'gameplay') if job.kind=='setup' else None,
                 'requires_owned_rail_receipt':job.scenario=='grind_flip'}
         staged.append((job.name+'.template.py',data,record))
     # Validate all sources before writing anything; never overwrite a differing
@@ -146,7 +177,7 @@ if __name__=='__main__':
     parser.add_argument('--scenario',action='append',choices=SCENARIOS)
     parser.add_argument('--rail-setup',type=Path)
     parser.add_argument('--worker',action='append',default=[],metavar='FIXED_JOB=REVIEWED_FILE',
-                        help='Copy Core’s newer reviewed worker unchanged; it retains every existing acceptance gate')
+                        help='Use Core’s reviewed trial schedule; retain package checks and comment-only compaction')
     args=parser.parse_args()
     overrides={}
     for entry in args.worker:
