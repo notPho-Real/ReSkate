@@ -210,3 +210,103 @@ do
         "a later qualified prefix retains the original quick tap without a new edge")
 end
 print("Landing-before-setup journal prefix checks passed")
+
+-- A fixed recipe or refused edge has no script-owned setup decision. Its
+-- immutable missing origin must not cancel the whole controller program.
+for _,hz in {30,60,120} do
+    for _,fixed in {false,true} do
+        local h=harness()
+        h:poll(1000)
+        h:edge(12,"1",1001,false)
+        h.rows[12][1].origin.valid=false
+        h.status.decision_dependency="0"
+        h.status.gesture_press=if fixed then "1" else "0"
+        h.status.gesture_delivery=if fixed then "holding" else "idle"
+        assert(h:poll(1000+1000/hz)=="normal" and #h.calls==0
+            and h.input.processed=="1" and h.input.command==nil,
+            "an unowned A with no original context advances without a setup choice")
+        assert(not h.rows[12][1].origin.valid and not h.rows[12][1].claimed,
+            "current context cannot repair or claim the refused original edge")
+        h:edge(12,"2",1040,true)
+        assert(h:poll(1040+1000/hz)=="normal" and #h.calls==0
+            and h.input.processed=="2" and not h.input.released,
+            "a later valid release cannot create a choice for an invalid press")
+        h:edge(12,"3",1080,false)
+        assert(h:poll(1080+1000/hz)=="normal" and #h.calls==1
+            and h.calls[1].press=="3" and h.calls[1].action=="ollie",
+            "the next valid original edge retains controller continuity")
+    end
+end
+do
+    local h=harness()
+    h:edge(12,"1",1001,false);h.rows[12][1].origin.valid=false
+    local value,why=h:poll(1002)
+    assert(value==nil and why=="original input context is unavailable" and #h.calls==0,
+        "missing context for a native script-owned decision still fails closed")
+end
+for _,failure in {"stale","owner","cancelled"} do
+    local h=harness()
+    h:edge(12,"1",1001,false);h:poll(1002)
+    h:edge(12,"2",if failure=="stale" then 1200 else 1003,true)
+    h.rows[12][1].release_origin.valid=false
+    if failure=="owner" then h.rows[12][1].origin.owner_episode="8" end
+    if failure=="cancelled" then h.status.gesture_press="0" end
+    local value,why=h:poll(h.now+1)
+    assert(value==nil and why=="original input context is unavailable" and #h.calls==1,
+        "owned release cannot borrow stale, foreign or cancelled evidence")
+end
+for _,failure in {"current","history","owner"} do
+    local h=harness()
+    h:edge(12,"1",1001,false);h.rows[12][1].origin.valid=false
+    h.status.decision_dependency="0"
+    local read=h.input.read
+    h.input.read=function(control,query)
+        if failure=="current" and query==nil then return nil end
+        if failure=="history" and type(query)=="table" then return {lost=true,sequence="0"} end
+        if failure=="owner" and type(query)=="table" then return nil end
+        if failure=="owner" and control==16 and query==nil then return nil end
+        return read(control,query)
+    end
+    local value,why=h:poll(1002)
+    assert(value==nil and (why=="original input ownership was lost" or why=="original input history was lost")
+        and #h.calls==0,"unowned refusal cannot hide a real current/history/owner read failure")
+end
+print("Unowned original A refusal, next-edge continuity and owned failure checks passed")
+
+do
+    local h=harness()
+    h:edge(12,"1",1001,false);h.rows[12][1].origin.valid=false
+    h:edge(12,"2",1002,true)
+    h:edge(12,"3",1003,false)
+    assert(h:poll(1004)=="normal" and #h.calls==1 and h.calls[1].press=="3"
+        and h.calls[1].through=="3","a refused press cannot block the next edge in the same journal prefix")
+end
+
+do
+    local h=harness()
+    h:edge(12,"1",1001,false);h:poll(1002)
+    h:edge(12,"2",1003,true);h:poll(1004)
+    h.status.gesture_delivery="delivered";h.status.decision_dependency="0"
+    h:poll(1005)
+    assert(#h.calls==1 and h.input.command=="1" and h.input.released,
+        "the completed script-selected Ollie retains its original command")
+    local sent=h.input.sent
+    h:edge(12,"3",1010,false);h.rows[12][2].origin.valid=false
+    h.status.decision_dependency="0";h.status.gesture_delivery="holding"
+    assert(h:poll(1011)=="normal" and #h.calls==1 and h.input.command=="1"
+        and h.input.sent==sent and h.input.processed=="3",
+        "invalid fresh rail A cannot resubmit or replace the completed Ollie choice")
+    h:edge(12,"4",1020,true)
+    assert(h:poll(1021)=="normal" and #h.calls==1 and h.input.command=="1"
+        and h.input.sent==sent and h.input.processed=="4"
+        and h.input.trigger.sequence=="0" and not h.rows[12][2].origin.valid,
+        "fixed rail release creates no setup trigger or repaired origin")
+    h:edge(12,"5",1030,false)
+    assert(h:poll(1031)=="normal" and #h.calls==2 and h.calls[2].press=="5"
+        and h.calls[2].release=="0" and h.calls[2].action=="ollie"
+        and h.input.command=="5" and not h.input.released,
+        "the next fresh original A owns exactly one new script decision")
+    h:edge(12,"6",1040,true);h:poll(1041)
+    assert(#h.calls==2 and h.input.released,"the next owned release does not replay its decision")
+end
+print("Completed Ollie to refused rail A to fresh selected launch continuity passed")

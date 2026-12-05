@@ -83,6 +83,15 @@ function Input:poll(status,prefix)
     end
     table.sort(events,function(a,b) return later(b.sequence,a.sequence) end)
     for _,event in events do
+        -- The journal keeps uncorrelated A edges readable so consumers can
+        -- advance. Without an owned setup decision, refuse that press and
+        -- its release; a later valid frame cannot give either edge authority.
+        if event.control==12 and (not event.receipt.origin or not event.receipt.origin.valid)
+            and self.command~=event.receipt.sequence
+            and (status.gesture_press~=event.receipt.sequence or status.decision_dependency=="0") then
+            self.processed=event.sequence
+            continue
+        end
         if not event.frame or not event.frame.valid then
             -- Ending an already owned A hold creates no new setup choice.
             -- Use only its earlier authenticated frame, never a later native
