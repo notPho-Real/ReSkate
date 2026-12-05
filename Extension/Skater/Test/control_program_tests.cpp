@@ -18,6 +18,7 @@ using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
 bool actor_permitted{},request_allowed=true,action_published=true,native_ready=true;
+std::uint64_t control_checked_at{};
 const char* binding_refusal{};
 std::uint64_t session{},next_session{},next_ticket{};
 unsigned requests{},bail_calls{},bail_cancellations{};
@@ -44,7 +45,7 @@ void step(std::uint64_t now,unsigned rate=60,bool wipeout=false) {
 }
 skater_control::ActionDelivery delivery;
 void reset_frame(){
-    action_published=true;binding_refusal=nullptr;
+    action_published=true;binding_refusal=nullptr;control_checked_at=0;
     observed={};observed.valid=observed.flip_known=observed.airborne=true;
     observed.owner={1,2,3,4,5};observed.owner_generation=observed.contact_generation=observed.action_generation=1;
     observed.physics_step=1;observed.sampled_at=100;observed.state=201;observed.mode=2;
@@ -144,7 +145,15 @@ Current current() noexcept {
     }
     return result;
 }
-ControlFrames control_frames(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
+ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_control::Sample) noexcept {
+    if(fixture::control_checked_at) {
+        if(at>fixture::control_checked_at || fixture::control_checked_at-at>150)return {};
+        skater_control::View view;view.publish(fixture::observed);
+        skater_control::Sample live{true,fixture::observed.state,fixture::observed.mode};
+        live.words[0]=fixture::observed.stance_and_push;live.words[1]=fixture::observed.contacts;
+        const skater_control::Owner key{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        return {view.binding_owner_proof(fixture::control_checked_at,key,live),view.correlate(at,key,live),nullptr};
+    }
     return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
@@ -347,7 +356,8 @@ void air_stick_cases() {
     // Exercise the production recognizer/mask with both listener orderings;
     // only a previously admitted physical hold may survive the gap.
     for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})
-    for(bool prepared:{false,true})for(bool late_listener:{false,true})for(unsigned gaps:{1u,2u,3u}) {
+    for(bool prepared:{false,true})for(bool late_listener:{false,true})for(unsigned gaps:{1u,2u,3u})
+    for(bool publication_leads:{false,true}) {
         prepare();skater_control::State native;
         const auto publish=[&](std::uint64_t at,unsigned phase,bool dispatch=true) {
             skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
@@ -366,15 +376,18 @@ void air_stick_cases() {
         std::uint64_t at=110;
         for(unsigned gap=0;gap<gaps;++gap) {
             at+=(1000u+hz-1)/hz;
-            publish(at,prepared?100:201,!late_listener);
+            const auto published_at=at+(publication_leads?1u:0u);
+            publish(published_at,prepared?100:201,!late_listener);
+            fixture::control_checked_at=publication_leads?published_at:0;
             fixture::action_published=false;program::observe(0,pad,at,true);
             auto out=pad;program::mask(0,out);
             check(out.left_x==pad.left_x && out.left_y==pad.left_y,
                 "uncorrelated capture supplies no native spin or preparation output");
             check(!(out.buttons&(1u<<side)),"owned shoulder remains masked across publication gap");
-            if(late_listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+            if(late_listener)fixture::listener({fixture::rider,{},{},fixture::observed,published_at,1.f/static_cast<float>(hz),false});
             fixture::action_published=true;
         }
+        fixture::control_checked_at=0;
         at+=(1000u+hz-1)/hz;pad.buttons=static_cast<std::uint16_t>(1u<<side);
         publish(at,201,!late_listener);program::observe(0,pad,at,true);
         if(late_listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
@@ -388,7 +401,8 @@ void air_stick_cases() {
         program::release("stick");out=pad;
         check(!program::mask(0,out) && out==pad,"OFF restores stock input after recovered spin");
     }
-    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(unsigned fault=0;fault<9;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(unsigned fault=0;fault<9;++fault)
+    for(bool publication_leads:{false,true}) {
         prepare();skater_control::State native;
         const auto publish=[&](std::uint64_t at,unsigned phase) {
             skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
@@ -408,14 +422,38 @@ void air_stick_cases() {
         if(fault==7)publish(120,301);
         if(fault==8)program::release("stick");
         const auto gap_at=fault==6?262u:121u;
+        if(publication_leads) {
+            publish(gap_at+1,fault==2?100:fault==7?301:201);
+            fixture::control_checked_at=gap_at+1;
+        }
         program::observe(0,fault==5?std::optional<input::PadOutput>{}:pad,gap_at,fault!=4);
         auto out=pad;program::mask(0,out);
         check(out.left_x==321 && out.left_y==-123,"gap never supplies uncorrelated stick output");
-        fixture::action_published=true;fixture::rider={1,2,3,4,5};
+        fixture::action_published=true;fixture::rider={1,2,3,4,5};fixture::control_checked_at=0;
         publish(gap_at+1,201);program::observe(0,pad,gap_at+1,true);
         out=pad;program::mask(0,out);
         check(out.left_x==321 && out.left_y==-123,
             "new gap edge, release, landing, owner/focus/input loss, stale frame, rail or OFF cannot revive a held spin");
+    }
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u}) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase) {
+            skater_control::Sample s{true,phase,0};s.words[1]=phase==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},s,{true,-1,6},false,1.f/static_cast<float>(hz));
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(100,100);check(program::configure("stick",config(),100).empty(),"future preparation expiry configures");
+        input::PadOutput pad{};pad.left_x=321;program::observe(0,pad,100,true);
+        pad.buttons=static_cast<std::uint16_t>(0x1000u|(1u<<side));
+        publish(110,100);program::observe(0,pad,110,true);
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        publish(250,100);program::observe(0,pad,250,true);
+        publish(300,100);fixture::control_checked_at=300;
+        program::observe(0,pad,299,true);auto output=pad;program::mask(0,output);
+        check(output.left_x==321,"future original publication cannot emit preparation output");
+        fixture::control_checked_at=0;publish(362,201);program::observe(0,pad,362,true);
+        output=pad;program::mask(0,output);
+        check(output.left_x==321,"future original publication does not renew the original preparation timestamp");
     }
     for(const char* profile:{"melon","nosegrab"}) {
         prepare();skater_control::State native;

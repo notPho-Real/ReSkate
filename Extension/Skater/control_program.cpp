@@ -109,7 +109,7 @@ skater_control::Frame captured_binding{};
 // Same original capture as the output packet; never repoll older native history in mask().
 bool captured_push_contact{};
 struct AirStickHold {
-    std::uint64_t sequence{},prepared_at{},flight{};
+    std::uint64_t sequence{},prepared_at{},flight{},correlated_at{};
     skater_control::Frame origin{};
     bool active{},prepared{};
 };
@@ -1623,6 +1623,28 @@ void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) n
         const auto& original=presses.get(binding.control);
         const bool source=original.press.sequence && !original.released &&
             (captured.pad.buttons&(1u<<binding.control));
+        if(!action.valid && hold.active && current.sampled_at>now) {
+            // The observer can publish after the physical packet's timestamp
+            // but before its owner check. This newer original frame supplies
+            // cancellation facts only: do not advance preparation or flight.
+            const bool same=source && original.press.sequence==hold.sequence &&
+                current.valid && current.owner==hold.origin.owner &&
+                current.owner_generation==hold.origin.owner_generation &&
+                current.air_departure==hold.origin.air_departure &&
+                current.physics_step>=hold.origin.physics_step && current.sampled_at-now<=150 &&
+                hold.correlated_at<=now && now-hold.correlated_at<=150 && !current.rail_family;
+            const bool ground=!hold.flight && stick_ground(current) &&
+                current.airborne_episode==hold.origin.airborne_episode;
+            const bool air=stick_air(current) && (hold.flight?
+                current.airborne_episode==hold.flight:
+                hold.prepared && now>=hold.prepared_at && now-hold.prepared_at<=binding.preparation_ms &&
+                current.sampled_at-hold.prepared_at<=binding.preparation_ms &&
+                hold.origin.airborne_episode!=UINT64_MAX &&
+                current.airborne_episode==hold.origin.airborne_episode+1 &&
+                current.airborne_started_at>=hold.prepared_at);
+            if(!same || (!ground && !air))hold.active=false;
+            continue;
+        }
         const bool valid=source && stick_frame(current,now) && original.press.origin.valid &&
             original.press.origin.owner==current.owner &&
             original.press.origin.owner_generation==current.owner_generation &&
@@ -1665,6 +1687,7 @@ void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) n
             } else if(!hold.prepared || now<hold.prepared_at ||
                       now-hold.prepared_at>binding.preparation_ms)hold.active=false;
         } else hold.active=false;
+        if(hold.active && action.valid)hold.correlated_at=action.sampled_at;
     }
 }
 void apply_air_sticks(input::PadOutput& output) noexcept {
