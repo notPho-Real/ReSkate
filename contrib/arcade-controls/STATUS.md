@@ -1,6 +1,51 @@
 # Arcade Controls integration status
 
-## Current regression — AC24, 2026-12-04
+## Current regression — AC25, 2026-12-04
+
+**Not owner-ready. Accepted AC23 Wallplant and Casper evidence is preserved.**
+Historical C++ gameplay remains OFF; all trials use the standalone Luau plugin.
+
+Runtime source `38de7b60446ad1e7758692ac5658b40751018291`;
+[development CI 47455919277 passed](https://github.com/notPho-Real/ReSkate/actions/runs/47455919277):
+178 Windows tests and targeted/platform/package checks passed. Full consolidated
+integration remains outstanding. DLL SHA-256
+`a92e74c3a24b8e31bdeb1ced4be54ff46454288acd1052e7e290d1e453e27d48`,
+50,412,032 bytes; runtime artifact 15906791332, Deck artifact 15906312019.
+Installer SHA-256
+`90d40a20cb8604e0642fe6059e73d488932f3b7aa7d567607903c467bbfdb5e5`.
+Public gameplay package remains the AC23 package identified below.
+
+* **Source correction confirmed in game:** the previously interrupted owned
+  Pivot now completes. A 3.437-second physical Manual preceded original RT.
+  Native completion measured board 189.16°, hips 169.28°, physical support true,
+  no rejection; independent observations measured 189.99° / 172.99°.
+  The same Manual episode continued for 1.730 seconds (66 samples).
+* **Full compound chain remains unverified:** private TURN and balance logging
+  exceeded the plugin's 50-lines/second limit. Missing balance telemetry stopped
+  the feedback runner before Ollie/Flip. This is an instrumentation interruption,
+  not evidence that the physical Pivot failed. All 7,919 controller records were
+  retained, with zero drops. An earlier complete 7,529-record trial also stopped
+  in runner feedback before completion evidence.
+* **Observer correction:** a private package bounds TURN/Casper heartbeats and
+  emits completion changes once. At 30/60/120 Hz, simulated rolling output stays
+  below the log limit; gameplay policy and DLL are unchanged. Stopped package
+  replacement preserves both original preference snapshots and observer packages.
+* **Vert prerequisite:** 11,198/11,198 controller records retained, zero drops.
+  The first approach gate withheld RT/A/X because stock pushing reached only
+  4.03 m/s on flat ground. P50 reached 9.27 m/s and the rising transition with
+  its historical movement implementation. A standalone stock-push run-up is
+  being corrected; no landing-Revert gameplay conclusion follows from this trial.
+* **Hardware:** current game and launcher closed normally for observer
+  replacement; candidate DLL remains installed under exclusive Core authority.
+  Final rollback has not yet occurred. No hardware handoff is authorized.
+
+Next: finish the Pivot → Ollie → ascending Flip → native bank line with reliable
+telemetry, then the complete vert line and remaining Level Out, grind, Casper Flip,
+stance/camera and lifecycle regressions. No physical threshold was relaxed.
+
+Pivot follow-up receipt SHA-256: `ea5106fa64d9d916a25b77be837c7d5a291fd719288804fee498575a81a4c83c`.
+
+## Previous regression — AC24, 2026-12-04
 
 **Not owner-ready. AC23 Wallplant and Casper acceptance remains preserved.**
 AC24 exercised the standalone Manual/Pivot chain on the same green
