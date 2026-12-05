@@ -19,6 +19,7 @@ using namespace dingosdk;
 NoBailSkater rider{1,2,3,4,5};
 skater_control::Frame observed;
 bool actor_permitted{},request_allowed=true,action_published=true,native_ready=true;
+bool use_frame_reader{};
 const char* binding_refusal{};
 std::uint64_t session{},next_session{},next_ticket{};
 unsigned requests{},bail_calls{},bail_cancellations{};
@@ -45,7 +46,7 @@ void step(std::uint64_t now,unsigned rate=60,bool wipeout=false) {
 }
 skater_control::ActionDelivery delivery;
 void reset_frame(){
-    action_published=true;binding_refusal=nullptr;
+    action_published=true;binding_refusal=nullptr;use_frame_reader=false;
     observed={};observed.valid=observed.flip_known=observed.airborne=true;
     observed.owner={1,2,3,4,5};observed.owner_generation=observed.contact_generation=observed.action_generation=1;
     observed.physics_step=1;observed.sampled_at=100;observed.state=201;observed.mode=2;
@@ -145,7 +146,14 @@ Current current() noexcept {
     }
     return result;
 }
-ControlFrames control_frames(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
+ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_control::Sample) noexcept {
+    if(fixture::use_frame_reader) {
+        skater_control::View view;view.publish(fixture::observed);
+        skater_control::Sample sample{true,fixture::action_published?fixture::observed.state:0u,fixture::observed.mode};
+        sample.words[0]=fixture::observed.stance_and_push;sample.words[1]=fixture::observed.contacts;
+        const skater_control::Owner key{owner.base,owner.entity,owner.core,owner.context,owner.rig};
+        return {view.binding_owner_proof(at,key,sample),view.correlate(at,key,sample),nullptr};
+    }
     return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
@@ -560,6 +568,61 @@ void air_motion_cases() {
               "alignment yields to OFF, explicit cancel, actor, landing and owner loss; query retirement cannot replay or cancel submitted motion");
         if(held)check(held->expires==2625 && held->motion.request.normal==request.normal,
                       "alignment lifetime starts at native submission and never renews");
+    }
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<15;++fault) {
+        auto request=prepare();air_writer_fault=0;air_writer_calls=0;fixture::use_frame_reader=true;
+        request.normal={.8f,.6f,0};request.angular_rate=2.5f;request.alignment_ms=2500;
+        check(program::queue_air_motion("flight",request,120).empty(),"alignment gap cancellation fixture queues");
+        program::execute_air_motion(3,125,air_writer);
+        check(program::air_alignment(5,4,126).has_value(),"negative starts from submitted alignment");
+        const auto original=fixture::observed;
+        auto at=130u;
+        fixture::action_published=false;
+        if(fault==0)++fixture::observed.owner_generation;
+        if(fault==1){fixture::observed.contacts=0x4000;++fixture::observed.contact_generation;}
+        if(fault==2)++fixture::observed.action_generation;
+        if(fault==3)++fixture::observed.mode_generation;
+        if(fault==4)++fixture::observed.airborne_episode;
+        if(fault==5)fixture::gesture_permitted=false;
+        if(fault==6){at=2625;fixture::step(at,hz);program::observe(0,trigger,at,true);}
+        if(fault==7)at=220; // Existing original controller lease expires at100ms.
+        if(fault==8){program::observe(0,trigger,200,true);at=262;} // Original physics is152ms old.
+        if(fault==9)++fixture::observed.selection_object;
+        if(fault==10){fixture::observed.airborne=false;fixture::observed.state=100;}
+        if(fault==11)program::release("flight");
+        if(fault==12)program::cancel_air_motion("flight",at);
+        if(fault==13)fixture::observed.sampled_at=500;
+        if(fault==14)++fixture::rider.entity;
+        check(!program::air_alignment(5,4,at),"real cancellation or expired ownership supplies no alignment during a live gap");
+        fixture::observed=original;fixture::rider={1,2,3,4,5};
+        fixture::gesture_permitted=fixture::action_published=true;
+        fixture::step(at+1,hz);program::observe(0,trigger,at+1,true);
+        check(!program::air_alignment(5,4,at+1),"correlation recovery cannot resurrect invalidated transfer alignment");
+        check(air_writer_calls==1,"alignment cancellation never repeats native motion submission");
+    }
+    for(unsigned hz:{30u,60u,120u})for(bool late_listener:{false,true})for(unsigned gaps:{1u,2u,3u}) {
+        auto request=prepare();air_writer_fault=0;air_writer_calls=0;fixture::use_frame_reader=true;
+        request.normal={.8f,.6f,0};request.angular_rate=2.5f;request.alignment_ms=2500;
+        check(program::queue_air_motion("flight",request,120).empty(),"alignment gap fixture queues");
+        program::execute_air_motion(3,125,air_writer);
+        check(program::air_alignment(5,4,126).has_value(),"alignment gap starts from submitted owned motion");
+        std::uint64_t at=126;
+        for(unsigned index=0;index<gaps;++index) {
+            at+=(1000u+hz-1)/hz;
+            ++fixture::observed.physics_step;fixture::observed.sampled_at=at;
+            fixture::observed.physics_seconds=1.f/static_cast<float>(hz);
+            const auto dispatch=[&] {fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});};
+            if(!late_listener)dispatch();
+            fixture::action_published=false;program::observe(0,trigger,at,true);
+            check(!program::air_alignment(5,4,at),"uncorrelated action never supplies a physical alignment target");
+            if(late_listener)dispatch();
+        }
+        fixture::action_published=true;at+=(1000u+hz-1)/hz;
+        fixture::step(at,hz);program::observe(0,trigger,at,true);
+        const auto resumed=program::air_alignment(5,4,at);
+        check(resumed && resumed->expires==2625 && resumed->motion.request.sequence==request.sequence,
+            "same owned transfer alignment resumes after bounded live publication gaps without renewing expiry");
+        check(air_writer_calls==1,"alignment recovery never resubmits the original native motion");
     }
     {
         auto request=prepare();air_writer_fault=0;

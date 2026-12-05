@@ -1345,8 +1345,14 @@ std::optional<AirAlignment> air_alignment(std::uintptr_t rig,std::uintptr_t cont
     if(!alignment.expires)return std::nullopt;
     const auto& request=alignment.motion.request;
     NoBailSkater owner{};const auto observed=frame(now,owner);
-    if(now>=alignment.expires || !same_air_motion(alignment.motion.frame,observed.action) ||
+    if(now>=alignment.expires || !same_air_motion(alignment.motion.frame,observed.binding) ||
        motion_authority_refusal(request.binding,request.cancel_controls&~(1u<<request.control),observed.binding,owner,now)) {
+        alignment={};return std::nullopt;
+    }
+    // Original physics can revoke this already submitted lease during a live
+    // publication gap, but missing correlation supplies no physical target.
+    if(!observed.action.valid)return std::nullopt;
+    if(!same_air_motion(alignment.motion.frame,observed.action)) {
         alignment={};return std::nullopt;
     }
     if(owner.rig!=rig || owner.context!=context)return std::nullopt;
