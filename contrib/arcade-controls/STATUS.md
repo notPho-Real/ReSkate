@@ -26,7 +26,84 @@ Full integration CI passed for `5d4041d8`; changed-candidate native verification
 is in progress below. No AC26 result is attributed to these new source changes. Historical C++
 gameplay remains OFF, and physical admission thresholds are unchanged.
 
-## Current regression — AC29, 2026-12-05
+## Current regression — AC30, 2026-12-05
+
+**Not owner-ready; AC30 closed and exactly restored.** Exact source
+`c3a91cf2ed103e5451d9397aa4f6b4ad302fd3f1` passed
+[full integration CI 47509771735](https://github.com/notPho-Real/ReSkate/actions/runs/47509771735).
+The installed and mapped DLL is
+`e6d8b0abcdff66df8ed5d6258fb6fe169352af93540f3ffa7c6c01f7720855d9`
+(50,417,152 bytes). The experimental installer SHA-256 is
+`6bdb9e5cbcdbeff0f896ada827ff942f83bda53015742d23e8bd90058af84777`.
+The unchanged standalone observer package `801fb8ea1c48770d16d313798ac79cca06428af0c5697adda213723965a0259d`
+is loaded; historical C++ gameplay remains OFF.
+
+* **Ordinary LB rotation still fails on this exact candidate.** The original
+  edge retains the same mode-change refusal (64); all **100 held packets**
+  return zero LX. Physical board rotation is **−1.648°**, hips **+3.580°**.
+  The physical review retains **44 valid AIR samples**, with no gap above the
+  unchanged 150 ms limit. Source-causal investigation remains separate;
+  the integrated correction is not native-accepted by this result.
+* **Later Flip, landing and bank pass independently.** There are **10 ascending
+  native Flip-2 samples**, reaching **+4.143 m/s**, followed by a four-wheel
+  native riding return at **4.896 s** and **151 supported rows** through
+  **20.891 s** with the same owner. A new **114-point native bank (2 + 112)**
+  transfers from active to previous line and persists in **38 stable
+  observations** before OFF; the previous zero-point line is excluded.
+  These facts do not satisfy the failed half-turn gate.
+* Controller capture is **10,597/10,597**, zero drops, complete ordinals and no
+  runner or score-read errors. All **317 selected-camera observations** are
+  valid, but they precede menu cleanup and do not establish native camera
+  writer restoration. No new OFF-camera acceptance is claimed; accepted
+  AC28/AC29 restoration evidence retains its separate scope.
+
+Native receipt SHA-256:
+`230f26af57155898ea524d86cd3e31373ce241b85fd02d80bd8aed36ae22ac11`.
+* **Actual grind traversal passes only a partial gate.** The independent trace
+  has 13 native 401 and four 403 samples over 0.602 seconds, with 2.608 metres
+  of board travel along the rail and stable physical contact/pose snapshots.
+  Sampled video shows the two-truck grind and subsequent supported rollout.
+  The native line banks **37 new points**, excluding the prior 114-point line,
+  and persists for 48 observations. Controller capture is **10,598/10,598**,
+  zero drops.
+* **Grind-to-pop-to-Flip fails.** The second A edge reaches the native controller,
+  but Luau stops the entire program because its original input context is
+  unavailable. The physical owner stays unchanged. After two masked packets,
+  the remaining 61 A packets pass through as stock input. No positive upward
+  pop-out or native Flip-2 follows. The narrow plugin correction must refuse
+  an unusable unowned edge without treating it as global ownership loss.
+  Native pop admission remains a separate acceptance gate.
+* **Observation limits remain explicit.** The existing grind verifier checks
+  for an independent grind sample before the controller gate, but the first
+  independent sample arrives 101 ms after that gate; the later physical rail
+  samples above are retained separately, without claiming the strict verifier
+  passed. The exact original A correlation mismatch was not exported, and
+  sampled native shape identity has not been attributed to the owned fixture.
+
+Grind receipt SHA-256:
+`96c9d83fb6c3d3d139e1b13a86ade8ac714524bb43e982c23f4e0203615aa6a4`.
+
+The exact test rail was removed through native editor undo (generation 5,
+revision 7 to 9, absent, editor closed). Normal shutdown and restoration returned
+source `7c2cd2576b468baa6110f87058108fcf71fe6a6a`, DLL
+`02a21a49615e4f8c790b655ac002b35158df9331ddf5b3da220a8a2163fd26d6`.
+Current file identities, sizes, preferences, score pack and plugin metadata
+match the pre-session snapshot. All **258 rollback sets**, including every
+prior set, are intact; the experimental plugin is absent and game/launcher
+processes are stopped.
+
+| Closure evidence | SHA-256 |
+| --- | --- |
+| Owned rail removed | `0dad4c8f8533bd5db1ae9ab7443fd7ebccaf7cac3a712617ce18352235a10af3` |
+| Normal close | `3878d11e4e500e7c661b8890f77ce3c55251551f0d23ea1fd8c53d6a354a78ca` |
+| Exact restoration | `946a73569a6d3bc3c0c7289ff2bc3ee28ca87c179e13a69fcd4040a8b7a87e3d` |
+| Final preservation | `32aa20b376befa9414ba7940a0121d4952eee70ee985135586fa043b91435123` |
+
+Next: correct the own-Ollie shoulder conflict and ordered-input shutdown,
+then validate rotation and grind continuation on one changed development
+candidate. Accepted AC23–AC29 mechanics retain their recorded scope.
+
+## Previous regression — AC29, 2026-12-05
 
 **Not owner-ready; AC29 closed and exactly restored.** The development diagnostic
 from `704c8601`, DLL
@@ -63,7 +140,8 @@ loaded successfully. Historical C++ gameplay remains OFF.
   The correction is not installed or native-accepted yet. It is committed as
   `c3a91cf2ed103e5451d9397aa4f6b4ad302fd3f1`;
   [full integration CI 47509771735](https://github.com/notPho-Real/ReSkate/actions/runs/47509771735)
-  is still pending. No new DLL was installed during AC29.
+  was pending at AC29 closure and has since passed for AC30 above. No new DLL
+  was installed during AC29.
 * **LT Level Out:** original LT reached native action 201 and was exclusively
   claimed for its flight. All **72 clearance probes** passed before native motion
   submission. The physical trace contains **46 AIR samples**, peak height
@@ -133,8 +211,8 @@ before closure (generation 8, revision 10 to 12, then absent). Original source
 were restored, along with exact current files, preferences and plugin metadata;
 the score pack is unchanged and the test plugin is absent. All **257 rollback
 sets**, including every prior set, remain intact. Game and launcher processes
-are stopped and AC29 transport authority is revoked. The pending `c3a91cf2`
-correction has not been installed or native-accepted.
+are stopped and AC29 transport authority is revoked. The `c3a91cf2` correction
+was not installed or native-accepted during AC29; its AC30 result is recorded above.
 
 | Closure evidence | SHA-256 |
 | --- | --- |
