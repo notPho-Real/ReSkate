@@ -2,6 +2,44 @@
 
 ## Current regression — AC25, 2026-12-04
 
+### Follow-up checkpoint — same runtime, quieter observer
+
+* Observer package \`5ba0d7e4d1a09aa0c0f1ca354ef0ba5646756ffec4639ea951dad27111b2d3ef\`
+  is installed with the same DLL. Removing its two private logging blocks
+  reproduces exact AC23 gameplay modules; the other 38 files are unchanged.
+* The fresh-process Manual attempt stopped at entry, before RT/A/X. Original
+  input matched the prior successful gesture, but output ended after 236 ms.
+  Capture retained all **10,598** records; no logging-limit warning occurred.
+* A generic source defect was reproduced: an unavailable live action read
+  erased recent native push recovery. The correction preserves that bounded
+  evidence; genuine original invalidity, owner changes and expiry still cancel.
+* The longer stock-push run-up achieved genuine vert flight and native return.
+  Landing RT qualified and delivered the correct Revert actuator trajectory,
+  but output ended at **156 ms**, before crossing/completion. Independent board
+  and hips measurements reject a physical 180; all **11,196** records retained.
+* A second production regression reproduces cancellation of an already admitted
+  supported turn across a live-action publication gap. The fix extends the same
+  authenticated original-frame contract already used by physical Pivot. Neither
+  fix changes physics thresholds, admission or missing-action acknowledgement.
+  Both regressions fail before their respective fixes; **96,877** production
+  checks pass after both. Exact native causation remains an inference pending
+  changed-candidate confirmation. Source through \`9a67f6fa\` awaits Windows/CI.
+* Independent no-trigger return passed its scoped gate: native AIR, supported
+  return, then **153** stable same-owner four-wheel samples over **4.829 s**,
+  max gap 64.7 ms through nominal trial end. All triggers stayed zero; capture
+  **11,196**, zero drops. A later coast collision at 11.119 s is preserved
+  separately and is not claimed as a clean full observation tail.
+* The LT Level Out attempt withheld LT because its slower approach never became
+  airborne. All **11,198** records retained; original physics stayed state100.
+  This establishes neither Level Out failure nor acceptance. Identical RT is
+  withheld pending a reliably qualified takeoff.
+
+Core retains exclusive hardware authority. The original observer package and
+preference snapshot remain archived; a distinct snapshot protects the current
+observer installation. Final rollback is still pending. Next: build the two
+related corrections together, confirm Manual/Revert continuation, and complete
+independent Level Out, rotation, grind, Casper Flip and lifecycle gates.
+
 **Not owner-ready. Accepted AC23 Wallplant and Casper evidence is preserved.**
 Historical C++ gameplay remains OFF; all trials use the standalone Luau plugin.
 
