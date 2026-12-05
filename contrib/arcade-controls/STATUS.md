@@ -50,11 +50,39 @@ loaded successfully. Historical C++ gameplay remains OFF.
   This trial does not add bank acceptance: two non-atomic score-array reads
   changed during sampling. That observation limitation does not establish a
   gameplay banking defect; the accepted AC27 transactions retain their scope.
-* A narrow original-edge admission correction is under implementation. It
-  must preserve strict general action correlation and immutable input history,
-  prove actor/conflict ownership at the physical edge, and emit no steering
-  until a current native frame confirms the same jump. No correction is
-  installed or native-accepted yet.
+* The narrow original-edge admission correction is now source-integrated.
+  It preserves strict general action correlation and immutable input history,
+  proves actor/conflict ownership at the physical edge, and emits no steering
+  until a current native frame confirms the same jump within the original
+  150 ms deadline. Release, ownership/conflict loss and contradictory native
+  observations cancel the pending claim. Production tests pass **98,901**
+  release and **99,522** development checks; actual observer tests pass **194**
+  in both configurations, under warnings-as-errors and ASan/UBSan. These include
+  the retained AC29 publication sequence and both shoulders at 30/60/120 Hz.
+  The correction is not installed or native-accepted yet.
+* **LT Level Out:** original LT reached native action 201 and was exclusively
+  claimed for its flight. All **72 clearance probes** passed before native motion
+  submission. The physical trace contains **46 AIR samples**, peak height
+  **6.115 m**, then a four-wheel return at **5.116 s** and **192 consecutive**
+  native riding rows. Capture completed **11,198/11,198**, zero drops.
+  This establishes input admission and supported return, not a horizontal-level
+  pose or an exposed final native actuator acknowledgement. A later offboard
+  state begins **6.146 s after supported return**; the whole coast is not accepted.
+* **Explicit LT-tap Nollie:** LT alone remained grounded across **22 physical
+  samples**. Subsequent A charge/release executed native Nollie **16**, then X
+  executed native Nollie Kickflip **17** while rising at **4.100 m/s**. The same
+  owner returned to supported riding at **2.689 s** and remained there for all
+  **184 subsequent samples**. The authoritative native score banked a new
+  **15 points** before OFF; the previous 118-point bank was excluded. Original
+  controller capture completed **10,598/10,598**, zero drops. No synthetic trick
+  request substituted for the physical LT/A/X sequence.
+
+LT Level Out receipt SHA-256:
+`49eb6f331dc14f2a31d061bff8a128bee5e88082c8ff38c4bc8201435faf67c7`.
+Nollie receipt SHA-256:
+`649d6d168be24f46b0e31f4596fa1cdad6880b3b402653f6312190cfc29f8df1`.
+These native results belong to the installed `704c8601` diagnostic DLL above,
+not to the newly integrated shoulder correction.
 
 Diagnostic receipt SHA-256:
 `4585b3586fe43fa8493d11585bca3651d6507fd7a772b8456768953e2516f6a6`.

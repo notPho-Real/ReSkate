@@ -114,8 +114,10 @@ bool captured_push_contact{};
 struct AirStickHold {
     std::uint64_t sequence{},prepared_at{},flight{};
     skater_control::Frame origin{};
-    bool active{},prepared{};
+    bool active{},prepared{},pending_mode{};
 };
+void check_pending_sticks(const skater_control::Frame&,std::uint64_t) noexcept;
+void check_pending_observation(const control_observer::ControlFrames&,std::uint64_t) noexcept;
 std::array<AirStickHold,8> air_sticks;
 #if defined(DINGOSDK_DEV_TOOLS)
 unsigned rejected_shoulder_edges{};
@@ -718,6 +720,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // Configuration may bind the frame after the observer publishes it but
     // before its listener dispatch completes. That same frame neither revokes
     // a new owner nor advances playback for a second time.
+    check_pending_sticks(current,current.sampled_at);
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
@@ -766,6 +769,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     else if((current.stance_and_push&0x40u) && owned_push_recent(current.sampled_at))
         push_native_at=current.sampled_at;
     if(push_handoff && !(current.stance_and_push&0x40u))push_cleared=true;
+    check_pending_sticks(current,current.sampled_at);
     if(!gesture_playback.busy() && !pending_decision.active && !launch_live)return;
     if(!actor::permits_gesture(session,rider)){cancel_gesture();return;}
     if(air_gesture) {
@@ -1065,6 +1069,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
+    check_pending_observation(observed,now);
     // Report expiry even while physics is paused; a client tick never executes
     // the queued write or restores the physical input claim.
     if(air_motion_pending.load(std::memory_order_relaxed) && now>=air_motion.request.valid_until) {
@@ -1644,22 +1649,72 @@ bool stick_air(const skater_control::Frame& current) noexcept {
 bool stick_ground(const skater_control::Frame& current) noexcept {
     return !current.airborne && (current.state==100 || current.state==103);
 }
-bool stick_owner() noexcept {
+bool stick_owner(const skater_control::Frame& proof) noexcept {
     bool owned_grab{};
     if(grab_input.active) {
         const auto& origin=grab_input.origin;
-        owned_grab=same_grab_flight(origin,captured.origin) &&
+        owned_grab=same_grab_flight(origin,proof) &&
             grabs::continues(grab_service,rider,origin.airborne_episode,
                 {origin.owner_generation,origin.contact_generation,origin.action_generation},
                 {origin.airborne_episode,origin.air_departure});
         const auto native=grabs::controls(grab_service,rider,origin.airborne_episode,gesture_tick);
         if(!owned_grab || native.selector() || native.transition)return false;
     }
-    return stick_air(captured.origin)?
+    return stick_air(proof)?
         actor::permits_air_steering(session,rider,ticket,owned_grab):
         actor::permits_gesture(session,rider);
 }
-void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) noexcept {
+bool mode_edge_proof(const control_observer::ControlFrames& observed,std::uint64_t at) noexcept {
+    const auto& origin=observed.correlation.observed;
+    const auto& live=observed.live;
+    return !observed.action.valid && observed.binding.valid &&
+        observed.correlation.mismatches==skater_control::Correlation::mode_changed &&
+        stick_frame(origin,at) && stick_air(origin) && origin.state==200 && origin.mode==0 &&
+        origin.flip_known && origin.selection_object && origin.selection_generation && origin.mode_generation &&
+        !(origin.stance_and_push&0x40u) && observed.binding==origin &&
+        live.valid && live.state==200 && live.crouch_mode==2 && !(live.words[1]&0xc000u) &&
+        (live.words[0]&0x60u)==origin.stance_and_push;
+}
+bool pending_stick_permitted(const AirStickBinding& binding,const AirStickHold& hold) noexcept {
+    return !grab_conflict(binding.cancel_controls) &&
+        !(captured.pad.buttons&((1u<<8)|(1u<<9))&~(1u<<binding.control)) &&
+        (!balance || !balance->busy()) && !rail_input.active && !reserved_turn.sequence &&
+        !air_motion_pending.load() && !gesture_playback.busy() && !pending_decision.active &&
+        stick_owner(hold.origin);
+}
+bool pending_stick_frame(const AirStickHold& hold,const skater_control::Frame& current,
+        std::uint64_t now) noexcept {
+    const auto& original=hold.origin;
+    return stick_frame(current,now) && stick_air(current) && current.mode==2 &&
+        current.owner==original.owner && current.selection_generation==original.selection_generation &&
+        current.physics_step>original.physics_step && current.sampled_at>=original.sampled_at &&
+        current.airborne_started_known && current.airborne_started_at==original.airborne_started_at &&
+        skater_control::released_jump_continues(skater_control::jump_observation(original),
+            skater_control::jump_observation(current));
+}
+void check_pending_sticks(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
+        auto& hold=air_sticks[index];if(!hold.pending_mode)continue;
+        const auto& binding=program->definition.air_sticks[index];
+        const auto& original=presses.get(binding.control);
+        if(!hold.active || original.press.sequence!=hold.sequence || original.released ||
+           !(captured.pad.buttons&(1u<<binding.control)) || now<original.press.at ||
+           now-original.press.at>150 || !pending_stick_permitted(binding,hold) ||
+           (current.valid && current!=hold.origin && !pending_stick_frame(hold,current,now))) {
+            hold.active=false;hold.pending_mode=false;
+        }
+    }
+}
+void check_pending_observation(const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
+    check_pending_sticks(observed.action,now);
+    for(auto& hold:air_sticks)if(hold.pending_mode &&
+       (observed.action.valid?!pending_stick_frame(hold,observed.action,now):
+        (!mode_edge_proof(observed,now) || observed.correlation.observed!=hold.origin))) {
+        hold.active=false;hold.pending_mode=false;
+    }
+}
+void observe_air_sticks(const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
+    const auto& action=observed.action;
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         const auto& binding=program->definition.air_sticks[index];
         auto& hold=air_sticks[index];
@@ -1670,9 +1725,37 @@ void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) n
         const auto& original=presses.get(binding.control);
         const bool source=original.press.sequence && !original.released &&
             (captured.pad.buttons&(1u<<binding.control));
-        const bool valid=source && stick_frame(current,now) && original.press.origin.valid &&
-            original.press.origin.owner==current.owner &&
-            original.press.origin.owner_generation==current.owner_generation &&
+        if(hold.sequence!=original.press.sequence && !original.press.origin.valid) {
+            hold={};hold.sequence=original.press.sequence;
+            // Only this original edge can claim a bounded mode-publication witness.
+            // The journal stays invalid; later held samples cannot qualify it.
+            if(source && original.press.at==now && (binding.control==8 || binding.control==9) &&
+               mode_edge_proof(observed,now)) {
+                hold.origin=observed.correlation.observed;
+                if(pending_stick_permitted(binding,hold) &&
+                   presses.claim(binding.control,3,original.press.at,now,
+                       [](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);})) {
+                    hold.active=true;hold.pending_mode=true;hold.flight=hold.origin.airborne_episode;
+                }
+            }
+        }
+        if(hold.pending_mode) {
+            check_pending_sticks(action,now);
+            if(!hold.pending_mode)continue;
+            if(action.valid) {
+                if(!pending_stick_frame(hold,action,now)) {hold.active=false;hold.pending_mode=false;continue;}
+                hold.pending_mode=false;
+            } else {
+                if(!mode_edge_proof(observed,now) || observed.correlation.observed!=hold.origin) {
+                    hold.active=false;hold.pending_mode=false;
+                }
+                continue;
+            }
+        }
+        const auto& edge_origin=original.press.origin.valid?original.press.origin:hold.origin;
+        const bool valid=source && stick_frame(current,now) && edge_origin.valid &&
+            edge_origin.owner==current.owner &&
+            edge_origin.owner_generation==current.owner_generation &&
             now>=original.press.at;
         if(!valid) {hold.active=false;continue;}
         if(hold.sequence!=original.press.sequence) {
@@ -1687,7 +1770,7 @@ void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) n
             const bool airborne=stick_air(origin) && stick_air(current) && same;
             if((!preparation && !airborne) || grab_conflict(binding.cancel_controls) ||
                (balance && balance->busy()) || rail_input.active || air_motion_pending.load() ||
-               !stick_owner())continue;
+               !stick_owner(captured.origin))continue;
             if(!presses.claim(binding.control,3,original.press.at,now,
                 [](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);}))continue;
             hold.sequence=original.press.sequence;hold.origin=origin;hold.active=true;
@@ -1715,15 +1798,16 @@ void observe_air_sticks(const skater_control::Frame& action,std::uint64_t now) n
     }
 }
 void apply_air_sticks(input::PadOutput& output) noexcept {
+    check_pending_sticks(captured.origin,physical_at);
     if(!stick_frame(captured.origin,physical_at) ||
        (balance && balance->busy()) || rail_input.active || reserved_turn.sequence ||
        air_motion_pending.load())return;
-    if(!stick_owner())return;
+    if(!stick_owner(captured.origin))return;
     const AirStickBinding* selected_binding{};
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         const auto& binding=program->definition.air_sticks[index];
         const auto& hold=air_sticks[index];
-        if(!hold.active || grab_conflict(binding.cancel_controls))continue;
+        if(!hold.active || hold.pending_mode || grab_conflict(binding.cancel_controls))continue;
         const auto& original=presses.get(binding.control);
         if(original.released || original.press.sequence!=hold.sequence ||
            !(captured.pad.buttons&(1u<<binding.control)))continue;
@@ -1750,7 +1834,6 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
-    expire_turn_reservation(now);
     gesture_observation_current=observed.action.valid;
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
@@ -1768,6 +1851,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         physical->left_trigger,physical->right_trigger};
     const auto digital=input::normalize_controls(raw,now,true,program->definition.gates);
     captured.controls=digital;
+    check_pending_observation(observed,now);
+    expire_turn_reservation(now);
     ++progress.samples;
     const bool continuous=journal.advance(now);
     if(!continuous){clear_locked("original controller timestamp ordering changed");return;}
@@ -1868,7 +1953,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
     if(refresh_balance_input(observed.action,now))return;
     refresh_turn_reservation(observed.action,now);
-    observe_air_sticks(observed.action,now);
+    observe_air_sticks(observed,now);
     auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
         for(const auto& event:journal.events())if(event.sequence==sequence) {
             if(!event.origin.valid)return std::nullopt;

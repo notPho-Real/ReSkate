@@ -14,10 +14,10 @@
 #include <iostream>
 #include <limits>
 namespace fixture {
-#if defined(DINGOSDK_DEV_TOOLS)
 bool diagnostic_active{};
 dingosdk::skater_control::Sample diagnostic_sample{};
 std::uint64_t diagnostic_clock{};
+#if defined(DINGOSDK_DEV_TOOLS)
 std::vector<std::string> shoulder_diagnostics;
 #endif
 using namespace dingosdk;
@@ -154,7 +154,6 @@ Current current() noexcept {
 void report_shoulder_edge(std::string_view message) noexcept {fixture::shoulder_diagnostics.emplace_back(message);}
 #endif
 ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_control::Sample) noexcept {
-#if defined(DINGOSDK_DEV_TOOLS)
     if(fixture::diagnostic_active) {
         skater_control::View view;view.publish(fixture::observed);
         const skater_control::Owner rider{owner.base,owner.entity,owner.core,owner.context,owner.rig};
@@ -164,9 +163,6 @@ ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_c
         result.action=view.correlate(at,rider,result.live,&result.correlation);
         return result;
     }
-#else
-    (void)at;(void)owner;
-#endif
     return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
@@ -364,6 +360,78 @@ void air_stick_cases() {
         publish(4380,201);check(program::configure("stick",config(),4380).empty(),"fresh session after OFF");
         out=deliver(4380);
         check(out.left_x==1234,"activation baselines held controls without inventing a press");
+    }
+
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(unsigned fault=0;fault<25;++fault) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned mode) {
+            skater_control::Sample value{true,200,mode};
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,1,6},false,1.f/static_cast<float>(hz));
+            fixture::diagnostic_sample=value;fixture::diagnostic_clock=at;
+        };
+        const bool recorded=fault==23 || fault==24;
+        const std::uint64_t published=recorded?2878336338:9959,edge_at=recorded?2878336351:9960;
+        publish(published,0);
+        if(recorded) {
+            // Recorded generations/times, with synthetic nonzero same-selection
+            // object6 and actor permission: neither is exposed by the diagnostic.
+            fixture::observed.physics_step=9959;fixture::observed.owner_generation=3;
+            fixture::observed.contact_generation=13;fixture::observed.action_generation=10;
+            fixture::observed.mode_generation=7;fixture::observed.selection_generation=3;
+        }
+        check(program::configure("stick",config(),published).empty(),"mode witness configures");
+        fixture::diagnostic_active=true;input::PadOutput pad{};pad.left_x=1234;
+        program::observe(0,pad,published,true);
+        fixture::diagnostic_sample.crouch_mode=2;fixture::diagnostic_clock=edge_at;
+        if(fault==1)fixture::diagnostic_sample.state=201;
+        if(fault==2)fixture::diagnostic_sample.words[1]=0x4000;
+        if(fault==3)fixture::diagnostic_sample.words[0]=0x20;
+        if(fault==4) {fixture::observed.sampled_at=9961;fixture::diagnostic_clock=9961;}
+        if(fault==5)fixture::observed.selection_object=0;
+        if(fault==6)fixture::gesture_permitted=false;
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        if(fault==7)pad.buttons|=0x300;
+        program::observe(0,pad,edge_at,true);auto out=pad;program::mask(0,out);
+        check(out.left_x==1234,"mode witness never emits at uncorrelated original edge");
+        const auto edge=program::press("stick",side,0,false,edge_at);
+        check(edge && !edge->origin.valid,"generic original press remains invalid");
+        if(!fault)check(!program::press("stick",side,edge->sequence,true,edge_at),"generic consumer cannot claim the retained invalid edge");
+        fixture::gesture_permitted=true;pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        if(!fault || fault==20 || fault==12) {
+            for(unsigned i=1;i<=3;++i) {
+                fixture::diagnostic_clock=edge_at+i;program::tick(edge_at+i,true);
+                program::observe(0,pad,edge_at+i,true);out=pad;program::mask(0,out);
+                check(out.left_x==1234,"repeated pending observations never emit or renew the original deadline");
+            }
+        }
+        if(fault==6)program::observe(0,pad,edge_at,true); // Same timestamp cannot retry a refused edge.
+        if(fault==19) {pad.buttons=0x300;fixture::diagnostic_clock=9961;program::observe(0,pad,9961,true);pad.buttons=static_cast<std::uint16_t>(1u<<side);}
+        if(fault==21) {fixture::observed.sampled_at=9962;fixture::diagnostic_clock=9962;program::tick(9961,true);}
+        if(fault==22) {publish(9961,0);program::tick(9961,true);}
+        if(fault==8) {fixture::gesture_permitted=false;out=pad;program::mask(0,out);fixture::gesture_permitted=true;}
+        if(fault==9) {fixture::gesture_permitted=false;program::tick(9961,true);fixture::gesture_permitted=true;}
+        if(fault==10) {fixture::diagnostic_sample.state=201;fixture::diagnostic_clock=9961;program::tick(9961,true);}
+        if(fault==11) {pad.buttons=0;fixture::diagnostic_clock=9961;program::observe(0,pad,9961,true);}
+        const std::uint64_t when=recorded?2878336362:9960+(fault==12?151:fault==20?150:1000/hz);
+        if(fault==20 || fault==12)publish(10060,2); // Keep physical ownership fresh without confirming input.
+        publish(when,2);
+        if(recorded) {
+            fixture::observed.physics_step=9960;fixture::observed.state=201;
+            fixture::observed.owner_generation=3;fixture::observed.contact_generation=14;
+            fixture::observed.action_generation=11;fixture::observed.mode_generation=8;
+            fixture::observed.selection_generation=3;fixture::diagnostic_sample.state=201;
+            if(fault==24)fixture::observed.flip_id=-1;
+        }
+        if(fault==13)++fixture::observed.selection_generation;
+        if(fault==14)++fixture::observed.air_departure;
+        if(fault==15)++fixture::observed.airborne_episode;
+        if(fault==16)++fixture::observed.action_generation;
+        if(fault==17) {fixture::gesture_permitted=false;fixture::listener({fixture::rider,{},{},fixture::observed,when,1.f/static_cast<float>(hz),false});fixture::gesture_permitted=true;}
+        if(fault==18) {program::cancel_all();check(program::configure("stick",config(),when).empty(),"OFF reacquires independently");}
+        program::observe(0,pad,when,true);out=pad;program::mask(0,out);
+        const bool admitted=!fault || fault==20 || recorded;
+        check(out.left_x==(admitted?(side==8?-31783:31783):1234),"only proven original mode edge confirms before its deadline");
+        fixture::diagnostic_active=false;program::release("stick");
     }
 
 #if defined(DINGOSDK_DEV_TOOLS)
