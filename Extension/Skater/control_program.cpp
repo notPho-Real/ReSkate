@@ -128,10 +128,11 @@ void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t 
         std::any_of(program->definition.air_sticks.begin(),program->definition.air_sticks.end(),
             [&](const auto& value){return value.control==control;});
     // The existing plugin compiler maps context="rail" to required_tags=4.
-    // Restrict A diagnostics to a configured native rail pop and original rail
-    // evidence; a rail rule must not turn every unrelated ground A into a log.
-    const bool rail_pop=control==12 && observed.correlation.observed.valid &&
-        observed.correlation.observed.rail_family &&
+    // Either original rail evidence or the same locked live rail sample can
+    // identify a publication gap; neither grants action admission.
+    const bool rail_pop=control==12 &&
+        ((observed.correlation.observed.valid && observed.correlation.observed.rail_family) ||
+         (observed.live.valid && skater_control::rail_pop_physics_state(observed.live.state))) &&
         std::any_of(program->definition.rules.begin(),program->definition.rules.end(),[](const auto& rule) {
             const auto& pattern=rule.pattern;
             return (rule.action==Action::ollie || rule.action==Action::nollie) &&

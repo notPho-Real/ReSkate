@@ -603,7 +603,7 @@ void air_stick_cases() {
 #endif
 
 #if defined(DINGOSDK_DEV_TOOLS)
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<10;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<13;++fault) {
         prepare();fixture::shoulder_diagnostics.clear();skater_control::State native;
         const auto saved_catalog=fixture::catalog;
         fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>(*saved_catalog);
@@ -619,7 +619,7 @@ void air_stick_cases() {
         if(fault==5)rail.pattern.steps[0].code=14;
         if(fault==6)rail.pattern.steps[0].edge=input::ControlEdge::release;
         if(fault!=2)d.rules.push_back(rail);
-        skater_control::Sample value{true,fault==7?100u:401u,0};
+        skater_control::Sample value{true,(fault==7 || fault>=10)?100u:401u,0};
         fixture::observed=native.observe(1000,{1,2,3,4,5},value,{true,-1,6},false,1.f/static_cast<float>(hz));
         fixture::diagnostic_sample=value;fixture::diagnostic_clock=1000;
         const auto error=program::configure("stick",d,1000);
@@ -633,16 +633,20 @@ void air_stick_cases() {
         if(fault!=1)fixture::diagnostic_sample.crouch_mode=2;
         if(fault==8 || fault==9)fixture::diagnostic_sample.state=402;
         if(fault==8)fixture::diagnostic_sample.crouch_mode=0;
+        if(fault==10 || fault==11)fixture::diagnostic_sample.state=401;
+        if(fault==11)fixture::diagnostic_sample.valid=false;
+        if(fault==12)fixture::diagnostic_sample.state=399;
         const auto at=1000+1000/hz;fixture::diagnostic_clock=at;pad.buttons=0x1000;
         program::observe(0,pad,at,true);
-        const bool logged=fault==0 || fault==8 || fault==9;
-        check(fixture::shoulder_diagnostics.size()==unsigned(logged),"only configured original rail pop with invalid action logs");
+        const bool logged=fault==0 || fault==8 || fault==9 || fault==10;
+        check(fixture::shoulder_diagnostics.size()==unsigned(logged),"only configured rail pop with invalid action logs");
         if(logged) {
             const auto& line=fixture::shoulder_diagnostics.back();
             const auto mask=fault==0?64:fault==8?32:96;
             check(line.starts_with("ARCADE RAIL POP EDGE: control=12 ") &&
                 line.find("mismatches="+std::to_string(mask)+" ")!=std::string::npos &&
-                line.find("state=401 mode=0 ")!=std::string::npos && line.find("rail=1 ")!=std::string::npos &&
+                line.find(fault==10?"state=100 mode=0 ":"state=401 mode=0 ")!=std::string::npos &&
+                line.find(fault==10?"rail=0 ":"rail=1 ")!=std::string::npos &&
                 line.size()<1600 && line.back()=='.',"rail formatter retains actual same-lock mismatch operands");
             const auto original=program::press("stick",12,0,false,at);
             check(original && !original->origin.valid && program::status("stick")->requests==0,
