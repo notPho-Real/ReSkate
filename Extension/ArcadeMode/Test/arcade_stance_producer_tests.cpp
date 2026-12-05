@@ -447,6 +447,63 @@ void physical_source_checks() {
     check(supported.physical.native_support && supported.physical.valid() &&
           !supported.stance_authoritative && !supported.interpretation_authoritative && !available(),
           "actual port joins native board contact and current body ownership without fabricating stance or trick acceptance");
+    // Both contacts are current native wheel records. Enumeration order must
+    // not hide the ground normal behind a simultaneous side contact.
+    const auto saved_contact=contact;
+    auto ground=saved_contact.contacts[0];ground.normal={0,1,0};ground.bone=2;ground.shape.index=102;
+    auto side=ground;side.normal={1,0,0};side.bone=1;side.shape.index=101;
+    for(bool ground_first:{true,false}) {
+        contact.count=2;contact.contacts[0]=ground_first?ground:side;contact.contacts[1]=ground_first?side:ground;
+        ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;
+        observe_physics(owner,landing,true,1.f/60);
+        const auto observed=native_port.frame(owner,landing,landing.sampled_at);
+        check(observed.physical.native_support && observed.board_contact &&
+              observed.board_contact->contact==ground && observed.board_contact->native_count==2 &&
+              observed.board_contact->surface_count==2 && observed.board_contact->observed_step==landing.physics_step &&
+              observed.board_contact->sampled_at==contact.sampled_at &&
+              observed.board_contact->contact_serial==contact.serial &&
+              observed.board_contact->source_serial==contact.source_serial &&
+              !observed.interpretation_authoritative && !observed.verified_consumers && !available(),
+              "support selects the actual aligned native contact in either order without granting RT");
+        auto raw=contact;raw.physics_thread=GetCurrentThreadId();
+        const auto diagnostic=observe_stance_board_contact(raw,owner,landing,1.f/60,GetCurrentThreadId());
+        check(diagnostic && diagnostic->contact==raw.contacts[0] && diagnostic->surface_count==2,
+              "diagnostic observation without a physical board frame retains native enumeration order");
+        const auto selected=observed.board_contact;
+        contact.contacts[0]=contact.contacts[1]=side;
+        for(unsigned duplicate=0;duplicate<3;++duplicate)
+            check(native_port.frame(owner,landing,landing.sampled_at).board_contact==selected,
+                  "polling cannot reselect a supporting contact from changed native memory");
+
+    }
+    for(unsigned fault=0;fault<7;++fault) {
+        contact=saved_contact;contact.count=2;contact.contacts[0]=side;contact.contacts[1]=ground;
+        ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;
+        if(fault==0)contact.contacts[1]=side;
+        if(fault==1)contact.contacts[1].normal={0,std::numeric_limits<float>::quiet_NaN(),0};
+        if(fault==2)++contact.owner.entity;
+        if(fault==3)contact.sampled_at=landing.sampled_at-101;
+        if(fault==4)put(rig_bodies,0,std::uint32_t{0});
+        if(fault==5)contact.contacts[1].identity_valid=false;
+        if(fault==6)contact.sampled_at=landing.sampled_at+1;
+        observe_physics(owner,landing,true,1.f/60);
+        const auto refused=native_port.frame(owner,landing,landing.sampled_at);
+        check(!refused.physical.native_support && !refused.interpretation_authoritative &&
+              !refused.verified_consumers && !available(),
+              "side-only invalid foreign stale future or missing-pose evidence cannot grant native support");
+        if(fault==0 || fault==1 || fault==5)
+            check(refused.board_contact && refused.board_contact->contact==side,
+                  "a non-supporting contact remains an observation without becoming support");
+        if(fault==2 || fault==6)
+            check(!refused.board_contact,"foreign or future contact clocks cannot be reattributed by normal selection");
+        if(fault==3)check(!refused.board_contact || refused.board_contact->sampled_at==contact.sampled_at,
+            "normal selection cannot renew an expired support observation");
+        if(fault==4) {
+            check(!refused.owner.board && !refused.board_contact,"a missing physical pose cannot supply cached support");
+            put(rig_bodies,0,state::rig_body_count);
+        }
+    }
+    contact=saved_contact;
     for(unsigned mask=0;mask<32;++mask) {
         put(joint_enabled,0,static_cast<std::uint8_t>(mask));
         ++landing.physics_step;++landing.sampled_at;landing.flip.step=landing.physics_step;contact.sampled_at=landing.sampled_at;

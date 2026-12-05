@@ -17,6 +17,18 @@ struct StanceBoardContactObservation {
     std::size_t native_count{},surface_count{};
     bool operator==(const StanceBoardContactObservation&) const=default;
 };
+// The same spatial predicate selects a supporting record in the original
+// producer and checks its cached observation later. It does not infer foot contact.
+inline bool stance_board_normal_aligned(const native_contacts::Vec& up,const native_contacts::Vec& normal) noexcept {
+    double dot{},up2{},normal2{};
+    for(unsigned i=0;i<3;++i) {
+        if(!std::isfinite(up[i]) || !std::isfinite(normal[i]))return false;
+        dot+=static_cast<double>(up[i])*normal[i];
+        up2+=static_cast<double>(up[i])*up[i];normal2+=static_cast<double>(normal[i])*normal[i];
+    }
+    return up2>.5 && up2<1.5 && normal2>.5 && normal2<1.5 &&
+        dot>.99*std::sqrt(up2*normal2);
+}
 // An original physics observer can join the same contact receipt while the
 // input program is OFF. This carries its actual clock; it creates no input frame.
 struct StanceContactPhysicsSource {
@@ -26,7 +38,8 @@ struct StanceContactPhysicsSource {
     float seconds{};
 };
 inline std::optional<StanceBoardContactObservation> observe_stance_board_contact(
-        const native_contacts::Snapshot& snapshot,const StanceContactPhysicsSource& source) noexcept {
+        const native_contacts::Snapshot& snapshot,const StanceContactPhysicsSource& source,
+        const std::optional<native_contacts::Vec>& board_up=std::nullopt) noexcept {
     const auto& owner=source.owner;
     if(!owner.base || !owner.entity || !owner.core || !owner.context || !owner.rig ||
        !source.step || source.state!=100 || !source.thread ||
@@ -42,24 +55,31 @@ inline std::optional<StanceBoardContactObservation> observe_stance_board_contact
     result.contact_serial=snapshot.serial;result.source_serial=snapshot.source_serial;
     result.sampled_at=snapshot.sampled_at;result.observed_step=source.step;
     result.physics_thread=source.thread;result.seconds=source.seconds;result.native_count=snapshot.count;
+    bool selected_support{};
     for(std::size_t i=0;i<snapshot.count;++i) {
         const auto& contact=snapshot.contacts[i];
         // Match the existing riding-surface exclusions. A static wheel contact
         // is still not evidence that either physical foot is supported.
         if(contact.bone>=4 || !contact.identity_valid || !contact.static_body || !contact.categories_known ||
            contact.kind==4 || contact.kind==5 || contact.kind==8 || contact.kind==11)continue;
-        if(!result.surface_count)result.contact=contact;
+        const bool supports=board_up && stance_board_normal_aligned(*board_up,contact.normal);
+        // Contact order is native enumeration, not support priority. Prefer an
+        // aligned record only when this original callback supplied its pose.
+        // Otherwise retain the first observation, including its actual normal.
+        if(!result.surface_count || (supports && !selected_support))result.contact=contact;
+        selected_support=selected_support || supports;
         ++result.surface_count;
     }
     return result.surface_count?std::optional{result}:std::nullopt;
 }
 inline std::optional<StanceBoardContactObservation> observe_stance_board_contact(
         const native_contacts::Snapshot& snapshot,const NoBailSkater& owner,
-        const InputNativeContext& native,float seconds,std::uint32_t physics_thread) noexcept {
+        const InputNativeContext& native,float seconds,std::uint32_t physics_thread,
+        const std::optional<native_contacts::Vec>& board_up=std::nullopt) noexcept {
     if(!native.required || !native.fresh(native.sampled_at) || !native.flip.valid ||
        !native.flip.object || native.flip.mode>1 || native.airborne || native.rail_family)return std::nullopt;
     return observe_stance_board_contact(snapshot,{owner,native.physics_step,native.sampled_at,
-                                                  native.flip.state,physics_thread,seconds});
+                                                  native.flip.state,physics_thread,seconds},board_up);
 }
 
 }

@@ -1066,16 +1066,21 @@ void observe_physics(const NoBailSkater& skater,const InputNativeContext& native
     }
     const auto publication=read_native_riding_publication([](auto at,auto& value){return memory::peek(at,value);},
                                                          skater.core,skater.context);
+    // Use only this callback's authenticated physical board frame. Input
+    // polling never selects another contact or fills a missing pose.
+    const std::optional<native_contacts::Vec> support_up=pose?
+        std::optional{native_contacts::Vec{pose->board_reference[4],pose->board_reference[5],pose->board_reference[6]}}:
+        std::nullopt;
     const auto contact=contact_subscription && contact_owner==skater?
         observe_stance_board_contact(native_contacts::riding_support(contact_subscription,skater,native.sampled_at),
-                                     skater,native,seconds,GetCurrentThreadId()):std::nullopt;
+                                     skater,native,seconds,GetCurrentThreadId(),support_up):std::nullopt;
     NoBailSkater after{};
     if(!no_bail_skater(after) || after!=skater){clear_physics();release_contacts();return;}
     physical_source.publish(input_owner,native,pose,publication,contact);
     if(paired) {
         const auto cleanup_contact=contact_subscription && contact_owner==skater?
             observe_stance_board_contact(native_contacts::riding_support(contact_subscription,skater,cleanup.sampled_at),
-                                         skater,cleanup,seconds,GetCurrentThreadId()):std::nullopt;
+                                         skater,cleanup,seconds,GetCurrentThreadId(),support_up):std::nullopt;
         cleanup_source.publish(input_owner,cleanup,pose,publication,cleanup_contact);
     }
 }

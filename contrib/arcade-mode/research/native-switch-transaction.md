@@ -4224,3 +4224,19 @@ S39's observed inverse, retained interval and settled original successor took
 budget, not proof that an owned S44 source will settle or that the inverse works.
 Input timing and production deadlines are unchanged. Windows compilation and
 exact-candidate native validation remain pending. Core retains hardware priority.
+
+
+### Supporting contact selection
+
+The cached production observer now selects an aligned wheel/surface contact
+from the existing authenticated snapshot using that same original callback's
+physical board up. A side contact enumerated first no longer hides a later
+supporting contact. Identity, clocks and contact counts are preserved, and input
+polling cannot reselect from changing native memory. Without a supplied board
+frame, diagnostic observation retains its original first-record behavior.
+
+The actual producer regression failed for side-first ordering before the fix;
+1001 ASan/UBSan checks pass afterward, including both orders, invalid normals,
+foreign/stale/future records, missing pose and cached duplicate polling. This
+does not grant interpretation or RT availability. It is later offline work,
+outside frozen native candidate1b24ec60, and still needs Windows validation.
