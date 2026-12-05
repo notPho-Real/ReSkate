@@ -3898,3 +3898,43 @@ Windows validation of this new lifecycle change and native OFF acceptance are
 pending. Run47449257236 tests the preceding80787e9b action-reader/cache change
 only. S43 can still reuse the validated667cd18e diagnostic DLL because its
 read-only action characterization does not execute this production OFF path.
+
+### S43 observes whole-Push ownership; S44 waits for native exit
+
+S43 reused667cd18e and changed only the external read-only observation.
+All373 native action observations were available. Runtime names independently
+resolve c393378c-9398-e6a0-c393-378c9398e6a0 to
+Animation/Dingo/Bool.State.Is.Push, and
+aefbb9d8-9900-3ab4-aefb-b9d899003ab4 to
+Animation/Dingo/Bool.Anim.DoingTrick. The latter used its authenticated
+zero-key false default. All237 physical joins retain the same local model;
+there were no unattributed model views, and unmatched rows remain retained.
+
+Both inputs were false at admission, source capture and commitment. Whole-Push
+was true at the fixed90-tick return boundary, while Anim.IsPushing was false.
+Matched jobs21..84 held Whole-Push; job85 first observed it false,3761ms after
+native begin. That exit followed pose withdrawal and therefore does not prove
+that continued ownership will settle correctly. No second commitment occurred.
+
+S43 closed normally and restored the original installation, preferences, score
+and plugin metadata. All249 rollback sets were preserved. Core independently
+verified closure493d254c, final preservationee8477d8 and restoref795f656.
+The lease is revoked; Core's AC24 session owns the Deck.
+
+The bounded diagnostic now caches the authenticated action inputs with original
+physics. It retains the existing native pose through Whole-Push and admits the
+opposite authored transaction only after an observed push, both action inputs
+idle, and successor physical settling for50ms. The original5000ms deadline,
+native signed push axis, physical board/travel and foot/target checks remain.
+Missing state, replaced provider/model/config and foreign local views refuse
+execution. Repeated polling cannot advance settling. No input, heading,
+velocity, completion or action flag is written by this gate.
+
+The former90-tick regression fails before correction. The actual diagnostic
+passes2784486 strict ASan/UBSan checks after correction, covering both preferred
+stances and directions at30/60/120Hz, action reactivation, duplicate polling,
+unknown/foreign inputs, absent or unfinished push, unsettled target and expiry.
+RouteC remains selected. A single changed-runtime Windows build is needed to
+test whether the real retained pose settles after push exit and completes its
+authored return inside the existing bound. Production RT and full gameplay
+acceptance remain unavailable.

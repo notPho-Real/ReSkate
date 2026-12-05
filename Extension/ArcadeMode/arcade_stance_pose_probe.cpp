@@ -32,6 +32,7 @@ struct Physical {
     std::optional<NativeRidingTargets> foot_targets;
     std::optional<NativeRidingDrives> drives;
     std::optional<NativeRidingPublication> publication;
+    std::optional<NativeRidingActions> actions;
     std::optional<NativePushFrame> push_frame;
     NativePushFrameStatus push_frame_status{NativePushFrameStatus::not_sampled};
     std::optional<NativeAnimationRootFrame> animation_root_frame;
@@ -67,6 +68,8 @@ Physical physical(const NoBailSkater& owner) noexcept {
             result.drives=source.drives.observe(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
                                                 owner.base,owner.core);
         result.publication=read_native_riding_publication(read,owner.core,owner.context);
+        result.actions=read_native_riding_actions(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
+            owner.base,owner.core);
         result.push_frame=read_native_push_frame(read,[&]{NoBailSkater after{};return no_bail_skater(after) && after==owner;},
             owner.base,owner.core,owner.context,&result.push_frame_status);
         namespace input=game::build::v20260929::arcade_native_probe;
@@ -202,6 +205,30 @@ bool push_return_ready(const Physical& source,const Physical& current) noexcept 
     auto admitted=source;admitted.velocity=current.velocity;
     return opposite_endpoint(admitted,current);
 }
+// Both values belong to the admitted local physics provider. An inherited
+// property source is retained separately and must not be mistaken for a
+// different model's observation.
+bool action_frame(const Physical& source,const Physical& current,std::uintptr_t view) noexcept {
+    if(!view || !source.actions || !current.actions || current.owner!=source.owner)return false;
+    const auto& a=*source.actions;const auto& b=*current.actions;
+    return a.view==view && b.view==view && a.provider==b.provider &&
+        a.model==b.model && a.config==b.config;
+}
+struct PushReturnBoundary {
+    bool seen{},ready{};
+    std::uint64_t last_step{},stable_at{},stable_step{};
+    bool observe(const Physical& source,const Physical& current) noexcept {
+        if(current.sequence<=last_step)return ready;
+        last_step=current.sequence;
+        seen=seen || current.actions->generally_pushing.value;
+        if(!seen || current.actions->classification_held() || !push_return_ready(source,current)) {
+            ready=false;stable_at=stable_step=0;
+        } else if(!stable_step) {
+            stable_at=current.at;stable_step=current.sequence;
+        } else ready=current.sequence>stable_step && current.at>=stable_at && current.at-stable_at>=50;
+        return ready;
+    }
+};
 bool captured_regular_source(const RidingProperties& properties,std::uintptr_t view) noexcept {
     constexpr std::array<bool,5> expected{false,true,true,false,false};
     if(!view)return false;
@@ -222,6 +249,8 @@ struct Row {
     RidingStance profile_source{},profile_target{};
     std::uint64_t commit_serial{};
     float live_elapsed{};
+    PushReturnBoundary push_return{};
+    bool push_return_ready{};
     Physical before{},after{};
     Reach reach_before{},reach_after{};
     RidingProperties properties_before{},properties_after{};
@@ -254,7 +283,9 @@ struct Probe {
     bool retain_live_pose{},round_trip{},reverse{},round_trip_complete{},push_window{};
     std::optional<StancePoseProfile> profile;
     std::uint64_t commit_serial{};
-    float live_limit() const noexcept {return push_window && !reverse?90.f:round_trip?30.f:12.f;}
+    float live_limit() const noexcept {return round_trip?30.f:12.f;}
+    bool retain_live() const noexcept {return (push_window && !reverse) || live_elapsed<live_limit();}
+    PushReturnBoundary push_return{};
     bool source_matches(const RidingProperties& properties,std::uintptr_t view) const noexcept {
         return profile?profile->view==view && profile->matches(properties,false):captured_regular_source(properties,view);
     }
@@ -327,7 +358,8 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
         row.binding->mirrored!=p.source_graph_mirrored)) {
         p.failed=true;p.restore_only=true;p.graph_pending=false;
     }
-    row.endpoint_ready=owned && !p.failed && p.graph_pending && !p.restore_only && !p.committed &&
+    row.endpoint_ready=owned && (!p.push_window ||
+        (action_frame(p.source,row.physical,row.job_view) && !row.physical.actions->classification_held())) && !p.failed && p.graph_pending && !p.restore_only && !p.committed &&
         p.graph_source_known && row.observed.controller==p.source_graph &&
         row.binding->mirrored==p.source_graph_mirrored && row.job_view==p.source_view &&
         p.elapsed==24.f && row.physical.sequence>p.stable_step &&
@@ -376,7 +408,7 @@ void visit_graph(const native_animation_jobs::Graph& graph) noexcept {
         }
         p.publishing.store(false,std::memory_order_release);
     }
-    if(p.retain_live_pose && p.actuator.pose_owner.active() && p.live_elapsed<p.live_limit() && row.local_view) {
+    if(p.retain_live_pose && p.actuator.pose_owner.active() && p.retain_live() && row.local_view) {
         const auto binding=row.graph_commit.graph_and_node_updated?
             std::optional{row.graph_commit.after}:row.binding;
         if(!binding || !p.actuator.pose_owner.renew(graph.job,row.physical.sequence,row.physical.at,now) ||
@@ -410,6 +442,11 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(p.commit_requested && !p.committed &&
        (((!p.round_trip || p.profile) && !p.source_matches(row.properties_before,job.native.view)) ||
         (p.source_view && p.source_view!=job.native.view))) {p.failed=true;p.restore_only=true;}
+    if(p.push_window && !row.waiting_physics &&
+       (!action_frame(p.source.known?p.source:row.before,row.before,job.native.view) ||
+        (!p.committed && row.before.actions->classification_held()))) {
+        p.failed=true;p.restore_only=true;
+    }
     const auto next=p.elapsed+job.native.delta;
     bool finishing=p.commit_requested && p.committed && !p.restoration_forwarded;
     if(!p.restore_only && !row.waiting_physics && job.native.delta>0 && (p.commit_requested || next<24.f)) {
@@ -501,7 +538,7 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     // These snapshots retain their original physics-step identity. Returning
     // from an animation job does not itself produce another physics observation.
     if(!row.attempted && p.retain_live_pose && p.committed && !p.failed && !p.cancelled &&
-       p.live_elapsed<p.live_limit()) {
+       p.retain_live()) {
         if(job.native.view==p.source_view && job.native.delta>0 &&
            riding(job.owner,row.before,now) &&
            (p.push_window && !p.reverse?push_frame(p.source,row.before):opposite_endpoint(p.source,row.before)) &&
@@ -536,13 +573,23 @@ void visit(const native_animation_jobs::Job& job,native_animation_jobs::Submissi
     if(p.profile){row.profile_source=p.profile->source;row.profile_target=p.profile->target;}
     // This bounded trial exercises the same native return operation after a
     // sustained, physically observed destination. It does not synthesize RT.
-    if(p.round_trip && !p.failed && !p.cancelled && p.committed &&
-       row.live_attempted && p.live_elapsed>=p.live_limit()) {
-        if(p.push_window && !p.reverse && !push_return_ready(p.source,row.before)) {
-            // End the bounded trial rather than starting a return from a
-            // moving push foot or inventing a supported source.
-            p.failed=true;
+    bool return_ready=p.live_elapsed>=p.live_limit();
+    if(p.push_window && !p.reverse && p.committed && row.live_attempted && !p.failed) {
+        // Keep the owned native pose through the actual whole-Push lifecycle.
+        // The short animation tag and elapsed tick count cannot authorize a
+        // return. The existing wall deadline still bounds every submission.
+        if(!action_frame(p.source,row.after,job.native.view) ||
+           !riding(job.owner,row.after,GetTickCount64()) ||
+           row.after.sequence<row.before.sequence || row.after.at<row.before.at) {
+            p.failed=true;return_ready=false;
+        } else {
+            const bool before_ready=p.push_return.observe(p.source,row.before);
+            return_ready=p.push_return.observe(p.source,row.after) && before_ready;
         }
+    }
+    row.push_return=p.push_return;row.push_return_ready=return_ready;
+    if(p.round_trip && !p.failed && !p.cancelled && p.committed &&
+       row.live_attempted && return_ready) {
         if(p.failed || !p.target_matches(row.properties_after,true) || !p.profile ||
            physical_lead(row.before)!=p.profile->target.leading())p.failed=true;
         else if(!p.reverse) {
@@ -606,7 +653,7 @@ bool begin(unsigned strength,bool mirrored,bool preserve_trajectory,bool exclude
     p.count=p.drained=0;p.dropped=0;p.graph_count=p.graphs_drained=0;
     p.source_graph=0;p.source_binding.reset();p.graph_source_known=p.graph_pending=false;
     p.actuator.pose_owner.withdraw();p.retain_live_pose=retain_live_pose;p.live_elapsed=0;
-    p.push_window=push_window;p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
+    p.push_return={};p.push_window=push_window;p.round_trip=round_trip;p.reverse=p.round_trip_complete=false;p.profile.reset();
     p.commit_requested=commit_endpoint;p.committed=false;p.source={};p.source_view=0;
     p.endpoint_returned_at=p.endpoint_source_step=p.stable_at=p.stable_step=0;
     p.failed=p.restore_only=p.cancelled=p.restoration_forwarded=false;p.pending=true;
@@ -668,6 +715,13 @@ void tick() noexcept {
                 value.drives.has_value(),enabled,value.publication.has_value(),value.publication?value.publication->packet:0,
                 value.publication?value.publication->board_relative:false,value.publication?value.publication->mirrored:false,
                 value.publication?value.publication->preferred_mirroring:false,value.publication?value.publication->fakie:false);
+            const auto actions=value.actions.value_or(NativeRidingActions{});
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE STANCE ACTION: epoch={} job={} phase={} physics_step={} physics_at={} known={} provider=0x{:x} model=0x{:x} config=0x{:x} view=0x{:x} pushing={} pushing_default={} pushing_view=0x{:x} trick={} trick_default={} trick_view=0x{:x} consumer_acceptance=false.",
+                epoch,row.serial,phase,value.sequence,value.at,value.actions.has_value(),
+                actions.provider,actions.model,actions.config,actions.view,
+                actions.generally_pushing.value,actions.generally_pushing.defaulted,actions.generally_pushing.source_view,
+                actions.doing_trick.value,actions.doing_trick.defaulted,actions.doing_trick.source_view);
             if(!value.push_frame)logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE STANCE PUSH READ: epoch={} job={} phase={} physics_step={} physics_at={} status={} native_acceptance=false.",
                 epoch,row.serial,phase,value.sequence,value.at,native_push_frame_status_name(value.push_frame_status));
@@ -693,6 +747,10 @@ void tick() noexcept {
             static_cast<unsigned>(row.profile_source.relative),static_cast<unsigned>(row.profile_target.relative),
             static_cast<unsigned>(row.live_route),row.transition_source.prepared,row.transition_source.submission.composed,
             row.transition_source.submission.source_current_after_return,row.transition_source.retired);
+        if(row.live_attempted)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STANCE RETURN GATE: epoch={} job={} push_seen={} observed_step={} stable_at={} stable_step={} ready={} native_acceptance=false.",
+            epoch,row.serial,row.push_return.seen,row.push_return.last_step,row.push_return.stable_at,
+            row.push_return.stable_step,row.push_return_ready);
         if(row.live_attempted)logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE STANCE LIVE POSE: epoch={} job={} elapsed={} prepared={} mirrored={} parent_converted={} composed={} source_current={} retired={} route={} native_result=0x{:x} owner_current={} physical_acceptance=unverified.",
             epoch,row.serial,row.live_elapsed,row.live_pose.prepared,row.live_pose.mirrored,
