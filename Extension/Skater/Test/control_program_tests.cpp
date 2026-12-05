@@ -3007,6 +3007,112 @@ int main(){
         "held observer conflict refuses configuration and releases new base actor session");
     repeat_service::release_session(foreign_held);
     program::cancel_all();
+    // An already owned supported turn follows original physics when a live
+    // action read is temporarily uncorrelated at native phase/contact changes.
+    for(unsigned hz:{30u,60u,120u})for(unsigned trigger:{16u,17u})for(unsigned gap=0;gap<4;++gap) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts) {
+            skater_control::Sample sample{true,state,1};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/static_cast<float>(hz));
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(100,100,0xc000);auto configured=definition();configured.capture_triggers=3;
+        configured.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        configured.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("test",configured,100).empty(),"supported-turn publication fixture configures");
+        program::observe(0,up,100,true);auto pressed=up;
+        if(trigger==16)pressed.left_trigger=255;else pressed.right_trigger=255;
+        publish(110,100,0xc000);program::observe(0,pressed,110,true);
+        const auto edge=program::press("test",trigger,0,false,110);
+        check(edge && program::support_turn("test",{trigger,edge->sequence,540,
+            skater_control::RevertSide::frontside},110).empty(),"original trigger owns supported turn before any gap");
+        skater_control::RevertPlayback expected;
+        check(expected.start(110,skater_control::RevertSide::frontside,{false,true,false,0,true},true),
+            "compare the existing continuous native landing trajectory");
+        bool gap_seen=false,nonzero_seen=false;
+        for(unsigned i=1;i<=hz*3/4;++i) {
+            const auto elapsed=static_cast<std::uint64_t>(i)*1000/hz;
+            const auto at=110+elapsed;
+            const auto phase=elapsed<130?100u:elapsed<600?101u:100u;
+            const auto contacts=elapsed>=180 && elapsed<600?0x4000u:0xc000u;
+            publish(at,phase,contacts);
+            const auto gap_at=gap==1?100u:gap==2?150u:200u;
+            const bool unavailable=gap && !gap_seen && elapsed>=gap_at;
+            fixture::action_published=!unavailable;
+            program::observe(0,pressed,at,true);
+            auto packet=pressed;program::mask(0,packet);
+            const auto wanted=expected.sample(at,true);
+            const bool exact=packet.left_x==wanted.left_x && packet.left_y==wanted.left_y &&
+                packet.right_x==wanted.right_x && packet.right_y==wanted.right_y;
+            if(!exact)std::cerr<<"supported turn rate="<<hz<<" trigger="<<trigger
+                <<" gap="<<gap<<" elapsed="<<elapsed<<"\n";
+            check(exact,"owned supported turn retains its exact trajectory through unavailable live action");
+            check(!packet.left_trigger && !packet.right_trigger,
+                "owned trigger is not replayed into stock gameplay during a publication gap");
+            const auto status=program::status("test");
+            check(status && status->requests==1 && !status->balance.supported && !status->balance.holding,
+                "retained turn observation creates no new admission or supported Manual");
+            if(unavailable) {check(nonzero_seen,"gap follows actual nonzero native turn delivery");gap_seen=true;}
+            nonzero_seen=nonzero_seen || packet.left_x || packet.left_y;
+            fixture::action_published=true;
+        }
+        check(nonzero_seen && (!gap || gap_seen),"bounded trajectory and requested gap were exercised");
+        program::release("test");auto restored=pressed;program::mask(0,restored);
+        check(restored==pressed,"OFF restores stock packet after supported-turn gap");
+    }
+    for(unsigned trigger:{16u,17u})for(unsigned fault=0;fault<13;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned phase,unsigned contacts) {
+            skater_control::Sample sample{true,phase,1};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/60);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/60,false});
+        };
+        publish(100,100,0xc000);auto configured=definition();configured.capture_triggers=3;
+        configured.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        configured.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("test",configured,100).empty(),"supported-turn gap refusal fixture configures");
+        program::observe(0,up,100,true);auto pressed=up;
+        if(trigger==16)pressed.left_trigger=255;else pressed.right_trigger=255;
+        publish(110,100,0xc000);program::observe(0,pressed,110,true);
+        const auto edge=program::press("test",trigger,0,false,110);
+        const program::SupportTurnRequest request{trigger,edge->sequence,540,skater_control::RevertSide::frontside};
+        if(fault==12) {
+            fixture::action_published=false;
+            check(!program::support_turn("test",request,110).empty(),
+                "transport-only original frame cannot admit a new supported turn");
+            program::observe(0,pressed,110,true);auto packet=pressed;program::mask(0,packet);
+            check(!packet.left_x && !packet.left_y && !packet.right_x && !packet.right_y &&
+                program::status("test")->requests==0,"missing action admission creates no output or request");
+            fixture::action_published=true;program::release("test");continue;
+        }
+        check(program::support_turn("test",request,110).empty(),"refusal begins with an owned supported turn");
+        publish(130,101,0xc000);program::observe(0,pressed,130,true);
+        auto first=pressed;program::mask(0,first);
+        check(first.left_x!=0,"refusal follows actual nonzero turn delivery");
+        fixture::action_published=false;
+        std::uint64_t at=140;
+        if(fault==0)fixture::observed.valid=false;
+        if(fault==1)++fixture::observed.owner.rig;
+        if(fault==2)++fixture::observed.owner_generation;
+        if(fault==3)at=281; //151ms old original frame and publication interval.
+        if(fault==4)fixture::observed.sampled_at=at+1;
+        if(fault==5)pressed.buttons=0x1000;
+        if(fault==6)program::release("test");
+        if(fault==7)fixture::gesture_permitted=false;
+        if(fault==8)publish(at,201,0);
+        if(fault==9)fixture::step(at,60,true);
+        if(fault==10)program::cancel_all();
+        if(fault==11) {
+            fixture::observed.valid=false;
+            fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.f/60,false});
+        }
+        program::observe(0,pressed,at,true);auto packet=pressed;program::mask(0,packet);
+        check(!packet.left_x && !packet.left_y && !packet.right_x && !packet.right_y,
+            "invalid, changed, stale, future, conflicting or retired turn never uses fallback authority");
+        fixture::action_published=true;fixture::gesture_permitted=true;program::release("test");
+    }
     for(unsigned hz:{30u,60u,120u})for(unsigned trigger:{16u,17u})for(bool nose:{false,true})for(bool air_edge:{false,true})for(bool staged:{false,true}) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         skater_control::State native;

@@ -2134,7 +2134,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         // the same rider and original freshness. This cannot admit a new turn,
         // claim successor support, or acknowledge delivery from missing action
         // evidence. Original physics, conflicts, expiry and OFF still cancel.
-        const auto& balance_frame=!captured.origin.valid && balance->balance_turn_active()
+        const auto& balance_frame=!captured.origin.valid &&
+            (balance->balance_turn_active() || balance->support_turn_active())
             ?captured_binding:captured.origin;
         const auto value=balance->output(balance_frame,physical_at,
             actor::permits_gesture(session,rider),balance_conflict(),held,captured_push_contact);
