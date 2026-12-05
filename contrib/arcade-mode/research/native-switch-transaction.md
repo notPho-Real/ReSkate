@@ -4214,8 +4214,8 @@ returned physics step. The setter's own step may still contain the prior relativ
 publication; the first successor and inverse admission require the target value.
 Focused regressions cover missing after-properties, crossed-step publication,
 duplicate contradictions, clock rollback, foreign roots, and physics advancing
-only inside native submission. The actual diagnostic passes 3,218,655 ASan/UBSan
-checks; release-mode profile checks pass 960 with development helpers absent.
+only inside native submission. The actual diagnostic passes 3,276,049 ASan/UBSan
+checks, including observed inverse sources at 30/60/120Hz; release-mode profile checks pass 960 with development helpers absent.
 
 The fixed development push-window cap is now 6000ms. S44's later observed stable
 source occurs around 4561ms, after that old diagnostic had already withdrawn.

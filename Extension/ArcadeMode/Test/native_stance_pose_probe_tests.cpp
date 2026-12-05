@@ -771,7 +771,7 @@ int main() {
     // endpoint before committing, keep its source through the reverse blend,
     // and eventually return graph/property ownership to its initial values.
     for(unsigned hz:{30u,60u,120u})for(bool goofy:{false,true})for(bool relative:{false,true})for(unsigned interruption=0;interruption<19;++interruption) for(bool push_window:{false,true}) for(bool delayed_physics:{false,true}) for(bool observed_case:{false,true}) {
-        if(observed_case && (!push_window || interruption || hz!=60 || delayed_physics))continue;
+        if(observed_case && (!push_window || interruption || delayed_physics))continue;
         profile_support_fixture=true;missing_after_retain=track_retained_properties=false;retained_property_reads=0;
         reverse_step_fault=interruption==18;
         if(interruption>=8 && !push_window)continue;
