@@ -79,6 +79,12 @@ add_test(NAME control_plugin_clearance COMMAND "${Python3_EXECUTABLE}" -I -B
     --output "${CMAKE_CURRENT_BINARY_DIR}/control-plugin-tests/clearance")
 set_tests_properties(control_plugin_clearance PROPERTIES TIMEOUT 30)
 
+add_test(NAME control_plugin_vocabulary COMMAND "${Python3_EXECUTABLE}" -I -B
+    "${control_mod}/Test/vocabulary.py"
+    --luau-runner "$<TARGET_FILE:dingosdk_control_plugin_vm>"
+    --output "${CMAKE_CURRENT_BINARY_DIR}/control-plugin-tests/vocabulary")
+set_tests_properties(control_plugin_vocabulary PROPERTIES TIMEOUT 30)
+
 # Keep response arithmetic in the retained binary32 order.
 if(MSVC)
     target_compile_options(dingosdk_control_wallplant_reference PRIVATE /fp:strict)
