@@ -116,7 +116,7 @@ struct AirStickHold {
     skater_control::Frame origin{};
     bool active{},prepared{},pending_mode{};
 };
-void check_pending_sticks(const skater_control::Frame&,std::uint64_t) noexcept;
+void check_pending_sticks(const skater_control::Frame&,std::uint64_t,bool original_dispatch=false) noexcept;
 void check_pending_observation(const control_observer::ControlFrames&,std::uint64_t) noexcept;
 std::array<AirStickHold,8> air_sticks;
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -720,7 +720,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // Configuration may bind the frame after the observer publishes it but
     // before its listener dispatch completes. That same frame neither revokes
     // a new owner nor advances playback for a second time.
-    check_pending_sticks(current,current.sampled_at);
+    check_pending_sticks(current,current.sampled_at,true);
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
@@ -769,7 +769,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     else if((current.stance_and_push&0x40u) && owned_push_recent(current.sampled_at))
         push_native_at=current.sampled_at;
     if(push_handoff && !(current.stance_and_push&0x40u))push_cleared=true;
-    check_pending_sticks(current,current.sampled_at);
+    check_pending_sticks(current,current.sampled_at,true);
     if(!gesture_playback.busy() && !pending_decision.active && !launch_live)return;
     if(!actor::permits_gesture(session,rider)){cancel_gesture();return;}
     if(air_gesture) {
@@ -1692,15 +1692,22 @@ bool pending_stick_frame(const AirStickHold& hold,const skater_control::Frame& c
         skater_control::released_jump_continues(skater_control::jump_observation(original),
             skater_control::jump_observation(current));
 }
-void check_pending_sticks(const skater_control::Frame& current,std::uint64_t now) noexcept {
+void check_pending_sticks(const skater_control::Frame& current,std::uint64_t now,bool original_dispatch) noexcept {
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         auto& hold=air_sticks[index];if(!hold.pending_mode)continue;
         const auto& binding=program->definition.air_sticks[index];
         const auto& original=presses.get(binding.control);
+        // Publication precedes listener dispatch. The exact frame that proved
+        // this edge may reach us after its input, with an older publication clock.
+        // Preserve that frame and the original deadline; only use the existing
+        // physical input clock for this callback's cancellation checks. This
+        // cannot confirm the hold or authorize output without a fresh input read.
+        const auto checked_at=original_dispatch && current==hold.origin && now<original.press.at?
+            physical_at:now;
         if(!hold.active || original.press.sequence!=hold.sequence || original.released ||
-           !(captured.pad.buttons&(1u<<binding.control)) || now<original.press.at ||
-           now-original.press.at>150 || !pending_stick_permitted(binding,hold) ||
-           (current.valid && current!=hold.origin && !pending_stick_frame(hold,current,now))) {
+           !(captured.pad.buttons&(1u<<binding.control)) || checked_at<original.press.at ||
+           checked_at-original.press.at>150 || !pending_stick_permitted(binding,hold) ||
+           (current.valid && current!=hold.origin && !pending_stick_frame(hold,current,checked_at))) {
             hold.active=false;hold.pending_mode=false;
         }
     }

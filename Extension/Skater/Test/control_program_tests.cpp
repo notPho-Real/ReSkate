@@ -434,6 +434,55 @@ void air_stick_cases() {
         fixture::diagnostic_active=false;program::release("stick");
     }
 
+    // The producer publishes before dispatching listeners. A physical press can
+    // consume that immutable frame before either its first or repeated dispatch.
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(unsigned fault=0;fault<13;++fault) {
+        prepare();skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned mode) {
+            skater_control::Sample value{true,state,mode};
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,1,6},false,1.f/static_cast<float>(hz));
+            fixture::diagnostic_sample=value;fixture::diagnostic_clock=at;
+        };
+        const auto dispatch=[&](const skater_control::Frame& value) {
+            fixture::listener({fixture::rider,{},{},value,value.sampled_at,1.f/static_cast<float>(hz),false});
+        };
+        publish(9000,100,1);
+        check(program::configure("stick",config(),9000).empty(),"delayed origin configures on prior publication");
+        fixture::diagnostic_active=true;input::PadOutput pad{};pad.left_x=1234;
+        program::observe(0,pad,9000,true);
+        publish(9030,200,0);const auto origin=fixture::observed;
+        if(fault==0 || fault==2 || fault==11)dispatch(origin);
+        fixture::diagnostic_sample.crouch_mode=2;fixture::diagnostic_clock=9044;
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);
+        program::observe(0,pad,9044,true);auto out=pad;program::mask(0,out);
+        check(out.left_x==1234,"pending callback fixture never emits on invalid edge");
+        auto callback=origin;
+        if(fault==3)--callback.sampled_at; // An altered old frame is not the immutable proof.
+        if(fault==4){++callback.physics_step;++callback.sampled_at;} // New mode0 publication.
+        if(fault==5 || fault==11)fixture::gesture_permitted=false;
+        if(fault==6){pad.buttons=0;fixture::diagnostic_clock=9045;program::observe(0,pad,9045,true);}
+        if(fault==8)callback.sampled_at=9344; // Future different frame never inherits the exception.
+        if(fault==9)++callback.owner_generation;
+        if(fault==10)program::tick(9030,true); // Input/client clocks retain strict ordering.
+        if(fault!=0)dispatch(callback);
+        fixture::gesture_permitted=true;
+        out=pad;program::mask(0,out);
+        check(out.left_x==1234,"original callback cannot confirm pending output");
+        const auto confirmation=fault==7?9195u:fault==12?9194u:9063u;
+        if(fault==7 || fault==12) {
+            // A late identical dispatch has no arrival clock. It cannot emit;
+            // the next real input still expires against the original edge.
+            publish(9130,201,2); // Keep State's independent producer lease alive.
+            dispatch(origin);
+        }
+        publish(confirmation,201,2);
+        program::observe(0,pad,confirmation,true);out=pad;program::mask(0,out);
+        const bool admitted=fault<=2 || fault==12;
+        check(out.left_x==(admitted?(side==8?-31783:31783):1234),
+            "only exact delayed original callbacks preserve bounded shoulder confirmation");
+        fixture::diagnostic_active=false;program::release("stick");
+    }
+
 #if defined(DINGOSDK_DEV_TOOLS)
     for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<6;++fault)for(unsigned side:{8u,9u}) {
         prepare();fixture::shoulder_diagnostics.clear();
