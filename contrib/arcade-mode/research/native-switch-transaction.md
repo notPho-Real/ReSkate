@@ -4475,3 +4475,19 @@ controls retain refusal for ambiguous compositors, missing required facts,
 false game hints and stale evidence. After a positive game argv witness,
 unrelated noncompositor argv is no longer needed and cannot veto readiness.
 All other production definitions in the host robot remain unchanged.
+
+### S51 original cancellation clock reaches the native adapter
+
+The coordinator had the first cancellation time, but three calls omitted it
+when entering the native adapter. The adapter's fallback clock could therefore
+start cleanup later. Initial cancellation and retained-pose withdrawal now
+forward their original time; escalation forwards the existing cleanup start.
+No ownership, admission or cleanup limit changes.
+
+The regression fails with the prior header. The corrected production coordinator
+passes 6561 strict and sanitizer checks, including both preferred and relative
+stances, delayed adapter entry, duplicate withdrawal and OFF/menu/owner-change
+escalation at 8/16/33ms intervals. Existing animation integration passes 392936
+sanitizer checks; all 28 bounded OFF-unavailable cases remain unavailable.
+Windows validation is pending. Production RT remains unavailable and native
+inverse, downstream interpretation and in-game OFF acceptance are still required.

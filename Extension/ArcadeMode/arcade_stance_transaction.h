@@ -408,7 +408,8 @@ public:
         stop_=reason;cleanup_completion_=false;
         // Restore only this port's overrides. A native committed stance is never
         // undone by copying old bits, and a replacement owner must not be touched.
-        start_cleanup(now,port.cancel(plan_,reason));
+        // Carry this first clock through a delayed adapter or worker boundary.
+        start_cleanup(now,port.cancel(plan_,reason,now));
     }
     // Input conflicts cancel the in-flight RT request only. OFF, menu and
     // owner withdrawal must also reach a pose retained after RT completion.
@@ -420,11 +421,11 @@ public:
            stop_!=StanceStop::menu && stop_!=StanceStop::owner_changed) {
             // Escalate the existing cancellation to full owner restoration.
             // Neither the original input nor its cleanup timeout is renewed.
-            stop_=reason;cleanup_completion_=false;finish_cleanup(port.cancel(plan_,reason));return;
+            stop_=reason;cleanup_completion_=false;finish_cleanup(port.cancel(plan_,reason,cleanup_started_));return;
         }
         if(!pose_retained_)return;
         pose_retained_=false;stop_=reason;cleanup_completion_=false;
-        start_cleanup(now,port.cancel(plan_,reason));
+        start_cleanup(now,port.cancel(plan_,reason,now));
     }
     bool retains_pose() const noexcept {return pose_retained_;}
     bool owns_input() const noexcept {

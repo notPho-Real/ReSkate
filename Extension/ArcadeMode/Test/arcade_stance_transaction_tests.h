@@ -17,7 +17,7 @@ struct Port {
     StanceCleanup cleanup=StanceCleanup::restored;
     unsigned requests{},observes{},cancels{},releases{},cleanup_polls{};
     bool accepted=true;
-    std::uint64_t cancel_requested_at{};
+    std::uint64_t cancel_requested_at{},native_now{},native_cleanup_started_at{};
     StanceNativeOperations operations() const noexcept {return capabilities;}
     bool request(const StanceTransactionPlan& plan) noexcept {++requests;submitted=plan;return accepted;}
     StanceNativeObservation observe(const StanceTransactionPlan& plan) noexcept {
@@ -26,6 +26,9 @@ struct Port {
     }
     StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop,std::uint64_t requested_at=0) noexcept {
         cancel_requested_at=requested_at;
+        // Match the adapter's fallback clock only to detect a lost original
+        // cancellation timestamp. This does not model native restoration.
+        native_cleanup_started_at=requested_at?requested_at:native_now;
         ++cancels;require(plan.owner==submitted.owner,"cancellation uses original owner, never replacement");return cleanup;
     }
     StanceCleanup release(const StanceTransactionPlan& plan) noexcept {
@@ -683,6 +686,54 @@ inline unsigned run() {
      const auto polls=f.port.cleanup_polls;f.poll();require(f.port.cleanup_polls==polls,"duplicate cleanup poll does not repeat work");
      f.port.cleanup=StanceCleanup::restored;++f.now;f.poll();
      require(f.transaction.phase()==StanceTransactionPhase::completed,"verified restoration closes completion");}
+    // Cleanup owns the original coordinator clock. A delayed adapter must not
+    // start a new interval, including escalation after an action cancellation.
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const auto dt:{8u,16u,33u})
+    for(const auto reason:{StanceStop::off,StanceStop::menu,StanceStop::owner_changed}) {
+        Fixture f(preferred,relative);
+        require(f.start(),"original cancellation clock fixture");
+        f.port.cleanup=StanceCleanup::pending;
+        const auto requested=f.now;
+        f.port.native_now=f.now+dt;
+        f.transaction.cancel(StanceStop::manual_or_action,f.now,f.port);
+        require(f.port.cancel_requested_at==requested && f.port.native_cleanup_started_at==requested,
+                "first cancellation supplies its clock despite delayed adapter entry");
+        f.now+=dt;f.port.native_now=f.now+dt;
+        f.transaction.restore(reason,f.now,f.port);
+        require(f.port.cancels==2 && f.port.cancel_requested_at==requested &&
+                f.port.native_cleanup_started_at==requested &&
+                f.transaction.phase()==StanceTransactionPhase::cleanup && f.transaction.stop_reason()==reason,
+                "OFF escalation retains the original action cleanup clock");
+        f.now+=dt;f.transaction.restore(reason,f.now,f.port);
+        require(f.port.cancels==2,"duplicate OFF cannot refresh cancellation time");
+        f.now=requested+f.port.capabilities.cleanup_limit_ms+1;f.port.native_now=f.now+dt;f.poll();
+        require(f.transaction.phase()==StanceTransactionPhase::faulted && f.port.cancels==3 &&
+                f.port.cancel_requested_at==requested && f.port.native_cleanup_started_at==requested,
+                "cleanup expires from the same first clock despite escalation and adapter delay");
+
+        Fixture retained(preferred,relative);retained.reach_exit(dt);
+        retained.port.cleanup=StanceCleanup::owned_pose_retained;
+        for(unsigned step=0;step<16 && retained.transaction.owns_input();++step)
+            retained.advance(dt,3,false);
+        require(retained.transaction.retains_pose(),"delayed retained restoration clock fixture");
+        retained.port.cleanup=StanceCleanup::pending;
+        const auto withdrawn=retained.now;
+        retained.port.native_now=withdrawn+dt;
+        retained.transaction.restore(reason,withdrawn,retained.port);
+        require(retained.port.cancels==1 && retained.port.cancel_requested_at==withdrawn &&
+                retained.port.native_cleanup_started_at==withdrawn,
+                "completed pose restoration supplies its original withdrawal clock");
+        retained.now+=dt;retained.transaction.restore(reason,retained.now,retained.port);
+        require(retained.port.cancels==1,"completed pose withdrawal keeps one cleanup request");
+
+        Fixture active(preferred,relative);require(active.start(),"active OFF clock fixture");
+        active.port.cleanup=StanceCleanup::pending;active.port.native_now=active.now+dt;
+        active.transaction.restore(reason,active.now,active.port);
+        require(active.port.cancel_requested_at==active.now && active.port.native_cleanup_started_at==active.now,
+                "active restoration delegates the original clock to cancellation");
+    }
     {Fixture f;require(f.start(),"bounded cleanup fixture");f.port.cleanup=StanceCleanup::pending;
      const auto requested=f.now;
      f.transaction.cancel(StanceStop::off,f.now,f.port);f.now+=201;f.poll();
