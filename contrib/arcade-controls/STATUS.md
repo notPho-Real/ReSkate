@@ -95,12 +95,15 @@ Native receipt SHA-256:
   pop-out or native Flip-2 follows. The narrow plugin correction must refuse
   an unusable unowned edge without treating it as global ownership loss.
   Native pop admission remains a separate acceptance gate.
-* **Observation limits remain explicit.** The existing grind verifier checks
-  for an independent grind sample before the controller gate, but the first
-  independent sample arrives 101 ms after that gate; the later physical rail
-  samples above are retained separately, without claiming the strict verifier
-  passed. The exact original A correlation mismatch was not exported, and
-  sampled native shape identity has not been attributed to the owned fixture.
+* **Observation limits remain explicit.** The background grind sampler first
+  reports rail 101 ms after the controller gate. The gate itself already retains
+  a full independent physical snapshot before A, including stable board/hips
+  poses and native truck contacts. The original verifier omitted that witness;
+  a focused offline correction recognizes it without moving timestamps or
+  changing physical thresholds. Nine missing/unstable/foreign-contact negatives
+  still reject; AC30 now reaches and still fails the actual positive-Y pop gate.
+  The exact original A correlation mismatch was not exported, and sampled native
+  shape identity has not been attributed to the owned fixture.
 
 Grind receipt SHA-256:
 `96c9d83fb6c3d3d139e1b13a86ade8ac714524bb43e982c23f4e0203615aa6a4`.
