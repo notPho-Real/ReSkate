@@ -300,6 +300,67 @@ void air_stick_cases() {
         d.air_sticks={{8,-31783,0,12,250,120,0x30230},{9,31783,0,12,250,120,0x30130}};
         return d;
     };
+    std::array<input::PadOutput,12> composed_tail{};
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(bool nollie:{false,true})for(unsigned fault=0;fault<17;++fault) {
+        const std::uint64_t base=1000,step=1000/hz,pop=base+3*step,edge_at=pop+1;
+        const bool gap=fault!=15;const bool admitted=fault==0 || fault==14 || fault==15;
+        const int native_id=nollie?16:1,setup_y=nollie?32767:-32767;
+        prepare();const auto saved=fixture::catalog;
+        fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+        fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{56,0,0}});
+        fixture::catalog->prepared.emplace_back(std::uint8_t{16},true,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,32767},{18,0,-32767},{21,0,0},{56,0,0}});
+        auto d=config();d.rules[0].action=program::Action::select_held;
+        d.rules[0].pattern.required_tags=2;d.rules[0].pattern.steps[0].code=12;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned mode,int flip,bool dispatch=true) {
+            skater_control::Sample value{true,state,mode};value.words[1]=state==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,flip,6},false,1.f/static_cast<float>(hz));
+            fixture::diagnostic_sample=value;fixture::diagnostic_clock=at;
+            if(dispatch && fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        publish(base,100,1,-1);check(program::configure("stick",d,base).empty(),"composed owned launch configures");
+        fixture::diagnostic_active=true;input::PadOutput pad{};pad.left_x=1234;
+        program::observe(0,pad,base,true);pad.buttons=0x1000;program::observe(0,pad,base+1,true);
+        const auto queued=program::status("stick");
+        check(queued && queued->gesture.phase==program::GestureDelivery::Phase::awaiting,"actual selected launch awaits Lua choice");
+        if(fault!=2)check(program::decide("stick",{queued->gesture.press_sequence,0,queued->decision_dependency,0,nollie?program::Action::nollie:program::Action::ollie},base+2).empty(),"select own original pop");
+        auto output=pad;program::mask(0,output);if(fault!=2)check(output.right_y==setup_y,"owned setup reaches RS");
+        if(fault!=1)pad.buttons=0;program::observe(0,pad,base+3,true);
+        publish(base+step,100,1,-1);program::observe(0,pad,base+step,true);output=pad;if(fault!=3)program::mask(0,output);
+        publish(base+2*step,100,1,-1);program::observe(0,pad,base+2*step,true);output=pad;if(fault!=3)program::mask(0,output);
+        if(fault!=1 && fault!=2 && fault!=3)check(output.right_y==-setup_y,"owned release reaches authored RS endpoint");
+        publish(pop,200,gap?0:2,fault==4?2:native_id,admitted && fault!=14);
+        if(fault==5)fixture::observed.selection_object=7;
+        if(fault==6)++fixture::observed.selection_generation;
+        if(fault==7)++fixture::observed.airborne_episode;
+        if(fault==8)++fixture::observed.air_departure;
+        if(fault==9)fixture::observed.rail_family=true;
+        if(fault==10)fixture::observed.stance_and_push=0x20;
+        if(fault==11)fixture::gesture_permitted=false;
+        if(fault==16)++fixture::observed.owner_generation;
+        const auto before=program::status("stick");if(fault!=1 && fault!=2)check(before->gesture.phase==program::GestureDelivery::Phase::releasing,"native AIR occurs while own released playback remains releasing");
+        fixture::diagnostic_sample.crouch_mode=2;fixture::diagnostic_clock=edge_at;pad.buttons=static_cast<std::uint16_t>((1u<<side)|((fault==1 || fault==12)?0x1000:0));
+        program::observe(0,pad,edge_at,true);output=pad;program::mask(0,output);
+        // The original publication may reach this listener after the input edge.
+        // Deliver it, rather than skipping a native mode-generation transition.
+        if(fault==14)fixture::listener({fixture::rider,{},{},fixture::observed,pop,1.f/static_cast<float>(hz),false});
+        fixture::gesture_permitted=true;
+        if(fault==13) {program::tick(edge_at+1,false);}
+        publish(base+4*step,200,2,native_id);program::observe(0,pad,base+4*step,true);output=pad;program::mask(0,output);
+        check(output.left_x==(admitted?(side==8?-31783:31783):1234),
+            "only owned released ground pop permits pending LS alongside unchanged RS playback");
+        if(admitted) {
+            check(program::status("stick")->gesture.phase==program::GestureDelivery::Phase::releasing &&
+                program::status("stick")->requests==1,"shoulder never retires or submits its own released RS producer");
+            const auto slot=(hz==30?0u:hz==60?4u:8u)+(side==8?0u:2u)+unsigned(nollie);
+            if(fault==0)composed_tail[slot]=output;
+            if(fault==15)check(output.right_x==composed_tail[slot].right_x && output.right_y==composed_tail[slot].right_y,
+                "mode witness leaves the authored RS tail identical to strict correlated shoulder delivery");
+        }
+        fixture::diagnostic_active=false;program::release("stick");fixture::catalog=saved;
+    }
     for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u}) {
         prepare();skater_control::State native;
         const auto publish=[&](std::uint64_t at,unsigned phase,int flip=-1) {

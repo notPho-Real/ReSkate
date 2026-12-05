@@ -1675,11 +1675,44 @@ bool mode_edge_proof(const control_observer::ControlFrames& observed,std::uint64
         live.valid && live.state==200 && live.crouch_mode==2 && !(live.words[1]&0xc000u) &&
         (live.words[0]&0x60u)==origin.stance_and_push;
 }
+bool owned_released_pop(const skater_control::Frame& proof) noexcept {
+    if(!launch_live || !launch_release_sent || air_gesture || gesture_origin.rail_family ||
+       !gesture_origin.valid || gesture_origin.airborne ||
+       (gesture_origin.state!=100 && gesture_origin.state!=103) ||
+       !progress.gesture.press_sequence || !progress.gesture.release_sequence ||
+       progress.gesture.phase!=GestureDelivery::Phase::releasing ||
+       (progress.gesture.native_id!=1 && progress.gesture.native_id!=16) ||
+       !decision_current(physical_at) || (pending_decision.active && !pending_decision.release_delivered) ||
+       !stick_air(proof) || !proof.flip_known || proof.flip_id!=progress.gesture.native_id ||
+       proof.owner!=gesture_origin.owner || proof.owner_generation!=gesture_origin.owner_generation ||
+       gesture_origin.airborne_episode==UINT64_MAX ||
+       proof.airborne_episode!=gesture_origin.airborne_episode+1 ||
+       proof.air_departure!=gesture_origin.air_departure || !held_stance(proof,true))return false;
+    const auto control=channel(gesture_control);
+    if(control>=16 || (captured.pad.buttons&(1u<<control)))return false;
+    const auto& released=presses.get(control);
+    if(released.press.sequence!=progress.gesture.press_sequence || !released.released ||
+       released.release.sequence!=progress.gesture.release_sequence ||
+       released.release.at>proof.sampled_at)return false;
+    if(!launch_frame.valid || launch_frame.owner!=proof.owner ||
+       launch_frame.selection_generation!=proof.selection_generation)return false;
+    if(launch_frame.physics_step==proof.physics_step)return launch_frame==proof && launch_jump_observed;
+    const auto& before=launch_frame.physics_step<proof.physics_step?launch_frame:proof;
+    const auto& after=launch_frame.physics_step<proof.physics_step?proof:launch_frame;
+    // A published own jump may precede its launch listener. Validate the same
+    // retained release in either callback order without advancing that listener,
+    // retiring the RS tail or borrowing a future owner/selection observation.
+    return before.physics_step && after.sampled_at>=before.sampled_at &&
+        after.sampled_at-before.sampled_at<=150 &&
+        skater_control::released_jump_continues(skater_control::jump_observation(before),
+            skater_control::jump_observation(after),push_handoff);
+}
 bool pending_stick_permitted(const AirStickBinding& binding,const AirStickHold& hold) noexcept {
     return !grab_conflict(binding.cancel_controls) &&
         !(captured.pad.buttons&((1u<<8)|(1u<<9))&~(1u<<binding.control)) &&
         (!balance || !balance->busy()) && !rail_input.active && !reserved_turn.sequence &&
-        !air_motion_pending.load() && !gesture_playback.busy() && !pending_decision.active &&
+        !air_motion_pending.load() &&
+        ((!gesture_playback.busy() && !pending_decision.active) || owned_released_pop(hold.origin)) &&
         stick_owner(hold.origin);
 }
 bool pending_stick_frame(const AirStickHold& hold,const skater_control::Frame& current,
