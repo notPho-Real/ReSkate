@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import re
 import shlex
 import subprocess
@@ -262,7 +263,9 @@ def native_revert_link_result(observation):
     if (observation.get('evidence_gap') or not combo.get('baseline_available') or
             combo.get('dropped') != 0 or edges.get('dropped') != 0 or
             observation.get('grind_result', {}).get('evidence') != 'COMPLETE' or
-            not events or any(b['ms'] < a['ms'] for a, b in zip(events, events[1:]))):
+            not events or any(type(e.get('ms')) not in (int, float) or
+                              not math.isfinite(e['ms']) for e in events) or
+            any(b['ms'] < a['ms'] for a, b in zip(events, events[1:]))):
         return result
     links = [r for r in combo.get('revert_links', []) if r.get('accepted') is True]
     if not links:

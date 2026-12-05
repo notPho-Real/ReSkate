@@ -319,7 +319,9 @@ def recipe(name):
 
 
 def validate_phase_conditions(events, conditions, waiter):
-    if not isinstance(conditions, dict) or len(conditions) > 2 or not callable(waiter):
+    # The retained vert/Revert/Manual chain has five independent physical gates.
+    # ExperimentSession still bounds duration plus all waits to twenty seconds.
+    if not isinstance(conditions, dict) or len(conditions) > 5 or not callable(waiter):
         raise ValueError('Invalid bounded phase conditions')
     for index, condition in conditions.items():
         if (type(index) is not int or not 0 <= index < len(events) or not isinstance(condition, dict) or

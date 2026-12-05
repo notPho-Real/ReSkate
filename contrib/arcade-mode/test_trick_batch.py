@@ -376,7 +376,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(good['revert_to_action_ms'], 900)
         for mutation in ('intent-only', 'missing-label', 'stale-label', 'future-label',
                          'uncertain-label', 'coalesced-label', 'duplicate-label', 'dropped',
-                         'no-baseline', 'gap', 'incomplete'):
+                         'no-baseline', 'gap', 'incomplete', 'nan-event', 'infinite-event'):
             with self.subTest(mutation=mutation):
                 bad = copy.deepcopy(obs)
                 combo, edges = bad['combo'], bad['score_edges']
@@ -390,6 +390,9 @@ class BatchTests(unittest.TestCase):
                 elif mutation == 'dropped': edges['dropped'] = 1
                 elif mutation == 'no-baseline': combo['baseline_available'] = False
                 elif mutation == 'gap': bad['evidence_gap'] = True
+                elif mutation in ('nan-event', 'infinite-event'):
+                    combo['events'].insert(1, event(float('nan') if mutation == 'nan-event'
+                                                   else float('inf'), active=False))
                 else: bad['grind_result']['evidence'] = 'INCOMPLETE'
                 self.assertNotEqual(batch.native_revert_link_result(bad)['native_revert'], 'PASS')
                 self.assertNotEqual(batch.native_revert_link_result(bad)['revert_continuation'], 'PASS')
