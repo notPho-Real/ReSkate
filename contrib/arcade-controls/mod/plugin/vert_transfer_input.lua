@@ -98,10 +98,15 @@ function Input:run()
         end
         -- The physical source is refreshed only by a new original observation,
         -- before computing velocity/rays. Neither geometry nor input is retimed.
+        -- Start the72-ray sweep on a fresh callback budget. Spending only the
+        -- remainder of discovery's64 casts can otherwise consume three30Hz
+        -- callbacks and expire a perfectly valid50ms motion source.
+        coroutine.yield()
         source=self:source()
         if not source then return nil end
         plan=Transfer.destination(source,controller.origin,patch,direction,gravity,candidate.seconds)
         if not plan then continue end
+        if plan.action~="acid_drop" and #crest~=3 then continue end
         local deadline=math.min(self.flight.deadline,source.native.sampled_at+50)
         local rays=Flight.clearance_segments(source.position,plan.velocity,gravity,candidate.seconds)
         local clear=self:request("begin",rays,retain,deadline,source)
@@ -111,6 +116,7 @@ function Input:run()
                 ticket=clear.ticket,count=#rays,completed=#rays,deadline=deadline,ready=true}
         end
     end
+    if gravity>0 then coroutine.yield() end
     source=self:source()
     if not source then return nil end
     local plan=Flight.level_out(source.velocity,direction)

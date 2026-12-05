@@ -107,6 +107,42 @@ for _,action in {"spine","hip","acid_drop"} do
     end
 end
 local searches=0
+for _,hz in {30,60,120} do for _,gravity in {0,9.81} do
+    local now,budget,ticket,pending=1000,64,0,nil
+    local source={position={0,4,0},velocity={6,2,0},seconds=1/hz,
+        native={step="1",sampled_at=1000,state=201,contacts=0,flip_known=true,flip_id=-1}}
+    local controller={previous=source,origin={valid=true,point={0,2,0},normal={-.8,.6,0}},
+        direction=function() return {1,0,0} end,gravity=function() return gravity end,
+        pending=function() return now<1150 end}
+    local function query(request)
+        if request.operation~="poll" then
+            ticket+=1;pending={request=request,ticket=tostring(ticket),completed=0}
+        else assert(request.ticket==pending.ticket) end
+        if now>=pending.request.valid_until then return nil end
+        local count=#pending.request.rays
+        local spend=math.min(budget,count-pending.completed)
+        budget-=spend;pending.completed+=spend
+        local complete=pending.completed==count
+        local result={ticket=pending.ticket,count=count,completed=pending.completed,
+            status=if not complete then "pending" elseif pending.request.operation=="begin" then "clear" else "observed"}
+        if complete and pending.request.operation=="observe" then
+            result.surfaces={}
+            for i=1,count do result.surfaces[i]={valid=false} end
+        end
+        return result
+    end
+    local driver=Live.new(query,{session="1",epoch="2"})
+    local held,status
+    for turn=1,30 do
+        budget=64;now=1000+(turn-1)*1000/hz
+        source.native.sampled_at=math.floor(now);source.native.step=tostring(turn)
+        held,status=driver:poll({observed_at=now,current={step=tostring(turn)}},
+            {control=17,sequence="7",deadline=1150},controller)
+        if status~="pending" then break end
+    end
+    assert(held and held.plan.action=="level_out" and status=="ready","budgeted natural miss fallback at "..hz)
+    assert(now-held.source.native.sampled_at<50 and now<1150,"source and original-edge leases preserved")
+end end
 for first=1,#cases,5 do
     local case=cases[first]
     case.patch.valid=true;case.from.native={sampled_at=1000}

@@ -1634,7 +1634,7 @@ public:
         const auto now=GetTickCount64();
         if(request.operation==Operation::cancel) {
             if(motion_receipt_ && motion_receipt_->plugin==plugin)
-                control_program::cancel_air_motion(plugin,now,motion_receipt_->sequence);
+                control_program::cancel_air_motion(plugin,now);
             return control_program::air_motion_receipt(plugin);
         }
         if(!input_allowed() || !boost_refusal().empty()) {
