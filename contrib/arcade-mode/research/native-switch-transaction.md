@@ -4493,3 +4493,41 @@ Windows targeted run 47517835468 passes all 60 tests on 5b6444dd, including
 stance input and animation. No runtime DLL was built. Production RT remains
 unavailable; native inverse, downstream interpretation and in-game OFF acceptance
 are still required.
+
+### S50 commit-frame admission refusal
+
+The corrected host scan reached the successful native commitment itself: job 16,
+original physics step 3216 at native time 2888782164. The helper required a newer
+step and incorrectly classified the matching commit frame as a terminal refusal.
+Job 17 later supplied owned physics step 3217 at 2888782212. That later log cannot
+retroactively authorize the failed input.
+
+Forward physical exchange again passes: signed foot lead along travel changes
+from -0.3441m to +0.3136m. Jobs 16 through 107 retain owned composition and coherent
+board/travel direction, with minimum cosine 0.999999993. All 212 known action rows
+are idle. Destination input_sent and input_may_have_been_sent are false, with no
+delivered writes; the top-level input flag belongs to the earlier stock approach.
+No Push acceleration, inverse, second commitment or uncomposed restoration is
+established by this capture. Prior positive S44 Push evidence is preserved.
+
+All 4911 log rows, 178 external samples and 434 unknown records are retained.
+The original rejected callback's external sample and read brackets were not saved.
+Separately retained samples bracket its completion and may support qualified
+offline replay, not an atomic reconstruction of that callback.
+
+No retry followed. Normal close and exact stock restoration completed in 533s,
+preserving all 260 prior rollback sets plus the new 261st, exact files, preferences,
+score pack and plugin metadata. This installation return does not establish
+in-game OFF restoration. Core resumes hardware priority. The next host correction
+must wait on the exact committing step while keeping newer-step admission and
+all ownership, physical support, freshness and original deadline requirements.
+
+The scoped private admission correction passes 29 tests, also exercised against
+the exact assembled worker class. A commit-frame WAIT occurs only after the
+existing native and external owner, target-state, contact, action, geometry and
+freshness guards pass. Only a newer step can produce READY; repeated pending
+frames do not consume a READY watermark or extend the deadline. The retained
+earlier external sample with an unpublished relative-stance value still rejects.
+Qualified replay uses separately collected samples and synthetic read brackets;
+it does not establish delivery or a historical atomic join. The next worker
+retains the same runtime, physical inputs and all timing limits.
