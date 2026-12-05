@@ -4489,5 +4489,7 @@ passes 6561 strict and sanitizer checks, including both preferred and relative
 stances, delayed adapter entry, duplicate withdrawal and OFF/menu/owner-change
 escalation at 8/16/33ms intervals. Existing animation integration passes 392936
 sanitizer checks; all 28 bounded OFF-unavailable cases remain unavailable.
-Windows validation is pending. Production RT remains unavailable and native
-inverse, downstream interpretation and in-game OFF acceptance are still required.
+Windows targeted run 47517835468 passes all 60 tests on 5b6444dd, including
+stance input and animation. No runtime DLL was built. Production RT remains
+unavailable; native inverse, downstream interpretation and in-game OFF acceptance
+are still required.
