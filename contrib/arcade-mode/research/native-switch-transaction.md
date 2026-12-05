@@ -4240,3 +4240,26 @@ The actual producer regression failed for side-first ordering before the fix;
 foreign/stale/future records, missing pose and cached duplicate polling. This
 does not grant interpretation or RT availability. It is later offline work,
 outside frozen native candidate1b24ec60, and still needs Windows validation.
+
+
+### Endpoint foot placement envelope
+
+Production source admission now requires a measured nondegenerate physical board
+frame. At commitment, persistence and settled OFF restoration, both rigid feet
+must remain inside the admitted source's maximum absolute longitudinal/lateral
+extent plus the existing0.05 endpoint tolerance. Each pose uses its own normalized
+board axes and center. The envelope permits reflected signs and foot reassignment;
+it is not a deck outline, sole-force observation or independent support verdict.
+
+S44's first commitment, pre-Push endpoint and last owned pose fit this envelope.
+Active Push moves a foot outside it, so retained action execution is deliberately
+excluded. Both regular OFF and the restored-owned cancellation path check the
+old bounds before accepting a new inverse source. Repeated native acceptance
+must still compare net placement against the trial's initial configuration.
+
+Focused transaction tests pass33850 checks and animation tests pass278824 under
+ASan/UBSan, covering both preferred stances/directions and30/60/120Hz. Controls
+include changed commitment witnesses, whole-frame motion, unknown/parallel axes,
+sideways displacement, active Push and OFF recovery without baseline rebasing.
+This remains later offline work outside frozen1b24ec60, with no new native reads,
+physical writes or interpretation authority. Windows validation is pending.

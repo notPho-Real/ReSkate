@@ -58,12 +58,14 @@ private:
     }
     bool endpoint(const StanceTransactionFrame& frame) const noexcept {
         return coherent(frame) && frame.physical.leading()==plan_.target.leading() &&
-            frame.physical.same_riding_height(plan_.physical_source);
+            frame.physical.same_riding_height(plan_.physical_source) &&
+            frame.physical.same_riding_footprint(plan_.physical_source);
     }
     bool settled_off_source(const StanceTransactionFrame& frame) const noexcept {
         const auto& physical=frame.physical;
         return !frame.competing_action && profile_ && physical.leading()==profile_->target.leading() &&
             physical.same_riding_height(plan_.physical_source) &&
+            physical.same_riding_footprint(plan_.physical_source) &&
             frame.push_frame && frame.push_frame->follows(physical.travel_velocity) &&
             (!off_settled_source_ || (physical.same_board_direction(*off_settled_source_) &&
              physical.same_travel_direction(*off_settled_source_) &&
@@ -106,7 +108,8 @@ private:
         }
         if(frame.native.physics_step>restore_step_ && frame.native.sampled_at>restore_at_ &&
            frame.physical.leading()==plan_.source.leading() && coherent(frame) &&
-           frame.physical.same_riding_height(plan_.physical_source)) {
+           frame.physical.same_riding_height(plan_.physical_source) &&
+           frame.physical.same_riding_footprint(plan_.physical_source)) {
             if(!stable_step_) {stable_step_=frame.native.physics_step;stable_at_=frame.native.sampled_at;}
             else if(frame.native.physics_step>stable_step_ && frame.native.sampled_at-stable_at_>=50)
                 {
@@ -136,7 +139,8 @@ public:
     bool request(const StanceTransactionPlan& plan,const NoBailSkater& owner,std::uint64_t now) noexcept {
         if(busy() || phase_==Phase::failed || !actuator.available() || !plan.owner.valid() ||
            !plan.serial || plan.serial<=plan_.serial || !plan.source.known() || plan.target!=plan.source.opposite() ||
-           !plan.physical_source.valid() || plan.physical_source.physics_step!=plan.start_step ||
+           !plan.physical_source.valid() || !plan.physical_source.same_riding_footprint(plan.physical_source) ||
+           plan.physical_source.physics_step!=plan.start_step ||
            plan.physical_source.leading()!=plan.source.leading() || !owner.base || !owner.context || !owner.rig ||
            owner.entity!=plan.owner.entity || owner.core!=plan.owner.core ||
            now<plan.requested_at || now>plan.deadline || plan.deadline-plan.requested_at>5000 ||
@@ -406,7 +410,11 @@ public:
             // native pose alive. OFF now starts a new bounded return from the
             // measured current configuration; it does not invent a commit.
             if(!profile_ || !current(latest_,now) ||
-               latest_.physical.leading()!=profile_->target.leading())return StanceCleanup::unavailable;
+               latest_.physical.leading()!=profile_->target.leading() ||
+               !latest_.physical.same_riding_height(plan_.physical_source) ||
+               !latest_.physical.same_riding_footprint(plan_.physical_source) ||
+               !latest_.push_frame || !latest_.push_frame->follows(latest_.physical.travel_velocity))
+                return StanceCleanup::unavailable;
             const auto previous=*profile_;
             cleanup_deadline_=requested_at+1000;
             if(!return_to_native(latest_,previous,now,cleanup_deadline_))return StanceCleanup::unavailable;
@@ -455,6 +463,7 @@ public:
                 // not the speed and heading of the original RT admission.
                 if(!observation_.animation_exited || !actuator.pose_owner.active() ||
                    !latest_.physical.same_riding_height(plan_.physical_source) ||
+                   !latest_.physical.same_riding_footprint(plan_.physical_source) ||
                    !latest_.push_frame || !latest_.push_frame->follows(latest_.physical.travel_velocity))
                     return StanceCleanup::unavailable;
             } else if(!endpoint(latest_))return StanceCleanup::unavailable;

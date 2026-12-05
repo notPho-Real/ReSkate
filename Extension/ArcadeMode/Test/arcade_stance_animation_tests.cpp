@@ -139,7 +139,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     f.current.animation_root_frame->local_x={1,0,0};
     f.current.animation_root_frame->local_y={0,1,0};
     f.current.animation_root_frame->local_z={0,0,1};
-    bool graph_mirrored=false,motion_changed=false,off_unsettled=false,off_unstable_target=false;std::uint64_t job_serial=1;unsigned containment_fault{};
+    bool graph_mirrored=false,motion_changed=false,off_unsettled=false,off_unstable_target=false,off_footprint=false,off_height=false;std::uint64_t job_serial=1;unsigned containment_fault{};
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
         const auto native=[&](bool fresh) {
@@ -172,6 +172,8 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 if(retained_motion==7)std::swap(f.current.physical.left_foot,f.current.physical.right_foot);
                 if(retained_motion==8)f.current.physical.left_foot[1]+=.2f;
             }
+            if(off_footprint)for(auto* foot:{&f.current.physical.left_foot,&f.current.physical.right_foot})(*foot)[0]+=1;
+            if(off_height)f.current.physical.left_foot[1]+=.2f;
             if(off_unsettled)std::swap(f.current.physical.left_foot,f.current.physical.right_foot);
             if(off_unstable_target) {f.current.physical.motion_target_known=true;f.current.physical.motion_target_axis={1,0,0};}
             native_animation_jobs::Job job{port.owner,{0,0,0,0,f.current.owner.animation,0,0,60.f/static_cast<float>(hz)},job_serial++,1};
@@ -188,6 +190,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 if(interruption==3)f.current.native.airborne=true;
                 if(interruption==4)Calls::fault=1;
                 if(interruption==5)++job.owner.entity;
+                if(interruption==10)f.current.physical.left_foot[0]+=1;
             }
             port.execution.graph(graph,binding,f.current,f.now);
             if(Calls::commits>before_commits && Calls::fault!=2)graph_mirrored=!graph_mirrored;
@@ -228,6 +231,28 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                         for(unsigned idle=0;idle<5;++idle)native(true);
                         check(Calls::retains>retained_calls && port.execution.actuator.pose_owner.active(),
                               "completed source cancellation keeps composing its physical stance");
+                        if(cancel_first==4) {
+                            const auto admitted=port.execution.plan().physical_source;
+                            const auto push=f.current.push_frame;
+                            for(unsigned fault=0;fault<4;++fault) {
+                                off_footprint=fault==0;off_height=fault==1;
+                                if(fault==2)f.current.push_frame.reset();
+                                if(fault==3)f.current.push_frame->push_axis={0,0,-1};
+                                native(true);
+                                const auto samples=Calls::samples,commits=Calls::commits;
+                                check(port.execution.cancel(input.plan(),f.now,true)==StanceCleanup::unavailable &&
+                                      port.execution.plan().physical_source==admitted &&
+                                      port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                                      port.execution.actuator.pose_owner.active() &&
+                                      Calls::samples==samples && Calls::commits==commits,
+                                      "restored-owned OFF refuses displaced feet or incoherent push without rebasing source");
+                                off_footprint=off_height=false;f.current.push_frame=push;
+                                native(true);
+                            }
+                            check(f.current.physical.same_riding_height(admitted) &&
+                                  f.current.physical.same_riding_footprint(admitted),
+                                  "restored-owned source recovers its original endpoint envelope before OFF retry");
+                        }
                         if(cancel_first==3) {
                             f.sequence+=2;f.edge();port.now=f.now;
                             check(input.request(f.trigger,f.current,f.now,port),
@@ -256,7 +281,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             return;
         }
         if(interruption) {
-            check(input.phase()!=StanceTransactionPhase::completed && Calls::commits==(interruption>=6?1u:0u),
+            check(input.phase()!=StanceTransactionPhase::completed && Calls::commits==(interruption>=6 && interruption<=9?1u:0u),
                 "pre-commit failures prevent publication; post-commit failures cannot report completion");
             return;
         }
@@ -281,7 +306,12 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                       "completed stance survives subsequent ordinary riding motion");
             }
             if(retained_action) {
+                off_footprint=retained_action==20;
                 f.current.competing_action=true;native(true);
+                if(off_footprint)check(!f.current.physical.same_riding_footprint(input.plan().physical_source) &&
+                    port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                    port.execution.actuator.pose_owner.active(),
+                    "active native Push may leave the endpoint envelope without losing retained ownership");
             }
             auto restoration_source=f.current.physical;
             const auto before_restoration_commits=Calls::commits;
@@ -353,7 +383,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                           "timeout containment cannot resurrect a stale pose lease");
                     return;
                 }
-                const bool expires=retained_action==2 || retained_action>=14;
+                const bool expires=retained_action==2 || (retained_action>=14 && retained_action<=18);
                 const auto waiting=expires?1000/(1000/hz)+2:hz/10;
                 for(unsigned step=0;step<waiting && input.phase()==StanceTransactionPhase::cleanup;++step) {
                     native(true);
@@ -401,6 +431,15 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                     return;
                 }
                 f.current.competing_action=false;
+                if(retained_action==20) {
+                    for(unsigned outside=0;outside<3;++outside) {
+                        native(true);
+                        check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
+                              Calls::samples==samples && Calls::commits==commits,
+                              "OFF waits for footprint recovery after whole-Push exit");
+                    }
+                    off_footprint=false;
+                }
                 native(true);
                 check(port.execution.phase()==StanceAnimationTransaction<Calls>::Phase::retained &&
                       Calls::samples==samples && Calls::commits==commits,
@@ -438,7 +477,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                     f.current.competing_action=false;f.current.push_frame=push;off_unsettled=false;
                     native(true);settled_from=f.now;
                 }
-                if(retained_action>=10) {
+                if(retained_action>=10 && retained_action<=12) {
                     const auto settled=f.current.physical;
                     if(retained_action==10)f.current.competing_action=true;
                     if(retained_action==11)off_unsettled=true;
@@ -491,18 +530,35 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
 }
 }
 int main() {
+    {
+        stance_transaction_test::Fixture f;Port port;
+        check(f.start(),"source footprint request fixture admits");
+        const auto plan=f.transaction.plan();
+        StanceAnimationTransaction<Calls> accepted;
+        check(accepted.request(plan,port.owner,f.now),"animation request accepts known physical board frame");
+        for(unsigned fault=0;fault<4;++fault) {
+            auto missing=plan;
+            if(fault==0)missing.physical_source.board_reference_known=false;
+            if(fault==1)missing.physical_source.board_up={0,0,0};
+            if(fault==2)missing.physical_source.board_axis={0,0,0};
+            if(fault==3)missing.physical_source.board_up=missing.physical_source.board_axis;
+            StanceAnimationTransaction<Calls> refused;
+            check(!refused.request(missing,port.owner,f.now) && !refused.busy(),
+                  "animation request refuses unknown or degenerate source footprint before ownership");
+        }
+    }
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
-    for(unsigned interruption=0;interruption<10;++interruption)scenario(hz,preferred,source,interruption);
+    for(unsigned interruption=0;interruption<11;++interruption)scenario(hz,preferred,source,interruption);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{dingosdk::arcade_mode::PreferredRidingStance::regular,dingosdk::arcade_mode::PreferredRidingStance::goofy})
     for(auto source:{dingosdk::arcade_mode::RelativeRidingStance::natural,dingosdk::arcade_mode::RelativeRidingStance::switch_stance})
-    for(unsigned phase:{2u,20u,24u,25u})for(unsigned cancel_first:{0u,1u,2u,3u})scenario(hz,preferred,source,0,phase,cancel_first);
+    for(unsigned phase:{2u,20u,24u,25u})for(unsigned cancel_first:{0u,1u,2u,3u,4u})scenario(hz,preferred,source,0,phase,cancel_first);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
-    for(unsigned action:{1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u})scenario(hz,preferred,source,0,0,0,0,action);
+    for(unsigned action:{1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u})scenario(hz,preferred,source,0,0,0,0,action);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})

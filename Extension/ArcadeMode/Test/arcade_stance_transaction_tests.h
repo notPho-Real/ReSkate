@@ -51,6 +51,7 @@ struct Fixture {
         current.physical.travel_velocity={0,0,4};current.physical.board_axis={0,0,1};current.physical.board_up={0,1,0};
         current.physical.nose={0,0,0.4f};current.physical.tail={0,0,-0.4f};current.physical.hips_axis_z={1,0,0};
         current.physical.native_support=current.physical.rigid_body_pose_known=current.physical.nose_tail_known=true;
+        current.physical.board_reference_known=true;current.physical.board_center={0,0,0};
         current.push_frame=NativePushFrame{};current.push_frame->board_axis={0,0,1};
         current.push_frame->push_axis={0,0,1};current.push_frame->direction_sign=1;
         current.physical.physics_step=1;pose(current.stance.leading());edge();
@@ -81,6 +82,89 @@ struct Fixture {
 };
 inline unsigned run() {
     checks=0;
+    // The admitted placement supplies only an endpoint envelope. It is not a
+    // deck outline and does not assign either foot to a fixed board-local side.
+    {
+        Fixture f;auto source=f.current.physical,target=source;
+        source.left_foot={-.106f,.111f,-.274f};source.right_foot={-.088f,.104f,.070f};
+        target.left_foot={.107f,.111f,.275f};target.right_foot={.088f,.104f,-.068f};
+        require(target.same_riding_footprint(source) && source.same_riding_footprint(target),
+                "measured source and reflected native endpoint fit in both directions");
+        for(unsigned signs=0;signs<4;++signs)for(unsigned swap=0;swap<2;++swap) {
+            auto reflected=target;
+            for(auto* foot:{&reflected.left_foot,&reflected.right_foot}) {
+                if(signs&1)(*foot)[0]=-(*foot)[0];
+                if(signs&2)(*foot)[2]=-(*foot)[2];
+            }
+            if(swap)std::swap(reflected.left_foot,reflected.right_foot);
+            require(reflected.same_riding_footprint(source),"footprint permits both sign reflections and foot reassignment");
+        }
+        const auto translate=[](StancePhysicalObservation& value) {
+            for(auto* point:{&value.board_center,&value.left_foot,&value.right_foot}) {
+                (*point)[0]+=7;(*point)[1]-=3;(*point)[2]+=11;
+            }
+        };
+        auto moved=target;translate(moved);
+        require(moved.same_riding_footprint(source),"whole board and feet translation does not change footprint");
+        const auto rotate=[](StancePhysicalObservation& value) {
+            for(auto* vector:{&value.board_center,&value.left_foot,&value.right_foot,&value.board_axis,&value.board_up})
+                *vector={(*vector)[2],(*vector)[0],(*vector)[1]};
+        };
+        rotate(moved);
+        require(moved.same_riding_footprint(source),"own normalized board frame preserves rigid world rotation");
+        auto scaled=target;
+        for(float& value:scaled.board_axis)value*=3;
+        for(float& value:scaled.board_up)value*=2;
+        require(scaled.same_riding_footprint(source),"basis length cannot change world-unit footprint bounds");
+        for(unsigned fault=0;fault<8;++fault) {
+            auto displaced=target;
+            if(fault<2)displaced.left_foot[fault?2:0]+=1;
+            if(fault>=2 && fault<4)displaced.right_foot[fault==3?2:0]-=1;
+            if(fault>=4 && fault<6)for(auto* foot:{&displaced.left_foot,&displaced.right_foot})(*foot)[fault==5?2:0]+=1;
+            if(fault==6)displaced.board_center[0]+=1;
+            if(fault==7)displaced.left_foot[0]=std::numeric_limits<float>::quiet_NaN();
+            require(!displaced.same_riding_footprint(source),"either foot and shared sideways drift remain bounded");
+        }
+        auto within=source,outside=source;
+        within.left_foot[0]-=.049f;outside.left_foot[0]-=.051f;
+        require(within.same_riding_footprint(source) && !outside.same_riding_footprint(source),
+                "endpoint tolerance is bounded in world units");
+        const auto immutable=source;
+        auto gradual=source;gradual.left_foot[0]-=.03f;
+        require(gradual.same_riding_footprint(immutable),"first small endpoint displacement fits admitted envelope");
+        gradual.left_foot[0]-=.03f;
+        require(!gradual.same_riding_footprint(immutable),"candidate observations cannot ratchet the admitted footprint");
+    }
+    for(unsigned fault=0;fault<5;++fault) {
+        Fixture f;
+        if(fault==0)f.current.physical.board_reference_known=false;
+        if(fault==1)f.current.physical.board_up={};
+        if(fault==2)f.current.physical.board_axis={};
+        if(fault==3)f.current.physical.board_up=f.current.physical.board_axis;
+        if(fault==4)f.current.physical.board_up={0,.000001f,1};
+        require(!f.current.physical.same_riding_footprint(f.current.physical) && !f.start() && !f.port.requests,
+                "missing or degenerate measured footprint refuses source admission");
+    }
+    for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(const auto relative:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
+    for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<4;++fault) {
+        Fixture f(preferred,relative);const auto dt=1000/hz;
+        require(f.start(),"footprint endpoint fixture admits measured source");
+        f.advance(dt,0);f.advance(dt,1);f.pose(f.transaction.plan().target.leading());
+        f.current.stance=f.current.interpretation=f.transaction.plan().target;
+        f.sample(dt,2,true,true);
+        if(fault==0)f.port.observation.committed_physical->left_foot[0]+=1;
+        if(fault==1)f.port.observation.committed_physical->right_foot[2]+=1;
+        if(fault==2)for(auto* foot:{&f.current.physical.left_foot,&f.current.physical.right_foot})(*foot)[0]+=1;
+        f.poll();
+        if(fault<3)require(f.port.cancels==1 && !f.port.releases,"actual commitment witness and current footprint must both fit");
+        else {
+            f.advance(dt,3,true,false,true);
+            for(auto* foot:{&f.current.physical.left_foot,&f.current.physical.right_foot})(*foot)[0]+=1;
+            f.advance(dt,3,false);
+            require(f.port.cancels==1 && !f.port.releases,"settled destination cannot drift sideways after native exit");
+        }
+    }
     for(const auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(const auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
     for(const unsigned hz:{30u,60u,120u}) {
@@ -455,10 +539,11 @@ inline unsigned run() {
      f.current.physical.board_axis={0,0,-1};f.advance(16,3,false);
      require(f.port.cancels==1 && !f.port.releases && !f.transaction.owns_input(),
              "a physical board half-turn cannot complete a forward stance toggle");}
-    {Fixture f;f.reach_exit();f.current.physical.board_axis={0,0,-1};
-     for(unsigned i=0;i<8 && f.transaction.owns_input();++i)f.advance(16,3,false);
-     require(f.transaction.phase()==StanceTransactionPhase::completed,
-             "axis convention changes alone do not imply a physical nose-tail turn");}
+    {Fixture f;f.current.physical.board_reference_known=false;
+     const auto source=f.current.physical;f.current.physical.board_axis={0,0,-1};
+     require(f.current.physical.same_board_direction(source) &&
+             !f.current.physical.same_riding_footprint(source),
+             "legacy axis convention preserves named direction without inventing a measured footprint");}
     for(unsigned fault=0;fault<6;++fault) {
         Fixture f;f.current.physical.nose_tail_known=false;f.current.physical.nose=f.current.physical.tail={};
         f.current.physical.board_reference_known=true;f.reach_exit();

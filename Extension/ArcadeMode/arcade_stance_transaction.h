@@ -120,6 +120,48 @@ struct StancePhysicalObservation {
         const auto left=height(left_foot,*this),right=height(right_foot,*this);
         return std::isfinite(left) && std::isfinite(right) && left>=low && left<=high && right>=low && right<=high;
     }
+    // Source-relative endpoint envelope, not deck dimensions or sole support.
+    // Both feet share each axis bound: native pose reflection may reverse
+    // either sign and exchange assignments without moving the physical board.
+    bool same_riding_footprint(const StancePhysicalObservation& before) const noexcept {
+        if(!valid() || !before.valid() || !board_reference_known || !before.board_reference_known)return false;
+        using Axes=std::array<std::array<double,3>,2>;
+        const auto axes=[](const StancePhysicalObservation& pose,Axes& result) {
+            const auto along_length=std::sqrt(length_squared(pose.board_axis));
+            const auto up_length=std::sqrt(length_squared(pose.board_up));
+            std::array<double,3> up{};
+            for(unsigned i=0;i<3;++i) {
+                result[0][i]=pose.board_axis[i]/along_length;
+                up[i]=pose.board_up[i]/up_length;
+            }
+            for(unsigned i=0;i<3;++i)
+                result[1][i]=up[(i+1)%3]*result[0][(i+2)%3]-up[(i+2)%3]*result[0][(i+1)%3];
+            double lateral_squared{};
+            for(double value:result[1])lateral_squared+=value*value;
+            if(!std::isfinite(lateral_squared) || lateral_squared<=1e-8)return false;
+            const auto lateral_length=std::sqrt(lateral_squared);
+            for(double& value:result[1])value/=lateral_length;
+            return true;
+        };
+        Axes original{},current{};
+        if(!axes(before,original) || !axes(*this,current))return false;
+        const auto projection=[](const StanceVector& foot,const StancePhysicalObservation& pose,
+                                 const std::array<double,3>& axis) {
+            double result{};
+            for(unsigned i=0;i<3;++i)result+=(static_cast<double>(foot[i])-pose.board_center[i])*axis[i];
+            return std::abs(result);
+        };
+        for(unsigned i=0;i<2;++i) {
+            const auto a=projection(before.left_foot,before,original[i]);
+            const auto b=projection(before.right_foot,before,original[i]);
+            const auto limit=(a>b?a:b)+.05;
+            const auto left=projection(left_foot,*this,current[i]);
+            const auto right=projection(right_foot,*this,current[i]);
+            if(!std::isfinite(limit) || !std::isfinite(left) || !std::isfinite(right) ||
+               left>limit || right>limit)return false;
+        }
+        return true;
+    }
     bool same_travel_direction(const StancePhysicalObservation& before) const noexcept {
         if(!valid() || !before.valid())return false;
         const auto source_speed2=length_squared(before.travel_velocity);
@@ -324,8 +366,10 @@ public:
                !observation.committed_physical->same_board_direction(plan_.physical_source) ||
                !observation.committed_physical->same_travel_direction(plan_.physical_source) ||
                !observation.committed_physical->same_riding_height(plan_.physical_source) ||
+               !observation.committed_physical->same_riding_footprint(plan_.physical_source) ||
                !observation.committed_physical->same_motion_target(plan_.physical_source) ||
                !frame.physical.same_riding_height(plan_.physical_source) ||
+               !frame.physical.same_riding_footprint(plan_.physical_source) ||
                frame.physical.leading()!=plan_.target.leading()) {
                 cancel(StanceStop::invalid_native_evidence,now,port);return;
             }
@@ -344,6 +388,7 @@ public:
         if(last_step_<=exit_step_ || last_step_<=commit_step_)return;
         if(!frame.stance_authoritative || frame.stance!=plan_.target ||
            frame.physical.leading()!=plan_.target.leading() || !frame.physical.same_riding_height(plan_.physical_source) ||
+           !frame.physical.same_riding_footprint(plan_.physical_source) ||
            !frame.push_frame || !frame.push_frame->follows(frame.physical.travel_velocity) ||
            !frame.interpretation_authoritative ||
            frame.interpretation!=plan_.target || (frame.verified_consumers&stance_all_consumers)!=stance_all_consumers) {
@@ -404,7 +449,8 @@ private:
            trigger.native.airborne || trigger.native.rail_family || trigger.native.flip.state!=100 ||
            trigger.native.generations!=n.generations || trigger.native.flip.object!=n.flip.object ||
            trigger.native.physics_step>n.physics_step || !frame.stance_authoritative || !frame.stance.known() ||
-           !frame.physical.valid() || frame.physical.physics_step!=n.physics_step ||
+           !frame.physical.valid() || !frame.physical.same_riding_footprint(frame.physical) ||
+           frame.physical.physics_step!=n.physics_step ||
            frame.physical.leading()!=frame.stance.leading())return false;
         return !trigger.released || (trigger.release.token==InputToken{InputSource::triggers,1,InputEdge::release} &&
             trigger.release.sequence>trigger.press.sequence && trigger.release.at>=trigger.press.at && trigger.release.at<=now);
