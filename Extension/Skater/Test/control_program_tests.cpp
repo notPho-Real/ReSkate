@@ -9,6 +9,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
 #include "Engine/Game/Settings/simulation_time.h"
+#include "Engine/Game/World/control_clearance.h"
 #include <set>
 #include <cstdlib>
 #include <iostream>
@@ -889,6 +890,23 @@ void prepared_followup_cases() {
 int main(){
     using namespace dingosdk;
     namespace program=control_program;
+    for(unsigned hz:{30u,60u,120u})for(unsigned step=0;step<20;++step) {
+        const auto now=1000u+step*1000u/hz;
+        control_clearance::Request query;
+        query.operation=control_clearance::Request::Operation::observe;query.valid_until=1050;
+        check(query.unclaimed_observation(1000,now)==(now<1050),
+            "pre-input geometry expires from the original sample at every callback cadence");
+        query.sequence=7;
+        check(!query.unclaimed_observation(1000,now),"a claimed edge cannot masquerade as pre-input geometry");
+        query.sequence=0;query.retain_ticket=1;
+        check(!query.unclaimed_observation(1000,now),"pre-input discovery cannot inherit a native ticket");
+        query.retain_ticket=0;query.operation=control_clearance::Request::Operation::begin;
+        check(!query.unclaimed_observation(1000,now),"pre-input geometry never grants empty-path clearance");
+        query.operation=control_clearance::Request::Operation::observe;query.valid_until=now+51;
+        check(!query.unclaimed_observation(now,now),"a polling callback cannot extend the source lease");
+        query.valid_until=now+50;
+        check(!query.unclaimed_observation(now+1,now),"future observations cannot authorize discovery");
+    }
     // AC16: original balance directions also reached stock session-marker
     // controls. A layout must capture its directions without losing the raw
     // history or suppressing unrelated controls after release/owner loss.

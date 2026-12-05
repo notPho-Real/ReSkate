@@ -157,7 +157,7 @@ function Input:query_flight(snapshot)
     local controller,flight=self.controller,self.flight
     local now=snapshot.observed_at
     if self.transfer then
-        if not flight then self.transfer:cancel();return true end
+        if not flight then self.transfer:prepare(snapshot,controller);return true end
         local held,status=self.transfer:poll(snapshot,flight,controller)
         if status=="pending" then return true end
         if not held or not controller:stage(held.plan,held.source,now,held.gravity) then

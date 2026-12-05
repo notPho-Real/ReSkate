@@ -15,6 +15,12 @@ struct Request {
     std::uint64_t retain_ticket{};
     unsigned control{};
     std::vector<Ray> rays;
+    // A pre-input read never carries a claim or a prior native ticket. Its
+    // deadline is bounded by the original observation, not the latest poll.
+    bool unclaimed_observation(std::uint64_t sampled_at,std::uint64_t now) const noexcept {
+        return operation==Operation::observe && !sequence && !retain_ticket &&
+            now>=sampled_at && valid_until>now && valid_until>=sampled_at && valid_until-sampled_at<=50;
+    }
 };
 enum class State {unavailable,pending,clear,cancelled,observed};
 struct Surface {

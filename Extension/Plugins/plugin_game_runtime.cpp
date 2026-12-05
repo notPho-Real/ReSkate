@@ -1547,7 +1547,8 @@ public:
         control_clearance::Result result;
         const auto cancel_owned=[&] {
             if(clearance_ && clearance_->plugin==plugin) {
-                control_program::cancel_air_motion(plugin,GetTickCount64(),clearance_->sequence);clearance_.reset();
+                if(clearance_->sequence)control_program::cancel_air_motion(plugin,GetTickCount64(),clearance_->sequence);
+                clearance_.reset();
             }
         };
         if(request.operation==Operation::cancel) {
@@ -1562,15 +1563,29 @@ public:
         if(request.operation==Operation::begin || request.operation==Operation::observe) {
             if(request.session!=binding->session || request.epoch!=binding->epoch ||
                request.rays.empty() || request.rays.size()>control_clearance::maximum_rays ||
-               request.control>=18 || !request.sequence || !request.step ||
+               request.control>=18 || !request.step ||
                request.valid_until<=now || next_clearance_==UINT64_MAX)return result;
-            const auto press=control_program::press(plugin,request.control,request.sequence,false,now);
-            if(!press || press->lost || !press->origin.valid || !press->current.valid ||
-               press->sequence!=request.sequence || press->current.physics_step!=request.step ||
-               press->current.owner!=binding->owner || press->current.owner_generation!=binding->owner_generation ||
-               request.valid_until<press->at || request.valid_until-press->at>150)return result;
+            skater_control::Frame frame;
+            if(!request.sequence) {
+                // Pre-input observations can rank future proposals, never claim
+                // an edge or supply an AIR ticket. Use the same owned program
+                // and original action observation, with a shorter source lease.
+                if(request.operation!=Operation::observe || request.retain_ticket)return result;
+                const auto authority=control_program::motion_authority(*binding,0,now);
+                if(!authority || !authority->action.valid)return result;
+                frame=authority->action;
+                if(!request.unclaimed_observation(frame.sampled_at,now))return result;
+            } else {
+                const auto press=control_program::press(plugin,request.control,request.sequence,false,now);
+                if(!press || press->lost || !press->origin.valid || !press->current.valid ||
+                   press->sequence!=request.sequence || request.valid_until<press->at ||
+                   request.valid_until-press->at>150)return result;
+                frame=press->current;
+            }
+            if(frame.physics_step!=request.step || frame.owner!=binding->owner ||
+               frame.owner_generation!=binding->owner_generation)return result;
             ClearanceState next;
-            next.plugin=plugin;next.binding=*binding;next.frame=press->current;
+            next.plugin=plugin;next.binding=*binding;next.frame=frame;
             next.control=request.control;next.sequence=request.sequence;next.deadline=request.valid_until;
             next.count=static_cast<unsigned>(request.rays.size());
             std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
@@ -1588,15 +1603,19 @@ public:
                    !next.batch.retain_observations(clearance_->batch))return result;
             }
             next.ticket=++next_clearance_;
-            if(clearance_)control_program::cancel_air_motion(clearance_->plugin,now,clearance_->sequence);
+            if(clearance_ && clearance_->sequence)control_program::cancel_air_motion(clearance_->plugin,now,clearance_->sequence);
             clearance_=std::move(next);
         } else if(request.operation!=Operation::poll || !clearance_ ||
                   clearance_->plugin!=plugin || request.ticket!=clearance_->ticket)return result;
         auto& query=*clearance_;
         if(query.binding!=*binding || now>=query.deadline) {cancel_owned();return result;}
         // Read only: the query cannot claim or replay the original input.
-        const auto press=control_program::press(plugin,query.control,query.sequence,false,now);
-        if(!press || press->lost || !press->origin.valid || press->sequence!=query.sequence) {
+        if(query.sequence) {
+            const auto press=control_program::press(plugin,query.control,query.sequence,false,now);
+            if(!press || press->lost || !press->origin.valid || press->sequence!=query.sequence) {
+                cancel_owned();return result;
+            }
+        } else if(!query.batch.observes_hits() || !control_program::motion_authority(*binding,0,now)) {
             cancel_owned();return result;
         }
         body_query::Budget budget{body_query::native_cast_limit-native_allowance};

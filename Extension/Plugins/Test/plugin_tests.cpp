@@ -7682,6 +7682,7 @@ void plugins_query_owned_clearance() {
             function(d) d.session=1 end,
             function(d) d.epoch="0" end,
             function(d) d.sequence="18446744073709551616" end,
+            function(d) d.sequence="0" end,
             function(d) d.step="0" end,
             function(d) d.control=18 end,
             function(d) d.valid_until=math.huge end,
@@ -7720,6 +7721,8 @@ void plugins_query_owned_clearance() {
             assert(not pcall(reskate.input.program_clearance,request()))
             local observation=request();observation.operation="observe"
             assert(not pcall(reskate.input.program_clearance,observation))
+            observation.sequence="0"
+            assert(not pcall(reskate.input.program_clearance,observation))
             assert(not pcall(reskate.input.program_clearance,{operation="poll",ticket="1"}))
             assert(not pcall(reskate.input.program_clearance,nil))
         )",missing)});
@@ -7748,6 +7751,16 @@ void plugins_query_owned_clearance() {
     check(environment.fake.input_clearance_request.operation==dingosdk::control_clearance::Request::Operation::observe &&
           environment.fake.input_clearance_request.retain_ticket==7,
           "observations retain only an exact scoped ticket and copied geometry");
+    host.apply({script("unclaimed_observation",request+R"(
+        local d=request();d.operation="observe";d.sequence="0";d.rays={d.rays[1]}
+        assert(reskate.input.program_clearance(d).status=="observed")
+        d.retain_ticket="7";assert(not pcall(reskate.input.program_clearance,d))
+        d.retain_ticket=nil;d.operation="begin";assert(not pcall(reskate.input.program_clearance,d))
+    )",permissions)});
+    running(host,"unclaimed_observation",environment);
+    check(environment.fake.input_clearance_request.operation==dingosdk::control_clearance::Request::Operation::observe &&
+          !environment.fake.input_clearance_request.sequence && !environment.fake.input_clearance_request.retain_ticket,
+          "pre-input discovery is read-only and cannot retain a previous native ticket");
     for(unsigned fault=0;fault<4;++fault) {
         auto& result=environment.fake.input_clearance_result;
         result={State::observed,8,1,1,1,1,true,{{true,{1,2,3},{0,1,0},1}}};

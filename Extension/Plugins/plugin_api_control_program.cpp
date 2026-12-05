@@ -585,11 +585,12 @@ int clearance(lua_State* L) {
             request.operation=operation=="begin"?Operation::begin:Operation::observe;
             request.session=exact_field(L,1,"session",true);
             request.epoch=exact_field(L,1,"epoch",true);
-            request.sequence=exact_field(L,1,"sequence",true);
+            request.sequence=exact_field(L,1,"sequence",operation!="observe");
             request.step=exact_field(L,1,"step",true);
             lua_getfield(L,1,"retain_ticket");
             const bool retain=!lua_isnil(L,-1);lua_pop(L,1);
             if(retain)request.retain_ticket=exact_field(L,1,"retain_ticket",true);
+            if(!request.sequence && request.retain_ticket)luaL_error(L,"unclaimed observations cannot retain a prior ticket");
             request.control=number_field(L,1,"control",17,0,true);
             lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
             const auto until=lua_tonumber(L,-1);lua_pop(L,1);

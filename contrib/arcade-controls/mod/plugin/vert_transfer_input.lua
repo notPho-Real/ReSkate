@@ -10,7 +10,26 @@ function Input.new(query,binding)
     return setmetatable({query=query,binding=binding},Input)
 end
 function Input:cancel()
-    self.thread=nil;self.sequence=nil
+    self.thread=nil;self.sequence=nil;self.discovery=nil;self.preparing=nil
+end
+local function distance_squared(a,b)
+    local result=0
+    for i=1,3 do result+=(a[i]-b[i])^2 end
+    return result
+end
+function Input:discovery_current()
+    local saved=self.discovery
+    local source=self:source()
+    if not saved or not source or self.controller.origin~=saved.origin
+        or self.controller.takeoff~=saved.takeoff
+        or self.snapshot.observed_at<saved.started or self.snapshot.observed_at-saved.started>300
+        or distance_squared(source.position,saved.position)>64
+        or distance_squared(self.controller:direction(),saved.direction)>.0025 then return false end
+    local native=source.native
+    for _,field in {"owner_episode","airborne_episode","air_departure","selection_revision"} do
+        if native[field]~=saved.native[field] then return false end
+    end
+    return true
 end
 function Input:source()
     local previous=self.controller.previous
@@ -24,7 +43,8 @@ function Input:request(operation,rays,retain,deadline,source)
     source=source or self:source()
     if not source or not rays or self.snapshot.observed_at>=deadline then return nil end
     local result=self.query({operation=operation,session=self.binding.session,epoch=self.binding.epoch,
-        control=self.flight.control,sequence=self.flight.sequence,step=source.native.step,
+        control=if self.flight then self.flight.control else 12,
+        sequence=if self.flight then self.flight.sequence else "0",step=source.native.step,
         valid_until=deadline,rays=rays,retain_ticket=retain})
     local ticket=result and result.ticket
     local completed=0
@@ -45,23 +65,55 @@ function Input:request(operation,rays,retain,deadline,source)
     end
     return nil
 end
+function Input:discover(deadline)
+    local patches={}
+    for index=0,24 do
+        local source=self:source()
+        if not source then return nil end
+        local until_time=if deadline then deadline else source.native.sampled_at+50
+        local found=self:request("observe",Search.floor_rays(Search.center(source,self.controller:direction(),index)),nil,until_time,source)
+        local hit=found and Search.floor(found.surfaces)
+        if hit then
+            source=self:source()
+            if not source then return nil end
+            until_time=if deadline then deadline else source.native.sampled_at+50
+            -- A pre-input ticket is never retained across the trigger boundary.
+            local observed=self:request("observe",Search.patch_rays(hit.point,hit.normal,.5),
+                if deadline then found.ticket else nil,until_time,source)
+            local patch=observed and Search.patch(observed.surfaces,hit.normal)
+            if patch then table.insert(patches,patch) end
+        end
+    end
+    return patches
+end
+function Input:prepare(snapshot,controller)
+    self.snapshot,self.controller,self.flight=snapshot,controller,nil
+    if not controller:eligible(snapshot.current,snapshot.observed_at) or not self:source() or controller:gravity()<=0 then
+        self:cancel();return
+    end
+    if not self:discovery_current() then
+        self:cancel()
+        local source=self:source()
+        self.discovery={origin=controller.origin,takeoff=controller.takeoff,native=table.clone(source.native),
+            started=snapshot.observed_at,position=table.clone(source.position),direction=controller:direction()}
+        self.thread=coroutine.create(function() return self:discover() end)
+        self.preparing=true
+    end
+    if not self.thread then return end
+    local ok,patches=coroutine.resume(self.thread)
+    if not ok then self:cancel();error(patches) end
+    if coroutine.status(self.thread)=="dead" then
+        self.thread=nil;self.preparing=nil
+        if patches then self.discovery.patches=patches else self:cancel() end
+    end
+end
 function Input:run()
     local controller=self.controller
     local direction,gravity=controller:direction(),controller:gravity()
-    local patches={}
-    if gravity>0 then
-        for index=0,24 do
-            local source=self:source()
-            if not source then return nil end
-            local found=self:request("observe",Search.floor_rays(Search.center(source,direction,index)),nil,self.flight.deadline)
-            local hit=found and Search.floor(found.surfaces)
-            if hit then
-                local observed=self:request("observe",Search.patch_rays(hit.point,hit.normal,.5),found.ticket,self.flight.deadline)
-                local patch=observed and Search.patch(observed.surfaces,hit.normal)
-                if patch then table.insert(patches,patch) end
-            end
-        end
-    end
+    local patches=if self:discovery_current() and self.discovery.patches then self.discovery.patches else nil
+    self.discovery=nil
+    if not patches then patches=if gravity>0 then self:discover(self.flight.deadline) else {} end
+    if not patches then return nil end
     local source=self:source()
     if not source then return nil end
     local ranked={}
@@ -131,7 +183,8 @@ end
 function Input:poll(snapshot,flight,controller)
     self.snapshot,self.flight,self.controller=snapshot,flight,controller
     if not flight or not controller:pending(snapshot.current,snapshot.observed_at) then self:cancel();return nil,"cancelled" end
-    if not self.thread or self.sequence~=flight.sequence then
+    if self.preparing or not self.thread or self.sequence~=flight.sequence then
+        self.preparing=nil
         self.sequence=flight.sequence
         self.thread=coroutine.create(function() return self:run() end)
     end

@@ -108,27 +108,37 @@ for _,action in {"spine","hip","acid_drop"} do
 end
 local searches=0
 local budgeted_transfers=0
-for _,hz in {30,60,120} do for _,action in {"spine","hip","acid_drop"} do for _,dense in {false,true} do
+for _,hz in {30,60,120} do for _,action in {"spine","hip","acid_drop"} do for _,dense in {false,true} do for _,warm in {false,true} do
+for _,fault in (if warm then {"none","blocked","removed","normal","crest","changed-ticket","input-expired"} else {"none"}) do
     local fixture=nil
     for _,case in cases do if case.action==action then fixture=case;break end end
     local now,budget,ticket,pending,floors=1000,64,0,nil,0
     local source={position=fixture.from.position,velocity=fixture.from.velocity,seconds=1/hz,
         native={step="1",sampled_at=1000,state=201,contacts=0,flip_known=true,flip_id=-1}}
-    local controller={previous=source,origin=fixture.origin,
+    local controller={previous=source,origin=fixture.origin,takeoff={},
         direction=function() return fixture.direction end,gravity=function() return 9.81 end,
+        eligible=function() return now<1000 end,
         pending=function() return now<1150 end}
     local function query(request)
+        if now>=1000 and request.operation=="begin" and fault=="blocked" then return nil end
         if request.operation~="poll" then
             ticket+=1;pending={request=request,ticket=tostring(ticket),completed=0}
             if request.operation=="observe" and #request.rays==5 then floors+=1;pending.found=dense or floors==1 end
         else assert(request.ticket==pending.ticket) end
         if now>=pending.request.valid_until then return nil end
         local count=#pending.request.rays
+        if pending.request.sequence=="0" then
+            assert(pending.request.operation=="observe" and not pending.request.retain_ticket)
+            assert(pending.request.valid_until<=source.native.sampled_at+50,"pre-input observation source lifetime")
+        else
+            assert(pending.request.sequence=="7" and pending.request.valid_until<=1150,"original trigger deadline")
+        end
         local spend=math.min(budget,count-pending.completed)
         budget-=spend;pending.completed+=spend
         local complete=pending.completed==count
         local result={ticket=pending.ticket,count=count,completed=pending.completed,
             status=if not complete then "pending" elseif pending.request.operation=="begin" then "clear" else "observed"}
+        if now>=1000 and request.operation=="poll" and fault=="changed-ticket" then result.ticket="99999" end
         if complete and pending.request.operation=="observe" then
             result.surfaces={}
             for i,ray in pending.request.rays do
@@ -144,28 +154,70 @@ for _,hz in {30,60,120} do for _,action in {"spine","hip","acid_drop"} do for _,
                     point={center[1]+offset[1],center[2]-(normal[1]*offset[1]+normal[3]*offset[2])/normal[2],center[3]+offset[2]}
                 end
                 result.surfaces[i]={valid=true,point=point,normal=normal,group=1}
+                if now>=1000 and ((count==9 and fault=="removed") or (count==15 and fault=="crest")) then
+                    result.surfaces[i].valid=false
+                elseif now>=1000 and count==9 and fault=="normal" then result.surfaces[i].normal={0,0,0} end
             end
         end
         return result
     end
     local driver=Live.new(query,{session="1",epoch="2"})
-    local held,status
+    if warm then
+        for turn=1,30 do
+            budget=64;now=800+(turn-1)*1000/hz
+            source.native.sampled_at=math.floor(now);source.native.step=tostring(turn)
+            driver:prepare({observed_at=now,current={step=tostring(turn)}},controller)
+            if driver.discovery and driver.discovery.patches then break end
+        end
+        assert(driver.discovery and driver.discovery.patches and floors==25,"complete bounded discovery before edge at "..hz)
+        for _,field in {"owner_episode","airborne_episode","air_departure","selection_revision"} do
+            local old=source.native[field];source.native[field]="changed"
+            assert(not driver:discovery_current(),"pre-input "..field.." invalidates copied proposals")
+            source.native[field]=old
+        end
+        for _,field in {"origin","takeoff"} do
+            local old=controller[field];controller[field]={}
+            assert(not driver:discovery_current(),"pre-input "..field.." replacement invalidates copied proposals")
+            controller[field]=old
+        end
+        local old=source.position;source.position={old[1]+9,old[2],old[3]}
+        assert(not driver:discovery_current(),"discovery movement bound")
+        source.position=old
+        local direction=controller.direction
+        controller.direction=function() return {-fixture.direction[1],0,-fixture.direction[3]} end
+        assert(not driver:discovery_current(),"travel reversal invalidates discovery")
+        controller.direction=direction
+        local observed=driver.snapshot.observed_at
+        driver.snapshot.observed_at=driver.discovery.started-1
+        assert(not driver:discovery_current(),"discovery cannot cross clock rollback")
+        driver.snapshot.observed_at=driver.discovery.started+301
+        assert(not driver:discovery_current(),"discovery cache has a bounded lifetime")
+        driver.snapshot.observed_at=observed
+        assert(driver:discovery_current(),"negative controls do not fabricate a replacement cache")
+    end
+    local held,status,failed
     for turn=1,30 do
-        budget=64;now=1000+(turn-1)*1000/hz
+        budget=64;now=(if fault=="input-expired" then 1150 else 1000)+(turn-1)*1000/hz
         source.native.sampled_at=math.floor(now);source.native.step=tostring(turn)
-        held,status=driver:poll({observed_at=now,current={step=tostring(turn)}},
-            {control=17,sequence="7",deadline=1150},controller)
+        local ok,a,b=pcall(function() return driver:poll({observed_at=now,current={step=tostring(turn)}},
+            {control=17,sequence="7",deadline=1150},controller) end)
+        if not ok then failed=true;break end
+        held,status=a,b
         if status~="pending" then break end
     end
-    if dense and hz==30 then
+    if fault=="changed-ticket" then assert(failed and not held,"post-edge ticket changes cannot reuse discovery authority")
+    elseif fault=="blocked" or fault=="input-expired" then assert(not held,"discovery cannot bypass clearance/input expiry")
+    elseif fault=="removed" or fault=="normal" or (fault=="crest" and action~="acid_drop") then
+        assert(not held or held.plan.action=="level_out","changed selected geometry cannot submit a transfer")
+    elseif dense and hz==30 and not warm then
         assert(not held,"dense discovery cannot extend the original input deadline")
     else
         assert(held and held.plan.action==action and status=="ready","budgeted "..action.." at "..hz)
         assert(floors==25 and held.completed==72 and now<1150,"full fan and footprint precede submission")
         assert(now-held.source.native.sampled_at<50,"budgeted transfer source lease preserved")
-        budgeted_transfers+=1
+        if fault=="none" then budgeted_transfers+=1 end
     end
-end end end
+end end end end end
 for _,hz in {30,60,120} do for _,gravity in {0,9.81} do
     local now,budget,ticket,pending=1000,64,0,nil
     local source={position={0,4,0},velocity={6,2,0},seconds=1/hz,
