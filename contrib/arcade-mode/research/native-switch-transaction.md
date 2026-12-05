@@ -4005,3 +4005,32 @@ wrong foot lead and changed motion target across both preferences/directions
 at30/60/120Hz. Independent review confirms the entry/return gap is closed.
 This separate production change still needs Windows and native validation;
 the frozen2c604d07 S44 experiment and Core candidate are unaffected.
+
+### OFF timeout contains an already committed pose
+
+Review found that an expired OFF attempt withdrew pose composition without
+restoring paired native commitments. The existing native handback requires an
+opposite authored transaction and measured endpoint; forwarding a native job or
+calling a Boolean setter is not a substitute.
+
+Expiry while waiting in the retained phase now reports unavailable cleanup and
+enters a terminal retained-failure state. It preserves only the existing owner:
+fresh matching graph, property, level, original-physics clock and native
+submission guards still apply. It cannot sample, commit, adopt, start another
+request or claim restoration. Invalid execution authority still withdraws.
+Coordinator expiry reaches the existing serialized cancellation path with the
+first cleanup timestamp, including when no animation callback arrived.
+Repeated OFF cannot renew the1000ms restoration attempt.
+
+The pre-fix timeout regressions fail. After correction, actual animation248414,
+production-adapter526 and stance-input29159 checks pass under strict ASan/UBSan.
+Independent review found no concrete defect in this scoped containment.
+A callback-free expired owner can remain recorded until a callback rejects its
+stale lease; polling cannot renew that lease.
+
+This prevents timeout alone from discarding an owned committed configuration.
+It is not clean OFF restoration, a manual recovery interface or native acceptance.
+S43 contains about2687ms of contiguous whole-Push observations, with exit after
+withdrawal. It does not establish a sufficient cleanup budget under continued
+ownership. S44 must still test native action exit and the opposite transaction
+inside its existing5000ms diagnostic bound. No diagnostic or Core code changed.

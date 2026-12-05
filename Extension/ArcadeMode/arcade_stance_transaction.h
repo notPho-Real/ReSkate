@@ -428,6 +428,10 @@ private:
     }
     template<class Port> void poll_cleanup(std::uint64_t now,Port& port) noexcept {
         if(now<cleanup_polled_ || now<cleanup_started_ || now-cleanup_started_>capabilities_.cleanup_limit_ms) {
+            // The animation worker may have had no callback since OFF. Deliver
+            // expiry with the first cleanup time, then fault regardless of the
+            // returned receipt. A late restoration cannot turn timeout into success.
+            (void)port.cancel(plan_,stop_,cleanup_started_);
             phase_=StanceTransactionPhase::faulted;return;
         }
         if(now==cleanup_polled_)return;

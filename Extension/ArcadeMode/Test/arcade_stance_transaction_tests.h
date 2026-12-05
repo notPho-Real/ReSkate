@@ -17,13 +17,15 @@ struct Port {
     StanceCleanup cleanup=StanceCleanup::restored;
     unsigned requests{},observes{},cancels{},releases{},cleanup_polls{};
     bool accepted=true;
+    std::uint64_t cancel_requested_at{};
     StanceNativeOperations operations() const noexcept {return capabilities;}
     bool request(const StanceTransactionPlan& plan) noexcept {++requests;submitted=plan;return accepted;}
     StanceNativeObservation observe(const StanceTransactionPlan& plan) noexcept {
         ++observes;require(plan.serial==submitted.serial && plan.owner==submitted.owner,"observation keeps original owner and serial");
         return observation;
     }
-    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop) noexcept {
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop,std::uint64_t requested_at=0) noexcept {
+        cancel_requested_at=requested_at;
         ++cancels;require(plan.owner==submitted.owner,"cancellation uses original owner, never replacement");return cleanup;
     }
     StanceCleanup release(const StanceTransactionPlan& plan) noexcept {
@@ -597,7 +599,11 @@ inline unsigned run() {
      f.port.cleanup=StanceCleanup::restored;++f.now;f.poll();
      require(f.transaction.phase()==StanceTransactionPhase::completed,"verified restoration closes completion");}
     {Fixture f;require(f.start(),"bounded cleanup fixture");f.port.cleanup=StanceCleanup::pending;
+     const auto requested=f.now;
      f.transaction.cancel(StanceStop::off,f.now,f.port);f.now+=201;f.poll();
+     require(f.port.cancels==2 && f.port.cancel_requested_at==requested,
+             "coordinator timeout delivers original cleanup time even without worker callbacks");
+     f.poll();require(f.port.cancels==2,"faulted cleanup cannot repeatedly enqueue expiration");
      require(f.transaction.phase()==StanceTransactionPhase::faulted && f.transaction.busy() && !f.transaction.owns_input(),
              "cleanup timeout blocks reuse and releases input without inventing restoration");}
     {Fixture f;require(f.start(),"request deadline fixture");

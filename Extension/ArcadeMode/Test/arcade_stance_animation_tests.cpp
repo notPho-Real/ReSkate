@@ -74,13 +74,14 @@ struct Calls {
     native_animation_jobs::MirrorPoseReceipt retain(const native_animation_jobs::Job& job,
             native_animation_jobs::Submission& submission,std::uint64_t now) noexcept {
         ++retains;
-        const auto result=pose_owner.submit(job,submission,now,[&](auto& target) {
+        auto result=pose_owner.submit(job,submission,now,[&](auto& target) {
             NativePoseLiveReflectionResult out;out.submission=target.finish();out.submission.composed=true;
             out.prepared=out.mirrored=out.retired=true;
             out.parent_policy=pose_owner.parent_policy();
             out.parent_converted=out.parent_policy==NativePoseParentPolicy::convert;return out;
         });
         if(during_retain) {auto callback=std::move(during_retain);callback();}
+        if(fault==3)result.current=false;
         return result;
     }
 };
@@ -88,6 +89,7 @@ struct Port {
     StanceAnimationTransaction<Calls> execution;
     NoBailSkater owner{0x140000000,0x10000,0x20000,0x90000,0xa0000};
     std::uint64_t now{};
+    bool delay_cancel{};
     StanceTransactionFrame* frame{};
     StanceRestorationBinding restoration;
     MotionCleanupProof proof() const noexcept {
@@ -109,7 +111,8 @@ struct Port {
     }
     StanceNativeObservation observe(const StanceTransactionPlan&) const noexcept {return execution.observation();}
     StanceCleanup release(const StanceTransactionPlan& plan) const noexcept {return execution.release(plan);}
-    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason) noexcept {
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason,std::uint64_t requested_at=0) noexcept {
+        if(delay_cancel)return StanceCleanup::pending;
         if(reason==StanceStop::off && !execution.uses_cleanup()) {
             if(!restoration.observe(owner,proof(),now))return StanceCleanup::unavailable;
             auto cleanup=*frame;cleanup.enabled=cleanup.gameplay=false;
@@ -118,7 +121,7 @@ struct Port {
             if(!execution.use_cleanup(restoration,cleanup,now))return StanceCleanup::unavailable;
             *frame=cleanup;
         }
-        return execution.cancel(plan,now,reason==StanceStop::off);
+        return execution.cancel(plan,now,reason==StanceStop::off,requested_at);
     }
     StanceCleanup poll_cleanup(const StanceTransactionPlan&) const noexcept {return execution.cleanup();}
 };
@@ -136,7 +139,7 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
     f.current.animation_root_frame->local_x={1,0,0};
     f.current.animation_root_frame->local_y={0,1,0};
     f.current.animation_root_frame->local_z={0,0,1};
-    bool graph_mirrored=false,motion_changed=false,off_unsettled=false,off_unstable_target=false;std::uint64_t job_serial=1;
+    bool graph_mirrored=false,motion_changed=false,off_unsettled=false,off_unstable_target=false;std::uint64_t job_serial=1;unsigned containment_fault{};
     for(unsigned toggle=0;toggle<(interruption?1u:3u);++toggle) {
         f.edge();port.now=f.now;check(input.request(f.trigger,f.current,f.now,port),"one original RT reaches animation executor");
         const auto native=[&](bool fresh) {
@@ -176,6 +179,8 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                 job.native.view,stance_graph_guid,graph_mirrored,false,0x450000};
             native_animation_jobs::Graph graph{job,{binding.controller,binding.asset,binding.node,binding.view,
                 stance_graph_guid,static_cast<std::uint8_t>(binding.mirrored)},binding.context,job.native.delta};
+            if(containment_fault==1)++graph.observed.child,binding.child++;
+            if(containment_fault==2)++job.level_epoch,graph.job.level_epoch++;
             const auto before_commits=Calls::commits;
             if(interruption && Calls::samples>=3) {
                 if(interruption==1)f.current.physical.motion_target_known=true;
@@ -280,7 +285,27 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
             }
             auto restoration_source=f.current.physical;
             const auto before_restoration_commits=Calls::commits;
+            const auto first_off_at=f.now;
+            port.delay_cancel=retained_action==19;
             input.restore(StanceStop::off,f.now,port);
+            if(retained_action==19) {
+                // Original physics continues, but the queued OFF has not yet
+                // obtained the worker. Its first delivery is already expired.
+                f.now=first_off_at+1001;port.now=f.now;port.delay_cancel=false;
+                ++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+                f.current.physical.physics_step=f.current.native.physics_step;
+                ++f.current.pose_clock.step;f.current.pose_clock.at=f.now;
+                input.update(f.current,f.now,port);
+                check(input.phase()==StanceTransactionPhase::faulted &&
+                      port.execution.cleanup()==StanceCleanup::unavailable &&
+                      port.execution.actuator.pose_owner.active() && port.execution.busy() &&
+                      port.execution.uses_cleanup(),
+                      "late first OFF delivery contains the committed pose on the original expired clock");
+                native(true);
+                check(!port.execution.actuator.pose_owner.active(),
+                      "late queued OFF cannot renew a lease across missing animation observations");
+                return;
+            }
             if(retained_motion>=4) {
                 check(input.phase()==StanceTransactionPhase::faulted &&
                       Calls::commits==before_restoration_commits &&
@@ -310,7 +335,26 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                           "pending OFF refuses changed ownership, airborne state or missing physical support");
                     return;
                 }
-                const auto waiting=retained_action==2?1000/(1000/hz)+2:hz/10;
+                if(retained_action==13) {
+                    // The client expires cleanup even when no animation job
+                    // arrives. It must deliver that original deadline once.
+                    f.now=requested_at+1001;port.now=f.now;
+                    input.update(f.current,f.now,port);
+                    check(input.phase()==StanceTransactionPhase::faulted &&
+                          port.execution.cleanup()==StanceCleanup::unavailable &&
+                          port.execution.actuator.pose_owner.active() && port.execution.busy(),
+                          "callback-free OFF expiry contains the existing owner and reports failure");
+                    check(Calls::samples==samples && Calls::commits==commits,
+                          "callback-free timeout cannot sample or commit recovery");
+                    // No lease is renewed by client polling. A later callback
+                    // across this missing-physics interval still refuses it.
+                    native(true);
+                    check(!port.execution.actuator.pose_owner.active(),
+                          "timeout containment cannot resurrect a stale pose lease");
+                    return;
+                }
+                const bool expires=retained_action==2 || retained_action>=14;
+                const auto waiting=expires?1000/(1000/hz)+2:hz/10;
                 for(unsigned step=0;step<waiting && input.phase()==StanceTransactionPhase::cleanup;++step) {
                     native(true);
                     check(Calls::samples==samples && Calls::commits==commits,
@@ -323,9 +367,37 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                               "pending OFF preserves the existing native pose until action exit");
                     }
                 }
-                if(retained_action==2) {
-                    check(input.phase()==StanceTransactionPhase::faulted,
-                          "native action cannot extend the original OFF deadline");
+                if(expires) {
+                    check(input.phase()==StanceTransactionPhase::faulted &&
+                          port.execution.cleanup()==StanceCleanup::unavailable &&
+                          port.execution.actuator.pose_owner.active() && port.execution.busy(),
+                          "expired OFF reports failure without withdrawing the committed pose");
+                    const auto plan=port.execution.plan();
+                    const auto retained=Calls::retains;
+                    f.current.competing_action=false;
+                    for(unsigned step=0;step<5;++step) {
+                        native(true);
+                        check(port.execution.cancel(input.plan(),f.now,true)==StanceCleanup::unavailable &&
+                              port.execution.actuator.pose_owner.active() &&
+                              port.execution.cleanup()==StanceCleanup::unavailable &&
+                              port.execution.plan().deadline==plan.deadline &&
+                              port.execution.plan().requested_at==plan.requested_at &&
+                              Calls::samples==samples && Calls::commits==commits,
+                              "action exit and repeated OFF cannot restart or complete expired cleanup");
+                    }
+                    check(Calls::retains==retained+5 && !port.execution.request(plan,port.owner,f.now),
+                          "fault containment only renews existing native pose submissions");
+                    if(retained_action==2)++port.owner.entity;
+                    if(retained_action==14)containment_fault=1;
+                    if(retained_action==15)containment_fault=2;
+                    if(retained_action==16)Calls::values[0]->value=!Calls::values[0]->value;
+                    if(retained_action==17)Calls::fault=3;
+                    if(retained_action==18)f.current.native.sampled_at=f.now-101;
+                    native(retained_action!=18);
+                    check(!port.execution.actuator.pose_owner.active() &&
+                          port.execution.cleanup()==StanceCleanup::unavailable &&
+                          Calls::samples==samples && Calls::commits==commits,
+                          "contained owner still refuses owner, graph, level, property, submission and clock loss");
                     return;
                 }
                 f.current.competing_action=false;
@@ -358,8 +430,9 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
                         while(f.now<requested_at+1000 && input.phase()==StanceTransactionPhase::cleanup)native(true);
                         check(input.phase()==StanceTransactionPhase::faulted &&
                               Calls::samples==samples && Calls::commits==commits &&
-                              !port.execution.actuator.pose_owner.active(),
-                              "unsettled physical frames cannot extend the first OFF deadline");
+                              port.execution.actuator.pose_owner.active() &&
+                              port.execution.cleanup()==StanceCleanup::unavailable,
+                              "unsettled physical frames fail OFF without dropping the committed pose");
                         return;
                     }
                     f.current.competing_action=false;f.current.push_frame=push;off_unsettled=false;
@@ -429,7 +502,7 @@ int main() {
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
-    for(unsigned action:{1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u})scenario(hz,preferred,source,0,0,0,0,action);
+    for(unsigned action:{1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u})scenario(hz,preferred,source,0,0,0,0,action);
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})

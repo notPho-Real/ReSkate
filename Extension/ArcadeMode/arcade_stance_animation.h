@@ -9,7 +9,7 @@ namespace dingosdk::arcade_mode {
 template<class Actuator=StanceNativeActuator>
 class StanceAnimationTransaction {
 public:
-    enum class Phase { idle,requested,animating,committed,retained,restoring,restored,failed };
+    enum class Phase { idle,requested,animating,committed,retained,restoring,restored,failed,failed_retained };
     Actuator actuator;
 private:
     StanceTransactionPlan plan_{};
@@ -33,6 +33,7 @@ private:
     static bool same_binding(NativeStateFlowMirrorBinding a,NativeStateFlowMirrorBinding b) noexcept {
         a.context=b.context=0;return a==b;
     }
+    bool retaining() const noexcept {return phase_==Phase::retained || phase_==Phase::failed_retained;}
     bool owned(const native_animation_jobs::Job& job) const noexcept {
         return job.owner==skater_ && job.serial && job.level_epoch &&
             (!level_ || job.level_epoch==level_) && job.native.view==plan_.owner.animation;
@@ -162,9 +163,9 @@ public:
         if(callback.observed.guid!=stance_graph_guid)return;
         if(callback.observed.view!=callback.job.native.view || !owned(callback.job)) {++foreign_graphs_;return;}
         if(phase_==Phase::idle || phase_==Phase::restored || phase_==Phase::failed)return;
-        if(!binding || !current(frame,now,phase_!=Phase::retained) ||
+        if(!binding || !current(frame,now,!retaining()) ||
            !std::isfinite(callback.delta) || callback.delta<=0 || callback.delta>2.5f ||
-           ((phase_!=Phase::retained || restoration_transition_) && now>(phase_==Phase::restoring?cleanup_deadline_:plan_.deadline))) {fail();return;}
+           ((!retaining() || restoration_transition_) && now>(phase_==Phase::restoring?cleanup_deadline_:plan_.deadline))) {fail();return;}
         latest_=frame;if(!pose_generation_)pose_generation_=frame.pose_clock.generation;
         if(!level_)level_=callback.job.level_epoch;
         if(!profile_ && phase_==Phase::requested && frame.native.physics_step>plan_.start_step) {
@@ -213,9 +214,9 @@ public:
                Snapshot snapshot,Clock clock) noexcept {
         const auto now=clock();const auto frame=snapshot();
         if(phase_==Phase::idle || phase_==Phase::restored || phase_==Phase::failed) {submission.finish();return;}
-        if(!owned(job) || job.serial<=last_job_ || !current(frame,now,phase_!=Phase::retained) ||
+        if(!owned(job) || job.serial<=last_job_ || !current(frame,now,!retaining()) ||
            !std::isfinite(job.native.delta) || job.native.delta<=0 || job.native.delta>2.5f ||
-           ((phase_!=Phase::retained || restoration_transition_) && now>(phase_==Phase::restoring?cleanup_deadline_:plan_.deadline))) {
+           ((!retaining() || restoration_transition_) && now>(phase_==Phase::restoring?cleanup_deadline_:plan_.deadline))) {
             fail();submission.finish();return;
         }
         latest_=frame;last_job_=job.serial;
@@ -233,12 +234,12 @@ public:
             return;
         }
         if(graph_job_!=job.serial || !binding_) {fail();submission.finish();return;}
-        if(phase_==Phase::committed || phase_==Phase::retained) {
+        if(phase_==Phase::committed || retaining()) {
             if(!profile_->matches(Actuator::read_properties(job),true,false) ||
                !actuator.pose_owner.renew(job,frame.pose_clock.step,frame.pose_clock.at,now)) {
                 fail();submission.finish();return;
             }
-            if(pending_off_) {
+            if(pending_off_ && phase_!=Phase::failed_retained) {
                 if(!current(frame,now,true,true) || frame.native.physics_step<off_last_step_) {
                     fail();submission.finish();return;
                 }
@@ -255,6 +256,9 @@ public:
             if(!result.current || !result.retired || !current(returned,returned_at,phase_==Phase::committed) ||
                !profile_->matches(Actuator::read_properties(job),true,false) ||
                (phase_==Phase::committed && !endpoint(returned))) {fail();return;}
+            // Expired OFF has no remaining restoration authority. Only this
+            // already-owned, freshly authenticated submission may continue.
+            if(phase_==Phase::failed_retained)return;
             if(phase_==Phase::committed) {
                 // The setter callback still sees pre-commit physics. Retain the
                 // owned pose, but wait for an original successor before exit.
@@ -292,7 +296,8 @@ public:
             if(pending_off_) {
                 latest_=returned;
                 const auto requested=*pending_off_;
-                if(cancel(plan_,returned_at,true,requested)==StanceCleanup::unavailable)fail();
+                if(cancel(plan_,returned_at,true,requested)==StanceCleanup::unavailable &&
+                   phase_!=Phase::failed_retained)fail();
             }
             return;
         }
@@ -345,14 +350,27 @@ public:
     // reflected) source can settle back without publishing any native state.
     StanceCleanup cancel(const StanceTransactionPlan& plan,std::uint64_t now,bool off=false,
                          std::uint64_t requested_at=0) noexcept {
+        if(plan.serial!=plan_.serial || plan.owner!=plan_.owner || phase_==Phase::failed_retained)
+            return StanceCleanup::unavailable;
         if(pending_off_) {
             off=true;
             requested_at=requested_at?std::min(requested_at,*pending_off_):*pending_off_;
         }
         if(!requested_at)requested_at=now;
-        if(requested_at>now || requested_at>std::numeric_limits<std::uint64_t>::max()-1000 ||
-           now>=requested_at+1000)return StanceCleanup::unavailable;
-        if(plan.serial!=plan_.serial || plan.owner!=plan_.owner)return StanceCleanup::unavailable;
+        if(requested_at>now || requested_at>std::numeric_limits<std::uint64_t>::max()-1000)
+            return StanceCleanup::unavailable;
+        if(now>=requested_at+1000) {
+            // Timeout cannot safely undo an already committed pose. Fault the
+            // OFF attempt, preserving only its existing owner and first clock.
+            // Later callbacks must still renew every original execution guard;
+            // this state can neither sample a return nor claim restoration.
+            if(off && phase_==Phase::retained && !restoration_transition_ &&
+               profile_ && binding_ && actuator.pose_owner.active()) {
+                pending_off_=requested_at;phase_=Phase::failed_retained;commit_pending_=false;observation_.cancelled=true;
+                off_settled_source_.reset();off_last_step_=off_settled_at_=0;
+            }
+            return StanceCleanup::unavailable;
+        }
         if(phase_==Phase::restored)return cleanup();
         if(off && phase_==Phase::retained && (latest_.competing_action || pending_off_)) {
             if(!actuator.pose_owner.active() || !current(latest_,now,true,true) ||
@@ -468,6 +486,7 @@ public:
         observation_.cancelled=true;return StanceCleanup::pending;
     }
     StanceCleanup cleanup() const noexcept {
+        if(phase_==Phase::failed_retained)return StanceCleanup::unavailable;
         if(pending_off_)return StanceCleanup::pending;
         return phase_==Phase::retained && restored_owned_?StanceCleanup::source_pose_restored:
             phase_==Phase::restored?StanceCleanup::restored:

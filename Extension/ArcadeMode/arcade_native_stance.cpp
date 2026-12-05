@@ -165,7 +165,8 @@ struct NativeStancePort {
         }
         if(!native)return {};
         auto result=physical_frame(job.owner,*native,now,animation.uses_cleanup());
-        if(animation.phase()==StanceAnimationTransaction<>::Phase::retained && !result.owner.board) {
+        if((animation.phase()==StanceAnimationTransaction<>::Phase::retained ||
+            animation.phase()==StanceAnimationTransaction<>::Phase::failed_retained) && !result.owner.board) {
             std::lock_guard lock(physics_mutex);
             const auto& cache=animation.uses_cleanup()?cleanup_source:physical_source;
             result.owner.board=cache.owner_board(
@@ -222,16 +223,20 @@ struct NativeStancePort {
         const auto result=animation.cancel(plan,now,off,requested_at);
         retain_interest();return result;
     }
-    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason) noexcept {
+    StanceCleanup cancel(const StanceTransactionPlan& plan,StanceStop reason,std::uint64_t requested_at=0) noexcept {
+        if(!requested_at)requested_at=GetTickCount64();
         std::unique_lock lock(animation_mutex,std::try_to_lock);
-        if(lock.owns_lock())return cancel_owned(plan,reason,GetTickCount64());
+        if(lock.owns_lock())return cancel_owned(plan,reason,requested_at);
         std::lock_guard receipt_lock(receipt_mutex);
         if(!plan.serial || !plan.owner.valid() || plan.serial!=published.serial || plan.owner!=published.owner)return StanceCleanup::unavailable;
         // Only the current journal transaction can queue this withdrawal.
         // A repeated poll cannot change its source, serial or cleanup deadline.
-        if(!pending_cancel)pending_cancel=Cancellation{plan,reason,GetTickCount64()};
-        else if(reason==StanceStop::off || reason==StanceStop::menu || reason==StanceStop::owner_changed)
-            pending_cancel->reason=reason;
+        if(!pending_cancel)pending_cancel=Cancellation{plan,reason,requested_at};
+        else {
+            pending_cancel->at=std::min(pending_cancel->at,requested_at);
+            if(reason==StanceStop::off || reason==StanceStop::menu || reason==StanceStop::owner_changed)
+                pending_cancel->reason=reason;
+        }
         return StanceCleanup::pending;
     }
     void consume_cancel() noexcept {

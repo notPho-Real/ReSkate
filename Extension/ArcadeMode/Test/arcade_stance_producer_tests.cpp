@@ -223,6 +223,12 @@ void physical_source_checks() {
             check(native_port.cancel(queued,StanceStop::manual_or_action)==StanceCleanup::pending &&
                   native_port.pending_cancel->reason==StanceStop::off,
                   "later action cancellation cannot downgrade queued OFF");
+            check(began>10 && native_port.cancel(queued,StanceStop::off,began-10)==StanceCleanup::pending &&
+                  native_port.pending_cancel->at==began-10,
+                  "coordinator expiry queues its original cleanup time while the worker is occupied");
+            check(native_port.cancel(queued,StanceStop::off,began+1000)==StanceCleanup::pending &&
+                  native_port.pending_cancel->at==began-10 && native_port.pending_cancel->reason==StanceStop::off,
+                  "later OFF cannot renew the queued first cleanup bound");
         });
         check(cancel_poll.wait_for(std::chrono::seconds(2))==std::future_status::ready,
               "OFF promotion never waits on the native worker");
