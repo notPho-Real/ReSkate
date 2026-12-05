@@ -2359,7 +2359,7 @@ int main(){
     }
     // A caller-declared supported branch reserves only its original terminal
     // while Luau claims the pair. It must never turn ordinary Y into a hold.
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<13;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<15;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         const auto base=1350000u+hz*10000u+fault*1000u;
         fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
@@ -2413,11 +2413,12 @@ int main(){
             bool remained=true;
             for(unsigned i=1;i<=hz/2;++i) {
                 const auto at=base+25+i*1000/hz;
+                fixture::action_published=!(fault>=13 && i>=3 && i<3+fault-12);
                 fixture::step(at,hz);program::observe(0,y,at,true);
                 auto receipt=program::status("test");
                 if(!receipt || !receipt->balance.holding){remained=false;break;}
                 if(fault==9 && i==1)program::hold("test",program::Hold::balance_input,false,at,initial.input_sequence);
-                else if(fault!=9 && fault!=10)
+                else if(fault!=9 && fault!=10 && fixture::action_published)
                     (void)program::hold("test",program::Hold::balance_input,true,at,initial.input_sequence);
                 (void)program::hold("test",program::Hold::balance,true,at,initial.input_sequence);
                 if(fault==11 && i==1)fixture::observed.stance_and_push^=0x20;
@@ -2426,7 +2427,12 @@ int main(){
                 receipt=program::status("test");
                 if(!receipt || !receipt->balance.holding){remained=false;break;}
             }
-            check(remained==(fault==0),"partial claims, lease loss, cancellation, stance and owner changes retire the hold");
+            fixture::action_published=true;
+            // Two missing30Hz polls plus the returning poll consume the
+            // original100ms lease. A publication gap must not extend it.
+            const bool survives=fault==0 || fault==13 || (fault==14 && hz!=30);
+            check(remained==survives,
+                "accepted pair survives bounded live gaps; partial claims, lease loss, cancellation, stance and owner changes retire it");
             if(fault==0) {
                 fixture::step(base+550,hz);program::observe(0,up,base+550,true);
                 (void)program::hold("test",program::Hold::balance,true,base+550,initial.input_sequence);
