@@ -1267,6 +1267,104 @@ void prepared_followup_cases() {
 }
 }
 namespace {
+void pending_shoulder_successor_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    for(unsigned hz:{30u,60u,120u})for(unsigned side:{8u,9u})for(unsigned fault=0;fault<30;++fault) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::publication_available=false;fixture::diagnostic_active=false;
+        const auto saved=fixture::catalog;
+        fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+        fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{56,0,0}});
+        fixture::catalog->prepared.emplace_back(std::uint8_t{16},true,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,32767},{18,0,-32767},{21,0,0},{56,0,0}});
+        auto d=definition();d.capture_buttons|=0x1300;d.control_order={14,12,8,9,16,17};
+        d.air_sticks={{8,-31783,0,12,250,120,0x30230},{9,31783,0,12,250,120,0x30130}};
+        d.rules[0].action=program::Action::select_held;d.rules[0].pattern.required_tags=2;
+        d.rules[0].pattern.steps[0].code=12;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned mode,bool dispatch=true) {
+            skater_control::Sample value{true,state,mode};value.words[1]=state==100?0xc000u:0u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,state==100?-1:1,6},false,1.f/static_cast<float>(hz));
+            fixture::diagnostic_sample=value;fixture::diagnostic_clock=at;
+            if(dispatch && fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/static_cast<float>(hz),false});
+        };
+        const std::uint64_t step=1000/hz,pop=1000+3*step,edge_at=pop+1,confirmation=pop+step;
+        publish(1000,100,1);const auto configured=program::configure("pending-successor",d,1000);
+        if(!configured.empty())std::cerr<<configured<<char(10);
+        check(configured.empty(),"pending successor configures");
+        fixture::diagnostic_active=true;input::PadOutput pad{};pad.left_x=1234;
+        program::observe(0,pad,1000,true);pad.buttons=0x1000;program::observe(0,pad,1001,true);
+        const auto setup=program::status("pending-successor");
+        check(program::decide("pending-successor",{setup->gesture.press_sequence,0,setup->decision_dependency,0,program::Action::ollie},1002).empty(),"own pop selected");
+        auto output=pad;program::mask(0,output);pad.buttons=0;program::observe(0,pad,1003,true);
+        for(unsigned i=1;i<=2;++i) {publish(1000+i*step,100,1);program::observe(0,pad,1000+i*step,true);output=pad;program::mask(0,output);}
+        publish(pop,200,0,false);fixture::diagnostic_sample.crouch_mode=2;fixture::diagnostic_clock=edge_at;
+        pad.buttons=static_cast<std::uint16_t>(1u<<side);program::observe(0,pad,edge_at,true);output=pad;program::mask(0,output);
+        const auto original=program::press("pending-successor",side,0,false,edge_at);
+        check(original && !original->origin.valid && output.left_x==1234,"mode-gap original stays uncorrelated without steering");
+        fixture::listener({fixture::rider,{},{},fixture::observed,pop,1.f/static_cast<float>(hz),false});
+        std::uint64_t gap_at=edge_at+1;
+        if(fault==1 || fault==26) {
+            publish(confirmation,201,2,false);gap_at=confirmation-1;
+            if(fault==26)fixture::diagnostic_sample.state=200;
+        } else {
+            fixture::diagnostic_sample.state=201;fixture::diagnostic_clock=gap_at;
+        }
+        if(fault==2)fixture::diagnostic_sample.state=202;
+        if(fault==3)fixture::diagnostic_sample.words[1]=0x4000;
+        if(fault==4)fixture::diagnostic_sample.words[0]=0x20;
+        if(fault==5)fixture::diagnostic_sample.valid=false;
+        if(fault==6)++fixture::rider.entity;
+        if(fault==7)++fixture::observed.owner_generation;
+        if(fault==8)++fixture::observed.airborne_episode;
+        if(fault==9)fixture::observed.stance_and_push=0x20;
+        if(fault==10)fixture::observed.contacts=0x4000;
+        if(fault==11)++fixture::observed.selection_generation;
+        if(fault==12)++fixture::observed.selection_object;
+        if(fault==13)++fixture::observed.action_generation;
+        if(fault==14)++fixture::observed.mode_generation;
+        if(fault==15)++fixture::observed.air_departure;
+        if(fault==16)fixture::diagnostic_clock=fixture::observed.sampled_at-1;
+        if(fault==17)fixture::diagnostic_clock=gap_at=edge_at+151;
+        if(fault==18)pad.buttons=0;
+        if(fault==19)pad.buttons=0x300;
+        if(fault==20)program::tick(gap_at,false);
+        if(fault==21)fixture::gesture_permitted=false;
+        if(fault==22)fixture::listener({fixture::rider,{},{},fixture::observed,gap_at,1.f/static_cast<float>(hz),true});
+        if(fault==23)fixture::observed.airborne_started_at++;
+        if(fault==24)fixture::observed.flip_id=2;
+        if(fault==25)fixture::observed.physics_step+=2;
+        if(fault==27)fixture::diagnostic_sample.crouch_mode=0;
+        if(fault==28)fixture::observed.flip_known=false;
+        if(fault==29)fixture::observed.rail_family=true;
+        if(fault==1 || fault==26)program::tick(gap_at,true);
+        else program::observe(0,pad,gap_at,true);
+        output=pad;program::mask(0,output);
+        check(output.left_x==1234,"pending successor never emits from uncorrelated or future evidence");
+        fixture::rider={1,2,3,4,5};fixture::gesture_permitted=true;
+        pad.buttons=fault==18?0:fault==19?0x300:static_cast<std::uint16_t>(1u<<side);
+        if(fault!=1 && fault!=26)publish(confirmation,201,2,false);
+        else fixture::diagnostic_sample.state=201;
+        fixture::diagnostic_clock=confirmation;
+        fixture::listener({fixture::rider,{},{},fixture::observed,confirmation,1.f/static_cast<float>(hz),false});
+        const auto resume_at=fault==17?gap_at+1:confirmation;
+        fixture::diagnostic_clock=resume_at;program::observe(0,pad,resume_at,true);output=pad;program::mask(0,output);
+        const bool admitted=fault==0 || fault==1;
+        if(output.left_x!=(admitted?(side==8?-31783:31783):1234))std::cerr<<"pending successor rate="<<hz<<" side="<<side<<" fault="<<fault<<" output="<<output.left_x<<'\n';
+        check(output.left_x==(admitted?(side==8?-31783:31783):1234),"only bounded same-jump successor preserves the original shoulder");
+        if(admitted) {
+            const auto unchanged=program::press("pending-successor",side,original->sequence,false,resume_at);
+            check(unchanged && unchanged->at==edge_at && !unchanged->origin.valid,"successor does not repair or retime original history");
+            check(program::status("pending-successor")->requests==1,"shoulder continuation creates no launch request");
+        }
+        program::cancel_all();fixture::diagnostic_active=false;fixture::catalog=saved;
+    }
+}
+}
+namespace {
 void rail_mode_witness_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -1409,6 +1507,7 @@ void rail_mode_witness_cases() {
 }
 }
 int main(){
+    pending_shoulder_successor_cases();
     rail_mode_witness_cases();
     using namespace dingosdk;
     namespace program=control_program;

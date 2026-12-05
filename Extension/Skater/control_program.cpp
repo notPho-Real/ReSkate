@@ -1814,6 +1814,28 @@ bool pending_stick_frame(const AirStickHold& hold,const skater_control::Frame& c
         skater_control::released_jump_continues(skater_control::jump_observation(original),
             skater_control::jump_observation(current));
 }
+// Retain only the already claimed mode witness while its same jump publication
+// catches up. The synchronized binding is cancellation evidence, never output or
+// a repaired original edge. Confirmation still requires the physical poll clock.
+bool pending_stick_gap(const AirStickBinding& binding,const AirStickHold& hold,
+        const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
+    if(mode_edge_proof(observed,now) && observed.correlation.observed==hold.origin)return true;
+    if(!owned_released_pop(hold.origin))return false;
+    const auto& current=observed.binding;
+    const auto& live=observed.live;
+    const auto pressed_at=presses.get(binding.control).press.at;
+    using C=skater_control::Correlation;
+    constexpr auto allowed=C::future_frame|C::state_changed|C::mode_changed;
+    return !observed.action.valid && observed.correlation.mismatches &&
+        !(observed.correlation.mismatches&~allowed) &&
+        current.valid && current==observed.correlation.observed &&
+        observed.checked_at>=now && observed.checked_at>=pressed_at &&
+        observed.checked_at-pressed_at<=150 && stick_frame(current,observed.checked_at) &&
+        (current==hold.origin || pending_stick_frame(hold,current,observed.checked_at)) &&
+        live.valid && (live.state==200 || live.state==201) && live.state>=current.state &&
+        live.crouch_mode==2 && !(live.words[1]&0xc000u) &&
+        (live.words[0]&0x60u)==hold.origin.stance_and_push;
+}
 void check_pending_sticks(const skater_control::Frame& current,std::uint64_t now,bool original_dispatch) noexcept {
     for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
         auto& hold=air_sticks[index];if(!hold.pending_mode)continue;
@@ -1840,10 +1862,12 @@ void check_pending_observation(const control_observer::ControlFrames& observed,s
     if(pending_rail_launch.match && !observed.action.valid &&
        (!rail_launch_edge_proof(observed,now) || observed.correlation.observed!=pending_rail_launch.previous))
         pending_rail_launch={};
-    for(auto& hold:air_sticks)if(hold.pending_mode &&
-       (observed.action.valid?!pending_stick_frame(hold,observed.action,now):
-        (!mode_edge_proof(observed,now) || observed.correlation.observed!=hold.origin))) {
-        hold.active=false;hold.pending_mode=false;
+    for(std::size_t index=0;index<program->definition.air_sticks.size();++index) {
+        auto& hold=air_sticks[index];
+        if(hold.pending_mode && (observed.action.valid?!pending_stick_frame(hold,observed.action,now):
+           !pending_stick_gap(program->definition.air_sticks[index],hold,observed,now))) {
+            hold.active=false;hold.pending_mode=false;
+        }
     }
 }
 void observe_air_sticks(const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
@@ -1879,7 +1903,7 @@ void observe_air_sticks(const control_observer::ControlFrames& observed,std::uin
                 if(!pending_stick_frame(hold,action,now)) {hold.active=false;hold.pending_mode=false;continue;}
                 hold.pending_mode=false;
             } else {
-                if(!mode_edge_proof(observed,now) || observed.correlation.observed!=hold.origin) {
+                if(!pending_stick_gap(binding,hold,observed,now)) {
                     hold.active=false;hold.pending_mode=false;
                 }
                 continue;
