@@ -4367,3 +4367,32 @@ These changes reuse the already verified 1b24ec60 binary. No runtime compilation
 or automatic deployment is needed for this host-only correction. Core has the
 hardware; a fresh later closure and exclusive release are required for the one
 prepared follow-up. Production RT remains unavailable pending native acceptance.
+
+
+### Grounded action at the production commitment boundary
+The production animation path previously withdrew its already adopted pose owner
+when a grounded native action appeared between graph/paired commitment and the
+first destination successor. The original commitment remained published. The
+focused regression reproduces this with unchanged owner, graph and properties;
+it is distinct from the development diagnostic's explicit stop.
+
+Committed continuation now preserves its existing guarded owner through that
+grounded action. A pending cancellation retains its first timestamp and whether
+OFF has promoted its target. Manual cancellation returns to this request's prior
+stance; OFF targets the original native convention. Input-first cancellation
+cannot start an inverse from the cached pre-action endpoint. Action-held or
+action-clear but unsettled feet cannot certify destination exit or start a return.
+Fresh idle physical persistence is still required within the existing 1000ms
+cleanup limit. Expiry reports unavailable while containing only the existing
+owner, and cannot resume a return later.
+
+The native profile, graph, original physics, support and destination convention
+checks remain in force. This change does not qualify a moved post-push convention,
+airborne recovery or downstream consumers. S44's changed motion target is not
+physical board heading, but its post-Push stable convention was observed after
+owned composition ended; that evidence cannot relax production interpretation.
+The frozen 1b24ec60 push/observed-inverse experiment and Core candidate are unchanged.
+Focused strict and ASan/UBSan runs each pass 392936 checks, including 144 new
+cases across both preferred stances, both directions and 30/60/120Hz. Windows
+validation is pending. Production RT remains unavailable and exact-candidate
+native acceptance is pending.

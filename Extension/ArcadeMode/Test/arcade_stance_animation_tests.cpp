@@ -82,7 +82,7 @@ struct Calls {
             out.parent_policy=pose_owner.parent_policy();
             out.parent_converted=out.parent_policy==NativePoseParentPolicy::convert;return out;
         });
-        if(during_retain) {auto callback=std::move(during_retain);callback();}
+        if(during_retain) {auto callback=std::move(during_retain);during_retain={};callback();}
         if(fault==3)result.current=false;
         return result;
     }
@@ -92,6 +92,7 @@ struct Port {
     NoBailSkater owner{0x140000000,0x10000,0x20000,0x90000,0xa0000};
     std::uint64_t now{};
     bool delay_cancel{};
+    std::uint64_t animation_limit{2000};
     StanceTransactionFrame* frame{};
     StanceRestorationBinding restoration;
     MotionCleanupProof proof() const noexcept {
@@ -104,7 +105,7 @@ struct Port {
         clean.airborne=frame->native.airborne;clean.rail_family=frame->native.rail_family;
         return MotionCleanupProof{clean};
     }
-    StanceNativeOperations operations() const noexcept {return {true,true,true,true,true,true,true,2000,1000};}
+    StanceNativeOperations operations() const noexcept {return {true,true,true,true,true,true,true,animation_limit,1000};}
     bool request(const StanceTransactionPlan& plan) noexcept {
         StanceRestorationBinding next;
         if(!frame || !next.bind(plan.owner,owner,frame->native,proof()))return false;
@@ -597,8 +598,197 @@ void scenario(unsigned hz,PreferredRidingStance preferred,RelativeRidingStance s
         f.sequence+=2;
     }
 }
+// The graph has published its pair, but no successor has certified the new
+// destination yet. A native action may begin at either callback boundary.
+void committed_action_scenario(unsigned hz,PreferredRidingStance preferred,
+        RelativeRidingStance source,unsigned order,bool later,unsigned ending=0) {
+    using Phase=StanceAnimationTransaction<Calls>::Phase;
+    stance_transaction_test::Fixture f(preferred,source);Port port;StanceTransaction input;
+    f.current.pose_clock={9,1001,f.now};port.frame=&f.current;
+    if(ending==2 || ending==3)port.animation_limit=1000;
+    Calls::samples=Calls::commits=Calls::retains=Calls::fault=0;Calls::during_retain={};
+    for(auto& value:Calls::values)value=NativeBoolObservation{false,f.current.owner.animation};
+    Calls::values[0]->value=preferred==PreferredRidingStance::goofy;
+    Calls::values[1]->value=source==RelativeRidingStance::natural;
+    Calls::values[2]->value=true;Calls::values[4]->value=source==RelativeRidingStance::switch_stance;
+    f.current.animation_root_frame=fixture_animation_root_frame(preferred==PreferredRidingStance::goofy);
+    Calls::native_root=fixture_animation_root_rotations(preferred==PreferredRidingStance::goofy);
+    f.current.animation_root_frame->local_x={1,0,0};
+    f.current.animation_root_frame->local_y={0,1,0};
+    f.current.animation_root_frame->local_z={0,0,1};
+    bool graph_mirrored=false,unsettled_foot=false;std::uint64_t serial=1;
+    const auto native=[&](bool input_first=false,bool fresh=true) {
+        if(fresh) {
+            f.now+=1000/hz;++f.current.native.physics_step;f.current.native.sampled_at=f.now;
+            f.current.physical.physics_step=f.current.native.physics_step;
+            ++f.current.pose_clock.step;f.current.pose_clock.at=f.now;
+        }
+        port.now=f.now;
+        if(port.execution.phase()==Phase::restoring)f.pose(port.execution.plan().source.leading());
+        else if(port.execution.phase()==Phase::retained && port.execution.profile())
+            f.pose(port.execution.profile()->target.leading());
+        else if(port.execution.elapsed()==24)f.pose(port.execution.plan().target.leading());
+        if(f.current.competing_action || unsettled_foot)f.current.physical.left_foot[0]+=1;
+        if(input_first)input.update(f.current,f.now,port);
+        native_animation_jobs::Job job{port.owner,{0,0,0,0,f.current.owner.animation,0,0,
+            60.f/static_cast<float>(hz)},serial++,1};
+        NativeStateFlowMirrorBinding binding{0x400000,0x410000,0x420000,0x430000,0,0x440000,
+            job.native.view,stance_graph_guid,graph_mirrored,false,0x450000};
+        native_animation_jobs::Graph graph{job,{binding.controller,binding.asset,binding.node,binding.view,
+            stance_graph_guid,static_cast<std::uint8_t>(binding.mirrored)},binding.context,job.native.delta};
+        const auto committed=Calls::commits;
+        port.execution.graph(graph,binding,f.current,f.now);
+        if(Calls::commits>committed)graph_mirrored=!graph_mirrored;
+        Submission submission;
+        port.execution.visit(job,submission,[&]{return f.current;},[&]{return f.now;});
+        check(submission.calls==1,"committed-action callbacks submit exactly once");
+        f.current.stance=f.current.interpretation={preferred,Calls::values[4]->value?
+            RelativeRidingStance::switch_stance:RelativeRidingStance::natural};
+        input.update(f.current,f.now,port);
+    };
+    const auto request=[&] {
+        f.sequence+=2;f.edge();port.now=f.now;
+        check(input.request(f.trigger,f.current,f.now,port),"committed-action fixture admits an ordinary RT");
+    };
+    if(later) {
+        request();
+        for(unsigned step=0;step<hz*2 && input.owns_input();++step)native();
+        check(input.phase()==StanceTransactionPhase::completed && input.retains_pose(),
+              "later cancellation starts from a separately completed retained stance");
+    }
+    request();const auto request_source=input.plan().source;
+    if(ending==4) {
+        native();f.current.competing_action=true;native(order==1);
+        check(Calls::commits==0 && !port.execution.actuator.pose_owner.active() &&
+              input.phase()!=StanceTransactionPhase::completed,
+              "an action before commitment still refuses transition publication");
+        return;
+    }
+    for(unsigned step=0;step<hz*2 && port.execution.phase()!=Phase::committed;++step)native();
+    check(port.execution.phase()==Phase::committed && port.execution.actuator.pose_owner.active() &&
+          !port.execution.observation().animation_exited,
+          "committed-action fixture stops after paired publication before destination successor");
+    const auto witness=port.execution.observation();
+    const auto transition_deadline=port.execution.plan().deadline;
+    const auto samples=Calls::samples,commits=Calls::commits;
+    const auto paired=Calls::values;
+    const auto same_pair=[&] {
+        for(std::size_t i=0;i<paired.size();++i)
+            if(!Calls::values[i] || !paired[i] || Calls::values[i]->value!=paired[i]->value ||
+               Calls::values[i]->view!=paired[i]->view)return false;
+        return true;
+    };
+    if(ending==5 || ending==6) {
+        f.current.competing_action=true;
+        if(ending==5)++port.owner.entity;
+        else f.current.native.flip.state=202;
+        native();
+        check(!port.execution.actuator.pose_owner.active() && Calls::commits==commits &&
+              Calls::samples==samples && !port.execution.observation().animation_exited,
+              "committed action does not excuse foreign ownership or native bail");
+        return;
+    }
+    if(order==2) {
+        Calls::during_retain=[&] {
+            f.current.competing_action=true;f.current.physical.left_foot[0]+=1;
+        };
+    } else f.current.competing_action=true;
+    native(order==1);
+    const auto first_cancel=f.now;
+    check(port.execution.actuator.pose_owner.active() && port.execution.phase()!=Phase::failed,
+          "a grounded action after paired commit retains its existing authenticated pose");
+    check(input.phase()==StanceTransactionPhase::cleanup &&
+          !port.execution.observation().animation_exited &&
+          port.execution.observation().physics_step==witness.physics_step &&
+          port.execution.observation().observed_at==witness.observed_at &&
+          Calls::samples==samples && Calls::commits==commits && same_pair(),
+          "action cancellation cannot rename the commit witness, exit, sample or republish");
+    const bool promote=ending==1 || ending==3;
+    if(promote) {
+        native();
+        input.restore(StanceStop::off,f.now,port);
+        check(input.phase()==StanceTransactionPhase::cleanup && port.execution.uses_cleanup(),
+              "OFF promotes grounded cancellation into the linked cleanup domain");
+    }
+    const bool expires=ending==2 || ending==3;
+    const unsigned held=expires?1000/(1000/hz)+2:2;
+    for(unsigned step=0;step<held && input.phase()==StanceTransactionPhase::cleanup;++step) {
+        native();
+        check(Calls::samples==samples && Calls::commits==commits &&
+              !port.execution.observation().animation_exited && port.execution.actuator.pose_owner.active(),
+              "held action keeps the owner without destination settlement or an inverse");
+        if(promote && f.now<first_cancel+1000)
+            check(port.execution.cancel(input.plan(),f.now,true)==StanceCleanup::pending,
+                  "repeated OFF cannot renew promoted cancellation");
+    }
+    if(expires) {
+        check(f.now>transition_deadline && f.now<=first_cancel+1000+1000/hz && input.phase()==StanceTransactionPhase::faulted &&
+              port.execution.phase()==Phase::failed_retained &&
+              port.execution.cleanup()==StanceCleanup::unavailable &&
+              port.execution.actuator.pose_owner.active(),
+              "first cancellation deadline contains the owner and reports unavailable");
+        const auto plan=port.execution.plan();
+        f.current.competing_action=false;
+        for(unsigned step=0;step<3;++step) {
+            native();
+            check(Calls::samples==samples && Calls::commits==commits &&
+                  port.execution.actuator.pose_owner.active() && port.execution.cleanup()==StanceCleanup::unavailable &&
+                  port.execution.plan().deadline==plan.deadline &&
+                  port.execution.plan().requested_at==plan.requested_at,
+                  "idle after expiry cannot restart, extend or complete cancelled work");
+        }
+        return;
+    }
+    f.current.competing_action=false;unsettled_foot=true;native();
+    check(port.execution.actuator.pose_owner.active() &&
+          input.phase()==StanceTransactionPhase::cleanup &&
+          !port.execution.observation().animation_exited &&
+          Calls::samples==samples && Calls::commits==commits,
+          "action-clear moving foot cannot settle, withdraw or begin the inverse");
+    unsettled_foot=false;native();
+    check(Calls::samples==samples && Calls::commits==commits,
+          "first idle successor alone cannot begin the cancelled inverse");
+    const auto clear_at=f.now;
+    for(unsigned duplicate=0;duplicate<3;++duplicate) {
+        native(false,false);
+        check(Calls::samples==samples && Calls::commits==commits,
+              "duplicate idle callbacks cannot manufacture settled action exit");
+    }
+    for(unsigned step=0;step<hz*2 && input.phase()==StanceTransactionPhase::cleanup;++step) {
+        native();
+        if(Calls::samples>samples)
+            check(f.now>=clear_at+50,"inverse sampling requires a fresh persistent idle source");
+    }
+    const RidingStance expected=promote?RidingStance{preferred,source}:request_source;
+    if(input.phase()!=StanceTransactionPhase::cancelled || f.current.stance!=expected ||
+       f.current.physical.leading()!=expected.leading() || f.now>first_cancel+1000)
+        std::fprintf(stderr,"committed action hz=%u preferred=%u source=%u order=%u later=%u ending=%u input=%u animation=%u elapsed=%g cleanup=%u now=%llu first=%llu deadline=%llu commits=%u samples=%u stance=%u expected=%u\n",
+            hz,static_cast<unsigned>(preferred),static_cast<unsigned>(source),order,later?1u:0u,ending,
+            static_cast<unsigned>(input.phase()),static_cast<unsigned>(port.execution.phase()),
+            static_cast<double>(port.execution.elapsed()),static_cast<unsigned>(port.execution.cleanup()),
+            static_cast<unsigned long long>(f.now),static_cast<unsigned long long>(first_cancel),
+            static_cast<unsigned long long>(port.execution.plan().deadline),Calls::commits,Calls::samples,
+            static_cast<unsigned>(f.current.stance.relative),static_cast<unsigned>(expected.relative));
+    check(input.phase()==StanceTransactionPhase::cancelled &&
+          f.current.stance==expected && f.current.physical.leading()==expected.leading() &&
+          f.now<=first_cancel+1000,
+          "grounded cancellation returns to its exact source within the original deadline");
+    check(input.retains_pose()==(later && !promote) &&
+          port.execution.actuator.pose_owner.active()==(later && !promote),
+          "manual cancellation retains only the prior stance; OFF completes native handback");
+}
+
 }
 int main() {
+    for(unsigned hz:{30u,60u,120u})
+    for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
+    for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance}) {
+        for(unsigned order:{0u,1u,2u})for(bool later:{false,true})
+            committed_action_scenario(hz,preferred,source,order,later);
+        for(unsigned ending:{1u,2u,3u})committed_action_scenario(hz,preferred,source,0,true,ending);
+        for(unsigned ending:{4u,5u,6u})committed_action_scenario(hz,preferred,source,0,false,ending);
+    }
+
     for(unsigned hz:{30u,60u,120u})
     for(auto preferred:{PreferredRidingStance::regular,PreferredRidingStance::goofy})
     for(auto source:{RelativeRidingStance::natural,RelativeRidingStance::switch_stance})
