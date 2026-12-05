@@ -914,10 +914,10 @@ void onboard_checks() {
         cleanup_proof=MotionCleanupProof{frame};
     };
     const auto invoke=[&] {
-        const auto calls=onboard_calls;const auto outer=executing_stateflow;
+        const auto calls_before_onboard=onboard_calls;const auto outer=executing_stateflow;
         SetLastError(123);
         check(observe_stateflow_evaluate(&onboard_original,onboard_controller,0x50000,1.f,onboard_context)==0x11223344 &&
-              GetLastError()==345 && onboard_calls==calls+1 &&
+              GetLastError()==345 && onboard_calls==calls_before_onboard+1 &&
               executing_stateflow.epoch==outer.epoch && executing_stateflow.invocation==outer.invocation,
               "onboard capture forwards one native call/result/error and restores TLS scope");
     };
