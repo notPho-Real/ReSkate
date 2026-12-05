@@ -10,6 +10,7 @@ Offline commands (from repository root):
 python3 -B contrib/arcade-mode/test_release_sequences.py
 python3 -B contrib/arcade-mode/test_robot.py
 python3 -B contrib/arcade-mode/test_trick_batch.py
+python3 -B contrib/arcade-mode/test_repair_balance_gate.py
 ```
 
 `lab/release_sequences.py` runs retained evdev delta sequences through the existing
@@ -63,3 +64,12 @@ adapter checks, 586,111 landing checks, 1,945,957 clearance checks, Casper polic
 phase, journal and seed checks, plus composed Manual/Casper/Flip/Manual at
 30/60/120 Hz. These are offline results, not native acceptance. No reproducible
 production defect was found in those runs; no speculative gameplay fix is included.
+
+The AC25 Casper worker does have a reproduced runner defect: its bail assertion
+rejects states101/102. SDK `balance_turn_link.h` identifies101 as native turn
+progress. `repair_balance_gate.py INPUT OUTPUT` creates a separate corrected
+worker, changing only that assertion to the retained bail range500..503. Existing
+state100, one-truck, freshness, owner, phase and timeout gates are untouched;101
+waits rather than passing. The utility refuses unknown, duplicate or already
+corrected predicates. Core's original worker is never edited. Review and bind the
+new copy through the usual frozen worker procedure; no DLL rebuild is needed.
