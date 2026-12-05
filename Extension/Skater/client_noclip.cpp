@@ -2085,6 +2085,48 @@ bool arcade_air_target(std::uintptr_t rig, std::uintptr_t context,
     reader.verify();
     return no_bail_skater(owner) && owner == a.owner;
 }
+// Compose a bounded normal adjustment into the existing native physical target.
+bool input_air_target(std::uintptr_t rig,std::uintptr_t context,const void* supplied,
+        std::array<float,16>& target) {
+    const auto now=GetTickCount64();
+    const auto held=control_program::air_alignment(rig,context,now);
+    if(!held)return false;
+    const auto& request=held->motion.request;
+    const auto& expected=held->motion.frame;
+    const auto& identity=push_speed();
+    if(now>=identity.expires.load(std::memory_order_acquire) || multiplayer_session_active())return false;
+    const auto bodies=debug_noclip_bodies(expected.owner.base,identity.client.load(std::memory_order_relaxed),
+        identity.entity.load(std::memory_order_relaxed));
+    NoBailSkater owner{};
+    if(!no_bail_skater(owner) || skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig}!=expected.owner ||
+       bodies.core!=owner.core || bodies.context!=context || bodies.rig_wrapper!=rig || bodies.offboard || bodies.wipeout)return false;
+    const auto surfaces_current=[&] {
+        if(request.surface_count>request.surfaces.size())return false;
+        for(unsigned i=0;i<request.surface_count;++i) {
+            surface_probe::OwnerStamp current{};const auto& surface=request.surfaces[i];
+            if(!native_contacts::static_world_owner(surface.shape,current) || current!=surface.owner)return false;
+        }
+        return true;
+    };
+    SourceReader reader;
+    if(!surfaces_current() || reader.value<std::uint8_t>(owner.entity,addr::rigid_bodies::entity_teleport)!=0 ||
+       !reader.raw(reinterpret_cast<std::uintptr_t>(supplied),target.data(),sizeof(target)) || !valid_flight_transform(target))return false;
+    auto proposal=target;
+    if(!game::orientation_target::align_normal(proposal,request.normal,bodies.seconds,request.angular_rate))return false;
+    const auto physical=wallplant_orientation_snapshot(expected.owner,reader);
+    float available{},travel{};game::orientation_target::Result report;
+    std::array<float,16> bounded{};
+    if(!game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,physical.reference_spin,available,travel) ||
+       game::orientation_target::error(physical.actual,target)>=available ||
+       !game::orientation_target::bound(physical.actual,proposal,available,bounded,report))return false;
+    reader.verify();
+    NoBailSkater after{};
+    if(!surfaces_current() || GetTickCount64()>=held->expires || !no_bail_skater(after) || after!=owner)return false;
+    const auto closing=control_program::air_alignment(rig,context,GetTickCount64());
+    if(!closing || closing->expires!=held->expires || closing->motion.frame!=expected ||
+       closing->motion.request.sequence!=request.sequence)return false;
+    target=bounded;return true;
+}
 // A plugin's push (skater_push.h), written by the next on-board physics step.
 struct PushVelocity {
     std::atomic<bool> pending{};
@@ -3049,6 +3091,8 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     if(held_target.command && rig==held_target.owner.rig && context==held_target.owner.context)return false;
     auto& debug = state.trial.debug;
     if (!debug.noclip && !debug.park_editor && !debug.offboard_up_velocity.valid) {
+        try { if(input_air_target(rig,context,supplied,target))return true; }
+        catch(...) {}
         try { if (arcade_air_target(rig, context, supplied, target)) return true; }
         catch (...) { arcade_air().ready_until.store(0, std::memory_order_release); }
     }

@@ -541,6 +541,25 @@ void air_motion_cases() {
         check(!program::queue_air_motion("flight",request,126).empty(),"retired input cannot rearm the native transaction");
         fixture::actor_permitted=true;
     }
+    for(unsigned fault=0;fault<8;++fault) {
+        auto request=prepare();air_writer_fault=0;
+        request.normal={.8f,.6f,0};request.angular_rate=2.5f;request.alignment_ms=2500;
+        check(program::queue_air_motion("flight",request,120).empty(),"bounded alignment queues with the same AIR transaction");
+        check(!program::air_alignment(5,4,121),"queueing grants no target alignment");
+        program::execute_air_motion(3,125,air_writer);
+        if(fault==1)program::release("flight");
+        if(fault==2)program::cancel_air_motion("flight",126);
+        if(fault==3)fixture::observed.flip_id=2;
+        if(fault==4){fixture::observed.state=100;fixture::observed.airborne=false;}
+        if(fault==5)++fixture::observed.owner_generation;
+        if(fault==6)program::cancel_air_motion("flight",126,request.sequence);
+        if(fault==7)program::cancel_air_motion("foreign",126);
+        const auto held=program::air_alignment(5,4,127);
+        check(bool(held)==(fault==0 || fault==6 || fault==7),
+              "alignment yields to OFF, explicit cancel, actor, landing and owner loss; query retirement cannot replay or cancel submitted motion");
+        if(held)check(held->expires==2625 && held->motion.request.normal==request.normal,
+                      "alignment lifetime starts at native submission and never renews");
+    }
     // AC14: a controller edge follows its source step. A full edge lifetime
     // would extend the separate snapshot lifetime; cap both, never renew either.
     {

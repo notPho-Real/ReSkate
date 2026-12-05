@@ -90,6 +90,7 @@ bool baselined{};
 Status progress{};
 std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
+AirAlignment alignment{};
 PreparedMotionParameters prepared_parameters{};
 enum class MotionBoundary { velocity,preparation };
 MotionBoundary motion_boundary{};
@@ -510,7 +511,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
+    air_motion={};alignment={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
@@ -982,7 +983,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
+    air_motion={};alignment={};air_receipt={};last_air_motion_sequence=0;air_sticks={};reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -1248,6 +1249,14 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
        request.sequence<=last_air_motion_sequence || air_motion_pending.load(std::memory_order_relaxed) ||
        request.cancel_controls>0x3ffffu)return "no available owned motion request";
+    if(request.surface_count>request.surfaces.size() || request.alignment_ms>2500)
+        return "invalid bounded motion provenance";
+    if(request.alignment_ms) {
+        double size{};
+        for(float lane:request.normal){if(!std::isfinite(lane))return "invalid alignment normal";size+=double(lane)*lane;}
+        if(std::abs(size-1)>.02 || !std::isfinite(request.angular_rate) || request.angular_rate<=0 || request.angular_rate>8)
+            return "invalid alignment bounds";
+    }
     const auto& definition=program->definition;
     if(std::find(definition.control_order.begin(),definition.control_order.end(),request.control)==definition.control_order.end() ||
        (request.control<16?!(definition.capture_buttons&(1u<<request.control)):
@@ -1301,6 +1310,7 @@ std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexc
 }
 void cancel_air_motion(std::string_view owner,std::uint64_t now,std::uint64_t expected_sequence) noexcept {
     std::lock_guard lock(mutex);
+    if(program && plugin==owner && !expected_sequence)alignment={};
     if(expected_sequence && air_receipt.sequence!=expected_sequence)return;
     if(!program || plugin!=owner || !air_motion_pending.load(std::memory_order_relaxed))return;
     air_motion_pending.store(false,std::memory_order_release);air_motion={};
@@ -1324,6 +1334,20 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
         [](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
     air_receipt={AirMotionReceipt::State::submitted,pending.request.sequence,now,observed.action,applied};
+    if(pending.request.alignment_ms)alignment={execution,now+pending.request.alignment_ms};
+}
+std::optional<AirAlignment> air_alignment(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now) noexcept {
+    std::unique_lock lock(mutex,std::try_to_lock);
+    if(!lock.owns_lock())return std::nullopt;
+    if(!alignment.expires)return std::nullopt;
+    const auto& request=alignment.motion.request;
+    NoBailSkater owner{};const auto observed=frame(now,owner);
+    if(now>=alignment.expires || !same_air_motion(alignment.motion.frame,observed.action) ||
+       motion_authority_refusal(request.binding,request.cancel_controls&~(1u<<request.control),observed.binding,owner,now)) {
+        alignment={};return std::nullopt;
+    }
+    if(owner.rig!=rig || owner.context!=context)return std::nullopt;
+    auto result=alignment;result.motion.frame=observed.action;return result;
 }
 void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
         std::uint64_t now,PreparedMotionWriter writer,void* user) noexcept {

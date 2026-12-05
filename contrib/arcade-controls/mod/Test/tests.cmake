@@ -14,6 +14,11 @@ foreach(policy setup push binding manual camera ramp landing takeoff wallplant c
     set_tests_properties(control_plugin_${policy} PROPERTIES TIMEOUT 30)
     add_dependencies(dingosdk_control_program_tests dingosdk_control_${policy}_reference)
 endforeach()
+if(MSVC)
+    target_compile_options(dingosdk_control_transfer_reference PRIVATE /fp:strict)
+else()
+    target_compile_options(dingosdk_control_transfer_reference PRIVATE -ffp-contract=off)
+endif()
 foreach(test native_program run)
     add_test(NAME control_plugin_${test} COMMAND "${Python3_EXECUTABLE}" -I -B
         "${control_mod}/Test/${test}.py"

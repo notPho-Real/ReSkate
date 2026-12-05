@@ -7,7 +7,7 @@ local Flight=require("vert_flight")
 local Input={}
 Input.__index=Input
 local function later(a,b) return #a>#b or (#a==#b and a>b) end
-function Input.new(read,turn,cursor,query,binding,motion)
+function Input.new(read,turn,cursor,query,binding,motion,transfer)
     assert(type(read)=="function" and type(turn)=="function" and type(cursor)=="string",
         "original input and supported-turn APIs are required")
     assert(query==nil or (type(query)=="function" and type(binding)=="table"
@@ -17,7 +17,7 @@ function Input.new(read,turn,cursor,query,binding,motion)
         "native motion requires owned clearance")
     return setmetatable({read=read,turn=turn,query=query,motion=motion,
         binding=if binding then {session=binding.session,epoch=binding.epoch} else nil,
-        controller=Takeoff.new(),
+        controller=Takeoff.new(),transfer=transfer,
         cursors={[16]=cursor,[17]=cursor},pending=nil,completed=nil,flight=nil},Input)
 end
 function Input:observe(rows)
@@ -99,6 +99,7 @@ end
 -- Geometry alone grants no motion. The separate native submission receipt
 -- changes flight ownership; cancellation never releases its physical input claim.
 function Input:cancel_clearance()
+    if self.transfer then self.transfer:cancel() end
     if self.query then
         local result=self.query(nil)
         if not result or result.status~="cancelled" then return false,"native clearance cleanup failed" end
@@ -118,7 +119,9 @@ function Input:finish_motion(receipt)
     end
     if receipt.status=="pending" then return true end
     if receipt.status=="submitted" then
-        if not self.controller:submitted_owned_level_out(receipt,held) then
+        local admitted=if held.plan.action=="level_out" then self.controller:submitted_owned_level_out(receipt,held)
+            else self.controller:submitted_owned_flight(receipt,held)
+        if not admitted then
             return false,"native motion submission cannot be correlated"
         end
     else self.controller:retire_owned_motion() end
@@ -135,10 +138,14 @@ function Input:submit_flight()
     -- Retire the attempt before crossing the API. A refused or interrupted
     -- request cannot retry the same original edge on another physics step.
     held.attempted=true;self.motion_pending=held
-    local receipt=self.motion({operation="submit",ticket=held.ticket,
+    local request={operation="submit",ticket=held.ticket,
         velocity=table.clone(held.plan.velocity),gravity=held.gravity,
         limits={elapsed=.05,cadence=.00001,velocity=.3,position=.25},
-        cancel_controls=0xf030})
+        cancel_controls=0xf030}
+    if held.plan.action~="level_out" then
+        request.alignment={normal=table.clone(held.plan.normal),radians_per_second=2.5,milliseconds=2500}
+    end
+    local receipt=self.motion(request)
     if not receipt then
         self.motion_pending=nil;self.flight=nil;self.controller:retire_owned_motion()
         return self:cancel_clearance()
@@ -149,6 +156,17 @@ function Input:query_flight(snapshot)
     if not self.query or self.motion_pending then return true end
     local controller,flight=self.controller,self.flight
     local now=snapshot.observed_at
+    if self.transfer then
+        if not flight then self.transfer:cancel();return true end
+        local held,status=self.transfer:poll(snapshot,flight,controller)
+        if status=="pending" then return true end
+        if not held or not controller:stage(held.plan,held.source,now,held.gravity) then
+            self.flight=nil;controller:retire_owned_motion()
+            return self:cancel_clearance()
+        end
+        self.clearance=held
+        return self:submit_flight()
+    end
     local held=self.clearance
     if held and (not flight or held.sequence~=flight.sequence or now>=held.deadline
         or not controller:pending(snapshot.current,now)) then

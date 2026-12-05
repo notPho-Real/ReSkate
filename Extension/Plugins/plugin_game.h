@@ -1419,6 +1419,9 @@ public:
         float gravity{};
         body_motion::Limits limits{};
         std::uint32_t cancel_controls{};
+        std::array<float,3> normal{};
+        float angular_rate{};
+        std::uint64_t alignment_ms{};
     };
     // The ticket names a completed query owned by this same input session.
     // A submitted receipt confirms native publication, not physical adoption.

@@ -11,6 +11,7 @@ local CasperRuntime = require("casper_runtime")
 local Selection = require("selection")
 local CameraInput = require("camera_input")
 local VertInput = require("vert_input")
+local TransferInput = require("vert_transfer_input")
 local WallplantInput = require("wallplant_input")
 local WallplantPose = require("wallplant_pose")
 local Program = {}
@@ -129,7 +130,8 @@ function Program:start(controller)
         local status=self:status()
         if not status then return false,"native input ownership was lost" end
         self.vert_input=VertInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor,
-            self.input.program_clearance,status.physics_cursor,self.input.program_air_motion)
+            self.input.program_clearance,status.physics_cursor,self.input.program_air_motion,
+            TransferInput.new(self.input.program_clearance,status.physics_cursor))
         self.wallplant=nil
         self.wallplant_pose=WallplantPose.new(self.animation,self.skater and self.skater.frame)
         self.wallplant_pose:prepare()

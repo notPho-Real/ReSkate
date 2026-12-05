@@ -1,4 +1,5 @@
 #include "Extension/ArcadeMode/arcade_vert_air.h"
+#include "Engine/Game/Abi/orientation_target.h"
 #include <cstdio>
 using namespace dingosdk::arcade_mode;
 namespace {
@@ -7,6 +8,15 @@ void vector(SurfaceGeometryVector value) {
 }
 }
 int main() {
+    for(float seconds:{1.f/30,1.f/60,1.f/120})for(int angle=-100;angle<=100;++angle) {
+        const float radians=static_cast<float>(angle)*.02f;
+        const SurfaceGeometryVector normal{std::sin(radians),std::cos(radians),0};
+        std::array<float,16> before{1,0,0,0,0,1,0,0,0,0,1,0,10,20,30,1};
+        auto expected=before,actual=before;
+        const bool wanted=vert_align_target(expected,normal,seconds);
+        const bool result=dingosdk::game::orientation_target::align_normal(actual,normal,seconds,2.5f);
+        if(wanted!=result || expected!=actual)return 1;
+    }
     std::printf("return {\n");
     // Translation, both sides, opposite/angled/same ramp normals, rising/falling,
     // and independent distance/time samples exercise the retained classifier.

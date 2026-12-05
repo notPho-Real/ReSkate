@@ -3,12 +3,21 @@
 return function(staged,observed,clone)
     local checks=0
     local function check(value,why) assert(value,why);checks+=1 end
+    for _,action in {"level_out","spine","hip","acid_drop"} do
     for _,fault in {"none","refused","unavailable","ticket","sequence","owner","action","contact",
         "selection","deadline","future","velocity","late_air","late_landing"} do
         local driver=clone(staged)
         local controller=driver.controller
         local held=driver.clearance
         local source=held.source.native
+        if action~="level_out" then
+            held.plan.action=action;held.plan.landing={4,0,0};held.plan.normal={.8,.6,0}
+            held.plan.destination={valid=true,samples={}}
+            for i=1,9 do held.plan.destination.samples[i]={valid=true,point={4,0,0},normal={.8,.6,0}} end
+            held.plan.crest={}
+            for i=1,3 do held.plan.crest[i]={valid=true,point={2,1,0},normal={0,1,0}} end
+            check(controller:stage(held.plan,held.source,source.sampled_at,held.gravity),"transfer stages without claiming native execution")
+        end
         local operations,cancellations={},0
         driver.query=function(request)
             check(request==nil,"a submitted query is only cancelled, never recast")
@@ -23,6 +32,10 @@ return function(staged,observed,clone)
                 check(request.gravity==held.gravity and request.limits.elapsed==.05
                     and request.limits.cadence==.00001 and request.limits.velocity==.3
                     and request.limits.position==.25,"retained physical tolerances")
+                if action~="level_out" then
+                    check(request.alignment.radians_per_second==2.5 and request.alignment.milliseconds==2500
+                        and request.alignment.normal~=held.plan.normal,"bounded copied destination alignment")
+                else check(request.alignment==nil,"existing Level Out native adoption remains unchanged") end
                 if fault=="unavailable" then return nil end
             end
             return clone(receipt)
@@ -87,6 +100,7 @@ return function(staged,observed,clone)
             check(controller.phase=="requested" and not controller.native_submission,
                 "bad receipt cannot create native execution evidence")
         end
+    end
     end
     return checks
 end

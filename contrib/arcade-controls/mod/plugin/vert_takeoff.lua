@@ -132,7 +132,11 @@ end
 -- neither authenticates that query nor grants the native writer permission.
 function Takeoff:stage(plan,source,now,query_gravity)
     query_gravity=f(if query_gravity==nil then self:gravity() else query_gravity)
-    if not self:pending(source.native,now) or not plan or plan.action~="level_out" or not plan.clear
+    local transfer=plan and (plan.action=="spine" or plan.action=="hip" or plan.action=="acid_drop")
+        and plan.destination and plan.destination.valid and #plan.destination.samples==9
+        and finite(plan.landing) and finite(plan.normal)
+        and (plan.action=="acid_drop" or (plan.crest and #plan.crest==3))
+    if not self:pending(source.native,now) or not plan or (plan.action~="level_out" and not transfer) or not plan.clear
         or not finite(source.position) or not finite(source.velocity)
         or not source.native.flip_known or source.native.flip_id~=-1
         or query_gravity~=query_gravity or query_gravity<0 or query_gravity>60 then return false end
@@ -187,6 +191,10 @@ end
 -- callback. Reconcile its immutable receipt without replaying consume() against
 -- a later client sample or replacing an observation with requested velocity.
 function Takeoff:submitted_owned_level_out(receipt,held)
+    if not held or not held.plan or held.plan.action~="level_out" or held.plan.destination then return false end
+    return self:submitted_owned_flight(receipt,held)
+end
+function Takeoff:submitted_owned_flight(receipt,held)
     local n=receipt and receipt.frame
     local source=held and held.source and held.source.native
     local plan=held and held.plan
@@ -200,7 +208,13 @@ function Takeoff:submitted_owned_level_out(receipt,held)
         or n.mode_revision~=source.mode_revision or n.selection_revision~=source.selection_revision
         or n.request_flags~=source.request_flags or n.state~=201 or n.contacts~=0 or n.mode>2
         or n.rail_family or not n.flip_known or n.flip_id~=-1
-        or not plan.clear or plan.action~="level_out" or plan.destination then return false end
+        or not plan.clear then return false end
+    if plan.action~="level_out" then
+        if (plan.action~="spine" and plan.action~="hip" and plan.action~="acid_drop")
+            or not plan.destination or not plan.destination.valid or #plan.destination.samples~=9
+            or not finite(plan.landing) or not finite(plan.normal)
+            or (plan.action~="acid_drop" and (not plan.crest or #plan.crest~=3)) then return false end
+    elseif plan.destination then return false end
     self.request_sequence=nil;self.plan=nil
     self.released_plan=copy(plan);self.released_plan.velocity=copy(receipt.velocity)
     self.released_at=receipt.at;self.native_submission=copy(receipt)

@@ -280,6 +280,9 @@ struct AirMotionRequest {
     std::uint32_t cancel_controls{};
     std::array<surface_probe::OwnedSurface,64> surfaces{};
     unsigned surface_count{};
+    std::array<float,3> normal{};
+    float angular_rate{};
+    std::uint64_t alignment_ms{};
 };
 struct AirMotionReceipt {
     enum class State { none,pending,submitted,refused };
@@ -322,6 +325,12 @@ struct AirMotionExecution {
     body_motion::Sample source{};
     AirMotionRequest request{};
 };
+struct AirAlignment {
+    AirMotionExecution motion{};
+    std::uint64_t expires{};
+};
+// Read by the existing physical target callback. No new callback or writer.
+std::optional<AirAlignment> air_alignment(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now) noexcept;
 // Only the existing post-velocity-update hook calls this private C++ bridge.
 // No script callback or user-selected function/address can enter this phase.
 // True from the fixed writer means trajectory/body submission, not adoption.

@@ -705,6 +705,24 @@ int air_motion(lua_State* L) {
                 }
                 lua_pop(L,1);
                 request.gravity=bounded_number(L,1,"gravity",60);
+                lua_getfield(L,1,"alignment");
+                if(!lua_isnil(L,-1)) {
+                    luaL_checktype(L,-1,LUA_TTABLE);const int alignment=lua_gettop(L);
+                    request.alignment_ms=number_field(L,alignment,"milliseconds",2500,0,true);
+                    request.angular_rate=bounded_number(L,alignment,"radians_per_second",8);
+                    lua_getfield(L,alignment,"normal");array_size(L,-1,3,3,"alignment normal");
+                    double size{};
+                    for(unsigned axis=0;axis<3;++axis) {
+                        lua_rawgeti(L,-1,static_cast<int>(axis+1));luaL_checktype(L,-1,LUA_TNUMBER);
+                        const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                        if(!std::isfinite(value))luaL_error(L,"alignment normal must be finite");
+                        request.normal[axis]=static_cast<float>(value);size+=value*value;
+                    }
+                    lua_pop(L,1);
+                    if(!request.alignment_ms || request.angular_rate<=0 || std::abs(size-1)>.02)
+                        luaL_error(L,"invalid bounded alignment");
+                }
+                lua_pop(L,1);
                 request.cancel_controls=number_field(L,1,"cancel_controls",0x3ffff,0,true);
                 lua_getfield(L,1,"limits");luaL_checktype(L,-1,LUA_TTABLE);
                 const int limits=lua_gettop(L);

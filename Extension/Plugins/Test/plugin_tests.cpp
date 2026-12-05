@@ -7785,6 +7785,7 @@ void plugins_request_owned_air_motion() {
     const std::string request=R"(
         local function request()
             return {operation="submit",ticket="9007199254740993",velocity={4,-1,6},gravity=9,
+                alignment={normal={0,1,0},radians_per_second=2.5,milliseconds=2500},
                 cancel_controls=12288,limits={elapsed=.05,cadence=.00001,velocity=.3,position=.25}}
         end
     )";
@@ -7803,6 +7804,11 @@ void plugins_request_owned_air_motion() {
             function(d) d.velocity={1,2} end,
             function(d) d.velocity={1,2,3,4} end,
             function(d) d.velocity[1]=0/0 end,
+            function(d) d.alignment.normal={0,0,0} end,
+            function(d) d.alignment.normal={0,1,0,0} end,
+            function(d) d.alignment.normal[1]=0/0 end,
+            function(d) d.alignment.radians_per_second=8.01 end,
+            function(d) d.alignment.milliseconds=2501 end,
             function(d) d.velocity[3]=1000 end,
             function(d) d.gravity=-1 end,
             function(d) d.gravity=61 end,

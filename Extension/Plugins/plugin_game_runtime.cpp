@@ -1673,6 +1673,7 @@ public:
             if(native.surface_count==native.surfaces.size())return std::nullopt;
             native.surfaces[native.surface_count++]={hit.body,hit.world_owner};
         }
+        native.normal=request.normal;native.angular_rate=request.angular_rate;native.alignment_ms=request.alignment_ms;
         if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);

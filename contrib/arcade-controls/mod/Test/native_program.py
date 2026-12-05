@@ -8,7 +8,7 @@ args=parser.parse_args()
 root=Path(__file__).resolve().parents[1]
 args.output.mkdir(parents=True,exist_ok=True)
 source="local modules={}\nlocal function require(name) assert(modules[name],name); return modules[name] end\n"
-for name in ("bindings","selection","input_history","setup","setup_input","launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input","balance_hud","balance_turn_input","camera_follow","camera_orbit","camera_input","ramp_support","vert_landing","vert_takeoff","vert_trigger","vert_flight","vert_input","wallplant_policy","wallplant_input","wallplant_pose","casper_balance","casper_motion","casper_pose","casper_seed","casper_input","casper_phase","casper_runtime"):
+for name in ("bindings","selection","input_history","setup","setup_input","launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input","balance_hud","balance_turn_input","camera_follow","camera_orbit","camera_input","ramp_support","vert_landing","vert_takeoff","vert_trigger","vert_flight","vert_transfer","vert_transfer_search","vert_transfer_input","vert_input","wallplant_policy","wallplant_input","wallplant_pose","casper_balance","casper_motion","casper_pose","casper_seed","casper_input","casper_phase","casper_runtime"):
     source+="modules["+repr(name)+"]=(function()\n"+(root/("plugin/"+name+".lua")).read_text()+"\nend)()\n"
 source+="do\nlocal History=modules.input_history\n"+(root/"Test/input_history.lua").read_text()+"\nend\n"
 source+="local SetupInput=modules.setup_input\n"+(root/"Test/setup_input.lua").read_text()+"\n"

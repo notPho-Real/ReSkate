@@ -5,6 +5,31 @@
 #include <limits>
 
 namespace dingosdk::game::orientation_target {
+// Bounded normal alignment of a supplied physical target. Translation and the
+// fourth lanes remain native; the caller still enforces the measured rig limit.
+inline bool align_normal(std::array<float,16>& target,std::array<float,3> normal,
+                         float seconds,float rate) noexcept {
+    using Vec=std::array<float,3>;
+    const auto dot=[](Vec a,Vec b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
+    const auto cross=[](Vec a,Vec b)->Vec{return {a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};};
+    const auto unit=[&](Vec& v) {
+        const float length=std::sqrt(dot(v,v));
+        if(!std::isfinite(length) || length<.00001f)return false;
+        for(float& x:v)x/=length;
+        return true;
+    };
+    if(!std::isfinite(seconds) || seconds<=0 || seconds>.1f || !std::isfinite(rate) || rate<=0 || rate>8 || !unit(normal))return false;
+    Vec up{target[4],target[5],target[6]};if(!unit(up))return false;
+    auto axis=cross(up,normal);const float cosine=std::clamp(dot(up,normal),-1.f,1.f);
+    if(cosine>.99999f || !unit(axis))return false;
+    const float angle=std::min(std::acos(cosine),rate*seconds),c=std::cos(angle),s=std::sin(angle);
+    for(unsigned row:{0u,4u,8u}) {
+        const Vec v{target[row],target[row+1],target[row+2]};const auto perpendicular=cross(axis,v);
+        const float parallel=dot(axis,v)*(1-c);
+        for(unsigned i=0;i<3;++i)target[row+i]=(v[i]*c+perpendicular[i]*s)+axis[i]*parallel;
+    }
+    return true;
+}
 using Matrix = std::array<float,16>;
 using Quaternion = std::array<double,4>;
 

@@ -23,7 +23,7 @@ local function horizontal(a)
     local out={a[1],0,a[3]}
     local size=length(out)
     if size<f(.00001) then return {0,0,0} end
-    return scale(out,f(1/size))
+    return {f(out[1]/size),0,f(out[3]/size)}
 end
 function Transfer.destination(from,origin,patch,direction,gravity,seconds)
     if not origin.valid or not patch.valid then return nil end

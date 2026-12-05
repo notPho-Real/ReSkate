@@ -12,6 +12,11 @@ args.output.mkdir(parents=True, exist_ok=True)
 reference = subprocess.check_output([str(args.reference)], text=True)
 source = 'local Transfer=(function()\n' + (root/'plugin/vert_transfer.lua').read_text() + '\nend)()\n'
 source += 'local cases=(function()\n' + reference + '\nend)()\n'
+source += 'local Flight=(function()\n' + (root/'plugin/vert_flight.lua').read_text() + '\nend)()\n'
+source += 'local function require(name) return ({vert_transfer=Transfer,vert_flight=Flight})[name] end\n'
+source += 'local Search=(function()\n' + (root/'plugin/vert_transfer_search.lua').read_text() + '\nend)()\n'
+source += 'local function require(name) return ({vert_transfer=Transfer,vert_flight=Flight,vert_transfer_search=Search})[name] end\n'
+source += 'local Live=(function()\n' + (root/'plugin/vert_transfer_input.lua').read_text() + '\nend)()\n'
 source += '''
 local counts={spine=0,hip=0,acid_drop=0}
 for index,case in cases do
@@ -27,6 +32,139 @@ for index,case in cases do
     assert(not Transfer.destination(case.from,case.origin,case.patch,case.direction,9.81,case.seconds))
 end
 for action,count in counts do assert(count>0,"missing positive "..action) end
+for _,action in {"spine","hip","acid_drop"} do
+    local fixture=nil
+    for _,case in cases do if case.action==action then fixture=case;break end end
+    assert(fixture)
+    for _,fault in {"none","asynchronous","expired","changed-ticket","lost-owner","blocked"} do
+        local ticket,requests,retained=0,0,0
+        local now=1000
+        local source={position=fixture.from.position,velocity=fixture.from.velocity,seconds=1/60,
+            native={step="1",sampled_at=1000,state=201,contacts=0,flip_known=true,flip_id=-1}}
+        local controller={previous=source,origin=fixture.origin,
+            direction=function() return fixture.direction end,gravity=function() return 9.81 end,
+            pending=function() return fault~="lost-owner" and now<1150 end}
+        local function plane(point,normal,dx,dz)
+            return {point[1]+dx,point[2]-(normal[1]*dx+normal[3]*dz)/normal[2],point[3]+dz}
+        end
+        local pending=nil
+        local function query(request)
+            if request.operation=="poll" then
+                local result=pending;pending=nil
+                if fault=="changed-ticket" then result.ticket="99999" end
+                return result
+            end
+            requests+=1;ticket+=1
+            assert(request.sequence=="7" and request.session=="1" and request.epoch=="2")
+            assert(request.valid_until<=1150)
+            if request.retain_ticket then retained+=1 end
+            local count=#request.rays
+            if request.operation=="begin" and fault=="blocked" then return nil end
+            local result={ticket=tostring(ticket),count=count,completed=count,status=if request.operation=="observe" then "observed" else "clear"}
+            if request.operation=="observe" then
+                result.surfaces={}
+                if count==9 then
+                    for _,ray in request.rays do
+                        local point={}
+                        for i=1,3 do point[i]=(ray.from[i]+ray.to[i])*.5 end
+                        table.insert(result.surfaces,{valid=true,point=point,normal=fixture.patch.normal,group=1})
+                    end
+                else
+                    assert(count==5 or count==15)
+                    local normal=if count==15 then {0,1,0} else fixture.patch.normal
+                    local center=if count==15 then {0,math.max(fixture.origin.point[2],fixture.patch.point[2]),0} else fixture.patch.point
+                    for i=1,count do
+                        local offsets={{0,0},{-.025,0},{.025,0},{0,-.025},{0,.025}}
+                        local offset=offsets[(i-1)%5+1]
+                        table.insert(result.surfaces,{valid=true,point=plane(center,normal,offset[1],offset[2]),normal=normal,group=1})
+                    end
+                end
+            end
+            if fault=="asynchronous" or fault=="expired" or fault=="changed-ticket" then
+                pending=result
+                return {ticket=result.ticket,count=count,completed=0,status="pending"}
+            end
+            return result
+        end
+        local driver=Live.new(query,{session="1",epoch="2"})
+        local held,status,failed
+        for turn=1,250 do
+            local ok,a,b=pcall(function() return driver:poll({observed_at=now,current={step="1"}},
+                {control=17,sequence="7",deadline=1150},controller) end)
+            if not ok then failed=true;break end
+            held,status=a,b
+            if status~="pending" then break end
+            now+=if fault=="expired" then 151 else .1
+        end
+        if fault=="none" or fault=="asynchronous" then
+            assert(status=="ready" and held.plan.action==action,"live selected "..action.." "..fault)
+            assert(held.plan.destination.valid and #held.plan.destination.samples==9 and retained>0)
+            assert(held.deadline<=held.source.native.sampled_at+50 and held.sequence=="7")
+            if action~="acid_drop" then assert(#held.plan.crest==3) end
+        elseif fault=="changed-ticket" then assert(failed,"changed native ticket must be refused")
+        else assert(not held,"failed prerequisite cannot return a motion plan") end
+        driver:cancel();assert(not driver.thread and not driver.sequence)
+    end
+end
+local searches=0
+for first=1,#cases,5 do
+    local case=cases[first]
+    case.patch.valid=true;case.from.native={sampled_at=1000}
+    case.patch.samples={}
+    for i=1,9 do case.patch.samples[i]={valid=true,point=case.patch.point,normal=case.patch.normal} end
+    local expected=nil
+    for i=first,first+4 do
+        local candidate=cases[i]
+        if candidate.action~="none" and (not expected or candidate.cost<expected.cost) then expected=candidate end
+    end
+    local clock,blocked,changed=1000,false,false
+    local queries,checks=0,0
+    local query={now=function() return clock end,current=function() return not changed end,
+        floor=function(rays)
+            queries+=1;assert(#rays==5)
+            if rays[1].from[2]>case.from.position[2]+1 then
+                return {valid=true,point={0,math.max(case.origin.point[2],case.patch.point[2]),0},normal={0,1,0}}
+            end
+            return case.patch
+        end,
+        patch=function() return case.patch end,
+        clear=function(rays) assert(#rays==72);return not blocked end,
+        revalidate=function() checks+=1;return not changed end}
+    local plan,_,status=Search.run(case.from,case.origin,case.direction,9.81,query)
+    assert(status=="ready" and plan,"search result "..first)
+    assert(plan.action==(expected and expected.action or "level_out"),"search classification "..first)
+    if expected then
+        assert(math.abs(plan.cost-expected.cost)<.00001,"minimum retained cost "..first)
+        for i=1,3 do assert(math.abs(plan.velocity[i]-expected.velocity[i])<.00001) end
+        assert(checks>=9,"destination owners revalidated")
+    end
+    blocked=true
+    assert(not Search.run(case.from,case.origin,case.direction,9.81,query),"obstruction cannot grant motion")
+    blocked=false;changed=true
+    assert(not Search.run(case.from,case.origin,case.direction,9.81,query),"closing context fence required")
+    changed=false;clock=1051
+    assert(not Search.run(case.from,case.origin,case.direction,9.81,query),"selected source lease cannot renew")
+    searches+=1
+end
+do
+    local case=cases[1];local now,calls=1000,0
+    local query={now=function() return now end,current=function() return true end,
+        floor=function() calls+=1;now+=25;return nil end,
+        clear=function(rays) assert(#rays==72);return true end}
+    case.from.native={sampled_at=1000}
+    local plan,cursor,status=Search.run(case.from,case.origin,case.direction,9.81,query)
+    assert(not plan and cursor==1 and status=="pending" and calls==1,"miss cursor preserves25ms discovery slice")
+    case.from.native.sampled_at=now
+    plan,cursor,status=Search.run(case.from,case.origin,case.direction,0,query,25)
+    assert(plan.action=="level_out" and status=="ready","no gravity cannot extrapolate a destination")
+    assert(#Search.patch_rays({0,0,0},{0,1,0},.5)==9)
+    local samples={}
+    for i=1,9 do samples[i]={valid=true,point={0,0,0},normal={0,1,0}} end
+    assert(Search.patch(samples,{0,1,0}))
+    samples[9].point={0,.121,0};assert(not Search.patch(samples,{0,1,0}),"footprint discontinuity")
+    samples[9].point={0,0,0};samples[9].valid=false
+    assert(not Search.patch(samples,{0,1,0}),"missing footprint cannot bridge a gap")
+end
 local samples={}
 for i=1,3 do samples[i]={valid=true,point={i,1,0},normal={0,1,0}} end
 assert(Transfer.crest({0,1.25,0},{4,0,0},samples))
@@ -43,7 +181,7 @@ for _,seconds in {0,.249,2.501,math.huge,0/0} do
 end
 case.origin.valid=false
 assert(not Transfer.destination(case.from,case.origin,case.patch,case.direction,9.81,.8))
-print(#cases.." retained transfer classifications and velocities passed; no native authority granted")
+print(#cases.." retained classifications and "..searches.." complete fan/minimum-cost searches passed; no native authority granted")
 '''
 path = args.output/'transfer-tests.luau'
 path.write_text(source)
