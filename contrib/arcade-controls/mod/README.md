@@ -3,8 +3,8 @@
 Arcade Controls is an alternative controller and gameplay system for ReSkate,
 packaged as a standalone Luau plugin. It provides one fixed Steam Deck layout.
 
-**Experimental validation package — not yet owner-ready.** Wallplants and Casper
-are included. Current native results, exact builds and remaining acceptance gates
+**Experimental owner-playtest candidate AC33.** Wallplants and Casper
+are included. Current native results, exact builds and scoped acceptance
 are recorded in the [engineering status](https://github.com/notPho-Real/ReSkate/blob/arcade-controls-luau/contrib/arcade-controls/STATUS.md).
 
 ## Install
@@ -76,9 +76,13 @@ does not publish to the accepted updater channel.
 - Optional catalog variants are not all native-verified.
 - Custom Casper presentation points are separate from authoritative native
   combo banking.
-- Full-180 coverage, Level Out landing, grind continuation, repeatability and
-  the remaining lifecycle checks are still being completed. The engineering
-  status distinguishes accepted gameplay from source and offline results.
+- Full transfers are outside this release gate.
+- Level Out has attributable native submission and supported-return evidence;
+  a horizontal final board pose and final actuator completion are not claimed.
+- Grind continuation covers traversal, pop, ascending Flip and supported landing;
+  a direct grind-to-Manual transition is not claimed.
+- Native checks cover both shoulder half-turns and repeatable compound lines.
+  Optional variants remain subject to owner playtesting.
 
 Permissions cover menus/HUD, controller capture and replacement, bounded skater
 control and animation, physical observations, world queries and camera control.

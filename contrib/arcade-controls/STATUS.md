@@ -1,5 +1,47 @@
 # Arcade Controls integration status
 
+## Owner-playtest candidate — AC33, 2026-12-05
+
+**Packaged for limited owner evaluation; full agreed-feature acceptance remains open.**
+See [the monitor handoff](MONITOR_HANDOFF.md) for current proof, gaps and next work.
+The owner requires working features with evidence; the unqualified readiness claim
+was too broad. Level Out physical-response acceptance is still incomplete.
+
+Runtime source `6be01f68c5fd8d1529760d332b9d07937a629d95`
+uses green full-integration CI **47546142318**; no unchanged rebuild was run.
+Standalone Luau remains the gameplay owner; historical C++ gameplay stays OFF.
+Local delivery: `Arcade-Controls-AC33-owner-playtest/START-HERE.md` in the engineering artifacts.
+
+Both native shoulder directions pass the same reviewed complete-Ollie rule:
+LB **154.696° board / 169.296° hips**, RB **−157.993° / −160.799°**.
+Both have complete original controller capture, supported same-owner returns,
+native fakie, post-turn steering and selected-camera evidence, then ascending
+Flip-2 and supported continuation. RB independently banks **124 native points**.
+LB's observed 214-point bank is **not accepted** because one non-atomic score-array
+read changed; that strict verifier failure remains in evidence. Original AIR-only
+verdicts also remain intact; they are not substituted for the shared interval.
+
+AC32 grind correction is accepted for native traversal (**1.526 m / 0.355 s**),
+pop → ascending Flip → supported landing and a new **30-point native bank**, with
+correlated video. AC33 changes only shoulder holding; this unchanged rail scope
+is retained, without claiming a new AC33 rail execution or grind-to-Manual.
+Preserve AC23–AC29 Wallplant, Casper, Casper Flip, Manual/Pivot, Nollie, two complete
+vert lines, Level Out and lifecycle scopes, plus AC31's focused Manual/Pivot/A
+regression. No unaffected acceptance sweep was repeated.
+
+AC33 activation/OFF, normal close, exact baseline restoration and preservation of
+all **263 rollback sets** passed. Hardware authority is revoked. Closure SHA-256:
+`2a3199c7e9c996ea0bea9e8e131bf4546200e05edce2240116240b4fc83a68ac`.
+The delivered ZIP changes only README readiness/limits; all other 39 files match
+the native-tested public package. Runtime DLL SHA-256:
+`f1c0bb92837f0ffb115a119868eabf45bfccba687c884ab52415fd522ecc3683`.
+
+Ground Switch and full transfers are independent of this release gate. Level Out
+evidence proves attributable submission and supported return, not horizontal final
+board pose or exposed final actuator completion. Optional catalog variants remain
+unverified. Earlier status entries below retain their historical scope.
+
+
 ## Current regression — AC31, 2026-12-05
 
 **Not owner-ready; AC31 closed and exactly restored.** Exact source

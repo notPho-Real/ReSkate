@@ -1,6 +1,17 @@
 # Arcade Controls: SDK and plugin boundary
 
-## Current mandatory mechanic checkpoint — AC23, 2026-12-04
+## Current checkpoint — AC33
+
+See [MONITOR_HANDOFF.md](MONITOR_HANDOFF.md) for the current feature/evidence matrix.
+The candidate is packaged locally; both shoulder rotations and grind-pop
+continuation now have scoped native evidence. Preserve the accepted earlier
+mechanics and lifecycle receipts. **Full agreed-feature acceptance remains open:**
+Level Out submission and supported return do not prove the intended physical
+leveling response. Packaging is not a waiver of that requirement. Ground Switch
+and full transfers remain outside this release gate. Earlier checkpoints below
+are historical, not the current pending-test list.
+
+## Previous mandatory mechanic checkpoint — AC23, 2026-12-04
 
 Both required mechanics now have standalone Luau pose and continuation evidence
 on green `4796856a`, with historical C++ gameplay OFF. Wallplant completed a

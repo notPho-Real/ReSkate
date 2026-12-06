@@ -1,0 +1,77 @@
+# Arcade Controls monitor handoff — December 5, 2026
+
+## Current decision
+
+The AC33 candidate is built, locally packaged and available for limited owner
+evaluation. **Full agreed-feature acceptance is not complete.** The owner expects
+every agreed feature to work with proof. Do not treat packaging, successful API
+submission, a HUD label or a narrowed evidence scope as a waiver of that requirement.
+The previous unqualified “ready” statement was too broad.
+
+Runtime source: `6be01f68c5fd8d1529760d332b9d07937a629d95`, branch
+`arcade-controls-luau`. Full integration CI **47546142318** is green. Do not poll
+that run or rebuild unchanged code. This documentation update is not a new runtime.
+Historical C++ gameplay remains OFF. Ground Switch and full transfers remain
+independent of this release gate under the owner's explicit scope.
+
+## Evidence and gaps
+
+| Requirement | Evidence actually available | Decision |
+| --- | --- | --- |
+| Basic controls, Ollie/Flip | Retained native execution; AC33 both post-rotation flights have ascending native Flip-2 and supported return | Preserve accepted scope |
+| Wallplant; Casper | AC23 physical hold/pose/rebound or balance/continuation and native banks | Preserve accepted scope |
+| Casper Flip; Manual/Pivot | AC26–27 accepted compounds; AC31 focused Manual/Pivot/A regression | Preserve accepted scope |
+| Nollie | AC29 original input, native actor17 and bank | Preserve accepted scope; do not infer all optional variants |
+| Vert combo repeatability | AC27 two complete vert lines | Demonstrated in those retained trials; not a statistical reliability claim |
+| Airborne rotation | AC33 LB 154.696° board / 169.296° hips; RB −157.993° / −160.799°. Both pass the SAME reviewed complete-Ollie 150–210° / ≤30° disagreement rule, with support, native fakie, original steering and selected-camera observations | Scoped native pass; retain original AIR-only verdicts, including LB failure |
+| Rotation follow-up score | RB exact new 124-point native active-to-previous bank. LB observed 214 but strict scorer refused one non-atomic array-change read | RB proven; LB bank NOT accepted. No substituted HUD/model score |
+| Grind → pop → Flip → landing | AC32 1.526 m traversal / 0.355 s, upward exit, 12 ascending Flip-2 samples, 146 supported landing samples, new 30-point bank and correlated video | Accepted on AC32. AC33 changes shoulder holding only; retain unchanged rail evidence. No new AC33 rail execution or direct grind-to-Manual claim |
+| Level Out | AC28 RT / AC29 LT original input, clearance, attributable native submission and supported return | PARTIAL. Intended physical leveling response/final result is not conclusively demonstrated. Remains an agreed-feature acceptance gap |
+| Lifecycle / stock restoration | Retained AC28 host/OFF/camera, AC29 OFF map-owner replacement; AC33 clean activation/OFF, normal close and exact restoration | Preserve exact observed scope; active-across-map cancellation is not implied |
+| Final package | Matching installer and 40-file public Luau ZIP exist locally and hashes pass | Package exists; does not close the physical Level Out gap |
+
+## Exact local evidence identities
+
+Receipts are retained engineering artifacts, not committed game data. A monitor
+with local access should read them; a remote-only monitor must say they are reported
+local results and must not claim it independently inspected their bytes.
+
+- AC33 LB receipt SHA-256: `2363a92840a141f926081f411c44c3bfdc0262a666a2c26249ef8b7844623f25`.
+- AC33 RB receipt SHA-256: `2fc3405d0e97d76d1537bb805f64d0a1611948a48c69a0f0f253fa7acdd6a560`.
+- AC32 grind receipt SHA-256: `ae3693109e81356314244978ac3e7e2dbea1f6f233bfc2a9436bf5cf8864c382`.
+- AC31 Manual/Pivot receipt SHA-256: `1b29832427308f4d877545e5e3abc721781a6e8fc943d5c2f1ed589f2ccdfc4a`.
+- AC33 closure SHA-256: `2a3199c7e9c996ea0bea9e8e131bf4546200e05edce2240116240b4fc83a68ac`.
+- DLL: `f1c0bb92837f0ffb115a119868eabf45bfccba687c884ab52415fd522ecc3683`.
+- Installer: `e90dd4528493d77f07c290c66396add6a6e66e01037413deaf382cf1cd0b4d79`.
+- Packaged public ZIP: `5650d7de4cf74d8baee9c62602869d3a75fcdb302a3cfc62461328e4d5197f27`.
+
+Artifact directory names: `Arcade-Controls-AC33-owner-playtest`,
+`AC33-6be01f68-observed`, `AC32-ca6c3be9-observed` under the existing
+`artifacts/arcade-controls-integration` root. The owner package has `START-HERE.md`,
+`owner-provenance.json` and `engineering/rotation-acceptance.json`.
+Its ZIP differs from the native-tested public ZIP only in README documentation;
+the other 39 files are identical. The matching installer is unchanged.
+All **263 rollback sets** are preserved. Hardware authority was revoked and the
+baseline restored; the candidate is **not currently installed for owner play**.
+
+## Next useful work and monitoring rules
+
+1. Preserve accepted receipts. First address Level Out's missing physical-response
+   proof using the existing source and observer contracts. Define the intended
+   native response and independent positive/negative observations before a bounded
+   trial; do not invent or relax thresholds after seeing a result. Reuse the green
+   candidate unless a demonstrated code defect requires a change.
+2. Distinguish feature acceptance from incidental instrumentation failures. Keep
+   LB scoring unverified unless independently resolved; do not conceal its refusal.
+3. Acquire a fresh exclusive hardware lease and fresh identities before any future
+   trial. The completed AC33 lease cannot be reused. No autonomous retries.
+4. Report separately: published source, local native receipts, package availability,
+   installed hardware state, and outstanding functional proof. An unchanged branch
+   head alone does not establish that no testing occurred.
+5. No model-mediated polling, redundant compilation, history reconstruction or
+   repeated unaffected tests. Use deterministic bounded scripts for long operations.
+6. Do not resume Switch or transfer work to satisfy this Core release gate. Do not
+   call all agreed features complete until the physical proof gap is resolved.
+
+See [STATUS.md](STATUS.md) for the preserved historical record. This handoff
+supersedes older unqualified readiness statements and stale pending-test lists.
