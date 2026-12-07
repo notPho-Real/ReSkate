@@ -13,11 +13,14 @@ local function load_plugin(provided)
         assert(page == nil, "one page per plugin")
         page = callback
     end
+    api.time=api.time or {now=function() return 1000 end}
+    api.json=api.json or {encode=function() return "{}" end}
+    api.files=api.files or {write=function()return false,"fixture"end}
     local reskate = table.freeze(api)
     local function require(name)
         if name=="catalog" then return catalog end
-        assert(name=="native_program")
-        return modules.native_program
+        assert(modules[name],name)
+        return modules[name]
     end
     -- MAIN
 end

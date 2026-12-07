@@ -134,7 +134,7 @@ function Program:start(controller)
         self.wallplant_pose=WallplantPose.new(self.animation,self.skater and self.skater.frame)
         self.wallplant_pose:prepare()
         self.wallplant=WallplantInput.new(self.input.program_press,self.input.program_contact_motion,
-            status.activation_cursor,status.physics_cursor,self.wallplant_pose)
+            status.activation_cursor,status.physics_cursor,self.wallplant_pose,self.diagnostic)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
         self.casper=CasperRuntime.new(self.input,self.animation,status.activation_cursor)
@@ -175,6 +175,7 @@ function Program:status()
         self:fail(why or "native input ownership was lost")
         return nil
     end
+    self.last_owner=receipt.owner_episode or (receipt.frame and receipt.frame.owner_episode) or self.last_owner
     return receipt
 end
 
@@ -192,7 +193,12 @@ end
 function Program:physics()
     if not self:status() or not self.physics_input then return nil,"native input ownership was lost" end
     local rows,why,more=self.physics_input:poll()
-    if not rows then self:fail(why) end
+    if rows then
+        for _,row in rows do
+            self.last_owner=row.context.owner_episode
+            if self.diagnostic then self.diagnostic:record("physics",row) end
+        end
+    else self:fail(why) end
     return rows,why,more
 end
 
@@ -254,7 +260,14 @@ function Program:balance()
 end
 
 function Program:draw(draw)
-    return BalanceHud.draw(draw,self:balance())
+    local view=self:balance()
+    local drawn=BalanceHud.draw(draw,view)
+    if self.diagnostic and (drawn~=self.last_drawn or (view and view.active~=self.last_balance_active)) then
+        self.diagnostic:record("balance_hud",{drawn=drawn,view=view,active=self.active,
+            balance_sequence=self.balance_input and self.balance_input.sequence})
+    end
+    self.last_drawn=drawn;self.last_balance_active=view and view.active
+    return drawn
 end
 
 -- Bind once to the host's existing events. Polling stays on the client thread;

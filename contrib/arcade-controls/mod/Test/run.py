@@ -9,13 +9,13 @@ root=Path(__file__).resolve().parents[1]
 manifest=json.loads((root/"reskate-plugin.json").read_text())
 assert manifest==dict(api=1,side="client",entry="plugin/main.lua",permissions=[
     "menu","overlay","input","input.write","skater.read","skater.control","skater.animation",
-    "events.physics","events.physics.geometry","world.raycast","world.physics.observe","camera"])
+    "events.physics","events.physics.geometry","world.raycast","world.physics.observe","camera","files"])
 catalog=(root/"plugin/catalog.lua").read_text()
 main=(root/"plugin/main.lua").read_text()
 test=(root/"Test/presentation.lua").read_text()
 assert test.count("-- MAIN")==1
 combined="local modules={}\nlocal function require(name) assert(modules[name],name);return modules[name] end\n"
-for name in ("bindings","selection","input_history","setup","setup_input","launch_input","push","push_input",
+for name in ("incident_debug","wipeout_recovery","bindings","selection","input_history","setup","setup_input","launch_input","push","push_input",
         "physics_input","manual_balance","manual_control","balance_input","balance_hud","balance_turn_input","camera_follow",
         "camera_orbit","camera_input","ramp_support","vert_landing","vert_takeoff","vert_trigger",
         "vert_flight","vert_input","wallplant_policy","wallplant_input","wallplant_pose","casper_balance","casper_phase",

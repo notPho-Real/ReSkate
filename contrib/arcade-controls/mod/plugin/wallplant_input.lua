@@ -21,12 +21,12 @@ local function eligible(row)
         and row.at-a.sampled_at<=150 and row.observed_at>=row.at and row.observed_at<row.at+150
         and row.capture and row.capture.known and row.balance_episode=="0"
 end
-function Input.new(read,motion,cursor,binding,pose)
+function Input.new(read,motion,cursor,binding,pose,diagnostic)
     assert(type(read)=="function" and type(motion)=="function" and type(cursor)=="string"
         and binding and type(binding.session)=="string" and type(binding.epoch)=="string",
         "owned native contact motion is required")
     return setmetatable({read=read,motion=motion,cursor=cursor,
-        binding={session=binding.session,epoch=binding.epoch},pose=pose},Input)
+        binding={session=binding.session,epoch=binding.epoch},pose=pose,diagnostic=diagnostic},Input)
 end
 function Input:stop()
     local pose_ok,pose_why=true,nil
@@ -39,6 +39,7 @@ end
 function Input:observe(rows)
     if self.pending then
         local receipt,why=self.motion({operation="poll",sequence=self.pending.sequence})
+        if self.diagnostic then self.diagnostic:record("wallplant_receipt",{receipt=receipt,reason=why,pose_refusal=self.pose and self.pose.last_refusal}) end
         if not receipt then
             -- A newer contextual command can retire this request. Cancel only
             -- this contact operation; the SDK preserves the newer request.
@@ -91,6 +92,8 @@ function Input:poll(rows,status,prefix)
         end
         if later(row.sequence,prefix.tail) then break end
         self.cursor=row.sequence
+        if self.diagnostic then self.diagnostic:record("wallplant_A",{row=row,eligible=eligible(row),pending=self.pending,
+            used=self.used,separated=self.separated,balance=status.balance}) end
         if self.pending or not eligible(row) then continue end
         local balance=status.balance
         if balance and (balance.pending or balance.holding or balance.releasing) then continue end
@@ -117,6 +120,7 @@ function Input:poll(rows,status,prefix)
             if receipt.sequence~=claimed.sequence then return false,"native contact request changed" end
             if receipt.status=="pending" or receipt.status=="submitted" then self.pending={sequence=claimed.sequence} end
         end
+        if self.diagnostic then self.diagnostic:record("wallplant_submit",{request=request,receipt=receipt,reason=reason}) end
         self.last_refusal=if receipt then nil else reason
     end
     if later(prefix.tail,self.cursor) then self.cursor=prefix.tail end

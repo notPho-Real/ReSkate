@@ -1,5 +1,9 @@
 local catalog = require("catalog")
 local Program = require("native_program")
+local Diagnostic=require("incident_debug")
+local Recovery=require("wipeout_recovery")
+local diagnostic=Diagnostic.new(reskate)
+local recovery=Recovery.new()
 local gameplay, startup_error
 local pending_enable = false
 local reported_failure
@@ -13,14 +17,26 @@ local ready, value = pcall(function()
 end)
 if ready then
     gameplay=value
+    gameplay.diagnostic=diagnostic
     gameplay:bind(reskate.on)
     reskate.on("tick",function()
+        local debug_ok,debug_error=pcall(diagnostic.tick,diagnostic,gameplay)
+        if not debug_ok then diagnostic.message="Recorder error: "..tostring(debug_error) end
         -- Keep the first ownership/policy refusal in the normal plugin log,
         -- including failures which occur before the page is reopened.
         if gameplay.failure and gameplay.failure~=reported_failure then
             reported_failure=gameplay.failure
+            diagnostic:record("controls_stopped",{reason=gameplay.failure,owner=gameplay.last_owner})
+            recovery:arm(gameplay.failure,gameplay.last_owner)
+            pcall(diagnostic.save,diagnostic,"automatic controls stop")
             reskate.log("Controls stopped: "..tostring(gameplay.failure),"warn")
         elseif not gameplay.failure then reported_failure=nil end
+        if not pending_enable and recovery.armed then
+            if recovery:ready(reskate.time.now(),reskate.input.allowed(),reskate.skater.control_state(),reskate.input.gamepad(0)) then
+                pending_enable=true
+                diagnostic:record("wipeout_recovery",{state="neutral same-owner grounded interval completed"})
+            end
+        end
         if not pending_enable then return end
         local preparation=reskate.input.program_prepare()
         if preparation=="loading" then
@@ -39,8 +55,8 @@ if ready then
         startup_error=if ok then nil else tostring(why)
         if ok then reskate.log("Controls enabled.","info") end
     end)
-    reskate.on("level_unloading",function() pending_enable=false end)
-    reskate.on("unload",function() pending_enable=false end)
+    reskate.on("level_unloading",function() pending_enable=false;recovery:cancel() end)
+    reskate.on("unload",function() pending_enable=false;recovery:cancel() end)
 else startup_error=tostring(value) end
 
 local categories = {"All", "Flip Tricks", "Grab Tricks", "Grinds and Slides",
@@ -132,13 +148,16 @@ reskate.menu.page("Arcade Controls", function(ui)
     ui:info("Arcade Controls",if gameplay and gameplay.active then "ON"
         elseif pending_enable then "Close the menu to enable" else "OFF")
     if gameplay then
-        if ui:button("gameplay",if gameplay.active or pending_enable then "Disable" else "Enable") then
-            if gameplay.active or pending_enable then
-                pending_enable=false;gameplay:stop();startup_error=gameplay.failure
+        if ui:button("gameplay",if gameplay.active or pending_enable or recovery.armed then "Disable" else "Enable") then
+            if gameplay.active or pending_enable or recovery.armed then
+                recovery:cancel();pending_enable=false;gameplay:stop();startup_error=gameplay.failure
             else pending_enable=true;startup_error=nil end
         end
         if gameplay.failure then startup_error=gameplay.failure end
     end
+    if recovery.armed then ui:note("Recovering from bail: get back on your board and release the controls briefly.") end
+    if ui:button("save_incident","Save recent diagnostic (L5 / F8)") then pcall(diagnostic.save,diagnostic,"owner menu marker") end
+    if diagnostic.message then ui:note(diagnostic.message) end
     if startup_error then ui:note(string.sub(startup_error,1,280)) end
     tab = ui:tabs("view", {"TRICKPEDIA", "CONTROLS"}, tab)
     if tab == 2 then guide(ui) else trickpedia(ui) end

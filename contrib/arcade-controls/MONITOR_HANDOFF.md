@@ -1,5 +1,38 @@
 # Arcade Controls monitor handoff — December 5, 2026
 
+## Owner rejection — December 6, 2026
+
+**Wallplants, Manuals/HUD and overall Arcade Controls are rejected by the owner.**
+Earlier scripted passes do not override these owner failures. AC33 is installed
+on the Deck for evaluation, with all 40 public plugin files and the runtime verified.
+Legacy gameplay was initially enabled by the owner; it was subsequently confirmed
+OFF while the Lua plugin was active. Later failures must not be dismissed as setup.
+
+Captured owner incidents: a right-stick Manual with a missing HUD (cause unresolved);
+one Wallplant with observed native hold/rebound followed by another attempt ending
+in wipeout with no second native plant writer recorded (admission cause unresolved);
+and wipeout shutting off the entire Lua session (source-confirmed lifecycle behavior).
+The owner reports repeated A presses. Do not substitute an unproven input explanation.
+
+A compatible Lua-only diagnostic/recovery patch is prepared locally. It records
+original input history, physics/contact/balance snapshots, every considered Wallplant
+A edge and request/receipt, HUD draw state and control-stop reasons. F8 (map Deck L5
+to F8) or the plugin's Save recent diagnostic button writes a bounded retrospective
+file; control-stop also saves automatically. Eight 4 MiB slots retain up to 45 seconds
+within a 2048-record cap, with explicit limits. Files remain inside the plugin sandbox.
+Neutral, same-owner, grounded post-wipeout reacquisition is tested offline; intentional
+Disable/map/unload and foreign-owner changes must not auto-enable controls.
+
+Recorder/recovery, composed native-program and actual entry-point tests passed using
+the retained Luau VM before the owner requested no further agent testing. The attempted
+installation refused because Skate/launcher were still running; no files changed.
+The owner now requests: start the build, report its link and STOP. Do not poll, test,
+close the game or install until the owner reports build completion. The patch is not
+native-accepted. Wallplant and Manual/HUD causes remain unresolved. Candidate causes
+are repeat-plant separation admission and balance receipt/episode loss; these are
+hypotheses, not established explanations. Added diagnostics distinguish them.
+
+
 ## Current decision
 
 The AC33 candidate is built, locally packaged and available for limited owner

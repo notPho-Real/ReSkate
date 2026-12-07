@@ -3,7 +3,7 @@
 Arcade Controls is an alternative controller and gameplay system for ReSkate,
 packaged as a standalone Luau plugin. It provides one fixed Steam Deck layout.
 
-**Experimental owner-playtest candidate AC33.** Wallplants and Casper
+**Owner-rejected candidate under repair; diagnostic build.** Wallplants and Casper
 are included. Current native results, exact builds and scoped acceptance
 are recorded in the [engineering status](https://github.com/notPho-Real/ReSkate/blob/arcade-controls-luau/contrib/arcade-controls/STATUS.md).
 
@@ -90,3 +90,17 @@ The package contains no extracted game assets, native addresses or private
 development captures.
 
 GPL-3.0; see [LICENSE](LICENSE).
+
+## Report a gameplay fault
+
+Map Steam Deck **L5** to keyboard **F8** in Steam Input. After a fault, press L5 once;
+the toast confirms the saved incident. The plugin page also has **Save recent
+diagnostic (L5 / F8)**. The recorder continues while gameplay controls are OFF as
+long as the plugin host remains loaded. Control-stop automatically saves too.
+
+Reports contain bounded recent original controller history, native state/contact
+observations, Wallplant decisions and balance/HUD state. Up to eight files are kept
+in this plugin's private `diagnostics` folder; older slots are replaced. They are not
+uploaded automatically. Approve the plugin's added file-storage permission when prompted.
+Post-bail recovery waits for a stable grounded rider and released controls; it never
+reuses held inputs or overrides an intentional Disable or map/owner change.
