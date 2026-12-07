@@ -63,6 +63,15 @@ function Input:observe(rows)
         if self.used and n.owner_episode~=self.used.frame.owner_episode then
             self.used=nil;self.separated=false
         end
+        -- A verified riding return ends the previous jump's repeat latch.
+        -- Ground wheel contacts need not produce an empty collision list.
+        -- Missing reads and a pending physical hold cannot reset this gate.
+        if self.used and not self.pending and n.valid and not n.airborne
+            and not n.rail_family and n.state==100 and n.contacts==0xc000
+            and row.at>self.used.started_at and later(n.step,self.used.frame.step) then
+            if self.diagnostic then self.diagnostic:record("wallplant_repeat_reset",{reason="supported ground return",context=n}) end
+            self.used=nil;self.separated=false
+        end
         local used=self.used
         if used and row.at>used.started_at and later(n.step,used.frame.step) then
             local contacts,motion=row.contacts,row.motion

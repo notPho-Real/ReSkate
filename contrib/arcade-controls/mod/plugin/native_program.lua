@@ -251,6 +251,7 @@ end
 function Program:balance()
     local status=self:status()
     local view=if self.balance_input then self.balance_input:snapshot(status) else nil
+    self.draw_balance_receipt=status and status.balance
     if view and self.casper then
         local phase=self.casper.phase
         if phase.phase=="hold" and phase.credited then view.trick="Casper"
@@ -264,7 +265,11 @@ function Program:draw(draw)
     local drawn=BalanceHud.draw(draw,view)
     if self.diagnostic and (drawn~=self.last_drawn or (view and view.active~=self.last_balance_active)) then
         self.diagnostic:record("balance_hud",{drawn=drawn,view=view,active=self.active,
-            balance_sequence=self.balance_input and self.balance_input.sequence})
+            balance_sequence=self.balance_input and self.balance_input.sequence,
+            balance_episode=self.balance_input and self.balance_input.episode,
+            closed_sequence=self.balance_input and self.balance_input.closed,
+            closed_episode=self.balance_input and self.balance_input.closed_episode,
+            receipt=self.draw_balance_receipt})
     end
     self.last_drawn=drawn;self.last_balance_active=view and view.active
     return drawn

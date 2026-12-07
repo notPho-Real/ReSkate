@@ -82,3 +82,19 @@ local current=receipt("1","1",-1,true)
 local ok,why=rejected:poll({}, {balance=current})
 assert(not ok and why=="ownership changed","lost lease stops the program instead of replaying input")
 print("Original native balance receipts, six-second policy and endpoint ownership checks passed")
+
+-- Closed endpoints must not suppress a different native episode.
+do
+    local calls={}
+    local input=BalanceInput.new(function(_,active) table.insert(calls,active);return true end,
+        function() return true end)
+    local old=receipt("42","1",-1,true)
+    assert(input:poll({row(1,60,old)},{balance=old}))
+    input.model.lean=5000
+    assert(input:poll({row(2,60,old)},{balance=old}))
+    input.model.lean=0;input.model.speed=1;input.model.pressure=0
+    local successor=receipt("42","2",-1,true)
+    assert(input:poll({row(3,60,successor)},{balance=successor}))
+    assert(input:snapshot({balance=successor}).active and calls[#calls],
+        "closed old episode cannot suppress successor HUD or release its input")
+end

@@ -130,3 +130,21 @@ do
     check(not pcall(f.input.stop,f.input))
 end
 print("Wallplant original-input, physical-receipt and cancellation checks: "..checked)
+
+-- Ground return resets the previous jump, including nonempty ground contacts.
+do
+    local f=fixture(60);f.edge("1");check(f.poll())
+    f.phase="holding";f.state="submitted";check(f.poll())
+    local ground=table.clone(f.native)
+    ground.step="31";ground.airborne=false;ground.state=100;ground.contacts=0xc000
+    check(f.poll({{at=1200,context=ground}}));check(f.input.used~=nil)
+    f.phase="released";check(f.poll())
+    ground.valid=false
+    check(f.poll({{at=1200,context=ground}}));check(f.input.used~=nil)
+    ground.valid=true;ground.contacts=0x4000
+    check(f.poll({{at=1200,context=ground}}));check(f.input.used~=nil)
+    ground.contacts=0xc000
+    check(f.poll({{at=1200,context=ground}}));check(f.input.used==nil)
+    f.advance(1200);f.native.airborne_episode="5";f.native.air_departure="31"
+    f.edge("2");check(f.poll());check(#f.requests==2)
+end

@@ -1,5 +1,34 @@
 # Arcade Controls integration status
 
+## Follow-up source scrub — December 6
+
+Reviewed original input recognition/claims, contact preparation and hold authority,
+repeat admission, animation lifetime, native balance admission/delivery/episodes,
+Lua dynamics/endpoints, HUD identity, Casper/Pivot interaction, and stop/recovery.
+Existing upstream/fork survey and retained native mechanisms remain authoritative.
+
+Two source-level defects corrected: a completed Wallplant retained its repeat latch
+across verified all-wheel riding returns unless an empty contact publication was
+seen; and Lua Manual endpoint suppression keyed only on input sequence, allowing
+an old closed episode to suppress a later episode sharing that sequence. Reset the
+Wallplant latch only after a later valid riding return with no pending plant; bind
+Manual closure to both sequence and episode. Same-flight repetition still requires
+observed separation. Native geometry, input ownership and bail safeguards stay intact.
+HUD diagnostics now include the current native receipt and model/closed episode
+identities. Regression cases were added for CI, not executed locally at owner request.
+
+Neither correction is proven to explain the owner's specific failed attempts.
+Native Manual admission can exist without an owned balance actuator, whereas the Lua
+meter requires a holding receipt; incident capture must distinguish that route
+from lease loss, episode change or a stopped plugin. Do not dismiss right-stick input.
+Repeated A is excluded from hold-conflict cancellation, but a newer edge before native
+preparation executes can replace the original claim; this remains a timing hypothesis,
+not a demonstrated reason to change arbitration. No speculative native changes made.
+
+Start full integration, report the build, then stop. No further local tests, Deck
+interaction or installation until the owner returns. Owner acceptance remains declined.
+
+
 ## Owner rejection — December 6, 2026
 
 **Wallplants, Manuals/HUD and overall Arcade Controls are rejected by the owner.**

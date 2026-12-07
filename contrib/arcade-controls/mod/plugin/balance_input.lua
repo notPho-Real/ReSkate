@@ -27,7 +27,7 @@ function Input:sample(row)
     -- Native contact rebound suspends integration without pretending that an
     -- established episode ended. Its previous meter position remains stable.
     if not receipt.supported or receipt.episode=="0" then return end
-    if self.closed==receipt.input_sequence then return end
+    if self.closed==receipt.input_sequence and self.closed_episode==receipt.episode then return end
     if self.sequence~=receipt.input_sequence or self.episode~=receipt.episode then
         self:finish()
         if not self.model:begin(receipt.direction>0) then return end
@@ -49,7 +49,7 @@ function Input:sample(row)
     self.view=value
     if not value.valid then return "invalid original balance interval" end
     if value.exit~="none" then
-        self.closed=receipt.input_sequence
+        self.closed=receipt.input_sequence;self.closed_episode=receipt.episode
         return nil,{input_sequence=receipt.input_sequence,episode=receipt.episode,
             exit=value.exit}
     end
@@ -69,7 +69,7 @@ function Input:poll(rows,current,on_sample)
         endpoint.episode==receipt.episode and receipt.holding and receipt.supported then
         return self.endpoint(endpoint.exit,{input_sequence=endpoint.input_sequence})
     end
-    if self.closed==receipt.input_sequence then
+    if self.closed==receipt.input_sequence and self.closed_episode==receipt.episode then
         if receipt.holding or receipt.pending then
             return self.hold("balance",false,{input_sequence=receipt.input_sequence})
         end
