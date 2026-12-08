@@ -148,3 +148,19 @@ do
     f.advance(1200);f.native.airborne_episode="5";f.native.air_departure="31"
     f.edge("2");check(f.poll());check(#f.requests==2)
 end
+
+-- Owner incident 1: an original airborne A at Ollie completion was discarded.
+-- Only the same selection's single completion revision can bridge the sample.
+for _,fault in {"none","selection","two_revisions","other_flip","mode","stance"} do
+    local f=fixture(60)
+    f.native.flip_id=1;f.native.selection_revision="2";f.native.request_flags=0
+    local edge=f.edge("338")
+    f.native.flip_id=-1;f.native.action_revision="4"
+    if fault=="selection" then f.native.selection_revision="3"
+    elseif fault=="two_revisions" then f.native.action_revision="5"
+    elseif fault=="other_flip" then edge.origin.flip_id=2
+    elseif fault=="mode" then f.native.mode=1
+    elseif fault=="stance" then f.native.request_flags=32 end
+    check(f.poll())
+    check(#f.requests==(if fault=="none" then 1 else 0))
+end

@@ -26,7 +26,10 @@ function Grind:sample(row)
         self.view=nil;return
     end
     if not self.failed then
-        local correction=math.clamp((input.left_x or 0)/32767,-1,1)
+        local raw=input.left_x or 0
+        local magnitude=math.abs(raw)
+        local correction=if magnitude<=7849 then 0 else
+            (if raw<0 then -1 else 1)*math.min(1,(magnitude-7849)/((if raw<0 then 32768 else 32767)-7849))
         self.remainder+=row.seconds
         local h=1/240
         while self.remainder+1e-7>=h do

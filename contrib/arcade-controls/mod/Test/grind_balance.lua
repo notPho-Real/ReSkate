@@ -32,3 +32,15 @@ do
     g:finish_if_needed(n,1000,impact);g:finish_if_needed(n,1000,impact)
     assert(calls==1,"endpoint is spent once on matching fresh native rail")
 end
+
+-- Match retained native stick deadzone, including asymmetric int16 endpoints.
+do
+    local function value(axis)
+        local g=Grind.new();g:stop()
+        g:sample({at=1000,seconds=1/60,context={valid=true,rail_family=true,airborne=false,
+            state=403,owner_episode="1",step="1"},input={known=true,at=1000,left_x=axis}})
+        return g.velocity
+    end
+    assert(value(0)==value(7849) and value(0)==value(-7849))
+    assert(value(32767)>value(0) and value(-32768)<value(0))
+end

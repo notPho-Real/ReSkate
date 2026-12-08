@@ -1,5 +1,29 @@
 # Arcade Controls monitor handoff — December 5, 2026
 
+## Incident replay and offline verification — December 7
+
+Installed 385041c0 rejects the exact incident-1 airborne A because native Ollie
+selection 1 clears to -1 between capture and poll (action revision 114 to 115).
+The same owner, flight, contact and selection identity remain. Narrow completion
+qualification now permits exactly this one-revision transition; other selections,
+flips, stance/mode changes, stale input and different flights remain rejected.
+Exact saved-edge replay: installed code submits zero requests; corrected code
+submits one. This proves admission routing only, not physical plant acceptance.
+
+The quick-landing Manual regression fails against the installed header and passes
+against the new header; 15,662 native support-turn checks pass offline. Retained
+Luau VM checks pass for input/balance/recovery composition and grind lifetimes.
+Actual entry-point testing exposed a new recorder startup regression; event
+registration now follows compatible gameplay acquisition. 21,152 presentation/
+lifecycle checks pass. Grind stick normalization now matches retained production
+deadzone 7849 and asymmetric int16 scaling, with regression coverage.
+
+No Deck input or gameplay testing. Build 801 is not a delivery candidate: it
+predates these corrections. Do not claim all owner issues resolved. Incident 2's
+pending contact preparation needs the newly exposed native refusal evidence;
+flat-ground count loss still lacks score-transition evidence.
+
+
 ## Repair batch — December 7, awaiting CI
 
 Implemented same-flight Manual request handoff when landing precedes first output;

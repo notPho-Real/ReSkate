@@ -4,9 +4,6 @@ local Diagnostic=require("incident_debug")
 local Recovery=require("wipeout_recovery")
 local diagnostic=Diagnostic.new(reskate)
 local recovery=Recovery.new()
-for _,event in {"trick_started","trick_landed","line_broken"} do
-    reskate.on(event,function(value) diagnostic:record(event,value) end)
-end
 
 local gameplay, startup_error
 local pending_enable = false
@@ -23,6 +20,9 @@ if ready then
     gameplay=value
     gameplay.diagnostic=diagnostic
     gameplay:bind(reskate.on)
+    for _,event in {"trick_started","trick_landed","line_broken"} do
+        reskate.on(event,function(value) diagnostic:record(event,value) end)
+    end
     reskate.on("tick",function()
         local debug_ok,debug_error=pcall(diagnostic.tick,diagnostic,gameplay)
         if not debug_ok then diagnostic.message="Recorder error: "..tostring(debug_error) end

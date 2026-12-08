@@ -5,9 +5,29 @@ local Policy=require("wallplant_policy")
 local Input={}
 Input.__index=Input
 local function later(a,b) return #a>#b or (#a==#b and a>b) end
+local function successor(value)
+    local digits=string.split(value,"")
+    for i=#digits,1,-1 do
+        local n=tonumber(digits[i])+1
+        digits[i]=tostring(n%10)
+        if n<10 then return table.concat(digits) end
+    end
+    return "1"..table.concat(digits)
+end
+local function action_continues(a,b)
+    if a.action_revision==b.action_revision then return true end
+    -- Original owner incident: the Ollie selection cleared between A capture
+    -- and polling. It is still the same flight, not another gameplay command.
+    -- Permit exactly that one revision, never arbitrary changed action state.
+    return a.flip_known and a.flip_id==1 and b.flip_known and b.flip_id==-1
+        and a.selection_revision and a.selection_revision~="0"
+        and a.selection_revision==b.selection_revision
+        and a.mode==b.mode and a.request_flags==b.request_flags
+        and successor(a.action_revision)==b.action_revision
+end
 local function same_flight(a,b)
     return a.valid and b.valid and a.owner_episode==b.owner_episode
-        and a.contact_revision==b.contact_revision and a.action_revision==b.action_revision
+        and a.contact_revision==b.contact_revision and action_continues(a,b)
         and a.airborne_episode==b.airborne_episode and a.air_departure==b.air_departure
 end
 local function eligible(row)
