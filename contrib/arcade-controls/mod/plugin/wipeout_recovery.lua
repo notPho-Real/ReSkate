@@ -12,7 +12,14 @@ function Recovery:arm(reason,owner)
 end
 function Recovery:ready(now,allowed,frame,pad)
     if not self.armed then return false end
-    if frame and frame.owner_episode~=self.armed then self:cancel();return false end
+    -- This is an observer epoch, not a persistent rider identity. Wipeout
+    -- invalidation advances it. Requalify the current local observation from
+    -- zero; map/unload/Disable still revoke recovery in the entry point.
+    if frame and frame.owner_episode~=self.armed then
+        self.since=nil;self.last_step=nil;self.last_at=nil
+        if frame.owner_episode and frame.owner_episode~="0" then self.armed=frame.owner_episode end
+        return false
+    end
     local neutral=allowed and frame and pad and frame.state==100 and not frame.airborne
         and frame.sampled_at<=now and now-frame.sampled_at<=150
         and bit32.band(frame.wheel_contacts,0xc000)==0xc000

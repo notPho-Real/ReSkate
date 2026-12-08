@@ -20,7 +20,10 @@ assert(not step(2250,false))
 for t=2300,2750,50 do assert(not step(t)) end
 assert(step(2800))
 r:arm("native physics reported a wipeout","7");assert(not step(3000))
-frame.owner_episode="8";assert(not step(3500) and not r.armed);frame.owner_episode="7"
+frame.owner_episode="8";assert(not step(3500) and r.armed=="8" and not r.since)
+for t=3550,4000,50 do assert(not step(t)) end
+assert(step(4050),"changed observer epoch can recover after a new neutral interval")
+frame.owner_episode="7"
 r:arm("native physics reported a wipeout","7");assert(not step(4000));r:cancel();assert(not step(4600))
 r:arm("native physics reported a wipeout","7");frame.state=504
 for t=5000,6000,50 do assert(not step(t)) end

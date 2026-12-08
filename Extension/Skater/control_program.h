@@ -285,6 +285,7 @@ struct AirMotionReceipt {
     std::uint64_t sequence{},at{};
     skater_control::Frame frame{};
     std::array<float,3> velocity{};
+    const char* reason{"none"}; // Static diagnostic text; no native identity or address.
 };
 // Input reservation for a bounded native operation at original AIR position
 // preparation. The fixed C++ consumer must validate its own geometry, measured

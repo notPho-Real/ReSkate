@@ -22,6 +22,34 @@ struct Native {
 constexpr BalancePolicy balance_policy{350,700,500};
 }
 int main() {
+    // A recognized air request may land before its first output packet.
+    // It then needs a fresh ground delivery and subsequent truck admission.
+    for(int fault=0;fault<4;++fault) {
+        Native native;BalanceExecution execution(balance_policy);
+        (void)native.step(100);
+        auto air=native.step(120,201,0);
+        check(execution.request(air,-1,120,7,120),"air request recognized");
+        auto landed=native.step(140);
+        if(fault==1)++landed.airborne_episode;
+        if(fault==2)++landed.air_departure;
+        if(fault==3)landed.sampled_at=900;
+        const auto now=fault==3?900u:140u;
+        execution.observe(landed);
+        const auto output=execution.output(landed,now,true,false,false);
+        check(output.owns_stick==(fault==0),"only same-flight timely landing retains request");
+        check(!execution.supported(now),"request is not physical Manual admission");
+        if(fault==0) {
+            execution.delivered(landed,now,output,0,output.y);
+            for(unsigned at=160;at<=240;at+=20) {
+                const auto contact=native.step(at,100,0x4000);
+                execution.observe(contact);
+                const auto held=execution.output(contact,at,true,false,false);
+                execution.delivered(contact,at,held,0,held.y);
+            }
+            check(execution.supported(240),"subsequent actual truck contact admits Manual");
+        }
+    }
+
 
     // AC17: a push already queued before the direction reversal publishes its
     // opposite truck after balance delivery. That kick is not a failed Manual.

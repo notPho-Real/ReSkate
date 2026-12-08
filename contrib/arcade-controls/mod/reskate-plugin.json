@@ -15,6 +15,7 @@
     "world.raycast",
     "world.physics.observe",
     "camera",
-    "files"
+    "files",
+    "events.tricks"
   ]
 }

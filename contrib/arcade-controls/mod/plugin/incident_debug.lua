@@ -64,6 +64,13 @@ function Debug:tick(gameplay)
     end
     self.down=down
     local now=self.api.time.now()
+    if gameplay and gameplay.failure and not self.stop_seen then
+        self.stop_seen=true;self.post_stop_at=now+2500
+    elseif gameplay and gameplay.active then self.stop_seen=nil end
+    if self.post_stop_at and now>=self.post_stop_at then
+        self.post_stop_at=nil
+        self:save("post-stop recovery observation")
+    end
     if not self.last_sample or now-self.last_sample>=50 then
         self.last_sample=now
         if self.api.input.history then
@@ -75,6 +82,10 @@ function Debug:tick(gameplay)
                 end
                 self.input_status=page.status
             end
+        end
+        if self.api.score and self.api.score.native_sequences then
+            self:record("native_score",{sequences=self.api.score.native_sequences(),
+                hud=self.api.score.current and self.api.score.current()})
         end
         self:record("live",{active=gameplay and gameplay.active,failure=gameplay and gameplay.failure,
             allowed=self.api.input.allowed(),pad=self.api.input.gamepad(0),native=self.api.skater.control_state()})

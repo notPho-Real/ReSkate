@@ -796,6 +796,7 @@ int contact_motion(lua_State* L) {
     lua_createtable(L,0,12);
     lua_pushstring(L,states[state]);lua_setfield(L,-2,"status");
     lua_pushstring(L,phases[phase]);lua_setfield(L,-2,"phase");
+    lua_pushstring(L,receipt->input.reason);lua_setfield(L,-2,"reason");
     identity(L,"sequence",receipt->input.sequence);identity(L,"contact",physical.contact);
     field_number(L,"at",static_cast<double>(receipt->input.at));
     field_number(L,"started_at",static_cast<double>(physical.started_at));

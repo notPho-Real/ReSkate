@@ -174,8 +174,14 @@ public:
                 const bool flight=air && frame.airborne && same_flight(frame);
                 // Ground preparation cannot borrow a later flight; AIR
                 // preparation cannot borrow a different landing/flight.
-                if((!air && frame.airborne) || (air && !flight))stop();
-                else if(input_.request(now,direction_,frame.airborne,true,air,at_,sequence_,
+                const bool landed=air && !frame.airborne && frame.state==100 && frame.mode==1 &&
+                    frame.airborne_episode==origin_.airborne_episode && frame.air_departure>origin_.air_departure &&
+                    frame.air_departure-origin_.air_departure==1 && (frame.contacts==0xc000u || frame.contacts==0x4000u || frame.contacts==0x8000u);
+                // Landing can precede the first output packet of a request
+                // recognized in air. Keep its original deadline and flight;
+                // physical support still requires subsequent delivery/admission.
+                if((!air && frame.airborne) || (air && !flight && !landed))stop();
+                else if(input_.request(now,direction_,frame.airborne,true,air && !landed,at_,sequence_,
                     air && held_direction,flight))pending_=false;
             }
         }

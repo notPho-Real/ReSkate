@@ -1,5 +1,61 @@
 # Arcade Controls monitor handoff — December 5, 2026
 
+## Repair batch — December 7, awaiting CI
+
+Implemented same-flight Manual request handoff when landing precedes first output;
+it still requires original deadline/flight and subsequent real support admission.
+Added Luau grind dynamics and horizontal meter from original rail samples, including
+natural coping entry, with current-owner/freshness checks before one-shot endpoint.
+This is new standalone coverage, not proof that it explains every intermittent HUD.
+
+Recovery now requalifies changing observer epochs and clears failure notification
+on successful restart. Recording adds native score/line transitions, post-stop evidence
+and static contact-preparation refusal reasons. New regression cases are staged for
+CI; no autonomous gameplay tests or installation. Historical C++ mode remains OFF.
+
+A changed runtime build is necessary for the native Manual handoff and receipt fields;
+the installed DLL cannot exercise these changes. Full integration is the next gate.
+Flat-ground count loss remains unresolved: neither retained incident includes score
+transitions. Do not claim restored counts or native acceptance without that evidence.
+
+
+## Owner incidents — December 7 follow-up
+
+Two original automatic wipeout captures preserved locally. Incident 2 records
+stop owner episode 14 while the same tick control_state already reports 15;
+wipeout recovery cancels at that comparison. Local recovery patch now restarts
+neutral qualification on observer epoch changes instead of permanently disarming.
+Map/unload/Disable cancellation remains. Patch is not built, installed or tested.
+
+Incident 2: Wallplant 603 remains pending then refused without physical hold;
+605 is submitted before wipeout. Refusal reason is absent from this API receipt.
+Do not call these successful plants or blame the owner's repeated A input.
+Both captures end at automatic stop; they do not capture post-bail recovery.
+
+HUD scope gap: standalone Lua only draws the owned Manual balance model. There
+is no grind HUD path. Independent native Manual admission without a held plugin
+actuator is excluded by balance_input's holding requirement. These routes need
+explicit coverage rather than synthetic HUD persistence. Flat-ground trick-count
+loss remains unresolved; these captures do not establish its cause.
+
+L5-to-F8 saved in the observed ReSkate Steam Input profile with original backup;
+live activation not verified. No gameplay inputs or native tests were performed.
+
+
+## Installed for owner testing — December 7, 2026
+
+Candidate 385041c0 passed full-integration build 800 (47751154901).
+Installed all 42 exact packaged Luau files on the Deck after stopped-process and
+exclusive hardware-lock checks. Installed file hashes and the complete prior-plugin
+backup were verified. Compatible AC33 runtime retained and hash-verified; no C++
+source changed. Package SHA-256:
+eab39af7d63219f9ecf06d2a55d1af13e3bd3549f1c8e1e4a8739c16325cc9fc.
+
+No game launch or gameplay tests performed. Owner must approve the added file-storage
+permission on plugin reload. L5 captures incidents when mapped to F8; the plugin
+page also provides Save recent diagnostic. Owner acceptance remains pending.
+
+
 ## Follow-up source scrub — December 6
 
 Reviewed original input recognition/claims, contact preparation and hold authority,

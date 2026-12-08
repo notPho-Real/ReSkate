@@ -6,6 +6,7 @@ local PushInput = require("push_input")
 local PhysicsInput = require("physics_input")
 local BalanceInput = require("balance_input")
 local BalanceHud = require("balance_hud")
+local GrindBalance = require("grind_balance")
 local BalanceTurnInput = require("balance_turn_input")
 local CasperRuntime = require("casper_runtime")
 local Selection = require("selection")
@@ -137,6 +138,7 @@ function Program:start(controller)
             status.activation_cursor,status.physics_cursor,self.wallplant_pose,self.diagnostic)
         self.physics_input=PhysicsInput.new(self.input.program_steps,status.physics_cursor)
         self.balance_input=BalanceInput.new(self.input.program_hold,self.input.program_end_balance)
+        self.grind_balance=GrindBalance.new();self.grind_balance:stop()
         self.casper=CasperRuntime.new(self.input,self.animation,status.activation_cursor)
         self.balance_turn_input=BalanceTurnInput.new(self.input.program_press,self.input.program_turn,status.activation_cursor)
         self.push_input=PushInput.new(self.input.program_press,self.input.program_hold,self.board.motion)
@@ -196,6 +198,7 @@ function Program:physics()
     if rows then
         for _,row in rows do
             self.last_owner=row.context.owner_episode
+            if self.grind_balance then self.grind_balance:sample(row) end
             if self.diagnostic then self.diagnostic:record("physics",row) end
         end
     else self:fail(why) end
@@ -244,6 +247,13 @@ function Program:poll()
         if self.wallplant:busy() or (balance and (balance.pending or balance.holding or balance.releasing)) then self.push_input:stop()
         else self.push_input:poll() end
     end
+    if self.grind_balance and self.skater and self.skater.control_state and self.skater.wipeout then
+        local capture=self.input.program_press(0)
+        if capture then
+            local ok,reason=self.grind_balance:finish_if_needed(self.skater.control_state(),capture.observed_at,self.skater.wipeout)
+            if ok~=nil and self.diagnostic then self.diagnostic:record("grind_endpoint",{accepted=ok,reason=reason}) end
+        end
+    end
     if self.camera_input then self.camera_input:poll(status) end
     return selection,why
 end
@@ -263,6 +273,16 @@ end
 function Program:draw(draw)
     local view=self:balance()
     local drawn=BalanceHud.draw(draw,view)
+    if not drawn and self.grind_balance and self.skater and self.skater.control_state then
+        local frame=self.skater.control_state()
+        local capture=self.input.program_press(0)
+        local now=capture and capture.observed_at
+        if now then
+            local grind=self.grind_balance:snapshot(frame,now)
+            drawn=BalanceHud.draw(draw,grind)
+            if drawn then view=grind end
+        end
+    end
     if self.diagnostic and (drawn~=self.last_drawn or (view and view.active~=self.last_balance_active)) then
         self.diagnostic:record("balance_hud",{drawn=drawn,view=view,active=self.active,
             balance_sequence=self.balance_input and self.balance_input.sequence,
@@ -303,6 +323,7 @@ function Program:stop()
     -- releases are idempotent and host-scoped. An unresolved release blocks
     -- reacquisition; an explicit stop/unload may retry it, never a tick.
     self.active=false
+    if self.grind_balance then self.grind_balance:stop() end
     self.launch_input=nil;self.push_input=nil;self.physics_input=nil;self.balance_input=nil;self.balance_turn_input=nil;self.vert_input=nil
     local camera_ok,camera_why=true,nil
     if self.camera_input then camera_ok,camera_why=pcall(self.camera_input.stop,self.camera_input) end

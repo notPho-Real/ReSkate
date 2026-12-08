@@ -7,13 +7,13 @@ args=parser.parse_args()
 root=Path(__file__).resolve().parents[1]
 modules=("main","incident_debug","wipeout_recovery","catalog","native_program","bindings","selection","input_history","setup","setup_input",
     "launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input",
-    "balance_hud","balance_turn_input","camera_follow","camera_orbit","camera_input","ramp_support","vert_landing",
+    "balance_hud","grind_balance","balance_turn_input","camera_follow","camera_orbit","camera_input","ramp_support","vert_landing",
     "vert_takeoff","vert_trigger","vert_flight","vert_input",
     "wallplant_policy","wallplant_input","wallplant_pose","casper_balance","casper_phase","casper_motion","casper_pose","casper_input","casper_seed","casper_runtime")
 allowed=("reskate-plugin.json","manifest.json","README.md","LICENSE")+tuple("plugin/"+name+".lua" for name in modules)
 assert json.loads((root/"reskate-plugin.json").read_text())["permissions"]==[
     "menu","overlay","input","input.write","skater.read","skater.control","skater.animation",
-    "events.physics","events.physics.geometry","world.raycast","world.physics.observe","camera","files"]
+    "events.physics","events.physics.geometry","world.raycast","world.physics.observe","camera","files","events.tricks"]
 for name in modules:
     dependencies=re.findall(r'require\(["\']([a-z_]+)["\']\)',(root/("plugin/"+name+".lua")).read_text())
     assert all(dependency in modules for dependency in dependencies),"missing packaged module"

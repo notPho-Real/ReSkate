@@ -1418,8 +1418,14 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
     air_motion_pending.store(false,std::memory_order_release);air_motion={};
     air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
     NoBailSkater owner{};const auto observed=frame(now,owner);
-    if(!writer || !air_motion_owner(pending.request,observed.action,owner,now) ||
-       !same_air_motion(pending.frame,observed.action))return;
+    air_receipt.reason="native contact writer unavailable";
+    if(!writer)return;
+    if(const auto why=air_motion_refusal(pending.request,observed.action,owner,now)) {
+        air_receipt.reason=why;return;
+    }
+    air_receipt.reason="original contact observation changed";
+    if(!same_air_motion(pending.frame,observed.action))return;
+    air_receipt.reason="native contact preparation refused";
     const auto& request=pending.request;
     const auto& original=presses.get(request.control).press;
     const PreparedMotionExecution execution{observed.action,pending.source,
@@ -1433,6 +1439,7 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
         // input and deadline; a later preparation rechecks every owner again.
         air_motion=pending;
         air_receipt={AirMotionReceipt::State::pending,request.sequence,now,pending.frame,{}};
+        air_receipt.reason="native contact geometry is not ready";
         air_motion_pending.store(true,std::memory_order_release);
     } else if(result==PreparedMotionResult::submitted)
         air_receipt={AirMotionReceipt::State::submitted,request.sequence,now,observed.action,{}};

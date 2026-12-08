@@ -4,6 +4,10 @@ local Diagnostic=require("incident_debug")
 local Recovery=require("wipeout_recovery")
 local diagnostic=Diagnostic.new(reskate)
 local recovery=Recovery.new()
+for _,event in {"trick_started","trick_landed","line_broken"} do
+    reskate.on(event,function(value) diagnostic:record(event,value) end)
+end
+
 local gameplay, startup_error
 local pending_enable = false
 local reported_failure
@@ -53,7 +57,7 @@ if ready then
         pending_enable=false
         local ok,why=gameplay:start(0)
         startup_error=if ok then nil else tostring(why)
-        if ok then reskate.log("Controls enabled.","info") end
+        if ok then reported_failure=nil;reskate.log("Controls enabled.","info") end
     end)
     reskate.on("level_unloading",function() pending_enable=false;recovery:cancel() end)
     reskate.on("unload",function() pending_enable=false;recovery:cancel() end)
