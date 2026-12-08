@@ -5,11 +5,14 @@ local function finite(value)
     return type(value)=="number" and value==value and math.abs(value)<math.huge
 end
 function Hud.draw(d,view)
-    if not view or not view.valid or not view.active or not finite(view.position)
-        or not finite(view.velocity) or not finite(view.limit) or view.limit<=0 or view.limit>1 then return false end
+    if not view then return false,"no_balance_view" end
+    if not view.valid then return false,"invalid_balance_view" end
+    if not view.active then return false,"inactive_balance_view" end
+    if not finite(view.position) or not finite(view.velocity) or not finite(view.limit)
+        or view.limit<=0 or view.limit>1 then return false,"invalid_balance_values" end
     local screen=d:size()
     local width,height=screen.x,screen.y
-    if not finite(width) or not finite(height) or width<=0 or height<=0 then return false end
+    if not finite(width) or not finite(height) or width<=0 or height<=0 then return false,"invalid_viewport" end
     local scale=math.min(width/1280,height/800)
     local style_scale=scale*1080/height -- Overlay style sizes use the upstream 1080p scale.
     if view.trick=="Grind" then

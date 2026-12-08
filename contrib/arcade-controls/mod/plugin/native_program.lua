@@ -272,26 +272,26 @@ end
 
 function Program:draw(draw)
     local view=self:balance()
-    local drawn=BalanceHud.draw(draw,view)
+    local drawn,draw_reason=BalanceHud.draw(draw,view)
     if not drawn and self.grind_balance and self.skater and self.skater.control_state then
         local frame=self.skater.control_state()
         local capture=self.input.program_press(0)
         local now=capture and capture.observed_at
         if now then
             local grind=self.grind_balance:snapshot(frame,now)
-            drawn=BalanceHud.draw(draw,grind)
+            drawn,draw_reason=BalanceHud.draw(draw,grind)
             if drawn then view=grind end
         end
     end
-    if self.diagnostic and (drawn~=self.last_drawn or (view and view.active~=self.last_balance_active)) then
-        self.diagnostic:record("balance_hud",{drawn=drawn,view=view,active=self.active,
+    if self.diagnostic and (drawn~=self.last_drawn or draw_reason~=self.last_draw_reason or (view and view.active~=self.last_balance_active)) then
+        self.diagnostic:record("balance_hud",{drawn=drawn,submission_only=true,reason=draw_reason,view=view,active=self.active,
             balance_sequence=self.balance_input and self.balance_input.sequence,
             balance_episode=self.balance_input and self.balance_input.episode,
             closed_sequence=self.balance_input and self.balance_input.closed,
             closed_episode=self.balance_input and self.balance_input.closed_episode,
             receipt=self.draw_balance_receipt})
     end
-    self.last_drawn=drawn;self.last_balance_active=view and view.active
+    self.last_drawn=drawn;self.last_draw_reason=draw_reason;self.last_balance_active=view and view.active
     return drawn
 end
 

@@ -1,5 +1,103 @@
 # Arcade Controls integration status
 
+## Repair packaging — December 7
+
+The matching existing runtime build802 (run47977789560, source52babd48) completed
+successfully; reuse its artifact rather than rebuilding unchanged native code.
+This includes the prior same-flight Manual landing correction and preparation
+refusal receipts. Native owner acceptance remains separate.
+
+The recorder now serializes each observation once when collected and keeps only
+immutable serialized records. Saving encodes one header, not the full retained
+history. An injected serializer failure is isolated from gameplay and reported
+as a diagnostic loss. The regression fails before the correction and passes
+afterward; the composed Luau suite passes. This removes the identified bulk
+serialization work; native save latency and file-write time still need measurement.
+
+The packaged Luau source includes the natural coping grind meter, prior narrow
+Wallplant input correction, post-bail recovery, and the improved diagnostic paths.
+This is a repair candidate, not acceptance of all four owner reports. No native
+gameplay tests, new runtime build, or installation occurred during preparation.
+
+
+## Deck connectivity restored — December 7
+
+Read-only reconnection succeeded. All 42 installed files exactly match package
+385041c0; both incident report hashes are unchanged. No installation or gameplay
+input. Retrieved ReSkate.log.1, ReSkate.log.2 and the session log; the current log
+alone began after the incidents.
+
+Rotated native log now corroborates the coping episode: at native ms3109871657,
+the original history label mask includes 50-50 Grind (bit25); original physics
+at ms3109871634/1666 is state401, owner14, holding=false. Installed standalone
+code has no grind-meter route. This is correlated recognition/presentation and
+physical evidence, not a proved native-producer occurrence identity or GPU ack.
+
+Native hold/rebound records exist for occurrences226 and431 before the retained
+failed-attempt windows; no hold-entry/rebound for failed requests603/605 appears
+in the retrieved log. Do not label those requests successful plants or assume
+a hold cancellation caused their bail. The geometry/preparation refusal is still
+not recorded in the installed receipt.
+
+Both automatic incident saves exceeded the callback budget (423 ms and411 ms).
+They occur after the reported wipeout stops; they do not establish the cause of
+the preceding failures. Recorder performance needs attention before further
+owner testing. The four gameplay issues remain open; the connectivity blocker
+is cleared.
+
+
+## Current investigation — native access blocked, December 7
+
+No four-issue resolution or owner-readiness claim. The read-only Deck evidence
+request failed because steamdeck.local could not be resolved. The pinned transport
+has only that hostname; no input or console action was sent. Hardware handoff
+remains revoked with no queued actions. Await Deck connectivity for native logs
+and current reports; do not repeat CI polling.
+
+Additional confirmed diagnostic defect: incident_debug sampled native_sequences
+inside its 50 ms throttle, while NativeScoreViewReader invalidates continuity on
+an unqueried client tick. The recorder now queries every client tick and retains
+every sequence revision and HUD score/manual transition, plus its heartbeat.
+A regression fails before this correction and passes afterward, including a
+score reset within the heartbeat and explicit observation loss. Composed Luau
+checks pass using the retained VM. This corrects diagnostic continuity, not a
+proven gameplay combo-reset cause.
+
+Exact incident-2 replay through current grind_balance yields views on all 17
+saved rail-family steps (about 532 ms between first and last) and none on the
+other 365 steps. This verifies coping input-to-view coverage without a Y edge;
+native recognition, screen rendering and physical balance acceptance remain open.
+No new gameplay policy was introduced during this investigation.
+
+
+## Owner rejection remains open — December 7 investigation
+
+All four reports remain release blockers: intermittent Manual balance meters,
+combo/count resets mid-chain, Wallplant failure/bail, and missing grind meters
+during natural vert-coping entry. None is accepted or resolved by the Manual
+admission finding. Post-bail Arcade-mode continuity also remains unaccepted.
+
+The installed standalone program does not route through legacy ComboSession;
+its Casper credits are local bookkeeping, not a completed score-HUD integration.
+Installed 385041c0 has no standalone grind meter route. Neither finding explains
+all reported intermittent behavior without identifying the actual native and
+rendered timeline. Keep historical C++ mode disabled.
+
+Current diagnostic-only work preserves decision/score/HUD records before routine
+physics snapshots under file byte pressure, reports losses by kind and ring
+overwrites, and records distinct meter submission rejection reasons. Existing
+captures lost 1,276/1,269 records to byte pressure. A regression reproduces loss
+of an early refusal/score event in old code and passes with the retention change.
+Composed Luau tests pass in the retained VM. These changes are uncommitted and
+not installed; no gameplay fix or native acceptance is claimed.
+
+Native recognition producer, local-owner binding, termination timing, and the
+Wallplant hold/refusal preceding the observed bail remain unproven. Public trick
+events are HUD-derived, not direct recognition callbacks. Preserve separate
+evidence for each failure; do not replace the architecture with those events or
+a new parallel gameplay state machine.
+
+
 ## Incident replay and offline verification — December 7
 
 Installed 385041c0 rejects the exact incident-1 airborne A because native Ollie

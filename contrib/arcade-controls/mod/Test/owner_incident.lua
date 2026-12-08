@@ -37,7 +37,8 @@ local api={time={now=function() return now end},input={key=function(k) assert(k=
 local d=Diagnostic.new(api)
 local sample={context={state=201},input={buttons=4096}}
 d:record("physics",sample);sample.context.state=504
-assert(d:save("first"));assert(d.ring[1].value.context.state==201)
+assert(encoded.value.context.state==201,"serialized observation is independent of later source mutation")
+assert(d:save("first"));assert(d.ring[1].encoded=="{}")
 assert(not d:save("held key duplicate"))
 for i=1,2200 do now+=20;d:record("wallplant_A",{sequence=tostring(i),eligible=false}) end
 assert(d.count==2048 and d.total==2201)

@@ -10,6 +10,9 @@ args.output.mkdir(parents=True,exist_ok=True)
 source="local modules={}\nlocal function require(name) assert(modules[name],name); return modules[name] end\n"
 for name in ("incident_debug","wipeout_recovery","bindings","selection","input_history","setup","setup_input","launch_input","push","push_input","physics_input","manual_balance","manual_control","balance_input","balance_hud","grind_balance","balance_turn_input","camera_follow","camera_orbit","camera_input","ramp_support","vert_landing","vert_takeoff","vert_trigger","vert_flight","vert_input","wallplant_policy","wallplant_input","wallplant_pose","casper_balance","casper_motion","casper_pose","casper_seed","casper_input","casper_phase","casper_runtime"):
     source+="modules["+repr(name)+"]=(function()\n"+(root/("plugin/"+name+".lua")).read_text()+"\nend)()\n"
+source+="do\nlocal Diagnostic=modules.incident_debug\nlocal Hud=modules.balance_hud\n"+(root/"Test/diagnostic_retention.lua").read_text()+"\nend\n"
+source+="do\nlocal Diagnostic=modules.incident_debug\n"+(root/"Test/score_continuity.lua").read_text()+"\nend\n"
+source+="do\nlocal Diagnostic=modules.incident_debug\n"+(root/"Test/cached_recorder.lua").read_text()+"\nend\n"
 source+="do\nlocal History=modules.input_history\n"+(root/"Test/input_history.lua").read_text()+"\nend\n"
 source+="local SetupInput=modules.setup_input\n"+(root/"Test/setup_input.lua").read_text()+"\n"
 source+="do\nlocal LaunchInput=modules.launch_input\n"+(root/"Test/launch_input.lua").read_text()+"\nend\n"
