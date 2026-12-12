@@ -6,7 +6,11 @@ function Recovery.new() return setmetatable({},Recovery) end
 function Recovery:cancel() self.armed=nil;self.since=nil;self.last_step=nil;self.last_at=nil end
 function Recovery:arm(reason,owner)
     self:cancel()
-    if reason=="native physics reported a wipeout" and owner and owner~="0" then
+    -- Input permission can disappear before the physics callback reports
+    -- the fall, or just after the first successful recovery.
+    local recoverable=reason=="native physics reported a wipeout"
+        or reason=="original controller input is no longer permitted"
+    if recoverable and owner and owner~="0" then
         self.armed=owner
     end
 end

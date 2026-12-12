@@ -31,19 +31,24 @@ if ready then
         if gameplay.failure and gameplay.failure~=reported_failure then
             reported_failure=gameplay.failure
             diagnostic:record("controls_stopped",{reason=gameplay.failure,owner=gameplay.last_owner})
-            recovery:arm(gameplay.failure,gameplay.last_owner)
+            if not gameplay.cleanup_pending then recovery:arm(gameplay.failure,gameplay.last_owner) end
             pcall(diagnostic.save,diagnostic,"automatic controls stop")
             reskate.log("Controls stopped: "..tostring(gameplay.failure),"warn")
         elseif not gameplay.failure then reported_failure=nil end
-        if not pending_enable and recovery.armed then
+        local recovering=recovery.armed~=nil
+        if not pending_enable and recovering then
             if recovery:ready(reskate.time.now(),reskate.input.allowed(),reskate.skater.control_state(),reskate.input.gamepad(0)) then
                 pending_enable=true
-                diagnostic:record("wipeout_recovery",{state="neutral same-owner grounded interval completed"})
             end
         end
         if not pending_enable then return end
         local preparation=reskate.input.program_prepare()
         if preparation=="loading" then
+            -- A delayed preparation cannot reuse a previous neutral interval.
+            if recovering then
+                pending_enable=false
+                recovery:arm(gameplay.failure,gameplay.last_owner)
+            end
             startup_error="Preparing native controls."
             return
         end
@@ -57,7 +62,11 @@ if ready then
         pending_enable=false
         local ok,why=gameplay:start(0)
         startup_error=if ok then nil else tostring(why)
-        if ok then reported_failure=nil;reskate.log("Controls enabled.","info") end
+        if ok then
+            reported_failure=nil
+            if recovering then diagnostic:record("wipeout_recovery",{state="controls resumed after neutral ground"}) end
+            reskate.log("Controls enabled.","info")
+        end
     end)
     reskate.on("level_unloading",function() pending_enable=false;recovery:cancel() end)
     reskate.on("unload",function() pending_enable=false;recovery:cancel() end)
@@ -106,7 +115,7 @@ local function guide(ui)
     ui:info("LT / RT in Casper", "Rotate while maintaining balance.")
     ui:info("LT / RT in vert", "Fresh flight input: Level Out. Landing input: Revert.")
     ui:note("A held trigger does not become a fresh transfer or landing command.")
-    ui:info("RT on ordinary ground", "Reserved for Switch; direct stance toggling is deferred.")
+    ui:info("RT on ordinary ground", "Tap to Revert while rolling on both trucks.")
     ui:note("Maintain balance as long as you can. Three seconds is a test minimum, not a timeout.")
 end
 
@@ -150,16 +159,16 @@ end
 
 reskate.menu.page("Arcade Controls", function(ui)
     ui:info("Arcade Controls",if gameplay and gameplay.active then "ON"
-        elseif pending_enable then "Close the menu to enable" else "OFF")
+        elseif recovery.armed then "Recovering" elseif pending_enable then "Close the menu to enable" else "OFF")
     if gameplay then
         if ui:button("gameplay",if gameplay.active or pending_enable or recovery.armed then "Disable" else "Enable") then
             if gameplay.active or pending_enable or recovery.armed then
                 recovery:cancel();pending_enable=false;gameplay:stop();startup_error=gameplay.failure
             else pending_enable=true;startup_error=nil end
         end
-        if gameplay.failure then startup_error=gameplay.failure end
+        if gameplay.failure and not recovery.armed then startup_error=gameplay.failure end
     end
-    if recovery.armed then ui:note("Recovering from bail: get back on your board and release the controls briefly.") end
+    if recovery.armed then ui:note("Close the menu, get back on your board and release the controls for half a second.") end
     if ui:button("save_incident","Save recent diagnostic (L5 / F8)") then pcall(diagnostic.save,diagnostic,"owner menu marker") end
     if diagnostic.message then ui:note(diagnostic.message) end
     if startup_error then ui:note(string.sub(startup_error,1,280)) end

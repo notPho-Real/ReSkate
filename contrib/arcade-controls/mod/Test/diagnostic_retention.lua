@@ -28,3 +28,52 @@ assert(not emitted and reason=="invalid_balance_values")
 emitted,reason=Hud.draw({size=function()return {x=0,y=800}end},{valid=true,active=true,position=0,velocity=0,limit=1})
 assert(not emitted and reason=="invalid_viewport")
 print("PASS: byte-pressure failure/score/HUD retention, bounded file, disclosed sample losses, meter rejection reasons")
+
+local buttons={}
+for _,key in {"a","b","back","down","lb","left","left_stick","rb","right","right_stick","start","up","x","y"} do
+    buttons[key]=key=="a" or key=="y"
+end
+local event={sequence="9007199254740993",at_ms=3434479384,pad={buttons=buttons,left_trigger=0,right_trigger=1,
+    left_x=.125,left_y=-.25,right_x=.5,right_y=-1,playstation=false}}
+local events=table.create(65,event)
+local seen={}
+api.json.encode=function(row)table.insert(seen,row);return "{}" end
+local log=Diagnostic.new(api)
+local page={events=events,cursor="next",lost=3}
+log:record("original_input_history",{page=page,event_count=#events})
+local packed=seen[1].value.page
+assert(#packed.events==65,"input history clipped after 64 events")
+assert(packed.cursor=="next" and packed.lost==3 and events[1].pad==event.pad)
+for i,x in {event.sequence,event.at_ms,8193,0,1,.125,-.25,.5,-1,false} do assert(packed.events[65][i]==x) end
+buttons.extra=true
+log:record("original_input_history",{page=page})
+assert(seen[2].value.page.events[65].pad.buttons.extra,"unrecognized inputs lost")
+local turn={episode="2",transition="3434466318",status="tracking"}
+local sample={balance={turn=turn,supported=true},context={state=100}}
+for i=1,2 do log:record("physics",sample) end
+turn.status="rejected";turn.rejection="identity"
+log:record("physics",sample)
+local transitions={}
+for _,row in seen do if row.kind=="pivot_transition" then table.insert(transitions,row.value) end end
+assert(#transitions==2 and transitions[1].balance.turn.status=="tracking" and transitions[2].balance.turn.rejection=="identity","missing pivot evidence")
+log:record("trick_landed",{name="",points=9})
+assert(seen[#seen].value.name_available==false)
+
+local state=504
+api.skater={control_state=function()return {state=state,sampled_at=now} end}
+for _,at in {3434428849,3434481482} do
+    now=at
+    log:record("line_broken",{reason="wipeout"})
+    assert(seen[#seen].kind=="line_broken")
+    now+=67
+    log:record("trick_started",{})
+    assert(seen[#seen].kind=="offboard_event" and seen[#seen].value.raw_kind=="trick_started","phantom restart")
+    now+=33
+    log:record("line_broken",{reason="wipeout"})
+    assert(seen[#seen].kind=="offboard_event" and seen[#seen].value.raw_kind=="line_broken","duplicate break")
+    state=100
+    log:record("trick_started",{})
+    assert(seen[#seen].kind=="trick_started")
+    state=504
+end
+print("PASS: input packing, pivot evidence, missing labels and offboard fall replay")

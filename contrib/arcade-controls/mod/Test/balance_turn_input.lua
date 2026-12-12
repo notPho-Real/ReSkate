@@ -39,3 +39,38 @@ for _,direction in {0,1,2,3,4,6,7,8,9} do
     end
 end
 print(checks.." contextual Pivot input checks passed")
+
+-- December 11 capture: rolling, both trucks down, no Manual, stance flag 0x20.
+for _,scenario in {"rolling","backside","claimed","pending","releasing","air","rail",
+    "one_truck","changed","expired","flip","stale","refused"} do
+    local frame={valid=true,owner_episode="4",contact_revision="202",action_revision="259",
+        request_flags=32,state=100,mode=1,contacts=0xc000,airborne=false,rail_family=false,
+        flip_known=true,flip_id=-1,selection_revision="6",sampled_at=995}
+    local row={sequence="37272",direction=if scenario=="backside" then 4 else 0,
+        at=1000,observed_at=1030,balance_episode="0",origin=frame,current=table.clone(frame)}
+    local status={balance={holding=false,pending=false,releasing=false}}
+    if scenario=="claimed" then row.claimed=true
+    elseif scenario=="pending" then status.balance.pending=true
+    elseif scenario=="releasing" then status.balance.releasing=true
+    elseif scenario=="air" then frame.airborne=true
+    elseif scenario=="rail" then row.current.rail_family=true
+    elseif scenario=="one_truck" then frame.contacts=0x4000;row.current.contacts=0x4000
+    elseif scenario=="changed" then row.current.action_revision="260"
+    elseif scenario=="expired" then row.observed_at=1150
+    elseif scenario=="flip" then frame.flip_id=2
+    elseif scenario=="stale" then frame.sampled_at=849 end
+    local calls=0
+    local input=Turn.new(function(control,query)
+        assert(control==17)
+        return if query.after=="0" then row else nil
+    end,function(request)
+        calls+=1
+        assert(request.balance_episode==nil and not request.reserve and request.valid_until==1150)
+        assert(request.side==(if scenario=="backside" then "backside" else "frontside"))
+        return scenario~="refused","native support is not available"
+    end,"0")
+    for _=1,2 do assert(input:poll(status,{tail=row.sequence})) end
+    local expected=scenario=="rolling" or scenario=="backside" or scenario=="refused"
+    assert(calls==(if expected then 1 else 0),"ground RT: "..scenario)
+end
+print("13 ground RT checks passed")

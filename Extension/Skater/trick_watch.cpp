@@ -24,6 +24,14 @@ TrickEvent TrickWatch::update(const TrickSignals& in) {
         multiplier_ = in.multiplier;
         return had ? TrickEvent{TrickEvent::Kind::broken} : TrickEvent{};
     }
+    // The HUD can pulse ActionActive between ragdoll samples of one fall.
+    // On foot alone is not a fall. Only extend an already confirmed one.
+    if (down_ && in.offboard) {
+        calm_ = 0;
+        score_ = in.line_score;
+        multiplier_ = in.multiplier;
+        return {};
+    }
     if (down_ && (in.action || ++calm_ >= calm_ticks)) down_ = false;
     if (in.action) {
         if (action_) return {};

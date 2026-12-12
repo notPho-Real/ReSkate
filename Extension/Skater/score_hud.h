@@ -27,6 +27,25 @@ struct ScoreHud {
     // unreadable, never an empty or zero-point award.
     std::optional<NativeScoreSnapshot> native_scoring{};
 };
+struct TrickLabel {
+    std::string name;
+    std::optional<ScoreHudRow> previous;
+    bool baseline{};
+
+    // Only label events already established by TrickWatch. A pre-existing
+    // display row (including one seen just after a read gap) proves nothing.
+    void observe(const ScoreHud& hud, bool started) {
+        if (started) name.clear();
+        if (!hud.header.empty()) name = hud.header;
+        if (hud.rows_read && !hud.rows.empty()) {
+            const auto& row = hud.rows.front();
+            if (baseline && name.empty() && (!previous || previous->handle != row.handle || previous->name != row.name))
+                name = row.name;
+            previous = row;
+        } else previous.reset();
+        baseline = hud.rows_read;
+    }
+};
 // Whether the HUD names a manual going on (its header or descriptor says one).
 bool names_manual(const ScoreHud& now);
 // Client thread. Empty while there is no score HUD model (the menu, a level loading), or when this

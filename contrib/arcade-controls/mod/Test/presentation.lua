@@ -143,8 +143,8 @@ local function fixture()
             return true
         end,
         program_status=function()
-            if not f.enabled then return nil end
-            return {enabled=true,session="1",activation_cursor="0",
+            if not f.enabled then return nil,f.reason end
+            return {enabled=true,owner_episode="4",session="1",activation_cursor="0",
                 physics_cursor={session="1",epoch="1",after="0"}}
         end,
         program_steps=function()
@@ -163,6 +163,14 @@ local function fixture()
         end,
         program_air_motion=function() error("empty input cannot submit motion") end,
     }
+    f.now=1000
+    f.pad={buttons={},left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0}
+    api.time={now=function() return f.now end}
+    api.input.gamepad=function() return f.pad end
+    api.skater.control_state=function()
+        return {owner_episode="4",sampled_at=f.now,step=tostring(f.now),state=f.state or 100,
+            airborne=false,wheel_contacts=0xc000}
+    end
     page=nil;load_plugin(api)
     return f
 end
@@ -218,3 +226,39 @@ check(f.configures==0 and f.prepares==attempts,"failed preparation requires a fr
 render({button="gameplay"});f.emit("tick")
 check(f.configures==1,"explicit enable may use subsequently available native assets")
 print(tostring(checks).." actual package presentation/lifecycle checks passed")
+
+-- Incident 3: a wipeout recovered, then controller permission disappeared
+-- about 600 ms later. The same program must resume after both interruptions.
+for _,cancel in {"none","disable","level_unloading","unload","loading"} do
+    local game=fixture()
+    local function advance(count)
+        for _=1,count do game.now+=50;game.emit("tick") end
+    end
+    game.allowed=true
+    render({button="gameplay"});advance(2)
+    game.reason="native physics reported a wipeout"
+    game.enabled=false;game.state=504;advance(15)
+    check(game.configures==1,"no restart during bail")
+    game.state=100;advance(11)
+    check(game.configures==2,"recover once on the board")
+    advance(11)
+    game.reason="original controller input is no longer permitted"
+    game.enabled=false;game.allowed=false;advance(15)
+    check(game.configures==2,"menu focus blocks restart")
+    if cancel=="disable" then render({button="gameplay"})
+    elseif cancel=="loading" then game.preparation="loading"
+    elseif cancel~="none" then game.emit(cancel) end
+    game.allowed=true;game.pad.right_trigger=1;advance(15)
+    check(game.configures==2,"held RT cannot restart controls")
+    game.pad.right_trigger=0;advance(10)
+    check(game.configures==2,"wait for the full neutral interval")
+    advance(5)
+    if cancel=="loading" then
+        game.preparation="ready";game.pad.buttons.a=true;advance(15)
+        check(game.configures==2,"preparation cannot carry held input into a restart")
+        game.pad.buttons.a=false;advance(15)
+    end
+    check(game.configures==(if cancel=="none" or cancel=="loading" then 3 else 2),
+        "recover once from post-bail permission loss unless cancelled")
+end
+print("PASS: post-bail focus loss, held RT, Disable and unload")

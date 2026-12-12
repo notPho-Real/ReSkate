@@ -1,6 +1,7 @@
 // Reading tricks from the score HUD's values, apart from the game: a trick's start, its points
 // once it lands, a slam, and a trick whose points never come.
 #include "Extension/Skater/trick_watch.h"
+#include "Extension/Skater/score_hud.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -108,6 +109,50 @@ void a_trick_whose_points_never_come_is_skipped() {
     check(none.kind == K::none && e.kind == K::landed && std::abs(e.points - 40) < 0.01f, "and the next trick is still read");
 }
 
+void landing_labels() {
+    TrickLabel label;
+    ScoreHud hud;
+    hud.rows_read = true;
+    hud.rows = {{1, "Manual"}};
+    hud.header = "Manual";
+    label.observe(hud, false);
+    hud.header.clear();
+    label.observe(hud, true);
+    check(label.name.empty(), "Previous trick name leaked into unnamed landing");
+    hud.rows.insert(hud.rows.begin(), {2, "Manual"});
+    label.observe(hud, false);
+    check(label.name == "Manual", "New row with repeated label was missed");
+    hud.header = "Kickflip";
+    label.observe(hud, false);
+    check(label.name == "Kickflip", "Current header has priority");
+    label = {};
+    hud.header.clear();
+    label.observe(hud, true);
+    check(label.name.empty(), "No baseline after read gap");
+}
+
+void offboard_hud_flicker() {
+    for (float score : {279.f, 13.f}) {
+        TrickWatch w;
+        w.update(tick(true, score, 1.5f));
+        auto fall = tick(false, score, 1.5f, false, true);
+        fall.offboard = true;
+        check(w.update(fall).kind == K::broken, "First wipeout must break the line");
+        auto stale = fall;
+        stale.wipeout = false;
+        stale.action = true;
+        const auto start = w.update(stale);
+        const auto second = w.update(fall);
+        check(start.kind == K::none && second.kind == K::none, "Offboard HUD flicker restarted a broken line");
+        stale.action = false;
+        feed(w, stale, 12);
+        stale.action = true;
+        check(w.update(stale).kind == K::none, "Still down after a long gap");
+        check(w.update(tick(true, 0, 1)).kind == K::started, "Next ride can start immediately");
+        check(w.update(fall).kind == K::broken, "Distinct fall still counted");
+    }
+}
+
 void the_line_ending_is_not_a_trick() {
     TrickWatch w;
     feed(w, tick(false, 500, 2), 5);
@@ -124,6 +169,8 @@ int main() {
         a_slam_breaks_a_line_that_has_points();
         one_fall_with_gaps_breaks_the_line_once();
         a_trick_whose_points_never_come_is_skipped();
+        landing_labels();
+        offboard_hud_flicker();
         the_line_ending_is_not_a_trick();
         std::cout << "trick watch tests passed\n";
         return 0;

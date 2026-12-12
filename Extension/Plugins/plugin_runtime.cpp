@@ -292,12 +292,13 @@ tricks::TrickWatch trick_watch;
 Vec3 started_at{};
 std::chrono::steady_clock::time_point started_time{};
 std::string watched_level;
-std::string last_trick_name; // the score HUD's last sequence header
+tricks::TrickLabel trick_label;
 
 // The score HUD (this tick's reading) into the trick watch, and what it saw to the plugins. Client thread.
 void read_tricks(const std::optional<tricks::ScoreHud>& hud) {
     if (!hud) {
         environment->score_now.reset();
+        trick_label = {};
         return;
     }
     const auto skater = trainer::telemetry();
@@ -306,6 +307,7 @@ void read_tricks(const std::optional<tricks::ScoreHud>& hud) {
     signals.line_score = hud->line_score;
     signals.multiplier = hud->multiplier;
     signals.slam = hud->slam;
+    signals.offboard = skater.skater && skater.physics_state == 504;
     // A fall: a wipeout (physics states 300-399, often for a single tick, so its count too), a ragdoll,
     // or a runout (a failed landing on foot, which never leaves 504). Stepping off is none of them.
     const auto watch = watched_physics_state();
@@ -321,7 +323,8 @@ void read_tricks(const std::optional<tricks::ScoreHud>& hud) {
     const auto event = trick_watch.update(signals);
     environment->score_now = ScoreState{hud->line_score, hud->multiplier, trick_watch.in_trick(), hud->header, hud->descriptor,
                                         tricks::names_manual(*hud), hud->line_timer};
-    if (!hud->header.empty()) last_trick_name = hud->header;
+    if (event.kind == tricks::TrickEvent::Kind::broken) trick_label = {};
+    else trick_label.observe(*hud, event.kind == tricks::TrickEvent::Kind::started);
     const auto now = std::chrono::steady_clock::now();
     TrickNews news;
     switch (event.kind) {
@@ -339,7 +342,7 @@ void read_tricks(const std::optional<tricks::ScoreHud>& hud) {
         news.started_at = started_at;
         news.landed_at = skater.position;
         news.ms = std::chrono::duration<double, std::milli>(now - started_time).count();
-        news.name = last_trick_name;
+        news.name = trick_label.name;
         break;
     case tricks::TrickEvent::Kind::broken:
         news.kind = TrickNews::Kind::broken;
@@ -713,6 +716,7 @@ void set_level(std::string_view level) noexcept {
             placement_physics::reset();
             watched_level = std::string(level);
             trick_watch = tricks::TrickWatch{};
+            trick_label = {};
         }
         host->set_level(std::string(level));
     }

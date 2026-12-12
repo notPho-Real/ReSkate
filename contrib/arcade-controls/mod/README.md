@@ -40,14 +40,15 @@ historical C++ Arcade implementation OFF; do not run both control owners.
 | X then Y during a Manual | Enter Casper; repeat to return to Manual. |
 | X then X during Casper | Casper Flip and balance continuation. |
 | LT / RT during Casper | Rotate while balancing. |
+| RT while riding on both trucks | Ground Revert. |
 | Fresh LT / RT during eligible vert flight | Level Out. |
+| RT while riding on both trucks | Ground Revert. |
 | Fresh LT / RT during a qualified vert landing | Landing Revert. |
 | LB / RB | Ground prewind and airborne rotation. |
 | Right stick | Camera orbit and follow adjustment. |
 
 LT alone never launches a jump. A held trigger is not replayed as a fresh
-flight or landing command. Ordinary ground RT is reserved for Switch; direct
-stance toggling is deferred and does not substitute a ground Revert.
+flight, landing or ground command.
 
 Manuals may continue as long as balance is maintained. Three seconds is the
 acceptance-test minimum, not a gameplay timeout.
@@ -97,6 +98,12 @@ Map Steam Deck **L5** to keyboard **F8** in Steam Input. After a fault, press L5
 the toast confirms the saved incident. The plugin page also has **Save recent
 diagnostic (L5 / F8)**. The recorder continues while gameplay controls are OFF as
 long as the plugin host remains loaded. Control-stop automatically saves too.
+
+Schema 3 stores known controller events as arrays in `input_columns` order.
+Bit zero corresponds to the first entry in `button_order`. Unrecognized events
+stay objects. Pivot status changes get priority during file-size trimming.
+`offboard_event.raw_kind` (under `value`) preserves suspected duplicate callbacks
+within 150 ms of a confirmed offboard fall. Missing names remain unassigned.
 
 Reports contain bounded recent original controller history, native state/contact
 observations, Wallplant decisions and balance/HUD state. Up to eight files are kept

@@ -7,7 +7,12 @@ local function step(now,allowed)
     frame.sampled_at=now;frame.step=tostring(now)
     return r:ready(now,allowed~=false,frame,pad)
 end
-r:arm("original controller input is no longer permitted","7");assert(not r.armed)
+r:arm("native input ownership was lost","7");assert(not r.armed)
+r:arm("original controller input is no longer permitted","0");assert(not r.armed)
+r:arm("original controller input is no longer permitted","7")
+for t=0,1000,50 do assert(not step(t,false)) end
+for t=1050,1500,50 do assert(not step(t)) end
+assert(step(1550) and not r.armed)
 r:arm("native physics reported a wipeout","7")
 pad.buttons.a=true
 for t=0,1000,50 do assert(not step(t)) end

@@ -20,8 +20,80 @@ end
 function Debug.new(api)
     return setmetatable({api=api,ring={},next=1,count=0,total=0,slot=0,last_save=-math.huge},Debug)
 end
+local buttons={"a","b","back","down","lb","left","left_stick","rb","right","right_stick","start","up","x","y"}
+local columns={"sequence","at_ms","button_mask","left_trigger","right_trigger","left_x","left_y","right_x","right_y","playstation"}
+local function width(t)
+    local n=0
+    for _ in t do n+=1 end
+    return n
+end
+local function pack(event)
+    if type(event)~="table" or width(event)~=3 or type(event.sequence)~="string"
+        or type(event.at_ms)~="number" then return nil end
+    local pad=event.pad
+    if type(pad)~="table" or width(pad)~=8 or type(pad.playstation)~="boolean"
+        or type(pad.buttons)~="table" or width(pad.buttons)~=#buttons then return nil end
+    local mask=0
+    for i,key in buttons do
+        local held=pad.buttons[key]
+        if type(held)~="boolean" then return nil end
+        if held then mask+=bit32.lshift(1,i-1) end
+    end
+    local out={event.sequence,event.at_ms,mask}
+    for i=4,9 do
+        local x=pad[columns[i]]
+        if type(x)~="number" or not (math.abs(x)<math.huge) then return nil end
+        out[i]=x
+    end
+    out[10]=pad.playstation
+    return out
+end
+local function snapshot(kind,value)
+    if kind=="original_input_history" and value.page and type(value.page.events)=="table" then
+        local page=table.clone(value.page)
+        page.events=nil
+        local meta=table.clone(value)
+        meta.page=page
+        local out=copy(meta,7)
+        out.page.events={}
+        for i,event in value.page.events do
+            out.page.events[i]=pack(event) or copy(event,4)
+        end
+        return out
+    end
+    return copy(value,7)
+end
 function Debug:record(kind,value)
-    local row={at=self.api.time.now(),kind=kind,value=copy(value,7)}
+    local now=self.api.time.now()
+    if kind=="physics" then
+        local turn=value.balance and value.balance.turn
+        if turn and turn.status~="inactive" then
+            if self.turn_id~=turn.transition or self.turn_episode~=turn.episode or self.turn_status~=turn.status then
+                self:record("pivot_transition",value)
+                self.turn_id=turn.transition;self.turn_episode=turn.episode;self.turn_status=turn.status
+            end
+        else self.turn_status=nil end
+        if value.context and value.context.state~=504 then self.fall_at=nil end
+    end
+    local data=snapshot(kind,value)
+    if kind=="trick_landed" then
+        data.name_available=type(data.name)=="string" and data.name~=""
+        self.fall_at=nil
+    elseif kind=="trick_started" or kind=="line_broken" then
+        -- Older runtimes can emit a second start/break within 100 ms on foot.
+        -- Keep both raw callbacks and never change gameplay or the score.
+        local skater=self.api.skater
+        local frame=skater and skater.control_state and skater.control_state()
+        if frame and frame.state==504 and frame.sampled_at and now>=frame.sampled_at and now-frame.sampled_at<=150 then
+            if self.fall_at and now>=self.fall_at and now-self.fall_at<=150 then
+                data.raw_kind=kind
+                kind="offboard_event"
+            elseif kind=="line_broken" and (data.reason=="wipeout" or data.reason=="slam") then
+                self.fall_at=now
+            end
+        else self.fall_at=nil end
+    end
+    local row={at=now,kind=kind,value=data}
     -- Serialize once while this observation is collected. A marker must not
     -- re-encode thousands of geometry snapshots on the gameplay thread.
     -- Retain only immutable bytes, avoiding a second full history in memory.
@@ -64,7 +136,7 @@ function Debug:save(reason)
     end
     local kept={}
     for i,raw in encoded do if not removed[i] then table.insert(kept,raw) end end
-    local report={schema=2,version="owner-debug-2",saved_at=now,reason=reason,
+    local report={schema=3,version="owner-debug-3",input_columns=columns,button_order=buttons,saved_at=now,reason=reason,
         record_count=#kept,total_seen=self.total,capacity=2048,window_ms=45000,
         size_dropped=count,size_dropped_by_kind=dropped,ring_overwritten=math.max(0,self.total-2048),
         serialization_dropped=self.serialization_dropped or 0,

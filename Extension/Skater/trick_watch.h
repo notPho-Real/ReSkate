@@ -15,7 +15,7 @@ namespace dingosdk::tricks {
 struct TrickSignals {
     bool action{};
     float line_score{}, multiplier{};
-    bool slam{}, wipeout{};
+    bool slam{}, wipeout{}, offboard{};
 };
 struct TrickEvent {
     enum class Kind { none, started, landed, broken } kind{Kind::none};
