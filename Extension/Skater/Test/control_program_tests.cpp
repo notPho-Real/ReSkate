@@ -1158,6 +1158,93 @@ void air_motion_cases() {
 }
 }
 namespace {
+// The ground press, its release and the fresh contact press share a button.
+// A cleared native jump can still have a delivered right-stick tail.
+void prepared_pop_handoff_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    using Phase=program::GestureDelivery::Phase;
+    const auto saved=fixture::catalog;
+    for(unsigned hz:{30u,60u,120u})for(int id:{1,16})for(unsigned fault=0;fault<9;++fault) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::motion_available=true;fixture::publication_available=false;
+        fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+        for(int jump:{1,16}) {
+            const unsigned end=fault==1?52:18;
+            fixture::catalog->prepared.emplace_back(static_cast<std::uint8_t>(jump),jump==16,
+                skater_actions::NativeGestureContext::ground,
+                std::vector<skater_actions::StickStep>{{0,0,-32767},{end,0,32767},{56,0,0}});
+        }
+        auto d=definition();d.observe_motion=true;d.capture_buttons|=0x1000;d.control_order.push_back(12);
+        d.rules[0].action=program::Action::select_held;d.rules[0].pattern.required_tags=2;
+        d.rules[0].pattern.steps[0].code=12;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned mode,int flip) {
+            skater_control::Sample value{true,state,mode};value.words[1]=state==100?0xc000u:0u;
+            const float seconds=1.f/static_cast<float>(hz);
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,flip,6},false,seconds);
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,seconds,false});
+        };
+        input::PadOutput pad{};
+        const auto sample=[&](std::uint64_t at,unsigned buttons) {
+            pad.buttons=static_cast<std::uint16_t>(buttons);
+            program::observe(0,pad,at,true);auto output=pad;program::mask(0,output);
+        };
+        publish(1000,100,1,-1);
+        check(program::configure("pop-contact",d,1000).empty(),"pop and motion share one program");
+        sample(1000,0);sample(1001,0x1000);
+        const auto setup=program::status("pop-contact");
+        check(setup && program::decide("pop-contact",{setup->gesture.press_sequence,0,setup->decision_dependency,0,
+            id==1?program::Action::ollie:program::Action::nollie},1002).empty(),"original launch selected");
+        sample(1002,0x1000);sample(1003,0);
+        const auto scale=hz/30;
+        for(unsigned i=1;i<=14*scale;++i) {
+            const auto at=1000+1000*i/hz;
+            const unsigned state=i<4*scale?100:i<7*scale?103:i<8*scale?200:201;
+            publish(at,state,i<2*scale?1:state==201?2:0,i<2*scale || i>=13*scale?-1:id);
+            sample(at,i>=9*scale && i<12*scale?0x1000:0);
+        }
+        const auto now=fixture::observed.sampled_at+20;
+        sample(now,fault==2?0x5000:0x1000);
+        const auto press=program::press("pop-contact",12,0,false,now);
+        check(press && program::press("pop-contact",12,press->sequence,true,now)->claimed,
+            "fresh unselected airborne press is independently claimed");
+        const auto binding=program::binding("pop-contact",now);
+        check(binding.has_value(),"fresh contact keeps the program binding");
+        const auto bound=*binding;
+        const auto releasing=[&]{return program::status("pop-contact")->gesture.phase==Phase::releasing;};
+        check(releasing() && !program::motion_authority(bound,0,now),"observation cannot retire a pop");
+        program::PreparedMotionRequest request{bound,12,press->sequence,fixture::observed.physics_step,now+100,0x3e330};
+        if(fault==3)--request.sequence;
+        if(fault==4)++request.step;
+        if(fault==5)request.valid_until=now;
+        if(fault==6)fixture::gesture_permitted=false;
+        if(fault==7)++fixture::observed.selection_object;
+        if(fault==8)++fixture::observed.airborne_episode;
+        const program::AirMotionRequest velocity{bound,12,press->sequence,fixture::observed.physics_step,
+            now+100,{5,3,6},9,{.05f,.00001f,.3f,.25f},0x3e330};
+        check(!program::queue_air_motion("pop-contact",velocity,now).empty() && releasing(),
+            "a velocity request cannot retire a released pop");
+        const auto error=program::queue_prepared_motion("pop-contact",request,prepared_parameters(),now);
+        fixture::gesture_permitted=true;
+        if(fault) {
+            check(!error.empty() && releasing(),"incomplete pop or invalid request cannot change gesture ownership");
+            continue;
+        }
+        if(!error.empty())std::cerr<<error<<'\n';
+        check(error.empty() && program::status("pop-contact")->gesture.phase==Phase::delivered,
+            "claimed contact can take over from its own completed jump");
+        const auto writer=+[](const program::PreparedMotionExecution&,std::uintptr_t,std::uintptr_t,void*) noexcept {
+            return program::PreparedMotionResult::submitted;
+        };
+        program::execute_prepared_motion(3,5,77,now+1,writer,nullptr);
+        check(program::air_motion_receipt("pop-contact")->state==program::AirMotionReceipt::State::submitted &&
+            !program::queue_prepared_motion("pop-contact",request,prepared_parameters(),now+2).empty(),
+            "contact reaches the writer once without replaying the edge");
+    }
+    program::cancel_all();fixture::catalog=saved;
+}
 void prepared_followup_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -1416,7 +1503,10 @@ void rail_mode_witness_cases() {
         if(fault==29)fixture::diagnostic_sample.crouch_mode=3;
         pad.buttons=0x1000;program::observe(0,pad,1041,true);
         auto out=pad;program::mask(0,out);
-        check(!out.right_y && program::status("rail-witness")->requests==0,"uncorrelated rail edge emits no setup");
+        // Invalid or future samples revoke the binding. There is no status to dereference.
+        const auto pending=program::status("rail-witness");
+        check(!out.right_y && ((fault==6 || fault==10)?!pending:pending && pending->requests==0),
+            "uncorrelated rail edge emits no setup");
         const auto edge=program::press("rail-witness",12,0,false,1041);
         check((!edge && (fault==6 || fault==10)) ||
             (edge && !edge->origin.valid && !program::press("rail-witness",12,edge->sequence,true,1041)),
@@ -4012,6 +4102,7 @@ int main(){
     }
     program::cancel_all();
     air_motion_cases();
+    prepared_pop_handoff_cases();
     prepared_followup_cases();
     air_stick_cases();
     // AC18: a rebound can retain the authenticated native jump actor after

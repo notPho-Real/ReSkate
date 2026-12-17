@@ -1259,8 +1259,31 @@ bool same_air_motion(const skater_control::Frame& before,const skater_control::F
         before.selection_object==after.selection_object && after.physics_step>=before.physics_step &&
         after.sampled_at>=before.sampled_at;
 }
+bool gesture_owns_motion() noexcept {
+    return gesture_playback.busy() || pending_decision.active;
+}
+bool handoff_contact_pop(const AirMotionRequest& request,const skater_control::Frame& current,
+        std::uint64_t now) noexcept {
+    // The launch button may have been pressed again. Use the delivered release
+    // and continuous physics proof, never the latest button slot as the launch.
+    const auto& gesture=progress.gesture;
+    if(!launch_live || !launch_release_sent || !launch_jump_observed || air_gesture ||
+       !gesture_origin.valid || gesture_origin.airborne || gesture_origin.rail_family ||
+       (gesture.native_id!=1 && gesture.native_id!=16) || gesture.phase!=GestureDelivery::Phase::releasing ||
+       !gesture.release_sequence || request.sequence<=gesture.release_sequence ||
+       !decision_current(now) || (pending_decision.active && !pending_decision.release_delivered) ||
+       current.owner!=gesture_origin.owner || current.owner_generation!=gesture_origin.owner_generation ||
+       gesture_origin.airborne_episode==UINT64_MAX || current.airborne_episode!=gesture_origin.airborne_episode+1 ||
+       current.air_departure!=gesture_origin.air_departure || !held_stance(current) ||
+       !same_air_motion(launch_frame,current) || launch_frame.physics_step!=current.physics_step ||
+       !gesture_playback.handoff_delivered_pop(gesture_tick,now))return false;
+    progress.gesture.phase=GestureDelivery::Phase::delivered;
+    pending_decision={};
+    return true;
+}
+enum class MotionCheck { exclusive,contact_submission };
 const char* motion_authority_refusal(const Binding& expected,std::uint32_t cancel_controls,
-        const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now) noexcept {
+        const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now,MotionCheck check) noexcept {
     if(!program || !program->definition.observe_motion || !current_locked())
         return "motion program ownership is unavailable";
     if(cancel_controls>0x3ffffu || !same_rider(transport,owner) ||
@@ -1269,7 +1292,7 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
         return "motion program binding changed";
     if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms)
         return "original motion controller capture expired";
-    if(gesture_playback.busy() || pending_decision.active || repeat_input.live)
+    if(repeat_input.live || (check==MotionCheck::exclusive && gesture_owns_motion()))
         return "native gesture still owns motion";
     if(grab_input.active || rail_input.active)return "native grab or rail still owns motion";
     if(pending_balance.match || reserved_turn.sequence || (balance && balance->busy()))
@@ -1281,15 +1304,15 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
 }
 bool motion_authority_locked(const Binding& expected,std::uint32_t cancel_controls,
         const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now) noexcept {
-    return !motion_authority_refusal(expected,cancel_controls,transport,owner,now);
+    return !motion_authority_refusal(expected,cancel_controls,transport,owner,now,MotionCheck::exclusive);
 }
 const char* air_motion_refusal(const AirMotionRequest& request,const skater_control::Frame& current,
-        const NoBailSkater& owner,std::uint64_t now) noexcept {
+        const NoBailSkater& owner,std::uint64_t now,MotionCheck check=MotionCheck::exclusive) noexcept {
     if(request.control>=18)return "invalid original motion control";
     if(now>=request.valid_until)return "original motion input expired";
     if(!unselected_air(current))return "native motion requires unselected flight";
     if(const auto why=motion_authority_refusal(request.binding,request.cancel_controls&~(1u<<request.control),
-            current,owner,now))return why;
+            current,owner,now,check))return why;
     const auto& original=presses.get(request.control);
     if(original.owner!=1 || original.press.sequence!=request.sequence)
         return "original motion input claim changed";
@@ -1337,7 +1360,8 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
             !(definition.capture_triggers&(1u<<(request.control-16)))))
         return "motion input is not captured";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
-    if(const auto why=air_motion_refusal(request,observed.action,current_owner,now))return why;
+    const auto check=boundary==MotionBoundary::preparation?MotionCheck::contact_submission:MotionCheck::exclusive;
+    if(const auto why=air_motion_refusal(request,observed.action,current_owner,now,check))return why;
     const PhysicsStep* source{};
     for(const auto& candidate:physics_history.events())
         if(candidate.frame.physics_step==request.step) {source=&candidate;break;}
@@ -1355,6 +1379,10 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
            [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
        !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits)))
         return "invalid bounded motion request";
+    // Only a fully validated contact submission may retire a delivered pop.
+    // Authority reads, velocity requests and execution still require exclusive motion.
+    if(gesture_owns_motion() && (check!=MotionCheck::contact_submission ||
+       !handoff_contact_pop(request,observed.action,now)))return "native gesture still owns motion";
     air_motion={source->frame,copied,request};motion_boundary=boundary;
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
