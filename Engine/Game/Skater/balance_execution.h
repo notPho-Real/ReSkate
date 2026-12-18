@@ -110,7 +110,11 @@ public:
                 value.right_y=static_cast<std::int16_t>(direction_*20000);
             return value;
         }
-        return turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
+        auto value=turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
+        // Native return can precede the recipe's held lateral endpoint.
+        // Finish neutral on LS while preserving the original Manual pressure.
+        if(turn_link_.returned_at)value.left_x=value.left_y=0;
+        return value;
     }
     bool balance_turn_active() const noexcept {return turn_link_.direction!=0;}
     bool support_turn_active() const noexcept {return support_sequence_!=0;}
@@ -206,7 +210,8 @@ public:
             support=episode_.pose();
         const bool was=input_.busy();
         auto value=input_.sample(now,support,false,false,episode_.established(),false,
-            held_direction,same_flight(frame),pending_turn(frame,now)!=0);
+            held_direction,same_flight(frame) || admission_.landing_continues(frame,now),
+            pending_turn(frame,now)!=0);
         if(was && !input_.busy())neutral_pending_=neutral_pending_ || delivered_;
         if(!value.owns_stick && neutral_pending_)return {true,false,0,false};
         return value;

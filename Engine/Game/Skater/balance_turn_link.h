@@ -34,10 +34,9 @@ struct BalanceTurnLink {
         if(now<started)return true;
         if(confirmed_at)return now<confirmed_at || now-confirmed_at>1100;
         if(returned_at)return now<returned_at || now-returned_at>1100;
-        // Original native entry retires the request deadline. A long native
-        // turn is not an expired balance; its observed return begins the
-        // independent successor acquisition window.
-        return !native_started && now-started>1500;
+        // Entering 101 cannot turn one trigger press into indefinite stick
+        // pressure. Only a physical return opens the separate successor lease.
+        return now-started>1500;
     }
     void observe(const Observation& frame) noexcept {
         if(!direction || confirmed_at)return;

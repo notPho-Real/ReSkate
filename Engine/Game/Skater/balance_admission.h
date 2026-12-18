@@ -76,6 +76,16 @@ public:
         direction_ = command.request; pending_ = true; clocked_ = false;
         air_origin_ = false; landed_ = true;
     }
+    // The original delivered flight can hand off to landing before or after
+    // the physics callback. This read-only check never acquires support or
+    // refreshes delivery. The input still owns its original deadline otherwise.
+    bool landing_continues(const Frame& frame,std::uint64_t now) const noexcept {
+        if (!air_origin_ || !flight_owned_ || (!pending_ && !confirmed_) ||
+            !fresh(now,frame) || !same_owner(frame) || now<delivered_at_ || now-delivered_at_>150)
+            return false;
+        if (frame.state==101)return settling(frame);
+        return frame.state==100 && (landed_ ? frame==air_frame_ : matching_landing(frame));
+    }
     Result sample(std::uint64_t now, const Frame& frame,
                                    bool valid, bool may_begin, bool continuous = false) noexcept {
         if (!pending_ && !confirmed_) return {};
@@ -84,7 +94,7 @@ public:
                 now >= began_ && (landed_ || now-began_ <= air_request_ms_ || held_air_ || flight_owned_) &&
                 now >= delivered_at_ && now-delivered_at_ <= 150;
             if (live && may_begin && frame.state==101 && settling(frame)) {
-                if (air_frame_.state!=101) settling_at_=frame.sampled_at;
+                if (air_frame_.state!=101) acquisition_at_=frame.sampled_at;
                 air_frame_=frame;
                 return {};
             }
@@ -92,10 +102,14 @@ public:
                 retire_air(); reset(); return {};
             }
             if (frame.airborne) { air_frame_ = frame; return {}; } // Retain the latest proved phase, not a new intent.
-            // Start the bounded acquisition clock once at the qualified native
-            // landing, independently of the original AIR gesture's identity.
-            // Cached client views and renewed delivery cannot restart it.
-            if (!landed_) { landed_ = true; acquisition_at_ = frame.sampled_at; }
+            // State 101 and the subsequent 100 spend the same acquisition
+            // budget. Fresh deliveries keep the lease, never restart the clock.
+            if (!landed_) {
+                via_settling_=air_frame_.state==101;
+                if (!via_settling_) acquisition_at_=frame.sampled_at;
+                landed_=true;
+            }
+            air_frame_=frame;
         }
         if (!valid || !fresh(now,frame) || !same_owner(frame) ||
             frame.state != 100 || frame.mode != 1 || (frame.stance_and_push & 0x40u) ||
@@ -151,30 +165,41 @@ private:
             frame.airborne_episode!=air_frame_.airborne_episode || !same_selection(frame) ||
             (frame.contacts!=0xc000u && frame.contacts!=(direction_<0?0x4000u:0x8000u)))return false;
         const bool first=air_frame_.state!=101;
-        if (!first && frame.sampled_at-settling_at_>150)return false;
+        if (!first && frame.sampled_at-acquisition_at_>=acquisition_ms_)return false;
         if (!first && frame==air_frame_)return true;
         return frame.physics_step==air_frame_.physics_step+1 &&
             frame.air_departure==air_frame_.air_departure+first &&
-            frame.action_generation==air_frame_.action_generation+first &&
+            frame.action_generation==air_frame_.action_generation+(first || frame.flip_id!=air_frame_.flip_id) &&
             frame.mode_generation==air_frame_.mode_generation+(air_frame_.mode!=1) &&
             frame.contact_generation==air_frame_.contact_generation+(frame.contacts!=air_frame_.contacts);
     }
     bool matching_landing(const Frame& frame) const noexcept {
+        if (frame.airborne || frame.rail_family || frame.state!=100 || frame.mode!=1 ||
+            frame.airborne_episode!=air_frame_.airborne_episode || !same_selection(frame) ||
+            (frame.contacts!=0xc000u && frame.contacts!=(direction_<0?0x4000u:0x8000u)))return false;
+        // Native State advances the action revision once per step if either
+        // state or selection changes. Retirement to -1 may instead arrive
+        // on a later two-truck or first supported step.
+        if (landed_)return frame==air_frame_ || (frame.air_departure==air_frame_.air_departure &&
+            frame.mode_generation==air_frame_.mode_generation &&
+            frame.physics_step>air_frame_.physics_step && frame.sampled_at>=air_frame_.sampled_at &&
+            (!via_settling_ || (frame.physics_step==air_frame_.physics_step+1 &&
+                frame.sampled_at-air_frame_.sampled_at<=150)) &&
+            frame.contact_generation==air_frame_.contact_generation+(frame.contacts!=air_frame_.contacts) &&
+            frame.action_generation==air_frame_.action_generation+(frame.flip_id!=air_frame_.flip_id));
         const bool settled=air_frame_.state==101;
-        if (settled && !landed_ && (frame.sampled_at<air_frame_.sampled_at ||
-            frame.sampled_at-settling_at_>150 || frame.physics_step!=air_frame_.physics_step+1 ||
+        if (settled && (frame.sampled_at<air_frame_.sampled_at ||
+            frame.sampled_at-air_frame_.sampled_at>150 || frame.sampled_at-acquisition_at_>=acquisition_ms_ ||
+            frame.physics_step!=air_frame_.physics_step+1 ||
             frame.contact_generation!=air_frame_.contact_generation+1))return false;
-        return !frame.airborne && frame.state == 100 && frame.mode == 1 &&
-            frame.airborne_episode == air_frame_.airborne_episode &&
-            air_frame_.air_departure != UINT64_MAX && frame.air_departure == air_frame_.air_departure+(settled?0u:1u) &&
-            air_frame_.action_generation != UINT64_MAX && frame.action_generation == air_frame_.action_generation+1 &&
-            air_frame_.contact_generation != UINT64_MAX &&
-            frame.contact_generation >= air_frame_.contact_generation+1 &&
-            (landed_ || frame.contact_generation-air_frame_.contact_generation<=2) &&
-            frame.mode_generation >= air_frame_.mode_generation &&
-            frame.mode_generation-air_frame_.mode_generation == (air_frame_.mode == 1 ? 0u : 1u) &&
-            frame.physics_step > air_frame_.physics_step &&
-            same_selection(frame) && (frame.contacts == 0xc000u || frame.contacts == (direction_ < 0 ? 0x4000u : 0x8000u));
+        return air_frame_.air_departure!=UINT64_MAX &&
+            frame.air_departure==air_frame_.air_departure+(settled?0u:1u) &&
+            air_frame_.action_generation!=UINT64_MAX && frame.action_generation==air_frame_.action_generation+1 &&
+            air_frame_.contact_generation!=UINT64_MAX && frame.contact_generation>=air_frame_.contact_generation+1 &&
+            frame.contact_generation-air_frame_.contact_generation<=2 &&
+            frame.mode_generation>=air_frame_.mode_generation &&
+            frame.mode_generation-air_frame_.mode_generation==(air_frame_.mode==1?0u:1u) &&
+            frame.physics_step>air_frame_.physics_step;
     }
     void retire_air() noexcept {
         if (!pending_ || !air_origin_) return;
@@ -221,8 +246,8 @@ private:
     Owner owner_{}, spent_owner_{};
     Frame air_frame_{};
     std::uint64_t generation_{}, began_{}, acquisition_at_{}, first_delivery_at_{}, delivered_at_{}, step_{}, contact_generation_{};
-    std::uint64_t settling_at_{},contact_at_{}, last_at_{}, last_step_{}, spent_generation_{}, spent_at_{};
+    std::uint64_t contact_at_{}, last_at_{}, last_step_{}, spent_generation_{}, spent_at_{};
     int direction_{}, spent_direction_{};
-    bool pending_{}, confirmed_{}, clocked_{}, spent_{}, air_origin_{}, held_air_{}, landed_{}, flight_owned_{};
+    bool pending_{}, confirmed_{}, clocked_{}, spent_{}, air_origin_{}, held_air_{}, landed_{}, via_settling_{}, flight_owned_{};
 };
 }

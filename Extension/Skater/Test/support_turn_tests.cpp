@@ -1,5 +1,8 @@
 #include "Engine/Game/Skater/balance_execution.h"
 #include "Engine/Game/Skater/push_contact.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 using namespace dingosdk::skater_control;
@@ -13,10 +16,10 @@ struct Native {
     State state;
     unsigned hz=60;
     Owner owner{1,2,3,4,5};
-    Frame step(std::uint64_t at,unsigned phase=100,unsigned contacts=0xc000u,unsigned stance=0,unsigned mode=1) {
+    Frame step(std::uint64_t at,unsigned phase=100,unsigned contacts=0xc000u,unsigned stance=0,unsigned mode=1,int flip=-1) {
         Sample sample{};sample.valid=true;sample.state=phase;sample.crouch_mode=mode;
         sample.words[0]=stance;sample.words[1]=contacts;
-        Selection selector{};selector.valid=true;selector.id=-1;selector.object=6;
+        Selection selector{};selector.valid=true;selector.id=flip;selector.object=6;
         return state.observe(at,owner,sample,selector,false,1.f/hz);
     }
 };
@@ -91,6 +94,92 @@ int main() {
         }
     }
 
+    // Change-only Deck observations: Nose landed through 196 ms of 101
+    // (one truck, both, then one), Manual through 299 ms in switch. Fill the
+    // intervals with consecutive physics samples, not one long stale read.
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})for(bool pad_first:{false,true}) {
+        Native native;native.hz=hz;
+        BalanceExecution execution({1200,700,500});
+        const auto nose=direction>0;
+        const auto stance=nose?0u:0x20u;
+        const auto truck=nose?0x8000u:0x4000u;
+        const auto start=nose?3488819u:3536784u;
+        const auto landed=nose?3489015u:3537083u;
+        const auto air=native.step(start-1000/hz,201,0,stance,2);
+        check(execution.request(air,direction,air.sampled_at,90,air.sampled_at),"Deck air request");
+        auto deliver=[&](const Frame& frame) {
+            const auto value=execution.output(frame,frame.sampled_at,true,false,false);
+            execution.delivered(frame,frame.sampled_at,value,0,value.y);
+        };
+        deliver(air);
+        const auto frames=((landed-start)*hz+500)/1000;
+        for(unsigned i=0;i<=frames;++i) {
+            const auto at=start+(landed-start)*i/frames;
+            const bool rebound=nose && at>=3488852 && at<3488916;
+            const auto frame=native.step(at,i==frames?100:101,rebound?0xc000u:truck,stance);
+            if(pad_first)deliver(frame);
+            execution.observe(frame);
+            if(!pad_first)deliver(frame);
+            const auto receipt=execution.receipt(at);
+            check(receipt.holding && receipt.direction==direction && receipt.recognized_at==air.sampled_at,
+                "original delivery and stance remain live through settlement");
+            check(receipt.supported==(i==frames) && receipt.episode==(i==frames?1u:0u),
+                "Deck contact supports the requested truck at 100 only");
+        }
+    }
+
+    // A released direction can stay owned through a real flight longer than
+    // the tap deadline. Keep that exact delivery through its first landing
+    // only. Pressure alone must not rescue a stale or interrupted request.
+    for(unsigned hz:{30u,60u,120u})for(bool pad_first:{false,true})
+    for(unsigned flight_ms:{450u,750u})for(int fault=0;fault<6;++fault) {
+        Native native;native.hz=hz;
+        BalanceExecution execution({1200,700,500});
+        const auto airborne_steps=(flight_ms*hz+500)/1000;
+        const auto landing_steps=fault==5?0u:hz*3/10;
+        const auto finish=airborne_steps+landing_steps;
+        for(unsigned i=0;i<=finish;++i) {
+            const auto at=100+i*1000/hz;
+            const bool flying=i<airborne_steps;
+            auto frame=native.step(at,flying?201:i<finish?101:100,flying?0:0x8000,0x20,flying?2:1);
+            if(!i)check(execution.request(frame,1,at,90,at),"released preparation");
+            if(i==airborne_steps) {
+                if(fault==1)++frame.airborne_episode;
+                if(fault==2)++frame.owner_generation;
+                if(fault==3)++frame.air_departure;
+            }
+            auto deliver=[&] {
+                const auto value=execution.output(frame,at,true,false,false);
+                if(fault!=4)execution.delivered(frame,at,value,0,value.y);
+            };
+            if(pad_first)deliver();
+            execution.observe(frame);
+            if(!pad_first)deliver();
+            const auto receipt=execution.receipt(at);
+            const bool supported=i==finish && (fault==0 || fault==5);
+            check(receipt.supported==supported && (!supported || (receipt.holding &&
+                receipt.input_sequence==90 && receipt.recognized_at==100)),
+                "only the original continuously delivered flight may outlast the tap deadline");
+        }
+    }
+
+    // The flip selector can retire on a different native step from landing.
+    // A replacement trick or selector is never retirement.
+    for(int retire:{1,2,3,4,5,6})for(int next:{-1,18}) {
+        Native native;BalanceExecution execution({1200,700,500});
+        for(int i=0;i<8;++i) {
+            const auto at=100u+30u*i;
+            const auto frame=native.step(at,i<2?201:i<4?101:100,i<2?0:i>=6?0x4000:0xc000,
+                0,i<2?2:1,i>=retire?next:17);
+            if(!i)check(execution.request(frame,-1,at,90,at),"selected air request");
+            execution.observe(frame);
+            const auto value=execution.output(frame,at,true,false,false);
+            execution.delivered(frame,at,value,0,value.y);
+            check(execution.receipt(at).supported==(i>=6 && next==-1),
+                "same-selector flip retirement can precede or follow either phase change");
+        }
+    }
+
     // A transition is never an independent entry route. A bad intermediate
     // sample cannot be undone by fresh pressure at the final requested truck.
     enum Fault {clean,late,owner,replaced,kick,wrong_truck,selection,phase,departure,flight,
@@ -98,7 +187,7 @@ int main() {
     for(int direction:{-1,1})for(auto fault:{clean,late,owner,replaced,kick,wrong_truck,selection,phase,
             departure,flight,dropped_step,missing_delivery,invalid,withdrawn,stance,rail,delayed,
             changed_contact,changed_mode}) {
-        Native native;BalanceAdmission admission(1200,700);
+        Native native;BalanceAdmission admission(151,700);
         const auto wanted=direction<0?0x4000u:0x8000u;
         BalanceAdmission::Delivery packet{true,true,true,false,true,direction,100,100,{}};
         const auto air=native.step(100,201,0,0,2);
@@ -128,12 +217,86 @@ int main() {
         check(!admission.sample(190,middle,true,true).confirmed,"101 cannot confirm");
         admission.observe(190,middle,packet,fault!=withdrawn);
         const auto at=fault==late?281u:280u;
-        const auto ground=native.step(at,100);
-        check(!admission.sample(at,ground,true,true).confirmed,"two trucks cannot confirm");
-        admission.observe(at,ground,packet,true);
-        const auto supported=native.step(at+33,100,wanted);
-        check(admission.sample(at+33,supported,true,true).admitted==(fault==clean),
-            "only fresh uninterrupted 101 through the inclusive 150ms limit may finish admission");
+        const auto ground=native.step(at,100,wanted);
+        check(admission.sample(at,ground,true,true).admitted==(fault==clean),
+            "settling spends the original acquisition budget and cannot renew it");
+    }
+
+    // The first state 100 after 101 may still touch both trucks. It cannot
+    // reset elapsed acquisition time, replace the owner or skip an interval.
+    for(unsigned fault=0;fault<7;++fault) {
+        Native native;BalanceAdmission admission(350,700);
+        BalanceAdmission::Delivery packet{true,true,true,false,true,1,100,100,{}};
+        admission.observe(100,native.step(100,201,0,0,2),packet,true);
+        for(unsigned at:{130u,230u,330u,430u}) {
+            const auto frame=native.step(at,at==430?100:101);
+            check(!admission.sample(at,frame,true,true).confirmed,"no one-truck support yet");
+            if(fault!=6 || at<330)admission.observe(at,frame,packet,true);
+        }
+        const auto at=fault==1?480u:479u;
+        auto ground=native.step(at,100,0x8000);
+        if(fault==2)++ground.physics_step;
+        if(fault==3)--ground.physics_step;
+        if(fault==4)++ground.contact_generation;
+        if(fault==5)++ground.owner_generation;
+        check(admission.sample(at,ground,true,true).admitted==(fault==0),
+            "a single continuous acquisition clock and fresh delivery cover both phases");
+    }
+
+    // Reproduce two short turns and then a 5,532 ms state 101 interval
+    // with one RT tap per turn and no repeated press or Casper input.
+    // Supply synthetic board/body orientations to test independent completion.
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1}) {
+        Native native;native.hz=hz;
+        BalanceExecution execution({1200,700,500});
+        const auto truck=direction<0?0x4000u:0x8000u;
+        auto frame=native.step(100);
+        check(execution.request(frame,direction,100,5,100),"pivot Manual setup");
+        auto deliver=[&] {
+            const auto at=frame.sampled_at;
+            const auto pressure=execution.output(frame,at,true,false,false);
+            const auto turn=execution.turn_output(frame,at,true);
+            execution.delivered(frame,at,pressure,turn.owns_sticks?turn.right_x:0,
+                turn.owns_sticks?turn.right_y:pressure.y);
+            return turn;
+        };
+        auto publish=[&](std::uint64_t at,unsigned state,bool fakie,float angle) {
+            frame=native.step(at,state,truck);
+            frame.orientation={true,fakie};
+            const std::array<float,3> forward{std::sin(angle),0,std::cos(angle)};
+            execution.observe(frame,{true,frame.owner,frame.owner_generation,frame.physics_step,
+                at,forward,forward});
+        };
+        deliver();publish(133,100,false,0);deliver();
+        constexpr float pi=3.14159265358979323846f;
+        unsigned completed=0;
+        for(unsigned index=0;index<3;++index) {
+            const auto started=frame.sampled_at;
+            const auto duration=index==0?432u:index==1?367u:5532u;
+            check(execution.start_turn(frame,RevertSide::frontside,10+index,started,started),
+                "one RT tap on independently admitted Manual");
+            check(deliver().owns_sticks,"tap starts native steering");
+            for(unsigned i=1;i<=hz*(index==2?6:1);++i) {
+                const auto elapsed=i*1000/hz;
+                const bool returned=elapsed>=duration;
+                const auto angle=pi*(float(index)+(index==2?float(elapsed)/450.f:std::min(1.f,float(elapsed)/float(duration))));
+                publish(started+elapsed,returned?100:101,(index==1)!=returned,angle);
+                const auto turn=deliver();
+                const auto receipt=execution.receipt(frame.sampled_at);
+                if(receipt.turn.status==BalanceEpisode::PivotStatus::observed &&
+                   receipt.turn.completed_step==frame.physics_step) {
+                    check(receipt.supported && receipt.turn.episode==1 && receipt.turn.transition==started &&
+                        receipt.turn.completed_at==frame.sampled_at,"completed pivot binds the original step");
+                    ++completed;
+                }
+                if(index==2 && elapsed>1500)
+                    check(!receipt.holding && !turn.owns_sticks && !execution.busy() &&
+                        !execution.balance_turn_active(),"one tap cannot retain native pressure in an endless slide");
+                if(index<2 && returned)check(!turn.left_x && !turn.left_y,
+                    "a returned pivot cannot steer sideways into another turn");
+            }
+            check(completed==std::min(index+1,2u),"one physical completion per successful pivot only");
+        }
     }
 
     // AC17: a push already queued before the direction reversal publishes its
