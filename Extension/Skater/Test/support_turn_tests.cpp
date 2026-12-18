@@ -11,12 +11,13 @@ void check(bool value,const char* why) {
 }
 struct Native {
     State state;
+    unsigned hz=60;
     Owner owner{1,2,3,4,5};
-    Frame step(std::uint64_t at,unsigned phase=100,unsigned contacts=0xc000u,unsigned stance=0) {
-        Sample sample{};sample.valid=true;sample.state=phase;sample.crouch_mode=1;
+    Frame step(std::uint64_t at,unsigned phase=100,unsigned contacts=0xc000u,unsigned stance=0,unsigned mode=1) {
+        Sample sample{};sample.valid=true;sample.state=phase;sample.crouch_mode=mode;
         sample.words[0]=stance;sample.words[1]=contacts;
         Selection selector{};selector.valid=true;selector.id=-1;selector.object=6;
-        return state.observe(at,owner,sample,selector,false,1.f/60);
+        return state.observe(at,owner,sample,selector,false,1.f/hz);
     }
 };
 constexpr BalancePolicy balance_policy{350,700,500};
@@ -50,6 +51,90 @@ int main() {
         }
     }
 
+
+    // Deck recorded one direct AIR->100 entry, then AIR->101 (one truck,
+    // both trucks)->100 (both trucks, one truck) on the opposite Manual.
+    // Drive the actual frame generations, controller delivery and episode.
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})for(bool pad_first:{false,true}) {
+        Native native;native.hz=hz;
+        BalanceExecution execution({1200,700,500});
+        const auto wanted=direction<0?0x4000u:0x8000u;
+        const auto air=native.step(100,201,0,0,2);
+        check(execution.request(air,-direction,100,80,100),"first airborne entry");
+        auto deliver=[&](const Frame& frame) {
+            const auto output=execution.output(frame,frame.sampled_at,true,false,false);
+            execution.delivered(frame,frame.sampled_at,output,0,output.y);
+        };
+        deliver(air);
+        auto first=native.step(134,100,wanted^0xc000u);
+        execution.observe(first);deliver(first);
+        check(execution.receipt(134).supported && execution.receipt(134).episode==1,"direct entry admitted");
+        execution.stop();deliver(first);
+        for(unsigned t=150;t<=300;t+=50)execution.observe(native.step(t));
+        auto next=native.step(320,201,0,0,2);
+        execution.observe(next);
+        check(execution.request(next,direction,320,90,320),"successor air entry");
+        deliver(next);
+        for(unsigned i=1;i<=hz/5+1;++i) {
+            const auto at=320+i*1000/hz;
+            const bool settling=at<455;
+            const bool both=i>1 && at<515;
+            const auto frame=native.step(at,settling?101:100,both?0xc000u:wanted);
+            if(pad_first)deliver(frame);
+            execution.observe(frame);
+            if(!pad_first)deliver(frame);
+            const auto receipt=execution.receipt(at);
+            check(receipt.input_sequence==90 && receipt.recognized_at==320,"cannot renew the input");
+            if(settling || both)check(!receipt.supported && receipt.episode==1,"settling is not support");
+            else check(receipt.supported && receipt.episode==2 && receipt.direction==direction,
+                "same-flight 101 bridge admits the second Manual only on original truck support");
+        }
+    }
+
+    // A transition is never an independent entry route. A bad intermediate
+    // sample cannot be undone by fresh pressure at the final requested truck.
+    enum Fault {clean,late,owner,replaced,kick,wrong_truck,selection,phase,departure,flight,
+        dropped_step,missing_delivery,invalid,withdrawn,stance,rail,delayed,changed_contact,changed_mode};
+    for(int direction:{-1,1})for(auto fault:{clean,late,owner,replaced,kick,wrong_truck,selection,phase,
+            departure,flight,dropped_step,missing_delivery,invalid,withdrawn,stance,rail,delayed,
+            changed_contact,changed_mode}) {
+        Native native;BalanceAdmission admission(1200,700);
+        const auto wanted=direction<0?0x4000u:0x8000u;
+        BalanceAdmission::Delivery packet{true,true,true,false,true,direction,100,100,{}};
+        const auto air=native.step(100,201,0,0,2);
+        if(fault!=missing_delivery)admission.observe(100,air,packet,true);
+        const auto landing=native.step(130,101,wanted);
+        check(!admission.sample(130,landing,true,true).confirmed,"one truck during 101 is preparation only");
+        admission.observe(130,landing,packet,true);
+        auto middle=native.step(190,101);
+        switch(fault) {
+        case owner: ++middle.owner.rig; break;
+        case replaced: ++middle.owner_generation; break;
+        case kick: middle.stance_and_push|=0x40; break;
+        case wrong_truck: middle.contacts=wanted^0xc000u; break;
+        case selection: ++middle.selection_object; break;
+        case phase: ++middle.action_generation; break;
+        case departure: ++middle.air_departure; break;
+        case flight: ++middle.airborne_episode; break;
+        case dropped_step: ++middle.physics_step; break;
+        case invalid: middle.valid=false; break;
+        case stance: middle.stance_and_push^=0x20; break;
+        case rail: middle.rail_family=true; break;
+        case delayed: middle.sampled_at=129; break;
+        case changed_contact: ++middle.contact_generation; break;
+        case changed_mode: ++middle.mode_generation; break;
+        default: break;
+        }
+        check(!admission.sample(190,middle,true,true).confirmed,"101 cannot confirm");
+        admission.observe(190,middle,packet,fault!=withdrawn);
+        const auto at=fault==late?281u:280u;
+        const auto ground=native.step(at,100);
+        check(!admission.sample(at,ground,true,true).confirmed,"two trucks cannot confirm");
+        admission.observe(at,ground,packet,true);
+        const auto supported=native.step(at+33,100,wanted);
+        check(admission.sample(at+33,supported,true,true).admitted==(fault==clean),
+            "only fresh uninterrupted 101 through the inclusive 150ms limit may finish admission");
+    }
 
     // AC17: a push already queued before the direction reversal publishes its
     // opposite truck after balance delivery. That kick is not a failed Manual.
