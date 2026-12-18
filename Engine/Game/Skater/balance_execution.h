@@ -64,6 +64,8 @@ public:
         turn_link_={direction_,now,0,frame.owner_generation,frame.stance_and_push&0x20u,
             sequence,frame.physics_step,frame.contact_generation,false};
         turn_link_.orientation=frame.orientation;
+        // One press must not maintain stick pressure indefinitely in state 101.
+        turn_link_.limit_native_duration=true;
         (void)episode_.begin_pivot(now,frame,motion_,now);
         return true;
     }

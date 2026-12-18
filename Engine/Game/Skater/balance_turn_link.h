@@ -29,14 +29,15 @@ struct BalanceTurnLink {
     bool native_started{};
     NativeOrientation orientation{};
     std::uint64_t returned_at{};
+    bool limit_native_duration{};
 
     bool expired(std::uint64_t now) const noexcept {
         if(now<started)return true;
         if(confirmed_at)return now<confirmed_at || now-confirmed_at>1100;
         if(returned_at)return now<returned_at || now-returned_at>1100;
-        // Entering 101 cannot turn one trigger press into indefinite stick
-        // pressure. Only a physical return opens the separate successor lease.
-        return now-started>1500;
+        // A native transition retires the entry deadline for observers.
+        // A program driving the stick can also bound its own output lifetime.
+        return (!native_started || limit_native_duration) && now-started>1500;
     }
     void observe(const Observation& frame) noexcept {
         if(!direction || confirmed_at)return;
