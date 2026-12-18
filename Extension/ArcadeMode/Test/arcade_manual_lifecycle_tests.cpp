@@ -66,7 +66,7 @@ void physical_pivot_evidence() {
     using Status=ManualEpisode::PivotStatus;
     constexpr float pi=3.14159265358979323846f;
     for(bool nose:{false,true})for(bool fakie:{false,true})for(unsigned hz:{30u,60u,120u})
-    for(float origin:{-3.0f,-.2f,1.6f})for(int sign:{-1,1})for(unsigned fault=0;fault<33;++fault) {
+    for(float origin:{-3.0f,-.2f,1.6f})for(int sign:{-1,1})for(unsigned fault=0;fault<36;++fault) {
         ManualEpisode episode;NativeInputState producer;NativeInputOwner owner{1,2,3,4,5};
         NativeRequestSample raw{};raw.valid=true;raw.state=100;raw.crouch_mode=1;
         const auto contacts=nose?0x8000u:0x4000u;raw.words[1]=contacts;
@@ -134,7 +134,12 @@ void physical_pivot_evidence() {
                 fault==14?(step<turn_steps/2?0:sign*pi):angle;
             float body=fault==9 || fault==10?0:fault==12?angle*.5f:fault==13?angle*3:
                 fault==15?-angle:fault==14?(step<turn_steps/2?0:sign*pi):angle;
-            if(fault>=31) {
+            if(fault>=33) {
+                // Build 807, RT 199. Board and hips straddled the half-turn
+                // after support returned. Preserve both original angular errors.
+                board=sign*progress*(fault==33?3.61452603f:pi/180*209);
+                body=sign*progress*(fault==33?3.05145621f:pi/180*(fault==34?151:169));
+            } else if(fault>=31) {
                 // The922 capture first returned supported at188.19/143.91
                 // degrees; hips then converged within the original1100ms lease.
                 const auto settle_start=fault==31?turn_steps+3:hz*11/10;
@@ -166,7 +171,7 @@ void physical_pivot_evidence() {
                 "angle or fakie change cannot replace independently settled successor balance");
         }
         const auto& result=episode.pivot_evidence();
-        const bool expected=fault==0 || fault==31;
+        const bool expected=fault==0 || fault==31 || fault==33;
         if((result.status==Status::observed)!=expected)
             std::cerr<<"pivot fault="<<fault<<" hz="<<hz<<" nose="<<nose<<" fakie="<<fakie
                 <<" origin="<<origin<<" sign="<<sign<<" status="<<static_cast<unsigned>(result.status)<<'\n';

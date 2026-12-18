@@ -105,13 +105,16 @@ public:
             reject_pivot(PivotRejection::successor);return;
         }
         constexpr float tolerance=pi/6; // Both measured bodies must turn180 +/-30 degrees.
-        if(std::abs(std::abs(pivot_.board_radians)-pi)>tolerance ||
-            std::abs(std::abs(pivot_.body_radians)-pi)>tolerance ||
+        const auto board_error=std::abs(pivot_.board_radians)-pi;
+        const auto body_error=std::abs(pivot_.body_radians)-pi;
+        // A small overshoot and a small undershoot add in the pairwise
+        // difference. Also accept a pair whose joint distance to (180,180)
+        // fits the same angular budget. Never average away a partial turn.
+        if(std::abs(board_error)>tolerance || std::abs(body_error)>tolerance ||
             pivot_.board_radians*pivot_.body_radians<=0 ||
-            std::abs(pivot_.board_radians-pivot_.body_radians)>tolerance) {
-            // Native support can settle before the hips finish turning. Keep
-            // observing the same owner and supported episode within its original
-            // window; do not change motion, tolerances or claim completion early.
+            (std::abs(board_error-body_error)>tolerance &&
+             board_error*board_error+body_error*body_error>tolerance*tolerance)) {
+            // Keep observing the same supported successor within its original window.
             return;
         }
         pivot_.status=PivotStatus::observed;pivot_.successor=pose_;
