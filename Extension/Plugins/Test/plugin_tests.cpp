@@ -8161,8 +8161,8 @@ void plugins_compile_bounded_input_programs() {
     }
     {
         TestEnvironment env;
-        Host host(env,Side::client);
-        host.apply({script("modified_flip",definition+R"(
+        Host modifier_host(env,Side::client);
+        modifier_host.apply({script("modified_flip",definition+R"(
             local d=definition()
             local rule=d.rules[1]
             rule.action="flip_360";rule.modifier=7
@@ -8173,7 +8173,7 @@ void plugins_compile_bounded_input_programs() {
             rule.modifier=7
             assert(reskate.input.program(d))
         )",R"("input.write","skater.control")")});
-        running(host,"modified_flip",env);
+        running(modifier_host,"modified_flip",env);
         check(env.fake.input_program && env.fake.input_program->rules[0].modifier==7,
             "only a captured physical button can modify the original flip press");
     }
