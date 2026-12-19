@@ -7358,12 +7358,14 @@ void plugins_read_original_program_intervals() {
     row.publication.support.state=row.publication.support.state_after=103;
 
     environment.fake.input_step_result=page;
+    environment.fake.input_step_result->rows[0].rail_flip=2;
     host.apply({script("step_owner",R"(
         local cursor={session="9007199254740993",epoch="7",after="9007199254740992"}
         local page=reskate.input.program_steps(cursor)
         assert(page.status=="ready" and page.lost=="2" and page.cursor.after=="9007199254740995")
         assert(#page.rows==1)
         local row=page.rows[1]
+        assert(row.rail_flip==2)
         assert(row.sequence=="9007199254740995" and row.at==1017 and row.seconds>0)
         assert(row.context.step=="42" and row.context.contacts==0x4000 and row.context.request_flags==0x20)
         assert(row.context.owner==nil and row.context.selection_object==nil)
@@ -7409,7 +7411,9 @@ void plugins_read_original_program_intervals() {
         auto& frame=unknown_environment.fake.input_step_result->rows[0].frame;
         frame.flip_known=false;frame.airborne_started_known=false;
         unknown_host.apply({script("unknown_selection",R"(
-            local c=reskate.input.program_steps().rows[1].context
+            local row=reskate.input.program_steps().rows[1]
+            assert(row.rail_flip==nil)
+            local c=row.context
             assert(not c.flip_known and c.flip_id==nil and c.selection_revision=="0")
             assert(not c.airborne_started_known and c.airborne_started_at==nil)
             assert(c.selection_object==nil)

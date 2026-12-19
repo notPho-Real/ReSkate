@@ -275,6 +275,27 @@ bool same_grab_flight(const skater_control::Frame& a,const skater_control::Frame
         a.airborne_episode==b.airborne_episode && a.air_departure==b.air_departure &&
         a.stance_and_push==b.stance_and_push;
 }
+// Bind the native evaluation to the exact actor requested off this rail.
+// An initialized ticket can outlive contact, so the ticket alone is insufficient.
+struct RailExit {
+    skater_control::Frame origin{};
+    std::uint64_t serial{};
+    int selection{-1};
+    bool matches(const skater_control::Frame& current) const noexcept {
+        return serial && serial==ticket && same_grab_flight(origin,current) &&
+            current.flip_known && origin.selection_object && current.selection_object==origin.selection_object &&
+            current.physics_step>=origin.physics_step && current.sampled_at>=origin.sampled_at &&
+            current.sampled_at-origin.sampled_at<=1500;
+    }
+    int initialized(const skater_control::Frame& current) const noexcept {
+        if(!matches(current))return -1;
+        const auto receipt=actor::delivery(rider,serial);
+        if(receipt.ticket!=serial || receipt.selection!=selection ||
+           receipt.phase!=skater_control::ActionDelivery::Phase::initialized ||
+           receipt.initialized_at<origin.sampled_at || receipt.initialized_at>current.sampled_at)return -1;
+        return selection;
+    }
+} rail_exit;
 std::uint32_t retired_rail_controls{};
 bool retired_rail_live() noexcept;
 bool grab_conflict(std::uint32_t mask) noexcept {
@@ -651,7 +672,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
-    program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
+    program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=false;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
@@ -844,6 +865,10 @@ void physics_step(const control_observer::Observation& observation) noexcept {
            simulation_time::same_step(contacts.seconds,observation.seconds))interval.publication.support=contacts;
     }
     if(balance)interval.balance=balance->receipt(current.sampled_at);
+    if(rail_exit.serial) {
+        if(!rail_exit.matches(current))rail_exit={};
+        else if(current.state==201 && !current.contacts)interval.rail_flip=rail_exit.initialized(current);
+    }
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
     // from the future to an earlier physics interval or manufacture its age.
@@ -1330,8 +1355,17 @@ bool unselected_air(const skater_control::Frame& value) noexcept {
     return value.valid && value.airborne && value.state==201 && !value.contacts &&
         value.mode<=2 && !value.rail_family && value.flip_known && value.flip_id==-1;
 }
-bool same_air_motion(const skater_control::Frame& before,const skater_control::Frame& after) noexcept {
-    return unselected_air(before) && unselected_air(after) && before.owner==after.owner &&
+// Only the RT velocity path can use a confirmed rail exit. A selected
+// flip, an ordinary Ollie and a contact/preparation request stay excluded.
+bool velocity_air(const skater_control::Frame& value,bool rail_drop) noexcept {
+    if(unselected_air(value))return true;
+    return rail_drop && value.state==201 && !value.contacts && value.mode<=2 &&
+        skater_control::rail_pop_jump(value.flip_id) && value.flip_id==rail_exit.origin.flip_id &&
+        rail_exit.initialized(value)>=0;
+}
+bool same_air_motion(const skater_control::Frame& before,const skater_control::Frame& after,
+        bool rail_drop=false) noexcept {
+    return velocity_air(before,rail_drop) && velocity_air(after,rail_drop) && before.flip_id==after.flip_id && before.owner==after.owner &&
         before.owner_generation==after.owner_generation && before.contact_generation==after.contact_generation &&
         before.action_generation==after.action_generation && before.mode_generation==after.mode_generation &&
         before.airborne_episode==after.airborne_episode && before.air_departure==after.air_departure &&
@@ -1389,7 +1423,7 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
         const NoBailSkater& owner,std::uint64_t now,MotionCheck check=MotionCheck::exclusive) noexcept {
     if(request.control>=18)return "invalid original motion control";
     if(now>=request.valid_until)return "original motion input expired";
-    if(!unselected_air(current))return "native motion requires unselected flight";
+    if(!velocity_air(current,request.control==17 && check==MotionCheck::exclusive))return "native motion requires unselected flight";
     if(const auto why=motion_authority_refusal(request.binding,request.cancel_controls&~(1u<<request.control),
             current,owner,now,check))return why;
     const auto& original=presses.get(request.control);
@@ -1445,7 +1479,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     for(const auto& candidate:physics_history.events())
         if(candidate.frame.physics_step==request.step) {source=&candidate;break;}
     if(!source || !source->motion.known || !source->motion.root_known ||
-       !same_air_motion(source->frame,observed.action) || now<source->at ||
+       !same_air_motion(source->frame,observed.action,boundary==MotionBoundary::velocity && request.control==17) || now<source->at ||
        request.valid_until<source->at || request.valid_until-source->at>150)
         return "original motion observation is unavailable";
     const body_motion::Sample copied{source->motion.root_position,source->motion.velocity,
@@ -1508,7 +1542,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
     NoBailSkater owner{};const auto observed=frame(now,owner);
     if(!writer || !air_motion_owner(pending.request,observed.action,owner,now) ||
-       !same_air_motion(pending.frame,observed.action))return;
+       !same_air_motion(pending.frame,observed.action,pending.request.control==17))return;
     AirMotionExecution execution=pending;execution.frame=observed.action;
     std::array<float,3> applied{};
     if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
@@ -2532,7 +2566,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         current.owner_generation==gesture_origin.owner_generation &&
         current.airborne_episode==gesture_origin.airborne_episode+1 && current.air_departure==gesture_origin.air_departure;
     ticket=actor::arm(session,rider,rail_followup);
+    rail_exit={};
     if(ticket && actor::request(rider,ticket,id)) {
+        if(rail_followup)rail_exit={current,ticket,id};
         ++progress.requests;cancel_repeat();
         if(rule.repeat_limit>1 && pop_id==1 && (id==2 || id==3)) {
             repeat_input.lineage=current;repeat_input.origin=origin;repeat_input.control=original->token;

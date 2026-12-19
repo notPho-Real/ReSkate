@@ -3617,6 +3617,82 @@ int main(){
     // Ollie departure. Exercise the production program against real state history.
     fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::from_grind,
         std::vector<skater_actions::StickStep>{{0,0,-20000},{18,0,22000},{21,0,0},{56,0,0}});
+    fixture::catalog->prepared.emplace_back(std::uint8_t{2},false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}});
+    fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+    // AC66: X may be released before the first airborne sample. State 701
+    // was absent on both takes. The selected jump and mode did not change
+    // together. Use the real controller matcher for both original contexts.
+    for(int fault:{0,1,2,3,4}) for (auto rail:{400u,404u}) for (auto delay:{65u,157u,215u}) for (auto rate:{30u,60u,120u}) {
+        program::cancel_all();fixture::gesture_permitted=true;
+        fixture::motion_available=true;fixture::motion_missing=false;fixture::motion_state_mismatch=false;
+        fixture::root_missing=false;fixture::root_nonfinite=false;fixture::motion_owner_changed=false;
+        fixture::motion_state_override=0;fixture::publication_available=false;fixture::actor_permitted=true;
+        skater_control::State native;
+        auto publish=[&](unsigned at) {
+            const auto time=at-100;
+            const bool off=time>=345, air=time>=(rail==400?411u:378u);
+            skater_control::Sample sample;sample.valid=true;
+            sample.state=air?201u:off?200u:rail;
+            sample.crouch_mode=air || time>=378?2u:time>=279?0u:1u;
+            sample.words[1]=!off && rail==404 && time<312?0x34040u:0x40u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,time>=279?1:-1,6},false,1.0f/static_cast<float>(rate));
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.0f/static_cast<float>(rate),false});
+        };
+        publish(100);
+        auto value=definition();value.control_order={12,14,16,17};value.capture_buttons=0xf30f;value.capture_triggers=3;value.observe_motion=true;
+        auto& pop=value.rules[0];pop.action=program::Action::ollie;pop.pattern.required_tags=4;pop.pattern.steps[0].code=12;
+        auto flip=definition().rules[0];flip.pattern.window_ms=300;
+        flip.repeat_limit=3;flip.repeat_ms=300;flip.cancel_controls=0x3b030;
+        value.rules.push_back(flip);flip.pattern.required_tags=4;flip.after_release=true;value.rules.push_back(flip);
+        auto err=program::configure("test",value,100);if(!err.empty())std::cerr<<err<<"\n";check(err.empty(),"stall setup");
+        program::observe(0,up,100,true);
+        auto before=fixture::requests;
+        unsigned step=1;
+        for(unsigned tick=1;tick<=540;++tick) {
+            if (tick>=step*1000/rate){publish(tick+100);++step;}
+            if(tick%8!=1)continue;
+            auto pad=tick<181?a_down:tick>=181+delay && tick<264+delay?down:up;
+            program::observe(0,pad,tick+100,true);program::mask(0,pad);
+        }
+        check(fixture::requests==before+1 && fixture::selection==2 && fixture::armed_from_rail,
+            "one rail flip after released X on coping or in flight");
+        const auto serial=fixture::next_ticket;
+        check(fixture::delivery.intent(serial,641) && fixture::delivery.commit(serial,642),"rail authoring commit");
+        if(fault!=1)check(fixture::delivery.initialize(serial,643),"advancing rail evaluation");
+        const auto subscribe=program::steps("test",std::nullopt,643);
+        check(subscribe.has_value(),"subscribe before the confirmed exit");
+        for(unsigned tick=541;tick<=800;tick++) {
+            if(tick>=step*1000/rate){publish(tick+100);++step;}
+            if(tick%8==1){auto pad=up;program::observe(0,pad,tick+100,true);program::mask(0,pad);}
+        }
+        const auto steps=program::steps("test",subscribe->cursor,900);
+        check(steps && steps->count>=2 && steps->rows[steps->count-1].frame.flip_id==1 &&
+              steps->rows[steps->count-1].rail_flip==(fault==1?-1:2),"keep the original selector and publish only real initialization");
+        auto trigger=up;
+        const auto control=fault==2?16u:17u;
+        if(control==16)trigger.left_trigger=255;else trigger.right_trigger=255;
+        program::observe(0,trigger,901,true);
+        const auto edge=program::press("test",control,0,false,901);
+        check(edge && program::press("test",control,edge->sequence,true,901)->claimed,"own a fresh trigger");
+        const auto bound=program::binding("test",901);
+        check(bound.has_value(),"valid binding during exit");
+        program::AirMotionRequest request{*bound,control,edge->sequence,fixture::observed.physics_step,940,{1,0,2},9,
+            {.05f,.00001f,.3f,.25f},0x2000};
+        const auto why=program::queue_air_motion("test",request,901);
+        if(!why.empty() && fault==0)std::cerr<<why<<"\n";
+        check(why.empty()==(fault!=1 && fault!=2),"RT requires an initialized rail actor on a retained launch");
+        if(fault==3)fixture::observed.flip_id=2;
+        if(fault==4)++fixture::observed.airborne_episode;
+        air_writer_calls=0;
+        auto writer=[](const program::AirMotionExecution& e,std::array<float,3>& applied) noexcept {
+            ++air_writer_calls;applied=e.request.velocity;return true;
+        };
+        program::execute_air_motion(3,902,writer);
+        program::execute_air_motion(3,903,writer);
+        check(air_writer_calls==(fault==0?1u:0u),"single exit writer with unchanged native ownership");
+    }
+    fixture::catalog->prepared.pop_back();
     for(unsigned rate:{30u,60u,120u})for(int departure:{1,16,31})for(bool early:{false,true}) {
         if(early && departure==1)continue;
         program::cancel_all();fixture::gesture_permitted=true;

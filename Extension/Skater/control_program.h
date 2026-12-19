@@ -145,6 +145,9 @@ struct PhysicsStep {
     MotionSample motion{};
     skater_control::ContactSample contacts{};
     PublicationSample publication{};
+    // A rail exit can retain the pop selector even after a new controller
+    // has committed and advanced. Never replace the observed selector.
+    std::int32_t rail_flip{-1};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };

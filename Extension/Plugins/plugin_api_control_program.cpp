@@ -565,6 +565,7 @@ int steps(lua_State* L) {
         identity(L,"sequence",row.sequence);field_number(L,"at",static_cast<double>(row.at));
         field_number(L,"seconds",row.seconds);
         native_frame(L,row.frame);lua_setfield(L,-2,"context");
+        if(row.rail_flip>=0)field_number(L,"rail_flip",row.rail_flip);
         captured_input(L,row.input);lua_setfield(L,-2,"input");
         balance_receipt(L,row.balance);lua_setfield(L,-2,"balance");
         if(plugin.has("events.physics") && plugin.has("events.physics.geometry")) {
