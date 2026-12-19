@@ -200,7 +200,7 @@ std::array entries{
           {BindingPattern::extended_flip,TrickDirection::up_right,1,ArcadeTrick::inward_heelflip_360,BindingContext::air,0}}},2,12,30,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::flip_360,"flip_360","360 Flip",TrickCategory::flips,TrickExecutor::native_flip,
         {{{BindingPattern::named,TrickDirection::down_left,2,ArcadeTrick::flip_360,BindingContext::air,0},
-          {BindingPattern::extended_flip,TrickDirection::down_left,1,ArcadeTrick::flip_360,BindingContext::air,0}}},2,11,29,0,{{}},0,rc3_evidence},
+          {BindingPattern::extended_flip,TrickDirection::down_left,1,ArcadeTrick::flip_360,BindingContext::air,0}}},2,skater_actions::flips::find("flip_360")->ordinary,skater_actions::flips::find("flip_360")->nollie,0,{{}},0,rc3_evidence},
     TrickDefinition{ArcadeTrick::heelflip_360,"heelflip_360","Laserflip",TrickCategory::flips,TrickExecutor::native_flip,
         {{{BindingPattern::named,TrickDirection::down_right,2,ArcadeTrick::heelflip_360,BindingContext::air,0},
           {BindingPattern::extended_flip,TrickDirection::down_right,1,ArcadeTrick::heelflip_360,BindingContext::air,0}}},2,14,27,0,{{}},0,rc3_evidence},

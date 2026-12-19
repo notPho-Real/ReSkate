@@ -8144,7 +8144,8 @@ void plugins_compile_bounded_input_programs() {
     for(const auto action:{dingosdk::control_program::Action::kickflip,dingosdk::control_program::Action::heelflip,
             dingosdk::control_program::Action::impossible,dingosdk::control_program::Action::pop_shove_it,
             dingosdk::control_program::Action::hardflip,dingosdk::control_program::Action::inward_heelflip,
-            dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip}) {
+            dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip,
+            dingosdk::control_program::Action::flip_360}) {
         // Each generated package has the helper's same fingerprint. A fresh
         // host exercises each script instead of correctly retaining the first.
         TestEnvironment flip_environment;
@@ -8157,6 +8158,24 @@ void plugins_compile_bounded_input_programs() {
         check(flip_environment.fake.input_program && flip_environment.fake.input_program->rules[0].action==action,
             "semantic flip names retain their typed native action");
     }
+    }
+    {
+        TestEnvironment env;
+        Host host(env,Side::client);
+        host.apply({script("modified_flip",definition+R"(
+            local d=definition()
+            local rule=d.rules[1]
+            rule.action="flip_360";rule.modifier=7
+            assert(not pcall(reskate.input.program,d))
+            d.capture_buttons=0x4080
+            rule.modifier=16
+            assert(not pcall(reskate.input.program,d))
+            rule.modifier=7
+            assert(reskate.input.program(d))
+        )",R"("input.write","skater.control")")});
+        running(host,"modified_flip",env);
+        check(env.fake.input_program && env.fake.input_program->rules[0].modifier==7,
+            "only a captured physical button can modify the original flip press");
     }
     for(const auto action:{"rail_align","rail_nose","rail_tail"}) {
         TestEnvironment rail_environment;

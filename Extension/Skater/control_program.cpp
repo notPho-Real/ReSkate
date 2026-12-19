@@ -46,6 +46,7 @@ struct Event {
     input::DirectionQualification projection{};
     std::int16_t direction{};
     std::uint64_t balance_episode{}; // Original independently supported episode, never retagged.
+    std::uint16_t buttons{}; // Sampled with the edge, even if execution awaits the rail pop.
     std::int32_t retired_pop{-1}; // Independently observed native actor at this physical edge.
 };
 struct PressRecord {
@@ -1039,6 +1040,15 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             needs_gestures=true;
         }
         rules[index]=rule.pattern;rules[index].command=static_cast<std::uint32_t>(index+1);
+        if(rule.modifier) {
+            const auto code=*rule.modifier;
+            if(!flip_identity(rule.action) || code<4 || code>15 || !(definition.capture_buttons&(1u<<code)) ||
+               rule.pattern.count!=1 || rule.pattern.steps[0].source!=input::ControlSource::buttons ||
+               rule.pattern.steps[0].code==static_cast<std::int16_t>(code) ||
+               rule.pattern.steps[0].edge!=input::ControlEdge::press)
+                return "a flip modifier requires a distinct captured button";
+            rules[index].required_tags|=1u<<(18+code-4);
+        }
         if(rule.direction)rules[index].required_tags|=1u<<(8+*rule.direction);
     }
     if(definition.air_sticks.size()>air_sticks.size())return "too many held stick bindings";
@@ -2179,7 +2189,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const auto episode=balance && balance->supported(observed.action,now)?
             balance->receipt(now).episode:0;
         const auto pop=retired_native_pop(observed.action,owner_now,now);
-        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,pop},now);
+        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
         // Preserve raw edges for read-only observers, but never offer a foot
         // press to grounded rules (including Y rail alignment) or later claims.
@@ -2282,7 +2292,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             // Original phase/direction tags only. Neither is named-trick or physical
             // balance/landing acceptance; action admission below is independent.
             return (event.origin.rail_family?4u:event.origin.airborne?1u:2u) |
-                (event.balance_episode?8u:0u) | (1u<<(8+event.direction));
+                (event.balance_episode?8u:0u) | (1u<<(8+event.direction)) |
+                ((static_cast<std::uint32_t>(event.buttons)>>4)<<18);
         }
         return std::nullopt;
     },[](const Event& event){return event.projection;});

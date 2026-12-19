@@ -19,7 +19,7 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail, flip_360 };
 constexpr const skater_actions::flips::Identity* flip_identity(Action action) noexcept {
     switch(action) {
     case Action::kickflip:return skater_actions::flips::find("kickflip");
@@ -28,6 +28,7 @@ constexpr const skater_actions::flips::Identity* flip_identity(Action action) no
     case Action::pop_shove_it:return skater_actions::flips::find("pop_shove_it");
     case Action::hardflip:return skater_actions::flips::find("hardflip");
     case Action::inward_heelflip:return skater_actions::flips::find("inward_heelflip");
+    case Action::flip_360:return skater_actions::flips::find("flip_360");
     case Action::varial_kickflip:return skater_actions::flips::find("varial_kickflip");
     case Action::varial_heelflip:return skater_actions::flips::find("varial_heelflip");
     default:return nullptr;
@@ -41,6 +42,7 @@ struct Rule {
     std::optional<std::int16_t> direction; // Normalized direction at the original terminal edge; zero is neutral.
     std::string grab; // Closed native profile name; never an animation address or ID.
     std::uint32_t cancel_controls{}; // Caller policy for conflicting original controls.
+    std::optional<unsigned> modifier; // Required button on the original terminal sample.
     unsigned repeat_limit{1}; // Caller-declared native rotation target, at most three.
     std::uint64_t repeat_ms{}; // Original extra-press interval; never an actor timeout.
 };

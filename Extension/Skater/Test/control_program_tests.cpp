@@ -3381,6 +3381,7 @@ int main(){
     struct FlipCase {std::int16_t direction;program::Action action;int ordinary,nollie;};
     const std::array flip_cases{
         FlipCase{0,program::Action::kickflip,2,17},
+        FlipCase{1,program::Action::flip_360,11,29},
         FlipCase{1,program::Action::varial_kickflip,5,23},
         FlipCase{2,program::Action::pop_shove_it,4,19},
         FlipCase{3,program::Action::varial_heelflip,8,21},
@@ -3392,14 +3393,16 @@ int main(){
     for(const auto& target:flip_cases)for(bool nollie:{false,true})for(bool dpad:{false,true}) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         fixture::observed.flip_id=nollie?16:1;
-        auto mapped=definition();mapped.rules.clear();
+        auto mapped=definition();mapped.rules.clear();mapped.capture_buttons|=0x80;
         for(const auto& item:flip_cases) {
             auto rule=definition().rules[0];rule.action=item.action;rule.direction=item.direction;
+            if(item.action==program::Action::flip_360)rule.modifier=7;
             mapped.rules.push_back(rule);
         }
         check(program::configure("test",mapped,100).empty(),"existing directional catalog compiles without raw actor IDs");
         program::observe(0,up,100,true);
         auto pressed=down;
+        if(target.action==program::Action::flip_360)pressed.buttons|=0x80;
         const auto code=target.direction;
         const bool left=code==1 || code==4 || code==7,right=code==3 || code==6 || code==9;
         const bool above=code>=7,below=code>=1 && code<=3;
@@ -3623,7 +3626,7 @@ int main(){
     // AC66: X may be released before the first airborne sample. State 701
     // was absent on both takes. The selected jump and mode did not change
     // together. Use the real controller matcher for both original contexts.
-    for(int fault:{0,1,2,3,4}) for (auto rail:{400u,404u}) for (auto delay:{65u,157u,215u}) for (auto rate:{30u,60u,120u}) {
+    for(bool tre:{false,true}) for(int fault:{0,1,2,3,4}) for (auto rail:{400u,404u}) for (auto delay:{65u,157u,215u}) for (auto rate:{30u,60u,120u}) {
         program::cancel_all();fixture::gesture_permitted=true;
         fixture::motion_available=true;fixture::motion_missing=false;fixture::motion_state_mismatch=false;
         fixture::root_missing=false;fixture::root_nonfinite=false;fixture::motion_owner_changed=false;
@@ -3643,7 +3646,10 @@ int main(){
         auto value=definition();value.control_order={12,14,16,17};value.capture_buttons=0xf30f;value.capture_triggers=3;value.observe_motion=true;
         auto& pop=value.rules[0];pop.action=program::Action::ollie;pop.pattern.required_tags=4;pop.pattern.steps[0].code=12;
         auto flip=definition().rules[0];flip.pattern.window_ms=300;
-        flip.repeat_limit=3;flip.repeat_ms=300;flip.cancel_controls=0x3b030;
+        if(tre) {
+            value.capture_buttons|=0x80;
+            flip.action=program::Action::flip_360;flip.direction=1;flip.modifier=7;
+        } else {flip.repeat_limit=3;flip.repeat_ms=300;flip.cancel_controls=0x3b030;}
         value.rules.push_back(flip);flip.pattern.required_tags=4;flip.after_release=true;value.rules.push_back(flip);
         auto err=program::configure("test",value,100);if(!err.empty())std::cerr<<err<<"\n";check(err.empty(),"stall setup");
         program::observe(0,up,100,true);
@@ -3653,9 +3659,10 @@ int main(){
             if (tick>=step*1000/rate){publish(tick+100);++step;}
             if(tick%8!=1)continue;
             auto pad=tick<181?a_down:tick>=181+delay && tick<264+delay?down:up;
+            if(tre && pad.buttons==down.buttons)pad.buttons|=0x86;
             program::observe(0,pad,tick+100,true);program::mask(0,pad);
         }
-        check(fixture::requests==before+1 && fixture::selection==2 && fixture::armed_from_rail,
+        check(fixture::requests==before+1 && fixture::selection==(tre?11:2) && fixture::armed_from_rail,
             "one rail flip after released X on coping or in flight");
         const auto serial=fixture::next_ticket;
         check(fixture::delivery.intent(serial,641) && fixture::delivery.commit(serial,642),"rail authoring commit");
@@ -3668,7 +3675,7 @@ int main(){
         }
         const auto steps=program::steps("test",subscribe->cursor,900);
         check(steps && steps->count>=2 && steps->rows[steps->count-1].frame.flip_id==1 &&
-              steps->rows[steps->count-1].rail_flip==(fault==1?-1:2),"keep the original selector and publish only real initialization");
+              steps->rows[steps->count-1].rail_flip==(fault==1?-1:tre?11:2),"keep the original selector and publish only real initialization");
         auto trigger=up;
         const auto control=fault==2?16u:17u;
         if(control==16)trigger.left_trigger=255;else trigger.right_trigger=255;

@@ -246,6 +246,7 @@ int configure(lua_State* L) {
         else if(action=="pop_shove_it")rule.action=control_program::Action::pop_shove_it;
         else if(action=="hardflip")rule.action=control_program::Action::hardflip;
         else if(action=="inward_heelflip")rule.action=control_program::Action::inward_heelflip;
+        else if(action=="flip_360")rule.action=control_program::Action::flip_360;
         else if(action=="varial_kickflip")rule.action=control_program::Action::varial_kickflip;
         else if(action=="varial_heelflip")rule.action=control_program::Action::varial_heelflip;
         else if(action=="rail_align")rule.action=control_program::Action::rail_align;
@@ -283,6 +284,14 @@ int configure(lua_State* L) {
             const auto direction=integer(L,-1,9,"terminal direction");
             if(direction==5)luaL_error(L,"terminal direction is zero or a direction code");
             rule.direction=static_cast<std::int16_t>(direction);
+        }
+        lua_pop(L,1);
+        lua_getfield(L,row,"modifier");
+        if(!lua_isnil(L,-1)) {
+            const auto button=integer(L,-1,15,"modifier button");
+            if(button<4 || !(definition.capture_buttons&(1u<<button)) || !control_program::flip_identity(rule.action))
+                luaL_error(L,"a flip modifier requires a captured button");
+            rule.modifier=static_cast<unsigned>(button);
         }
         lua_pop(L,1);
         rule.after_release=boolean_field(L,row,"after_release");
