@@ -3648,7 +3648,7 @@ int main(){
         auto flip=definition().rules[0];flip.pattern.window_ms=300;
         if(tre) {
             value.capture_buttons|=0x80;
-            flip.action=program::Action::flip_360;flip.direction=1;flip.modifier=7;
+            flip.action=program::Action::flip_360;flip.direction=std::int16_t{1};flip.modifier=7;
         } else {flip.repeat_limit=3;flip.repeat_ms=300;flip.cancel_controls=0x3b030;}
         value.rules.push_back(flip);flip.pattern.required_tags=4;flip.after_release=true;value.rules.push_back(flip);
         auto err=program::configure("test",value,100);if(!err.empty())std::cerr<<err<<"\n";check(err.empty(),"stall setup");
