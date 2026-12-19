@@ -1649,8 +1649,9 @@ void walk_input_cases() {
     }
     configure();
     check(!poll(0x9000) && !poll(0x9000) && !poll(0),"startup holds are never walk edges");
-    check(poll(0x1000)==0x4000 && poll(0x1000)==0x4000,"fresh foot A holds native jump");
-    check(poll(0x9000)==0x8000 && !poll(0x1000),"mount supersedes jump without a second X");
+    check(!poll(0x4000) && poll(0x5000)==0x1000 && !poll(0),"foot jump is native A even with X held");
+    check(poll(0x1000)==0x1000 && poll(0x1000)==0x1000,"fresh foot A holds native jump");
+    check(poll(0x9000)==0x8000 && !poll(0x1000),"mount supersedes jump without a second jump");
     const auto mount=program::press("walk",15,0,false,now);
     check(mount && mount->sequence && mount->released && mount->origin.state==504 &&
           !program::press("walk",15,mount->sequence,true,now),"walk Y remains readable but unavailable to grind claims");
@@ -1662,7 +1663,7 @@ void walk_input_cases() {
     check(program::mask(0,gap) && gap.buttons==0 && !poll(0x8000),"physics remount revokes held Y before the next poll");
     check(!poll(0x100) && poll(0x300)==0x8000 && poll(0x300)==0x8000,"two fresh shoulders dismount");
     frame.state=504;fixture::step(++now);
-    check(!poll(0x300) && !poll(0) && poll(0x1000)==0x4000,"dismount does not auto mount");
+    check(!poll(0x300) && !poll(0) && poll(0x1000)==0x1000,"dismount does not auto mount");
     frame.state=100;fixture::step(++now);
     frame.state=504;fixture::step(++now);
     check(!poll(0x1000),"missed intermediate state still cancels foot jump");
@@ -1683,11 +1684,42 @@ void walk_input_cases() {
         check(!poll(0) && poll(0x300)==0x8000,"fresh chord dismounts from crouch or rail");
     }
     frame.rail_family=false;
+    frame.state=100;frame.mode=1;
+    for(const auto truck:{0x4000u,0x8000u}) {
+        frame.contacts=truck;
+        check(!poll(0) && !poll(0x300) && !poll(0),"short dismount waits through single-truck support");
+        frame.contacts=0xc000;
+        check(poll(0)==0x8000 && poll(0)==0x8000,"fresh mount edge after both trucks land");
+        frame.state=504;
+        check(!poll(0),"buffered dismount never remounts");
+        frame.state=100;frame.contacts=truck;
+        check(!poll(0) && !poll(0x300),"one-truck chord is deferred");
+        now+=500;frame.contacts=0xc000;
+        check(!poll(0x300) && !poll(0),"stale held chord cannot dismount");
+        frame.contacts=truck;
+        check(!poll(0x300),"new chord while balancing");
+        frame.airborne=true;
+        check(!poll(0),"air cancels dismount");
+        frame.airborne=false;frame.contacts=0xc000;
+        check(!poll(0),"landing does not replay a dismount");
+        frame.contacts=truck;
+        check(!poll(0x300),"release the manual before a held dismount");
+        frame.contacts=0xc000;
+        check(poll(0x300)==0x8000,"held chord fires after putdown");
+        now+=110;
+        check(!poll(0x300) && !poll(0),"held chord can only fire once");
+        frame.contacts=truck;
+        check(!poll(0x300),"pending dismount before loss of permission");
+        fixture::gesture_permitted=false;
+        check(!poll(0),"no permission while settling");
+        fixture::gesture_permitted=true;frame.contacts=0xc000;
+        check(!poll(0),"permission restoration cannot replay dismount");
+    }
     frame.state=300;
     check(!poll(0) && !poll(0x9300),"wipeout state has no projection");
     frame.state=504;
     for(unsigned fault=0;fault<5;++fault) {
-        check(!poll(0) && poll(0x1000)==0x4000,"walking before authority loss");
+        check(!poll(0) && poll(0x1000)==0x1000,"walking before authority loss");
         if(fault==0)program::tick(++now,false);
         if(fault==1)program::observe(0,input::PadOutput{},++now,false);
         if(fault==2)program::observe(0,std::nullopt,++now,true);
@@ -1706,7 +1738,7 @@ void walk_input_cases() {
     fixture::diagnostic_clock=now;fixture::diagnostic_active=true;
     frame=state.observe(now,{1,2,3,4,5},fixture::diagnostic_sample,{});
     configure();
-    check(!poll(0) && poll(0x1000)==0x4000,"original 504 without a board selection admits a fresh jump");
+    check(!poll(0) && poll(0x1000)==0x1000,"original 504 without a board selection admits a fresh jump");
     fixture::diagnostic_sample.crouch_mode=1;
     check(!poll(0x1000),"live mode mismatch interrupts jump");
     fixture::diagnostic_sample.crouch_mode=0;

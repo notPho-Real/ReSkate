@@ -122,26 +122,44 @@ bool captured_push_contact{};
 // mount, jump or shoulder must never gain a second meaning across a transition.
 constexpr auto offboard=game::build::v20260929::control_observation::offboard_state;
 struct WalkInput {
-    static constexpr unsigned a=0x1000,x=0x4000,y=0x8000,shoulders=0x300;
+    static constexpr unsigned a=0x1000,y=0x8000,shoulders=0x300;
     std::uint32_t state{};
     unsigned held{};
+    std::uint64_t settle_until{},pulse_until{};
+    bool dismounting() const noexcept {return settle_until || pulse_until;}
     void check(const skater_control::Frame& frame) noexcept {
-        if(!frame.valid || frame.state!=state || frame.airborne) *this={};
+        if(!frame.valid || frame.state!=state || frame.airborne || (dismounting() && frame.mode!=1)) *this={};
     }
-    void observe(const skater_control::Frame& frame,unsigned buttons,unsigned previous_buttons) noexcept {
+    void observe(const skater_control::Frame& frame,unsigned buttons,unsigned previous_buttons,std::uint64_t now) noexcept {
         check(frame);
         if(!frame.valid || frame.airborne)return;
         const bool riding=frame.state==100 || frame.state==103 ||
             (frame.rail_family && frame.state>=400 && frame.state<500);
         if(!riding && frame.state!=offboard)return;
         state=frame.state;
+        const bool chord=held==shoulders;
         held=(held | (buttons & ~previous_buttons)) & buttons & (riding?shoulders:a|y);
         // Mount takes precedence over the jump used to reach it. Releasing
-        // Y while A is still held cannot synthesize another native X edge.
+        // Y while A is still held cannot synthesize another native A edge.
         if(held&y)held&=~a;
+        // Skate ignores the Y edge during a Manual, even if the button
+        // stays held through putdown. Buffer one short chord for both trucks.
+        if(dismounting()) {
+            if((buttons & 0xf000u) || (settle_until && now>=settle_until) ||
+               (pulse_until && (now>=pulse_until || frame.contacts!=0xc000u))) {
+                *this={};return;
+            }
+            if(settle_until && frame.contacts==0xc000u) {
+                settle_until=0;pulse_until=now+100;
+            }
+        } else if(!chord && held==shoulders && state==100 && frame.mode==1 &&
+                  (frame.contacts==0x4000u || frame.contacts==0x8000u)) {
+            settle_until=now+350;
+        }
     }
     unsigned output() const noexcept {
-        if(state==offboard)return (held&y)?y:(held&a)?x:0;
+        if(state==offboard)return held&(a|y);
+        if(dismounting())return pulse_until?y:0;
         return held==shoulders?y:0;
     }
 } walk;
@@ -2097,8 +2115,14 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!baselined) {
         previous=raw;direction=digital.direction;baselined=true;return;
     }
-    if(program->definition.walk_controls)
-        walk.observe(observed.action,raw.buttons,previous.buttons);
+    if(program->definition.walk_controls) {
+        const bool pending=walk.dismounting();
+        walk.observe(observed.action,raw.buttons,previous.buttons,now);
+        if(!pending && walk.settle_until && balance && actor::permits_gesture(session,rider)) {
+            balance_until=0;
+            balance->putdown(observed.action,now);
+        }
+    }
     const auto projection=program->definition.axis_projection?program->definition.axis_projection->sample(raw):std::int16_t{0};
     const auto emit=[&](input::ControlToken token) noexcept {
         const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
@@ -2515,8 +2539,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_axes&2u)output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
-    if(program->definition.walk_controls && (captured_binding.state==offboard || walk.output())) {
-        if(walk.output() && !actor::permits_gesture(session,rider))walk={};
+    if(program->definition.walk_controls && (captured_binding.state==offboard || walk.dismounting() || walk.output())) {
+        if((walk.dismounting() || walk.output()) && !actor::permits_gesture(session,rider))walk={};
         output.buttons=static_cast<std::uint16_t>(output.buttons|walk.output());
         return true;
     }
