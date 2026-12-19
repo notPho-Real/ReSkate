@@ -8081,6 +8081,7 @@ void plugins_compile_bounded_input_programs() {
     Host host(environment, Side::client);
     dingosdk::control_program::Status receipt;
     receipt.enabled = true;
+    receipt.walk_controls = true;
     receipt.session = 9007199254740993ULL;
     receipt.last_sequence = UINT64_MAX;
     receipt.last_input_at = 1234;receipt.activation_cursor=9007199254740991ULL;receipt.decision_dependency=UINT64_MAX;
@@ -8119,12 +8120,19 @@ void plugins_compile_bounded_input_programs() {
         TestEnvironment motion_environment;Host motion_host(motion_environment,Side::client);
         motion_host.apply({script("motion_program",definition+R"(
             local d=definition();d.observe_motion=true;d.observe_contacts=true
+            d.walk_controls=true
+            assert(not pcall(reskate.input.program,d))
+            d.capture_buttons=0xf30f
+            d.walk_controls="true"
+            assert(not pcall(reskate.input.program,d))
+            d.walk_controls=true
             assert(reskate.input.program(d))
             d.observe_contacts="true";assert(not pcall(reskate.input.program,d))
             d.observe_contacts=true;d.observe_motion="true";assert(not pcall(reskate.input.program,d))
         )",R"("input.write","skater.control","input","skater.read","events.physics","events.physics.geometry")")});
         running(motion_host,"motion_program",motion_environment);
         check(motion_environment.fake.input_program_writes==1 && motion_environment.fake.input_program &&
+            motion_environment.fake.input_program->walk_controls &&
             motion_environment.fake.input_program->observe_motion && motion_environment.fake.input_program->observe_contacts,
             "motion and contact opt-ins reach the typed native definition");
     }
@@ -8232,7 +8240,7 @@ void plugins_compile_bounded_input_programs() {
         assert(reskate.input.program(definition()))
         local s = reskate.input.program_status()
         assert(s.activation_cursor=="9007199254740991" and s.decision_dependency=="18446744073709551615")
-        assert(s.enabled and s.session == "9007199254740993")
+        assert(s.enabled and s.walk_controls and s.session == "9007199254740993")
         assert(s.input_sequence == "18446744073709551615" and s.input_at == 1234)
         assert(s.action_ticket == "9007199254740995" and s.delivery == "requested")
         assert(s.gesture_delivery=="releasing" and s.gesture_id==16)

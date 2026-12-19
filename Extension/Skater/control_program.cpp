@@ -7,6 +7,7 @@
 #include "trick_gestures.h"
 #include "skater_physics.h"
 #include "native_contacts.h"
+#include "Engine/Game/Build/20260929/control_observation.h"
 #include "Engine/Game/Skater/jump_continuity.h"
 #include "Engine/Game/Skater/push_contact.h"
 #include "Engine/Game/Skater/rail_input.h"
@@ -117,6 +118,33 @@ Capture captured{};
 skater_control::Frame captured_binding{};
 // Same original capture as the output packet; never repoll older native history in mask().
 bool captured_push_contact{};
+// Keep physical provenance independent of projection. In particular, a held
+// mount, jump or shoulder must never gain a second meaning across a transition.
+constexpr auto offboard=game::build::v20260929::control_observation::offboard_state;
+struct WalkInput {
+    static constexpr unsigned a=0x1000,x=0x4000,y=0x8000,shoulders=0x300;
+    std::uint32_t state{};
+    unsigned held{};
+    void check(const skater_control::Frame& frame) noexcept {
+        if(!frame.valid || frame.state!=state || frame.airborne) *this={};
+    }
+    void observe(const skater_control::Frame& frame,unsigned buttons,unsigned previous_buttons) noexcept {
+        check(frame);
+        if(!frame.valid || frame.airborne)return;
+        const bool riding=frame.state==100 || frame.state==103 ||
+            (frame.rail_family && frame.state>=400 && frame.state<500);
+        if(!riding && frame.state!=offboard)return;
+        state=frame.state;
+        held=(held | (buttons & ~previous_buttons)) & buttons & (riding?shoulders:a|y);
+        // Mount takes precedence over the jump used to reach it. Releasing
+        // Y while A is still held cannot synthesize another native X edge.
+        if(held&y)held&=~a;
+    }
+    unsigned output() const noexcept {
+        if(state==offboard)return (held&y)?y:(held&a)?x:0;
+        return held==shoulders?y:0;
+    }
+} walk;
 struct AirStickHold {
     std::uint64_t sequence{},prepared_at{},flight{};
     skater_control::Frame origin{};
@@ -590,13 +618,17 @@ void clear_locked(const char* why="native input was released") noexcept {
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
     program.reset();plugin.clear();reservation=session=ticket=0;rider={};rider_generation=0;
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=false;reset_push();
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=false;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
 }
 bool current_locked() noexcept {
     return program && input::pad_outputs().owns(plugin,program->definition.controller,reservation);
+}
+const char* reservation_loss_locked() noexcept {
+    return input::pad_outputs().was_blocked(program->definition.controller,reservation)
+        ? "original controller input is no longer permitted" : "native controller output reservation was lost";
 }
 const char* rider_refusal(const skater_control::Frame& observed,const NoBailSkater& owner,
         const char* unavailable=nullptr) noexcept {
@@ -743,6 +775,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // a new owner nor advances playback for a second time.
     check_pending_sticks(current,current.sampled_at,true);
     check_pending_rail_launch(current,current.sampled_at,true);
+    walk.check(current);
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
@@ -835,6 +868,13 @@ void physics_step(const control_observer::Observation& observation) noexcept {
 }
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {
     if(owner.empty() || owner.size()>128 || definition.controller>3)return "invalid input program owner or controller";
+    if(definition.walk_controls) {
+        for(const unsigned control:{8u,9u,12u,14u,15u}) {
+            if(!(definition.capture_buttons&(1u<<control)) ||
+               std::find(definition.control_order.begin(),definition.control_order.end(),control)==definition.control_order.end())
+                return "walking requires captured LB, RB, A, X and Y";
+        }
+    }
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
     if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
         return "supported turns require bounded turn and balance policies";
@@ -1065,10 +1105,11 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};captured_binding={};captured_push_contact=false;reset_push();
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};captured_binding={};captured_push_contact=false;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
+    progress.walk_controls=program->definition.walk_controls;
     progress.activation_cursor=journal.tail_cursor().after;
     const auto physics=physics_history.tail_cursor();
     progress.physics_cursor={session,physics.epoch,physics.after};
@@ -1089,7 +1130,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     std::lock_guard lock(mutex);
     if(!program)return;
     if(!permitted){clear_locked("native gameplay input is no longer permitted");return;}
-    if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
+    if(!current_locked()){clear_locked(reservation_loss_locked());return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
     check_pending_observation(observed,now);
@@ -1122,6 +1163,10 @@ std::optional<Status> status(std::string_view owner,std::string* why) noexcept {
     if(why)why->clear();
     if(!program || plugin!=owner) {
         if(why && !program && revoked_plugin==owner && revocation)*why=revocation;
+        return std::nullopt;
+    }
+    if(!current_locked()) {
+        if(why)*why=reservation_loss_locked();
         return std::nullopt;
     }
     auto result=progress;
@@ -1892,6 +1937,7 @@ void check_pending_sticks(const skater_control::Frame& current,std::uint64_t now
     }
 }
 void check_pending_observation(const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
+    walk.check(observed.action);
     check_pending_sticks(observed.action,now);
     check_pending_rail_launch(observed.action,now);
     if(pending_rail_launch.match && !observed.action.valid &&
@@ -2023,7 +2069,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!program || controller!=program->definition.controller)return;
     if(!permitted){clear_locked("original controller input is no longer permitted");return;}
     if(!physical){clear_locked("original controller input became unavailable");return;}
-    if(!current_locked()){clear_locked("native controller output reservation was lost");return;}
+    if(!current_locked()){clear_locked(reservation_loss_locked());return;}
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
     gesture_observation_current=observed.action.valid;
@@ -2051,6 +2097,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!baselined) {
         previous=raw;direction=digital.direction;baselined=true;return;
     }
+    if(program->definition.walk_controls)
+        walk.observe(observed.action,raw.buttons,previous.buttons);
     const auto projection=program->definition.axis_projection?program->definition.axis_projection->sample(raw):std::int16_t{0};
     const auto emit=[&](input::ControlToken token) noexcept {
         const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
@@ -2059,6 +2107,13 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const auto pop=retired_native_pop(observed.action,owner_now,now);
         journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,pop},now);
         const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
+        // Preserve raw edges for read-only observers, but never offer a foot
+        // press to grounded rules (including Y rail alignment) or later claims.
+        if(program->definition.walk_controls && (observed.binding.state==offboard ||
+           (walk.held==WalkInput::shoulders && (control==8 || control==9)))) {
+            const std::array footprint{sequence};
+            (void)journal.consume(footprint,2);
+        }
 #if defined(DINGOSDK_DEV_TOOLS)
         if(token.edge==input::ControlEdge::press)report_rejected_edge(control,sequence,now,observed);
 #endif
@@ -2460,6 +2515,11 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_axes&2u)output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
+    if(program->definition.walk_controls && (captured_binding.state==offboard || walk.output())) {
+        if(walk.output() && !actor::permits_gesture(session,rider))walk={};
+        output.buttons=static_cast<std::uint16_t>(output.buttons|walk.output());
+        return true;
+    }
     apply_air_sticks(output);
     check_pending_rail_launch(captured.origin,physical_at);
     if(push_until && physical_at<push_until && captured.push_permitted &&

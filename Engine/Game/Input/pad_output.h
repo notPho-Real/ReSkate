@@ -36,7 +36,11 @@ public:
         // Never replay an old gesture after a menu closes or focus returns.
         if (!allowed) {
             for (auto& lease : leases_) lease = {};
-            for (auto& reservation : reservations_) reservation = {};
+            for (std::size_t i = 0; i < reservations_.size(); ++i) {
+                auto& slot = reservations_[i];
+                if (slot.serial) blocked_[i] = slot.serial;
+                slot = {};
+            }
             return std::nullopt;
         }
         if (controller > playstation) return std::nullopt;
@@ -70,6 +74,12 @@ public:
         const auto& reservation=reservations_[controller];
         return reservation.serial==serial && reservation.owner==owner;
     }
+    // Record only why an exact reservation ended. No press or output
+    // survives focus loss. Serial numbers are unique and never reused.
+    bool was_blocked(unsigned controller, std::uint64_t serial) {
+        std::lock_guard lock(mutex_);
+        return serial && controller < blocked_.size() && blocked_[controller] == serial;
+    }
     void release_reservation(std::string_view owner,unsigned controller,std::uint64_t serial) {
         if(!serial || controller>playstation)return;
         std::lock_guard lock(mutex_);
@@ -87,6 +97,7 @@ private:
     std::array<Lease, 5> leases_{};
     struct Reservation {std::string owner;std::uint64_t serial{};};
     std::array<Reservation,5> reservations_{};
+    std::array<std::uint64_t, 5> blocked_{};
     std::uint64_t next_reservation_{};
 };
 inline PadOutputs& pad_outputs() { static auto* value = new PadOutputs; return *value; }

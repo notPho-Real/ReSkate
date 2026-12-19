@@ -147,6 +147,13 @@ int configure(lua_State* L) {
     lua_pop(L,1);
     definition.observe_motion=boolean_field(L,1,"observe_motion");
     definition.observe_contacts=boolean_field(L,1,"observe_contacts");
+    definition.walk_controls=boolean_field(L,1,"walk_controls");
+    if(definition.walk_controls) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        if((definition.capture_buttons&0xd300u)!=0xd300u)
+            luaL_error(L,"walking controls require A, X, Y and both shoulders");
+    }
     if(definition.observe_motion || definition.observe_contacts) {
         need(L,plugin,"input","reskate.input.program");
         need(L,plugin,"skater.read","reskate.input.program");
@@ -916,6 +923,7 @@ int status(lua_State* L) {
     const auto value=game_of(plugin).input_program_status(plugin.id(),&why);
     if(!value){lua_pushnil(L);if(why.empty())lua_pushnil(L);else lua_pushlstring(L,why.data(),why.size());return 2;}
     lua_createtable(L,0,9);
+    field_bool(L,"walk_controls",value->walk_controls);
     field_bool(L,"enabled",value->enabled);identity(L,"session",value->session);
     identity(L,"samples",value->samples);identity(L,"matches",value->matches);identity(L,"requests",value->requests);
     identity(L,"input_sequence",value->last_sequence);field_number(L,"input_at",static_cast<double>(value->last_input_at));

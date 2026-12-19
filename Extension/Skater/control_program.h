@@ -90,6 +90,7 @@ struct Definition {
     std::uint8_t capture_axes{}; // Left X/Y, right X/Y; original observations remain intact.
     std::vector<Rule> rules;
     std::vector<AirStickBinding> air_sticks; // At most eight; no overlapping source rules.
+    bool walk_controls{}; // Captured A -> native X, Y -> mount on foot, LB+RB -> dismount.
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };
@@ -109,6 +110,7 @@ struct Status {
     StepCursor physics_cursor{}; // Original activation boundary, never advanced by reads.
     skater_control::BalanceReceipt balance{};
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
+    bool walk_controls{};
 };
 struct Capture {
     bool known{};

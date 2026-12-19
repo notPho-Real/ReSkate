@@ -968,7 +968,7 @@ void air_motion_cases() {
         check(program::queue_prepared_motion("flight",request,prepared_parameters(),120).empty(),
             "the same original input queues within both independent deadlines");
     }
-    for(unsigned fault=0;fault<8;++fault) {
+    for(unsigned fault=0;fault<12;++fault) {
         (void)prepare();
         const char* expected{};
         if(fault==0){program::tick(121,false);expected="native gameplay input is no longer permitted";}
@@ -982,6 +982,23 @@ void air_motion_cases() {
             fixture::binding_refusal=expected="native physics owner publication expired";
             if(fault==6)program::tick(121,true);
             else program::observe(0,neutral,121,true);
+        }
+        if(fault>=8) {
+            // A secondary poll can revoke the selected slot during an
+            // overlay, before the client observes gameplay focus again.
+            if(fault==11)input::pad_outputs().release("flight");
+            else {
+                (void)input::pad_outputs().read(1,121,false);
+                (void)input::pad_outputs().read(1,122,false);
+            }
+            expected=fault==11?"native controller output reservation was lost":
+                "original controller input is no longer permitted";
+            if(fault==10) {
+                std::string reason;
+                check(!program::status("flight",&reason) && reason==expected,"status before client maintenance");
+            }
+            if(fault==9)program::observe(0,neutral,123,true);
+            else program::tick(123,true);
         }
         std::string why;
         check(!program::status("flight",&why) && why==expected,"program retains its exact ownership-loss reason");
@@ -1596,7 +1613,112 @@ void rail_mode_witness_cases() {
     fixture::catalog=saved;
 }
 }
+namespace {
+void walk_input_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    fixture::reset_frame();
+    auto& frame=fixture::observed;
+    frame.state=504;frame.airborne=false;frame.flip_id=-1;
+    auto d=definition();
+    d.capture_buttons=0xf30f;d.control_order={14,15,12,8,9,16,17};
+    auto rail=d.rules.front();
+    rail.action=program::Action::rail_align;rail.pattern.steps[0].code=15;
+    rail.pattern.required_tags=2;rail.after_release=true;
+    d.rules.push_back(rail);
+    std::uint64_t now=100;
+    const auto poll=[&](unsigned buttons) {
+        input::PadOutput pad{};
+        pad.buttons=static_cast<std::uint16_t>(buttons|0x10u);pad.left_x=9000;
+        program::observe(0,pad,++now,true);
+        check(program::mask(0,pad) && pad.left_x==9000 && (pad.buttons&0x10u),
+            "walk preserves unrelated buttons and steering");
+        return pad.buttons&~0x10u;
+    };
+    const auto configure=[&] {
+        check(program::configure("walk",d,now).empty(),"walk layout acquired");
+        const auto status=program::status("walk");
+        check(status && status->walk_controls==d.walk_controls,"walk support reported accurately");
+    };
+    configure();
+    check(!poll(0) && !poll(0x1000) && !poll(0x300),"walk projection is opt in");
+    d.walk_controls=true;
+    for(const unsigned control:{8u,9u,12u,14u,15u}) {
+        auto missing=d;missing.capture_buttons&=~(1u<<control);
+        check(!program::configure("walk",missing,now).empty(),"walk cannot use uncaptured buttons");
+    }
+    configure();
+    check(!poll(0x9000) && !poll(0x9000) && !poll(0),"startup holds are never walk edges");
+    check(poll(0x1000)==0x4000 && poll(0x1000)==0x4000,"fresh foot A holds native jump");
+    check(poll(0x9000)==0x8000 && !poll(0x1000),"mount supersedes jump without a second X");
+    const auto mount=program::press("walk",15,0,false,now);
+    check(mount && mount->sequence && mount->released && mount->origin.state==504 &&
+          !program::press("walk",15,mount->sequence,true,now),"walk Y remains readable but unavailable to grind claims");
+    check(!poll(0x4000) && !poll(0x300) && !poll(0) && poll(0x8000)==0x8000,
+          "only physical A and Y are mapped on foot");
+    check(program::status("walk")->matches==0,"no grounded rail action for foot Y");
+    frame.state=100;fixture::step(++now);
+    input::PadOutput gap{};
+    check(program::mask(0,gap) && gap.buttons==0 && !poll(0x8000),"physics remount revokes held Y before the next poll");
+    check(!poll(0x100) && poll(0x300)==0x8000 && poll(0x300)==0x8000,"two fresh shoulders dismount");
+    frame.state=504;fixture::step(++now);
+    check(!poll(0x300) && !poll(0) && poll(0x1000)==0x4000,"dismount does not auto mount");
+    frame.state=100;fixture::step(++now);
+    frame.state=504;fixture::step(++now);
+    check(!poll(0x1000),"missed intermediate state still cancels foot jump");
+    fixture::action_published=false;
+    check(!poll(0x8000),"transport evidence alone cannot authorize a mount");
+    fixture::action_published=true;
+    check(!poll(0x8000) && !poll(0) && poll(0x8000)==0x8000,"late correlation needs a new physical edge");
+    fixture::gesture_permitted=false;
+    check(!poll(0x8000),"gesture guard cancels mount");
+    fixture::gesture_permitted=true;
+    check(!poll(0x8000),"mount cannot resurrect after gesture denial");
+    frame.state=201;frame.airborne=true;
+    check(!poll(0) && !poll(0x300),"airborne shoulders never dismount");
+    frame.state=100;frame.airborne=false;
+    check(!poll(0x300) && !poll(0x100) && !poll(0x300),"airborne shoulder cannot help a later dismount");
+    for(const auto riding:{103u,401u}) {
+        frame.state=riding;frame.rail_family=riding==401;
+        check(!poll(0) && poll(0x300)==0x8000,"fresh chord dismounts from crouch or rail");
+    }
+    frame.rail_family=false;
+    frame.state=300;
+    check(!poll(0) && !poll(0x9300),"wipeout state has no projection");
+    frame.state=504;
+    for(unsigned fault=0;fault<5;++fault) {
+        check(!poll(0) && poll(0x1000)==0x4000,"walking before authority loss");
+        if(fault==0)program::tick(++now,false);
+        if(fault==1)program::observe(0,input::PadOutput{},++now,false);
+        if(fault==2)program::observe(0,std::nullopt,++now,true);
+        if(fault==3){++frame.owner_generation;program::tick(++now,true);}
+        if(fault==4)fixture::step(++now,60,true);
+        input::PadOutput pad{};
+        check(!program::mask(0,pad) && !pad.buttons,"menu, focus, device, owner or wipeout revokes walking");
+        configure();
+        check(!poll(0x1000) && !poll(0x1000),"new owner cannot inherit held walking controls");
+    }
+    program::cancel_all();
+    // Exercise real frame correlation, including a live mode mismatch and
+    // a state change visible to the client before the physics callback.
+    skater_control::State state;
+    fixture::diagnostic_sample={true,504,0,{}};
+    fixture::diagnostic_clock=now;fixture::diagnostic_active=true;
+    frame=state.observe(now,{1,2,3,4,5},fixture::diagnostic_sample,{});
+    configure();
+    check(!poll(0) && poll(0x1000)==0x4000,"original 504 without a board selection admits a fresh jump");
+    fixture::diagnostic_sample.crouch_mode=1;
+    check(!poll(0x1000),"live mode mismatch interrupts jump");
+    fixture::diagnostic_sample.crouch_mode=0;
+    check(!poll(0x1000) && poll(0x8000)==0x8000,"foot input needs a new edge after mismatch");
+    fixture::diagnostic_sample.state=100;
+    check(!poll(0x8000),"client remount immediately ends projected Y");
+    fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
+    program::cancel_all();
+}
+}
 int main(){
+    walk_input_cases();
     pending_shoulder_successor_cases();
     rail_mode_witness_cases();
     using namespace dingosdk;
