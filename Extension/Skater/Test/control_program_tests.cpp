@@ -1689,7 +1689,9 @@ void walk_input_cases() {
         frame.contacts=truck;
         check(!poll(0) && !poll(0x300) && !poll(0),"short dismount waits through single-truck support");
         frame.contacts=0xc000;
-        check(poll(0)==0x8000 && poll(0)==0x8000,"fresh mount edge after both trucks land");
+        check(!poll(0),"first contact can still be part of the putdown");
+        now+=67;fixture::step(now);
+        check(poll(0)==0x8000 && poll(0)==0x8000,"fresh mount edge after both trucks settle");
         frame.state=504;
         check(!poll(0),"buffered dismount never remounts");
         frame.state=100;frame.contacts=truck;
@@ -1705,8 +1707,12 @@ void walk_input_cases() {
         frame.contacts=truck;
         check(!poll(0x300),"release the manual before a held dismount");
         frame.contacts=0xc000;
+        check(!poll(0x300),"held chord waits through putdown");
+        now+=67;fixture::step(now);
         check(poll(0x300)==0x8000,"held chord fires after putdown");
         now+=110;
+        check(poll(0x300)==0x8000,"one continuous press through slow input delivery");
+        now+=100;
         check(!poll(0x300) && !poll(0),"held chord can only fire once");
         frame.contacts=truck;
         check(!poll(0x300),"pending dismount before loss of permission");
@@ -1745,6 +1751,29 @@ void walk_input_cases() {
     check(!poll(0x1000) && poll(0x8000)==0x8000,"foot input needs a new edge after mismatch");
     fixture::diagnostic_sample.state=100;
     check(!poll(0x8000),"client remount immediately ends projected Y");
+    program::cancel_all();
+    for(const auto truck:{0x4000u,0x8000u}) {
+        for(unsigned fault=0;fault<4;++fault) {
+            auto& live=fixture::diagnostic_sample;
+            live={true,100,1,{}};live.words[1]=truck;
+            const auto publish=[&] {
+                fixture::diagnostic_clock=now;
+                frame=state.observe(now,{1,2,3,4,5},live,{});
+            };
+            publish();configure();
+            check(!poll(0) && !poll(0x300),"one-truck dismount has no Y yet");
+            live.words[1]=0xc000;
+            if(fault==1)live.state=201;
+            if(fault==2)live.crouch_mode=2;
+            check(!poll(fault==3?0x1000u:0u),"client leads physics without any action authority");
+            live.state=100;live.crouch_mode=1;
+            now+=32;publish();
+            check(!poll(0),"new contact waits for a stable observation");
+            now+=67;publish();
+            check(poll(0)==(fault?0u:0x8000u),"only an uninterrupted contact handoff preserves dismount");
+            program::cancel_all();
+        }
+    }
     fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
     program::cancel_all();
 }

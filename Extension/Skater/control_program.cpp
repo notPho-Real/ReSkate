@@ -125,12 +125,22 @@ struct WalkInput {
     static constexpr unsigned a=0x1000,y=0x8000,shoulders=0x300;
     std::uint32_t state{};
     unsigned held{};
-    std::uint64_t settle_until{},pulse_until{};
+    std::uint64_t settle_until{},pulse_until{},contact_at{},contact_step{};
     bool dismounting() const noexcept {return settle_until || pulse_until;}
     void check(const skater_control::Frame& frame) noexcept {
         if(!frame.valid || frame.state!=state || frame.airborne || (dismounting() && frame.mode!=1)) *this={};
     }
-    void observe(const skater_control::Frame& frame,unsigned buttons,unsigned previous_buttons,std::uint64_t now) noexcept {
+    // During putdown the live wheel bits can lead the original physics
+    // callback. Retain only the neutral wait, never emit from a mismatch.
+    bool contact_gap(const control_observer::ControlFrames& observed,std::uint64_t now) const noexcept {
+        return settle_until && now<settle_until && !observed.action.valid &&
+            observed.correlation.mismatches==skater_control::Correlation::contacts_changed &&
+            observed.binding.state==100 && observed.binding.mode==1 &&
+            (observed.live.words[1]&0xc000u)==0xc000u;
+    }
+    void observe(const control_observer::ControlFrames& observed,unsigned buttons,unsigned previous_buttons,std::uint64_t now) noexcept {
+        if(contact_gap(observed,now) && !(buttons&0xf000u))return;
+        const auto& frame=observed.action;
         check(frame);
         if(!frame.valid || frame.airborne)return;
         const bool riding=frame.state==100 || frame.state==103 ||
@@ -149,12 +159,18 @@ struct WalkInput {
                (pulse_until && (now>=pulse_until || frame.contacts!=0xc000u))) {
                 *this={};return;
             }
-            if(settle_until && frame.contacts==0xc000u) {
-                settle_until=0;pulse_until=now+100;
+            // The first two-truck frame can still be in the Manual exit.
+            // Require a later physics step and send one sustained press.
+            if(settle_until) {
+                if(frame.contacts!=0xc000u)contact_at=0;
+                else if(!contact_at) {contact_at=now;contact_step=frame.physics_step;}
+                else if(frame.physics_step>contact_step && now-contact_at>=50) {
+                    settle_until=0;pulse_until=now+200;
+                }
             }
         } else if(!chord && held==shoulders && state==100 && frame.mode==1 &&
                   (frame.contacts==0x4000u || frame.contacts==0x8000u)) {
-            settle_until=now+350;
+            settle_until=now+450;
         }
     }
     unsigned output() const noexcept {
@@ -1955,7 +1971,7 @@ void check_pending_sticks(const skater_control::Frame& current,std::uint64_t now
     }
 }
 void check_pending_observation(const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
-    walk.check(observed.action);
+    if(!walk.contact_gap(observed,now))walk.check(observed.action);
     check_pending_sticks(observed.action,now);
     check_pending_rail_launch(observed.action,now);
     if(pending_rail_launch.match && !observed.action.valid &&
@@ -2117,7 +2133,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     }
     if(program->definition.walk_controls) {
         const bool pending=walk.dismounting();
-        walk.observe(observed.action,raw.buttons,previous.buttons,now);
+        walk.observe(observed,raw.buttons,previous.buttons,now);
         if(!pending && walk.settle_until && balance && actor::permits_gesture(session,rider)) {
             balance_until=0;
             balance->putdown(observed.action,now);
