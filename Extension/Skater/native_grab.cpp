@@ -83,7 +83,7 @@ const contract::GrabActorAsset& grab_actor_asset(unsigned index) noexcept {
         contract::footer_entry_actors[index-contract::actor_assets.size()].actor;
 }
 struct Written {std::uintptr_t at{};std::uint32_t previous{},value{};unsigned size{};};
-struct Actor {std::uintptr_t object{};float before{},after{},delta{};std::uint64_t advanced_at{};bool initialized{},missing_initialization_reported{},reported{};};
+struct Actor {std::uintptr_t object{};float before{},after{},delta{};std::uint64_t advanced_at{};bool initialized{},missing_initialization_reported{},reported{};std::uint64_t initialized_serial{};};
 // Observation only: distinguish a failed owner proof from a native landing.
 // Missing reads remain unknown; these fields never grant permission.
 struct OwnershipObservation {
@@ -96,7 +96,7 @@ struct OwnershipObservation {
 };
 struct Session {
     Lease lease{};NoBailSkater owner{};std::uintptr_t block{};
-    std::uint64_t episode{},serial{};
+    std::uint64_t episode{},serial{},input_sequence{};
     unsigned caller_identity{};
     Lineage lineage{};Flight air{};
     std::array<Written,4> writes{};
@@ -112,6 +112,8 @@ struct Session {
     unsigned state_recheck_reports{};
     unsigned footer_observation{0xffu};
 } session;
+Delivery evaluated_grab{};
+std::uint64_t evaluated_service{};
 // Exit actors start after the input lease has withdrawn. This separate,
 // read-only receipt retains correlation, never permission to hold an input.
 struct ExitObservation {
@@ -453,6 +455,13 @@ void acknowledge(std::uint64_t now) noexcept {
         if (session.lease.acknowledge(detail,a.delta,a.before,a.after,a.initialized,
                                     a.object && actor_index(a.object)==static_cast<int>(i),grabbing,one_footer) && !a.reported) {
             a.reported=true;session.reported=true;
+            // Keep the acknowledgment after a tap releases its lease. A
+            // reused loop from a previous request cannot prove a new grab.
+            if(session.input_sequence && a.initialized_serial==session.serial &&
+               session.air.number==session.episode && !evaluated_grab.sequence) {
+                evaluated_service=active_session.load();
+                evaluated_grab={session.owner,session.lineage,session.air,session.input_sequence,now,profile->actor_index+1};
+            }
             if(exit_observation.serial==session.serial && one_footer==exit_observation.footer)
                 exit_observation.entered=true;
             const auto board=pointer(pointer(session.owner.core+contract::core_board_holder)+contract::board_holder_physics);
@@ -517,7 +526,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
         if (session.serial==occurrence && valid() && actor_index(actor)==index &&
             read(actor+contract::actor_duration,duration) && std::isfinite(duration) && duration>0 && duration<10000) {
             const bool reported=session.actors[index].reported;
-            session.actors[index]={actor,0,0,0,0,true,false,reported};
+            session.actors[index]={actor,0,0,0,0,true,false,reported,occurrence};
             if(const auto* profile=actor_profile(static_cast<unsigned>(index)))logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB INIT: serial={} episode={} detail={} actor={} actor_asset={} duration={}.",
                 occurrence,session.episode,profile->detail,actor,grab_actor_asset(static_cast<unsigned>(index)).name,duration);
@@ -663,6 +672,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
         (!valid() || !session.lease.intent(GetTickCount64()) || !retarget_observation().eligible(session.lease.selected()))) return false;
     if (!session.serial) {session.owner=owner;session.block=block;session.episode=episode;}
     session.serial=++serial;session.reported=false;session.caller_identity=physical.semantic;
+    session.input_sequence=physical.input_sequence;evaluated_grab={};
     for (auto& actor:session.actors) actor.reported=false;
     // A previous requested pose cannot lend its Into receipt to this request.
     for(std::size_t i=pose_actor_end;i<grab_actor_count;++i)session.actors[i]={};
@@ -729,7 +739,7 @@ static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std:
     if(!observed.valid || (observed.state_known && observed.in_fingerflip) || !session.finger.start(*session.lease.selected(),
         session.lease.acknowledged() || source_into>=0,source,id,steps,now,tick,mirror))return false;
     session.lease.begin_transition();
-    session.serial=++serial;
+    session.serial=++serial;session.input_sequence=0;
     for(std::size_t i=grab_actor_count;i<session.actors.size();++i)session.actors[i]={};
     restore();refresh_finger_settings(now);
     if(source_into>=0) {
@@ -810,6 +820,10 @@ bool start(std::uintptr_t base,Observers required) noexcept {
     if(!settings::native_boolean_read().attach(&finger_setting_read)) {rollback();return false;}
     hooks_ready.store(true);return true;
 }
+static Delivery delivery_impl(std::uint64_t service) noexcept {
+    std::lock_guard lock(mutex);
+    return evaluated_service==service && gameplay_allowed.load() && assets_ready.load()?evaluated_grab:Delivery{};
+}
 std::uint64_t acquire_session() noexcept {
     std::lock_guard lock(session_mutex);
     if(active_session.load() || next_session==UINT64_MAX)return 0;
@@ -848,6 +862,10 @@ bool fingerflip(std::uint64_t service,const NoBailSkater& owner,std::uint64_t ep
 Control controls(std::uint64_t service,const NoBailSkater& owner,std::uint64_t episode,std::uint64_t tick) noexcept {
     std::lock_guard lock(session_mutex);
     return service && service==active_session.load()?controls_impl(owner,episode,tick):Control{};
+}
+Delivery delivery(std::uint64_t service) noexcept {
+    std::lock_guard lock(session_mutex);
+    return service && service==active_session.load()?delivery_impl(service):Delivery{};
 }
 bool continues(std::uint64_t service,const NoBailSkater& owner,std::uint64_t episode,Lineage origin,Flight air) noexcept {
     std::lock_guard lock(session_mutex);

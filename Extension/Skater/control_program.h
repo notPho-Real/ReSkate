@@ -150,6 +150,8 @@ struct PhysicsStep {
     // A rail exit can retain the pop selector even after a new controller
     // has committed and advanced. Never replace the observed selector.
     std::int32_t rail_flip{-1};
+    std::int32_t air_flip{-1}; // Ordinary pop, never authorizes a rail exit.
+    unsigned air_grab{}; // One-based native grab profile, including one-foot variants.
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };

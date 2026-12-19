@@ -17,6 +17,7 @@ bool backend_permitted{};
 unsigned ticks{},cancels{},effects{};
 Observers installed{};
 bool available_impl() noexcept{return backend_permitted;}
+Delivery delivery_impl(std::uint64_t) noexcept{++effects;Delivery receipt;receipt.profile=1;return receipt;}
 void cancel_impl() noexcept{++cancels;}
 void maintain(bool value) noexcept{++ticks;backend_permitted=value;if(!value)cancel_impl();}
 void refresh_impl(const NoBailSkater&,std::uint64_t,bool,bool) noexcept{++effects;}
@@ -81,7 +82,8 @@ int main(){
         check(service::fingerflip(token,owner,4,2,{},8,false)==accepted,"fingerflip scoped");
         check((service::controls(token,owner,4).hands!=0)==accepted,"output scoped");
         check(service::continues(token,owner,4,{},{})==accepted,"continuation scoped");
-        check(service::effects==count+(accepted?5u:0u),"foreign input never reaches native implementations");
+        check((service::delivery(token).profile==1)==accepted,"only the service owner can inspect a confirmed grab");
+        check(service::effects==count+(accepted?6u:0u),"foreign input never reaches native implementations");
     };
     exercise(0,false);exercise(first+1,false);exercise(first,true);
     auto count=service::ticks;

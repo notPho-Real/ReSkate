@@ -276,9 +276,9 @@ bool same_grab_flight(const skater_control::Frame& a,const skater_control::Frame
         a.airborne_episode==b.airborne_episode && a.air_departure==b.air_departure &&
         a.stance_and_push==b.stance_and_push;
 }
-// Bind the native evaluation to the exact actor requested off this rail.
+// Bind the native evaluation to the exact actor requested in this flight.
 // An initialized ticket can outlive contact, so the ticket alone is insufficient.
-struct RailExit {
+struct FlipReceipt {
     skater_control::Frame origin{};
     std::uint64_t serial{};
     int selection{-1};
@@ -296,7 +296,7 @@ struct RailExit {
            receipt.initialized_at<origin.sampled_at || receipt.initialized_at>current.sampled_at)return -1;
         return selection;
     }
-} rail_exit;
+} rail_exit,air_flip;
 std::uint32_t retired_rail_controls{};
 bool retired_rail_live() noexcept;
 bool grab_conflict(std::uint32_t mask) noexcept {
@@ -673,7 +673,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
-    program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};rider={};rider_generation=0;
+    program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=false;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
@@ -869,6 +869,20 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(rail_exit.serial) {
         if(!rail_exit.matches(current))rail_exit={};
         else if(current.state==201 && !current.contacts)interval.rail_flip=rail_exit.initialized(current);
+    }
+    if(air_flip.serial) {
+        if(!air_flip.matches(current))air_flip={};
+        else if(current.state==201 && !current.contacts)interval.air_flip=air_flip.initialized(current);
+    }
+    if(grab_input.active && current.state==201 && !current.contacts) {
+        const auto& origin=grab_input.origin;
+        const auto receipt=grabs::delivery(grab_service);
+        if(receipt.owner==rider && receipt.sequence && receipt.sequence==grab_input.sequence &&
+           receipt.lineage==grabs::Lineage{origin.owner_generation,origin.contact_generation,origin.action_generation} &&
+           receipt.air==grabs::Flight{origin.airborne_episode,origin.air_departure} &&
+           receipt.evaluated_at>=grab_input.pressed_at && receipt.evaluated_at>=origin.sampled_at &&
+           receipt.evaluated_at<=current.sampled_at && receipt.profile<=grabs::profiles.size())
+            interval.air_grab=receipt.profile;
     }
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
@@ -1174,7 +1188,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;captured={};captured_binding={};captured_push_contact=false;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=false;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -2577,9 +2591,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         current.owner_generation==gesture_origin.owner_generation &&
         current.airborne_episode==gesture_origin.airborne_episode+1 && current.air_departure==gesture_origin.air_departure;
     ticket=actor::arm(session,rider,rail_followup);
-    rail_exit={};
+    rail_exit={};air_flip={};
     if(ticket && actor::request(rider,ticket,id)) {
         if(rail_followup)rail_exit={current,ticket,id};
+        else air_flip={current,ticket,id};
         ++progress.requests;cancel_repeat();
         if(rule.repeat_limit>1 && pop_id==1 && (id==2 || id==3)) {
             repeat_input.lineage=current;repeat_input.origin=origin;repeat_input.control=original->token;

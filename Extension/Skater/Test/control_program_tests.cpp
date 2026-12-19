@@ -236,6 +236,7 @@ bool ready=true,permitted{},holding{};
 unsigned requests{},cancellations{},refreshes{};
 const Profile* selected{};
 Request last_request{};
+Delivery evaluated{};
 }
 std::uint64_t acquire_session() noexcept {if(owned)return 0;return owned=++next;}
 void release_session(std::uint64_t value) noexcept {
@@ -251,8 +252,9 @@ void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,boo
 }
 bool request(std::uint64_t value,const NoBailSkater&,std::uint64_t,const Request& physical,const Profile* profile,bool held) noexcept {
     if(!available(value) || !profile)return false;
-    ++requests;selected=profile;last_request=physical;holding=held;return true;
+    ++requests;selected=profile;last_request=physical;holding=held;evaluated={};return true;
 }
+Delivery delivery(std::uint64_t value) noexcept {return available(value)?evaluated:Delivery{};}
 bool continues(std::uint64_t value,const NoBailSkater& owner,std::uint64_t episode,Lineage lineage,Flight air) noexcept {
     return available(value) && holding && selected && owner==fixture::rider &&
         episode==last_request.air_episode.number && air==last_request.air_episode &&
@@ -3418,6 +3420,22 @@ int main(){
         auto changed=pressed;changed.left_x=changed.left_y=0;changed.buttons=0x4000;
         program::observe(0,changed,102,true);
         check(fixture::requests==before+1,"a held X or later direction cannot replay or substitute another native flip");
+        const auto subscribe=program::steps("test",std::nullopt,102);
+        check(subscribe.has_value(),"subscribe before ordinary actor evaluation");
+        const auto serial=fixture::next_ticket;
+        check(fixture::delivery.intent(serial,103) && fixture::delivery.commit(serial,104),"commit ordinary actor");
+        fixture::step(105);
+        check(fixture::delivery.initialize(serial,107),"evaluate ordinary actor");
+        fixture::step(106); // Same callback race as live physics publishing a just-older step.
+        fixture::step(108);
+        fixture::observed.airborne=false;fixture::observed.rail_family=true;fixture::observed.state=401;
+        fixture::step(109);
+        const auto rows=program::steps("test",subscribe->cursor,109);
+        check(rows && rows->count==4 && rows->rows[0].air_flip<0 && rows->rows[1].air_flip<0 &&
+            rows->rows[2].air_flip==(nollie?target.nollie:target.ordinary) &&
+            rows->rows[2].frame.flip_id==(nollie?16:1) && rows->rows[2].rail_flip<0 &&
+            rows->rows[3].air_flip<0 && rows->rows[3].rail_flip<0,
+            "ordinary confirmation excludes committed, future and landed rows and never grants rail relief");
         program::release("test");masked=pressed;
         check(!program::mask(0,masked) && masked==pressed,"directional mappings restore original stock input on unload");
     }
@@ -3450,7 +3468,29 @@ int main(){
             "native hand producer uses qualified leading-foot convention without passing original B");
         check(delivered.right_x==expected.x && delivered.right_y==expected.y,
             "native selector preserves vertical sign and horizontal stance interpretation");
-        std::uint64_t now=101;
+        const auto subscribe=program::steps("test",std::nullopt,101);
+        check(subscribe.has_value(),"subscribe before grab evaluation");
+        fixture::step(102,rate);
+        const auto& req=grab::last_request;
+        const auto id=grab::selected->actor_index+1;
+        const grab::Delivery receipt{fixture::rider,req.generations,req.air_episode,req.input_sequence,110,id};
+        for(unsigned fault=0;fault<8;++fault) {
+            grab::evaluated=receipt;
+            if(fault==0)++grab::evaluated.owner.entity;
+            if(fault==1)++grab::evaluated.sequence;
+            if(fault==2)++grab::evaluated.air.number;
+            if(fault==3)++grab::evaluated.air.departure;
+            if(fault==4)++grab::evaluated.lineage.action;
+            if(fault==5)grab::evaluated.evaluated_at=100;
+            if(fault==6)grab::evaluated.profile=999;
+            if(fault==7)grab::evaluated.evaluated_at=118;
+            fixture::step(110+fault,rate);
+        }
+        grab::evaluated=receipt;fixture::step(119,rate);
+        const auto rows=program::steps("test",subscribe->cursor,119);
+        check(rows && rows->count==10 && rows->rows[9].air_grab==id,"confirmed native grab publishes one-based actor identity");
+        for(unsigned i=0;i<9;++i)check(!rows->rows[i].air_grab,"missing, foreign or stale grab does not publish");
+        std::uint64_t now=119;
         for(unsigned frame=0;frame<rate;++frame) {
             now+=(1000u+rate-1)/rate;fixture::step(now,rate);
             program::observe(0,grab_button,now,true);delivered=grab_button;program::mask(0,delivered);
@@ -3675,7 +3715,7 @@ int main(){
         }
         const auto steps=program::steps("test",subscribe->cursor,900);
         check(steps && steps->count>=2 && steps->rows[steps->count-1].frame.flip_id==1 &&
-              steps->rows[steps->count-1].rail_flip==(fault==1?-1:tre?11:2),"keep the original selector and publish only real initialization");
+              steps->rows[steps->count-1].air_flip<0 && steps->rows[steps->count-1].rail_flip==(fault==1?-1:tre?11:2),"keep the original selector and publish only real initialization");
         auto trigger=up;
         const auto control=fault==2?16u:17u;
         if(control==16)trigger.left_trigger=255;else trigger.right_trigger=255;

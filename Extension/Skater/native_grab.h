@@ -24,6 +24,16 @@ struct Request {
     std::int16_t direction{};
     unsigned presses{},form{},semantic{}; // Caller diagnostics only, never native selection.
 };
+// An evaluated actor can outlive a short button press. Only the matching
+// controller request may consume this fact, never as permission to hold.
+struct Delivery {
+    NoBailSkater owner{};
+    Lineage lineage{};
+    Flight air{};
+    std::uint64_t sequence{},evaluated_at{};
+    unsigned profile{}; // One-based profile index, zero when unconfirmed.
+};
+Delivery delivery(std::uint64_t service) noexcept;
 struct InputTrace {
     std::uint64_t ms{},origin_action{},current_action{};
     Request physical{};
