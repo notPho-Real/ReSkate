@@ -20,6 +20,7 @@
 #include <limits>
 namespace fixture {
 bool diagnostic_active{};
+std::optional<dingosdk::skater_control::Frame> rt_publication;
 dingosdk::skater_control::Sample diagnostic_sample{};
 std::uint64_t diagnostic_clock{};
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -172,6 +173,10 @@ ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_c
         result.live=fixture::diagnostic_sample;result.checked_at=fixture::diagnostic_clock;
         result.binding=view.binding_owner_proof(result.checked_at,rider,result.live);
         result.action=view.correlate(at,rider,result.live,&result.correlation);
+        if(fixture::rt_publication) {
+            fixture::observed=*fixture::rt_publication;
+            fixture::rt_publication.reset();
+        }
         return result;
     }
     return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
@@ -4326,7 +4331,67 @@ static void board_rate_cases() {
     }
 }
 #endif
+// AC126 rise and neutral bracket RT with 200/1 -> 201/1 -> 201/2.
+// Simulate a publication completing between two synchronous locked reads.
+// Neither a later physics timestamp nor a later poll may repair the edge.
+static void rt_publication_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    enum class Race {state_only,mode_only,both,late,missing,owner,flight,departure,step,selection,contact,
+        other_trigger,wrong_slot,focus,disabled,simultaneous};
+    for(const auto fault:{Race::state_only,Race::mode_only,Race::both,Race::late,Race::missing,
+            Race::owner,Race::flight,Race::departure,Race::step,Race::selection,Race::contact,
+            Race::other_trigger,Race::wrong_slot,Race::focus,Race::disabled,Race::simultaneous}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=fault!=Race::disabled;
+        check(program::configure("rt",def,100).empty(),"RT observation configured");
+        input::PadOutput pad{};
+        program::observe(0,pad,100,true);
+        skater_control::State native;
+        const skater_control::Owner owner_key{1,2,3,4,5};
+        const skater_control::Sample before{true,fault==Race::mode_only?201u:200u,1};
+        const skater_control::Sample live{true,201,fault==Race::state_only?1u:2u};
+        fixture::observed=native.observe(120,owner_key,before,{true,-1,6});
+        const auto next_frame=native.observe(fault==Race::late?151:150,owner_key,live,{true,-1,6});
+        auto arriving=next_frame;
+        if(fault==Race::owner)++arriving.owner_generation;
+        if(fault==Race::flight)++arriving.airborne_episode;
+        if(fault==Race::departure)++arriving.air_departure;
+        if(fault==Race::step)++arriving.physics_step;
+        if(fault==Race::selection)++arriving.selection_generation;
+        if(fault==Race::contact)arriving.contacts=0x4000;
+        if(fault!=Race::missing)fixture::rt_publication=arriving;
+        fixture::diagnostic_sample=live;fixture::diagnostic_clock=151;fixture::diagnostic_active=true;
+        if(fault==Race::other_trigger)pad.left_trigger=255;else pad.right_trigger=255;
+        if(fault==Race::simultaneous)pad.buttons=0x4000;
+        program::observe(fault==Race::wrong_slot?1u:0u,pad,150,fault!=Race::focus);
+        fixture::rt_publication.reset();
+        fixture::observed=next_frame;fixture::diagnostic_clock=177;
+        if(fault==Race::missing)program::observe(0,pad,177,true);
+        const auto control=fault==Race::other_trigger?16u:17u;
+        const auto edge=program::press("rt",control,0,false,177);
+        if(fault==Race::wrong_slot || fault==Race::focus) {
+            check(!edge || !edge->sequence,"RT requires active slot and focus");
+            continue;
+        }
+        check(edge && edge->sequence && edge->at==150,"retained single physical RT timestamp");
+        const bool allowed=fault==Race::state_only || fault==Race::mode_only ||
+            fault==Race::both || fault==Race::simultaneous;
+        const auto claim=program::press("rt",control,edge->sequence,true,177);
+        if(allowed)check(edge->origin==next_frame && claim && claim->claimed,
+            "RT admits only the exact authenticated on-time step");
+        else check(!edge->origin.valid && !claim,"RT cannot claim an invalid origin");
+        if(fault==Race::simultaneous) {
+            const auto button=program::press("rt",14,0,false,177);
+            check(button && button->sequence && !button->origin.valid,"RT reread cannot requalify X");
+        }
+    }
+    program::cancel_all();fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
+}
 int main(){
+    rt_publication_cases();
 #if defined(DINGOSDK_DEV_TOOLS)
     board_rate_cases();
 #endif
@@ -6427,6 +6492,54 @@ int main(){
         auto on_rail=rail_rule;on_rail.pattern.required_tags=4;value.rules.push_back(on_rail);
         return value;
     };
+    // Orthogonal controls to the existing B-after-RT tests. Use the real mask and observer.
+    for(const auto action:{program::Action::rail_align,program::Action::rail_nose,program::Action::rail_tail})
+    for(const auto fault:{"released","held","pending","different","both","foreign","stale","released_y","failed","level"}) {
+        const std::string_view which{fault};
+        program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
+        fixture::observed.flip_id=-1;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        fixture::motion_velocity={4,5,6};air_writer_fault=0;
+        auto rail_flight=rail_definition(action);rail_flight.capture_triggers=3;rail_flight.observe_motion=true;rail_flight.control_order={15,16,17};
+        check(program::configure("flight",rail_flight,100).empty(),"Y-after-RT configures");
+        input::PadOutput neutral{},rt{},y{0x8000};rt.right_trigger=255;
+        program::observe(0,neutral,100,true);fixture::step(110);
+        program::observe(0,rt,120,true);
+        const auto edge=program::press("flight",17,0,false,120);
+        check(edge && program::press("flight",17,edge->sequence,true,120)->claimed,"Y-after-RT claimed");
+        const auto owner=*program::binding("flight",120);
+        program::AirMotionRequest request{owner,17,edge->sequence,2,160,{5,3,6},9,
+            {.05f,.00001f,.3f,.25f},0xf030};
+        request.face={{46,54,68.4f},{.48f,.6f,.64f},{1,2,3},{}};request.face.owner.value=8;
+        if(which=="level")request.face={};
+        check(program::queue_air_motion("flight",request,120).empty(),"Y-after-RT queued");
+        if(which!="pending")program::execute_air_motion(3,which=="failed"?161:125,air_writer);
+        const auto receipt=program::air_motion_receipt("flight");
+        using State=program::AirMotionReceipt::State;
+        check(receipt && receipt->state==(which=="pending"?State::pending:which=="failed"?State::refused:State::submitted),"Y fixture expected receipt");
+        const auto offset=which=="failed"?40u:0u;
+        program::observe(0,(which=="released" || which=="different")?neutral:rt,126+offset,true);
+        fixture::step(140+offset);
+        if(which!="released")y.right_trigger=255;
+        if(which=="both")y.left_trigger=255;
+        if(which=="foreign")++fixture::observed.airborne_episode;
+        if(which=="stale")++fixture::observed.mode_generation;
+        const auto before=program::status("flight")->requests;
+        program::observe(0,y,142+offset,true);
+        auto out=y;program::mask(0,out);
+        const auto count=program::status("flight")->requests-before;
+        const auto desired=action==program::Action::rail_nose?20000:action==program::Action::rail_tail?-20000:0;
+        const bool accepted=which=="released" || which=="held" || which=="level" || which=="released_y";
+        check(count==(accepted?1u:0u),"only a spent original RT yields to the new Y press");
+        check(out.right_y==(accepted?desired:0),"the new Y press owns its rail pressure");
+        program::observe(0,which=="released_y"?rt:y,145+offset,true);
+        out={};program::mask(0,out);
+        check(out.right_y==(accepted && which!="released_y"?desired:0),"pressure follows the original Y hold");
+        program::observe(0,which=="released_y"?neutral:input::PadOutput{0x8000},148+offset,true);
+        out={};program::mask(0,out);
+        check(program::status("flight")->requests-before==count,"old Y is not replayed after RT release");
+    }
     for(const auto action:{program::Action::rail_align,program::Action::rail_nose,program::Action::rail_tail})
     for(unsigned rate:{30u,60u,120u}) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;

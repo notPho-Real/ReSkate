@@ -203,10 +203,17 @@ void check_pending_observation(const control_observer::ControlFrames&,std::uint6
 void check_pending_rail_launch(const skater_control::Frame&,std::uint64_t,bool original_dispatch=false) noexcept;
 std::array<AirStickHold,8> air_sticks;
 #if defined(DINGOSDK_DEV_TOOLS)
-unsigned rejected_input_edges{};
+unsigned rejected_input_edges{},rt_edge_reports{};
+std::uint64_t rt_report_session{};
 void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t at,
-        const control_observer::ControlFrames& observed) noexcept {
-    if(rejected_input_edges>=4 || observed.action.valid)return;
+        const control_observer::ControlFrames& observed,const char* rt_result) noexcept {
+    if(observed.action.valid)return;
+    const bool rt=control==17 && program->definition.observe_motion && (program->definition.capture_triggers&2u);
+    if(rt) {
+        if(rt_report_session!=session){rt_report_session=session;rt_edge_reports=0;}
+        if(rt_edge_reports>=4)return;
+        ++rt_edge_reports;
+    } else if(rejected_input_edges>=4)return;
     const bool shoulder=(control==8 || control==9) &&
         std::any_of(program->definition.air_sticks.begin(),program->definition.air_sticks.end(),
             [&](const auto& value){return value.control==control;});
@@ -223,8 +230,8 @@ void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t 
                 pattern.steps[0].source==input::ControlSource::buttons && pattern.steps[0].code==12 &&
                 pattern.steps[0].edge==input::ControlEdge::press;
         });
-    if(!shoulder && !rail_pop)return;
-    ++rejected_input_edges;
+    if(!rt && !shoulder && !rail_pop)return;
+    if(!rt)++rejected_input_edges;
     const auto& origin=observed.correlation.observed;
     const auto& live=observed.live;
     // No raw owners or selection objects: generations and predicate operands
@@ -236,7 +243,7 @@ void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t 
         "owner_generation=%llu contact_generation=%llu action_generation=%llu mode_generation=%llu selection_generation=%llu "
         "state=%u mode=%u contacts=%u stance=%u flip_known=%u flip=%d airborne=%u episode=%llu departure=%llu "
         "start_known=%u start_at=%llu rail=%u live_valid=%u live_state=%u live_mode=%u live_contacts=%u live_stance=%u.",
-        shoulder?"ARCADE SHOULDER EDGE":"ARCADE RAIL POP EDGE",
+        rt?rt_result:shoulder?"ARCADE SHOULDER EDGE":"ARCADE RAIL POP EDGE",
         control,static_cast<unsigned long long>(sequence),static_cast<unsigned long long>(at),
         static_cast<unsigned long long>(observed.checked_at),observed.correlation.mismatches,
         unsigned(observed.binding.valid),unsigned(origin.valid),static_cast<unsigned long long>(origin.sampled_at),
@@ -377,13 +384,13 @@ bool grab_conflict(std::uint32_t mask) noexcept {
     return (held&mask)!=0;
 }
 // Only the original RT which already spent its one velocity command may
-// remain down while B starts and holds a grab on the same flight. A second
+// remain down while a later B grab or Y rail input owns this flight. A second
 // RT, an unsubmitted command or a separate flight still conflicts.
-bool flight_grab_conflict(std::uint32_t mask,input::ControlToken token,
+bool flight_button_conflict(std::uint32_t mask,input::ControlToken token,
         std::uint64_t sequence,std::uint64_t at,const skater_control::Frame& current) noexcept {
     const auto& rt=presses.get(17);
-    if(token.source==input::ControlSource::buttons && token.code==13 && token.edge==input::ControlEdge::press &&
-       rollout_available && air_receipt.state==AirMotionReceipt::State::submitted &&
+    if(token.source==input::ControlSource::buttons && (token.code==13 || token.code==15) &&
+       token.edge==input::ControlEdge::press && rollout_available && air_receipt.state==AirMotionReceipt::State::submitted &&
        rt.owner==1 && !rt.released && rt.press.sequence==air_receipt.sequence &&
        rt.press.sequence<sequence && rt.press.at<=air_receipt.at && air_receipt.at<=at &&
        captured.known && captured.at>=at && captured.at-air_receipt.at<=1500 &&
@@ -416,7 +423,12 @@ struct RailInputOwner {
     std::uint64_t sequence{};
     std::uint32_t cancel_controls{};
     bool active{};
+    std::uint64_t pressed_at{};
 } rail_input;
+bool rail_conflict() noexcept {
+    return flight_button_conflict(rail_input.cancel_controls,rail_input.control,rail_input.sequence,
+                                  rail_input.pressed_at,captured.origin);
+}
 bool rail_action(Action value) noexcept {
     return value==Action::rail_align || value==Action::rail_nose || value==Action::rail_tail;
 }
@@ -429,7 +441,7 @@ void capture_rail() noexcept {
         const std::array footprint{event.sequence};(void)journal.consume(footprint,2);
         cancel_rail();return;
     }
-    if(!rail.active() || grab_conflict(rail_input.cancel_controls))cancel_rail();
+    if(!rail.active() || rail_conflict())cancel_rail();
 }
 skater_actions::NeutralStickDelivery neutral_delivery;
 struct RepeatInput {
@@ -2762,6 +2774,43 @@ void apply_air_sticks(input::PadOutput& output) noexcept {
         output.left_y=air?selected_binding->y:0;
     }
 }
+// on_step timestamps its observation before publishing it under the observer
+// lock. If input races that publication, one synchronous read can see the
+// completed original step. Never wait for a step or change the input clock.
+bool rt_publication_race(const control_observer::ControlFrames& seen) noexcept {
+    using C=skater_control::Correlation;
+    const auto& prior=seen.correlation.observed;
+    // Rising and neutral traces both sampled 200/1 -> 201/1 -> 201/2.
+    // The state and mode can therefore have separate publication edges.
+    const auto forward=(prior.state==200?C::state_changed:0u)|(seen.live.crouch_mode==2?C::mode_changed:0u);
+    return !seen.action.valid && forward && seen.correlation.mismatches==forward &&
+        prior.valid && prior==seen.binding && prior.airborne && prior.airborne_episode &&
+        prior.airborne_started_known && !prior.rail_family && !prior.contacts &&
+        (prior.state==200 || prior.state==201) && prior.mode==1 &&
+        prior.flip_known && prior.flip_id==-1 && prior.selection_generation && prior.selection_object &&
+        !(prior.stance_and_push&0x40u) && seen.live.valid && seen.live.state==201 &&
+        (seen.live.crouch_mode==1 || seen.live.crouch_mode==2);
+}
+skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
+        const control_observer::ControlFrames& seen) noexcept {
+    NoBailSkater verified_owner{};
+    const auto verified=frame(at,verified_owner);
+    const auto& prior=seen.correlation.observed;
+    const auto& next=verified.action;
+    if(!next.valid || verified.correlation.mismatches || verified.binding!=next || verified.live!=seen.live ||
+       !same_rider(next,verified_owner) || controller!=selected.load() || !current_locked() ||
+       verified.checked_at<seen.checked_at || next.sampled_at>at || next.sampled_at<prior.sampled_at ||
+       next.physics_step!=prior.physics_step+1 || next.state!=201 || next.mode!=seen.live.crouch_mode || !next.airborne ||
+       next.rail_family || next.contacts || next.stance_and_push!=prior.stance_and_push ||
+       next.airborne_episode!=prior.airborne_episode || next.air_departure!=prior.air_departure ||
+       !next.airborne_started_known || next.airborne_started_at!=prior.airborne_started_at ||
+       !next.flip_known || next.flip_id!=prior.flip_id || next.selection_object!=prior.selection_object ||
+       next.selection_generation!=prior.selection_generation ||
+       next.action_generation!=prior.action_generation+unsigned(next.state!=prior.state) ||
+       next.mode_generation!=prior.mode_generation+unsigned(next.mode!=prior.mode) ||
+       next.contact_generation!=prior.contact_generation+1)return {};
+    return next;
+}
 }
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
@@ -2814,8 +2863,13 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const auto episode=balance && balance->supported(observed.action,now)?
             balance->receipt(now).episode:0;
         const auto pop=retired_native_pop(observed.action,owner_now,now);
-        journal.record({token,0,0,0,observed.action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop},now);
-        const auto control=channel(token);const auto sequence=journal.tail_cursor().after;
+        const auto control=channel(token);
+        const bool retry_rt=control==17 && token.edge==input::ControlEdge::press && !episode &&
+            program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
+            rt_publication_race(observed);
+        const auto& original_action=retry_rt?reread_rt(controller,now,observed):observed.action;
+        journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop},now);
+        const auto sequence=journal.tail_cursor().after;
         // Preserve raw edges for read-only observers, but never offer a foot
         // press to grounded rules (including Y rail alignment) or later claims.
         if(program->definition.walk_controls && (observed.binding.state==offboard ||
@@ -2824,7 +2878,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             (void)journal.consume(footprint,2);
         }
 #if defined(DINGOSDK_DEV_TOOLS)
-        if(token.edge==input::ControlEdge::press)report_rejected_edge(control,sequence,now,observed);
+        if(token.edge==input::ControlEdge::press)report_rejected_edge(control,sequence,now,observed,
+            !retry_rt?"ARCADE RT EDGE skipped":original_action.valid?"ARCADE RT EDGE correlated":"ARCADE RT EDGE refused");
 #endif
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
@@ -2856,7 +2911,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             }
         }
         if(grab_input.active) {
-            if(flight_grab_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,
+            if(flight_button_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,
                    observed.action.valid?observed.action:grab_input.origin) ||
                (observed.action.valid && !same_grab_flight(grab_input.origin,observed.action)))cancel_grab();
             else grabs::refresh(grab_service,rider,grab_input.origin.airborne_episode,!grab_input.released,true);
@@ -3085,18 +3140,19 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             !origin.airborne && !current.airborne && origin.owner==current.owner &&
             origin.owner_generation==current.owner_generation && origin.physics_step==current.physics_step &&
             origin.action_generation==current.action_generation && origin.contact_generation==current.contact_generation;
-        if(!held_button || grab_conflict(rule.cancel_controls) || gesture_playback.busy() || pending_decision.active ||
+        if(!held_button || flight_button_conflict(rule.cancel_controls,original->token,terminal,original->at,current) ||
+           gesture_playback.busy() || pending_decision.active ||
            (balance && balance->busy()) || !actor::permits_gesture(session,rider) ||
            (rule.after_release?!release_air:(!same_grab_flight(origin,current) && !same_rail)))return;
         const auto method=action==Action::rail_nose?skater_control::RailInputMethod::nose_pressure:
             action==Action::rail_tail?skater_control::RailInputMethod::tail_pressure:skater_control::RailInputMethod::align;
         if(rail.request(method,now,UINT64_MAX,true,true,false)!=skater_control::RailInputResult::started)return;
         cancel_repeat();cancel_grab();
-        rail_input={original->token,terminal,rule.cancel_controls,true};++progress.requests;return;
+        rail_input={original->token,terminal,rule.cancel_controls,true,original->at};++progress.requests;return;
     }
     if(action==Action::grab) {
         if(!grab_service || !grabs::available(grab_service) || gesture_playback.busy() || pending_decision.active ||
-           flight_grab_conflict(rule.cancel_controls,original->token,terminal,original->at,current) ||
+           flight_button_conflict(rule.cancel_controls,original->token,terminal,original->at,current) ||
            (rule.after_release?!release_air:(!same_grab_flight(origin,current) ||
                origin.action_generation!=current.action_generation || origin.contact_generation!=current.contact_generation ||
                origin.mode_generation!=current.mode_generation)))return;
@@ -3342,7 +3398,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     }
     if(grab_input.active && !gesture_playback.busy() && !pending_decision.active &&
        same_grab_flight(grab_input.origin,captured.origin) &&
-       !flight_grab_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,captured.origin)) {
+       !flight_button_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,captured.origin)) {
         const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
         const auto controls=grabs::physical_control(native,
             !(captured.origin.stance_and_push&game::build::v20260929::launches::stance_switch_mask));
@@ -3361,7 +3417,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         // but do not emit native pressure until live correlation returns.
         const auto value=rail.sample(physical_at,true,true,
             actor::permits_gesture(session,rider),gesture_playback.busy() || pending_decision.active ||
-            repeat_input.playback.busy() || (balance && balance->busy()) || grab_conflict(rail_input.cancel_controls));
+            repeat_input.playback.busy() || (balance && balance->busy()) || rail_conflict());
         if(captured.origin.valid && value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
         if(!rail.active())cancel_rail();
     }

@@ -37,6 +37,9 @@
 #include "free_flight.h"
 #include "Extension/Trainer/trainer_jump.h"
 #include "native_trajectory.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "air_curve_trace.h"
+#endif
 #include "native_body_motion.h"
 #include "control_program.h"
 #include "landing_rollout.h"
@@ -2206,6 +2209,132 @@ void apply_plugin_velocity(std::uintptr_t core) noexcept {
 }
 bool rollout_conflict(std::uint64_t now) noexcept;
 #if defined(DINGOSDK_DEV_TOOLS)
+namespace curve_log {
+using air_curve_trace::Vector;
+air_curve_trace::Tracker tracker;
+struct Point {
+    air_curve_trace::Flight flight{};
+    air_curve_trace::Observation observation{};
+    std::uint64_t step{};
+    unsigned ordinal{};
+    Vector input{},root{},previous{},drive{},target{};
+    float dt{};
+    bool input_known{},root_known{},correlated{},drive_known{},target_known{};
+};
+air_curve_trace::Observation snapshot(const air_curve_trace::Flight& f) noexcept {
+    NoBailSkater owner{},after{};
+    if(!source_object(f.object) || !no_bail_skater(owner) ||
+       f.owner!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig})return {};
+    const auto copy=air_curve_trace::observe(f.owner,f.object,
+        [](std::uintptr_t at,auto& v){return memory::peek(at,v);});
+    if(!no_bail_skater(after) || owner!=after)return {};
+    return copy;
+}
+void emit(const Point& p,const char* phase) noexcept {
+    if(!p.flight.sequence)return;
+    SourceLastError error;
+    const auto& f=p.flight;
+    const auto& c=p.observation.curve;
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE RT curve sequence={} owner={} air={} source_step={} execution_step={} phase={} ordinal={} step={} correlated={} submitted={} published={} known={} pending={} selected={} requested={}/{}/{} reference={}/{}/{} curve_p={}/{}/{} curve_v={}/{}/{} input_known={} input={}/{}/{} root_known={} root={}/{}/{} dt={} previous_known={} previous={}/{}/{} prior_drive={}/{}/{} target_known={} target={}/{}/{} lost_total={}",
+        f.sequence,f.generation,f.episode,f.source_step,f.execution_step,phase,p.ordinal,p.step,p.correlated,
+        f.submitted,f.published,p.observation.known,static_cast<unsigned>(c.pending),static_cast<unsigned>(c.selected),
+        c.requested[0],c.requested[1],c.requested[2],c.reference[0],c.reference[1],c.reference[2],
+        c.origin[0],c.origin[1],c.origin[2],c.velocity[0],c.velocity[1],c.velocity[2],
+        p.input_known,p.input[0],p.input[1],p.input[2],p.root_known,p.root[0],p.root[1],p.root[2],p.dt,
+        p.drive_known,p.previous[0],p.previous[1],p.previous[2],p.drive[0],p.drive[1],p.drive[2],
+        p.target_known,p.target[0],p.target[1],p.target[2],tracker.lost());
+}
+// Log after the writer finishes. A refusal can leave the original curve
+// unchanged. A submitted query can still be pending or select another result.
+struct Writer {
+    Point before{};
+    bool submitted{},published{};
+    Writer(const control_program::AirMotionExecution& e,std::uint64_t now) noexcept {
+        if(e.request.control!=17 || !e.request.face.lip || e.redirect || e.rollout.target>0)return;
+        SourceLastError error;
+        const auto& frame=e.frame;
+        before.step=frame.physics_step;
+        before.correlated=true;
+        before.dt=frame.physics_seconds;
+        before.flight={frame.owner,0,frame.owner_generation,frame.airborne_episode,frame.air_departure,
+            e.request.sequence,e.source.step,frame.physics_step,now};
+        std::uintptr_t object{};
+        if(memory::peek(frame.owner.core+addr::trajectory::core_object,object) && source_object(object)) {
+            before.flight.object=object;
+            before.observation=snapshot(before.flight);
+        }
+    }
+    ~Writer() noexcept {
+        if(!before.flight.sequence)return;
+        SourceLastError error;
+        Point after=before;
+        after.flight.submitted=submitted;
+        after.flight.published=published;
+        after.observation=snapshot(after.flight);
+        tracker.begin(after.flight);
+        emit(before,"writer_entry");
+        emit(after,"writer_exit");
+    }
+};
+// Read the original argument before the native routine can consume or replace
+// it. The observer's publication step is not a native trajectory frame clock.
+Point input(std::uintptr_t rig,std::uintptr_t caller,const std::array<float,4>* position) noexcept {
+    if(!tracker.watching(rig))return {};
+    SourceLastError error;
+    const auto row=tracker.next(rig,caller,GetTickCount64());
+    if(!row.ordinal)return {};
+    Point p{row.flight,{},0,row.ordinal};
+    NoBailSkater owner{};
+    const auto sample=control_observer::sample(owner);
+    const auto observed=control_observer::control_frames(GetTickCount64(),owner,sample);
+    p.step=observed.binding.physics_step;
+    if(!row.flight.matches(observed.binding) || !sample.valid || sample.state!=201)return p;
+    p.correlated=observed.action.valid;
+    p.observation=snapshot(row.flight);
+    if(!p.observation.known)return p;
+    p.dt=observed.binding.physics_seconds;
+    Vector value{};
+    if(position && memory::peek(reinterpret_cast<std::uintptr_t>(position),value) && air_curve_trace::finite(value)) {
+        p.input=value;
+        p.input_known=true;
+    }
+    // These fields describe the *prior* rig drive at this point. A later
+    // callback must corroborate whether the new target entered its history.
+    if(source_state().rig_drive_original.load(std::memory_order_acquire)) {
+        Vector history{},velocity{};
+        if(memory::peek(rig+spawn::rig_previous_target_position,history) &&
+           memory::peek(rig+spawn::rig_target_velocity,velocity) &&
+           air_curve_trace::finite(history) && air_curve_trace::finite(velocity)) {
+            p.previous=history;p.drive=velocity;p.drive_known=true;
+        }
+    }
+    const auto pose=skater_physics::detail::read_board_root_pose(
+        [](std::uintptr_t at,auto& v){return memory::peek(at,v);},owner);
+    if(pose) {
+        const auto& t=pose->transform;
+        p.root={t[12],t[13],t[14]};
+        p.root_known=true;
+    }
+    return p;
+}
+void finish(Point& p) noexcept {
+    if(!p.ordinal)return;
+    SourceLastError error;
+    NoBailSkater owner{};
+    Vector target{};
+    std::uintptr_t object{};
+    if(p.input_known && no_bail_skater(owner) &&
+       p.flight.owner==skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} &&
+       memory::peek(owner.core+addr::trajectory::core_object,object) && object==p.flight.object &&
+       memory::peek(owner.rig+spawn::rig_world_motion_target+12*sizeof(float),target) &&
+       air_curve_trace::finite(target)) {
+        p.target=target;
+        p.target_known=true;
+    }
+    emit(p,"air_input");
+}
+}
 struct HandoffTrace {
     const control_program::AirMotionExecution& execution;
     skater_physics::BoardRates live{};
@@ -2361,6 +2490,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         // Snapshot the writer's own inputs before staging. Emit after its
         // decision so logging cannot spend the remaining publication window.
         HandoffTrace diagnostic{execution};
+        curve_log::Writer curve_observation{execution,now};
         if(execution.request.control==17 && execution.request.face.lip) {
             diagnostic.active=true;
             diagnostic.status=rebased.status;
@@ -2421,6 +2551,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         execution.refusal="trajectory_submission";
         source_require(trainer::submit_native_air_trajectory(owner.base,trajectory.object,trajectory.parameters),
             "Native AIR submission refused.");
+#if defined(DINGOSDK_DEV_TOOLS)
+        curve_observation.submitted=true;
+#endif
         execution.refusal="body_publication";
         reader.verify();
         NoBailSkater after{};
@@ -2428,6 +2561,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             "Native flight ownership changed before body publication.");
         native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
             [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
+#if defined(DINGOSDK_DEV_TOOLS)
+        curve_observation.published=true;
+#endif
         applied=rebased.velocity;
         if(execution.request.control==17) {
             const auto& face=execution.request.face;
@@ -3834,9 +3970,15 @@ void noclip_air_position(std::uintptr_t rig,const std::array<float,4>* position)
 #else
     const auto caller=reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
 #endif
+#if defined(DINGOSDK_DEV_TOOLS) && defined(DINGOSDK_AIR_CURVE_OBSERVER)
+    auto curve_input=curve_log::input(rig,caller,position);
+#endif
     original(rig,position);
     wallplant_prepared_air_position(rig,caller);
     landing_air_target(rig,caller,true);
+#if defined(DINGOSDK_DEV_TOOLS) && defined(DINGOSDK_AIR_CURVE_OBSERVER)
+    curve_log::finish(curve_input);
+#endif
 }
 void wallplant_prepare_board_drive(std::uintptr_t rig,std::uintptr_t caller) noexcept {
     SourceLastError error;
