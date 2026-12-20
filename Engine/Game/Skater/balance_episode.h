@@ -180,6 +180,25 @@ public:
         }
         return true;
     }
+    // Switch the truck on a live lease only after the new delivered pressure
+    // independently passed ground admission. No fresh episode or Pivot credit.
+    bool switch_truck(const Frame& f,const BalanceAdmission::Result& result,int direction) noexcept {
+        if(!result.admitted || !result.confirmed || !owned_ || uncertain_ || release_step_ ||
+           phase_!=Phase::active || !f.valid || f.owner!=owner_ || f.owner_generation!=generation_ ||
+           f.state!=100 || f.mode!=1 || f.airborne || f.rail_family || (f.stance_and_push&0x40u) ||
+           pivot_.status!=PivotStatus::observed || pivot_.episode!=serial_ || pivot_.successor!=pose_ ||
+           last_.contacts!=0xc000u || f.physics_step!=last_.physics_step+1 ||
+           f.sampled_at<=last_.sampled_at || f.sampled_at-last_.sampled_at>150 ||
+           command_.request!=direction || command_.request_at<=pivot_.completed_at)return false;
+        const bool front=direction==1 && pose_==Support::rear_truck && f.contacts==0x8000u &&
+            result.support==BalanceAdmission::Support::front_truck;
+        const bool rear=direction==-1 && pose_==Support::front_truck && f.contacts==0x4000u &&
+            result.support==BalanceAdmission::Support::rear_truck;
+        if(!front && !rear)return false;
+        pose_=front?Support::front_truck:Support::rear_truck;
+        last_=f;integration_step_=f.physics_step;two_at_=0;
+        return true;
+    }
     void admit(const Frame& f,const BalanceAdmission::Result& admission) noexcept {
         if(!ended() && uncertain_ && admission.admitted && f.owner==owner_){phase_=Phase::acquiring;uncertain_=false;}
         if(established() || !f.valid || !admission.confirmed || (admission.support!=BalanceAdmission::Support::rear_truck && admission.support!=BalanceAdmission::Support::front_truck))return;

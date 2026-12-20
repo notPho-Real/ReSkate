@@ -57,10 +57,41 @@ public:
         admission_.reset();episode_.reset();input_.cancel();
         return true;
     }
+    // The new pair authorizes one side change after a physical Pivot. Keep
+    // the lease ID used for meter state, endpoints and combo deduplication.
+    bool switch_after_pivot(const Frame& f,int target,std::uint64_t first_at,
+                            std::uint64_t terminal_at,std::uint64_t now) noexcept {
+        const auto& pivot=episode_.pivot_evidence();
+        if(!input_.busy() || !episode_.owned() || !supported(f,now) || target!=-direction_ ||
+           !switch_ground(f) || pending_ || release_.pending() || support_sequence_ ||
+           pivot.status!=BalanceEpisode::PivotStatus::observed || pivot.episode!=episode_.serial() ||
+           pivot.successor!=episode_.pose() || first_at<=pivot.completed_at ||
+           first_at>=terminal_at || terminal_at>now || now-terminal_at>150 ||
+           f.physics_step<=pivot.completed_step)return false;
+        turn_.cancel();turn_link_={};admission_.reset();
+        change_={f,now};
+        change_.begin_step=f.physics_step;
+        return true;
+    }
+    bool switching() const noexcept {return change_.started!=0;}
+    // A closed meter can have its original endpoint waiting in a client page.
+    // Only advance from neutral after the owner drains a suspended row and
+    // positively renews the same hold. No new pressure while that is unknown.
+    void read_switch(const Frame& f,const BalanceReceipt& row) noexcept {
+        if(switching() && f.valid && same_owner(f) && f.physics_step>change_.begin_step &&
+           f.physics_step<=change_.last.physics_step && row.episode==episode_.serial() &&
+           row.input_sequence==sequence_ && row.holding && !row.supported)change_.read=true;
+    }
+    void renew_switch() noexcept {if(switching() && change_.read)change_.renewed=true;}
+    bool contact_publication(const Frame& f,unsigned contacts,std::uint64_t now) const noexcept {
+        if(!switching() || !current_switch(f,now) || !change_.neutral)return false;
+        if(!change_.both)return contacts==0xc000u;
+        return delivered_ && contacts==(direction_<0?0x8000u:0x4000u);
+    }
     bool start_turn(const Frame& frame,RevertSide side,std::uint64_t sequence,
                     std::uint64_t pressed_at,std::uint64_t now) noexcept {
         if(!sequence || !pressed_at || pressed_at>now || now-pressed_at>150 ||
-           !input_.busy() || !episode_.actuatable(now) || !fresh(frame,now) ||
+           !input_.busy() || !supported(now) || !fresh(frame,now) ||
            !same_owner(frame) || !frame.orientation.valid || frame.airborne || frame.rail_family ||
            frame.state!=100 || frame.mode!=1 || (frame.stance_and_push&0x40u) ||
            turn_.busy() || release_.pending())return false;
@@ -130,7 +161,7 @@ public:
     bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
-    bool supported(std::uint64_t now) const noexcept {return episode_.actuatable(now);}
+    bool supported(std::uint64_t now) const noexcept {return !change_.started && episode_.actuatable(now);}
     bool supported(const Frame& frame,std::uint64_t now) const noexcept {
         return supported(now) && fresh(frame,now) && same_owner(frame) && !frame.airborne &&
             !frame.rail_family && frame.state==100 && frame.mode==1 && !(frame.stance_and_push&0x40u) &&
@@ -138,6 +169,10 @@ public:
     }
     bool reserve_vertical() const noexcept {return busy() || neutral_pending_ || release_.pending() || turn_.busy();}
     void stop() noexcept {
+        if(change_.started) {
+            if(change_.neutral)episode_.release_delivery(change_.last,true);
+            admission_.reset();change_={};
+        }
         neutral_pending_=neutral_pending_ || delivered_;
         pending_=false;input_.cancel();turn_.cancel();turn_link_={};cancel_support_turn();
         episode_.observe_pivot({}, {}, 0);
@@ -151,6 +186,10 @@ public:
         update_support_turn(frame,frame.sampled_at,true);
         release_.retire_observed(frame.sampled_at,frame);
         turn_link_.observe(BalanceTurnLink::Observation::from_frame(frame));
+        if(change_.started) {
+            if(frame==change_.last)return;
+            if(!advance_switch(frame))stop();
+        }
         (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300);
         episode_.observe_pivot(frame,motion,pending_turn(frame,frame.sampled_at));
         if(episode_.ended())stop();
@@ -165,6 +204,10 @@ public:
         if(release_.pending()) {
             (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),false,frame.physics_step);
             if(release_.pending())return {true,false,0,false};
+        }
+        if(change_.started) {
+            if(!current_switch(frame,now))stop();
+            else return {true,false,switch_pressure(),false};
         }
         update_support_turn(frame,now);
         if(turn_link_.direction) {
@@ -232,6 +275,17 @@ public:
         // A later native writer can replace the sampled preparation or neutral.
         // Only the exact final RS packet acknowledges delivery to the game.
         if(!output.owns_stick || final_x || final_y!=output.y)return;
+        if(change_.started) {
+            if(!current_switch(frame,now) || output.y!=switch_pressure())return;
+            change_.delivered_at=now;
+            if(!output.y) {
+                change_.neutral=true;delivered_=false;return;
+            }
+            delivered_=true;
+            admission_.observe(now,frame,{true,true,false,false,false,-direction_,change_.started,at_,{}},true);
+            (void)episode_.delivery(frame,{true,true,-direction_,change_.started,{}},true);
+            return;
+        }
         if(!output.y) {
             episode_.release_delivery(frame,true);neutral_pending_=delivered_=false;return;
         }
@@ -250,10 +304,54 @@ public:
         (void)episode_.delivery(frame,{true,true,input_.requested(),input_.requested_at(),successor},true);
     }
     BalanceReceipt receipt(std::uint64_t now) const noexcept {
-        return {pending_,input_.busy(),episode_.actuatable(now),episode_.airborne(),episode_.ended(),
+        return {pending_,input_.busy(),supported(now),episode_.airborne(),episode_.ended(),
             direction_,sequence_,at_,episode_.serial(),episode_.integration_step(),release_.pending(),episode_.pivot_evidence()};
     }
 private:
+    struct TruckSwitch {
+        Frame last{};
+        std::uint64_t started{},delivered_at{};
+        std::uint64_t begin_step{};
+        bool neutral{},both{},read{},renewed{};
+    } change_;
+    static bool switch_ground(const Frame& f) noexcept {
+        return f.state==100 && f.mode==1 && !f.airborne && !f.rail_family &&
+            !(f.stance_and_push&0x40u) && f.flip_known && f.flip_id==-1 && f.selection_object;
+    }
+    bool within_switch(std::uint64_t now) const noexcept {
+        const auto last=change_.delivered_at?change_.delivered_at:change_.started;
+        return now>=last && now-last<=150 && now-change_.started<policy_.acquisition_ms;
+    }
+    bool current_switch(const Frame& f,std::uint64_t now) const noexcept {
+        return fresh(f,now) && f==change_.last && within_switch(now);
+    }
+    std::int16_t switch_pressure() const noexcept {
+        return static_cast<std::int16_t>(change_.both && change_.renewed?-direction_*20000:0);
+    }
+    bool advance_switch(const Frame& f) noexcept {
+        const auto& last=change_.last;
+        if(!fresh(f,f.sampled_at) || !same_owner(f) || !switch_ground(f) ||
+           f.action_generation!=last.action_generation || f.mode_generation!=last.mode_generation ||
+           f.selection_generation!=last.selection_generation ||
+           f.stance_and_push!=last.stance_and_push || f.selection_object!=last.selection_object ||
+           f.physics_step!=last.physics_step+1 || f.sampled_at<=last.sampled_at ||
+           f.sampled_at-last.sampled_at>150 || !within_switch(f.sampled_at) ||
+           f.contact_generation!=last.contact_generation+(f.contacts!=last.contacts))return false;
+        if(!change_.both) {
+            if(f.contacts==0xc000u && change_.neutral)change_.both=true;
+            else if(f.contacts!=last.contacts)return false;
+        } else if(f.contacts!=0xc000u) {
+            const auto next=admission_.sample(f.sampled_at,f,true,true);
+            if(!episode_.switch_truck(f,next,-direction_))return false;
+            direction_=-direction_;
+            input_.cancel();
+            input_.resume({true,direction_,change_.started,at_,sequence_,false});
+            change_={};
+            return true;
+        }
+        change_.last=f;
+        return true;
+    }
     void cancel_support_turn() noexcept {
         if(support_sequence_)turn_.cancel();
         support_preparation_.cancel();support_sequence_=support_pressed_at_=0;support_ready_=support_delivered_=false;

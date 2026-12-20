@@ -3886,6 +3886,82 @@ void rail_mode_witness_cases() {
 namespace {
 // The captures give endpoints only. Synthesize the intervening physical
 // steps and vary each independent witness, keeping the other evidence fixed.
+void truck_switch_cases() {
+    using namespace dingosdk::skater_control;
+    constexpr unsigned both=0xc000u;
+    for(unsigned hz:{30u,60u,120u})for(int side:{-1,1}) {
+        const unsigned old=side<0?0x4000u:0x8000u;
+        const unsigned target=old^both;
+        BalanceExecution active({1200,700,500});
+        const Owner owner{1,2,3,4,5};
+        State native;
+        Sample sample{true,100,1};
+        unsigned step=0;
+        const auto next=[&](unsigned wheels,bool fakie=false) {
+            sample.words[1]=wheels;
+            return native.observe(1000+(step++)*1000/hz,owner,sample,{true,-1,6},false,1.f/hz,{true,fakie});
+        };
+        auto f=next(both);
+        const auto tick=[&](float angle) {
+            const std::array<float,3> axis{std::sin(angle),0,std::cos(angle)};
+            active.observe(f,{true,owner,f.owner_generation,f.physics_step,f.sampled_at,axis,axis,{0,0,4}});
+        };
+        const auto send=[&]() {
+            auto output=active.output(f,f.sampled_at,true,false,false);
+            active.delivered(f,f.sampled_at,output,0,output.y);
+        };
+        tick(0);
+        check(active.request(f,side,1000,63,1000),"first Manual request");send();
+        f=next(old);tick(0);send();
+        check(!active.switch_after_pivot(f,-side,999,1000,f.sampled_at),"a Manual alone is no Pivot");
+        check(active.start_turn(f,RevertSide::backside,65,f.sampled_at,f.sampled_at),"supported Pivot starts");
+        for(unsigned i=1;i<=hz/2+6;++i) {
+            sample.state=i<=hz/2?101:100;
+            f=next(old,sample.state==100);
+            tick(3.14159265f*std::min(1.f,2.f*i/hz));send();
+        }
+        const auto before=active.receipt(f.sampled_at);
+        check(before.supported && before.turn.status==BalanceEpisode::PivotStatus::observed,"actual Pivot required");
+        const auto at=f.sampled_at;
+        check(!active.switch_after_pivot(f,-side,before.turn.completed_at,at,at) &&
+              !active.switch_after_pivot(f,side,at-1,at,at),"early or repeated throw cannot switch");
+        check(active.switch_after_pivot(f,-side,at-1,at,at),"post-Pivot opposite pair");
+        const auto neutral=active.output(f,at,true,false,false);
+        check(neutral.owns_stick && !neutral.y && !active.supported(at),"switch suspends integration");
+        const auto bridge=next(both,true);
+        const auto front=next(target,true);
+        for(unsigned fault=0;fault<=13;++fault) {
+            auto run=active;
+            run.delivered(f,at,neutral,0,fault==1?1:0);
+            run.observe(bridge);
+            const auto row=run.receipt(bridge.sampled_at);
+            if(fault!=2)run.read_switch(bridge,row);
+            if(fault!=3)run.renew_switch();
+            const auto out=run.output(bridge,bridge.sampled_at,true,fault==4,false);
+            const bool pressure=fault==0 || fault>4;
+            check((out.owns_stick && out.y==-side*20000)==pressure,"neutral delivery, read and renewal gate pressure");
+            run.delivered(bridge,bridge.sampled_at,out,fault==5?1:0,out.y);
+            auto landing=front;
+            if(fault==6)++landing.owner_generation;
+            if(fault==7)++landing.action_generation;
+            if(fault==8)++landing.physics_step;
+            if(fault==9)landing.rail_family=true;
+            if(fault==10)landing.airborne=true;
+            if(fault==11)landing.sampled_at+=151;
+            if(fault==12)landing.contacts=old;
+            if(fault==13)landing.contact_generation=bridge.contact_generation;
+            run.observe(landing);
+            const auto result=run.receipt(landing.sampled_at);
+            check(result.input_sequence==63 && result.episode==before.episode &&
+                result.recognized_at==before.recognized_at && result.turn.completed_step==before.turn.completed_step,
+                "changing trucks never restarts the lease or repeats a Pivot");
+            check((result.supported && result.holding && result.direction==-side)==(fault==0),
+                "opposite support needs independent delivery and later physical admission");
+            if(!fault)check(!run.switch_after_pivot(landing,side,at,landing.sampled_at,landing.sampled_at),
+                "one Pivot cannot authorize a second switch");
+        }
+    }
+}
 void returning_pivot_cases() {
     using namespace dingosdk::skater_control;
     using Status=BalanceEpisode::PivotStatus;
@@ -4593,6 +4669,7 @@ int main(){
 #endif
     single_successor_cases();
     returning_pivot_cases();
+    truck_switch_cases();
     walk_input_cases();
     pending_shoulder_successor_cases();
     rail_mode_witness_cases();
