@@ -157,9 +157,9 @@ inline std::optional<Vec> brake(const Face& face,const Vec& position,const Vec& 
     const float nextHeight=d[1]-dt*(fall+4.905f*dt),nextFall=fall+9.81f*dt;
     if(!(nextHeight>=.35f && nextFall<=12))return {};
     const float time=2*nextHeight/(nextFall+std::sqrt(nextFall*nextFall+19.62f*nextHeight));
-    const float far=.029f+time*std::min(.64f,3.995f-speed);
-    if(!(far>.035f && x+speed*dt>far))return {};
-    const float aim=(.034f+far)*.5f;
+    const float return_limit=.029f+time*std::min(.64f,3.995f-speed);
+    if(!(return_limit>.035f && x+speed*dt>return_limit))return {};
+    const float aim=(.034f+return_limit)*.5f;
     const float through=(aim-x)/dt;
     if(!(through>.75f && through<speed-.05f))return {};
     const float trim=through-speed;
