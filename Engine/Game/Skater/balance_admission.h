@@ -161,9 +161,9 @@ private:
             return frame.contact_generation>air_frame_.contact_generation &&
                 frame.contact_generation-air_frame_.contact_generation==1 &&
                 frame.mode_generation>=air_frame_.mode_generation &&
-                frame.mode_generation-air_frame_.mode_generation==mode_changed &&
+                frame.mode_generation-air_frame_.mode_generation==(mode_changed?1u:0u) &&
                 frame.action_generation>=air_frame_.action_generation &&
-                frame.action_generation-air_frame_.action_generation==(phase_changed || frame.flip_id!=air_frame_.flip_id);
+                frame.action_generation-air_frame_.action_generation==((phase_changed || frame.flip_id!=air_frame_.flip_id)?1u:0u);
         }
         const bool next_phase = air_frame_.state==200 && frame.state==201 &&
             air_frame_.action_generation!=UINT64_MAX && air_frame_.contact_generation!=UINT64_MAX;
