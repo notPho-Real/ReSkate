@@ -1,6 +1,7 @@
 #include "control_observer.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Engine/Core/Log/logging.h"
+#include "skater_physics.h"
 #endif
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
@@ -64,6 +65,12 @@ void on_step(const NoBailSkater& owner, float seconds, bool wipeout) noexcept {
         } else {
             state.invalidate();
         }
+#if defined(DINGOSDK_DEV_TOOLS)
+        const auto& published=observation.frame;
+        skater_physics::phase_trace::observe(owner,published.owner_generation,published.physics_step,
+            seconds,published.valid && (published.state==103 || published.state==200 || published.state==201) &&
+            skater_physics::available(),[](std::uintptr_t at,auto& v){return memory::peek(at,v);});
+#endif
         dispatch = listeners;
         count = listener_count;
     }

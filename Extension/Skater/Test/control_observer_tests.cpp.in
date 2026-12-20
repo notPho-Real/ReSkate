@@ -36,6 +36,7 @@ bool add_no_bail_step_listener(NoBailStepObserver observer) noexcept{
 }
 }
 #if defined(DINGOSDK_DEV_TOOLS)
+namespace dingosdk::skater_physics { bool available() noexcept {return true;} }
 #include "Engine/Core/Log/types.h"
 namespace dingosdk::logging {
 void write(Level,Channel,std::string_view) noexcept {}

@@ -1,4 +1,7 @@
 #include "no_bail.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "skater_physics.h"
+#endif
 #include "Extension/ArcadeMode/arcade_native_wall_contact.h"
 #include "client_source_spawn.h"
 #include "Extension/Skater/skater_events.h"
@@ -2243,7 +2246,18 @@ void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
         }
     }
     observe_arcade_wallplant_native_response(rig,wipeout,callback,1);
+#if defined(DINGOSDK_DEV_TOOLS)
+    const auto trace_response=[&](const char* phase,std::uint64_t pair) {
+        LastError error;
+        return skater_physics::phase_trace::update(rig,phase,pair,
+            [](std::uintptr_t at,auto& value){return memory::peek(at,value);},true);
+    };
+    const auto response_ordinal=trace_response("before_response",0);
+#endif
     protection().skeleton_original(rig, seconds, wipeout);
+#if defined(DINGOSDK_DEV_TOOLS)
+    trace_response("after_response",response_ordinal);
+#endif
     observe_arcade_wallplant_native_response(rig,wipeout,callback,2);
 }
 bool clear_contact_output(std::uintptr_t contacts) noexcept {

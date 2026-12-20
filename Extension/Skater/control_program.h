@@ -386,9 +386,47 @@ struct AirMotionExecution {
     mutable const char* refusal{"writer_refused"};
 #if defined(DINGOSDK_DEV_TOOLS)
     skater_physics::BoardRates source_rates{};
+    std::uint64_t queue_ordinal{};
 #endif
     float lane_delta{}; // Signed perpendicular component of a single neutral drift trim.
 };
+#if defined(DINGOSDK_DEV_TOOLS)
+namespace phase_trace {
+// The receipt can retain the queued step on refusal. Copy the live execution
+// evidence before returning, including failures before the writer is reached.
+struct Result {
+    std::uint64_t sequence{},owner{},execution{},receipt{},queued{},rebased{};
+    std::uint64_t observed{},entered{},checked{};
+    std::uint32_t mismatches{};
+    body_motion::Sample source{};
+    float gravity{},limit{};
+    AirMotionReceipt::State state{};
+    const char* reason{};
+};
+inline thread_local Result* active{};
+struct Scope {
+    Result result{};
+    Result* prior{active};
+    Scope() noexcept {active=&result;}
+    ~Scope() noexcept {active=prior;}
+};
+struct Attempt {
+    const AirMotionExecution& pending;
+    const AirMotionReceipt& receipt;
+    std::uint64_t execution,observed,entered,checked;
+    std::uint32_t mismatches;
+    ~Attempt() noexcept {
+        if(!active || pending.request.control!=17 || !pending.request.face.lip)return;
+        auto& r=*active;
+        r.sequence=pending.request.sequence;r.owner=pending.frame.owner_generation;
+        r.observed=observed;r.entered=entered;r.checked=checked;r.mismatches=mismatches;
+        r.source=pending.source;r.execution=execution;r.receipt=receipt.frame.physics_step;
+        r.state=receipt.state;r.reason=receipt.reason;r.queued=pending.queue_ordinal;
+        r.gravity=pending.request.gravity;r.limit=pending.request.limits.velocity;
+    }
+};
+}
+#endif
 // Only the existing post-velocity-update hook calls this private C++ bridge.
 // No script callback or user-selected function/address can enter this phase.
 // True from the fixed writer means trajectory/body submission, not adoption.

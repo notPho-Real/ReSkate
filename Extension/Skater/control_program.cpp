@@ -1000,6 +1000,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(program->definition.observe_motion)interval.motion=board_motion(physical);
 #if defined(DINGOSDK_DEV_TOOLS)
     if(physical && interval.motion.root_known)interval.rates=physical->rates;
+    if(interval.motion.root_known && current.state==201)
+        skater_physics::phase_trace::mark(current.owner.core,"history",interval.motion.velocity,interval.motion.root_position);
 #endif
     if(program->definition.observe_contacts) {
         const auto contacts=native_contacts::sample(contact_subscription,observation.owner,
@@ -1714,6 +1716,9 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     air_motion={source->frame,copied,request};motion_boundary=boundary;rollout_available=false;
 #if defined(DINGOSDK_DEV_TOOLS)
     air_motion.source_rates=source->rates;
+    if(boundary==MotionBoundary::velocity && request.control==17 && request.face.lip)
+        air_motion.queue_ordinal=skater_physics::phase_trace::mark(source->frame.owner.core,
+            "queued_source",copied.velocity,copied.position);
 #endif
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
@@ -1979,6 +1984,10 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     }
     const auto pending=air_motion;
     NoBailSkater owner{};const auto observed=frame(now,owner);
+#if defined(DINGOSDK_DEV_TOOLS)
+    phase_trace::Attempt attempt{pending,air_receipt,observed.action.physics_step,
+        observed.correlation.observed.physics_step,now,observed.checked_at,observed.correlation.mismatches};
+#endif
     const char* rejected=nullptr;
     if(!writer)rejected="no_writer";
     else if(now>=pending.request.valid_until)rejected="deadline";

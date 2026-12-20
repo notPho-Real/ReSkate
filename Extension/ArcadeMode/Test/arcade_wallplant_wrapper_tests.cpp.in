@@ -148,6 +148,24 @@ void QueryPerformanceCounter(LARGE_INTEGER* value){value->QuadPart=1000;}
 namespace skater_events {void note_wipeout(std::uintptr_t){}}
 void track_spin(std::uintptr_t selector,std::uint32_t){event("track_spin",selector);}
 @wallplant_wrapper_choose@
+#if defined(DINGOSDK_DEV_TOOLS)
+// Diagnostic readers are outside this extracted callback. Verify the original
+// is bracketed even on recursive entry without adding a gameplay writer.
+namespace control_program::phase_trace {struct Scope {unsigned result{};};}
+std::uint64_t velocity_phase(std::uintptr_t core,const char* phase,std::uint64_t pair) {
+ static std::uint64_t ordinal{};
+ static std::vector<std::uint64_t> stack;
+ check(core!=0,"velocity observer cannot fabricate a core");
+ if(std::string_view(phase)=="before_original") {
+  stack.push_back(++ordinal);
+  return ordinal;
+ }
+ check(!stack.empty() && stack.back()==pair,"velocity observation brackets its own callback");
+ stack.pop_back();
+ return ++ordinal;
+}
+void emit_velocity_phases(unsigned){}
+#endif
 @wallplant_wrapper_physics@
 void reset(){
  events.clear();wallplant_handoff()={};native_calls=chooser_calls=writes=0;

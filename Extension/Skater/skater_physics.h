@@ -4,6 +4,10 @@
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Extension/Skater/no_bail.h"
 #include <cmath>
+#if defined(DINGOSDK_DEV_TOOLS)
+#include <atomic>
+#include <chrono>
+#endif
 #include <cstdint>
 #include <optional>
 
@@ -142,6 +146,87 @@ std::optional<Step::Pose> read_board_root_pose(Reader&& read,const NoBailSkater&
 // Requires the validated build and No Bail started: verifies the layout once.
 bool start(std::uintptr_t image_base) noexcept;
 bool available() noexcept;
+#if defined(DINGOSDK_DEV_TOOLS)
+// Diagnostic copies only. Never advance the observer or grant action authority.
+// The observer can precede a request. Keep a short original-order history and
+// associate it with the request only when the actual velocity consumer runs.
+namespace phase_trace {
+using Vector=std::array<float,3>;
+struct Point {
+    std::uint64_t ordinal{},step{},generation{},callback{};
+    std::uint64_t thread{},micros{};
+    const char* phase{};
+    float dt{};
+    Vector velocity{},position{};
+    bool known{};
+};
+struct History {
+    std::array<Point,48> rows{};
+    std::uint64_t last{},lost{};
+    NoBailSkater owner{};
+    std::uint64_t generation{},step{};
+    float dt{};
+};
+inline History history;
+inline std::atomic_flag recording=ATOMIC_FLAG_INIT;
+inline std::atomic<std::uint64_t> missed{};
+struct Guard {
+    bool acquired{!recording.test_and_set(std::memory_order_acquire)};
+    ~Guard() noexcept {
+        if(acquired)recording.clear(std::memory_order_release);
+        else missed.fetch_add(1,std::memory_order_relaxed);
+    }
+};
+inline std::uint64_t append(const char* phase,std::uint64_t callback,
+        const Vector& velocity,const Vector& position,bool known) noexcept {
+    const auto ordinal=++history.last;
+    static std::atomic<std::uint64_t> threads{};
+    static thread_local const auto thread=1+threads.fetch_add(1,std::memory_order_relaxed);
+    const auto micros=std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    history.rows[(ordinal-1)%history.rows.size()]={ordinal,history.step,history.generation,
+        callback,thread,static_cast<std::uint64_t>(micros),phase,history.dt,velocity,position,known};
+    return ordinal;
+}
+template<class Read>
+std::uint64_t capture(const char* phase,std::uint64_t callback,Read read) noexcept {
+    const auto body=detail::read_board_root_pose(read,history.owner);
+    if(!body)return append(phase,callback,{},{},false);
+    const auto& t=body->transform;
+    return append(phase,callback,body->velocity,{t[12],t[13],t[14]},true);
+}
+template<class Read>
+void observe(const NoBailSkater& owner,std::uint64_t generation,std::uint64_t step,
+        float dt,bool enabled,Read read) noexcept {
+    Guard guard;
+    if(!guard.acquired)return;
+    history.owner=enabled?owner:NoBailSkater{};
+    history.generation=generation;history.step=step;history.dt=dt;
+    if(enabled)capture("skeleton",0,read);
+}
+template<class Read>
+std::uint64_t update(std::uintptr_t core,const char* phase,std::uint64_t callback,Read read,
+        bool by_rig=false) noexcept {
+    Guard guard;
+    if(!guard.acquired || !core || (by_rig?history.owner.rig:history.owner.core)!=core)return 0;
+    NoBailSkater owner{};
+    if(!no_bail_skater(owner) || owner!=history.owner)return append(phase,callback,{},{},false);
+    return capture(phase,callback,read);
+}
+inline std::uint64_t mark(std::uintptr_t core,const char* phase,const Vector& velocity,
+        const Vector& position) noexcept {
+    Guard guard;
+    if(!guard.acquired || !core || history.owner.core!=core)return 0;
+    return append(phase,0,velocity,position,true);
+}
+inline bool snapshot(History& copy) noexcept {
+    Guard guard;
+    if(!guard.acquired)return false;
+    copy=history;copy.lost=missed.load(std::memory_order_relaxed);return true;
+}
+}
+#endif
+
 // Physics thread, in the step. Exact here; read outside the step, the contacts may be half written.
 Step read_step(const NoBailSkater& skater, float seconds, bool wipeout) noexcept;
 // The local skater's physics step length (seconds of game time): the game sets it only when it builds

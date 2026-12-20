@@ -2346,6 +2346,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             }
             return true;
         }
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(auto* trace=control_program::phase_trace::active;
+            trace && execution.request.control==17 && execution.request.face.lip) {
+            skater_physics::phase_trace::update(owner.core,"pre_rebase",0,
+                [](std::uintptr_t at,auto& v){return memory::peek(at,v);});
+            trace->rebased=skater_physics::phase_trace::mark(owner.core,"rebase",velocities[0],position);
+        }
+#endif
         auto rebased=body_motion::rebase(execution.source,
             {position,velocities[0],bodies.seconds,execution.frame.physics_step},
             execution.request.velocity,execution.request.gravity,execution.request.limits);
@@ -3334,6 +3342,42 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
         drive.pitch_check.stage,drive.pitch_check.input,drive.pitch_check.candidate,
         trace.live_known,trace.live_state,trace.published_known,trace.published_state,trace.observed_owner);
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+std::uint64_t velocity_phase(std::uintptr_t core,const char* phase,std::uint64_t callback) noexcept {
+    SourceLastError error;
+    return skater_physics::phase_trace::update(core,phase,callback,
+        [](std::uintptr_t at,auto& v){return memory::peek(at,v);});
+}
+void emit_velocity_phases(const control_program::phase_trace::Result& r) noexcept {
+    if(!r.sequence)return;
+    SourceLastError error;
+    skater_physics::phase_trace::History trace{};
+    const bool copied=skater_physics::phase_trace::snapshot(trace);
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE RT order sequence={} owner={} source_step={} execution_step={} receipt_step={} queued={} rebased={} state={} reason={} dt={} gravity={} limit={} incoming={}/{}/{} copied={} lost={} last={} observed_step={} entered={} checked={} mismatches={}",
+        r.sequence,r.owner,r.source.step,r.execution,r.receipt,r.queued,r.rebased,
+        static_cast<unsigned>(r.state),r.reason?r.reason:"unknown",r.source.seconds,r.gravity,r.limit,
+        r.source.velocity[0],r.source.velocity[1],r.source.velocity[2],copied,trace.lost,trace.last,
+        r.observed,r.entered,r.checked,r.mismatches);
+    if(!copied)return;
+    const auto first=trace.last>trace.rows.size()?trace.last-trace.rows.size():0;
+    for(auto i=first;i<trace.last;++i) {
+        const auto& e=trace.rows[i%trace.rows.size()];
+        if(e.generation!=r.owner || e.step+2<r.source.step)continue;
+        auto expected=r.source.velocity;
+        const float steps=e.step>=r.source.step?static_cast<float>(e.step-r.source.step):
+            -static_cast<float>(r.source.step-e.step);
+        expected[1]-=r.gravity*(steps*r.source.seconds);
+        const auto& v=e.velocity;
+        const auto& p=e.position;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE RT phase sequence={} owner={} ordinal={} phase={} callback={} thread={} micros={} source_step={} execution_step={} step={} dt={} known={} p={}/{}/{} expected={}/{}/{} live={}/{}/{} residual={}/{}/{}",
+            r.sequence,r.owner,e.ordinal,e.phase,e.callback,e.thread,e.micros,r.source.step,r.execution,e.step,e.dt,e.known,
+            p[0],p[1],p[2],expected[0],expected[1],expected[2],v[0],v[1],v[2],
+            v[0]-expected[0],v[1]-expected[1],v[2]-expected[2]);
+    }
+}
+#endif
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();
     const auto retained_phase=[&](unsigned stage,const char* reason) {
@@ -3364,7 +3408,14 @@ void noclip_physics_update(std::uintptr_t core) {
     observe_phase(0,"before_original");
     wallplant_cleanup_physical_drive();
     const auto original = source_state().velocity_update_original.load(std::memory_order_acquire);
+#if defined(DINGOSDK_DEV_TOOLS)
+    control_program::phase_trace::Scope attempt;
+    const auto before_update=velocity_phase(core,"before_original",0);
+#endif
     if (original) original(core);
+#if defined(DINGOSDK_DEV_TOOLS)
+    velocity_phase(core,original?"after_original":"missing_original",before_update);
+#endif
     observe_phase(1,"after_original");
     retained_phase(3,"after_original");
     const bool holding=wallplant_hold_core.load(std::memory_order_acquire)==core;
@@ -3394,6 +3445,9 @@ void noclip_physics_update(std::uintptr_t core) {
     (void)arcade_wallplant_enter_hold(handoff,core);
     arcade_wallplant_hold_step(core);
     retained_phase(4,"after_reconstruction");
+#if defined(DINGOSDK_DEV_TOOLS)
+    emit_velocity_phases(attempt.result);
+#endif
 }
 bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::array<float,16>& target) noexcept {
