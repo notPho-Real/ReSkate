@@ -4607,6 +4607,121 @@ static void restored_landing_cases(){
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
 }
+static void restoring_edge_cases(){
+    using namespace dingosdk;
+    namespace program=control_program;
+    for(unsigned hz:{30u,60u,120u})
+    for(unsigned mask:{0x4000u,0x8000u})
+    for(std::string_view fault:{"restore","no_air","too_late","second_full","no_hold","unpressed","button","release",
+        "new_press","start","recheck","no_neutral","old_neutral","swapped","selector","flip","phase","direction","lost","extra",
+        "later","skip","wrong_step","no_reserve","released_after","invalid_hold","full","no_partial","no_press","owner"}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        const auto dt=1.f/static_cast<float>(hz);
+        const unsigned gap=1000u/hz;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=fault!="disabled";
+        def.observe_contacts=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+            input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        def.rules[0].action=program::Action::balance_rear;
+        pair.required_tags=2;
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,fault=="wrong_program"?16u:17u};
+        if(fault=="nobalance")def.support_turn.reset();
+        check(program::configure("rt",def,100).empty(),"landing config");
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        const std::uint64_t now=400;
+        skater_control::State native;
+        const skater_control::Owner who{1,2,3,4,5};
+        const auto publish=[&](std::uint64_t at,skater_control::Sample sample){
+            fixture::observed=native.observe(at,who,sample,{true,-1,6},false,dt);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,dt,false});
+        };
+
+        skater_control::Sample air{true,201,2},full{true,100,1};
+        full.words[1]=0xc000;
+        auto partial=full;
+        partial.words[1]=mask;
+        // AC138 short42m. At 30 Hz use -101, -66, -33, 0, +2 ms.
+        const auto first_at=now-(fault=="too_late"?101u:2*gap);
+        publish(first_at-gap-4,air);
+        publish(first_at-gap-2,fault=="no_air"?full:air);
+        publish(first_at,full);
+        const auto first=fixture::observed;
+        if(fault=="extra")publish(now-gap-3,full);
+        if(fault=="direction")pad.left_y=29198;
+        if(fault=="unpressed")pad.left_trigger=255;
+        if(fault!="no_neutral")program::observe(0,pad,now-gap-3,true);
+        pad={};
+        if(fault=="old_neutral")publish(now-gap-2,partial);
+        auto middle=partial;
+        if(fault=="swapped")middle.words[0]=0x20;
+        if(fault=="lost")middle.words[1]=0;
+        if(fault=="phase")middle.crouch_mode=2;
+        if(fault=="full")middle=full;
+        if(fault!="no_partial")publish(now-gap,middle);
+        if(fault=="owner")++fixture::observed.owner_generation;
+        if(fault=="skip")++fixture::observed.physics_step;
+        if(fault=="selector")++fixture::observed.selection_generation;
+        if(fault=="flip")fixture::observed.flip_id=0;
+        pad.right_trigger=fault=="no_press"?0:255;
+        if(fault=="start")pad.buttons=0x10;
+        fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+        fixture::diagnostic_sample=full;
+        program::observe(0,pad,now,true);
+        const auto raw=program::press("rt",17,0,false,now);
+        check(!raw || !raw->landing_truck.valid,"no grant before first restoration");
+        if(fault=="recheck")program::observe(0,pad,now+1,true);
+        publish(now+2,full);
+        fixture::diagnostic_clock=now+2;
+        auto unconfirmed=program::press("rt",17,0,false,now+2);
+        check(!unconfirmed || !unconfirmed->landing_truck.valid,"restoration still requires fresh held proof");
+        if(fault=="release" || fault=="new_press")pad.right_trigger=0;
+        if(fault=="button")pad.buttons=0x1000;
+        if(fault=="invalid_hold")fixture::diagnostic_sample=partial;
+        fixture::diagnostic_clock=now+4;
+        if(fault!="no_hold")program::observe(0,pad,now+4,true);
+        fixture::diagnostic_sample=full;
+        if(fault=="new_press"){
+            pad.right_trigger=255;
+            fixture::diagnostic_clock=now+5;
+            program::observe(0,pad,now+5,true);
+        }
+        if(fault=="second_full")publish(now+gap+2,full);
+        const auto at=now+(fault=="later"?150u:fault=="second_full"?gap+3:6u);
+        fixture::diagnostic_clock=at;
+        const auto edge=program::press("rt",17,0,false,at);
+        const bool witnessed=edge && edge->landing_truck.valid;
+        const bool valid=fault=="restore" || fault=="no_reserve" || fault=="wrong_step" || fault=="released_after";
+        if(valid!=witnessed)std::cerr<<hz<<" mask "<<mask<<" "<<fault<<" witness="<<witnessed<<"\n";
+        check(valid==witnessed,"only verified first restoration can witness RT");
+        if(witnessed) {
+            check(raw && edge->sequence==raw->sequence && edge->landing_truck==first &&
+                !edge->origin.valid && !edge->direct_candidate,"return original full without generic grant");
+            program::SupportTurnRequest req{17,raw->sequence,now+180,skater_control::RevertSide::frontside};
+            req.landing_step=first.physics_step+unsigned(fault=="wrong_step");
+            req.reserve=fault!="no_reserve";
+            const auto result=program::support_turn("rt",req,at);
+            const bool allow=fault=="restore" || fault=="released_after";
+            check(allow==result.empty(),"restoration needs original identity and reservation");
+            if(allow) {
+                if(fault=="released_after"){
+                    pad.right_trigger=0;
+                    fixture::diagnostic_clock=at+1;
+                    program::observe(0,pad,at+1,true);
+                }
+                req.reserve=false;fixture::diagnostic_clock=at+2;
+                check((fault=="restore")==program::support_turn("rt",req,at+2).empty(),"recheck at execution");
+                check(!program::support_turn("rt",req,at+2).empty(),"no repeated turn");
+            }
+        }
+    }
+    program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
+}
 static void landing_rt_cases(){
     using namespace dingosdk;
     namespace program=control_program;
@@ -4730,7 +4845,9 @@ void turn_throw_cases(){
     for(bool nose:{false,true})for(std::string_view scenario:{"coherent","race","published","terminal","one_poll",
                  "missing_first","missing_second","mode","stance","revoked","no_hold","held","swap","held_mode","brief_mode",
                  "duplicate","duplicate_loss","duplicate_twice","duplicate_only","duplicate_mode",
+                 "interleave","interleave_tied","interleave_no_hold","interleave_actor","interleave_swap",
                  "duplicate_truck","duplicate_button","duplicate_100","duplicate_101","duplicate_terminal"}) {
+        const bool interleave=scenario.starts_with("interleave");
         const bool duplicate=scenario.starts_with("duplicate");
         const bool losing=scenario=="duplicate_loss" || scenario=="duplicate_truck";
         cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
@@ -4763,7 +4880,19 @@ void turn_throw_cases(){
             fixture::diagnostic_clock=at;
             cp::observe(0,pad,at,true);
             fixture::diagnostic_active=false;
+            // A poll observes the new truck against the old publication.
+            // The listener consumes that exact input before mask runs.
+            const bool split=interleave && at==634;
+            if(split) {
+                publish(scenario=="interleave_tied"?634:635,101,scenario=="interleave_swap"?0x8000:0xc000);
+                fixture::gesture_permitted=scenario!="interleave_actor";
+            }
             auto packet=pad;cp::mask(0,packet);
+            if(split) {
+                check(!packet.right_x && !packet.right_y && packet.left_y==pad.left_y &&
+                    packet.left_x==pad.left_x,"overtaken poll cannot emit new stick authority");
+                fixture::gesture_permitted=true;
+            }
         };
         publish(100);check(cp::configure("test",def,100).empty(),"config");observe(100);
         for(unsigned at:{135,170,205,240,275,310,345}){publish(at);observe(at);}
@@ -4772,13 +4901,18 @@ void turn_throw_cases(){
         check(bool(edge),"RT");
         check(cp::support_turn("test",{17,edge->sequence,490,skater_control::RevertSide::frontside},350).empty(),"support turn");
         for(unsigned at:{370,402,435,467,502,533,567,601}) {
-            publish(at,at<567?100:101,at==601 && duplicate && !losing?0x4000u:0xc000u);
+            publish(at,at<567?100:101,at==601 && (interleave || (duplicate && !losing))?0x4000u:0xc000u);
             if(at>=402)pad.right_trigger=0;
             observe(at);
         }
 
         pad.left_y=(scenario=="missing_first"?-1:nose?-29201:29198);
-        if(duplicate) {
+        if(interleave) {
+            observe(634,0xc000);
+            if(scenario!="interleave_no_hold")observe(663);
+            publish(667,101);publish(701,101);
+            pad.left_y=-1;observe(722);publish(734,101);observe(741);
+        } else if(duplicate) {
             // A single physical throw, with a second read before the new
             // truck bits publish. Neither invalid read is the held proof.
             const auto mask=losing?0x4000u:0xc000u;
@@ -4815,7 +4949,8 @@ void turn_throw_cases(){
         check(bool(st),"status");
 
         const bool match=scenario!="terminal" && scenario!="duplicate_terminal" && scenario!="missing_first" && scenario!="missing_second";
-        const bool allowed=scenario=="coherent" || scenario=="race" || scenario=="published" ||
+        const bool allowed=scenario=="interleave" || scenario=="interleave_tied" ||
+            scenario=="coherent" || scenario=="race" || scenario=="published" ||
             scenario=="one_poll" || scenario=="held" || scenario=="duplicate" ||
             scenario=="duplicate_loss" || scenario=="duplicate_twice" || scenario=="duplicate_100";
         check(st->matches==static_cast<unsigned>(match),"terminal recognition mismatch");
@@ -4904,6 +5039,7 @@ int main(){
     turn_throw_cases();
     landing_rt_cases();
     restored_landing_cases();
+    restoring_edge_cases();
     rt_publication_cases();
 #if defined(DINGOSDK_DEV_TOOLS)
     board_rate_cases();

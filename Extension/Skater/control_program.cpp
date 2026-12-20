@@ -326,6 +326,28 @@ TurnThrow turn_throw(const control_observer::ControlFrames& seen,std::uint64_t n
     return {support_turn_sequence,f.physics_step,mask,now};
 }
 
+// Original physics may dispatch after observe() and before mask() on
+// the very poll that saw the returning truck. Replaying its older binding
+// would rewind support preparation. Suppress that single stale output only.
+// Neither the observed edge nor the newer row grants successor pressure.
+bool superseded_throw_poll() noexcept {
+    if(!balance || !balance->support_turn_active() || balance->busy() ||
+       captured.origin.valid || !captured.known || captured.pad.buttons ||
+       captured.controls.triggers || !captured.controls.direction)return false;
+    const auto* gap=journal.pending_throw();
+    if(!gap || gap->parent!=support_turn_sequence || gap->poll_at!=captured.at ||
+       gap->step!=captured_binding.physics_step)return false;
+    const auto rows=physics_history.events();
+    if(rows.size()<2 || rows[rows.size()-2].frame!=captured_binding)return false;
+    const auto& row=rows.back();
+    const auto& f=row.frame;
+    return row.input.known && row.input.at==captured.at && !row.input.origin.valid &&
+        row.input.controls.direction==captured.controls.direction &&
+        f.valid && f.owner==captured_binding.owner && f.owner_generation==captured_binding.owner_generation &&
+        f.physics_step==gap->step+1 && f.sampled_at>=captured.at && f.sampled_at-captured.at<=100 &&
+        f.state==101 && f.mode==1 && f.contacts==gap->contacts;
+}
+
 bool confirmed_throw(const Event& first,const Event& last,const skater_control::Frame& current) noexcept {
     const auto& gap=first.turn_throw;
     if(!gap.parent || gap.parent!=support_turn_sequence || !balance || !balance->support_turn_active() ||
@@ -374,30 +396,40 @@ bool confirmed_throw(const Event& first,const Event& last,const skater_control::
     return held;
 }
 
-// Record a partial/full transition on the first grounded publication.
+// Bind the race to the original AIR departure. The edge can coincide
+// with the first truck change or the immediate return to full support.
 // This never creates a valid journal action or permission to turn.
-bool rt_landing_race(const control_observer::ControlFrames& seen,std::uint64_t at) noexcept {
+std::uint64_t rt_landing_race(const control_observer::ControlFrames& seen,std::uint64_t at) noexcept {
     const auto& prior=seen.correlation.observed;
     const auto live=seen.live.words[1]&0xc000u;
     const auto single=[](unsigned mask){return mask==0x4000u || mask==0x8000u;};
     if(!((single(prior.contacts) && live==0xc000u) ||
-         (prior.contacts==0xc000u && single(live))))return false;
+         (prior.contacts==0xc000u && single(live))))return 0;
     if(seen.action.valid || seen.correlation.mismatches!=skater_control::Correlation::contacts_changed ||
        !program->definition.support_turn || program->definition.support_turn->direct_control!=17 ||
        !balance || balance->busy() || !prior.valid || prior!=seen.binding || prior.airborne || prior.rail_family ||
        prior.state!=100 || prior.mode!=1 ||
        !prior.airborne_episode || !prior.air_departure || !prior.flip_known || prior.flip_id!=-1 ||
        !prior.selection_generation || !prior.selection_object || (prior.stance_and_push&0x40u) ||
-       !seen.live.valid || seen.live.state!=100 || seen.live.crouch_mode!=1)return false;
+       !seen.live.valid || seen.live.state!=100 || seen.live.crouch_mode!=1)return 0;
     const auto rows=physics_history.events();
-    if(rows.empty() || rows[rows.size()-1].frame!=prior)return false;
-    if(rows.size()<2 || prior.sampled_at>at || at-prior.sampled_at>100)return false;
-    const auto& air=rows[rows.size()-2].frame;
-    return air.valid && air.airborne && air.state==201 && !air.contacts && !air.rail_family &&
-        air.owner==prior.owner && air.owner_generation==prior.owner_generation &&
-        air.airborne_episode==prior.airborne_episode && air.air_departure+1==prior.air_departure &&
-        air.physics_step+1==prior.physics_step && air.sampled_at<=prior.sampled_at &&
-        prior.sampled_at-air.sampled_at<=100 && air.stance_and_push==prior.stance_and_push;
+    if(rows.empty() || rows[rows.size()-1].frame!=prior)return 0;
+    if(rows.size()<2 || prior.sampled_at>at || at-prior.sampled_at>100)return 0;
+    auto start=rows.size()-1;
+    if(single(prior.contacts) && rows[start-1].frame.contacts==0xc000u) {
+        if(start<2)return 0;
+        --start;
+    }
+    const auto& first=rows[start].frame;
+    const auto& air=rows[start-1].frame;
+    if(!first.valid || first.airborne || first.rail_family || first.state!=100 || first.mode!=1 ||
+       first.sampled_at>at || at-first.sampled_at>100)return 0;
+    if(!air.valid || !air.airborne || air.state!=201 || air.contacts || air.rail_family ||
+       air.owner!=first.owner || air.owner_generation!=first.owner_generation ||
+       air.airborne_episode!=first.airborne_episode || air.air_departure+1!=first.air_departure ||
+       air.physics_step+1!=first.physics_step || air.sampled_at>first.sampled_at ||
+       first.sampled_at-air.sampled_at>100 || air.stance_and_push!=first.stance_and_push)return 0;
+    return first.physics_step;
 }
 
 // First touchdown may lose a truck briefly. Require the exact unclaimable
@@ -418,13 +450,20 @@ skater_control::Frame landing_truck(const Event& edge,const skater_control::Fram
     if(!first.valid || first.physics_step!=edge.landing_step || first.sampled_at>edge.at ||
        (unloading ? count<2 : count!=1))return {};
     if(unloading && journal.tail_cursor().after!=edge.sequence)return {};
+    // The RT press can instead coincide with the FIRST restoration. Its
+    // previous single-truck row must still carry the unpressed full origin.
+    // Confirm held RT independently on the restored row, never a later one.
+    const bool restoring=unloading && edge.landing_contacts==0xc000u;
+    if(restoring && (count!=2 || edge.at-first.sampled_at>100 ||
+       !captured.known || captured.at<=edge.at || captured.at>now || captured.at<next.sampled_at ||
+       captured.origin!=next || captured.pad.buttons || captured.controls.triggers!=2))return {};
     bool held=false;
     for(std::size_t i=start+1;i<rows.size();++i) {
         const auto& prev=rows[i-1].frame;
         const auto& f=rows[i].frame;
         const auto& pad=rows[i].input;
         if(!f.valid || f.physics_step!=prev.physics_step+1 || f.sampled_at<prev.sampled_at ||
-           f.sampled_at-prev.sampled_at>100 || f.sampled_at<edge.at ||
+           f.sampled_at-prev.sampled_at>100 ||
            f.owner!=first.owner || f.owner_generation!=first.owner_generation ||
            f.airborne || f.rail_family || f.state!=100 || f.mode!=1 ||
            f.stance_and_push!=first.stance_and_push || f.airborne_episode!=first.airborne_episode ||
@@ -434,8 +473,15 @@ skater_control::Frame landing_truck(const Event& edge,const skater_control::Fram
            f.selection_generation!=first.selection_generation || f.action_generation!=first.action_generation ||
            f.flip_wait_generation!=first.flip_wait_generation || f.mode_generation!=first.mode_generation ||
            f.contact_generation!=prev.contact_generation+(f.contacts!=prev.contacts) ||
-           !pad.known || pad.controls.triggers!=2 || pad.pad.buttons || pad.at>f.sampled_at)return {};
-        if(i==start+1) {
+           !pad.known || pad.pad.buttons || pad.at>f.sampled_at)return {};
+        if(restoring && i==start+1) {
+            if((f.contacts!=0x4000u && f.contacts!=0x8000u) || f.sampled_at>edge.at ||
+               pad.origin!=first || pad.at<first.sampled_at || pad.at>=edge.at ||
+               pad.controls.triggers || pad.controls.direction)return {};
+            continue;
+        }
+        if(f.sampled_at<edge.at || pad.controls.triggers!=2)return {};
+        if(i==start+1 || restoring) {
             if(f.contacts!=edge.landing_contacts || pad.at!=edge.at || pad.origin.valid)return {};
         } else {
             if(i+1<rows.size() && (f.contacts!=edge.landing_contacts || !pad.origin.valid))return {};
@@ -446,7 +492,7 @@ skater_control::Frame landing_truck(const Event& edge,const skater_control::Fram
             }
         }
     }
-    if(unloading && !held)return {};
+    if(unloading && !restoring && !held)return {};
     return first;
 }
 bool direct_candidate(unsigned control,const PressRecord& record) noexcept {
@@ -3114,8 +3160,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const auto& original_action=retry_rt?reread_rt(controller,now,observed):observed.action;
         const auto landing=control==17 && token.edge==input::ControlEdge::press && !episode &&
             program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
-            !raw.buttons && digital.triggers==2 && rt_landing_race(observed,now) ?
-            observed.binding.physics_step : 0;
+            !raw.buttons && digital.triggers==2 ? rt_landing_race(observed,now) : 0;
         const auto prefix=token.source==input::ControlSource::direction && token.edge==input::ControlEdge::press &&
             !raw.buttons && !digital.triggers && !direction ? turn_throw(observed,now) : TurnThrow{};
         journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing,prefix,
@@ -3634,6 +3679,9 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(balance && !gesture_playback.busy() && !pending_decision.active) {
         if(!balance->support_turn_active() || physical_at>=support_turn_until)support_turn_until=0;
         if((!balance_until || physical_at>=balance_until) && !support_turn_until)balance->stop();
+    }
+    if(balance && !gesture_playback.busy() && !pending_decision.active &&
+       !(superseded_throw_poll() && !balance_conflict() && actor::permits_gesture(session,rider))) {
         const auto receipt=balance->receipt(physical_at);
         const bool held=captured.controls.direction &&
             program->definition.axis_projection &&
