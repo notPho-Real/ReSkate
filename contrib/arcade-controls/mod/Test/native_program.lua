@@ -111,6 +111,11 @@ for _, controller in {-1,4,0.5,0/0,math.huge,"0"} do
     assert(not pcall(Program.definition,controller))
 end
 local first, second = Program.definition(0), Program.definition(0)
+for slot=0,3 do
+    local turn=Program.definition(slot).support_turn
+    assert(turn.direct_control==17 and turn.publication_ms==150 and turn.waiting_ms==1500,
+        "rolling turn must name RT for native standalone balance fallback")
+end
 first.rules[1].action = "unrelated"
 assert(second.rules[1].action == "select_held", "callers do not share mutable definitions")
 assert(not pcall(Program.new,{}))

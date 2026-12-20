@@ -34,7 +34,7 @@ function Program.definition(controller)
         balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
             entry_cancel_buttons=0xf030,cancel_buttons=0x9030,
             entry_cancel_triggers=3,cancel_triggers=0},
-        support_turn={waiting_ms=1500,publication_ms=150},
+        support_turn={waiting_ms=1500,publication_ms=150,direct_control=17},
         balance_input={prefix=14,control=15,window_ms=300,cancel_controls=0x1330},
         -- Native left-stick body spin: no angular-velocity writer. Ground
         -- preparation reserves neutral only after the existing chord window.

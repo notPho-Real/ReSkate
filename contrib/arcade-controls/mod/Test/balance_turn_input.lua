@@ -74,3 +74,57 @@ for _,scenario in {"rolling","backside","claimed","pending","releasing","air","r
     assert(calls==(if expected then 1 else 0),"ground RT: "..scenario)
 end
 print("13 ground RT checks passed")
+
+-- A direct RT proposal may race the action or balance publication. Only
+-- a final decision can retire it. Preserve its original age and owner.
+for _,cause in {"accepted","ignored","refused","missing","no_balance","claimed","different_owner",
+        "pending","interrupted","expired_gap","no_candidate","published_later","prefix","invalid_origin"} do
+    local origin={valid=true,owner_episode="1",contact_revision="1",action_revision="1",
+        request_flags=0,state=100,mode=1,contacts=0xc000,airborne=false,rail_family=false,
+        flip_known=true,flip_id=-1,selection_revision="3",sampled_at=110}
+    local row={control=17,sequence="9007199254740993",direction=0,at=110,observed_at=160,
+        balance_episode="0",origin=origin,current=table.clone(origin),direct_candidate=true}
+    local prefix={tail=row.sequence}
+    local status={balance={},turn_successor={revision="4",parent=row.sequence}}
+    if cause=="ignored" then row.observed_at=260 end
+    if cause=="missing" or cause=="published_later" or cause=="expired_gap" then row.current.valid=false end
+    if cause=="claimed" then row.claimed=true end
+    if cause=="different_owner" then row.current.owner_episode="2" end
+    if cause=="invalid_origin" then row.origin.valid=false end
+    if cause=="no_balance" then status.balance=nil end
+    if cause=="pending" or cause=="no_candidate" then status.balance.pending=true end
+    if cause=="no_candidate" then row.direct_candidate=false end
+    if cause=="interrupted" then prefix.capture={known=false} end
+    if cause=="prefix" then prefix.tail="0" end
+    local calls,declines,records=0,0,0
+    local input=Turn.new(function(control,query)
+        assert(control==17)
+        return if query.after=="0" then row else nil
+    end,function(request)
+        assert(request.control==17 and request.sequence==row.sequence and request.valid_until==260)
+        assert(not request.balance_episode and not request.reserve)
+        if request.decline then declines+=1;return true end
+        calls+=1;return cause~="refused","native support unavailable"
+    end,"0",{api={log=function() end},record=function(_,kind,link)
+        if kind=="turn_successor" then records+=1;assert(link.parent==row.sequence) end
+    end})
+    for _=1,2 do assert(input:poll(status,prefix)) end
+    local deferred=cause=="missing" or cause=="no_balance" or cause=="published_later" or
+        cause=="expired_gap" or cause=="interrupted" or cause=="prefix"
+    if deferred then
+        assert(input.cursor=="0" and calls==0 and declines==0,"premature resolution "..cause)
+        if cause=="expired_gap" then row.observed_at=260
+        else
+            row.observed_at=176;row.current.valid=true;status.balance={}
+            prefix.tail=row.sequence;prefix.capture={known=true}
+        end
+        for _=1,2 do assert(input:poll(status,prefix)) end
+    end
+    assert(input.cursor==row.sequence,"stuck RT "..cause)
+    local request=cause=="accepted" or cause=="refused" or (deferred and cause~="expired_gap")
+    assert(calls==(if request then 1 else 0),"turn "..cause)
+    local decline=cause=="refused" or cause=="pending"
+    assert(declines==(if decline then 1 else 0),"decline "..cause)
+    assert(records==1,"one successor record "..cause)
+end
+print("14 one-shot rolling RT decisions, including delayed evidence and explicit refusal")
