@@ -450,6 +450,9 @@ int press(lua_State* L) {
     field_bool(L,"direct_candidate",value->direct_candidate);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
+    if(value->landing_truck.valid) {
+        native_frame(L,value->landing_truck);lua_setfield(L,-2,"landing_truck");
+    }
     native_frame(L,value->release_origin);lua_setfield(L,-2,"release_origin");
     captured_input(L,value->capture);
     lua_setfield(L,-2,"capture");
@@ -899,6 +902,9 @@ int support_turn(lua_State* L) {
     lua_getfield(L,1,"balance_episode");
     const bool balanced=!lua_isnil(L,-1);lua_pop(L,1);
     if(balanced)request.balance_episode=exact_field(L,1,"balance_episode",true);
+    lua_getfield(L,1,"landing_step");
+    const bool landing=!lua_isnil(L,-1);lua_pop(L,1);
+    if(landing)request.landing_step=exact_field(L,1,"landing_step",true);
     request.decline=boolean_field(L,1,"decline");
     if(request.decline && (request.reserve || request.balance_episode))
         luaL_argerror(L,1,"only direct turns can be declined");

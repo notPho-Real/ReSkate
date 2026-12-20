@@ -4390,7 +4390,125 @@ static void rt_publication_cases() {
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
 }
+static void landing_rt_cases(){
+    using namespace dingosdk;
+    namespace program=control_program;
+
+    for(unsigned hz:{30u,60u,120u})
+    for(std::string fault:{"landing","left_truck","interleaved","old","wrong_step","no_step","no_reserve",
+           "too_long","release","both","missing","later_poll","same_tick","no_history","lost_press",
+           "moved","change_after","twice","wait_gen","no_air","skip_first","timed_out",
+           "ordinary","changed_stance","push","grab_conflict","flip","flip_unknown","no_origin","owner","flight","departure",
+           "action","selection","object","mode","contact","backwards","jumped","stale","clock","other_trigger","button",
+           "changed_sample","wrong_slot","focus","disabled","wrong_program","new_attempt","wait","late_reserve","nobalance"}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        const auto dt=1.f/static_cast<float>(hz);
+        const unsigned gap=1000u/hz;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=fault!="disabled";
+        def.observe_contacts=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+            input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        def.rules[0].action=program::Action::balance_rear;
+        pair.required_tags=2;
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,fault=="wrong_program"?16u:17u};
+        if(fault=="nobalance")def.support_turn.reset();
+        check(program::configure("rt",def,100).empty(),"landing config");
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        const std::uint64_t now=400;
+        skater_control::State native;
+        const skater_control::Owner who{1,2,3,4,5};
+        const auto publish=[&](std::uint64_t at,skater_control::Sample sample){
+            fixture::observed=native.observe(at,who,sample,{true,-1,6},false,dt);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,dt,false});
+        };
+        skater_control::Sample air{true,201,2};skater_control::Sample roll{true,100,1};
+        roll.words[1]=fault=="left_truck"?0x4000:0x8000;
+        if(fault=="push")roll.words[0]=0x40u;
+        if(fault=="backwards")roll.words[1]=0xc000u;
+        publish(now-4*gap-4,fault=="ordinary"?roll:air);
+        if(fault!="ordinary")publish(now-3*gap-3,air);
+        publish(now-2*gap,fault=="no_air" || fault=="ordinary"?roll:air);
+        publish(now-gap+1,roll);
+        const auto truck=fixture::observed;
+        auto live=roll;
+        live.words[1]=fault=="backwards"?0x8000:0xc000;
+        if(fault=="changed_stance")live.words[0]|=0x20;
+        auto next=native.observe(fault=="same_tick"?now:now+2,who,live,{true,-1,6},false,dt);
+
+        if(fault=="clock")fixture::observed.sampled_at=now+1;
+        if(fault=="stale")fixture::observed.sampled_at=now-151;
+        if(fault=="no_origin")fixture::observed.flip_known=false;
+
+        if(fault=="changed_sample")fixture::observed.contacts=0;
+        fixture::diagnostic_sample=live;fixture::diagnostic_clock=now;fixture::diagnostic_active=true;
+        auto arrived=next;
+        if(fault=="old")arrived.sampled_at=now-gap-2;
+        if(fault=="owner")++arrived.owner_generation;
+        if(fault=="flight")++arrived.airborne_episode;
+        if(fault=="departure")++arrived.air_departure;
+        if(fault=="jumped")++arrived.physics_step;
+        if(fault=="action")++arrived.action_generation;
+        if(fault=="selection")++arrived.selection_generation;
+        if(fault=="object")++arrived.selection_object;
+        if(fault=="mode")++arrived.mode_generation;
+        if(fault=="contact")++arrived.contact_generation;
+        if(fault=="flip")arrived.flip_id=1;
+        if(fault=="flip_unknown")arrived.flip_known=false;
+        if(fault=="new_attempt")++arrived.airborne_started_at;
+        if(fault=="wait_gen")++arrived.flip_wait_generation;
+        if(fault=="both")pad.left_trigger=255;
+        if(fault=="other_trigger")pad.left_trigger=255;else pad.right_trigger=255;
+        if(fault=="button")pad.buttons=0x4000;
+        program::observe(fault=="wrong_slot"?1:0,pad,now,fault!="focus");
+
+        const auto observed=now+(fault=="timed_out"?150u:25u);
+        if(fault=="lost_press")program::observe(0,pad,now+1,true);
+        if(fault=="missing")arrived.sampled_at=now+26;
+        fixture::observed=arrived;fixture::diagnostic_sample=live;fixture::diagnostic_clock=observed;
+        if(fault!="no_history" && fixture::listener)
+            fixture::listener({fixture::rider,live,{},arrived,arrived.sampled_at,dt,false});
+        if(fault=="skip_first")publish(now+12,live);
+        if(fault=="release")pad.right_trigger=0;
+        if(fault=="later_poll" || fault=="release")program::observe(0,pad,observed,true);
+        if(fault=="grab_conflict")fixture::gesture_permitted=false;
+        const unsigned control=fault=="other_trigger"?16u:17u;
+        const auto edge=program::press("rt",control,0,false,observed);
+        const auto seq=edge?edge->sequence:0;
+        const bool candidate=edge && edge->landing_truck.valid;
+        const bool may=fault=="landing" || fault=="left_truck" || fault=="same_tick" ||
+            fault=="later_poll" || fault=="interleaved" || fault=="wait";
+        if(candidate) {
+            check(edge->at==now && edge->landing_truck==truck && !edge->origin.valid &&
+                !edge->direct_candidate,"landing proof preserves original clock and unclaimable origin");
+            check(!program::press("rt",control,seq,true,observed),"no generic claim");
+        }
+        program::SupportTurnRequest req{control,seq,now+(fault=="late_reserve"?25u:180u),skater_control::RevertSide::frontside};
+        if(fault=="too_long")req.valid_until=truck.sampled_at+251;
+        req.reserve=fault!="no_reserve";
+        req.landing_step=fault=="no_step"?0:truck.physics_step+unsigned(fault=="wrong_step");
+        const auto reserved=program::support_turn("rt",req,observed);
+        req.reserve=false;
+        if(fault=="interleaved")program::observe(0,pad,observed,true);
+        if(fault=="change_after")++fixture::observed.selection_generation;
+        if(fault=="moved")publish(now+27,live);
+        if(fault=="twice")req.landing_step=0;
+        const auto dispatch=observed+(fault=="wait"?10u:3u);
+        fixture::diagnostic_clock=dispatch;
+        const auto accepted=reserved.empty()?program::support_turn("rt",req,dispatch):"no reservation";
+        if(accepted.empty()!=may)std::cerr<<hz<<" "<<fault<<" "<<candidate<<" "<<reserved<<"/"<<accepted<<"\n";
+        check(accepted.empty()==may,"only a witnessed landing can recover a contact race");
+        if(may)check(candidate && !program::support_turn("rt",req,dispatch).empty(),"one turn per witnessed landing");
+    }
+    program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
+}
 int main(){
+    landing_rt_cases();
     rt_publication_cases();
 #if defined(DINGOSDK_DEV_TOOLS)
     board_rate_cases();

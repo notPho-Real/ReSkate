@@ -51,6 +51,7 @@ struct Event {
     std::uint64_t balance_episode{}; // Original independently supported episode, never retagged.
     std::uint16_t buttons{}; // Sampled with the edge, even if execution awaits the rail pop.
     std::int32_t retired_pop{-1}; // Independently observed native actor at this physical edge.
+    std::uint64_t landing_step{}; // RT only. Never a valid journal origin.
 };
 struct PressRecord {
     Event press{},release{};
@@ -291,6 +292,53 @@ void record_turn(const TurnWait& link,const char* reason,std::uint64_t now) noex
 void note_turn(const char* reason,std::uint64_t now,bool retire=true) noexcept {
     record_turn(turn_wait,reason,now);
     if(retire)turn_wait={};
+}
+// RT saw both trucks between the first truck and its full-support successor.
+// Record only the previous step number. The journal action stays invalid.
+bool rt_landing_race(const control_observer::ControlFrames& seen,std::uint64_t at) noexcept {
+    const auto& prior=seen.correlation.observed;
+    if(seen.action.valid || seen.correlation.mismatches!=skater_control::Correlation::contacts_changed ||
+       !program->definition.support_turn || program->definition.support_turn->direct_control!=17 ||
+       !balance || balance->busy() || !prior.valid || prior!=seen.binding || prior.airborne || prior.rail_family ||
+       prior.state!=100 || prior.mode!=1 || (prior.contacts!=0x4000u && prior.contacts!=0x8000u) ||
+       !prior.airborne_episode || !prior.air_departure || !prior.flip_known || prior.flip_id!=-1 ||
+       !prior.selection_generation || !prior.selection_object || (prior.stance_and_push&0x40u) ||
+       !seen.live.valid || seen.live.state!=100 || seen.live.crouch_mode!=1 ||
+       (seen.live.words[1]&0xc000u)!=0xc000u)return false;
+    const auto rows=physics_history.events();
+    if(rows.empty() || rows[rows.size()-1].frame!=prior)return false;
+    if(rows.size()<2 || prior.sampled_at>at || at-prior.sampled_at>100)return false;
+    const auto& air=rows[rows.size()-2].frame;
+    return air.valid && air.airborne && air.state==201 && !air.contacts && !air.rail_family &&
+        air.owner==prior.owner && air.owner_generation==prior.owner_generation &&
+        air.airborne_episode==prior.airborne_episode && air.air_departure+1==prior.air_departure &&
+        air.physics_step+1==prior.physics_step && air.sampled_at<=prior.sampled_at &&
+        prior.sampled_at-air.sampled_at<=100 && air.stance_and_push==prior.stance_and_push;
+}
+
+// Require the exact RT sample on the first full-support publication.
+// Recheck the same proof on read, reservation and execution.
+skater_control::Frame landing_truck(const Event& edge,const skater_control::Frame& next,
+        std::uint64_t now) noexcept {
+    const auto rows=physics_history.events();
+    if(!edge.landing_step || edge.origin.valid || rows.size()<2 || !next.valid ||
+       next.physics_step!=edge.landing_step+1 || next!=rows[rows.size()-1].frame ||
+       now<edge.at || now-edge.at>=150 || next.sampled_at>now)return {};
+    const auto& pad=rows[rows.size()-1].input;
+    const auto& f=rows[rows.size()-2].frame;
+    if(!pad.known || pad.at!=edge.at || pad.origin.valid || pad.controls.triggers!=2 || pad.pad.buttons ||
+       !f.valid || f.physics_step!=edge.landing_step || f.sampled_at>edge.at ||
+       next.sampled_at<edge.at || next.sampled_at-f.sampled_at>100 ||
+       next.owner!=f.owner || next.owner_generation!=f.owner_generation ||
+       next.airborne || next.rail_family || next.state!=100 || next.mode!=1 || next.contacts!=0xc000u ||
+       next.stance_and_push!=f.stance_and_push || next.airborne_episode!=f.airborne_episode ||
+       next.air_departure!=f.air_departure || next.airborne_started_at!=f.airborne_started_at ||
+       next.airborne_started_known!=f.airborne_started_known ||
+       !next.flip_known || next.flip_id!=-1 || next.selection_object!=f.selection_object ||
+       next.selection_generation!=f.selection_generation || next.action_generation!=f.action_generation ||
+       next.flip_wait_generation!=f.flip_wait_generation || next.mode_generation!=f.mode_generation ||
+       next.contact_generation!=f.contact_generation+1)return {};
+    return f;
 }
 bool direct_candidate(unsigned control,const PressRecord& record) noexcept {
     if(!program->definition.support_turn || !balance || control<16 || control>=18 ||
@@ -809,7 +857,9 @@ bool same_rider(const skater_control::Frame& observed,const NoBailSkater& owner)
 void refresh_turn_reservation(const skater_control::Frame& current,std::uint64_t now) noexcept {
     expire_turn_reservation(now);
     if(!reserved_turn.sequence)return;
-    const auto& origin=presses.get(reserved_turn.control).press.origin;
+    const auto& edge=presses.get(reserved_turn.control).press;
+    if(reserved_turn.landing_step && !landing_truck(edge,current,now).valid){reserved_turn={};return;}
+    const auto& origin=reserved_turn.landing_step?current:edge.origin;
     const auto& policy=*program->definition.balance;
     const auto held=static_cast<std::uint32_t>(captured.pad.buttons)|
         (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
@@ -1501,6 +1551,9 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     result.release_sequence=retained.release.sequence;result.release_at=retained.release.at;result.observed_at=now;
     result.cursor=retained.press.sequence;result.tail=journal.tail_cursor().after;result.origin=retained.press.origin;result.current=observed.action;
     result.release_origin=retained.release.origin;result.capture=captured;
+    if(control==17 && retained.press.landing_step && !retained.owner && !retained.released &&
+       retained.press.sequence==latest.press.sequence)
+        result.landing_truck=landing_truck(retained.press,observed.action,now);
     result.balance_episode=retained.press.balance_episode;
     result.direct_candidate=retained.press.sequence==latest.press.sequence && direct_candidate(control,retained);
     result.released=retained.released;result.claimed=retained.owner==1;return result;
@@ -2311,14 +2364,22 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
        now-original.press.at>=150 || request.valid_until<original.press.at ||
        request.valid_until-original.press.at>150))
         return "direct turn does not match the configured trigger or deadline";
+    const bool landing=request.control==17 && original.press.landing_step &&
+        request.landing_step==original.press.landing_step && !original.press.origin.valid &&
+        !request.balance_episode && (request.reserve || (reserved && request.landing_step==reserved_turn.landing_step));
+    if(request.landing_step && !landing)return "landing witness changed";
     if(original.press.sequence!=request.sequence || (reserved?original.owner!=2:original.owner!=0) ||
        original.press.balance_episode!=request.balance_episode ||
-       !original.press.origin.valid || now<original.press.at || request.valid_until<=now ||
+       (!original.press.origin.valid && !landing) || now<original.press.at || request.valid_until<=now ||
        request.valid_until<original.press.at ||
        request.valid_until-original.press.at>definition.balance->air_request_ms)
         return "original turn input is unavailable or expired";
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
-    const auto& origin=original.press.origin;const auto& current=observed.action;
+    const auto& current=observed.action;
+    const auto origin=landing?landing_truck(original.press,current,now):original.press.origin;
+    if(landing && (!origin.valid || original.released || request.valid_until-origin.sampled_at>250 ||
+       captured.controls.triggers!=2 || captured.pad.buttons))
+        return "landing contact changed";
     if(!same_rider(observed.binding,owner_now) || !current.valid ||
        origin.owner!=current.owner || origin.owner_generation!=current.owner_generation ||
        origin.rail_family || origin.sampled_at>original.press.at || original.press.at-origin.sampled_at>150 ||
@@ -2868,7 +2929,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
             rt_publication_race(observed);
         const auto& original_action=retry_rt?reread_rt(controller,now,observed):observed.action;
-        journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop},now);
+        const auto landing=control==17 && token.edge==input::ControlEdge::press && !episode &&
+            program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
+            !raw.buttons && digital.triggers==2 && rt_landing_race(observed,now) ?
+            observed.binding.physics_step : 0;
+        journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing},now);
         const auto sequence=journal.tail_cursor().after;
         // Preserve raw edges for read-only observers, but never offer a foot
         // press to grounded rules (including Y rail alignment) or later claims.
@@ -3046,7 +3111,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             if(turn_wait.parent)return record_turn(incoming,"lower_priority",now);
             turn_wait=incoming;
             if(!begin || first<=parent.sequence || begin->at<parent.at ||
-               !follows_turn_origin(parent.origin,begin->origin) ||
+               !follows_turn_origin(reserved_turn.landing_step?current:parent.origin,begin->origin) ||
                !follows_turn_origin(begin->origin,origin))
                 return note_turn("invalid_order_or_phase",now);
             note_turn(turn_wait.reserved?"reserved":"awaiting_policy",now,false);

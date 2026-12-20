@@ -196,6 +196,7 @@ struct Press {
     Capture capture{};
     bool released{},claimed{},lost{},direct_candidate{};
     std::uint64_t balance_episode{}; // Physical balance ownership at the original press.
+    skater_control::Frame landing_truck{}; // Landing witness only, no general claim.
 };
 // Read latest, read next after a cursor, or atomically claim an exact original
 // press. Completed older presses remain claimable while the journal retains
@@ -220,6 +221,7 @@ struct SupportTurnRequest {
     bool reserve{}; // Consume the original edge without starting native execution.
     std::uint64_t balance_episode{}; // Exact original/current support episode; zero selects landing support.
     bool decline{}; // Policy skipped direct support. Never claims a press or starts an action.
+    std::uint64_t landing_step{}; // Exact first-truck step for a confirmed landing only.
 };
 // Atomically claims an original captured press and starts the existing bounded
 // native turn, or reserves only that edge until an explicit execution request.
