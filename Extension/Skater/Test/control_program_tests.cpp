@@ -233,7 +233,7 @@ skater_control::HeldFlipObservation observe(std::uint64_t token,const NoBailSkat
 namespace dingosdk::skater_actions::grabs {
 namespace {
 std::uint64_t owned{},next{};
-bool ready=true,permitted{},holding{};
+bool ready=true,permitted{},holding{},withdrawing{};
 unsigned requests{},cancellations{},refreshes{};
 const Profile* selected{};
 Request last_request{};
@@ -256,6 +256,7 @@ bool request(std::uint64_t value,const NoBailSkater&,std::uint64_t,const Request
     ++requests;selected=profile;last_request=physical;holding=held;evaluated={};return true;
 }
 Delivery delivery(std::uint64_t value) noexcept {return available(value)?evaluated:Delivery{};}
+bool blocks_flip(const NoBailSkater&) noexcept {return holding || withdrawing;}
 bool continues(std::uint64_t value,const NoBailSkater& owner,std::uint64_t episode,Lineage lineage,Flight air) noexcept {
     return available(value) && holding && selected && owner==fixture::rider &&
         episode==last_request.air_episode.number && air==last_request.air_episode &&
@@ -927,6 +928,17 @@ void rollout_evidence_cases() {
         }
     }
 }
+void include_grab(dingosdk::control_program::Definition& def) {
+    def.capture_buttons=0x7000;def.control_order={13,14,16,17};
+    auto& rule=def.rules[0];rule.action=dingosdk::control_program::Action::grab;
+    rule.grab="melon";rule.cancel_controls=0x39030;rule.pattern.steps[0].code=13;
+}
+void evaluate_grab(std::uint64_t at) {
+    namespace g=dingosdk::skater_actions::grabs;
+    check(g::holding && g::selected,"the original B press dispatches the native grab");
+    const auto& req=g::last_request;
+    g::evaluated={fixture::rider,req.generations,req.air_episode,req.input_sequence,at,g::selected->actor_index+1};
+}
 void rollout_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -950,10 +962,10 @@ void rollout_cases() {
     };
     enum Fault {clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
         wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
-        released,other,slower,stationary,excessive,interruption,other_flight};
+        released,other,slower,stationary,excessive,interruption,other_flight,grabbed};
     for(auto fault:{clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
         wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
-        released,other,slower,stationary,excessive,interruption,other_flight}) {
+        released,other,slower,stationary,excessive,interruption,other_flight,grabbed}) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::motion_missing=fixture::publication_available=false;
@@ -961,6 +973,7 @@ void rollout_cases() {
         auto& f=fixture::observed;
         f.state=100;f.mode=1;f.airborne=false;f.flip_id=-1;f.contacts=0xc000;f.airborne_episode=0;
         auto def=definition();def.capture_triggers=3;def.observe_contacts=def.observe_motion=true;
+        if(fault==grabbed)include_grab(def);
         check(program::configure("flight",def,100).empty(),"rollout program configures");
         input::PadOutput pad{};
         program::observe(0,pad,100,true);
@@ -983,6 +996,11 @@ void rollout_cases() {
         pad.right_trigger=0;
         fixture::motion_velocity={0,-4,-3};
         if(fault==interruption){f.state=401;f.rail_family=true;}
+        if(fault==grabbed) {
+            program::observe(0,pad,182,true);
+            program::observe(0,input::PadOutput{0x2000},184,true);
+            evaluate_grab(208);
+        }
         fixture::step(209,30);program::observe(0,pad,211,true);
         f.rail_family=false;
         if(fault==other_flight)++f.airborne_episode;
@@ -1028,7 +1046,7 @@ void rollout_cases() {
         if(fault==released)program::cancel_air_motion("flight",310);
         program::execute_air_motion(3,fault==expired?510:311,writer);
         auto receipt=program::air_motion_receipt("flight");
-        const bool success=fault==clean || fault==follow || fault==delayed || fault==excessive;
+        const bool success=fault==clean || fault==follow || fault==delayed || fault==excessive || fault==grabbed;
         check(bool(receipt && receipt->state==Result::submitted)==success,"single supported rollout only");
         if(success)check(std::abs(receipt->velocity[2]+(fault==excessive?10.6f:9.99f))<.01f,
             "restore measured approach plus a small capped pump");
@@ -1038,6 +1056,97 @@ void rollout_cases() {
             "the same flight cannot buy another rollout");
     }
     program::cancel_all();contact_fixture::value={};air_writer_fault=0;
+}
+void steep_landing_pitch_cases() {
+    using namespace dingosdk;
+    using game::orientation_target::Matrix;
+    // Measured RT launch, early descent and down-ramp crossing, translated
+    // to a local aim at zero. The surface is a separate fixture slope.
+    landing_pitch::Face face{{},{0,.6f,-.8f},{1,2,3},{}};
+    face.owner.value=7;
+    const Matrix rising{-.992665f,-.120810f,.004589f,0,.008870f,-.034926f,.999351f,0,
+        -.120571f,.992061f,.035741f,0,0,0,0,1};
+    const Matrix descent{-.980771f,-.171633f,-.092895f,0,-.148107f,.344609f,.926989f,0,
+        -.127089f,.922923f,-.363402f,0,0,0,0,1};
+    const Matrix crossing{-.999202f,-.010596f,.038508f,0,-.012896f,.998117f,-.059972f,0,
+        -.037800f,-.060421f,-.997457f,0,0,0,0,1};
+    Matrix out{};
+    check(landing_pitch::approaching(face,{-.04f,3.21f,3.03f},{0,2.72f,-4.06f},true),
+        "the submitted drive can retain the face despite a near-vertical launch");
+    check(!landing_pitch::propose(face,{-.04f,3.21f,3.03f},{0,2.72f,-4.06f},rising,rising,1.f/30,.75f,out),
+        "rising board is untouched");
+    check(landing_pitch::propose(face,{-.13f,3.70f,2.22f},{-.09f,-.62f,-4.96f},descent,descent,1.f/30,.75f,out) &&
+        out[9]<descent[9] && out[10]<0,"early descent starts down toward the original face");
+    check(landing_pitch::propose(face,{-.07f,1.91f,0},{-.03f,-6.07f,-3.25f},crossing,crossing,1.f/30,.75f,out) &&
+        out[9]<crossing[9] && out[10]<0,"continued correction when reaching the target plane");
+}
+void grabbed_landing_pitch_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace grab=skater_actions::grabs;
+    enum Fault {clean,unevaluated,foreign_owner,foreign_sequence,foreign_lineage,foreign_air,
+        bad_profile,unloaded,expired,changed_mode,other_input,other_press,contact,
+        during_release,unavailable,late_confirmed,not_selected};
+    for(const auto fault:{clean,unevaluated,foreign_owner,foreign_sequence,foreign_lineage,foreign_air,
+            bad_profile,unloaded,expired,changed_mode,other_input,other_press,contact,
+            during_release,unavailable,late_confirmed,not_selected}) {
+        program::cancel_all();fixture::reset_frame();
+        fixture::rider={1,2,3,4,5};
+        fixture::observed.flip_id=-1;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        fixture::motion_velocity={4,5,6};air_writer_fault=0;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        if(fault!=not_selected)include_grab(def);
+        check(program::configure("flight",def,100).empty(),"grab-to-pitch fixture configures");
+        input::PadOutput neutral{},rt{},b{0x2000};rt.right_trigger=255;
+        program::observe(0,neutral,100,true);fixture::step(110);
+        program::observe(0,rt,120,true);
+        const auto edge=program::press("flight",17,0,false,120);
+        check(edge && program::press("flight",17,edge->sequence,true,120)->claimed,"pitch requires RT ownership");
+        const auto owner=*program::binding("flight",120);
+        program::AirMotionRequest request{owner,17,edge->sequence,2,160,{5,3,6},9,
+            {.05f,.00001f,.3f,.25f},0xf030};
+        request.face={{46,54,68.4f},{.48f,.6f,.64f},{1,2,3},{}};request.face.owner.value=8;
+        check(program::queue_air_motion("flight",request,120).empty(),"original RT queues before grab");
+        program::execute_air_motion(3,125,air_writer);
+        auto pitch=[](std::uint64_t now) {
+            return program::execute_landing_pitch(5,4,now,[](const auto&,const auto&,void*)noexcept{return true;},nullptr);
+        };
+        check(!program::execute_landing_pitch(5,4,125,[](const auto&,const auto&,void*)noexcept {
+            return false;
+        },nullptr),"a rising drive target can defer its correction");
+        program::observe(0,neutral,126,true);fixture::step(140);
+        program::observe(0,b,142,true);
+        check(!pitch(143),"no pitch during grab");
+        if(fault!=not_selected)evaluate_grab(150);
+        if(fault==unevaluated)grab::evaluated={};
+        if(fault==foreign_owner)++grab::evaluated.owner.rig;
+        if(fault==foreign_sequence)++grab::evaluated.sequence;
+        if(fault==foreign_lineage)++grab::evaluated.lineage.action;
+        if(fault==foreign_air)++grab::evaluated.air.departure;
+        if(fault==bad_profile)grab::evaluated.profile=0;
+        if(fault==late_confirmed)grab::evaluated.evaluated_at=181;
+        fixture::step(155);
+        if(fault==other_input)program::observe(0,input::PadOutput{0x3000},156,true);
+        check(!pitch(157),"actor evaluation alone never authorizes another writer");
+        program::observe(0,neutral,158,true);
+        check(!pitch(159),"released button still requires a newer original physics sample");
+        if(fault==other_press)program::observe(0,rt,160,true);
+        if(fault==changed_mode)++fixture::observed.mode_generation;
+        if(fault==contact)fixture::observed.contacts=0x4000;
+        fixture::step(170);
+        if(fault==unloaded)program::release("flight");
+        if(fault==during_release)grab::withdrawing=true;
+        if(fault==unavailable)fixture::gesture_permitted=false;
+        const bool first=pitch(fault==expired?1626:171);
+        check(first==(fault==clean),"only a confirmed owned release resumes pitch");
+        grab::withdrawing=false;fixture::gesture_permitted=true;
+        fixture::step(185);
+        const bool ready=fault==clean || fault==during_release || fault==late_confirmed;
+        check(pitch(186)==ready && !pitch(187),"recheck after native withdrawal, stale evidence stays retired");
+    }
+    program::cancel_all();
 }
 void air_motion_cases() {
     using namespace dingosdk;
@@ -4662,6 +4771,8 @@ int main(){
     program::cancel_all();
     rollout_evidence_cases();
     rollout_cases();
+    steep_landing_pitch_cases();
+    grabbed_landing_pitch_cases();
     air_motion_cases();
     prepared_pop_handoff_cases();
     prepared_followup_cases();

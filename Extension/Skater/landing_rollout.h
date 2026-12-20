@@ -52,7 +52,7 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
     const Vector axis{normal[0]/length,0,normal[2]/length};
     bool touched=false,witness=false,descent=false,source=false;
     float touchdown_height=0;unsigned intermediate=0;
-    std::uint64_t previous=0,stamp=0,takeoff=0;
+    std::uint64_t preceding_step=0,stamp=0,takeoff=0;
     float previous_speed=0;
     Vector next_position{};
     for(std::size_t i=rows.size();i>0;--i) {
@@ -64,12 +64,12 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
            !f.physics_step || row.at!=f.sampled_at || row.at>now ||
            !m.known || !m.root_known || !unit(m.board_up) || !std::isfinite(v[1]) ||
            !(horizontal(v)<40) || !(row.seconds>=.005f && row.seconds<=.04f) ||
-           (previous && (previous<=f.physics_step || previous-f.physics_step!=1 ||
+           (preceding_step && (preceding_step<=f.physics_step || preceding_step-f.physics_step!=1 ||
                          stamp<row.at || stamp-row.at>100)))return {};
-        if(previous && !(std::hypot(next_position[0]-m.root_position[0],
+        if(preceding_step && !(std::hypot(next_position[0]-m.root_position[0],
             next_position[1]-m.root_position[1],next_position[2]-m.root_position[2])<1.5f))return {};
         next_position=m.root_position;
-        previous=f.physics_step;stamp=row.at;
+        preceding_step=f.physics_step;stamp=row.at;
         if(f.physics_step>=landing) {
             if(!riding(f) || !same(f,submitted) || f.air_departure<=submitted.air_departure ||
                f.air_departure-submitted.air_departure!=1 || now-row.at>200 || !aligned(v,axis,.90f))return {};

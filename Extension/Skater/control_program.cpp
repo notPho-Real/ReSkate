@@ -318,7 +318,19 @@ bool grab_conflict(std::uint32_t mask) noexcept {
     if(retired_rail_live())held&=~retired_rail_controls;
     return (held&mask)!=0;
 }
+unsigned evaluated_grab(const skater_control::Frame& current) noexcept {
+    if(!grab_input.active || current.state!=201 || current.contacts)return 0;
+    const auto& origin=grab_input.origin;
+    const auto receipt=grabs::delivery(grab_service);
+    if(receipt.owner!=rider || !receipt.sequence || receipt.sequence!=grab_input.sequence ||
+       receipt.lineage!=grabs::Lineage{origin.owner_generation,origin.contact_generation,origin.action_generation} ||
+       receipt.air!=grabs::Flight{origin.airborne_episode,origin.air_departure} ||
+       receipt.evaluated_at<grab_input.pressed_at || receipt.evaluated_at<origin.sampled_at ||
+       receipt.evaluated_at>current.sampled_at || receipt.profile>grabs::profiles.size())return 0;
+    return receipt.profile;
+}
 void cancel_grab() noexcept {
+    if(grab_input.active)pitch_rig.store(0,std::memory_order_release);
     grabs::cancel(grab_service);grab_input={};
 }
 skater_control::RailInput<skater_control::RailObservation> rail;
@@ -880,16 +892,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         if(!air_flip.matches(current))air_flip={};
         else if(current.state==201 && !current.contacts)interval.air_flip=air_flip.initialized(current);
     }
-    if(grab_input.active && current.state==201 && !current.contacts) {
-        const auto& origin=grab_input.origin;
-        const auto receipt=grabs::delivery(grab_service);
-        if(receipt.owner==rider && receipt.sequence && receipt.sequence==grab_input.sequence &&
-           receipt.lineage==grabs::Lineage{origin.owner_generation,origin.contact_generation,origin.action_generation} &&
-           receipt.air==grabs::Flight{origin.airborne_episode,origin.air_departure} &&
-           receipt.evaluated_at>=grab_input.pressed_at && receipt.evaluated_at>=origin.sampled_at &&
-           receipt.evaluated_at<=current.sampled_at && receipt.profile<=grabs::profiles.size())
-            interval.air_grab=receipt.profile;
-    }
+    interval.air_grab=evaluated_grab(current);
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
     // from the future to an earlier physics interval or manufacture its age.
@@ -1425,7 +1428,7 @@ bool handoff_contact_pop(const AirMotionRequest& request,const skater_control::F
     pending_decision={};
     return true;
 }
-enum class MotionCheck { exclusive,contact_submission };
+enum class MotionCheck { exclusive,contact_submission,post_grab_pitch };
 const char* motion_authority_refusal(const Binding& expected,std::uint32_t cancel_controls,
         const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now,MotionCheck check) noexcept {
     if(!program || !program->definition.observe_motion || !current_locked())
@@ -1436,9 +1439,10 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
         return "motion program binding changed";
     if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms)
         return "original motion controller capture expired";
-    if(repeat_input.live || (check==MotionCheck::exclusive && gesture_owns_motion()))
+    if(repeat_input.live || (check!=MotionCheck::contact_submission && gesture_owns_motion()))
         return "native gesture still owns motion";
-    if(grab_input.active || rail_input.active)return "native grab or rail still owns motion";
+    if(rail_input.active || (grab_input.active && check!=MotionCheck::post_grab_pitch))
+        return "native grab or rail still owns motion";
     if(pending_balance.match || reserved_turn.sequence || (balance && balance->busy()))
         return "native balance or turn still owns motion";
     if(!actor::permits_gesture(session,rider))return "native action service refused motion";
@@ -1662,9 +1666,23 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     if(!current.valid)return false;
     const auto& press=presses.get(17);
     if(press.owner!=1 || press.press.sequence!=pitch_request.sequence ||
-       !same_air_motion(air_receipt.frame,current,true) ||
-       !motion_authority_locked(pitch_request.binding,pitch_request.cancel_controls&~(1u<<17),current,owner,now))
-        return retire();
+       !same_air_motion(air_receipt.frame,current,true))return retire();
+    const auto conflicts=pitch_request.cancel_controls&~(1u<<17);
+    auto check=MotionCheck::exclusive;
+    if(grab_input.active) {
+        // The input journal retains the evaluated grab through touchdown.
+        // Suspend only for our own subsequent B on this exact flight. Never
+        // extend the RT deadline, reclaim the button or steer a held actor.
+        if(grab_input.control.source!=input::ControlSource::buttons || grab_input.control.code!=13 ||
+           grab_input.sequence<=pitch_request.sequence || grab_input.pressed_at<air_receipt.at ||
+           !same_grab_flight(grab_input.origin,current) || !grabs::available(grab_service) ||
+           !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
+           grab_conflict(conflicts&~0x2000u))return retire();
+        if(!grab_input.released || current.sampled_at<grab_input.released_at ||
+           !evaluated_grab(current) || grabs::blocks_flip(rider))return false;
+        check=MotionCheck::post_grab_pitch;
+    }
+    if(motion_authority_refusal(pitch_request.binding,conflicts,current,owner,now,check))return retire();
     if(current.physics_step<=pitch_step)return false;
     if(!writer(current,pitch_request.face,user))return false;
     pitch_step=current.physics_step;
