@@ -2989,6 +2989,58 @@ void trainer_transition(std::uintptr_t core) noexcept {
         r.phase = 0;
     } catch (...) {}
 }
+// Scoped to a submitted RT flight. Only propose a basis to the existing
+// physical drive, never publish a body, pose, translation or contact here.
+struct LandingDrive {
+    const std::array<float,16>* supplied;
+    std::array<float,16>& target;
+};
+bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
+    try {
+        auto& drive=*static_cast<LandingDrive*>(opaque);
+        auto& state=source_state();
+        const auto& identity=push_speed();
+        const auto now=GetTickCount64();
+        if(!drive.supplied || now>=identity.expires.load(std::memory_order_acquire) ||
+           arcade_mode::enabled() || multiplayer_session_active() || rollout_conflict(now) ||
+           state.trial.debug.forward_velocity.valid || state.trial.debug.revert_boost)return false;
+        const auto client=identity.client.load(std::memory_order_relaxed);
+        const auto entity=identity.entity.load(std::memory_order_relaxed);
+        const auto& key=frame.owner;
+        NoBailSkater owner{};
+        if(!no_bail_skater(owner) || key!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} ||
+           state.trial.base!=key.base || entity!=key.entity)return false;
+        const auto bodies=debug_noclip_bodies(key.base,client,entity);
+        if(bodies.core!=key.core || bodies.rig_wrapper!=key.rig || bodies.context!=key.context ||
+           bodies.parts.empty() || bodies.offboard || bodies.wipeout ||
+           !simulation_time::same_step(bodies.seconds,frame.physics_seconds))return false;
+        SourceReader reader;
+        if(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport))return false;
+        const auto root=bodies.parts[addr::skater_state::board_root_body];
+        const auto velocity=reader.value<std::array<float,3>>(root,addr::skater_state::body_velocity_offset);
+        const auto position=reader.value<std::array<float,3>>(root,addr::skater_body::body_transform_offset+12*sizeof(float));
+        if(!landing_pitch::approaching(face,position,velocity,false))return false;
+        std::array<float,16> supplied{},proposed{};
+        if(!reader.raw(reinterpret_cast<std::uintptr_t>(drive.supplied),supplied.data(),sizeof(supplied)) ||
+           !valid_flight_transform(supplied))return false;
+        const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
+        float available{},travel{};
+        if(physical.root_body!=root ||
+           !game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,
+                physical.reference_spin,available,travel) ||
+           !landing_pitch::propose(face,position,velocity,physical.actual,supplied,bodies.seconds,available,proposed) ||
+           !valid_flight_transform(proposed))return false;
+        surface_probe::OwnerStamp stamp{};
+        if(!native_contacts::detail::static_world_owner(face.shape,stamp) || stamp!=face.owner)return false;
+        NoBailSkater checked{};
+        const auto live=control_observer::sample(checked);
+        if(checked!=owner || control_observer::correlate(GetTickCount64(),checked,live)!=frame ||
+           multiplayer_session_active() || competition_stock_physics() || rollout_conflict(GetTickCount64()))return false;
+        reader.verify();
+        drive.target=proposed;
+        return true;
+    }catch(...) {return false;}
+}
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();
     const auto retained_phase=[&](unsigned stage,const char* reason) {
@@ -3049,58 +3101,6 @@ void noclip_physics_update(std::uintptr_t core) {
     (void)arcade_wallplant_enter_hold(handoff,core);
     arcade_wallplant_hold_step(core);
     retained_phase(4,"after_reconstruction");
-}
-// Scoped to a submitted RT flight. Only propose a basis to the existing
-// physical drive, never publish a body, pose, translation or contact here.
-struct LandingDrive {
-    const std::array<float,16>* supplied;
-    std::array<float,16>& target;
-};
-bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
-    try {
-        auto& drive=*static_cast<LandingDrive*>(opaque);
-        auto& state=source_state();
-        const auto& identity=push_speed();
-        const auto now=GetTickCount64();
-        if(!drive.supplied || now>=identity.expires.load(std::memory_order_acquire) ||
-           arcade_mode::enabled() || multiplayer_session_active() || rollout_conflict(now) ||
-           state.trial.debug.forward_velocity.valid || state.trial.debug.revert_boost)return false;
-        const auto client=identity.client.load(std::memory_order_relaxed);
-        const auto entity=identity.entity.load(std::memory_order_relaxed);
-        const auto& key=frame.owner;
-        NoBailSkater owner{};
-        if(!no_bail_skater(owner) || key!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} ||
-           state.trial.base!=key.base || entity!=key.entity)return false;
-        const auto bodies=debug_noclip_bodies(key.base,client,entity);
-        if(bodies.core!=key.core || bodies.rig_wrapper!=key.rig || bodies.context!=key.context ||
-           bodies.parts.empty() || bodies.offboard || bodies.wipeout ||
-           !simulation_time::same_step(bodies.seconds,frame.physics_seconds))return false;
-        SourceReader reader;
-        if(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport))return false;
-        const auto root=bodies.parts[addr::skater_state::board_root_body];
-        const auto velocity=reader.value<std::array<float,3>>(root,addr::skater_state::body_velocity_offset);
-        const auto position=reader.value<std::array<float,3>>(root,addr::skater_body::body_transform_offset+12*sizeof(float));
-        if(!landing_pitch::approaching(face,position,velocity,false))return false;
-        std::array<float,16> supplied{},proposed{};
-        if(!reader.raw(reinterpret_cast<std::uintptr_t>(drive.supplied),supplied.data(),sizeof(supplied)) ||
-           !valid_flight_transform(supplied))return false;
-        const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
-        float available{},travel{};
-        if(physical.root_body!=root ||
-           !game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,
-                physical.reference_spin,available,travel) ||
-           !landing_pitch::propose(face,position,velocity,physical.actual,supplied,bodies.seconds,available,proposed) ||
-           !valid_flight_transform(proposed))return false;
-        surface_probe::OwnerStamp stamp{};
-        if(!native_contacts::detail::static_world_owner(face.shape,stamp) || stamp!=face.owner)return false;
-        NoBailSkater checked{};
-        const auto live=control_observer::sample(checked);
-        if(checked!=owner || control_observer::correlate(GetTickCount64(),checked,live)!=frame ||
-           multiplayer_session_active() || competition_stock_physics() || rollout_conflict(GetTickCount64()))return false;
-        reader.verify();
-        drive.target=proposed;
-        return true;
-    }catch(...) {return false;}
 }
 bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::array<float,16>& target) noexcept {
