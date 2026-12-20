@@ -1,6 +1,7 @@
 #include "control_program.h"
 #include "landing_rollout.h"
 #include "landing_redirect.h"
+#include "landing_lane.h"
 #include "control_observer.h"
 #include "contact_motion_receipt.h"
 #include "native_flip.h"
@@ -108,6 +109,7 @@ enum class MotionBoundary { velocity,preparation,rollout };
 bool rollout_available{},redirect_armed{},redirect_pitch_ready{};
 const char* redirect_status="inactive";
 landing_redirect::Brake redirect_brake{};
+bool lane_armed{};
 constexpr std::uint32_t redirect_yaw=0x0300u;
 MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
@@ -1440,8 +1442,8 @@ bool same_air_motion(const skater_control::Frame& before,const skater_control::F
 bool gesture_owns_motion() noexcept {
     return gesture_playback.busy() || pending_decision.active;
 }
-bool handoff_contact_pop(const AirMotionRequest& request,const skater_control::Frame& current,
-        std::uint64_t now) noexcept {
+bool handoff_pop(const AirMotionRequest& request,const skater_control::Frame& current,
+        std::uint64_t now,bool neutral_only) noexcept {
     // The launch button may have been pressed again. Use the delivered release
     // and continuous physics proof, never the latest button slot as the launch.
     const auto& gesture=progress.gesture;
@@ -1454,12 +1456,13 @@ bool handoff_contact_pop(const AirMotionRequest& request,const skater_control::F
        gesture_origin.airborne_episode==UINT64_MAX || current.airborne_episode!=gesture_origin.airborne_episode+1 ||
        current.air_departure!=gesture_origin.air_departure || !held_stance(current) ||
        !same_air_motion(launch_frame,current) || launch_frame.physics_step!=current.physics_step ||
-       !gesture_playback.handoff_delivered_pop(gesture_tick,now))return false;
+       !(neutral_only?gesture_playback.finish_neutral_tail():
+         gesture_playback.handoff_delivered_pop(gesture_tick,now)))return false;
     progress.gesture.phase=GestureDelivery::Phase::delivered;
     pending_decision={};
     return true;
 }
-enum class MotionCheck { exclusive,contact_submission,post_grab_pitch };
+enum class MotionCheck { exclusive,pop_submission,post_grab_pitch };
 const char* motion_authority_refusal(const Binding& expected,std::uint32_t cancel_controls,
         const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now,MotionCheck check) noexcept {
     if(!program || !program->definition.observe_motion || !current_locked())
@@ -1470,7 +1473,7 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
         return "motion program binding changed";
     if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms)
         return "original motion controller capture expired";
-    if(repeat_input.live || (check!=MotionCheck::contact_submission && gesture_owns_motion()))
+    if(repeat_input.live || (check!=MotionCheck::pop_submission && gesture_owns_motion()))
         return "native gesture still owns motion";
     if(rail_input.active || (grab_input.active && check!=MotionCheck::post_grab_pitch))
         return "native grab or rail still owns motion";
@@ -1528,6 +1531,33 @@ std::optional<MotionAuthority> motion_authority(const Binding& expected,
     return MotionAuthority{expected,captured,observed.binding,observed.action};
 }
 namespace {
+// A released ground Ollie finishes its authored flick before the 32-tick
+// neutral tail expires. Only RT to a proven deck lip may retire that tail.
+// Validate the original A release, selector history and independent launch
+// proof before changing playback. Execution repeats the launch proof.
+bool checked_ollie_drop(const AirMotionRequest& request,const PhysicsStep& source,
+        const skater_control::Frame& current) noexcept {
+    const auto& jump=progress.gesture;
+    const auto& a=presses.get(12);
+    const auto& trigger=presses.get(17).press.origin;
+    if(!contact_subscription || channel(gesture_control)!=12 || jump.native_id!=1 ||
+       !jump.press_sequence || a.press.sequence!=jump.press_sequence || !a.released ||
+       a.release.sequence!=jump.release_sequence || a.release.at>trigger.sampled_at ||
+       (captured.pad.buttons&0x1000u) || trigger.state!=201 || trigger.contacts || !trigger.flip_known ||
+       (trigger.flip_id!=1 && trigger.flip_id!=-1) || !current.selection_generation ||
+       trigger.selection_generation!=current.selection_generation || !unselected_air(source.frame))return false;
+    const auto rows=physics_history.events();
+    bool pop=false,selected_jump=false;
+    for(std::size_t j=rows.size();j>0;--j) {
+        const auto& row=rows[j-1];const auto& f=row.frame;
+        if(!f.flip_known || f.selection_generation!=current.selection_generation || row.air_flip>=0 ||
+           (f.flip_id!=1 && (f.flip_id!=-1 || selected_jump)))return false;
+        selected_jump=selected_jump || f.flip_id==1;
+        if(!f.airborne){pop=f.state==103 && f.flip_id==1;break;}
+    }
+    return pop && landing_redirect::dropped(rows,current,source.frame,request,source.motion.root_position,
+        request.velocity,false)==landing_redirect::Drop::static_deck;
+}
 std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& request,
         MotionBoundary boundary,std::uint64_t now) {
     if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
@@ -1539,7 +1569,9 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
             !(definition.capture_triggers&(1u<<(request.control-16)))))
         return "motion input is not captured";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
-    const auto check=boundary==MotionBoundary::preparation?MotionCheck::contact_submission:MotionCheck::exclusive;
+    const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() &&
+        request.control==17 && request.face.lip && request.redirect_clear;
+    const auto check=(boundary==MotionBoundary::preparation || drop)?MotionCheck::pop_submission:MotionCheck::exclusive;
     if(const auto why=air_motion_refusal(request,observed.action,current_owner,now,check))return why;
     const PhysicsStep* source{};
     for(const auto& candidate:physics_history.events())
@@ -1558,10 +1590,10 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
            [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
        !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits)))
         return "invalid bounded motion request";
-    // Only a fully validated contact submission may retire a delivered pop.
-    // Authority reads, velocity requests and execution still require exclusive motion.
-    if(gesture_owns_motion() && (check!=MotionCheck::contact_submission ||
-       !handoff_contact_pop(request,observed.action,now)))return "native gesture still owns motion";
+    // A claim, authority read or unchecked velocity request never retires a pop.
+    if(gesture_owns_motion() && (check!=MotionCheck::pop_submission ||
+       (drop && !checked_ollie_drop(request,*source,observed.action)) ||
+       !handoff_pop(request,observed.action,now,drop)))return "native gesture still owns motion";
     pitch_rig.store(0,std::memory_order_release);
     air_motion={source->frame,copied,request};motion_boundary=boundary;rollout_available=false;
     last_air_motion_sequence=request.sequence;
@@ -1644,6 +1676,8 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     if((stationary && rail_exit.initialized(current)<0) ||
        !same_air_motion(air_receipt.frame,current,stationary) || press.owner!=1 ||
        press.press.sequence!=pitch_request.sequence)return stop();
+    if(lane_armed && (!landing_lane::neutral(captured,now) || grab_input.active ||
+       now-air_receipt.at>350))lane_armed=false;
     redirect_status="await_pitch";
     // Confirm a fresh native pitch drive. Its original authorization already
     // suspended during any B grab. A released grab still needs a new check.
@@ -1683,6 +1717,29 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     execution.redirect_spent=redirect_brake.spent;
     const auto& p=motion.root_position;
     const auto& v=motion.velocity;
+    // Only a rising launch with a straight command and an observed pitch
+    // drive may damp a proven early side skid. Publish at most once, with
+    // the same actor, ticket, static geometry and contact interlocks as
+    // the terminal redirect. This never supplies downhill momentum.
+    if(lane_armed && !redirect_brake.step && rows.size()>=2) {
+        const float trim=landing_lane::trim(pitch_request,air_receipt,rows[rows.size()-2],last);
+        if(trim!=0) {
+            lane_armed=false;
+            execution.frame=current;execution.request=pitch_request;execution.request.valid_until=now+25;
+            execution.source={p,v,last.seconds,current.physics_step};
+            execution.redirect=true;execution.lane_delta=trim;
+            std::array<float,3> applied{};
+            const auto axis=landing_redirect::direction(face);
+            redirect_status="lane_refused";
+            if(!axis || !writer(execution,applied))return;
+            const auto change=landing_redirect::subtract(applied,v);
+            if(!landing_pitch::known(applied) || std::abs(change[1])>.004f ||
+               std::abs(landing_redirect::lateral(change,*axis)-trim)>.004f ||
+               std::abs(landing_redirect::along(change,*axis))>.004f)return stop();
+            redirect_status="lane_trim";
+            return;
+        }
+    }
     redirect_status="outside_window";
     if(!landing_redirect::change(face,p,v,motion.board_up,execution.redirect_spent)) {
         if(redirect_brake.step)return stop();
@@ -1779,6 +1836,8 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(pending.request.control==17 &&
        landing_pitch::approaching(pending.request.face,pending.source.position,applied,true)) {
         redirect_armed=authorized;
+        lane_armed=authorized && pending.request.face.lip && drop==landing_redirect::Drop::none &&
+            landing_lane::neutral(captured,now);
         redirect_status=!authorized?"no_launch":drop==landing_redirect::Drop::static_deck?"deck":
             drop==landing_redirect::Drop::stationary?"rail":"rising";
         pitch_prepared={};pitch_pending=false;
@@ -1964,6 +2023,31 @@ void execute_resistance(std::uintptr_t core,std::uint64_t now,ResistanceWriter w
     if(!writer(execution,next,material)) {reset_resistance();return;}
     resistance_budget=next;resistance_previous=current;resistance_material=material;
 }
+// A native grab can leave its stock grabbing property high for several
+// wheels-down samples after B was released. Report a temporary refusal
+// only on the exact flight that published its evaluated grab. This never
+// claims the trigger, extends its deadline or permits a turn while busy.
+bool released_grab_settling(const SupportTurnRequest& request,const skater_control::Frame& current,
+        std::uint64_t now) noexcept {
+    if(!request.reserve || request.balance_episode || request.control<16 || !grabs::available(grab_service) ||
+       (captured.pad.buttons&0x2000u))return false;
+    const auto& button=presses.get(13);
+    const auto& trigger=presses.get(request.control).press;
+    if(!button.press.sequence || !button.released || !button.release.sequence ||
+       button.release.sequence>=trigger.sequence || button.release.at>trigger.at ||
+       now<button.release.at || now-button.release.at>1000 || !button.press.origin.airborne ||
+       button.press.origin.owner!=current.owner || button.press.origin.owner_generation!=current.owner_generation ||
+       !current.airborne_episode || button.press.origin.airborne_episode!=current.airborne_episode ||
+       button.press.origin.air_departure+(current.airborne?0u:1u)!=current.air_departure ||
+       !grabs::blocks_flip(rider))return false;
+    const auto rows=physics_history.events();
+    for(std::size_t i=rows.size();i>0;--i) {
+        const auto& row=rows[i-1];
+        if(row.at<button.press.at || row.at>now || now-row.at>1000)break;
+        if(row.air_grab && row.at<=trigger.at && same_grab_flight(button.press.origin,row.frame))return true;
+    }
+    return false;
+}
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now) {
     std::lock_guard lock(mutex);
     if(!program || plugin!=owner || !current_locked() || !balance || !program->definition.support_turn ||
@@ -2002,8 +2086,12 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
        current.rail_family ||
        !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
        gesture_playback.busy() || pending_decision.active || repeat_input.live || grab_input.active ||
-       rail_input.active || pending_balance.match || !actor::permits_gesture(session,rider))
+       rail_input.active || pending_balance.match)
         return "native supported-turn ownership changed";
+    if(!actor::permits_gesture(session,rider)) {
+        if(released_grab_settling(request,current,now))return "native grab settling";
+        return "native supported-turn ownership changed";
+    }
     if(request.balance_episode) {
         // A script may choose the side/context, but it cannot create balance
         // authority or reuse a landing edge. Start from the current physical
@@ -2451,6 +2539,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
+    if(lane_armed && !landing_lane::neutral(captured,now))lane_armed=false;
     if(physical->buttons&redirect_yaw)redirect_pitch_ready=false;
     captured_binding=observed.binding;
     captured_push_contact=supported;

@@ -349,6 +349,7 @@ struct AirMotionExecution {
     Rollout rollout{};
     bool redirect{},redirect_brake{};
     float redirect_spent{};
+    float lane_delta{}; // Signed perpendicular component of a single neutral drift trim.
 };
 // Only the existing post-velocity-update hook calls this private C++ bridge.
 // No script callback or user-selected function/address can enter this phase.

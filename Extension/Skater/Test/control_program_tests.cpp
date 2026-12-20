@@ -3,6 +3,7 @@
 #include "Extension/Skater/landing_rollout.h"
 #include "Extension/Skater/landing_redirect.h"
 #include "Extension/Skater/landing_axle.h"
+#include "Extension/Skater/landing_lane.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/contact_motion_receipt.h"
 #include "Extension/Skater/native_flip.h"
@@ -1088,6 +1089,105 @@ bool pitch_pair(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
     return program::execute_landing_pitch(rig,context,now,program::PitchPass::prepare,prepare,nullptr) &&
         program::execute_landing_pitch(rig,context,now,program::PitchPass::drive,writer,user);
 }
+void landing_lane_cases() {
+    namespace cp=dingosdk::control_program;
+    namespace lane=cp::landing_lane;
+    namespace rd=cp::landing_redirect;
+    using Vec=rd::Vec;
+    // Measured AC113 deck motion. Rotate this section to exercise every
+    // horizontal quadrant and both directions of neutral drift.
+    for(float yaw:{0.f,.63f,-.70f,1.57f,2.54f,3.14159f,-2.33f})
+    for(float side:{1.f,-1.f})for(float hz:{30.f,60.f,120.f}) {
+        const auto n=Vec{std::sin(yaw),0,-std::cos(yaw)};
+        const auto vec=[&](float x,float y,float z){
+            return Vec{n[0]*z-n[2]*x*side,y,n[2]*z+n[0]*x*side};
+        };
+        cp::AirMotionRequest r{};r.control=17;r.sequence=3;r.redirect_clear=true;
+        r.face={{},vec(0,.02327659f,.999729f),{1,2,3},{},true};
+        r.face.owner.value=77;r.velocity=vec(0,3.2f,3.395f);
+        cp::AirMotionReceipt ticket{};
+        ticket.sequence=r.sequence;ticket.at=100;
+        ticket.state=cp::AirMotionReceipt::State::submitted;ticket.velocity=r.velocity;
+        auto& f=ticket.frame;f.valid=f.airborne=f.flip_known=true;f.flip_id=-1;
+        f.physics_step=4;f.owner={1,2,3,4,5};f.owner_generation=2;
+        f.airborne_episode=3;f.air_departure=44;f.state=201;
+        cp::PhysicsStep current{};current.frame=f;current.frame.physics_step=11;
+        current.input.known=true;current.input.at=current.frame.sampled_at=current.at=222;
+        current.seconds=1/hz;
+        auto& m=current.motion;m.known=m.root_known=true;
+        m.root_position=vec(-.057f,2.106f,-1.948f);
+        m.board_position=vec(-.148f,1.925f,-2.086f);
+        m.velocity=vec(-1.49f,-4.34f,3.57f);
+        auto previous=current;previous.frame.physics_step--;
+        previous.input.at=previous.at=previous.frame.sampled_at=222-unsigned(1000/hz);
+        previous.motion.board_position=vec(-.148f+1.45f/hz,2.01f,-2.12f);
+        previous.motion.velocity=vec(-1.15f,-1.77f,4.32f);
+        const float correction=lane::trim(r,ticket,previous,current);
+        check(std::abs(correction-side*.90f)<.0001f,"neutral, consecutive off-line drift");
+        for(int fault=0;fault<23;++fault) {
+            auto a=previous,b=current;auto command=r;auto launch=ticket;
+            switch(fault){
+            case 0:b.input.pad.left_x=8123;break;
+            case 1:a.input.pad.right_x=8123;break;
+            case 2:b.input.pad.buttons=1;break;
+            case 3:b.input.known=false;break;
+            case 4:a.input.at=0;break;
+            case 5:a.motion.velocity=vec(1,0,3);break;
+            case 6:a.motion.board_position=b.motion.board_position;break;
+            case 7:b.frame.contacts=1;break;
+            case 8:b.publication.support.count=1;break;
+            case 9:b.air_grab=3;break;
+            case 10:a.frame.airborne_episode++;break;
+            case 11:b.frame.owner_generation++;break;
+            case 12:b.frame.physics_step++;break;
+            case 13:b.motion.root_position=vec(-.21f,2,-2);break;
+            case 14:b.motion.root_position=vec(-.05f,1.3f,-2);break;
+            case 15:command.face.stall=true;break;
+            case 16:command.face.owner.value=0;break;
+            case 17:command.redirect_clear=false;break;
+            case 18:command.velocity=vec(.5f,3,3);break;
+            case 19:launch.sequence++;break;
+            case 20:b.frame.flip_id=1;break;
+            case 21:a.contacts.count=1;break;
+            case 22:b.motion.velocity[0]=NAN;break;
+            }
+            check(!lane::trim(command,launch,a,b),"no sideways correction without straight authorized drift");
+        }
+        for(int fault=0;fault<=12;++fault){
+            cp::AirMotionExecution e{};e.request=r;e.frame=current.frame;e.redirect=true;
+            e.source={m.root_position,m.velocity,1/hz,e.frame.physics_step};
+            std::array<Vec,32> v{};v.fill(m.velocity);
+            auto p=m.root_position;auto center=m.board_position;
+            float amount=correction;
+            switch(fault){
+            case 1:e.frame.contacts=1;break;
+            case 2:e.frame.rail_family=true;break;
+            case 3:e.source.step--;break;
+            case 4:v[0][0]+=.1f;break;
+            case 5:p[2]+=.1f;break;
+            case 6:v[2]=vec(0,-4,3);break;
+            case 7:v[8]=vec(.1f,-4,3);break;
+            case 8:v[31][1]=1001;break;
+            case 9:amount=1.1f;break;
+            case 10:amount=-correction;break;
+            case 11:center=vec(.28f,2,-2);break;
+            case 12:e.redirect_brake=true;break;
+            }
+            const auto original=v;
+            const bool staged=lane::stage(e,p,center,v,v.size(),8,amount);
+            check(staged==(fault==0),"live neutral drift revalidation");
+            if(!staged){check(v==original,"lane refusal atomic");continue;}
+            for(std::size_t i=0;i<v.size();++i){
+                const auto delta=rd::subtract(v[i],original[i]);
+                check(delta[1]==0 && std::abs(rd::along(delta,n))<.0001f &&
+                    std::abs(rd::lateral(delta,n)-correction)<.0001f &&
+                    std::abs(rd::lateral(v[i],n))<std::abs(rd::lateral(original[i],n)),
+                    "lane trim cannot add lift or change cross-lip travel");
+            }
+        }
+    }
+}
+
 void landing_continuation_cases() {
     using namespace dingosdk;
     namespace orient=game::orientation_target;
@@ -1597,6 +1697,37 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
         check(program::queue_air_motion("flight",request,180).empty(),"normal velocity request unchanged");
         program::execute_air_motion(3,181,submit);
         pad.right_trigger=0;program::observe(0,pad,186,true);
+        if(handoff>=12) {
+            const auto saved=fixture::motion_position;
+            const auto drive=[](const auto&,const auto&,void*)noexcept{return true;};
+            const auto trim=+[](const program::AirMotionExecution& e,Vec& result) noexcept {
+                ++air_writer_calls;
+                check(e.redirect && !e.redirect_brake && std::abs(e.lane_delta-.9f)<.0001f,
+                    "rising flight published a single neutral lane correction");
+                result=e.source.velocity;result[0]+=e.lane_delta;
+                return air_writer_fault==0;
+            };
+            air_writer_fault=handoff==15;
+            for(unsigned i=0;i<3;++i){
+                const auto now=209+33*i;
+                fixture::redirect_position={-.005f-.04f*i,4.4f,-.30f-.1f*i};
+                fixture::motion_position={-.09f-.04f*i,4.3f,-.25f-.1f*i};
+                fixture::motion_velocity={-1.2f,-.25f,-3.2f};
+                if(handoff==14 && i==1){
+                    input::PadOutput turn{};turn.left_x=14500;
+                    program::observe(0,turn,now-3,true);
+                }
+                program::observe(0,pad,now-1,true);
+                fixture::step(now,30);
+                if(handoff!=13)check(pitch_pair(5,4,now+1,drive,nullptr),"fresh native drive");
+                program::execute_air_motion(3,now+2,trim);
+                program::execute_air_motion(3,now+3,trim);
+            }
+            check(air_writer_calls==(handoff==12 || handoff==15?1u:0u),
+                "trim cannot recur, retry a refused writer or override steering or pending pitch");
+            fixture::motion_position=saved;fixture::redirect_pose=false;
+            continue;
+        }
         fixture::motion_velocity={0,1,-3.2f};fixture::step(209,30);
         if(fault==short_grab) {
             const auto drive=[](const auto&,const auto&,void*)noexcept{return true;};
@@ -2133,6 +2264,59 @@ void steep_landing_pitch_cases() {
     check(landing_pitch::propose(face,{-.07f,1.91f,0},{-.03f,-6.07f,-3.25f},crossing,crossing,1.f/30,.75f,out) &&
         out[9]<crossing[9] && out[10]<0,"continued correction when reaching the target plane");
 }
+void released_grab_turn_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace grab=skater_actions::grabs;
+    for(unsigned trigger:{16u,17u})for(int race=0;race<7;++race){
+        program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
+        auto& f=fixture::observed;
+        f.flip_id=-1;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        include_grab(def);
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("flight",def,100).empty(),"grab to revert configures");
+        input::PadOutput pad{};
+        program::observe(0,pad,100,true);fixture::step(110);
+        program::observe(0,input::PadOutput{0x2000},120,true);
+        evaluate_grab(130);
+        if(race==1)grab::evaluated={};
+        fixture::step(143);
+        program::observe(0,pad,150,true);
+        fixture::step(176);
+        if(race==2)++f.airborne_episode;
+        f.state=100;f.mode=1;f.contacts=0xc000;f.airborne=false;
+        ++f.air_departure;++f.contact_generation;++f.mode_generation;++f.action_generation;
+        fixture::step(209);
+        grab::withdrawing=race!=3;fixture::gesture_permitted=false;
+        if(trigger==16)pad.left_trigger=255;else pad.right_trigger=255;
+        program::observe(0,pad,212,true);
+        const auto edge=program::press("flight",trigger,0,false,212);
+        check(edge && edge->sequence && !edge->claimed,"original fresh landing trigger");
+        program::SupportTurnRequest req{trigger,edge->sequence,459,skater_control::RevertSide::frontside,true};
+        if(race==4)req.reserve=false;
+        if(race==5)++f.owner_generation;
+        const auto refusal=program::support_turn("flight",req,213);
+        check((race==0 || race==6)?refusal=="native grab settling":!refusal.empty() && refusal!="native grab settling",
+            "only evaluated released same-flight grab returns transient refusal");
+        grab::withdrawing=false;fixture::gesture_permitted=true;
+        if(!race || race==6){
+            const auto at=race?460u:275u;
+            fixture::step(at);program::observe(0,pad,at,true);
+            check(program::support_turn("flight",req,at).empty()==!race,"retry bounded by the same deadline");
+            if(!race){
+                req.reserve=false;
+                check(program::support_turn("flight",req,at).empty(),"ready actor permits the reserved revert");
+                check(!program::support_turn("flight",req,at).empty(),"one turn per press");
+            }
+        }
+    }
+    program::cancel_all();
+}
+
 void grabbed_landing_pitch_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -2657,6 +2841,101 @@ void air_motion_cases() {
 }
 }
 namespace {
+void rolling_ollie_drop_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    using Phase=program::GestureDelivery::Phase;
+    const auto saved=fixture::catalog;
+    enum Fault {on_selector,on_idle,flick_live,duplicate_support,dynamic_surface,no_pop,selected,
+        no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,new_press,conflict,left_trigger};
+    for(unsigned hz:{30u,60u,120u})for(auto fault:{on_selector,on_idle,flick_live,duplicate_support,
+        dynamic_surface,no_pop,selected,no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,
+        new_press,conflict,left_trigger}) {
+        const bool allowed=fault==on_selector || fault==on_idle;
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+        fixture::motion_available=true;fixture::publication_available=false;
+        fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+        // The authored flick ends long before its 32-tick neutral tail.
+        for(int id:{1,16})fixture::catalog->prepared.emplace_back(id,id==16,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{fault==flick_live?52u:24u,0,0},{56,0,0}});
+        auto d=definition();d.observe_motion=d.observe_contacts=true;d.capture_triggers=3;
+        d.capture_buttons|=0x1000;d.control_order.push_back(12);
+        d.rules[0].action=program::Action::select_held;d.rules[0].pattern.required_tags=2;
+        d.rules[0].pattern.steps[0].code=12;d.rules[0].decision_controls=0x10000;
+        fixture::redirect_pose=true;fixture::redirect_up={0,1,0};
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned mode,int flip) {
+            const bool ground=state==100 || state==103;
+            skater_control::Sample value{true,state,mode};value.words[1]=ground?0xc000u:0u;
+            const float seconds=1.f/static_cast<float>(hz);
+            auto& c=contact_fixture::value;c={};
+            if(ground) {
+                c.known=true;c.publication=fault==duplicate_support?1:at;c.state=c.state_after=state;
+                c.seconds=seconds;c.count=1;c.sampled_at=at;
+                auto& hit=c.contacts[0];hit.identity_valid=hit.categories_known=hit.owner_known=true;
+                hit.static_body=fault!=dynamic_surface;hit.world_group=hit.shape_group=1;hit.surface_revision=3;
+                hit.normal={0,1,0};hit.point={0,3.25f,-2.4f};
+            }
+            fixture::redirect_position=ground?std::array{0.f,3.3f,-2.4f}:std::array{0.f,4.06f,-1.08f};
+            fixture::motion_velocity={0,3.53f,3.56f};
+            fixture::observed=native.observe(at,{1,2,3,4,5},value,{true,flip,6},false,seconds);
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,seconds,false});
+        };
+        input::PadOutput pad{};
+        const auto sample=[&](std::uint64_t at,unsigned buttons) {
+            pad.buttons=static_cast<std::uint16_t>(buttons);
+            program::observe(0,pad,at,true);auto output=pad;program::mask(0,output);
+        };
+        publish(1000,100,1,-1);
+        check(program::configure("drop",d,1000).empty(),"rolling Ollie and RT configure together");
+        sample(1000,0);sample(1001,0x1000);
+        const auto setup=program::status("drop");
+        check(setup && program::decide("drop",{setup->gesture.press_sequence,0,setup->decision_dependency,
+            0,fault==nollie?program::Action::nollie:program::Action::ollie},1002).empty(),"original rolling Ollie");
+        sample(1002,0x1000);sample(1003,0);
+        const auto scale=hz/30;
+        std::uint64_t sequence{},pressed{};
+        for(unsigned i=1;i<=12*scale;++i) {
+            const auto at=1000+1000*i/hz;
+            const unsigned state=i<4*scale?100:i<7*scale?(fault==no_pop?100:103):i<8*scale?200:201;
+            const int actor=i<2*scale || (i>=12*scale && fault!=selected && fault!=kickflip)?-1:
+                fault==nollie?16:fault==kickflip && i==12*scale?2:1;
+            publish(at,state,i<2*scale?1:state==201?2:0,actor);
+            if(i==(fault==on_idle?12:10)*scale){pad.right_trigger=255;pressed=at;}
+            sample(at,fault==new_press && i==11*scale?0x1000:fault==conflict && i==12*scale?0x2000:0);
+            if(at==pressed) {
+                const auto press=program::press("drop",17,0,false,at);
+                check(press && program::press("drop",17,press->sequence,true,at)->claimed,"original RT claimed");
+                sequence=press->sequence;
+            }
+        }
+        const auto now=fixture::observed.sampled_at+1;
+        const auto bound=*program::binding("drop",now);
+        program::AirMotionRequest velocity{bound,17,sequence,fixture::observed.physics_step,
+            pressed+150,{0,3.2f,2.22f},9.81f,{.05f,.00001f,.3f,.25f},0xf030};
+        velocity.face={{0,3.15f,0},{0,0,1},{1,2,3},{},true};velocity.face.owner.value=8;
+        velocity.redirect_clear=fault!=no_corridor;
+        if(fault==no_lip)velocity.face.lip=false;
+        if(fault==boost)velocity.velocity[1]=5;
+        if(fault==other_press)++velocity.sequence;
+        if(fault==expired)velocity.valid_until=now;
+        if(fault==left_trigger)velocity.control=16;
+        const auto released=[] {return program::status("drop")->gesture.phase==Phase::releasing;};
+        const auto prior=program::status("drop")->gesture.phase;
+        check(fault==kickflip || (released() && !program::motion_authority(bound,0,now)),"no claim-only handoff");
+        const auto error=program::queue_air_motion("drop",velocity,now);
+        check(error.empty()==allowed && program::status("drop")->gesture.phase==(allowed?Phase::delivered:prior),
+            "only a completed checked Ollie drop may retire neutral");
+        air_writer_calls=0;
+        program::execute_air_motion(3,now+1,+[](const program::AirMotionExecution& e,std::array<float,3>& out)noexcept{
+            ++air_writer_calls;out=e.request.velocity;return true;
+        });
+        check(air_writer_calls==(allowed?1u:0u),"checked Ollie drop executes once");
+    }
+    program::cancel_all();fixture::catalog=saved;fixture::redirect_pose=false;contact_fixture::value={};
+}
+
 // The ground press, its release and the fresh contact press share a button.
 // A cleared native jump can still have a delivered right-stick tail.
 void prepared_pop_handoff_cases() {
@@ -5964,12 +6243,15 @@ int main(){
     rollout_cases();
     upper_transition_pitch_cases();
     landing_drive_cases();
+    landing_lane_cases();
     landing_continuation_cases();
     lip_pitch_cases();
     steep_landing_pitch_cases();
+    released_grab_turn_cases();
     grabbed_landing_pitch_cases();
     air_motion_cases();
     prepared_pop_handoff_cases();
+    rolling_ollie_drop_cases();
     prepared_followup_cases();
     lip_wheel_cases();
     landing_redirect_cases(false);
@@ -5977,7 +6259,7 @@ int main(){
     drop_authority_cases();
     landing_axle_cases();
     lip_crossing_cases();
-    for(unsigned i=1;i<=11;++i)landing_redirect_cases(true,i);
+    for(unsigned i=1;i<=15;++i)landing_redirect_cases(true,i);
     air_stick_cases();
     // AC18: a rebound can retain the authenticated native jump actor after
     // the separate selection object retires to -1. Neither -1 nor a displayed

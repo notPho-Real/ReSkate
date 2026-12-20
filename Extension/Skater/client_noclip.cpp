@@ -42,6 +42,7 @@
 #include "landing_rollout.h"
 #include "landing_redirect.h"
 #include "landing_axle.h"
+#include "landing_lane.h"
 #include "prepared_contact_motion.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
@@ -2270,8 +2271,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                     for(unsigned i=0;i<4;++i)sample.wheels[i]=reader.value<std::array<float,3>>(
                         bodies.parts[i],addr::skater_body::body_transform_offset+12*sizeof(float));
                 }
-                source_require(control_program::landing_axle::stage(execution,position,up,sample,velocities,bodies.parts.size(),index),
-                    "Steep approach changed.");
+                if(execution.lane_delta!=0) {
+                    source_require(control_program::landing_lane::stage(execution,position,sample.center,
+                        velocities,bodies.parts.size(),index,execution.lane_delta),
+                        "Measured neutral drift changed.");
+                } else {
+                    source_require(control_program::landing_axle::stage(execution,position,up,sample,velocities,bodies.parts.size(),index),
+                        "Steep approach changed.");
+                }
             } else {
                 source_require(control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
                     "Landing velocity changed.");
@@ -2289,10 +2296,10 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             applied=velocities[0];
             if(execution.redirect) {
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE RT AIR201 sequence={} brake={} height={} velocity={},{},{} step={} prior={}/{}/{}",
+                    "ARCADE RT AIR201 sequence={} brake={} height={} velocity={},{},{} step={} prior={}/{}/{} lane={}",
                     execution.request.sequence,execution.redirect_brake,position[1],
                     applied[0],applied[1],applied[2],execution.frame.physics_step,
-                    prior_velocity[0],prior_velocity[1],prior_velocity[2]);
+                    prior_velocity[0],prior_velocity[1],prior_velocity[2],execution.lane_delta);
             }
             return true;
         }
@@ -3200,9 +3207,9 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     // At most one message per outcome and stage on this physics thread.
     static thread_local std::uint64_t last_sequence{};
     static thread_local unsigned reported{};
-    static thread_local std::uint64_t last_step{};
-    if(last_sequence!=trace.sequence || last_step!=trace.step){
-        last_sequence=trace.sequence;last_step=trace.step;reported=0;
+    static thread_local std::uint64_t reported_pitch_step{};
+    if(last_sequence!=trace.sequence || reported_pitch_step!=trace.step){
+        last_sequence=trace.sequence;reported_pitch_step=trace.step;reported=0;
     }
     const unsigned outcome=drive.wheel_swing?6u:drive.held_basis?5u:0u;
     const unsigned bit=1u<<((preparing?0u:8u)+(accepted?outcome:!drive.reason?1u:
