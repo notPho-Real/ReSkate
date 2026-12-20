@@ -4507,7 +4507,85 @@ static void landing_rt_cases(){
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
 }
+void turn_throw_cases(){
+    using namespace dingosdk;
+    namespace cp=control_program;
+    for(bool nose:{false,true})for(std::string_view scenario:{"coherent","race","published","terminal","one_poll",
+                 "missing_first","missing_second","mode","stance","revoked","no_hold","held","swap","held_mode","brief_mode"}) {
+        cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;def.observe_contacts=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;pair.required_tags=2;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+                    input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        if(nose)std::swap(pair.steps[0],pair.steps[1]);
+        def.rules[0].action=nose?cp::Action::balance_front:cp::Action::balance_rear;
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        skater_control::State native;constexpr auto dt=1.f/30;
+        input::PadOutput pad{};
+        auto publish=[&](unsigned at,unsigned state=100,unsigned mask=0xc000){
+            if(at==667 && scenario=="swap")mask=0x8000;
+            skater_control::Sample sample{true,state,1};sample.words[1]=mask;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,dt);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,dt,false});
+        };
+        auto observe=[&](unsigned at,unsigned contacts=0){
+            fixture::diagnostic_active=(contacts!=0);
+            fixture::diagnostic_sample={true,101,1};fixture::diagnostic_sample.words[1]=contacts;
+            if((at==634 && scenario=="mode") || (at==666 && scenario=="held_mode") ||
+               (at==640 && scenario=="brief_mode"))fixture::diagnostic_sample.crouch_mode=2;
+            if(at==634 && scenario=="stance")fixture::diagnostic_sample.words[0]=0x20;
+            fixture::diagnostic_clock=at;
+            cp::observe(0,pad,at,true);
+            fixture::diagnostic_active=false;
+            auto packet=pad;cp::mask(0,packet);
+        };
+        publish(100);check(cp::configure("test",def,100).empty(),"config");observe(100);
+        for(unsigned at:{135,170,205,240,275,310,345}){publish(at);observe(at);}
+        pad.right_trigger=255;observe(350);
+        const auto edge=cp::press("test",17,0,false,350);
+        check(bool(edge),"RT");
+        check(cp::support_turn("test",{17,edge->sequence,490,skater_control::RevertSide::frontside},350).empty(),"support turn");
+        for(unsigned at:{370,402,435,467,502,533,567,601}) {
+            publish(at,at<567?100:101);if(at>=402)pad.right_trigger=0;observe(at);
+        }
+
+        // Swap order at identical ms with a c000 -> 4000 contact publication.
+        if(scenario=="published")publish(634,101,0x4000);
+        pad.left_y=(scenario=="missing_first"?-1:nose?-29201:29198);
+        const bool coherent=scenario=="coherent" || scenario=="terminal" ||
+            scenario=="missing_first" || scenario=="missing_second";
+        observe(634,coherent?0xc000:0x4000);
+        if(scenario!="published")publish(634,101,0x4000);
+        if(scenario!="held" && scenario!="no_hold")observe(640,scenario=="brief_mode"?0x4000:0);
+        observe(666,0xc000);publish(667,101);if(scenario!="no_hold")observe(698);
+        publish(701,101);
+        pad.left_y=-1;observe(722);publish(734,101);observe(741);
+        publish(767,101);observe(769);publish(801,101);observe(805);
+        pad.left_y=scenario=="missing_second"?-1:nose?29198:-29201;
+        fixture::gesture_permitted=scenario!="revoked";
+        observe(822,scenario=="terminal"?0x4000:0xc000);
+        if(scenario!="one_poll")observe(826);
+        publish(835,101);
+        auto st=cp::status("test");
+        check(bool(st),"status");
+
+        const bool match=scenario!="terminal" && scenario!="missing_first" && scenario!="missing_second";
+        const bool allowed=scenario=="coherent" || scenario=="race" || scenario=="published" ||
+            scenario=="one_poll" || scenario=="held";
+        check(st->matches==static_cast<unsigned>(match),"terminal recognition mismatch");
+        check(st->requests==(allowed?2:1) && st->balance.pending==allowed && (st->balance.input_sequence!=0)==allowed,
+            "admission mismatch");
+        cp::release("test");
+    }
+    fixture::gesture_permitted=true;
+}
 int main(){
+    turn_throw_cases();
     landing_rt_cases();
     rt_publication_cases();
 #if defined(DINGOSDK_DEV_TOOLS)

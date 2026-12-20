@@ -41,6 +41,13 @@ struct Compiled {
     input::SequenceProgram rules;
     std::shared_ptr<const skater_actions::NativeGestureCatalog> gestures;
 };
+// During a supported turn the truck bits may publish just after a stick
+// throw. Keep the original invalid. Only an opposed Manual pair may use
+// this record, after a separate correlated poll of the same held throw.
+struct TurnThrow {
+    std::uint64_t parent{},step{};
+    unsigned contacts{};
+};
 struct Event {
     input::ControlToken token{};
     std::uint64_t at{},sequence{};
@@ -52,6 +59,7 @@ struct Event {
     std::uint16_t buttons{}; // Sampled with the edge, even if execution awaits the rail pop.
     std::int32_t retired_pop{-1}; // Independently observed native actor at this physical edge.
     std::uint64_t landing_step{}; // RT only. Never a valid journal origin.
+    TurnThrow turn_throw{};
 };
 struct PressRecord {
     Event press{},release{};
@@ -77,6 +85,15 @@ NoBailSkater rider{};
 std::uint64_t rider_generation{};
 class PhysicalHistory : public input::EventJournal<Event> {
 public:
+    // A poll between publications can be overwritten before the physics
+    // recorder sees it. Invalidate an outstanding witness on such conflicts.
+    TurnThrow* pending_throw() noexcept {
+        if(!size_)return nullptr;
+        auto* edge=&at(size_-1);
+        if(size_>1 && edge->token.source==input::ControlSource::direction &&
+           edge->token.edge==input::ControlEdge::release)edge=&at(size_-2);
+        return edge->turn_throw.parent?&edge->turn_throw:nullptr;
+    }
     void qualify(std::int16_t code,std::int16_t sign,std::uint64_t now) noexcept {
         if(!code || !sign)return;
         for(std::size_t i=size_;i>0;--i) {
@@ -207,7 +224,7 @@ std::array<AirStickHold,8> air_sticks;
 unsigned rejected_input_edges{},rt_edge_reports{};
 std::uint64_t rt_report_session{};
 void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t at,
-        const control_observer::ControlFrames& observed,const char* rt_result) noexcept {
+        const control_observer::ControlFrames& observed,const char* rt_result,bool turn_axis=false) noexcept {
     if(observed.action.valid)return;
     const bool rt=control==17 && program->definition.observe_motion && (program->definition.capture_triggers&2u);
     if(rt) {
@@ -231,7 +248,7 @@ void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t 
                 pattern.steps[0].source==input::ControlSource::buttons && pattern.steps[0].code==12 &&
                 pattern.steps[0].edge==input::ControlEdge::press;
         });
-    if(!rt && !shoulder && !rail_pop)return;
+    if(!rt && !shoulder && !rail_pop && !turn_axis)return;
     if(!rt)++rejected_input_edges;
     const auto& origin=observed.correlation.observed;
     const auto& live=observed.live;
@@ -244,7 +261,7 @@ void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t 
         "owner_generation=%llu contact_generation=%llu action_generation=%llu mode_generation=%llu selection_generation=%llu "
         "state=%u mode=%u contacts=%u stance=%u flip_known=%u flip=%d airborne=%u episode=%llu departure=%llu "
         "start_known=%u start_at=%llu rail=%u live_valid=%u live_state=%u live_mode=%u live_contacts=%u live_stance=%u.",
-        rt?rt_result:shoulder?"ARCADE SHOULDER EDGE":"ARCADE RAIL POP EDGE",
+        rt?rt_result:turn_axis?"ARCADE TURN AXIS":shoulder?"ARCADE SHOULDER EDGE":"ARCADE RAIL POP EDGE",
         control,static_cast<unsigned long long>(sequence),static_cast<unsigned long long>(at),
         static_cast<unsigned long long>(observed.checked_at),observed.correlation.mismatches,
         unsigned(observed.binding.valid),unsigned(origin.valid),static_cast<unsigned long long>(origin.sampled_at),
@@ -293,6 +310,66 @@ void note_turn(const char* reason,std::uint64_t now,bool retire=true) noexcept {
     record_turn(turn_wait,reason,now);
     if(retire)turn_wait={};
 }
+TurnThrow turn_throw(const control_observer::ControlFrames& seen,std::uint64_t now) noexcept {
+    const auto& f=seen.correlation.observed;
+    const auto mask=seen.live.words[1]&0xc000u;
+    if(seen.action.valid || seen.correlation.mismatches!=skater_control::Correlation::contacts_changed ||
+       !balance || !balance->support_turn_active() || support_turn_control!=17 || !support_turn_sequence ||
+       !program->definition.observe_motion || !actor::permits_gesture(session,rider) ||
+       !f.valid || f!=seen.binding || !seen.live.valid || f.state!=101 || seen.live.state!=101 ||
+       f.mode!=1 || seen.live.crouch_mode!=1 || f.airborne || f.rail_family || !(f.contacts&mask) ||
+       !f.flip_known || f.flip_id!=-1 || !f.selection_object || !f.selection_generation ||
+       f.sampled_at>now || now-f.sampled_at>100)return {};
+    return {support_turn_sequence,f.physics_step,mask};
+}
+
+bool confirmed_throw(const Event& first,const Event& last,const skater_control::Frame& current) noexcept {
+    const auto& gap=first.turn_throw;
+    if(!gap.parent || gap.parent!=support_turn_sequence || !balance || !balance->support_turn_active() ||
+       first.sequence<=gap.parent || first.at>=last.at || last.origin!=current ||
+       last.token.source!=input::ControlSource::direction || last.token.edge!=input::ControlEdge::press ||
+       last.buttons || captured.controls.triggers || current.state!=101)return false;
+    // No competing edge or second throw between the prefix and terminal.
+    auto release=last.at;
+    for(const auto& edge:journal.events()) {
+        if(edge.sequence<=first.sequence || edge.sequence>=last.sequence)continue;
+        if(edge.token.source!=first.token.source || edge.token.code!=first.token.code ||
+           edge.token.edge!=input::ControlEdge::release)return false;
+        release=edge.at;
+    }
+    const auto rows=physics_history.events();
+    if(rows.empty() || rows[rows.size()-1].frame!=current)return false;
+    const skater_control::Frame* prev=nullptr;
+    bool held=false;
+    for(const auto& row:rows) {
+        const auto& f=row.frame;
+        if(f.physics_step<gap.step)continue;
+        if(!f.valid || f.owner!=current.owner || f.owner_generation!=current.owner_generation ||
+           f.selection_generation!=current.selection_generation || f.selection_object!=current.selection_object ||
+           f.mode_generation!=current.mode_generation || f.action_generation!=current.action_generation ||
+           f.flip_wait_generation!=current.flip_wait_generation || f.stance_and_push!=current.stance_and_push ||
+           f.airborne_episode!=current.airborne_episode || f.air_departure!=current.air_departure ||
+           f.state!=101 || f.airborne || f.rail_family || !f.contacts || !f.flip_known || f.flip_id!=-1)return false;
+        if(!prev) {
+            if(f.physics_step!=gap.step || f.sampled_at>first.at)return false;
+        } else {
+            if(!(f.contacts&prev->contacts) || f.physics_step!=prev->physics_step+1 || f.sampled_at<prev->sampled_at ||
+               f.sampled_at-prev->sampled_at>100)return false;
+            const auto& pad=row.input;
+            if(!pad.known || pad.pad.buttons || pad.controls.triggers)return false;
+            if(prev->physics_step==gap.step && (f.contacts!=gap.contacts || f.sampled_at<first.at ||
+               pad.at!=first.at || pad.origin.valid || pad.controls.direction!=first.direction))return false;
+            // Charge the publication gap once, from the original edge.
+            // Further contact mismatches cannot renew its 100 ms budget.
+            if(pad.at>first.at && pad.at-first.at<=100 && pad.at<release &&
+               pad.controls.direction==first.direction &&
+               pad.origin.valid && pad.origin==*prev)held=true;
+        }
+        prev=&f;
+    }
+    return held;
+}
+
 // RT saw both trucks between the first truck and its full-support successor.
 // Record only the previous step number. The journal action stays invalid.
 bool rt_landing_race(const control_observer::ControlFrames& seen,std::uint64_t at) noexcept {
@@ -2918,6 +2995,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             balance->putdown(observed.action,now);
         }
     }
+    if(auto* gap=journal.pending_throw()) {
+        if(raw.buttons || digital.triggers || !balance || !balance->support_turn_active() ||
+           support_turn_sequence!=gap->parent || !actor::permits_gesture(session,rider) ||
+           (observed.action.valid ? observed.action.state!=101 : !turn_throw(observed,now).parent))*gap={};
+    }
     const auto projection=program->definition.axis_projection?program->definition.axis_projection->sample(raw):std::int16_t{0};
     const auto emit=[&](input::ControlToken token) noexcept {
         const auto qualified=token.source==input::ControlSource::direction?projection:std::int16_t{0};
@@ -2933,7 +3015,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
             !raw.buttons && digital.triggers==2 && rt_landing_race(observed,now) ?
             observed.binding.physics_step : 0;
-        journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing},now);
+        const auto prefix=token.source==input::ControlSource::direction && token.edge==input::ControlEdge::press &&
+            !raw.buttons && !digital.triggers && !direction ? turn_throw(observed,now) : TurnThrow{};
+        journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing,prefix},now);
         const auto sequence=journal.tail_cursor().after;
         // Preserve raw edges for read-only observers, but never offer a foot
         // press to grounded rules (including Y rail alignment) or later claims.
@@ -2944,7 +3028,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
 #if defined(DINGOSDK_DEV_TOOLS)
         if(token.edge==input::ControlEdge::press)report_rejected_edge(control,sequence,now,observed,
-            !retry_rt?"ARCADE RT EDGE skipped":original_action.valid?"ARCADE RT EDGE correlated":"ARCADE RT EDGE refused");
+            !retry_rt?"ARCADE RT EDGE skipped":original_action.valid?"ARCADE RT EDGE correlated":"ARCADE RT EDGE refused",
+            token.source==input::ControlSource::direction && balance && balance->support_turn_active());
 #endif
         if(control<18)control_versions[control]=sequence;
         if(pending_decision.active && !progress.gesture.release_sequence) {
@@ -3272,6 +3357,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         for(std::size_t i=0;i<match.footprint.count;++i) {
             const Event* source{};
             for(const auto& event:journal.events())if(event.sequence==match.footprint.events[i])source=&event;
+            if(i==0 && match.footprint.count==2 && rule.pattern.opposed_axis && source &&
+               !source->origin.valid && confirmed_throw(*source,*original,current))continue;
             if(!source || !source->origin.valid || source->origin.owner!=current.owner ||
                source->origin.owner_generation!=current.owner_generation)return;
         }
