@@ -53,7 +53,7 @@ bool launched(const Rows& rows,const skater_control::Frame& current,const AirMot
     if(!(travel[1]<-.8f && travel[1]>-6.f && along(travel,*axis)>1 &&
          along(travel,*axis)<5 && std::abs(lateral(travel,*axis))<.40f))return false;
     bool grounded=false;
-    std::uint64_t previous=0,at=0,steep=0;
+    std::uint64_t priorPhysicsStep=0,at=0,steep=0;
     float steep_y=0,steep_n=0;
     for(std::size_t j=rows.size();j>0;--j) {
         const auto& row=rows[j-1];
@@ -61,9 +61,9 @@ bool launched(const Rows& rows,const skater_control::Frame& current,const AirMot
         if(!f.valid || f.rail_family || f.owner!=current.owner || f.owner_generation!=current.owner_generation ||
            f.air_departure!=current.air_departure || !f.physics_step || f.sampled_at!=row.at ||
            row.at>current.sampled_at || current.sampled_at-row.at>800 ||
-           (!previous && f!=current) || (previous && (previous-f.physics_step!=1 || row.at>at || at-row.at>100)))
+           (!priorPhysicsStep && f!=current) || (priorPhysicsStep && (priorPhysicsStep-f.physics_step!=1 || row.at>at || at-row.at>100)))
             return false;
-        previous=f.physics_step;at=row.at;
+        priorPhysicsStep=f.physics_step;at=row.at;
         if(f.airborne) {
             if(grounded || f.contacts || f.airborne_episode!=current.airborne_episode ||
                (f.state!=200 && f.state!=201))return false;

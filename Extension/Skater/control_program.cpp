@@ -105,7 +105,8 @@ std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
 PreparedMotionParameters prepared_parameters{};
 enum class MotionBoundary { velocity,preparation,rollout };
-bool rollout_available{},redirect_armed{};
+bool rollout_available{},redirect_armed{},redirect_pitch_ready{};
+constexpr std::uint32_t redirect_yaw=0x0300u;
 MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
 std::atomic<std::uintptr_t> pitch_rig{};
@@ -1620,7 +1621,7 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     // Confirm a fresh native pitch drive. Its original authorization already
     // suspended during any B grab. A released grab still needs a new check.
     if(!pitch_step || pitch_step>current.physics_step || current.physics_step-pitch_step>1)return;
-    constexpr std::uint32_t conflicts=0xf330u;
+    constexpr std::uint32_t conflicts=0xf030u;
     auto check=MotionCheck::exclusive;
     if(grab_input.active) {
         if(grab_input.control.source!=input::ControlSource::buttons || grab_input.control.code!=13 ||
@@ -1632,6 +1633,9 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     }
     if(motion_authority_refusal(pitch_request.binding,
            conflicts|(pitch_request.cancel_controls&~(1u<<17)),current,owner,now,check))return stop();
+    // Shoulder yaw may finish after a grab. Keep the original deadline and
+    // owner, but never redirect with yaw held or reuse a pre-release pitch.
+    if(!redirect_pitch_ready || (captured.pad.buttons&redirect_yaw))return;
     const auto rows=physics_history.events();
     if(rows.empty() || rows.back().frame!=current)return;
     const auto& last=rows.back();
@@ -1704,7 +1708,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         redirect_armed=contact_subscription && pending.request.redirect_clear &&
             landing_redirect::launched(physics_history.events(),observed.action,pending.request,
                 pending.source.position,applied);
-        pitch_request=pending.request;pitch_step=0;
+        pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;
         pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
     }
 }
@@ -1745,6 +1749,7 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     if(current.physics_step<=pitch_step)return false;
     if(!writer(current,pitch_request.face,user))return false;
     pitch_step=current.physics_step;
+    redirect_pitch_ready=(captured.pad.buttons&redirect_yaw)==0;
     return true;
 }
 void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
@@ -2342,6 +2347,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
+    if(physical->buttons&redirect_yaw)redirect_pitch_ready=false;
     captured_binding=observed.binding;
     captured_push_contact=supported;
     if(conflict || !supported)push_until=0;

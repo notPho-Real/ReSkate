@@ -1009,10 +1009,10 @@ void landing_redirect_cases() {
     };
     enum Fault {clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
         not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
-        interrupted,steep_only,stale,grab,unreleased};
+        interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel};
     for(auto fault:{clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
             not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
-            interrupted,steep_only,stale,grab,unreleased}) {
+            interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel}) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::motion_missing=fixture::publication_available=false;
@@ -1021,7 +1021,9 @@ void landing_redirect_cases() {
         auto& f=fixture::observed;
         f.state=100;f.mode=1;f.airborne=false;f.flip_id=-1;f.contacts=0xc000;f.airborne_episode=0;
         auto def=definition();def.capture_triggers=3;def.observe_contacts=def.observe_motion=true;
-        if(fault==grab || fault==unreleased)include_grab(def);
+        const bool yaw=fault>=yaw_left;
+        const bool with_grab=fault==grab || fault==unreleased || (yaw && fault!=yaw_right);
+        if(with_grab)include_grab(def);
         check(program::configure("flight",def,100).empty(),"redirect program configures");
         input::PadOutput pad{};
         program::observe(0,pad,100,true);
@@ -1051,17 +1053,19 @@ void landing_redirect_cases() {
         program::AirMotionRequest request{owner,17,edge->sequence,f.physics_step,216,{0,3,-3.3f},9.81f,
             {.05f,.00001f,.3f,.25f},0xf030};
         request.face=face;request.redirect_clear=fault!=missing;
+        if(fault==yaw_cancel)request.cancel_controls|=0x100u;
         if(fault==flat)request.face.normal={0,1,0};
         if(fault==wall)request.face.normal={0,0,-1};
         check(program::queue_air_motion("flight",request,180).empty(),"normal velocity request unchanged");
         program::execute_air_motion(3,181,submit);
         pad.right_trigger=0;program::observe(0,pad,186,true);
         fixture::motion_velocity={0,1,-3.2f};fixture::step(209,30);
-        if(fault==grab || fault==unreleased) {
+        if(with_grab) {
             program::observe(0,input::PadOutput{0x2000},212,true);evaluate_grab(216);
         }
         if(fault==interrupted)f.contacts=0x4000;
         fixture::step(242,30);f.contacts=0;
+        if(yaw && fault!=yaw_tapped)pad.buttons=fault==yaw_right?0x0200:0x0100;
         if(fault!=unreleased)program::observe(0,pad,244,true);
         if(fault==contact)f.contacts=0x4000;
         if(fault==turned)++f.action_generation;
@@ -1073,11 +1077,32 @@ void landing_redirect_cases() {
         if(fault==busy)fixture::gesture_permitted=false;
         if(fault==button)program::observe(0,input::PadOutput{0x1000},276,true);
         if(fault==second)program::observe(0,input::PadOutput{0,0,255},276,true);
-        if(fault!=stale)(void)program::execute_landing_pitch(5,4,277,
-            [](const auto&,const auto&,void*)noexcept{return true;},nullptr);
-        program::execute_air_motion(3,fault==expired?1700:278,writer);
-        program::execute_air_motion(3,279,writer);
-        const auto expected=fault==clean || fault==refused || fault==grab;
+        const auto pitch=[](std::uint64_t at) {
+            return program::execute_landing_pitch(5,4,at,
+                [](const auto&,const auto&,void*)noexcept{return true;},nullptr);
+        };
+        const bool pitched=fault!=stale && pitch(277);
+        if(yaw) {
+            check(pitched==(fault!=yaw_cancel),"explicit request cancellation still overrides yaw");
+            if(fault==yaw_tapped) {
+                program::observe(0,input::PadOutput{0x0100},278,true);
+                program::observe(0,input::PadOutput{},279,true);
+            }
+            if(fault==yaw_busy)fixture::gesture_permitted=false;
+            if(fault==yaw_other)program::observe(0,input::PadOutput{0x1100},278,true);
+            program::execute_air_motion(3,280,writer);
+            check(!air_writer_calls,"held or transient yaw invalidates the previous pitch authorization");
+            fixture::gesture_permitted=true;
+            program::observe(0,input::PadOutput{},282,true);
+            fixture::step(308,30);
+            program::execute_air_motion(3,309,writer);
+            check(!air_writer_calls,"neutral alone cannot reuse pitch from before yaw release");
+            if(fault!=yaw_cancel && fault!=yaw_other)check(pitch(310),"pitch can refresh independently after yaw");
+        }
+        program::execute_air_motion(3,fault==expired?1700:yaw?311:278,writer);
+        program::execute_air_motion(3,yaw?312:279,writer);
+        const auto expected=fault==clean || fault==refused || fault==grab ||
+            fault==yaw_left || fault==yaw_right || fault==yaw_tapped;
         if(air_writer_calls!=static_cast<unsigned>(expected))std::cerr<<"redirect case "<<fault<<" wrote "<<air_writer_calls<<"\n";
         check(air_writer_calls==static_cast<unsigned>(expected),"steep transfer only, no stale or repeated redirect");
         fixture::gesture_permitted=true;fixture::redirect_pose=false;
