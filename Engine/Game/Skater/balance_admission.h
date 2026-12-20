@@ -143,6 +143,28 @@ public:
 private:
     std::uint64_t acquisition_ms_{},air_request_ms_{};
     bool same_air(const Frame& frame) const noexcept {
+        // After a flip retires, the same airborne skater can return from
+        // 201 to 200 and alternate crouch modes while approaching the ground.
+        // Only retain an already delivered, flight-bound preparation. Check
+        // each such step against State::observe's exact revision increments.
+        const bool mode_changed=frame.mode!=air_frame_.mode;
+        const bool phase_changed=frame.state!=air_frame_.state;
+        if(mode_changed || (air_frame_.state==201 && frame.state==200)) {
+            if(!flight_owned_ || !air_frame_.airborne || !frame.airborne || frame.rail_family || frame.contacts ||
+               (frame.state!=200 && frame.state!=201) || (frame.mode!=1 && frame.mode!=2) ||
+               frame.flip_id!=-1 || !same_selection(frame) || !frame.selection_object ||
+               !frame.selection_generation || frame.selection_generation!=air_frame_.selection_generation ||
+               frame.airborne_episode!=air_frame_.airborne_episode || frame.air_departure!=air_frame_.air_departure ||
+               frame.physics_step<=air_frame_.physics_step || frame.physics_step-air_frame_.physics_step!=1 ||
+               frame.sampled_at<air_frame_.sampled_at || frame.sampled_at-air_frame_.sampled_at>150 ||
+               (frame.sampled_at>delivered_at_ && frame.sampled_at-delivered_at_>150))return false;
+            return frame.contact_generation>air_frame_.contact_generation &&
+                frame.contact_generation-air_frame_.contact_generation==1 &&
+                frame.mode_generation>=air_frame_.mode_generation &&
+                frame.mode_generation-air_frame_.mode_generation==mode_changed &&
+                frame.action_generation>=air_frame_.action_generation &&
+                frame.action_generation-air_frame_.action_generation==(phase_changed || frame.flip_id!=air_frame_.flip_id);
+        }
         const bool next_phase = air_frame_.state==200 && frame.state==201 &&
             air_frame_.action_generation!=UINT64_MAX && air_frame_.contact_generation!=UINT64_MAX;
         return frame.airborne && frame.contacts == 0 && (frame.state == air_frame_.state || next_phase) &&

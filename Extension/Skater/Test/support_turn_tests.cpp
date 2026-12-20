@@ -163,6 +163,75 @@ int main() {
         }
     }
 
+    // A completed flip can cycle between native air phases and crouch modes
+    // before the first truck contact. Exercise both callback orders using the
+    // observed flight and a recognized request with real final-stick delivery.
+    {
+        enum Fault {clean,unrecognized,overwritten,stale,active,owner,generation,flight,departure,selector,
+            selector_epoch,replacement,other_mode,other_state,missing,late,action,contact,
+            mode,rail,push,stance,early_contact,no_contact,opposite};
+        for(bool pad_first:{false,true})for(int direction:{-1,1})for(auto fault:{clean,
+            unrecognized,overwritten,stale,active,owner,generation,flight,departure,selector,selector_epoch,
+            replacement,other_mode,other_state,missing,late,action,contact,mode,rail,push,stance,
+            early_contact,no_contact,opposite}) {
+            Native native;BalanceExecution execution(balance_policy);
+            const unsigned truck=direction<0?0x4000u:0x8000u;
+            const unsigned landing=fault==no_contact?0xc000u:fault==opposite?0xc000u^truck:truck;
+            auto deliver=[&](const Frame& frame) {
+                const auto at=frame.sampled_at;
+                const auto value=execution.output(frame,at,true,false,false);
+                const bool lost=fault==overwritten || (fault==stale && at==100);
+                execution.delivered(frame,at,value,0,lost?0:value.y);
+            };
+            auto sample=[&](Frame frame) {
+                if(pad_first)deliver(frame);
+                execution.observe(frame);
+                if(!pad_first)deliver(frame);
+                const auto receipt=execution.receipt(frame.sampled_at);
+                const bool expected=frame.state==100 && fault==clean;
+                check(receipt.supported==expected && (!expected || (receipt.holding &&
+                    receipt.recognized_at==100 && receipt.input_sequence==90 && receipt.direction==direction)),
+                    "only delivered, continuously witnessed air preparation admits the requested truck");
+            };
+            const int flip=fault==active?17:-1;
+            const unsigned start=fault==stale?80u:100u;
+            auto first=native.step(start,201,0,0,2,flip);
+            check(execution.request(first,direction,start,fault==unrecognized?0:90,start)==(fault!=unrecognized),
+                "air preparation needs a real input sequence");
+            sample(first);
+            if(fault==stale)sample(native.step(100,201,0,0,2));
+            auto next=native.step(236,201,0,0,1,flip);
+            switch(fault) {
+            case owner: ++next.owner.rig;break;
+            case generation: ++next.owner_generation;break;
+            case flight: ++next.airborne_episode;break;
+            case departure: ++next.air_departure;break;
+            case selector: ++next.selection_object;break;
+            case selector_epoch: ++next.selection_generation;break;
+            case replacement: next.flip_id=17;break;
+            case other_mode: next.mode=3;break;
+            case other_state: next.state=101;break;
+            case missing: ++next.physics_step;break;
+            case late: next.sampled_at=251;break;
+            case action: ++next.action_generation;break;
+            case contact: ++next.contact_generation;break;
+            case mode: ++next.mode_generation;break;
+            case rail: next.rail_family=true;break;
+            case push: next.stance_and_push=0x40;break;
+            case stance: next.stance_and_push=0x20;break;
+            case early_contact: next.contacts=truck;break;
+            default: break;
+            }
+            sample(next);
+            sample(native.step(270,200,0,0,1));
+            sample(native.step(305,200,0,0,2));
+            sample(native.step(335,200,0,0,1));
+            sample(native.step(368,200,0,0,2));
+            sample(native.step(435,200,0,0,2));
+            sample(native.step(571,100,landing));
+        }
+    }
+
     // The flip selector can retire on a different native step from landing.
     // A replacement trick or selector is never retirement.
     for(int retire:{1,2,3,4,5,6})for(int next:{-1,18}) {
