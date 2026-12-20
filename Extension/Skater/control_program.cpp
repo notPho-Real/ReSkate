@@ -285,6 +285,7 @@ std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
 unsigned support_turn_control{18};
 SupportTurnRequest reserved_turn{};
+SupportTurnRequest conflicted_turn{}; // Reason only. Cannot reserve, claim or execute.
 // An opposed pair has exactly two original events. Its only ownership while
 // waiting is the consumed footprint. No pressure or move reservation follows.
 struct TurnWait {
@@ -930,7 +931,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
-    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
+    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};conflicted_turn={};balance_input={};
     declined_turn={};
     air_motion_pending.store(false,std::memory_order_release);
     pitch_rig.store(0,std::memory_order_release);
@@ -962,7 +963,33 @@ const char* rider_refusal(const skater_control::Frame& observed,const NoBailSkat
 bool same_rider(const skater_control::Frame& observed,const NoBailSkater& owner) noexcept {
     return !rider_refusal(observed,owner);
 }
-void refresh_turn_reservation(const skater_control::Frame& current,std::uint64_t now) noexcept {
+// Only attribute a canceled grounded RT to an input conflict while its
+// original owner and action remain intact. No generic refusal is downgraded.
+bool conflict_context(const Event& edge,const control_observer::ControlFrames& seen,std::uint64_t now) noexcept {
+    const auto& prior=edge.origin;
+    const auto& f=seen.binding;
+    const bool matched=seen.action.valid?seen.action==f:
+        (seen.correlation.mismatches==skater_control::Correlation::contacts_changed &&
+        seen.correlation.observed==f && seen.live.valid && (seen.live.words[1]&0xc000u));
+    return matched && prior.valid && f.valid && !prior.airborne && !f.airborne &&
+        !prior.rail_family && !f.rail_family && prior.state==100 && f.state==100 &&
+        prior.mode==1 && f.mode==1 && f.contacts && f.owner==prior.owner &&
+        f.owner_generation==prior.owner_generation && f.airborne_episode==prior.airborne_episode &&
+        f.air_departure==prior.air_departure && f.action_generation==prior.action_generation &&
+        f.selection_generation==prior.selection_generation && f.selection_object==prior.selection_object &&
+        f.flip_known && f.flip_id==-1 && f.mode_generation==prior.mode_generation &&
+        f.stance_and_push==prior.stance_and_push && f.sampled_at<=now && now-f.sampled_at<=100 &&
+        actor::permits_gesture(session,rider) && balance && !balance->busy() &&
+        !gesture_playback.busy() && !pending_decision.active && !repeat_input.live &&
+        !grab_input.active && !rail_input.active && !pending_balance.match;
+}
+void refresh_turn_reservation(const control_observer::ControlFrames& seen,std::uint64_t now) noexcept {
+    const auto& current=seen.action;
+    if(conflicted_turn.sequence) {
+        const auto& prior=presses.get(conflicted_turn.control);
+        if(now>=conflicted_turn.valid_until || prior.press.sequence!=conflicted_turn.sequence ||
+           prior.owner!=2 || !conflict_context(prior.press,seen,now))conflicted_turn={};
+    }
     expire_turn_reservation(now);
     if(!reserved_turn.sequence)return;
     const auto& edge=presses.get(reserved_turn.control).press;
@@ -981,11 +1008,17 @@ void refresh_turn_reservation(const skater_control::Frame& current,std::uint64_t
             (current.air_departure!=origin.air_departure ||
              current.action_generation<origin.action_generation ||
              current.action_generation-origin.action_generation>(origin.state==103?1u:0u))));
-    if(changed || (held&conflicts&~(1u<<reserved_turn.control)) ||
-       !actor::permits_gesture(session,rider) || (balance && balance->busy()) ||
+    const auto conflict=held&conflicts&~(1u<<reserved_turn.control);
+    if(changed || conflict || !actor::permits_gesture(session,rider) || (balance && balance->busy()) ||
        gesture_playback.busy() || pending_decision.active || repeat_input.live ||
-       grab_input.active || rail_input.active || pending_balance.match)
+       grab_input.active || rail_input.active || pending_balance.match) {
+        // A menu key may never enter the game journal. An opposing trigger
+        // may lose its origin during a contact race. Neither can replay RT.
+        if(!changed && reserved_turn.control==17 && !reserved_turn.landing_step &&
+           !reserved_turn.balance_episode && (conflict==0x10u || conflict==0x20u || conflict==0x10000u) &&
+           conflict_context(edge,seen,now))conflicted_turn=reserved_turn;
         reserved_turn={}; // The journal claim remains consumed after cancellation.
+    }
 }
 void check_turn_wait(const skater_control::Frame& current,std::uint64_t now) noexcept {
     if(!turn_wait.parent)return;
@@ -1499,7 +1532,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     program=std::move(next);session=acquired;reservation=output_owner;
     cancel_owned_balance_bail();
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
-    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
+    support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};conflicted_turn={};balance_input={};
     declined_turn={};
     air_motion_pending.store(false,std::memory_order_release);
     pitch_rig.store(0,std::memory_order_release);
@@ -1548,7 +1581,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
         air_receipt.reason="deadline";
     }
     (void)refresh_balance_input(observed.action,now);
-    refresh_turn_reservation(observed.action,now);
+    refresh_turn_reservation(observed,now);
     check_turn_wait(observed.action,now);
     actor::tick(session,true); // Asset discovery stays on the client thread.
     if(grab_service)grabs::tick(grab_service,true);
@@ -2469,6 +2502,18 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
         return {};
     }
     if(!reserved && declined_turn[request.control]==request.sequence)return "direct turn was declined";
+    if(!reserved && !request.reserve && !request.balance_episode && !request.landing_step &&
+       conflicted_turn.sequence==request.sequence && conflicted_turn.control==request.control &&
+       conflicted_turn.side==request.side && request.valid_until<=conflicted_turn.valid_until &&
+       original.owner==2 && original.press.sequence==request.sequence &&
+       now>=original.press.at && now<request.valid_until) {
+        conflicted_turn={};
+        NoBailSkater checked_owner{};
+        const auto checked=frame(now,checked_owner);
+        if(checked.action.valid && same_rider(checked.binding,checked_owner) &&
+           conflict_context(original.press,checked,now))
+            return "another original control conflicts with the turn";
+    }
     const auto configured=definition.support_turn->direct_control;
     if(!request.reserve && !reserved && !request.balance_episode && configured<18 &&
        !original.press.origin.airborne && (request.control!=configured || now<original.press.at ||
@@ -2546,7 +2591,7 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
         const auto consume=[&](std::span<const std::uint64_t> footprint){return journal.consume(footprint,2);};
         if(!presses.claim(request.control,2,request.valid_until,now,consume))
             return "original turn input was already consumed";
-        reserved_turn=request;push_until=0;push_delivered=false;
+        reserved_turn=request;conflicted_turn={};push_until=0;push_delivered=false;
         if(turn_wait.parent==request.sequence)turn_wait.reserved=true;
         return {};
     }
@@ -3171,7 +3216,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
     if(refresh_balance_input(observed.action,now))return;
-    refresh_turn_reservation(observed.action,now);
+    refresh_turn_reservation(observed,now);
     observe_air_sticks(observed,now);
     observe_rail_launch(observed,now);
     auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{

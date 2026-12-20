@@ -4825,7 +4825,82 @@ void turn_throw_cases(){
     }
     fixture::gesture_permitted=true;
 }
+// Start and Back are deliberately outside the capture mask. A physically
+// conflicting poll can cancel a reserved RT without leaving a usable edge.
+static void interrupted_landing_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    for(bool link:{false,true})
+    for(std::string_view fault:{"clean","start","back","lt_race","actor","revoked","selector",
+                               "mode","chord","side","expiry","sequence"}) {
+        cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        skater_control::State native;
+        const auto publish=[&](unsigned at,unsigned state,unsigned contacts,unsigned selector=6u) {
+            const bool changed_mode=fault=="mode" && (at==1351u || at==1352u);
+            skater_control::Sample sample{true,state,(state==201 || changed_mode)?2u:1u};
+            sample.words[1]=contacts;
+            constexpr float dt=1.f/30;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,selector},false,dt);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,dt,false});
+        };
+        // AC135 pressure1 and link1, with touchdown shifted to 1250 ms.
+        const unsigned trigger=link?1287u:1308u, reserve=link?1319u:1315u;
+        const unsigned release=link?1351u:1349u, restored=link?1383u:1381u;
+        publish(1215,201,0);
+        check(cp::configure("test",def,1215).empty(),"interrupted landing config");
+        input::PadOutput pad{};
+        cp::observe(0,pad,1215,true);
+        publish(1250,100,0xc000);publish(link?1284u:1282u,100,0x4000);
+        pad.right_trigger=255;cp::observe(0,pad,trigger,true);
+        publish(reserve,100,0x4000);
+        const auto edge=cp::press("test",17,0,false,reserve);
+        check(edge && edge->origin.valid && !edge->claimed,"valid original partial-support RT");
+        cp::SupportTurnRequest turn{17,edge->sequence,1500,skater_control::RevertSide::frontside,true};
+        check(cp::support_turn("test",turn,reserve).empty(),"RT reserves before a brief conflict");
+        turn.reserve=false;
+        if(fault=="lt_race") {
+            pad.left_trigger=255;
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=release-5;
+            fixture::diagnostic_sample={true,100,1};fixture::diagnostic_sample.words[1]=0xc000;
+        } else if(fault=="start")pad.buttons=0x10;
+        else if(fault=="chord")pad.buttons=0x30;
+        else if(fault!="clean")pad.buttons=0x20;
+        fixture::gesture_permitted=fault!="actor";
+        cp::observe(0,pad,release-5,true);
+        if(fault=="lt_race") {
+            const auto lt=cp::press("test",16,0,false,release-5);
+            check(lt && lt->sequence>edge->sequence && !lt->origin.valid,"LT crosses an unpublished truck change");
+        }
+        fixture::diagnostic_active=false;
+        fixture::gesture_permitted=fault!="revoked";
+        pad.left_trigger=0;pad.buttons=0;cp::observe(0,pad,release,true);
+        fixture::gesture_permitted=true;
+        publish(link?1352u:1351u,100,0x4000,fault=="selector"?7u:6u);
+        cp::observe(0,pad,restored-1,true);
+        publish(restored,100,0xc000);
+        if(fault=="side")turn.side=skater_control::RevertSide::backside;
+        if(fault=="sequence")++turn.sequence;
+        const auto at=fault=="expiry"?1500u:restored;
+        const auto reason=cp::support_turn("test",turn,at);
+        const bool conflict=fault=="start" || fault=="back" || fault=="lt_race";
+        check(reason.empty()==(fault=="clean"),"only uninterrupted RT executes");
+        check((reason=="another original control conflicts with the turn")==conflict,
+              "only a verified transient input conflict retires the matching reserved RT");
+        const auto again=cp::support_turn("test",turn,at);
+        check(!again.empty() && again!="another original control conflicts with the turn",
+              "a consumed RT cannot replay a turn or cancellation");
+        const auto status=cp::status("test");
+        check(status && status->requests==(fault=="clean"?1u:0u),"cancellation never starts native motion");
+        cp::release("test");
+    }
+}
 int main(){
+    interrupted_landing_cases();
     turn_throw_cases();
     landing_rt_cases();
     restored_landing_cases();
