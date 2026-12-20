@@ -998,6 +998,9 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(physical && *physical->state!=current.state)physical.reset();
     if(balance)balance->observe(current,balance_motion(observation,physical));
     if(program->definition.observe_motion)interval.motion=board_motion(physical);
+#if defined(DINGOSDK_DEV_TOOLS)
+    if(physical && interval.motion.root_known)interval.rates=physical->rates;
+#endif
     if(program->definition.observe_contacts) {
         const auto contacts=native_contacts::sample(contact_subscription,observation.owner,
             interval.publication.known?interval.publication.at:current.sampled_at);
@@ -1699,12 +1702,19 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
            [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
        !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits)))
         return "invalid bounded motion request";
+    // A zero-interval plan is tied to the exact pose that was swept.
+    // Reject expiry before retiring a gesture. The writer checks again.
+    if(boundary==MotionBoundary::velocity && request.limits.elapsed==0 &&
+       copied.step!=observed.action.physics_step)return "same-step motion source expired";
     // A claim, authority read or unchecked velocity request never retires a pop.
     if(gesture_owns_motion() && (check!=MotionCheck::pop_submission ||
        (drop && !checked_ollie_drop(request,*source,observed.action)) ||
        !handoff_pop(request,observed.action,now,drop)))return "native gesture still owns motion";
     pitch_rig.store(0,std::memory_order_release);
     air_motion={source->frame,copied,request};motion_boundary=boundary;rollout_available=false;
+#if defined(DINGOSDK_DEV_TOOLS)
+    air_motion.source_rates=source->rates;
+#endif
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
     air_motion_pending.store(true,std::memory_order_release);
@@ -1968,17 +1978,27 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         return;
     }
     const auto pending=air_motion;
+    NoBailSkater owner{};const auto observed=frame(now,owner);
+    const char* rejected=nullptr;
+    if(!writer)rejected="no_writer";
+    else if(now>=pending.request.valid_until)rejected="deadline";
+    else if(!air_motion_owner(pending.request,observed.action,owner,now))rejected="ownership";
+    else if(!same_air_motion(pending.frame,observed.action,pending.request.control==17))rejected="flight_changed";
+    // The first swept leg of a released deck Ollie is at incoming
+    // velocity. The source-step callback precedes that leg, even when
+    // stock animation has already reconstructed a different wheel rate.
+    // Wait for the endpoint without starting a write or changing the ticket.
+    // At that callback require the original owner and all launch evidence
+    // again. A missing interval, cancellation or expiry still fails closed.
+    const auto& request=pending.request;
+    if(!rejected && request.control==17 && request.redirect_clear && request.face.lip &&
+       request.limits.velocity>.30f && request.limits.position<=.05f &&
+       request.limits.elapsed>0 && pending.source.step==observed.action.physics_step)return;
     // One attempt only. Failure and partial native publication never rearm the
     // original input, and a later caller cannot reuse its geometry deadline.
     air_motion_pending.store(false,std::memory_order_release);air_motion={};
     air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
-    NoBailSkater owner{};const auto observed=frame(now,owner);
-    if(!writer){air_receipt.reason="no_writer";return;}
-    if(now>=pending.request.valid_until){air_receipt.reason="deadline";return;}
-    if(!air_motion_owner(pending.request,observed.action,owner,now)){air_receipt.reason="ownership";return;}
-    if(!same_air_motion(pending.frame,observed.action,pending.request.control==17)){
-        air_receipt.reason="flight_changed";return;
-    }
+    if(rejected){air_receipt.reason=rejected;return;}
     AirMotionExecution execution=pending;execution.frame=observed.action;
     // A checked upper approach needs its own complete launch witness.
     // A missing lease cannot leave the skater on an outward-only arc.
@@ -2044,8 +2064,19 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
        now<air_receipt.at || now-air_receipt.at>1500 || air_motion_pending.load(std::memory_order_relaxed))
         return retire();
     NoBailSkater owner{};
-    const auto current=frame(now,owner).action;
-    if(trace)trace->step=current.physics_step;
+    const auto observation=frame(now,owner);
+    const auto& current=observation.action;
+    if(trace) {
+        trace->step=current.physics_step;
+        const auto& published=observation.correlation.observed;
+        trace->observed_step=published.physics_step;
+        trace->observed_owner=published.owner_generation;
+        trace->live_known=observation.live.valid;
+        trace->live_state=observation.live.state;
+        trace->published_known=published.valid;
+        trace->published_state=published.state;
+        trace->mismatches=observation.correlation.mismatches;
+    }
     if(!current.valid) {
         if(trace)trace->reason="no_current_frame";
         return false;

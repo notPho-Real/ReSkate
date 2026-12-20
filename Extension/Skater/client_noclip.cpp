@@ -2205,6 +2205,49 @@ void apply_plugin_velocity(std::uintptr_t core) noexcept {
     } catch (...) {}
 }
 bool rollout_conflict(std::uint64_t now) noexcept;
+#if defined(DINGOSDK_DEV_TOOLS)
+struct HandoffTrace {
+    const control_program::AirMotionExecution& execution;
+    skater_physics::BoardRates live{};
+    body_motion::RebaseStatus status{};
+    std::uint64_t at{};
+    float step_seconds{};
+    bool active{};
+    ~HandoffTrace() noexcept {
+        if(!active)return;
+        const auto& r=execution.request;
+        const auto& s=execution.source;
+        const auto& frame=execution.frame;
+        const auto& root=live.parts[0];
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE RT handoff sequence={} step={} source_step={} released={} rebase={} dt={} gravity={} limit={} start={}/{}/{} now={}/{}/{} incoming={}/{}/{} live={}/{}/{} requested={}/{}/{} owner={} at={} live_dt={} elapsed_cap={} cadence_cap={} position_cap={}",
+            r.sequence,frame.physics_step,s.step,execution.released_ollie,static_cast<unsigned>(status),
+            s.seconds,r.gravity,r.limits.velocity,s.position[0],s.position[1],s.position[2],
+            root.position[0],root.position[1],root.position[2],s.velocity[0],s.velocity[1],s.velocity[2],
+            root.velocity[0],root.velocity[1],root.velocity[2],r.velocity[0],r.velocity[1],r.velocity[2],
+            frame.owner_generation,at,step_seconds,r.limits.elapsed,r.limits.cadence,r.limits.position);
+        const auto emit=[&](const char* phase,std::uint64_t step,const skater_physics::BoardRates& sample) {
+            for(std::size_t i=0;i<sample.parts.size();++i) {
+                const auto& b=sample.parts[i];
+                const auto index=i==4?spawn::reference_body_index:i;
+                if(!b.known) {
+                    logging::log(logging::Level::info,logging::Channel::skater,
+                        "ARCADE RT body sequence={} owner={} phase={} step={} index={} known=false",
+                        r.sequence,frame.owner_generation,phase,step,index);
+                    continue;
+                }
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE RT body sequence={} owner={} phase={} step={} index={} known=true p={}/{}/{} v={}/{}/{} w={}/{}/{} pending={}",
+                    r.sequence,frame.owner_generation,phase,step,index,b.position[0],b.position[1],b.position[2],
+                    b.velocity[0],b.velocity[1],b.velocity[2],b.spin[0],b.spin[1],b.spin[2],b.pending);
+            }
+        };
+        emit("source",s.step,execution.source_rates);
+        emit("writer",frame.physics_step,live);
+    }
+};
+#endif
+
 // Fixed native executor for the input program's bounded AIR request. It runs
 // only from the existing post-velocity-update callback below, never from Lua.
 bool apply_input_air_motion(const control_program::AirMotionExecution& execution,
@@ -2306,6 +2349,28 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         auto rebased=body_motion::rebase(execution.source,
             {position,velocities[0],bodies.seconds,execution.frame.physics_step},
             execution.request.velocity,execution.request.gravity,execution.request.limits);
+#if defined(DINGOSDK_DEV_TOOLS)
+        // Snapshot the writer's own inputs before staging. Emit after its
+        // decision so logging cannot spend the remaining publication window.
+        HandoffTrace diagnostic{execution};
+        if(execution.request.control==17 && execution.request.face.lip) {
+            diagnostic.active=true;
+            diagnostic.status=rebased.status;
+            diagnostic.step_seconds=bodies.seconds;
+            diagnostic.at=now;
+            for(std::size_t i=0;i<diagnostic.live.parts.size();++i) {
+                const auto index=i==4?spawn::reference_body_index:i;
+                auto& part=diagnostic.live.parts[i];
+                if(index>=bodies.parts.size())continue;
+                part.velocity=velocities[index];part.spin=spins[index];part.pending=flags[index];
+                if(index==0) {part.position=position;part.known=true;}
+                else part.known=memory::peek(bodies.parts[index]+addr::skater_body::body_transform_offset+
+                    12*sizeof(float),part.position);
+                for(const auto& v:{part.position,part.velocity,part.spin})
+                    for(float f:v)if(!std::isfinite(f))part.known=false;
+            }
+        }
+#endif
         if(!rebased) {
             switch(rebased.status) {
             case body_motion::RebaseStatus::velocity:execution.refusal="velocity_changed";break;
@@ -2318,11 +2383,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         }
         if(execution.released_ollie && execution.request.limits.velocity>.30f) {
             execution.refusal="deck_release";
-            source_require(control_program::landing_axle::released(execution,position,velocities[0],rebased.velocity),
-                "Ollie handoff left the checked sweep.");
+            const bool matched=execution.request.limits.elapsed==0
+                ?control_program::landing_axle::direct_release(execution,position,velocities[0],rebased.velocity)
+                :control_program::landing_axle::released(execution,position,velocities[0],rebased.velocity);
+            source_require(matched,"Ollie handoff left the checked sweep.");
         }
         execution.refusal="swept_lane";
-        rebased.velocity=control_program::landing_axle::early(execution,position,rebased.velocity);
+        if(!execution.released_ollie || execution.request.limits.elapsed!=0)
+            rebased.velocity=control_program::landing_axle::early(execution,position,rebased.velocity);
         if(execution.request.face.lip)source_require(
             control_program::landing_axle::covers(execution,position,rebased.velocity),
             "Flight left its swept lanes.");
@@ -3075,6 +3143,7 @@ struct LandingDrive {
     landing_pitch::Vec wheel_velocity{};
     const char* reason{};
     float actual{},requested{},height{},budget{};
+    landing_pitch::ReferenceCheck pitch_check{};
 };
 bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
     auto& drive=*static_cast<LandingDrive*>(opaque);
@@ -3206,7 +3275,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             if(!reader.raw(address,before.data(),sizeof(before)) ||
                !landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
                     bodies.seconds,physical.limit,drive.budget,valid_flight_transform,after,publication,
-                    continuing?&previous.reference:nullptr))return false;
+                    continuing?&previous.reference:nullptr,&drive.pitch_check))return false;
             drive.requested=publication.reference[9];
             if(!publish(address,before,after))return false;
             landing_publication=publication;
@@ -3244,9 +3313,12 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     // At most one message per outcome and stage on this physics thread.
     static thread_local std::uint64_t last_sequence{};
     static thread_local unsigned reported{};
-    static thread_local std::uint64_t reported_pitch_step{};
-    if(last_sequence!=trace.sequence || reported_pitch_step!=trace.step){
+    static thread_local std::uint64_t reported_pitch_step{},reported_observation{};
+    static thread_local std::uint32_t reported_mismatches{};
+    if(last_sequence!=trace.sequence || reported_pitch_step!=trace.step ||
+       reported_observation!=trace.observed_step || reported_mismatches!=trace.mismatches) {
         last_sequence=trace.sequence;reported_pitch_step=trace.step;reported=0;
+        reported_observation=trace.observed_step;reported_mismatches=trace.mismatches;
     }
     const unsigned outcome=drive.wheel_swing?6u:drive.held_basis?5u:0u;
     const unsigned bit=1u<<((preparing?0u:8u)+(accepted?outcome:!drive.reason?1u:
@@ -3254,10 +3326,13 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     if(reported&bit)return;
     reported|=bit;
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={} step={} redirect={} wheel_v={}/{}/{} swept={}",
+        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={} step={} redirect={} wheel_v={}/{}/{} swept={} observed_step={} mismatches={} ref_phase={} basis_in={} basis_out={} live_known={} live_state={} published_known={} published_state={} observed_owner={}",
         trace.sequence,preparing?"prepare":"drive",accepted?"accepted":drive.reason?drive.reason:trace.reason,
         drive.height,drive.actual,drive.requested,drive.budget,drive.held_basis,drive.wheel_swing,trace.step,trace.redirect,
-        drive.wheel_velocity[0],drive.wheel_velocity[1],drive.wheel_velocity[2],drive.swept);
+        drive.wheel_velocity[0],drive.wheel_velocity[1],drive.wheel_velocity[2],drive.swept,
+        trace.observed_step,trace.mismatches,
+        drive.pitch_check.stage,drive.pitch_check.input,drive.pitch_check.candidate,
+        trace.live_known,trace.live_state,trace.published_known,trace.published_state,trace.observed_owner);
 }
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();

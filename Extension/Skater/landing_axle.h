@@ -131,6 +131,33 @@ inline bool released(const AirMotionExecution& e,const Vec& current,const Vec& l
     out=v;
     return true;
 }
+// A direct clearance starts at the published pose. A stock update can
+// reconstruct the wheel velocity there without advancing the publication.
+// Only replace that rate with the exact swept derivative. Bound the change
+// again against the live wheel, independently of the source checks.
+inline bool direct_release(const AirMotionExecution& e,const Vec& current,const Vec& live,Vec& out) noexcept {
+    const auto& r=e.request;
+    const auto& s=e.source;
+    const float dt=s.seconds;
+    if(!(dt>=.005f && dt<=.04f && r.gravity>=3 && r.gravity<=60))return false;
+    // The extra drop in a directly swept path is not velocity tolerance.
+    const float loss=1.5f*r.gravity*dt;
+    const float reserve=std::min(.05f/dt,.5f*s.velocity[1]);
+    const auto length=[](const Vec& v){return std::hypot(v[0],v[1],v[2]);};
+    if(!e.released_ollie || !r.face.lip || !r.redirect_clear || e.redirect || r.control!=17 ||
+       !s.step || e.frame.physics_step!=s.step || r.step!=s.step || r.limits.elapsed!=0 ||
+       !(loss>.30f && loss<=.60f && reserve>=loss && r.limits.position<=.005f &&
+         r.limits.velocity>.30f && r.limits.velocity<=.60f && r.limits.velocity<=loss+.000001f &&
+         length(rd::subtract(current,s.position))<=r.limits.position &&
+         length(rd::subtract(live,s.velocity))<=r.limits.velocity &&
+         std::hypot(live[0]-s.velocity[0],live[2]-s.velocity[2])*dt<=.025f &&
+         r.velocity[1]<=s.velocity[1]-reserve+.000001f && r.velocity[1]<=live[1] &&
+         length(r.velocity)<=length(live) &&
+         length(rd::subtract(r.velocity,live))<=.65f*length(live) &&
+         landing_pitch::approaching(r.face,current,r.velocity,true)))return false;
+    out=r.velocity;
+    return true;
+}
 // The approach was approved with one step available to the caller.
 // If a same-step writer runs instead, do not spend that interval at
 // crossing speed as well. Trim only excess outbound displacement over

@@ -13,6 +13,18 @@
 // the physics_step event (skater_events.h). Read-only, but for the physics step length the game speed
 // (game_speed.h) gives the skater.
 namespace dingosdk::skater_physics {
+#if defined(DINGOSDK_DEV_TOOLS)
+// Paired with the original step only for diagnosing a later motion handoff.
+// The reference origin is not a measured centre of mass.
+struct BoardRates {
+    struct Body {
+        std::array<float,3> position{},velocity{},spin{};
+        std::uint32_t pending{};
+        bool known{};
+    };
+    std::array<Body,5> parts{}; // four wheels, then the orientation reference
+};
+#endif
 // One physics step of the local skater.
 struct Step {
     float seconds{}; // how long the step simulated, in the game's time
@@ -35,10 +47,52 @@ struct Step {
     std::optional<Pose> board_reference;
     // Board pool body0, the motion root. Never substitute body8 translation.
     std::optional<Pose> board_root;
+#if defined(DINGOSDK_DEV_TOOLS)
+    BoardRates rates{};
+#endif
     skater_body::Contacts body; // what each body touched in the step
 };
 
 namespace detail {
+#if defined(DINGOSDK_DEV_TOOLS)
+// Diagnostics cannot affect pose validity or authorize a velocity write.
+template<class Reader>
+BoardRates board_rates(Reader&& read,const NoBailSkater& skater) noexcept {
+    namespace state=game::build::v20260929::skater_state;
+    namespace body=game::build::v20260929::skater_body;
+    constexpr auto ref=game::build::v20260929::client_source_spawn::reference_body_index;
+    static_assert(state::board_root_body==0 && ref<state::board_body_count && ref>=4);
+    std::uintptr_t holder{},physics{},type{},bodies{};
+    std::uint32_t count{};
+    if(!read(skater.core+state::board_holder_offset,holder) || !holder ||
+       !read(holder+state::board_physics_offset,physics) || !physics ||
+       !read(physics,type) || type!=skater.base+state::board_physics_vtable ||
+       !read(physics+state::physics_bodies_offset,bodies) || !bodies ||
+       !read(bodies,count) || count!=state::board_body_count)return {};
+    BoardRates result{};
+    for(std::size_t i=0;i<result.parts.size();++i) {
+        const auto at=bodies+(i==4?ref:i)*state::physics_body_size;
+        std::uintptr_t owner{};
+        auto& p=result.parts[i];
+        if(!read(at+state::body_owner_offset,owner) || owner!=physics ||
+           !read(at+body::body_transform_offset+12*sizeof(float),p.position) ||
+           !read(at+state::body_velocity_offset,p.velocity) ||
+           !read(at+state::body_spin_offset,p.spin) ||
+           !read(at+state::body_pending_flags_offset,p.pending) ||
+           !read(at+state::body_owner_offset,owner) || owner!=physics)continue;
+        p.known=true;
+        for(const auto& v:{p.position,p.velocity,p.spin})
+            for(float f:v)if(!std::isfinite(f))p.known=false;
+    }
+    std::uintptr_t after{};
+    if(!read(skater.core+state::board_holder_offset,after) || after!=holder ||
+       !read(holder+state::board_physics_offset,after) || after!=physics ||
+       !read(physics,after) || after!=type ||
+       !read(physics+state::physics_bodies_offset,after) || after!=bodies ||
+       !read(bodies,count) || count!=state::board_body_count)return {};
+    return result;
+}
+#endif
 // The caller has checked the supported body-transform contract and invokes
 // this in the original physics callback. Keep the existing native pool and
 // per-body ownership checks together so a replaced holder cannot rebind a pose.

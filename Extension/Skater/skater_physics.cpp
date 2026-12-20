@@ -157,6 +157,13 @@ Step read_step(const NoBailSkater& skater, float seconds, bool wipeout) noexcept
     std::uint32_t physics_state{};
     if (memory::peek(skater.context + state::physics_state_offset, physics_state)) {
         step.state = physics_state;
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(physics_state==201 && step.board_root && step.board_reference) {
+            step.rates=detail::board_rates([](std::uintptr_t at,auto& v) {
+                return memory::peek(at,v);
+            },skater);
+        }
+#endif
         // On the board by the physics state; off it (on foot, and through a whole bail) by the offboard state.
         const bool offboard = physics_state == addr::no_bail::offboard_physics_state;
         Offboard flags;

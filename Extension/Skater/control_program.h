@@ -1,5 +1,8 @@
 #pragma once
 #include "landing_pitch.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "skater_physics.h"
+#endif
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Input/physical_controls.h"
 #include "Engine/Game/Input/event_journal.h"
@@ -167,6 +170,9 @@ struct PhysicsStep {
     // has committed and advanced. Never replace the observed selector.
     std::int32_t rail_flip{-1};
     std::int32_t air_flip{-1}; // Ordinary pop, never authorizes a rail exit.
+#if defined(DINGOSDK_DEV_TOOLS)
+    skater_physics::BoardRates rates{};
+#endif
     unsigned air_grab{}; // One-based native grab profile, including one-foot variants.
 };
 struct StepPage {
@@ -311,7 +317,17 @@ struct AirMotionRequest {
 // pose, raw shape or normal crosses the public request/receipt boundary.
 using PitchWriter=bool (*)(const skater_control::Frame&,const landing_pitch::Face&,void*) noexcept;
 enum class PitchPass { prepare,drive };
-struct PitchTrace {std::uint64_t sequence{};const char* reason{"authority"};std::uint64_t step{};const char* redirect{"inactive"};};
+struct PitchTrace {
+    std::uint64_t sequence{};
+    const char* reason{"authority"};
+    std::uint64_t step{};
+    const char* redirect{"inactive"};
+    // Correlation evidence only. Never substitute the observed frame for an action.
+    std::uint64_t observed_step{},observed_owner{};
+    std::uint32_t live_state{},published_state{};
+    bool live_known{},published_known{};
+    std::uint32_t mismatches{};
+};
 bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
     PitchPass pass,PitchWriter writer,void* user,PitchTrace* trace=nullptr) noexcept;
@@ -368,6 +384,9 @@ struct AirMotionExecution {
     float redirect_spent{};
     // Only the fixed synchronous native writer may set a static refusal.
     mutable const char* refusal{"writer_refused"};
+#if defined(DINGOSDK_DEV_TOOLS)
+    skater_physics::BoardRates source_rates{};
+#endif
     float lane_delta{}; // Signed perpendicular component of a single neutral drift trim.
 };
 // Only the existing post-velocity-update hook calls this private C++ bridge.

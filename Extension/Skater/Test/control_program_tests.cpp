@@ -14,6 +14,7 @@
 #include "Extension/Skater/native_contacts.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include <set>
+#include <type_traits>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -1334,6 +1335,95 @@ void landing_drive_cases() {
         actual[12]=145;actual[13]=5;actual[14]=-102;
     }
     check(actual[9]<-.998f,"ideal physical following can approach vertical through the native target pair");
+    // AIR201 carries its world target and inverse over to the following
+    // preparation. Rebuilding that basis from the measured board on each
+    // tick hides residual growth. Exercise the actual feedback loop here.
+    for(float hz:{30.f,60.f,120.f})for(float sign:{1.f,-1.f})
+        for(float seed:{0.f,2e-6f,4e-6f,1e-5f}) {
+        auto measured=basis(1.48f);
+        for(unsigned k:{0u,1u,2u,8u,9u,10u})measured[k]*=sign;
+        auto carrier=orient::compose_basis(orient::inverse_basis(root),measured);
+        for(unsigned k=0;k<3;++k)carrier[k]*=1.f+seed;
+        std::copy_n(measured.begin()+12,4,carrier.begin()+12);
+        auto inv=orient::inverse_basis(carrier);
+        for(unsigned k=0;k<3;++k) {
+            inv[12+k]=0;
+            for(unsigned j=0;j<3;++j)inv[12+k]-=carrier[4*k+j]*carrier[12+j];
+        }
+        Targets live{};
+        std::copy_n(measured.begin(),16,live.begin());
+        std::copy_n(carrier.begin(),16,live.begin()+16);
+        std::copy_n(inv.begin(),16,live.begin()+32);
+        const Vec rising_pos{145.f,5.4f,-100.5f},rising_v{0.f,-1.f,-3.f};
+        Matrix prior{};
+        for(unsigned step=0;step<static_cast<unsigned>(hz);++step) {
+            Targets changed{};
+            Publication output{};
+            check(prepare(face,rising_pos,rising_v,root,measured,live,1.f/hz,1.f,.74f,valid,
+                changed,output,step?&prior:nullptr),"feedback never amplifies valid orientation roundoff");
+            check(orient::basis_valid(output.world) && orient::basis_valid(output.reference) &&
+                orient::error(measured,output.reference)<.74f &&
+                std::equal(live.begin(),live.begin()+16,changed.begin()),
+                "retained feedback observes the physical budget and leaves the local pose untouched");
+            for(unsigned k:{3u,7u,11u,12u,13u,14u,15u})
+                check(output.world[k]==carrier[k],"feedback preserves translation and opaque lanes");
+            auto reference=orient::compose_basis(root,output.world);
+            for(unsigned k=0;k<3;++k) {
+                reference[12+k]=output.world[12+k];
+                for(unsigned j=0;j<3;++j)reference[12+k]+=root[12+j]*output.world[4*j+k];
+            }
+            Matrix driven{};
+            check(board(output,root,output.world,measured,measured,reference,reference,measured,
+                .74f,valid,driven),"same-step drive consumes the exact published rotation");
+            auto broken=live;
+            broken[32]+=.2f;
+            check(!prepare(face,rising_pos,rising_v,root,measured,broken,1.f/hz,1.f,.74f,valid,
+                changed,output,step?&prior:nullptr),"canonicalization never repairs an invalid source inverse");
+            prior=reference;
+            measured=orient::rotation(orient::quaternion(driven));
+            live=changed;
+        }
+        check(measured[9]*sign<-.998f,"feedback settles in either stance");
+    }
+    // Acquisition delayed four 30 Hz steps. A vertical-only horizon can
+    // leave a fast board rotating when it passes the receiver. Drive an
+    // actual world / inverse pair through the same two callbacks.
+    for(float hz:{30.f,60.f,120.f})for(float speed:{2.84f,3.25f,3.80f})for(float sign:{1.f,-1.f}){
+        const auto fixed_root=orient::rotation({0,0,0,1});
+        auto measured=basis(1.58825f);
+        for(unsigned k:{0u,1u,2u,8u,9u,10u})measured[k]*=sign;
+        for(unsigned k=12;k<15;++k)measured[k]=0;
+        auto inverse=orient::inverse_basis(measured);
+        Targets live{};
+        std::copy_n(measured.begin(),16,live.begin());
+        std::copy_n(measured.begin(),16,live.begin()+16);
+        std::copy_n(inverse.begin(),16,live.begin()+32);
+        auto receiving=face;receiving.point={0,3.0484f,0};receiving.gravity=9.9258f;
+        receiving.normal={0,.02327659f,-.999729f};
+        Matrix prior{};
+        bool started=false,settled=false;
+        const float dt=1.f/hz;
+        for(unsigned step=0;step<static_cast<unsigned>(hz);++step){
+            const float t=dt*static_cast<float>(step);
+            if(t<.13f)continue;
+            if((t+dt)*speed>=2.414f || t+dt>.78f)break;
+            const Vec point{0,5.11f+3.36f*t-.5f*receiving.gravity*t*t,2.38f-speed*t};
+            const Vec moving{0,3.36f-receiving.gravity*t,-speed};
+            Targets changed{};Publication output{};Matrix driven{};
+            check(prepare(receiving,point,moving,fixed_root,measured,live,dt,1.09f,.74f,valid,
+                changed,output,started?&prior:nullptr) &&
+                board(output,fixed_root,output.world,measured,measured,output.reference,
+                    output.reference,measured,.74f,valid,driven),
+                "crossing retains the prepared and consumed reference in either stance");
+            const float pitch=std::atan2(-driven[6],driven[5]);
+            const float rate=(pitch-std::atan2(-measured[6],measured[5]))/dt;
+            check(rate>-.001f && rate<7.001f,"the crossing horizon grants no faster pitch");
+            settled=pitch>1.5158f && std::abs(rate)<.2f;
+            prior=output.reference;live=changed;started=true;
+            measured=orient::rotation(orient::quaternion(driven));
+        }
+        check(settled,"the front wheel reaches the lip with the deck already settled");
+    }
     // Opaque fourth lanes are copied with the target but are never part of
     // its position or orientation. Preserve their exact payload on commit.
     for(unsigned fault=0;fault<3;++fault) {
@@ -1464,6 +1554,44 @@ void drop_authority_cases(){
     }
 }
 void landing_axle_cases() {
+    // Reported 30 Hz wheel source, direct clearance in both directions.
+    // Same-pose live rates are synthetic. The next observed pose was
+    // displaced and its recorded velocity is a negative control.
+    for(float sign:{1.f,-1.f})for(unsigned fault=0;fault<21;++fault) {
+        namespace axle=dingosdk::control_program::landing_axle;
+        dingosdk::control_program::AirMotionExecution e{};
+        e.source={{0,4.2364f,-1.047f*sign},{.2884f,3.1956f,4.9633f*sign},1.f/30,7};
+        e.frame.physics_step=7;e.released_ollie=true;
+        auto& r=e.request;r.control=17;r.step=7;r.redirect_clear=true;r.gravity=9.81f;
+        r.limits={0,.00001f,1.5f*r.gravity*e.source.seconds,.005f};r.velocity={0,1.5956f,2.79f*sign};
+        r.face={{0,3.15f,0},{0,0,sign},{1,2,3},{},true};r.face.owner.value=7;
+        auto pos=e.source.position;
+        axle::Vec live{.1787f,2.8f,4.9667f*sign},out{};
+        if(fault==1)e.released_ollie=false;
+        if(fault==2)++e.frame.physics_step;
+        if(fault==3)++r.step;
+        if(fault==4)pos[1]+=.006f;
+        if(fault==5)live[1]=1.5f;
+        if(fault==6)live[2]+=sign;
+        if(fault==7)r.velocity[1]+=.2f;
+        if(fault==8)r.velocity[2]*=-1;
+        if(fault==9)r.limits.elapsed=.02f;
+        if(fault==10)r.limits.position=.05f;
+        if(fault==11)r.limits.velocity+=.1f;
+        if(fault==12)r.redirect_clear=false;
+        if(fault==13)r.control=16;
+        if(fault==14)r.face.lip=false;
+        if(fault==15)live[1]=2.4393f; // Recorded successor, outside the release cap.
+        if(fault==16)r.limits.velocity=1.5f; // Old planning reserve must not authorize drift.
+        if(fault==17)r.gravity=13; // Outside the eligible loss window.
+        if(fault==18){live=e.source.velocity;live[1]-=r.limits.velocity+.0001f;}
+        if(fault==19){live=e.source.velocity;live[1]-=r.limits.velocity-.0001f;}
+        if(fault==20)live=e.source.velocity;
+        const bool ok=axle::direct_release(e,pos,live,out);
+        check(ok==(!fault || fault==19 || fault==20),"immediate clearance requires the same pose, owner policy, step and speed envelope");
+        if(ok)check(out==r.velocity && axle::covers(e,pos,out),"the writer preserves the checked derivative");
+    }
+
     for(float hz:{30.f,40.f,60.f,120.f})for(int fault=0;fault<=7;++fault){
         namespace axle=dingosdk::control_program::landing_axle;
         dingosdk::control_program::AirMotionExecution e{};
@@ -2271,6 +2399,51 @@ void lip_sweep_cases() {
     using landing_pitch::Vec;
     using landing_pitch::PitchSweep;
     using game::orientation_target::Matrix;
+    {
+        // AC124 short, sequence 11. Step 4920 has two distinct velocity
+        // reads on the same callback pair. Step 4921 is a third read.
+        // The commanded basis was not logged, so test both its prospective
+        // proposal and the next observed pose without conflating the two.
+        constexpr float dt=1.f/30;
+        landing_pitch::Face receiver{{146.2687f,3.0484f,-102.2836f},
+            {0,.02327659f,-.999729f},{1,2,3},{},true};
+        receiver.owner.value=3;
+        receiver.gravity=10.6018f;
+        const Vec start{146.37538f,4.6615396f,-99.98330f};
+        const Vec prepared{-.04254597f,2.207723f,-3.0247521f};
+        const Vec driven{-.66421515f,-2.1215918f,2.009125f};
+        const Matrix measured{
+            -.999945f,-.00268557f,-.01014397f,0,-.01013969f,-.00160343f,.99994737f,0,
+            -.00270170f,.99999517f,.00157607f,0,0,0,0,1};
+        const Vec nextPosition{146.35431f,4.5698676f,-99.965935f};
+        const Vec nextVelocity{-.63205957f,-2.9111931f,.53988034f};
+        const Matrix observed{
+            -.99993789f,-.00053344f,-.01114067f,0,-.01097268f,.22614855f,.97403103f,0,
+            .00199986f,.97409266f,-.22614044f,0,0,0,0,1};
+        Matrix proposed{};
+        check(landing_pitch::approaching(receiver,start,prepared,false) &&
+            landing_pitch::propose(receiver,start,prepared,measured,measured,dt,1.0821081f,proposed),
+            "4920 preparation has a viable rising approach");
+        const PitchSweep sweep{start,prepared,measured,proposed};
+        const Vec control{prepared[0],-1.f,-.1f};
+        check(!landing_pitch::approaching(receiver,start,control,false) &&
+            sweep.paired(receiver,start,control,measured,dt),
+            "a bounded swing still qualifies from the same preparation");
+        check(!landing_pitch::approaching(receiver,start,driven,false) &&
+            !sweep.paired(receiver,start,driven,measured,dt) &&
+            !landing_pitch::swinging(receiver,start,driven,prepared,{-7,0,0}),
+            "4920 reversal exceeds both sweep and hip guards even with favorable carrier evidence");
+        Vec untouched{1,2,3};
+        check(!landing_pitch::approaching(receiver,nextPosition,nextVelocity,false) &&
+            !sweep.next(receiver,nextPosition,nextVelocity,observed,dt,untouched) &&
+            untouched==Vec{1,2,3},
+            "4921 cannot recover a refused drive by substituting the next wheel sample");
+        auto foreign=receiver;foreign.owner.value=0;
+        check(!sweep.paired(foreign,start,control,measured,dt) &&
+            !sweep.paired(receiver,nextPosition,control,measured,dt) &&
+            !sweep.paired(receiver,start,control,observed,dt),
+            "a matched velocity alone cannot authorize an unowned or stale sweep");
+    }
     struct Entry {Vec p,v;float vertical,forward;};
     // Consecutive 833 wheel samples from two rising RT launches. The
     // following step's velocity also exercises a changed velocity at
@@ -2565,9 +2738,26 @@ void grabbed_landing_pitch_cases() {
         auto pitch=[](std::uint64_t now) {
             return pitch_pair(5,4,now,[](const auto&,const auto&,void*)noexcept{return true;},nullptr);
         };
-        check(!pitch_pair(5,4,125,[](const auto&,const auto&,void*)noexcept {
+        // Replay the ownership sequence separately from the measured
+        // geometry above. A refused drive has consumed its preparation.
+        // The subsequent B press must neither reuse it nor inherit a grant.
+        bool attempted=false;
+        check(!pitch_pair(5,4,125,[](const auto&,const auto&,void* state)noexcept {
+            *static_cast<bool*>(state)=true;
             return false;
-        },nullptr),"a rising drive target can defer its correction");
+        },&attempted),"a rising drive target can defer its correction");
+        const bool checkRelease=fault==clean || fault==foreign_owner ||
+            fault==foreign_sequence || fault==foreign_air || fault==unevaluated;
+        const auto noDrive=[&](std::uint64_t now) {
+            bool entered=false;
+            const bool accepted=program::execute_landing_pitch(5,4,now,program::PitchPass::drive,
+                [](const auto&,const auto&,void* state)noexcept {
+                    *static_cast<bool*>(state)=true;return true;
+                },&entered);
+            return !accepted && !entered;
+        };
+        if(checkRelease)check(attempted && noDrive(125),
+            "a declined paired drive has no second attempt on the original step");
         // B can follow while only the original, submitted RT remains held.
         const bool keep=fault==rt_held || fault==rt_held_level || fault==rt_both || fault==rt_other_flight ||
             fault==rt_pending || fault==rt_changed_mode || fault==alternate_grab;
@@ -2597,6 +2787,8 @@ void grabbed_landing_pitch_cases() {
                 "held RT grab resumes once after a publication gap");
         }
         check(!pitch(146),"no pitch during grab");
+        if(checkRelease)check(grab::requests==before+1 && noDrive(147),
+            "owned B suspends pitch after the original pair was refused");
         if(fault!=not_selected)evaluate_grab(150);
         if(fault==unevaluated)grab::evaluated={};
         if(fault==foreign_owner)++grab::evaluated.owner.rig;
@@ -2628,6 +2820,8 @@ void grabbed_landing_pitch_cases() {
             check(pitch(186) && !pitch(187),"yaw release keeps one eligible post-grab proposal");
             continue;
         }
+        if(checkRelease)check(noDrive(170),
+            "a released B still needs an independently prepared drive on the current step");
         const bool first=pitch(fault==expired?1626:171);
         check(first==(fault==clean || fault==rt_held),"only a confirmed owned release resumes pitch");
         grab::withdrawing=false;fixture::gesture_permitted=true;
@@ -2677,6 +2871,23 @@ void air_motion_cases() {
             if(count)++calls;
             return count;
         };
+        // A touchdown can be visible to the live contact read before the
+        // next published frame. The rejected callback has no action step.
+        if(fault==0) {
+            fixture::diagnostic_active=true;
+            fixture::diagnostic_clock=126;
+            fixture::diagnostic_sample={true,fixture::observed.state,fixture::observed.mode};
+            fixture::diagnostic_sample.words[1]=0x4000;
+            program::PitchTrace gap{};
+            bool wrote=false;
+            const bool submitted=program::execute_landing_pitch(5,4,126,Pass::prepare,
+                [](const auto&,const auto&,void* value)noexcept{return *static_cast<bool*>(value)=true;},&wrote,&gap);
+            fixture::diagnostic_active=false;
+            check(!submitted && !wrote && !gap.step && gap.observed_step==fixture::observed.physics_step &&
+                (gap.mismatches&skater_control::Correlation::contacts_changed) &&
+                std::string_view(gap.reason)=="no_current_frame",
+                "pitch refusal labels the observed publication without granting drive authority");
+        }
         check(program::landing_pitch_armed(5) && !program::landing_pitch_armed(4) &&
             !stage(Pass::drive,126) && stage(Pass::prepare,127) && !stage(Pass::prepare,128),
             "only the right rig can prepare one fresh reference before drive");
@@ -2785,6 +2996,33 @@ void air_motion_cases() {
         }
         check(fixture::requests==before_requests,"authority observation cannot submit a native actor");
         fixture::gesture_permitted=true;fixture::action_published=true;
+    }
+    // The release corridor starts with one incoming step. Duplicate
+    // callbacks on that step must not consume the only velocity attempt.
+    for(unsigned fault=0;fault<6;++fault) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        request.face=face;request.face.lip=true;request.redirect_clear=true;
+        request.limits={.033334f,.00001f,.45f,.05f};
+        check(program::queue_air_motion("flight",request,120).empty(),"release interval queues once");
+        using State=program::AirMotionReceipt::State;
+        for(auto at:{121u,122u}) {
+            program::execute_air_motion(3,at,air_writer);
+            const auto pending=program::air_motion_receipt("flight");
+            check(pending && pending->sequence==request.sequence && pending->state==State::pending &&
+                !air_writer_calls,"source-step callbacks preserve the original unwritten release");
+        }
+        if(fault==1)program::cancel_air_motion("flight",123,request.sequence);
+        if(fault==2)fixture::gesture_permitted=false;
+        if(fault==3)fixture::observed.contacts=0x4000;
+        if(fault!=4)fixture::step(130);
+        if(fault==5)fixture::step(146);
+        program::execute_air_motion(3,fault==4?request.valid_until:147,air_writer);
+        program::execute_air_motion(3,149,air_writer);
+        const auto final=program::air_motion_receipt("flight");
+        check(final && final->state==State::refused && !air_writer_calls,
+            "no release without original wheel history, owner, expiry or continuity");
+        if(fault==4)check(std::string_view(final->reason)=="deadline","duplicate callbacks never renew expiry");
+        fixture::gesture_permitted=true;
     }
     for(unsigned fault=0;fault<19;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
@@ -3062,11 +3300,14 @@ void rolling_ollie_drop_cases() {
     using Phase=program::GestureDelivery::Phase;
     const auto saved=fixture::catalog;
     enum Fault {on_selector,on_idle,flick_live,duplicate_support,dynamic_surface,no_pop,selected,
-        no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,new_press,conflict,left_trigger};
+        no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,new_press,conflict,left_trigger,release_step,release_late,release_skip,release_direct,stale_direct};
     for(unsigned hz:{30u,60u,120u})for(auto fault:{on_selector,on_idle,flick_live,duplicate_support,
         dynamic_surface,no_pop,selected,no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,
-        new_press,conflict,left_trigger}) {
-        const bool allowed=fault==on_selector || fault==on_idle;
+        new_press,conflict,left_trigger,release_step,release_late,release_skip,release_direct,stale_direct}) {
+        const bool direct=fault==release_direct || fault==stale_direct;
+        const bool unloading=fault==release_step || fault==release_late || fault==release_skip || direct;
+        if(unloading && hz!=30)continue;
+        const bool allowed=fault==on_selector || fault==on_idle || (unloading && !direct) || fault==release_direct;
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
         fixture::motion_available=true;fixture::publication_available=false;
@@ -3085,7 +3326,7 @@ void rolling_ollie_drop_cases() {
             skater_control::Sample value{true,state,mode};value.words[1]=ground?0xc000u:0u;
             const float seconds=1.f/static_cast<float>(hz);
             auto& c=contact_fixture::value;c={};
-            if(ground) {
+            if(ground && !(unloading && state==103 && at>=1200)) {
                 c.known=true;c.publication=fault==duplicate_support?1:at;c.state=c.state_after=state;
                 c.seconds=seconds;c.count=1;c.sampled_at=at;
                 auto& hit=c.contacts[0];hit.identity_valid=hit.categories_known=hit.owner_known=true;
@@ -3131,6 +3372,13 @@ void rolling_ollie_drop_cases() {
             pressed+150,{0,3.2f,2.22f},9.81f,{.05f,.00001f,.3f,.25f},0xf030};
         velocity.face={{0,3.15f,0},{0,0,1},{1,2,3},{},true};velocity.face.owner.value=8;
         velocity.redirect_clear=fault!=no_corridor;
+        if(unloading) {
+            velocity.limits={.033334f,.00001f,1.5f*velocity.gravity/30,.05f};
+            if(direct) {
+                velocity.limits.elapsed=0;velocity.limits.position=.005f;
+                velocity.velocity[1]=3.53f-1.5f;
+            } else velocity.velocity[1]=3.53f-velocity.limits.velocity;
+        }
         if(fault==no_lip)velocity.face.lip=false;
         if(fault==boost)velocity.velocity[1]=5;
         if(fault==other_press)++velocity.sequence;
@@ -3139,13 +3387,54 @@ void rolling_ollie_drop_cases() {
         const auto released=[] {return program::status("drop")->gesture.phase==Phase::releasing;};
         const auto prior=program::status("drop")->gesture.phase;
         check(fault==kickflip || (released() && !program::motion_authority(bound,0,now)),"no claim-only handoff");
-        const auto error=program::queue_air_motion("drop",velocity,now);
+        if(fault==stale_direct){publish(now+32,201,2,-1);sample(now+32,0);}
+        const auto error=program::queue_air_motion("drop",velocity,fault==stale_direct?now+33:now);
+        if(fault==stale_direct) {
+            const auto receipt=program::air_motion_receipt("drop");
+            check(error=="same-step motion source expired","the stale direct source reaches its own guard");
+            check(released() && receipt && !receipt->sequence && receipt->state==program::AirMotionReceipt::State::none,
+                "a stale direct plan cannot retire the Ollie or queue a writer");
+            continue;
+        }
         check(error.empty()==allowed && program::status("drop")->gesture.phase==(allowed?Phase::delivered:prior),
             "only a completed checked Ollie drop may retire neutral");
         air_writer_calls=0;
-        program::execute_air_motion(3,now+1,+[](const program::AirMotionExecution& e,std::array<float,3>& out)noexcept{
-            ++air_writer_calls;out=e.request.velocity;return true;
-        });
+        const auto write=+[](const program::AirMotionExecution& e,std::array<float,3>& out)noexcept{
+            ++air_writer_calls;out=e.request.velocity;
+            if(e.request.limits.elapsed==0) {
+                const auto pos=e.source.position;
+                const body_motion::Sample live{pos,{0,3.12f,3.56f},e.source.seconds,e.frame.physics_step};
+                return body_motion::rebase(e.source,live,out,e.request.gravity,e.request.limits) &&
+                    program::landing_axle::direct_release(e,pos,live.velocity,out) && out==e.request.velocity;
+            }
+            if(e.request.limits.velocity>.30f) {
+                check(e.released_ollie && e.frame.physics_step==e.source.step+1,"only one incoming interval");
+                const body_motion::Sample live{{0,4.14f,-.96f},{0,2.77f,3.56f},e.source.seconds,e.frame.physics_step};
+                const auto rebased=body_motion::rebase(e.source,live,out,e.request.gravity,e.request.limits);
+                return rebased && program::landing_axle::released(e,live.position,live.velocity,out) &&
+                    program::landing_axle::covers(e,live.position,out);
+            }
+            return true;
+        };
+        if(fault!=release_late)program::execute_air_motion(3,now+1,write);
+        if(fault==release_direct) {
+            program::execute_air_motion(3,now+2,write);
+            check(program::air_motion_receipt("drop")->state==program::AirMotionReceipt::State::submitted,
+                "a direct swept release neither waits nor changes the derivative");
+        } else if(unloading) {
+            check(!air_writer_calls && program::air_motion_receipt("drop")->state==
+                program::AirMotionReceipt::State::pending,"incoming chord remains unwritten");
+            publish(now+32,201,2,-1);sample(now+32,0);
+            if(fault==release_skip){publish(now+65,201,2,-1);sample(now+65,0);}
+            program::execute_air_motion(3,now+66,write);
+            program::execute_air_motion(3,now+67,write);
+            const auto receipt=program::air_motion_receipt("drop");
+            const auto expected=fault==release_skip?program::AirMotionReceipt::State::refused:
+                program::AirMotionReceipt::State::submitted;
+            check(receipt && receipt->sequence==sequence && receipt->state==expected,
+                "one witnessed deck release executes at the chord endpoint only");
+            if(fault==release_skip){check(!air_writer_calls,"two intervals cannot publish");continue;}
+        }
         check(air_writer_calls==(allowed?1u:0u),"checked Ollie drop executes once");
     }
     program::cancel_all();fixture::catalog=saved;fixture::redirect_pose=false;contact_fixture::value={};
@@ -3991,7 +4280,56 @@ void single_successor_cases() {
     cp::cancel_all();fixture::reset_frame();
 }
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+static void board_rate_cases() {
+    namespace state=dingosdk::game::build::v20260929::skater_state;
+    namespace body=dingosdk::game::build::v20260929::skater_body;
+    namespace physical=dingosdk::skater_physics;
+    const auto owner=fixture::rider;
+    constexpr std::uintptr_t holder=0x10000,physics=0x20000,parts=0x30000;
+    for(unsigned fault=0;fault<5;++fault) {
+        unsigned checked{};
+        const auto read=[&](std::uintptr_t at,auto& value) {
+            using T=std::remove_reference_t<decltype(value)>;
+            if constexpr(std::is_same_v<T,std::uintptr_t>) {
+                if(at==owner.core+state::board_holder_offset)value=holder;
+                else if(at==holder+state::board_physics_offset)value=physics;
+                else if(at==physics)value=owner.base+state::board_physics_vtable;
+                else if(at==physics+state::physics_bodies_offset)value=parts+(++checked==2 && fault==1?16:0);
+                else if(at>=parts && (at-parts)%state::physics_body_size==state::body_owner_offset)
+                    value=fault==2?0:physics;
+                else return false;
+            } else if constexpr(std::is_same_v<T,std::uint32_t>) {
+                if(at==parts)value=state::board_body_count;
+                else if(at>=parts && (at-parts)%state::physics_body_size==state::body_pending_flags_offset)
+                    value=state::body_pending_spin;
+                else return false;
+            } else {
+                const auto offset=(at-parts)%state::physics_body_size;
+                const auto index=(at-parts)/state::physics_body_size;
+                if(offset==body::body_transform_offset+12*sizeof(float))value={float(index),1,2};
+                else if(offset==state::body_spin_offset) {
+                    if(fault==3 && index==8)return false;
+                    value={1,2,fault==4?std::numeric_limits<float>::infinity():3.f};
+                } else if(offset==state::body_velocity_offset)value={0,3,4};
+                else return false;
+            }
+            return true;
+        };
+        const auto rates=physical::detail::board_rates(read,owner);
+        for(std::size_t i=0;i<rates.parts.size();++i) {
+            const auto& sample=rates.parts[i];
+            check(sample.known==(fault==0 || (fault==3 && i!=4)),"unknown rate is never a measured zero");
+            if(sample.known)check(sample.position[0]==float(i==4?8:i) && sample.velocity[1]==3 &&
+                sample.spin[2]==3 && sample.pending==state::body_pending_spin,"rates use the original board pool");
+        }
+    }
+}
+#endif
 int main(){
+#if defined(DINGOSDK_DEV_TOOLS)
+    board_rate_cases();
+#endif
     single_successor_cases();
     returning_pivot_cases();
     walk_input_cases();

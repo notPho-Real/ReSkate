@@ -218,7 +218,18 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
         // The submitted acceleration estimates lead time only. The trajectory and
         // the native spin constraints remain independently measured.
         const double fall=(std::sqrt(double(v[1])*v[1]+2.*face.gravity*drop)+v[1])/face.gravity;
-        const double rate=std::clamp(physical/std::max(double(seconds),fall-.10),2.5,7.0);
+        double remaining_time=fall-.10;
+        if(face.lip && !face.stall) {
+            // A fast crossing reaches the receiving plane before it falls
+            // into the vertical brake window. Finish the pitch before the
+            // earlier event. Leave one step for the paired command to be
+            // consumed and one to observe the settled board. No extra spin.
+            const double forward=double(v[0])*x+double(v[2])*z;
+            const double distance=(double(face.point[0])-p[0])*x+(double(face.point[2])-p[2])*z;
+            if(forward>.5 && distance>0)remaining_time=std::min(remaining_time,distance/forward-.10);
+            remaining_time-=2.*seconds;
+        }
+        const double rate=std::clamp(physical/std::max(double(seconds),remaining_time),2.5,7.0);
         // A leading native drive already supplied part of the step.
         advance=std::max(0.,rate*seconds-(physical-angle));
     }
@@ -241,37 +252,71 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
 // AIR201 composes the board reference from the local root and world
 // motion target. The native solver then consumes a separate board target.
 using Targets=std::array<float,48>;
+// Diagnose rejection at the orientation boundary. Values are rotation
+// residuals only. They never authorize an otherwise invalid transform.
+struct ReferenceCheck {
+    const char* stage{"read"};
+    float input{},candidate{};
+};
+inline float basis_residual(const Matrix& m) noexcept {
+    double worst=0;
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<=i;++j){
+        double value=0;
+        for(unsigned k=0;k<3;++k)value+=double(m[4*i+k])*m[4*j+k];
+        worst=std::max(worst,std::abs(value-(i==j?1.:0.)));
+    }
+    return static_cast<float>(worst);
+}
 struct Publication {
     Matrix world{},reference{};
 };
 template<class Validate>
 bool prepare(const Face& face,const Vec& p,const Vec& v,const Matrix& root,const Matrix& actual,
         const Targets& supplied,float seconds,float limit,float available,Validate valid,
-        Targets& replacement,Publication& publication,const Matrix* previous=nullptr) noexcept {
+        Targets& replacement,Publication& publication,const Matrix* previous=nullptr,
+        ReferenceCheck* check=nullptr) noexcept {
     using namespace game::orientation_target;
     Matrix world{},target{};
     std::copy_n(supplied.begin()+16,16,world.begin());
-    if(!basis_valid(root) || !valid(root) || !valid(world))return false;
+    if(check){check->stage="source";check->input=basis_residual(world);}
+    if(!basis_valid(root) || !basis_valid(world) || !valid(root) || !valid(world))return false;
     auto reference=compose_basis(root,world);
     for(unsigned k=0;k<3;++k)reference[12+k]=world[12+k];
+    if(check)check->stage="composed";
     if(!basis_valid(reference))return false;
     if(previous && (!face.lip || !basis_valid(*previous) || !(error(actual,*previous)<.08f)))return false;
     // Keep faster valid native motion. A stale stock target can exceed
     // the residual budget even though body 8 consumed the prior command.
+    if(check)check->stage="proposal";
     if(!propose(face,p,v,actual,reference,seconds,available,target) &&
        !(previous && propose(face,p,v,actual,*previous,seconds,available,target)))return false;
     auto pair=supplied;
     std::copy(world.begin(),world.end(),pair.begin());
     Result report{};
     Targets result{};
-    if(!bound_articulated_reference(pair,{},root,actual,limit,target,report,available,previous,valid) ||
-       !rebase_articulated_targets(pair,{},target,result,valid))return false;
+    if(check)check->stage="bound";
+    if(!bound_articulated_reference(pair,{},root,actual,limit,target,report,available,previous,valid))return false;
+    if(check){check->candidate=basis_residual(target);check->stage="rotation";}
+    if(face.lip && !face.stall) {
+        // AIR201 may feed the last published world target into preparation.
+        // The articulated correction includes W * transpose(W). Publishing
+        // its float residual again compounds scale and shear on every step.
+        // Project only a valid computed rotation back onto SO(3). Keep
+        // translation, SIMD lanes and every source and inverse check intact.
+        if(!basis_valid(target))return false;
+        const auto rigid=rotation(quaternion(target));
+        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)target[4*i+j]=rigid[4*i+j];
+    }
+    if(check)check->stage="inverse";
+    if(!rebase_articulated_targets(pair,{},target,result,valid))return false;
     std::copy_n(supplied.begin(),16,result.begin());
+    if(check)check->stage="publication";
     const auto published=compose_basis(root,target);
     if(!basis_valid(published) || !(error(actual,published)<available))return false;
     for(unsigned k=0;k<3;++k)if(target[12+k]!=world[12+k])return false;
     replacement=result;
     publication={target,published};
+    if(check)check->stage="accepted";
     return true;
 }
 // Compare the exact memory we are about to replace, including opaque SIMD
