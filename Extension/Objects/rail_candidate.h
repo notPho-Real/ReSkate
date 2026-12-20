@@ -73,11 +73,15 @@ inline bool withhold(const Observation& gathered, const Observation& current) no
 struct alignas(16) EmptyList {
     std::uintptr_t context{}, reserved{};
     std::uint32_t count{};
+    std::uint32_t padding[3]{};
 };
 struct alignas(16) EmptyReceiver {
     std::uintptr_t context{}, reserved{};
     const EmptyList* cache{};
+    std::uintptr_t padding{};
 };
+static_assert(alignof(EmptyList) == 16 && sizeof(EmptyList) == 32);
+static_assert(alignof(EmptyReceiver) == 16 && sizeof(EmptyReceiver) == 32);
 static_assert(offsetof(EmptyList, count) == contract::edge_data);
 static_assert(offsetof(EmptyReceiver, cache) == contract::receiver_cache);
 template<class Original>
