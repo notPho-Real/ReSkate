@@ -107,7 +107,8 @@ std::optional<float> stall_release(const Rows& rows,std::size_t first_air,const 
 // own actor receipt and a near-vertical, already descending source sample.
 template<class Rows>
 bool stall_pitch(const Rows& rows,const skater_control::Frame& source,const landing_pitch::Face& face) noexcept {
-    if(face.lip || !(face.normal[1]>.35f && face.normal[1]<=.86f))return false;
+    if(face.lip?!(face.normal[1]>=-.01f && face.normal[1]<.12f):
+       !(face.normal[1]>.35f && face.normal[1]<=.86f))return false;
     const float h=horizontal(face.normal);
     if(!(h>.5f))return false;
     const Vector axis{face.normal[0]/h,0,face.normal[2]/h};

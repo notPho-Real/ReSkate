@@ -41,6 +41,7 @@
 #include "control_program.h"
 #include "landing_rollout.h"
 #include "landing_redirect.h"
+#include "landing_axle.h"
 #include "prepared_contact_motion.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
@@ -2244,6 +2245,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         }
         const auto position=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
             addr::skater_body::body_transform_offset+12*sizeof(float));
+        const auto prior_velocity=velocities[0];
         if(execution.rollout.target>0 || execution.redirect) {
             source_require(session_boosts_allowed() && !competition_stock_physics() &&
                 !arcade_mode::enabled() && !state.trial.debug.forward_velocity.valid &&
@@ -2258,7 +2260,17 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                     "Steep receiver changed.");
                 const auto up=reader.value<std::array<float,3>>(bodies.parts[addr::body_drive::board_reference_index],
                     addr::skater_body::body_transform_offset+4*sizeof(float));
-                source_require(control_program::landing_redirect::stage(execution,position,up,velocities,bodies.parts.size()),
+                constexpr auto index=addr::body_drive::board_reference_index;
+                control_program::landing_axle::Sample sample{};
+                if(face.lip && !execution.redirect_brake) {
+                    const auto reference=bodies.parts[index];
+                    sample.center=reader.value<std::array<float,3>>(reference,addr::skater_body::body_transform_offset+12*sizeof(float));
+                    sample.forward=reader.value<std::array<float,3>>(reference,addr::skater_body::body_transform_offset+8*sizeof(float));
+                    sample.spin=spins[index];
+                    for(unsigned i=0;i<4;++i)sample.wheels[i]=reader.value<std::array<float,3>>(
+                        bodies.parts[i],addr::skater_body::body_transform_offset+12*sizeof(float));
+                }
+                source_require(control_program::landing_axle::stage(execution,position,up,sample,velocities,bodies.parts.size(),index),
                     "Steep approach changed.");
             } else {
                 source_require(control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
@@ -2277,16 +2289,21 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             applied=velocities[0];
             if(execution.redirect) {
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE RT AIR201 sequence={} brake={} height={} velocity={},{},{}",
+                    "ARCADE RT AIR201 sequence={} brake={} height={} velocity={},{},{} step={} prior={}/{}/{}",
                     execution.request.sequence,execution.redirect_brake,position[1],
-                    applied[0],applied[1],applied[2]);
+                    applied[0],applied[1],applied[2],execution.frame.physics_step,
+                    prior_velocity[0],prior_velocity[1],prior_velocity[2]);
             }
             return true;
         }
-        const auto rebased=body_motion::rebase(execution.source,
+        auto rebased=body_motion::rebase(execution.source,
             {position,velocities[0],bodies.seconds,execution.frame.physics_step},
             execution.request.velocity,execution.request.gravity,execution.request.limits);
         source_require(bool(rebased),"Native flight source motion changed.");
+        rebased.velocity=control_program::landing_axle::early(execution,position,rebased.velocity);
+        if(execution.request.face.lip)source_require(
+            control_program::landing_axle::covers(execution,position,rebased.velocity),
+            "Flight left its swept lanes.");
         const body_motion::Request change{true,false,true,rebased.velocity[1],0,
             rebased.velocity[0]-velocities[0][0],rebased.velocity[2]-velocities[0][2]};
         source_require(body_motion::stage(change,velocities,spins,bodies.up),
@@ -2312,9 +2329,12 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         if(execution.request.control==17) {
             const auto& face=execution.request.face;
             logging::log(logging::Level::info,logging::Channel::skater,
-                "ARCADE RT AIR201 pitch sequence={} phase=launch measured={} lip={} approach={} normal_y={}",
+                "ARCADE RT AIR201 pitch sequence={} phase=launch measured={} lip={} approach={} normal_y={} step={} source_step={} prior={}/{}/{} requested={}/{}/{} applied={}/{}/{}",
                 execution.request.sequence,face.owner.value!=0,face.lip,
-                landing_pitch::approaching(face,execution.source.position,applied,true),face.normal[1]);
+                landing_pitch::approaching(face,execution.source.position,applied,true),face.normal[1],
+                execution.frame.physics_step,execution.source.step,prior_velocity[0],prior_velocity[1],prior_velocity[2],
+                execution.request.velocity[0],execution.request.velocity[1],execution.request.velocity[2],
+                applied[0],applied[1],applied[2]);
         }
         return true;
     } catch(...) {return false;}
@@ -3180,16 +3200,19 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     // At most one message per outcome and stage on this physics thread.
     static thread_local std::uint64_t last_sequence{};
     static thread_local unsigned reported{};
-    if(last_sequence!=trace.sequence){last_sequence=trace.sequence;reported=0;}
+    static thread_local std::uint64_t last_step{};
+    if(last_sequence!=trace.sequence || last_step!=trace.step){
+        last_sequence=trace.sequence;last_step=trace.step;reported=0;
+    }
     const unsigned outcome=drive.wheel_swing?6u:drive.held_basis?5u:0u;
     const unsigned bit=1u<<((preparing?0u:8u)+(accepted?outcome:!drive.reason?1u:
         std::string_view(drive.reason)=="approach"?2u:3u));
     if(reported&bit)return;
     reported|=bit;
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={}",
+        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={} step={} redirect={}",
         trace.sequence,preparing?"prepare":"drive",accepted?"accepted":drive.reason?drive.reason:trace.reason,
-        drive.height,drive.actual,drive.requested,drive.budget,drive.held_basis,drive.wheel_swing);
+        drive.height,drive.actual,drive.requested,drive.budget,drive.held_basis,drive.wheel_swing,trace.step,trace.redirect);
 }
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();

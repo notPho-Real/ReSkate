@@ -1,5 +1,6 @@
 #pragma once
 #include "landing_rollout.h"
+#include "Engine/Game/Skater/rail_pop.h"
 
 // A high transfer can leave the curved wall before either wheel loads.
 // Dissipate excess speed from one shared budget while airborne over
@@ -18,7 +19,7 @@ inline float lateral(const Vec& d,const Vec& axis) noexcept {
 }
 inline std::optional<Vec> direction(const Face& face) noexcept {
     const auto& n=face.normal;
-    if(!face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
+    if(!(face.gravity>=3 && face.gravity<=60) || !face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
        !landing_pitch::known(face.point) || !unit(n) ||
        (face.lip?(n[1]<-.01f || n[1]>=.12f):(n[1]<.12f || n[1]>.35f)))return {};
     const float h=landing_pitch::horizontal(n);
@@ -95,6 +96,81 @@ bool launched(const Rows& rows,const skater_control::Frame& current,const AirMot
     }
     return false;
 }
+// An ordinary pop and a stationary rail release need separate launch
+// evidence. Neither may inherit the rising-wall authorization.
+enum class Drop { none,static_deck,stationary };
+template<class Rows>
+Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_control::Frame& source,
+        const AirMotionRequest& request,const Vec& position,const Vec& applied,bool initialized) noexcept {
+    const auto axis=direction(request.face);
+    if(!axis || !request.face.lip || !request.redirect_clear || request.control!=17 ||
+       !current.valid || !current.airborne || current.state!=201 || !current.airborne_episode ||
+       !current.owner.valid() || !current.owner_generation || current.physics_step<source.physics_step ||
+       current.physics_step-source.physics_step>1 || request.step!=source.physics_step ||
+       !landing_pitch::approaching(request.face,position,applied,true) ||
+       !aligned(applied,*axis,.965f) || !request.sequence || !(request.gravity>=3 && request.gravity<=60))return Drop::none;
+    const auto travel=subtract(request.face.point,position);
+    if(!(travel[1]<-.4f && travel[1]>-6 && along(travel,*axis)>.15f && along(travel,*axis)<5 &&
+         std::abs(lateral(travel,*axis))<.25f && std::abs(lateral(applied,*axis))<.25f))return Drop::none;
+    const auto length=[](const Vec& v){return std::hypot(v[0],v[1],v[2]);};
+    bool origin=false;
+    Vec incoming{};
+    std::uint64_t stamp=0,step=0,prior=0,surface=0;
+    unsigned flat=0;
+    const skater_control::Frame* unload=nullptr;
+    for(std::size_t j=rows.size();j>0;--j) {
+        const auto& row=rows[j-1];const auto& f=row.frame;
+        if(!f.valid || f.owner!=current.owner || f.owner_generation!=current.owner_generation ||
+           !f.physics_step || f.air_departure!=current.air_departure || f.sampled_at!=row.at ||
+           row.at>current.sampled_at || current.sampled_at-row.at>900 ||
+           (!step && f!=current) || (step && (step-f.physics_step!=1 || stamp<row.at || stamp-row.at>100)))
+            return Drop::none;
+        stamp=row.at;step=f.physics_step;
+        if(f.airborne) {
+            if(flat || f.contacts || f.rail_family || f.airborne_episode!=current.airborne_episode ||
+               (f.state!=200 && f.state!=201) || (row.contacts.known && row.contacts.count) ||
+               (row.publication.support.known && row.publication.support.count))return Drop::none;
+            if(step==source.physics_step) {
+                if(f!=source || !row.motion.known || !row.motion.root_known || row.motion.root_position!=position ||
+                   !landing_pitch::known(row.motion.velocity))return Drop::none;
+                origin=true;incoming=row.motion.velocity;
+            }
+            continue;
+        }
+        if(!origin || f.airborne_episode!=current.airborne_episode-1)return Drop::none;
+        if(f.rail_family) {
+            if(flat || !initialized || !(length(applied)<=3.15f && applied[1]<=2 &&
+               std::abs(along(travel,*axis))<.85f && length(subtract(applied,incoming))<=5.34f))return Drop::none;
+            return landing_rollout::stall_pitch(rows,source,request.face)?Drop::stationary:Drop::none;
+        }
+        // A flat Ollie unloads the front truck before air. Keep the same
+        // two authenticated wheel publications as an ordinary launch.
+        // Bridge at most one contiguous 103 unload at the selector edge.
+        const bool pop=f.state==103 && f.mode<=2 && f.flip_known && f.flip_id==1 &&
+            (f.contacts==0xc000 || f.contacts==0x4000 || f.contacts==0x8000) &&
+            !(f.stance_and_push&0x40u);
+        if(initialized || !(landing_rollout::riding(f)||pop) || !row.motion.known || !row.motion.root_known ||
+           !aligned(incoming,*axis,.92f) || landing_pitch::horizontal(incoming)<1 ||
+           !(length(applied)<=length(incoming) && length(subtract(applied,incoming))<=.65f*length(incoming) &&
+             applied[1]<=incoming[1]+.001f && applied[1]<=3.2f))return Drop::none;
+        const auto* hit=landing_rollout::wheel(row,*axis,true,false,surface);
+        if(!hit && !flat && !unload && pop && f.selection_generation &&
+           row.motion.velocity[1]>0 && row.motion.board_up[1]>.55f &&
+           !(row.contacts.known && row.contacts.count) &&
+           !(row.publication.support.known && row.publication.support.count)) {
+            unload=&f;
+            continue;
+        }
+        if(!flat && unload && (!pop || f.mode!=unload->mode ||
+           f.selection_generation!=unload->selection_generation ||
+           unload->sampled_at-f.sampled_at>50))return Drop::none;
+        if(!hit || hit->normal[1]<.98f || row.contacts.publication==prior ||
+           !(std::abs(hit->point[1]-request.face.point[1])<1.2f))return Drop::none;
+        surface=hit->surface_revision;prior=row.contacts.publication;
+        if(++flat==2)return Drop::static_deck;
+    }
+    return Drop::none;
+}
 // Predict a short tangent inside the checked final strip. Keep the existing
 // down speed and lateral component. Limit change, normal impact and travel.
 inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec& velocity,const Vec& up,float spent=0) noexcept {
@@ -115,7 +191,7 @@ inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec&
              fall>=3 && fall<=12 && sideSpeed<.50f && along(up,*axis)>.90f))return {};
         // A shorter approach leaves less time to finish pitching. Use
         // the authenticated wheel height, not the trailing body centre.
-        const float seconds=2*height/(fall+std::sqrt(fall*fall+19.62f*height));
+        const float seconds=2*height/(fall+std::sqrt(fall*fall+2*face.gravity*height));
         if(!(up[1]<=std::min(.38f,.09f+1.65f*seconds) &&
              std::abs(lateral(d,*axis))+seconds*sideSpeed<.25f))return {};
         // Estimate time to the measured upper wall; never prescribe
@@ -123,7 +199,7 @@ inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec&
         // No correction if it would need a hard reversal, added speed
         // or more than the existing 4 m/s change in downhill velocity.
         const float target=(radius/h-across)/seconds;
-        const float impact=ny*(fall+9.81f*seconds)-h*target;
+        const float impact=ny*(fall+face.gravity*seconds)-h*target;
         if(!(target>=-.65f && target<0 && -target<speed && spent+speed-target<=4 &&
              impact>.01f && impact<2.5f))return {};
         const float trim=target-speed;
@@ -154,9 +230,9 @@ inline std::optional<Vec> brake(const Face& face,const Vec& position,const Vec& 
     const float x=along(d,*axis),speed=along(velocity,*axis),fall=-velocity[1];
     if(!(x>=-.12f && x<.034f && speed>=1 && speed<4 && fall>=3 && fall<12 &&
          d[1]>=.55f && d[1]<=1.40f && aligned(velocity,*axis,.94f)))return {};
-    const float nextHeight=d[1]-dt*(fall+4.905f*dt),nextFall=fall+9.81f*dt;
+    const float nextHeight=d[1]-dt*(fall+.5f*face.gravity*dt),nextFall=fall+face.gravity*dt;
     if(!(nextHeight>=.35f && nextFall<=12))return {};
-    const float time=2*nextHeight/(nextFall+std::sqrt(nextFall*nextFall+19.62f*nextHeight));
+    const float time=2*nextHeight/(nextFall+std::sqrt(nextFall*nextFall+2*face.gravity*nextHeight));
     const float return_limit=.029f+time*std::min(.64f,3.995f-speed);
     if(!(return_limit>.035f && x+speed*dt>return_limit))return {};
     const float aim=(.034f+return_limit)*.5f;
@@ -169,8 +245,8 @@ inline std::optional<Vec> brake(const Face& face,const Vec& position,const Vec& 
         v[i]+=delta[i];
         next[i]+=dt*v[i];
     }
-    next[1]-=4.905f*dt*dt;
-    v[1]-=9.81f*dt;
+    next[1]-=.5f*face.gravity*dt*dt;
+    v[1]-=face.gravity*dt;
     // Reject even a planned brake if its result would lose the drive's
     // approach guard or could not return inside the single speed budget.
     if(!landing_pitch::approaching(face,next,v,false) ||
@@ -181,12 +257,12 @@ struct Brake {
     std::uint64_t at{},step{},pitch{};
     Vec position{},velocity{};
     float seconds{},spent{};
-    bool follows(const Vec& p,const Vec& v,float dt) const noexcept {
+    bool follows(const Vec& p,const Vec& v,float dt,float gravity=9.81f) const noexcept {
         if(!(std::abs(dt-seconds)<.00001f))return false;
         Vec expected=position,speed=velocity;
         for(std::size_t i=0;i<3;++i)expected[i]+=dt*speed[i];
-        expected[1]-=4.905f*dt*dt;
-        speed[1]-=9.81f*dt;
+        expected[1]-=.5f*gravity*dt*dt;
+        speed[1]-=gravity*dt;
         const auto dp=subtract(p,expected),dv=subtract(v,speed);
         return std::hypot(dp[0],dp[2])<.035f && std::abs(dp[1])<.085f &&
                std::hypot(dv[0],dv[2])<.40f && std::abs(dv[1])<.85f;
@@ -197,7 +273,9 @@ inline bool stage(const AirMotionExecution& execution,const Vec& position,const 
     const auto& f=execution.frame;
     if(!count || count>velocities.size() || !execution.redirect || !execution.request.redirect_clear ||
        execution.request.control!=17 || execution.source.step!=f.physics_step || !f.valid || !f.airborne ||
-       f.state!=201 || f.contacts || f.rail_family || !f.flip_known || f.flip_id!=-1)return false;
+       f.state!=201 || f.contacts || f.rail_family || !f.flip_known ||
+       (f.flip_id!=-1 && !(execution.request.face.lip && execution.request.face.stall &&
+         skater_control::rail_pop_jump(f.flip_id))))return false;
     const float maxVelocity=execution.redirect_brake?.001f:execution.redirect_spent>0?.12f:.30f;
     const float maxPosition=execution.redirect_brake?.002f:execution.redirect_spent>0?.02f:.18f;
     for(std::size_t k=0;k<3;++k)

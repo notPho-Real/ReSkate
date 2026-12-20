@@ -106,6 +106,7 @@ AirMotionExecution air_motion{};
 PreparedMotionParameters prepared_parameters{};
 enum class MotionBoundary { velocity,preparation,rollout };
 bool rollout_available{},redirect_armed{},redirect_pitch_ready{};
+const char* redirect_status="inactive";
 landing_redirect::Brake redirect_brake{};
 constexpr std::uint32_t redirect_yaw=0x0300u;
 MotionBoundary motion_boundary{};
@@ -1631,7 +1632,7 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock.owns_lock() || !redirect_armed || core!=rider.core ||
        !pitch_rig.load(std::memory_order_relaxed))return;
-    const auto stop=[] {redirect_armed=false;};
+    const auto stop=[] {redirect_armed=false;redirect_status="expired";};
     if(air_motion_pending.load(std::memory_order_relaxed) ||
        air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
        now<air_receipt.at || now-air_receipt.at>1500 || now>UINT64_MAX-25)return stop();
@@ -1639,8 +1640,11 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     const auto current=frame(now,owner).action;
     if(!current.valid)return;
     const auto& press=presses.get(17);
-    if(!same_air_motion(air_receipt.frame,current) || press.owner!=1 ||
+    const bool stationary=pitch_request.face.lip && pitch_request.face.stall;
+    if((stationary && rail_exit.initialized(current)<0) ||
+       !same_air_motion(air_receipt.frame,current,stationary) || press.owner!=1 ||
        press.press.sequence!=pitch_request.sequence)return stop();
+    redirect_status="await_pitch";
     // Confirm a fresh native pitch drive. Its original authorization already
     // suspended during any B grab. A released grab still needs a new check.
     if(!pitch_step || pitch_step>current.physics_step || current.physics_step-pitch_step>1)return;
@@ -1658,6 +1662,7 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
            conflicts|(pitch_request.cancel_controls&~(1u<<17)),current,owner,now,check))return stop();
     // Shoulder yaw may finish after a grab. Keep the original deadline and
     // owner, but never redirect with yaw held or reuse a pre-release pitch.
+    redirect_status="await_yaw";
     if(!redirect_pitch_ready || (captured.pad.buttons&redirect_yaw))return;
     const auto rows=physics_history.events();
     if(rows.empty() || rows.back().frame!=current)return;
@@ -1671,13 +1676,14 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
         if(current.physics_step==redirect_brake.step)return;
         if(current.physics_step-redirect_brake.step!=1 || now<redirect_brake.at ||
            now-redirect_brake.at>80 || !redirect_brake.follows(motion.root_position,
-               motion.velocity,last.seconds))return stop();
+               motion.velocity,last.seconds,face.gravity))return stop();
         if(pitch_step<=redirect_brake.pitch)return;
     }
     AirMotionExecution execution{};
     execution.redirect_spent=redirect_brake.spent;
     const auto& p=motion.root_position;
     const auto& v=motion.velocity;
+    redirect_status="outside_window";
     if(!landing_redirect::change(face,p,v,motion.board_up,execution.redirect_spent)) {
         if(redirect_brake.step)return stop();
         if(!landing_redirect::brake(face,p,v,motion.board_up,last.seconds))return;
@@ -1688,7 +1694,10 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     execution.redirect=true;
     stop();
     std::array<float,3> applied{};
-    if(!writer(execution,applied) || !execution.redirect_brake)return;
+    redirect_status="writer_refused";
+    if(!writer(execution,applied))return;
+    redirect_status=execution.redirect_brake?"braked":"redirected";
+    if(!execution.redirect_brake)return;
     const auto axis=landing_redirect::direction(face);
     if(!axis || !landing_pitch::known(applied))return;
     const auto removed=landing_redirect::subtract(v,applied);
@@ -1750,6 +1759,18 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!writer || !air_motion_owner(pending.request,observed.action,owner,now) ||
        !same_air_motion(pending.frame,observed.action,pending.request.control==17))return;
     AirMotionExecution execution=pending;execution.frame=observed.action;
+    // A checked upper approach needs its own complete launch witness.
+    // A missing lease cannot leave the skater on an outward-only arc.
+    const auto history=physics_history.events();
+    const bool retained=rail_exit.initialized(observed.action)>=0;
+    const bool redirect=contact_subscription && pending.request.redirect_clear;
+    const auto drop=redirect?
+        landing_redirect::dropped(history,observed.action,pending.frame,pending.request,
+            pending.source.position,pending.request.velocity,retained):landing_redirect::Drop::none;
+    const bool authorized=redirect && (drop!=landing_redirect::Drop::none ||
+        landing_redirect::launched(history,observed.action,pending.request,
+            pending.source.position,pending.request.velocity));
+    if(pending.request.face.lip && !authorized)return;
     std::array<float,3> applied{};
     if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
         [](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
@@ -1757,13 +1778,16 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     rollout_available=pending.request.control==17;
     if(pending.request.control==17 &&
        landing_pitch::approaching(pending.request.face,pending.source.position,applied,true)) {
-        redirect_armed=contact_subscription && pending.request.redirect_clear &&
-            landing_redirect::launched(physics_history.events(),observed.action,pending.request,
-                pending.source.position,applied);
+        redirect_armed=authorized;
+        redirect_status=!authorized?"no_launch":drop==landing_redirect::Drop::static_deck?"deck":
+            drop==landing_redirect::Drop::stationary?"rail":"rising";
         pitch_prepared={};pitch_pending=false;
         pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
-        pitch_request.face.stall=!pending.request.redirect_clear && rail_exit.initialized(observed.action)>=0 &&
-            landing_rollout::stall_pitch(physics_history.events(),pending.frame,pending.request.face);
+        if(pitch_request.face.lip && pending.request.gravity>=3 && pending.request.gravity<=60)
+            pitch_request.face.gravity=pending.request.gravity;
+        pitch_request.face.stall=drop==landing_redirect::Drop::stationary ||
+            (!pending.request.redirect_clear && retained &&
+            landing_rollout::stall_pitch(history,pending.frame,pending.request.face));
         pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
     }
 }
@@ -1778,13 +1802,14 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock.owns_lock() || pitch_rig.load(std::memory_order_relaxed)!=rig || !writer ||
        pitch_request.binding.owner.context!=context)return false;
-    if(trace)trace->sequence=pitch_request.sequence;
+    if(trace){trace->sequence=pitch_request.sequence;trace->redirect=redirect_status;}
     const auto retire=[] {pitch_rig.store(0,std::memory_order_release);return false;};
     if(air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
        now<air_receipt.at || now-air_receipt.at>1500 || air_motion_pending.load(std::memory_order_relaxed))
         return retire();
     NoBailSkater owner{};
     const auto current=frame(now,owner).action;
+    if(trace)trace->step=current.physics_step;
     if(!current.valid) {
         if(trace)trace->reason="no_current_frame";
         return false;

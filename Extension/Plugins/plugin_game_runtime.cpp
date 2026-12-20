@@ -1657,7 +1657,10 @@ public:
         const auto& face=query.landing.face;
         native.face={face.point,face.normal,face.body,face.world_owner,query.landing.lip()};
         native.redirect_clear=control_program::landing_redirect::corridor(native.face,query.tail);
-        if(native.face.lip && !native.redirect_clear)native.face={};
+        // The terminal strips are an explicit request for a checked lip.
+        // A spent ray budget or missing/changed wall must not silently
+        // downgrade this motion to a free outward launch.
+        if(query.landing.outward && !(native.face.lip && native.redirect_clear))return std::nullopt;
         if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);

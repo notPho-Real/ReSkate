@@ -13,6 +13,7 @@ struct Face {
     surface_probe::OwnerStamp owner{};
     bool lip{}; // Native horizontal witness and checked upper corridor.
     bool stall{}; // Derived from the native rail flip and its release history.
+    float gravity{9.81f}; // Bound once from the submitted arc on the native side.
     bool operator==(const Face&) const = default;
 };
 inline float horizontal(const Vec& v) noexcept {return std::hypot(v[0],v[2]);}
@@ -22,7 +23,7 @@ inline bool known(const Vec& v) noexcept {
 }
 inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launching) noexcept {
     const auto& n=face.normal;
-    if(!face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
+    if(!(face.gravity>=3 && face.gravity<=60) || !face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
        !known(p) || !known(v) ||
        !known(face.point) || !known(n) ||
        (face.lip?(n[1]<-.01f || n[1]>=.12f):(n[1]<.12f || n[1]>.86f)) ||
@@ -119,11 +120,22 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
        !(error(actual,supplied)<available))return false;
     const auto& n=face.normal;
     const float h=horizontal(n),x=n[0]/h,z=n[2]/h;
-    const float heading=actual[8]*x+actual[10]*z;
+    // A board passing through vertical has no reliable horizontal nose
+    // projection. On the near wall only, use its unchanged axle to keep
+    // the stance. This cannot authorize a late roll or an upside-down deck.
+    const auto rising=[&](const Matrix& m){
+        return face.lip && p[1]-face.point[1]>.8f &&
+            (face.point[0]-p[0])*x+(face.point[2]-p[2])*z>.15f &&
+            m[5]>=-.06976f && m[5]<.13f && m[4]*x+m[6]*z<-.92f &&
+            std::abs(m[9])>.97f && std::abs(m[1])<.15f && std::abs(m[0]*z-m[2]*x)>.92f;
+    };
+    const float heading=rising(actual)?actual[0]*z-actual[2]*x:actual[8]*x+actual[10]*z;
     const float sign=heading<0?-1.f:1.f;
     for(const auto* matrix:{&actual,&supplied}) {
         const auto& m=*matrix;
-        if(m[5]<(face.lip?.005f:.08f) || std::abs(m[1])>.5f ||
+        if(rising(m)) {
+            if(sign*(m[0]*z-m[2]*x)<.92f)return false;
+        } else if(m[5]<(face.lip?.005f:.08f) || std::abs(m[1])>.5f ||
            sign*(m[8]*x+m[10]*z)<.65f*std::hypot(m[8],m[10]))return false;
     }
     auto desired=supplied;
@@ -153,16 +165,26 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
         // closes. Leave 100 ms for the drive to settle.
         // Only the target turns; every step retains the native spin budget.
         const double drop=std::max(0.,double(p[1])-face.point[1]-(face.lip?1.22:.44));
-        // Standard gravity estimates lead time only; the trajectory and
+        // The submitted acceleration estimates lead time only. The trajectory and
         // the native spin constraints remain independently measured.
-        const double fall=(std::sqrt(double(v[1])*v[1]+2*9.81*drop)+v[1])/9.81;
+        const double fall=(std::sqrt(double(v[1])*v[1]+2.*face.gravity*drop)+v[1])/face.gravity;
         const double rate=std::clamp(physical/std::max(double(seconds),fall-.10),2.5,7.0);
         // A leading native drive already supplied part of the step.
         advance=std::max(0.,rate*seconds-(physical-angle));
     }
+    // Crossing from just over 90 degrees uphill to 88 downhill can
+    // make the shortest quaternion arc go through inversion. Aim through
+    // the upright midpoint until the physical axle has unwound.
+    auto next=desired;
+    double remaining_step=angle;
+    if(rising(start)){
+        next[4]=0;next[5]=1;next[6]=0;
+        next[8]=sign*x;next[9]=0;next[10]=sign*z;
+        remaining_step=2*std::acos(std::clamp(quaternion(compose_basis(inverse_basis(start),next))[3],0.,1.));
+    }
     Matrix turned{};
     Result report{};
-    return interpolate(start,desired,angle>0?std::min(1.,advance/angle):1.,turned) &&
+    return interpolate(start,next,remaining_step>0?std::min(1.,advance/remaining_step):1.,turned) &&
         bound(actual,turned,available,out,report) && error(actual,out)<available;
 }
 

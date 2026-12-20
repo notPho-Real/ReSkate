@@ -2,6 +2,7 @@
 #include "Extension/Skater/control_program.h"
 #include "Extension/Skater/landing_rollout.h"
 #include "Extension/Skater/landing_redirect.h"
+#include "Extension/Skater/landing_axle.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/contact_motion_receipt.h"
 #include "Extension/Skater/native_flip.h"
@@ -1269,6 +1270,158 @@ void landing_drive_cases() {
             "each bounded target replacement compares, verifies and rolls back a partial copy");
     }
 }
+void drop_authority_cases(){
+    using namespace dingosdk;
+    namespace rd=control_program::landing_redirect;
+    using Vec=rd::Vec;
+    for(unsigned hz:{30,60,120})for(bool stall:{false,true})for(int fault=0;fault<=18;++fault){
+        std::vector<control_program::PhysicsStep> rows(7);
+        for(std::size_t i=0;i<rows.size();++i){
+            auto& r=rows[i];auto& f=r.frame;auto& m=r.motion;
+            f.valid=true;f.owner={1,2,3,4,5};f.owner_generation=1;f.physics_step=i+1;
+            f.sampled_at=r.at=1000+i*1000/hz;
+            r.seconds=f.physics_seconds=1.f/hz;
+            f.airborne=i>=4;f.airborne_episode=i>=4?1:0;
+            f.rail_family=i<4 && stall;
+            f.state=i<4?(stall?404:100):i==4?200:201;f.mode=i>=4?2:0;
+            f.flip_known=true;f.flip_id=-1;
+            m.known=m.root_known=true;m.board_up={0,1,0};m.root_position={0,7.54f,.33f};
+            if(stall && i==3)m.velocity={.1f,4.68f,.05f};
+            if(stall && i>=5)r.rail_flip=2;
+            if(!stall && i<4){
+                f.contacts=0xc000;f.mode=1;
+                auto& c=r.contacts;c.known=true;c.count=1;c.sampled_at=r.at;c.seconds=r.seconds;
+                c.state=c.state_after=100;c.publication=i+1;
+                auto& hit=c.contacts[0];hit.point=m.root_position;hit.normal={0,1,0};
+                hit.identity_valid=hit.static_body=hit.categories_known=hit.owner_known=true;
+                hit.world_group=hit.shape_group=1;hit.surface_revision=2;
+            }
+        }
+        auto& source=rows[5];auto& current=rows[6];
+        auto p=stall?Vec{0,8.39f,.33f}:Vec{0,8.95f,1.22f};
+        auto applied=stall?Vec{0,1.8f,-.574f}:Vec{0,1.6f,-2.38f};
+        source.motion.root_position=p;
+        source.motion.velocity=stall?Vec{.04f,-2.44f,-.1f}:Vec{.04f,1.8f,-3.4f};
+        control_program::AirMotionRequest request{};
+        request.control=17;request.sequence=9;request.step=source.frame.physics_step;
+        request.gravity=11.21f;request.redirect_clear=true;
+        request.face={{0,7.40f,0},{0,0,-1},{1,2,3},{},true};request.face.owner.value=1;
+        bool initialized=stall;
+        switch(fault){
+        case 1:initialized=!stall;break;
+        case 2:request.face.lip=false;break;
+        case 3:request.redirect_clear=false;break;
+        case 4:request.control=16;break;
+        case 5:request.step++;break;
+        case 6:rows[3].frame.owner.rig++;break;
+        case 7:rows[4].frame.physics_step++;break;
+        case 8:source.contacts.known=true;source.contacts.count=1;break;
+        case 9:current.frame.airborne_episode++;break;
+        case 10:applied[2]*=-1;break;
+        case 11:applied[1]=3.5f;break;
+        case 12:p[0]+=.01f;break;
+        case 13:request.face.owner.value=0;break;
+        case 14:request.sequence=0;break;
+        case 15:rows[2].contacts.contacts[0].static_body=false;rows[2].motion.velocity={3,0,0};break;
+        case 16:rows[2].contacts.publication=4;rows[2].motion.velocity[1]=9;break;
+        case 17:rows[2].contacts.contacts[0].surface_revision=3;rows[3].motion.velocity[1]=9;break;
+        case 18:rows[3].contacts.contacts[0].normal={0,.3f,.954f};source.rail_flip=-1;break;
+        }
+        if(!stall && !fault){
+            auto pop=rows;
+            auto& lift=pop[3];auto& near=pop[2];
+            for(auto k:{3,2,1}){
+                auto& row=pop[k];row.frame.state=103;row.frame.flip_id=1;
+                row.frame.selection_generation=7;row.frame.contacts=0x8000;
+                row.contacts.state=row.contacts.state_after=103;
+            }
+            lift.contacts={};lift.motion.velocity[1]=4.29f;
+            const auto valid=[&]{return rd::dropped(pop,current.frame,source.frame,request,p,applied,false)==rd::Drop::static_deck;};
+            check(valid(),"one unloading 103 after two matching wheel publications");
+            near.frame.selection_generation=6;
+            check(!valid(),"no bridging across changed Ollie selection");
+            near.frame.selection_generation=7;
+            lift.contacts.known=true;lift.contacts.count=1;
+            check(!valid(),"an unqualified impact cannot count as unloaded");
+            lift.contacts={};near.contacts={};
+            check(!valid(),"a second gap cancels the flat takeoff");
+        }
+        const auto result=rd::dropped(rows,current.frame,source.frame,request,p,applied,initialized);
+        check(result==(fault?rd::Drop::none:stall?rd::Drop::stationary:rd::Drop::static_deck),
+            "drop needs its own current launch and release evidence");
+    }
+}
+void landing_axle_cases() {
+    for(float hz:{30.f,60.f,120.f})for(float sign:{-1.f,1.f}){
+        namespace pitch=dingosdk::landing_pitch;
+        namespace axle=dingosdk::control_program::landing_axle;
+        dingosdk::control_program::AirMotionExecution request{};
+        request.source.step=request.frame.physics_step=1;
+        request.source.seconds=1/hz;
+        request.source.velocity={.03f,2.4f,-1.53f*sign};
+        auto& r=request.request;
+        r.control=17;r.redirect_clear=true;r.gravity=10.86f;r.limits.velocity=.30f;
+        r.face={{0,3.05f,0},{0,0,sign},{1,2,3},{},true};r.face.owner.value=7;
+        const pitch::Vec pos{0,4.57f,-2.4f*sign},v{.03f,3.2f,3.55f*sign};
+        const auto before=axle::early(request,pos,v);
+        check(before[0]==v[0] && before[1]==v[1] && before[2]*sign<v[2]*sign &&
+            std::abs(before[2]-v[2])<=.3f,"only same-step outbound excess is removed");
+        request.frame.physics_step++;
+        check(axle::early(request,pos,v)==v,"normal rebase retains the approved crossing");
+        request.frame.physics_step--;r.face.lip=false;
+        check(axle::early(request,pos,v)==v,"ordinary flight is unchanged");
+        r.face.lip=true;request.source.velocity=v;
+        check(axle::early(request,pos,v)==v,"never add energy to a slow approach");
+    }
+    namespace axle=dingosdk::control_program::landing_axle;
+    using Vec=axle::Vec;
+    for(int stance:{1,-1})for(float pitch:{79.f,88.f})for(int fault=0;fault<=10;++fault) {
+        const float angle=pitch*.01745329252f;
+        const auto s=std::sin(angle),c=std::cos(angle);
+        const auto spin=pitch<88?2.5f:0.f;
+        const auto delta=[&](int sign){return Vec{0,-s*.222f*sign-c*.058f,c*.222f*sign-s*.058f};};
+        const auto r=delta(stance);
+        axle::Sample x{{0,.96f-r[1],.07f-r[2]},{0,-stance*s,stance*c},{spin,0,0}};
+        std::array<Vec,32> v{};
+        v[8]={0,-5+spin*r[2],2.25f-spin*r[1]};
+        for(unsigned i=0;i<4;++i) {
+            const auto q=delta(i<2?stance:-stance);
+            x.wheels[i]={i%2?.0875f:-.0875f,x.center[1]+q[1],x.center[2]+q[2]};
+            v[i]={0,v[8][1]-spin*q[2],v[8][2]+spin*q[1]};
+        }
+        dingosdk::control_program::AirMotionExecution e{};
+        e.request.control=17;e.request.redirect_clear=true;e.redirect=true;
+        e.frame.valid=true;e.frame.airborne=true;e.frame.physics_step=1;e.frame.state=201;
+        e.frame.flip_known=true;e.frame.flip_id=-1;
+        e.request.face={{0,0,0},{0,0,1},{1,2,3},{},true};e.request.face.owner.value=1;
+        e.request.gravity=e.request.face.gravity;
+        e.source={x.wheels[0],v[0],1.f/30,1};
+        if(fault==1)x.spin[0]=-2;
+        if(fault==2)x.wheels[3]=x.wheels[2];
+        if(fault==3)x.center[0]=std::numeric_limits<float>::quiet_NaN();
+        if(fault==4)v[8][0]=1;
+        if(fault==5)e.request.gravity=0;
+        if(fault==6)e.request.face.owner.value=0;
+        if(fault==7)e.redirect_spent=3;
+        if(fault==8)v[3][2]+=1;
+        if(fault==9)e.frame.contacts=1;
+        if(fault==10)e.frame.rail_family=true;
+        const auto saved=v;
+        const bool accepted=axle::stage(e,x.wheels[0],{0,c,s},x,v,32,8);
+        check(accepted==(!fault && (pitch==88 || stance>0)),"axle correction needs two intact trucks and time to turn");
+        if(!accepted)check(v==saved,"a refused axle correction cannot mutate a staged body");
+        else {
+            const auto target=pitch<88?-2.8549f:stance==1?-2.4982f:-2.8479f;
+            for(unsigned i=0;i<v.size();++i)check(std::abs(v[i][2]-saved[i][2]-target)<.001f &&
+                v[i][0]==saved[i][0] && v[i][1]==saved[i][1],"the same bounded change reaches every body");
+        }
+    }
+    dingosdk::control_program::AirMotionExecution e{};
+    e.request.face={{0,3.05f,2.281f},{0,0,1},{1,2,3},{},true};e.request.face.owner.value=1;
+    e.request.gravity=11.27f;e.request.velocity={0,3.2f,3.78f};e.source.position={0,4.57f,0};
+    check(!axle::covers(e,e.source.position,{.54f,2.83f,3.78f}) &&
+        axle::covers(e,e.source.position,{.29f,2.83f,3.78f}),"reject rebase leaving measured lanes before coping");
+}
 void lip_crossing_cases() {
     using namespace dingosdk;
     namespace redirect=control_program::landing_redirect;
@@ -1873,6 +2026,26 @@ void lip_pitch_cases() {
             const float c=std::cos(angle),s=std::sin(angle);
             return Matrix{-sign,0,0,7,0,c,s,8,0,s*sign,-c*sign,9,13,14,15,1};
         };
+        // AC108 near-wall attitudes include both sides of vertical.
+        for(float tilt:{88.25f,89.49f,90.72f,90.82f,92.29f}) {
+            auto physical=basis(tilt*.01745329252f);
+            const auto lip=measured(0);
+            Matrix desired{};
+            const landing_pitch::Vec p{0,4.8f,2.22f},v{0,1.6f,-3.6f};
+            for(unsigned k=0;k<unsigned(hz*.6f);++k) {
+                const float t=float(k)/hz;
+                check(landing_pitch::propose(lip,{0,p[1]+1.6f*t-4.905f*t*t,p[2]-3.6f*t},
+                    {0,1.6f-9.81f*t,-3.6f},physical,physical,1/hz,.65f,desired) &&
+                    error(physical,desired)<=7.f/hz+.00002f && sign*desired[0]<-.999f &&
+                    (physical[5]>.12f || physical[6]<0 || desired[5]>physical[5]),
+                    "near-vertical launch unwinds up through level preserving stance");
+                physical=desired;
+            }
+            check(sign*physical[9]<-.90f,"measured initial tilt can reach downhill attitude");
+            check(!landing_pitch::propose(lip,p,v,basis(1.7f),basis(1.7f),1/hz,.65f,desired) &&
+                  !landing_pitch::propose(lip,{0,3.7f,-.10f},{0,-4,-3.3f},basis(1.6f),basis(1.6f),1/hz,.65f,desired),
+                "no late or inverted recovery");
+        }
         // The crossing correction is gated by the real board angle at
         // height, before the wheels reach the wall. Model a solver that
         // consumes only a fraction of each request, including after a grab.
@@ -5801,6 +5974,8 @@ int main(){
     lip_wheel_cases();
     landing_redirect_cases(false);
     landing_redirect_cases(true);
+    drop_authority_cases();
+    landing_axle_cases();
     lip_crossing_cases();
     for(unsigned i=1;i<=11;++i)landing_redirect_cases(true,i);
     air_stick_cases();

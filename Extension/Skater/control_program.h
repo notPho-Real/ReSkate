@@ -295,7 +295,7 @@ struct AirMotionRequest {
 // pose, raw shape or normal crosses the public request/receipt boundary.
 using PitchWriter=bool (*)(const skater_control::Frame&,const landing_pitch::Face&,void*) noexcept;
 enum class PitchPass { prepare,drive };
-struct PitchTrace {std::uint64_t sequence{};const char* reason{"authority"};};
+struct PitchTrace {std::uint64_t sequence{};const char* reason{"authority"};std::uint64_t step{};const char* redirect{"inactive"};};
 bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
     PitchPass pass,PitchWriter writer,void* user,PitchTrace* trace=nullptr) noexcept;
