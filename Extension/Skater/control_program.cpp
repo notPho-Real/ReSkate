@@ -1,4 +1,5 @@
 #include "control_program.h"
+#include "landing_rollout.h"
 #include "control_observer.h"
 #include "contact_motion_receipt.h"
 #include "native_flip.h"
@@ -102,9 +103,13 @@ Status progress{};
 std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
 PreparedMotionParameters prepared_parameters{};
-enum class MotionBoundary { velocity,preparation };
+enum class MotionBoundary { velocity,preparation,rollout };
+bool rollout_available{};
 MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
+std::atomic<std::uintptr_t> pitch_rig{};
+AirMotionRequest pitch_request{};
+std::uint64_t pitch_step{};
 std::uint64_t last_air_motion_sequence{};
 std::atomic<bool> resistance_active{};
 ResistanceExecution resistance_lease{};
@@ -669,7 +674,8 @@ void clear_locked(const char* why="native input was released") noexcept {
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
+    pitch_rig.store(0,std::memory_order_release);
+    air_motion={};air_receipt={};rollout_available=false;last_air_motion_sequence=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
@@ -1184,7 +1190,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     balance.reset();balance_until=0;balance_entry_direction=0;balance_handoff=false;pending_balance={};
     support_turn_until=support_turn_sequence=0;support_turn_control=18;reserved_turn={};balance_input={};
     air_motion_pending.store(false,std::memory_order_release);
-    air_motion={};air_receipt={};last_air_motion_sequence=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
+    pitch_rig.store(0,std::memory_order_release);
+    air_motion={};air_receipt={};rollout_available=false;last_air_motion_sequence=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -1520,7 +1527,8 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     // Authority reads, velocity requests and execution still require exclusive motion.
     if(gesture_owns_motion() && (check!=MotionCheck::contact_submission ||
        !handoff_contact_pop(request,observed.action,now)))return "native gesture still owns motion";
-    air_motion={source->frame,copied,request};motion_boundary=boundary;
+    pitch_rig.store(0,std::memory_order_release);
+    air_motion={source->frame,copied,request};motion_boundary=boundary;rollout_available=false;
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
     air_motion_pending.store(true,std::memory_order_release);
@@ -1530,6 +1538,33 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
 std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
     std::lock_guard lock(mutex);
     return queue_motion_locked(owner,request,MotionBoundary::velocity,now);
+}
+std::string queue_rollout(std::string_view owner,const Binding& binding,std::uint64_t sequence,
+        std::uint64_t landing,const std::array<float,3>& normal,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !contact_subscription || !rollout_available ||
+       air_motion_pending.load(std::memory_order_relaxed) || !sequence || air_receipt.sequence!=sequence ||
+       air_receipt.state!=AirMotionReceipt::State::submitted || now<air_receipt.at ||
+       now-air_receipt.at>3000 || now>UINT64_MAX-200)return "no submitted flight";
+    NoBailSkater current_owner{};
+    const auto observed=frame(now,current_owner);
+    const auto rows=physics_history.events();
+    constexpr std::uint32_t conflicts=0xf330u;
+    if(!motion_authority_locked(binding,conflicts,observed.action,current_owner,now) ||
+       rows.empty() || rows.back().frame!=observed.action)return "flight owner changed";
+    // Contact publication may follow the first truck observation. The actual
+    // writer below must still witness the static face before adding speed.
+    if(!landing_rollout::plan(rows,air_receipt.frame,landing,normal,now,false))
+        return "unverified landing or approach";
+    rollout_available=false;
+    motion_boundary=MotionBoundary::rollout;
+    air_motion={};
+    air_motion.frame=air_receipt.frame;
+    air_motion.request={binding,17,sequence,landing,now+200,{},0,{},conflicts};
+    air_motion.rollout.axis=normal;
+    air_receipt={AirMotionReceipt::State::pending,sequence,now,observed.action,{}};
+    air_motion_pending.store(true,std::memory_order_release);
+    return {};
 }
 std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,
         const PreparedMotionParameters& parameters,std::uint64_t now) {
@@ -1558,7 +1593,38 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!air_motion_pending.load(std::memory_order_acquire))return;
     std::lock_guard lock(mutex);
     if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core ||
-       motion_boundary!=MotionBoundary::velocity)return;
+       motion_boundary==MotionBoundary::preparation)return;
+    if(motion_boundary==MotionBoundary::rollout) {
+        const auto& request=air_motion.request;
+        NoBailSkater observed_owner{};
+        const auto current=frame(now,observed_owner).action;
+        const auto rows=physics_history.events();
+        const auto retire=[&] {
+            air_motion_pending.store(false,std::memory_order_release);
+            air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
+            air_motion={};
+        };
+        if(!writer || now>=request.valid_until || rows.empty() || rows.back().frame!=current ||
+           !motion_authority_locked(request.binding,request.cancel_controls,current,observed_owner,now) ||
+           !landing_rollout::riding(current)) {retire();return;}
+        const auto& latest=rows.back();
+        const auto& motion=latest.motion;
+        if(!motion.known || !motion.root_known || !landing_rollout::aligned(motion.velocity,
+             air_motion.rollout.axis,.90f*landing_rollout::horizontal(air_motion.rollout.axis))) {retire();return;}
+        if(current.contacts!=0xc000 || motion.board_up[1]<.98f || std::abs(motion.velocity[1])>.55f)return;
+        const auto plan=landing_rollout::plan(rows,air_motion.frame,request.step,
+            air_motion.rollout.axis,now);
+        if(!plan)return;
+        AirMotionExecution execution=air_motion;
+        execution.frame=current;execution.rollout=*plan;
+        execution.source={motion.root_position,motion.velocity,latest.seconds,current.physics_step};
+        retire(); // One physical attempt, even if writing fails.
+        std::array<float,3> result{};
+        if(!landing_rollout::delta(*plan,motion.velocity) || !writer(execution,result) ||
+           !std::all_of(result.begin(),result.end(),[](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
+        air_receipt={AirMotionReceipt::State::submitted,execution.request.sequence,now,current,result};
+        return;
+    }
     const auto pending=air_motion;
     // One attempt only. Failure and partial native publication never rearm the
     // original input, and a later caller cannot reuse its geometry deadline.
@@ -1572,6 +1638,37 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!writer(execution,applied) || !std::all_of(applied.begin(),applied.end(),
         [](float v){return std::isfinite(v) && std::abs(v)<1000;}))return;
     air_receipt={AirMotionReceipt::State::submitted,pending.request.sequence,now,observed.action,applied};
+    rollout_available=pending.request.control==17;
+    if(pending.request.control==17 &&
+       landing_pitch::approaching(pending.request.face,pending.source.position,applied,true)) {
+        pitch_request=pending.request;pitch_step=0;
+        pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
+    }
+}
+bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
+        PitchWriter writer,void* user) noexcept {
+    if(!rig || pitch_rig.load(std::memory_order_acquire)!=rig)return false;
+    // Native motion can be called while another writer owns the program.
+    // Never wait on that writer from a physics callback.
+    std::unique_lock lock(mutex,std::try_to_lock);
+    if(!lock.owns_lock() || pitch_rig.load(std::memory_order_relaxed)!=rig || !writer ||
+       pitch_request.binding.owner.context!=context)return false;
+    const auto retire=[] {pitch_rig.store(0,std::memory_order_release);return false;};
+    if(air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
+       now<air_receipt.at || now-air_receipt.at>1500 || air_motion_pending.load(std::memory_order_relaxed))
+        return retire();
+    NoBailSkater owner{};
+    const auto current=frame(now,owner).action;
+    if(!current.valid)return false;
+    const auto& press=presses.get(17);
+    if(press.owner!=1 || press.press.sequence!=pitch_request.sequence ||
+       !same_air_motion(air_receipt.frame,current,true) ||
+       !motion_authority_locked(pitch_request.binding,pitch_request.cancel_controls&~(1u<<17),current,owner,now))
+        return retire();
+    if(current.physics_step<=pitch_step)return false;
+    if(!writer(current,pitch_request.face,user))return false;
+    pitch_step=current.physics_step;
+    return true;
 }
 void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
         std::uint64_t now,PreparedMotionWriter writer,void* user) noexcept {

@@ -1412,13 +1412,15 @@ public:
     virtual control_clearance::Result input_program_clearance(std::string_view,
         const control_clearance::Request&,unsigned,unsigned) { return {}; }
     struct InputAirMotion {
-        enum class Operation {submit,poll,cancel};
+        enum class Operation {submit,poll,cancel,rollout};
         Operation operation{Operation::cancel};
         std::uint64_t ticket{};
         std::array<float,3> velocity{};
         float gravity{};
         body_motion::Limits limits{};
         std::uint32_t cancel_controls{};
+        std::uint64_t landing{};
+        std::array<float,3> normal{};
     };
     // The ticket names a completed query owned by this same input session.
     // A submitted receipt confirms native publication, not physical adoption.

@@ -38,6 +38,7 @@
 #include "native_trajectory.h"
 #include "native_body_motion.h"
 #include "control_program.h"
+#include "landing_rollout.h"
 #include "prepared_contact_motion.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
@@ -2199,6 +2200,7 @@ void apply_plugin_velocity(std::uintptr_t core) noexcept {
         v.pending.store(false, std::memory_order_release);
     } catch (...) {}
 }
+bool rollout_conflict(std::uint64_t now) noexcept;
 // Fixed native executor for the input program's bounded AIR request. It runs
 // only from the existing post-velocity-update callback below, never from Lua.
 bool apply_input_air_motion(const control_program::AirMotionExecution& execution,
@@ -2230,6 +2232,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         SourceReader reader;
         source_require(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport)==0,
             "Native flight yields to teleport.");
+        source_require(!bodies.parts.empty() && bodies.parts.size()<=32,"Invalid native motion body count.");
         std::array<std::array<float,3>,32> velocities{},spins{};
         std::array<std::uint32_t,32> flags{};
         for(std::size_t i=0;i<bodies.parts.size();++i) {
@@ -2239,6 +2242,26 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         }
         const auto position=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
             addr::skater_body::body_transform_offset+12*sizeof(float));
+        if(execution.rollout.target>0) {
+            source_require(session_boosts_allowed() && !competition_stock_physics() &&
+                !arcade_mode::enabled() && !state.trial.debug.forward_velocity.valid &&
+                !state.trial.debug.revert_boost && !rollout_conflict(now) &&
+                simulation_time::same_step(bodies.seconds,execution.frame.physics_seconds) &&
+                control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
+                "Landing velocity, ownership or writer changed.");
+            NoBailSkater checked{};
+            const auto live=control_observer::sample(checked);
+            const auto current=control_observer::correlate(GetTickCount64(),checked,live);
+            source_require(checked==owner && current==execution.frame &&
+                GetTickCount64()<execution.request.valid_until && !multiplayer_session_active() &&
+                session_boosts_allowed() && !competition_stock_physics() && !rollout_conflict(GetTickCount64()),
+                "Landing contact changed before publication.");
+            reader.verify();
+            native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
+                [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
+            applied=velocities[0];
+            return true;
+        }
         const auto rebased=body_motion::rebase(execution.source,
             {position,velocities[0],bodies.seconds,execution.frame.physics_step},
             execution.request.velocity,execution.request.gravity,execution.request.limits);
@@ -2716,6 +2739,17 @@ struct TransitionRun {
     TransitionReport now;
 };
 TransitionRun& transition_run() { static auto* value = new TransitionRun; return *value; }
+bool rollout_conflict(std::uint64_t now) noexcept {
+    const auto& push=push_speed();
+    const auto& pump=pump_power();
+    const auto& boost=revert_boost();
+    return plugin_velocity().pending.load(std::memory_order_acquire) ||
+        now<plugin_flight().expires.load(std::memory_order_acquire) ||
+        (now<push.plugin_expires.load(std::memory_order_acquire) && push.plugin.load()>0) ||
+        (now<pump.expires.load(std::memory_order_acquire) && pump.factor.load()!=1) ||
+        (now<boost.expires.load(std::memory_order_acquire) && boost.strength.load()>0) ||
+        transition_run().phase!=0;
+}
 void trainer_transition(std::uintptr_t core) noexcept {
     auto& r = transition_run();
     if (GetTickCount64() >= r.expires.load(std::memory_order_acquire)) {
@@ -3016,6 +3050,58 @@ void noclip_physics_update(std::uintptr_t core) {
     arcade_wallplant_hold_step(core);
     retained_phase(4,"after_reconstruction");
 }
+// Scoped to a submitted RT flight. Only propose a basis to the existing
+// physical drive, never publish a body, pose, translation or contact here.
+struct LandingDrive {
+    const std::array<float,16>* supplied;
+    std::array<float,16>& target;
+};
+bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
+    try {
+        auto& drive=*static_cast<LandingDrive*>(opaque);
+        auto& state=source_state();
+        const auto& identity=push_speed();
+        const auto now=GetTickCount64();
+        if(!drive.supplied || now>=identity.expires.load(std::memory_order_acquire) ||
+           arcade_mode::enabled() || multiplayer_session_active() || rollout_conflict(now) ||
+           state.trial.debug.forward_velocity.valid || state.trial.debug.revert_boost)return false;
+        const auto client=identity.client.load(std::memory_order_relaxed);
+        const auto entity=identity.entity.load(std::memory_order_relaxed);
+        const auto& key=frame.owner;
+        NoBailSkater owner{};
+        if(!no_bail_skater(owner) || key!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} ||
+           state.trial.base!=key.base || entity!=key.entity)return false;
+        const auto bodies=debug_noclip_bodies(key.base,client,entity);
+        if(bodies.core!=key.core || bodies.rig_wrapper!=key.rig || bodies.context!=key.context ||
+           bodies.parts.empty() || bodies.offboard || bodies.wipeout ||
+           !simulation_time::same_step(bodies.seconds,frame.physics_seconds))return false;
+        SourceReader reader;
+        if(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport))return false;
+        const auto root=bodies.parts[addr::skater_state::board_root_body];
+        const auto velocity=reader.value<std::array<float,3>>(root,addr::skater_state::body_velocity_offset);
+        const auto position=reader.value<std::array<float,3>>(root,addr::skater_body::body_transform_offset+12*sizeof(float));
+        if(!landing_pitch::approaching(face,position,velocity,false))return false;
+        std::array<float,16> supplied{},proposed{};
+        if(!reader.raw(reinterpret_cast<std::uintptr_t>(drive.supplied),supplied.data(),sizeof(supplied)) ||
+           !valid_flight_transform(supplied))return false;
+        const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
+        float available{},travel{};
+        if(physical.root_body!=root ||
+           !game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,
+                physical.reference_spin,available,travel) ||
+           !landing_pitch::propose(face,position,velocity,physical.actual,supplied,bodies.seconds,available,proposed) ||
+           !valid_flight_transform(proposed))return false;
+        surface_probe::OwnerStamp stamp{};
+        if(!native_contacts::detail::static_world_owner(face.shape,stamp) || stamp!=face.owner)return false;
+        NoBailSkater checked{};
+        const auto live=control_observer::sample(checked);
+        if(checked!=owner || control_observer::correlate(GetTickCount64(),checked,live)!=frame ||
+           multiplayer_session_active() || competition_stock_physics() || rollout_conflict(GetTickCount64()))return false;
+        reader.verify();
+        drive.target=proposed;
+        return true;
+    }catch(...) {return false;}
+}
 bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::array<float,16>& target) noexcept {
     if(competition_stock_physics())return false;
@@ -3038,6 +3124,8 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     if (!debug.noclip && !debug.park_editor && !debug.offboard_up_velocity.valid) {
         try { if (arcade_air_target(rig, context, supplied, target)) return true; }
         catch (...) { arcade_air().ready_until.store(0, std::memory_order_release); }
+        LandingDrive drive{supplied,target};
+        if(control_program::execute_landing_pitch(rig,context,hold_now,landing_drive,&drive))return true;
     }
     auto& boost = debug.offboard_up_velocity;
     if (!debug.noclip && boost.valid && boost.applied) {

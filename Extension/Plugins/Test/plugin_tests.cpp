@@ -1325,7 +1325,7 @@ struct FakeGame final : Game {
     std::optional<dingosdk::control_program::AirMotionReceipt> input_air_motion(
             std::string_view owner,const InputAirMotion& request) override {
         ++input_air_calls;input_air_owner=owner;
-        if(request.operation==InputAirMotion::Operation::submit)input_air_request=request;
+        if(request.operation==InputAirMotion::Operation::submit || request.operation==InputAirMotion::Operation::rollout)input_air_request=request;
         return input_air_result;
     }
     unsigned input_contact_calls{};
@@ -7670,7 +7670,7 @@ void plugins_query_owned_clearance() {
             local rays={}
             for i=1,72 do rays[i]={from={i,3,0},to={i+.1,3.1,0}} end
             return {operation="begin",session="9007199254740993",epoch="2",control=17,
-                sequence="18446744073709551615",step="42",valid_until=1234,rays=rays}
+                sequence="18446744073709551615",step="42",valid_until=1234,rays=rays,landing={1,2,3}}
         end
     )";
     const auto permissions=R"("input.write","skater.control","input","skater.read","world.raycast","world.physics.observe")";
@@ -7694,6 +7694,12 @@ void plugins_query_owned_clearance() {
             function(d) d.valid_until="1234" end,
             function(d) d.valid_until=0 end,
             function(d) d.rays={} end,
+            function(d) d.control=16 end,
+            function(d) d.landing={0,1} end,
+            function(d) d.landing={0,1,2,3} end,
+            function(d) d.landing={0,1,math.huge} end,
+            function(d) d.landing={0,0/0,1} end,
+            function(d) d.landing={100001,0,1} end,
             function(d) for i=73,129 do d.rays[i]=d.rays[1] end end,
             function(d) d.rays[72].to=d.rays[72].from end,
             function(d) d.rays[1].to={2000,3,0} end,
@@ -7709,6 +7715,7 @@ void plugins_query_owned_clearance() {
     check(environment.fake.input_clearance_calls==6 && environment.fake.input_clearance_owner=="query_owner" &&
         environment.fake.input_clearance_request.session==9007199254740993ULL &&
         environment.fake.input_clearance_request.sequence==UINT64_MAX &&
+        environment.fake.input_clearance_request.landing==std::array<float,3>{1,2,3} &&
         environment.fake.input_clearance_request.rays.size()==72,
         "clearance keeps exact session/input identities and the whole footprint behind the sandbox");
     const auto& budgets=environment.fake.input_clearance_budgets;
@@ -7810,10 +7817,32 @@ void plugins_request_owned_air_motion() {
             assert(not pcall(reskate.input.program_air_motion,request()))
             assert(not pcall(reskate.input.program_air_motion,{operation="poll",ticket="1"}))
             assert(not pcall(reskate.input.program_air_motion,nil))
+            assert(not pcall(reskate.input.program_air_motion,{operation="rollout",ticket="1",step="42",normal={.6,.8,0}}))
         )",missing)});
         running(host,"denied_motion",environment);
     }
     check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
+    host.apply({script("landing_motion",R"(
+        local function rollout()
+            return {operation="rollout",ticket="9007199254740993",step="9007199254740995",normal={0,.8,-.6}}
+        end
+        local r=reskate.input.program_air_motion(rollout())
+        assert(r.status=="pending" and r.ticket=="9007199254740993" and r.sequence=="18446744073709551615")
+        for _,change in {
+            function(d) d.ticket="0" end, function(d) d.step=42 end, function(d) d.step="0" end,
+            function(d) d.normal={0,1,0} end, function(d) d.normal={0,0,-1} end,
+            function(d) d.normal={0,.8} end, function(d) d.normal={0,.8,0/0} end,
+            function(d) d.normal={0,.8,math.huge} end, function(d) d.normal={0,.8,1} end
+        } do
+            local d=rollout();change(d);assert(not pcall(reskate.input.program_air_motion,d))
+        end
+    )",permissions)});
+    running(host,"landing_motion",environment);
+    check(environment.fake.input_air_calls==4 && environment.fake.input_air_owner=="landing_motion" &&
+        environment.fake.input_air_request.landing==9007199254740995ULL &&
+        environment.fake.input_air_request.normal==std::array<float,3>{0,.8f,-.6f} &&
+        environment.fake.input_air_request.velocity==std::array<float,3>{},
+        "rollout preserves exact ticket, landing identity and normal without accepting a velocity");
     receipt.state=Receipt::State::submitted;receipt.frame.valid=true;receipt.frame.physics_step=42;
     receipt.velocity={4,-2,6};environment.fake.input_air_result=receipt;
     host.apply({script("submitted_motion",request+R"(

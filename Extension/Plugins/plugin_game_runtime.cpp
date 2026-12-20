@@ -1573,6 +1573,7 @@ public:
             next.plugin=plugin;next.binding=*binding;next.frame=press->current;
             next.control=request.control;next.sequence=request.sequence;next.deadline=request.valid_until;
             next.count=static_cast<unsigned>(request.rays.size());
+            if(request.control==17)next.landing={request.landing,request.valid_until};
             std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
             for(unsigned i=0;i<next.count;++i)rays[i]={request.rays[i].from,request.rays[i].to};
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
@@ -1591,7 +1592,7 @@ public:
         }
         body_query::Budget budget{body_query::native_cast_limit-native_allowance};
         unsigned rays_remaining=ray_allowance;
-        const bool accepted=local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays_remaining);
+        const bool accepted=local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays_remaining,&query.landing);
         result.native_casts=budget.used-(body_query::native_cast_limit-native_allowance);
         result.rays=ray_allowance-rays_remaining;
         // Reconfiguration, focus loss or owner replacement during a read revokes
@@ -1619,9 +1620,12 @@ public:
         }
         const auto binding=control_program::binding(plugin,now);
         if(!binding)return std::nullopt;
-        if(request.operation==Operation::poll) {
+        if(request.operation==Operation::poll || request.operation==Operation::rollout) {
             if(!motion_receipt_ || motion_receipt_->plugin!=plugin ||
                motion_receipt_->ticket!=request.ticket || motion_receipt_->binding!=*binding)return std::nullopt;
+            if(request.operation==Operation::rollout &&
+               !control_program::queue_rollout(plugin,*binding,motion_receipt_->sequence,
+                    request.landing,request.normal,now).empty())return std::nullopt;
             const auto receipt=control_program::air_motion_receipt(plugin);
             if(!receipt || receipt->sequence!=motion_receipt_->sequence)return std::nullopt;
             return receipt;
@@ -1645,6 +1649,8 @@ public:
         control_program::AirMotionRequest native{query.binding,query.control,query.sequence,
             query.frame.physics_step,query.deadline,request.velocity,request.gravity,
             request.limits,request.cancel_controls};
+        const auto& face=query.landing.face;
+        native.face={face.point,face.normal,face.body,face.world_owner};
         if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);
@@ -3271,6 +3277,7 @@ private:
         control_program::Binding binding{};
         skater_control::Frame frame{};
         local_surface_scope::Clearance batch;
+        local_surface_scope::LandingProbe landing{};
         std::uint64_t ticket{},sequence{},deadline{};
         unsigned control{},count{};
     };

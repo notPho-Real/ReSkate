@@ -4,8 +4,20 @@ Experimental generic SDK interface: `reskate.input.program_air_motion`.
 
 Required permissions: `input.write`, `skater.control`, `input`, `skater.read`,
 `world.raycast`, `world.physics.observe`. Each permission is checked before
-submit, poll or cancellation. No addresses or callable native handles cross
+submit, poll, rollout or cancellation. No addresses or callable native handles cross
 the sandbox boundary.
+
+An RT clearance begin request can include `landing = {x, y, z}` in metres.
+After clearance, one remaining ray can probe 20 cm above to 20 cm below
+that location. The nearest authenticated static hit must agree within 6 cm.
+Only its measured normal can guide the physical drive down a transition.
+The probe shares the current ray and cast budgets. Missing evidence leaves
+the ordinary flight path intact. Level Out omits the hint.
+
+After successful submission, assistance is limited to descending on the
+same unselected flight toward that face. It preserves native position and
+fakie direction. The reference target advances at most 2.5 radians per
+second within the measured angular budget. It gives no landing credit.
 
 A caller first claims an original physical press through the existing input
 journal and completes `input.program_clearance`. Submission accepts that query's
@@ -57,6 +69,36 @@ receipt records historical submission without changing newer motion or landing
 observations. It does not invent an execution sample or treat queueing as a
 completed flight handoff. Native acceptance of this migration remains outstanding.
 
+
+## Optional landing speed recovery
+
+After a submitted right-trigger flight reaches a matched downhill transition,
+the caller may ask once for a grounded rollout on that ticket. Pass the original
+ticket, first wheel-supported riding step and unit slope normal.
+
+```lua
+local receipt, why = reskate.input.program_air_motion({
+    operation = "rollout",
+    ticket = submitted.ticket,
+    step = landing.context.step,
+    normal = landing_normal,
+})
+```
+
+The six motion permissions still apply. Poll with the same ticket. A pending
+request has made no change. The native writer waits up to 200 ms from contact
+for a matching static wheel sample and stable two-truck support. It rejects
+conflicting motion, a new owner or a different flight. A submitted rollout
+reports the resulting velocity and original sequence. It cannot prove the
+next physics step adopted the change, award a trick or consume a new input.
+
+The SDK sets the speed budget from the last two consistent approach samples
+projected across the lip. It can recover losses plus up to 0.65 m/s, bounded
+by 11.5 m/s total across the lip and at most 5 m/s or 90% of existing forward
+speed added in one step. A verified stationary coping launch onto a steep
+face can instead recover up to 80% of the measured drop's gravitational
+speed, capped at 7 m/s. Each body gets the same horizontal component.
+Vertical and lateral motion and angular velocity remain unchanged.
 
 ## Supported turns during an owned balance episode
 

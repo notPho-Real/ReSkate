@@ -509,6 +509,41 @@ void generic_patch_checks() {
         n.generations={1,2,3};n.physics_step=1;n.sampled_at=1000;
         n.airborne=true;n.airborne_episode=1;n.air_departure=1;return c;
     };
+    for(unsigned fault=0;fault<12;++fault) {
+        Fixture f;f.partitioned_ground=true;f.sx=-.75f;
+        f.unknown=f.allow_world_owner=true;
+        const auto c=context(f);const auto original=f.api();
+        surface_probe::Api<Context> api;
+        api.base=original.base;api.surface=original.surface;api.static_world_owner=original.static_world_owner;
+        api.picking={original.picking.hit_body,original.picking.body_valid,original.picking.body_entity,true};
+        api.user=&f;api.now=original.now;api.read_bytes=original.read_bytes;
+        api.current=[](void* value,const Context& scope)noexcept {
+            const auto& fixture=*static_cast<Fixture*>(value);
+            return !fixture.no_context && scope.world_generation==fixture.live.world_generation;
+        };
+        local_surface_scope::LandingProbe probe;
+        probe.hint=std::array<float,3>{0,0,0};probe.deadline=1100;
+        body_query::Budget budget{};
+        unsigned rays=1;
+        if(fault==1)rays=0;
+        if(fault==2)budget.used=64;
+        if(fault==3)probe.deadline=f.time;
+        if(fault==4)api.static_world_owner=nullptr;
+        if(fault==5)f.bad_normal=true;
+        if(fault==6)f.reversed_normal=true;
+        if(fault==7)f.bad_position=true;
+        if(fault==8)probe.hint=std::array<float,3>{0,.11f,0};
+        if(fault==9)f.changing_world_owner=true;
+        if(fault==10)f.changed_context=true;
+        if(fault==11)f.reject_world_owner=true;
+        probe.sample(api,c,budget,rays);
+        check((probe.face.world_owner.value!=0)==(fault==0),"landing probe requires authentic face and budgets");
+        if(fault==0) {
+            check(std::abs(probe.face.normal[0]-.6f)<.001f && std::abs(probe.face.normal[1]-.8f)<.001f &&
+                !rays && budget.used==1 && f.calls==1,"landing charges its measured cast");
+        }
+        check(f.calls==f.pops && f.calls==f.frees,"landing frees all query allocations");
+    }
     for(float extent:{.2f,24.f*.0254f,1.1f})for(unsigned fault=0;fault<8;++fault) {
         Fixture f;f.wall=true;f.live.phase=SurfaceGeometryPhase::motion_admission;
         const auto c=context(f);const auto original=f.api();

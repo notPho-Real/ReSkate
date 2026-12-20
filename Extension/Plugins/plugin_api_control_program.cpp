@@ -617,6 +617,19 @@ int clearance(lua_State* L) {
             request.rays.resize(count);
             const auto metres=ControlProgramApi::ray_metres(plugin);
             if(!std::isfinite(metres) || metres<=0)luaL_error(L,"ray distance is unavailable");
+            lua_getfield(L,1,"landing");
+            if(!lua_isnil(L,-1)) {
+                if(request.control!=17 || metres<.41f || array_size(L,-1,3,3,"landing")!=3)
+                    luaL_error(L,"landing requires RT and a three-coordinate probe location");
+                auto& landing=request.landing.emplace();
+                for(int axis=0;axis<3;++axis) {
+                    lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+                    const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                    if(!std::isfinite(value) || std::abs(value)>100000)luaL_error(L,"landing is out of range");
+                    landing[static_cast<unsigned>(axis)]=static_cast<float>(value);
+                }
+            }
+            lua_pop(L,1);
             for(std::size_t i=0;i<count;++i) {
                 lua_rawgeti(L,-1,static_cast<int>(i+1));luaL_checktype(L,-1,LUA_TTABLE);
                 for(const auto name:{"from","to"}) {
@@ -701,7 +714,24 @@ int air_motion(lua_State* L) {
                 lua_pop(L,1);
                 if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
             }
-        } else if(operation!="cancel")luaL_error(L,"motion operation is submit, poll or cancel");
+        } else if(operation=="rollout") {
+            request.operation=Operation::rollout;
+            request.ticket=exact_field(L,1,"ticket",true);
+            request.landing=exact_field(L,1,"step",true);
+            lua_getfield(L,1,"normal");
+            array_size(L,-1,3,3,"landing normal");
+            double length_squared=0;
+            for(int axis=0;axis<3;++axis) {
+                lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+                const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                length_squared+=value*value;
+                request.normal[static_cast<unsigned>(axis)]=static_cast<float>(value);
+            }
+            lua_pop(L,1);
+            if(!(std::abs(length_squared-1)<.02 && request.normal[1]>=.05f && request.normal[1]<=.98f))
+                luaL_error(L,"rollout needs an upward unit slope normal");
+            if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
+        } else if(operation!="cancel")luaL_error(L,"motion operation is submit, poll, rollout or cancel");
     }
     const auto receipt=game_of(plugin).input_air_motion(plugin.id(),request);
     if(!receipt)return failed(L,"owned native motion is unavailable");

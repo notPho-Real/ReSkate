@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <vector>
+#include <optional>
 
 namespace dingosdk::control_clearance {
 // Public values only. Tickets are scoped to the caller's original input session;
@@ -14,6 +15,7 @@ struct Request {
     std::uint64_t ticket{},session{},epoch{},sequence{},step{},valid_until{};
     unsigned control{};
     std::vector<Ray> rays;
+    std::optional<std::array<float,3>> landing{}; // Optional probe location only, never a supplied normal.
 };
 enum class State {unavailable,pending,clear,cancelled};
 struct Result {

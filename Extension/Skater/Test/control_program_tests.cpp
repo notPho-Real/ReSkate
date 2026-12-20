@@ -1,5 +1,6 @@
 #include "Extension/Plugins/plugin_camera_binding.h"
 #include "Extension/Skater/control_program.h"
+#include "Extension/Skater/landing_rollout.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/contact_motion_receipt.h"
 #include "Extension/Skater/native_flip.h"
@@ -847,6 +848,197 @@ dingosdk::control_program::PreparedMotionParameters prepared_parameters() {
         result.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};
         result.hold_ms=160;return result;
 }
+void rollout_evidence_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace rollout=program::landing_rollout;
+    using Vec=std::array<float,3>;
+    using History=std::vector<program::PhysicsStep>;
+    const Vec downhill{0,.8f,-.6f};
+    for(unsigned rate:{30u,60u,120u}) {
+        const auto end=3+rate*4/5;
+        History rows(end+1);
+        for(std::size_t i=0;i<rows.size();++i) {
+            auto& row=rows[i];auto& f=row.frame;auto& m=row.motion;
+            f.owner={1,2,3,4,5};f.valid=true;f.owner_generation=3;f.physics_step=i+1;
+            row.seconds=f.physics_seconds=1.f/static_cast<float>(rate);
+            row.at=f.sampled_at=100+i*1000/rate;
+            f.rail_family=i<2;f.airborne=i>=3 && i<end;f.airborne_episode=i>=3?1:0;
+            f.air_departure=i==end?1:0;f.contacts=i==end?0xc000:0;
+            f.state=i<2?401:i==2?701:i==end?100:201;f.mode=f.airborne?2:1;
+            m.known=m.root_known=true;m.board_up={0,1,0};
+            const float t=i<3?0.f:static_cast<float>(i-3)/static_cast<float>(rate);
+            m.root_position={0,i==end?0.f:3.f+.17f*t-4.905f*t*t,-2*t};
+            m.velocity=i<3?Vec{}:i==end?Vec{0,0,-3}:Vec{0,.17f-9.81f*t,-2};
+        }
+        auto& row=rows.back();auto& c=row.contacts;
+        c.known=true;c.publication=7;c.sampled_at=row.at;c.state=c.state_after=100;
+        c.seconds=row.seconds;c.count=1;
+        auto& hit=c.contacts[0];hit.point=row.motion.root_position;hit.normal=downhill;hit.world_group=hit.shape_group=1;
+        hit.categories_known=hit.static_body=hit.identity_valid=true;
+        auto accepted=[&](const History& history){
+            return rollout::plan(history,rows[3].frame,row.frame.physics_step,downhill,row.at);
+        };
+        const auto plan=accepted(rows);
+        check(plan && std::abs(plan->target-.8f*std::sqrt(19.62f*3))<.001f,
+            "confirmed low-speed coping launch can use a bounded fraction of actual drop");
+        for(unsigned fault=0;fault<18;++fault) {
+            auto test=rows;
+            switch(fault) {
+            case 0: test[0].frame.rail_family=false;break;
+            case 1: test[1].motion.root_position[1]=.2f;break;
+            case 2: test[1].motion.velocity[2]=4;break;
+            case 3: test[1].frame.state=406;break;
+            case 4: test[2].frame.state=504;break;
+            case 5: test[5].frame.owner.rig++;break;
+            case 6: test[5].frame.airborne_episode++;break;
+            case 7: test[5].frame.physics_step++;break;
+            case 8: test[5].motion.known=false;break;
+            case 9: test[5].motion.root_position[1]=12;break;
+            case 10: test.back().contacts.contacts[0].normal={0,1,0};break;
+            case 11: test.back().contacts.contacts[0].point[1]=3;break;
+            case 12: test.back().contacts.contacts[0].bone=4;break;
+            case 13: test.back().contacts.contacts[0].static_body=false;break;
+            case 14: test.back().frame.contacts=0;break;
+            case 15: test.back().contacts.state_after=300;break;
+            case 16: test.back().motion.velocity={5,0,-1};break;
+            case 17: test.back().motion.velocity={0,0,5};break;
+            }
+            check(!accepted(test),"invalid coping or descent witness cannot acquire a rollout");
+        }
+        program::AirMotionExecution execution{};
+        execution.frame=row.frame;execution.rollout=*plan;
+        execution.source={row.motion.root_position,row.motion.velocity,row.seconds,row.frame.physics_step};
+        for(unsigned fault=0;fault<9;++fault) {
+            auto trial=execution;std::array<Vec,32> bodies{};bodies[0]=execution.source.velocity;
+            auto position=row.motion.root_position;
+            switch(fault) {
+            case 1: bodies[0][1]=2;break;
+            case 2: bodies[0][2]=-4;break;
+            case 3: bodies[1][0]=std::numeric_limits<float>::quiet_NaN();break;
+            case 4: position[2]=1;break;
+            case 5: trial.frame.airborne=true;break;
+            case 6: trial.frame.contacts=0x8000;break;
+            case 7: trial.frame.state=101;break;
+            case 8: trial.frame.physics_step++;break;
+            }
+            check(rollout::stage(trial,position,bodies,2)==(fault==0),
+                "rollout body staging yields to collisions, missing support and stale observations");
+        }
+    }
+}
+void rollout_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace rollout=program::landing_rollout;
+    using Vec=std::array<float,3>;
+    using Result=program::AirMotionReceipt::State;
+    const Vec downhill{0,.8f,-.6f};
+    const auto submit=+[](const program::AirMotionExecution& launch,Vec& result) noexcept {
+        result=launch.request.velocity;return true;
+    };
+    const auto writer=+[](const program::AirMotionExecution& execution,Vec& result) noexcept {
+        ++air_writer_calls;
+        std::array<Vec,32> bodies{};
+        bodies[0]=execution.source.velocity;bodies[1]={1,2,3};
+        if(!rollout::stage(execution,execution.source.position,bodies,2))return false;
+        result=bodies[0];
+        check(result[0]==execution.source.velocity[0] && result[1]==execution.source.velocity[1] &&
+            bodies[1][0]==1 && bodies[1][1]==2 && std::abs((bodies[1][2]-3)-(result[2]-execution.source.velocity[2]))<.001f,
+            "rollout preserves vertical, lateral and relative body velocity");
+        return air_writer_fault==0;
+    };
+    enum Fault {clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
+        wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
+        released,other,slower,stationary,excessive,interruption,other_flight};
+    for(auto fault:{clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
+        wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
+        released,other,slower,stationary,excessive,interruption,other_flight}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        air_writer_calls=air_writer_fault=0;contact_fixture::value={};
+        auto& f=fixture::observed;
+        f.state=100;f.mode=1;f.airborne=false;f.flip_id=-1;f.contacts=0xc000;f.airborne_episode=0;
+        auto def=definition();def.capture_triggers=3;def.observe_contacts=def.observe_motion=true;
+        check(program::configure("flight",def,100).empty(),"rollout program configures");
+        input::PadOutput pad{};
+        program::observe(0,pad,100,true);
+        fixture::motion_velocity={0,0,fault==stationary?0.f:fault==excessive?-20.f:-9.34f};
+        fixture::step(110,30);fixture::step(143,30);
+        f.state=201;f.mode=2;f.contacts=0;f.airborne=true;f.airborne_episode=1;
+        ++f.action_generation;++f.contact_generation;++f.mode_generation;
+        fixture::motion_velocity={0,3,-3};fixture::step(176,30);
+        pad.right_trigger=255;program::observe(0,pad,180,true);
+        const auto edge=program::press("flight",17,0,false,180);
+        check(edge && program::press("flight",17,edge->sequence,true,180)->claimed,"rollout original trigger");
+        auto owner=*program::binding("flight",180);
+        program::AirMotionRequest request{owner,17,edge->sequence,f.physics_step,216,{0,3,-3},9,
+            {.05f,.00001f,.3f,.25f},0x2000};
+        if(fault!=missing_claim) {
+            check(program::queue_air_motion("flight",request,180).empty(),"rollout launch queues");
+            program::execute_air_motion(3,181,submit);
+            check(program::air_motion_receipt("flight")->state==Result::submitted,"rollout needs submitted flight");
+        }
+        pad.right_trigger=0;
+        fixture::motion_velocity={0,-4,-3};
+        if(fault==interruption){f.state=401;f.rail_family=true;}
+        fixture::step(209,30);program::observe(0,pad,211,true);
+        f.rail_family=false;
+        if(fault==other_flight)++f.airborne_episode;
+        f.state=201;fixture::step(242,30);
+        f.state=100;f.mode=1;f.airborne=false;f.contacts=0xc000;
+        ++f.action_generation;++f.contact_generation;++f.mode_generation;++f.air_departure;
+        if(fault==flight)++f.air_departure;
+        fixture::motion_velocity={.1f,-.8f,-5.6f};
+        if(fault==backwards)fixture::motion_velocity[2]=5.6f;
+        if(fault==sideways)fixture::motion_velocity[0]=9;
+        auto& sample=contact_fixture::value;
+        sample.known=fault!=missing_slope && fault!=delayed;sample.publication=7;
+        sample.state=sample.state_after=100;sample.seconds=1.f/30;sample.count=1;sample.sampled_at=275;
+        auto& hit=sample.contacts[0];
+        hit.identity_valid=hit.categories_known=true;hit.static_body=fault!=moving;
+        hit.shape_group=hit.world_group=1;hit.point={44,55,66};
+        hit.normal=fault==flat?Vec{0,1,0}:fault==wrong_slope?Vec{0,.8f,.6f}:downhill;
+        fixture::step(275,30);program::observe(0,pad,276,true);
+        const auto landing=f.physics_step;
+        if(fault==binding)++owner.session;
+        const auto queued=program::queue_rollout(fault==foreign?"other":"flight",owner,edge->sequence,
+            fault==contact?landing-1:landing,downhill,fault==late?482:277);
+        const bool accepted=fault!=foreign && fault!=missing_claim && fault!=binding &&
+            fault!=flight && fault!=contact && fault!=late && fault!=backwards && fault!=sideways &&
+            fault!=stationary && fault!=interruption && fault!=other_flight;
+        check(queued.empty()==accepted,"rollout submission requires the exact flight and approach");
+        if(!accepted)continue;
+        check(!program::queue_rollout("flight",owner,edge->sequence,landing,downhill,278).empty(),
+            "no second request on a pending landing");
+        program::execute_air_motion(3,279,writer);
+        check(!air_writer_calls,"no addition while descending");
+        fixture::motion_velocity={.1f,.05f,fault==slower?-10.f:-5.6f};
+        if(fault==changed)f.state=101;
+        if(fault==second)f.contacts=0x4000;
+        if(fault==other)++f.airborne_episode;
+        if(fault==refused)air_writer_fault=1;
+        if(fault==delayed)sample.known=true;
+        sample.sampled_at=308;++sample.publication;
+        fixture::step(308,30);program::observe(0,pad,309,true);
+        if(fault==menu)program::tick(310,false);
+        if(fault==neutral)program::observe(0,std::nullopt,310,true);
+        if(fault==follow)program::execute_air_motion(99,310,writer);
+        if(fault==released)program::cancel_air_motion("flight",310);
+        program::execute_air_motion(3,fault==expired?510:311,writer);
+        auto receipt=program::air_motion_receipt("flight");
+        const bool success=fault==clean || fault==follow || fault==delayed || fault==excessive;
+        check(bool(receipt && receipt->state==Result::submitted)==success,"single supported rollout only");
+        if(success)check(std::abs(receipt->velocity[2]+(fault==excessive?10.6f:9.99f))<.01f,
+            "restore measured approach plus a small capped pump");
+        program::execute_air_motion(3,313,writer);
+        check(air_writer_calls==unsigned(success || fault==refused),"one attempt even after writer refusal");
+        check(!program::queue_rollout("flight",owner,edge->sequence,landing,downhill,314).empty(),
+            "the same flight cannot buy another rollout");
+    }
+    program::cancel_all();contact_fixture::value={};air_writer_fault=0;
+}
 void air_motion_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -871,6 +1063,67 @@ void air_motion_cases() {
         return program::AirMotionRequest{*bound,17,edge->sequence,2,160,{5,3,6},9,
             {.05f,.00001f,.3f,.25f},0x2000};
     };
+    landing_pitch::Face face{{46,54,68.4f},{.48f,.6f,.64f},{1,2,3},{}};
+    face.owner.value=8;
+    for(unsigned fault=0;fault<13;++fault) {
+        auto request=prepare();air_writer_fault=0;
+        request.face=face;
+        if(fault==1)request.face.owner={};
+        if(fault==2)request.face.normal={0,1,0};
+        if(fault==3)request.face.normal={-.48f,.6f,-.64f};
+        if(fault==4)request.face.point[0]+=5;
+        if(fault==5)air_writer_fault=1;
+        check(program::queue_air_motion("flight",request,120).empty(),"pitch query queues original velocity");
+        unsigned calls{};
+        const auto pitch=[&](std::uint64_t now,std::uintptr_t rig=5) {
+            return program::execute_landing_pitch(rig,4,now,[](const skater_control::Frame&,
+                    const landing_pitch::Face& measured,void* context) noexcept {
+                ++*static_cast<unsigned*>(context);return measured.owner.value==8;
+            },&calls);
+        };
+        check(!pitch(122),"query cannot orient before native flight submission");
+        program::execute_air_motion(3,125,air_writer);
+        check(!pitch(126,6),"a different skater cannot consume a landing");
+        if(fault==6)program::release("flight");
+        if(fault==7)fixture::observed.contacts=0xc000;
+        if(fault==8)fixture::observed.flip_id=3;
+        if(fault==9)++fixture::observed.airborne_episode;
+        if(fault==10) {program::observe(0,neutral,126,true);program::observe(0,trigger,127,true);}
+        if(fault==11)fixture::actor_permitted=false;
+        const bool accepted=pitch(fault==12?1626:128);
+        check(accepted==(fault==0) && calls==(fault==0?1u:0u) && !pitch(129),
+            "pitch requires exact measured RT flight and survives at most once per physical step");
+        fixture::actor_permitted=true;
+    }
+    for(float sign:{-1.f,1.f})for(float rate:{30.f,60.f,120.f}) {
+        using namespace game::orientation_target;
+        Matrix supplied{sign,0,0,7,0,1,0,8,0,0,sign,9,21,22,23,1};
+        auto current=supplied;
+        const landing_pitch::Vec pos{45,55,67},velocity{4,-6,5};
+        for(unsigned i=0;i<unsigned(rate);++i) {
+            Matrix out{};
+            check(landing_pitch::propose(face,pos,velocity,current,supplied,1/rate,1.45f,out) &&
+                basis_valid(out) && out[3]==7 && out[7]==8 && out[11]==9 &&
+                out[12]==21 && out[13]==22 && out[14]==23 && out[15]==1,
+                "pitch preserves all native translation and SIMD lanes");
+            const auto q=quaternion(compose_basis(inverse_basis(current),out));
+            check(2*std::acos(std::clamp(q[3],0.,1.))<=2.5/rate+.00001,"bounded per-step pitch");
+            current=out;
+        }
+        check(std::abs(current[9]+.8f*sign)<.001f && std::abs(current[8]-.36f*sign)<.001f &&
+            std::abs(current[10]-.48f*sign)<.001f && std::abs(current[5]-.6f)<.001f,
+            "turns downhill on an oblique face while preserving regular and fakie travel");
+        Matrix out{},leading{};
+        check(interpolate(supplied,current,.35,leading) &&
+            landing_pitch::propose(face,pos,velocity,supplied,leading,1/rate,1.45f,out) &&
+            error(out,current)<error(leading,current) && error(out,leading)<=2.5f/rate+.0001f,
+            "a faster native turn keeps its progress plus one bounded pitch correction");
+        check(!landing_pitch::propose(face,pos,{4,1,5},current,supplied,1/rate,1.45f,out) &&
+            !landing_pitch::propose(face,pos,{4,-1,-5},current,supplied,1/rate,1.45f,out) &&
+            !landing_pitch::propose(face,pos,velocity,current,supplied,1/rate,.1f,out) &&
+            !landing_pitch::propose(face,{42,58,72},velocity,current,supplied,1/rate,1.45f,out),
+            "rising, cross-ramp, expired orientation budget and off-path samples stay native");
+    }
     // A physical hold will reuse this controller authority across its own
     // independently validated contact return. Transport never invents an action.
     for(unsigned fault=0;fault<14;++fault) {
@@ -4407,6 +4660,8 @@ int main(){
         }
     }
     program::cancel_all();
+    rollout_evidence_cases();
+    rollout_cases();
     air_motion_cases();
     prepared_pop_handoff_cases();
     prepared_followup_cases();

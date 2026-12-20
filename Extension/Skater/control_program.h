@@ -1,4 +1,5 @@
 #pragma once
+#include "landing_pitch.h"
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Input/physical_controls.h"
 #include "Engine/Game/Input/event_journal.h"
@@ -287,7 +288,13 @@ struct AirMotionRequest {
     float gravity{};
     body_motion::Limits limits{};
     std::uint32_t cancel_controls{};
+    landing_pitch::Face face{};
 };
+// Only the existing native physical target callback consumes this. No script
+// pose, raw shape or normal crosses the public request/receipt boundary.
+using PitchWriter=bool (*)(const skater_control::Frame&,const landing_pitch::Face&,void*) noexcept;
+bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
+    PitchWriter writer,void* user) noexcept;
 struct AirMotionReceipt {
     enum class State { none,pending,submitted,refused };
     State state{};
@@ -325,10 +332,17 @@ std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexc
 // Revocation never restores the original input claim or permits its replay.
 // A foreign owner cannot cancel another plugin's queued transaction.
 void cancel_air_motion(std::string_view owner,std::uint64_t now,std::uint64_t expected_sequence=0) noexcept;
+struct Rollout {
+    std::array<float,3> axis{};
+    float target{};
+};
+std::string queue_rollout(std::string_view owner,const Binding& binding,std::uint64_t sequence,
+    std::uint64_t landing,const std::array<float,3>& normal,std::uint64_t now);
 struct AirMotionExecution {
     skater_control::Frame frame{};
     body_motion::Sample source{};
     AirMotionRequest request{};
+    Rollout rollout{};
 };
 // Only the existing post-velocity-update hook calls this private C++ bridge.
 // No script callback or user-selected function/address can enter this phase.
