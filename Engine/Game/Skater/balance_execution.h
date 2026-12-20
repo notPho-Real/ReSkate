@@ -24,7 +24,10 @@ struct BalancePolicy {
 };
 struct SupportTurnPolicy {
     std::uint64_t waiting_ms{},publication_ms{};
-    bool valid() const noexcept {return waiting_ms>0 && waiting_ms<=2000 && publication_ms>0 && publication_ms<=150;}
+    // 18 accepts either captured trigger for a native caller. Plugin policy
+    // names the trigger it actually resolves.
+    unsigned direct_control{18};
+    bool valid() const noexcept {return direct_control>=16 && direct_control<=18 && waiting_ms>0 && waiting_ms<=2000 && publication_ms>0 && publication_ms<=150;}
 };
 struct BalanceReceipt {
     bool pending{},holding{},supported{},airborne{},ended{};
@@ -41,8 +44,12 @@ public:
         episode_(policy.airborne_retention_ms),
         support_preparation_(support.waiting_ms,support.publication_ms) {}
     bool request(const Frame& frame,int direction,std::uint64_t at,std::uint64_t sequence,
-                 std::uint64_t now) noexcept {
-        if(support_sequence_ && (!same_owner(frame) || at<=support_preparation_.started_at()))return false;
+                 std::uint64_t now,std::uint64_t first_sequence=0) noexcept {
+        // An entire throw must follow the consumed edge. Native start can
+        // trail recognition. Sequence breaks ties on the same controller ms.
+        if(support_sequence_ && (!same_owner(frame) || at<support_pressed_at_ ||
+           sequence<=support_sequence_ || (first_sequence?
+               (first_sequence<=support_sequence_ || first_sequence>sequence):at==support_pressed_at_)))return false;
         if(!policy_.valid() || busy() || release_.pending() || episode_.established() || !sequence ||
            (direction!=-1 && direction!=1) || at>now || now-at>policy_.air_request_ms ||
            !fresh(frame,now) || !eligible(frame))return false;
@@ -86,7 +93,7 @@ public:
         if(!turn_.start(now,side,{false,mirror,false,0,true},true)) {
             support_preparation_.cancel();return false;
         }
-        origin_=support_origin_=support_last_=frame;support_sequence_=sequence;support_polled_at_=now;
+        origin_=support_origin_=support_last_=frame;support_sequence_=sequence;support_pressed_at_=pressed_at;support_polled_at_=now;
         support_delivered_=false;support_ready_=false;support_transition_={};
         return true;
     }
@@ -102,12 +109,12 @@ public:
                 if(pending_)stop();else cancel_support_turn();return {};
             }
             if(support_preparation_.returned() && pending_ &&
-               at_>support_preparation_.started_at()) {
+               sequence_>support_sequence_) {
                 turn_.cancel();return {true,0,0,0,static_cast<std::int16_t>(direction_*20000)};
             }
             auto value=turn_.sample(now,support_preparation_.started_at()!=0);
             if(value.owns_sticks && pending_ && support_ready_ &&
-               at_>support_preparation_.started_at() && now>=at_ &&
+               sequence_>support_sequence_ && now>=at_ &&
                now-at_<=policy_.air_request_ms)
                 value.right_y=static_cast<std::int16_t>(direction_*20000);
             return value;
@@ -195,7 +202,7 @@ public:
         // recognized request waits for100; neither delivery nor a label can
         // admit a physical balance episode here.
         if(pending_ && support_ready_ && support_sequence_ &&
-           at_>support_preparation_.started_at() && frame.state==101)
+           sequence_>support_sequence_ && frame.state==101)
             return {true,false,static_cast<std::int16_t>(direction_*20000),false};
         auto support=contact(frame);
         // A native push can publish the opposite truck after this request
@@ -249,7 +256,7 @@ public:
 private:
     void cancel_support_turn() noexcept {
         if(support_sequence_)turn_.cancel();
-        support_preparation_.cancel();support_sequence_=0;support_ready_=support_delivered_=false;
+        support_preparation_.cancel();support_sequence_=support_pressed_at_=0;support_ready_=support_delivered_=false;
         support_transition_={};
     }
     void update_support_turn(const Frame& frame,std::uint64_t now,bool publication=false) noexcept {
@@ -261,7 +268,7 @@ private:
         support_ready_=support_preparation_.observe(ControlObservation::from_frame(frame),now);
         if(!support_preparation_.started_at()) {if(pending_)stop();else cancel_support_turn();return;}
         support_last_=frame;support_polled_at_=now;
-        if(support_preparation_.returned() && pending_ && at_>support_preparation_.started_at()) {
+        if(support_preparation_.returned() && pending_ && sequence_>support_sequence_) {
             // Native return owns the stop time. Client balance publication may
             // trail it; a consumed entry throw must not prolong native steering.
             turn_.cancel();
@@ -308,7 +315,7 @@ private:
     SupportTurnPreparation<ControlObservation> support_preparation_;
     Frame support_origin_{},support_last_{};
     BalanceAdmission::Transition support_transition_{};
-    std::uint64_t support_sequence_{},support_polled_at_{};
+    std::uint64_t support_sequence_{},support_pressed_at_{},support_polled_at_{};
     bool support_ready_{},support_delivered_{};
     Frame origin_{};
     int direction_{};

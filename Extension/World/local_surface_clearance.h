@@ -52,6 +52,13 @@ struct LandingProbe {
         }
         outward=surface_probe::Vec{x,0,z};
     }
+    // Intent comes from the caller even if the last strip was truncated
+    // or reordered. A plain landing hint may still request the vertical ray.
+    bool prepare(bool require_lip,unsigned count,const std::array<surface_probe::Segment,3>& tail) noexcept {
+        outward.reset();
+        if(count>=45)corridor(tail);
+        return !require_lip || outward.has_value();
+    }
     bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<.12f;}
     void sample(const Api& api,const Context& context,body_query::Budget& budget,unsigned& rays) noexcept {
         if(!hint || !rays || !budget.remaining() || !api.static_world_owner)return;

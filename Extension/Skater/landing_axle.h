@@ -107,6 +107,30 @@ inline bool stage(const AirMotionExecution& e,const Vec& position,const Vec& up,
     velocities=checked;
     return true;
 }
+// A verified Ollie can unload its truck during the single interval
+// between a checked plan and its writer. The first segment used incoming
+// speed. The other six use the planned velocity less gravity since launch.
+// Recover that exact derivative only when it costs neither lift nor speed.
+// Post-handoff position error is constant over the remaining ballistic arc.
+inline bool released(const AirMotionExecution& e,const Vec& current,const Vec& live,Vec& out) noexcept {
+    const auto& r=e.request;
+    const auto& s=e.source;
+    const float dt=s.seconds;
+    const float loss=1.5f*r.gravity*dt;
+    if(!e.released_ollie || !r.face.lip || !r.redirect_clear || e.redirect || r.control!=17 ||
+       !s.step || e.frame.physics_step<=s.step || e.frame.physics_step-s.step!=1 ||
+       !(dt>=.005f && dt<=.04f && loss>.30f && loss<=.60f &&
+         r.limits.elapsed<=dt+.000002f && r.limits.velocity<=loss+.000001f && r.limits.position<=.05f &&
+         s.velocity[1]>loss && r.velocity[1]<=s.velocity[1]-loss+.000001f))return false;
+    const Vec v{r.velocity[0],r.velocity[1]-r.gravity*dt,r.velocity[2]};
+    const auto length=[](const Vec& p){return std::hypot(p[0],p[1],p[2]);};
+    if(!(v[1]<=live[1] && length(v)<=length(live) &&
+         length(rd::subtract(v,live))<=.65f*length(live) &&
+         std::hypot(live[0]-s.velocity[0],live[2]-s.velocity[2])<=.15f &&
+         landing_pitch::approaching(r.face,current,v,true)))return false;
+    out=v;
+    return true;
+}
 // The approach was approved with one step available to the caller.
 // If a same-step writer runs instead, do not spend that interval at
 // crossing speed as well. Trim only excess outbound displacement over

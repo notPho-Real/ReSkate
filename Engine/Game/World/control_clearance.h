@@ -16,6 +16,7 @@ struct Request {
     unsigned control{};
     std::vector<Ray> rays;
     std::optional<std::array<float,3>> landing{}; // Optional probe location only, never a supplied normal.
+    bool require_lip{}; // No alternate trajectory when the terminal strips or measured face fail.
 };
 enum class State {unavailable,pending,clear,cancelled};
 struct Result {
@@ -23,5 +24,7 @@ struct Result {
     std::uint64_t ticket{};
     unsigned completed{},count{},native_casts{},rays{};
     bool accounting_valid{true};
+    struct Surface {std::array<float,3> point{},normal{};};
+    std::optional<Surface> lip{}; // Value copy, only from the final authenticated cast.
 };
 }

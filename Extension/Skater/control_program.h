@@ -105,6 +105,20 @@ struct StepCursor {
     std::uint64_t session{},epoch{},after{};
     bool operator==(const StepCursor&) const = default;
 };
+// The last claim is diagnostic only. Revisions expose overwritten
+// observations without calling a logger from the controller hook.
+struct TurnSuccessor {
+    std::uint64_t revision{},parent{},first{},terminal{},at{},step{},owner{},air{},observed{},session{};
+    int direction{};
+    const char* reason{};
+};
+struct TurnJournal {
+    std::array<TurnSuccessor,8> rows{};
+    std::size_t count{};
+    std::uint64_t lost{};
+};
+// Drain only on the client side. A teardown record owns no input state.
+TurnJournal drain_turn_journal() noexcept;
 struct Status {
     bool enabled{};
     std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
@@ -114,6 +128,7 @@ struct Status {
     skater_control::BalanceReceipt balance{};
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
     bool walk_controls{};
+    TurnSuccessor successor{};
 };
 struct Capture {
     bool known{};
@@ -173,7 +188,7 @@ struct Press {
     std::uint64_t sequence{},at{},release_sequence{},release_at{},observed_at{},cursor{},tail{};
     skater_control::Frame origin{},current{},release_origin{};
     Capture capture{};
-    bool released{},claimed{},lost{};
+    bool released{},claimed{},lost{},direct_candidate{};
     std::uint64_t balance_episode{}; // Physical balance ownership at the original press.
 };
 // Read latest, read next after a cursor, or atomically claim an exact original
@@ -198,6 +213,7 @@ struct SupportTurnRequest {
     skater_control::RevertSide side{};
     bool reserve{}; // Consume the original edge without starting native execution.
     std::uint64_t balance_episode{}; // Exact original/current support episode; zero selects landing support.
+    bool decline{}; // Policy skipped direct support. Never claims a press or starts an action.
 };
 // Atomically claims an original captured press and starts the existing bounded
 // native turn, or reserves only that edge until an explicit execution request.
@@ -348,7 +364,10 @@ struct AirMotionExecution {
     AirMotionRequest request{};
     Rollout rollout{};
     bool redirect{},redirect_brake{};
+    bool released_ollie{}; // Set only by the native static-deck launch witness.
     float redirect_spent{};
+    // Only the fixed synchronous native writer may set a static refusal.
+    mutable const char* refusal{"writer_refused"};
     float lane_delta{}; // Signed perpendicular component of a single neutral drift trim.
 };
 // Only the existing post-velocity-update hook calls this private C++ bridge.

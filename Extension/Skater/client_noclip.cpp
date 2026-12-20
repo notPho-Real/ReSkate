@@ -2306,26 +2306,46 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         auto rebased=body_motion::rebase(execution.source,
             {position,velocities[0],bodies.seconds,execution.frame.physics_step},
             execution.request.velocity,execution.request.gravity,execution.request.limits);
-        source_require(bool(rebased),"Native flight source motion changed.");
+        if(!rebased) {
+            switch(rebased.status) {
+            case body_motion::RebaseStatus::velocity:execution.refusal="velocity_changed";break;
+            case body_motion::RebaseStatus::position:execution.refusal="position_changed";break;
+            case body_motion::RebaseStatus::cadence:execution.refusal="cadence_changed";break;
+            case body_motion::RebaseStatus::age:execution.refusal="source_age";break;
+            default:execution.refusal="invalid_source";break;
+            }
+            return false;
+        }
+        if(execution.released_ollie && execution.request.limits.velocity>.30f) {
+            execution.refusal="deck_release";
+            source_require(control_program::landing_axle::released(execution,position,velocities[0],rebased.velocity),
+                "Ollie handoff left the checked sweep.");
+        }
+        execution.refusal="swept_lane";
         rebased.velocity=control_program::landing_axle::early(execution,position,rebased.velocity);
         if(execution.request.face.lip)source_require(
             control_program::landing_axle::covers(execution,position,rebased.velocity),
             "Flight left its swept lanes.");
+        execution.refusal="body_stage";
         const body_motion::Request change{true,false,true,rebased.velocity[1],0,
             rebased.velocity[0]-velocities[0][0],rebased.velocity[2]-velocities[0][2]};
         source_require(body_motion::stage(change,velocities,spins,bodies.up),
             "Native flight body staging failed.");
+        execution.refusal="trajectory_setup";
         auto trajectory=native_trajectory::prepare(owner.base,owner,rebased.velocity,reader,0,true,
             source_object,source_require,trainer::consume_ready_native_trajectory,trainer::prepare_native_trajectory);
         NoBailSkater observed_owner{};
         const auto sample=control_observer::sample(observed_owner);
         const auto frame=control_observer::correlate(GetTickCount64(),observed_owner,sample);
+        execution.refusal="phase_changed";
         source_require(observed_owner==owner && frame==execution.frame &&
             GetTickCount64()<execution.request.valid_until,
             "Native flight phase changed before submission.");
         reader.verify();
+        execution.refusal="trajectory_submission";
         source_require(trainer::submit_native_air_trajectory(owner.base,trajectory.object,trajectory.parameters),
             "Native AIR submission refused.");
+        execution.refusal="body_publication";
         reader.verify();
         NoBailSkater after{};
         source_require(no_bail_skater(after) && after==owner && GetTickCount64()<execution.request.valid_until,
@@ -3051,7 +3071,8 @@ struct LandingDrive {
     std::uintptr_t caller{};
     bool preparing{};
     const control_program::PitchTrace* trace{};
-    bool held_basis{},wheel_swing{};
+    bool held_basis{},wheel_swing{},swept{};
+    landing_pitch::Vec wheel_velocity{};
     const char* reason{};
     float actual{},requested{},height{},budget{};
 };
@@ -3063,6 +3084,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
     // the preceding owner, sequence, publication and physical step.
     static landing_pitch::Publication landing_publication{};
     static landing_pitch::PreviousDrive previous{};
+    static landing_pitch::PitchSweep preparing_sweep{},driven_sweep{};
     try {
         const auto& key=frame.owner;
         drive.reason="callback";
@@ -3103,6 +3125,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         const auto velocity=reader.value<std::array<float,3>>(root,addr::skater_state::body_velocity_offset);
         const auto position=reader.value<std::array<float,3>>(root,addr::skater_body::body_transform_offset+12*sizeof(float));
         drive.height=position[1];
+        drive.wheel_velocity=velocity;
         drive.reason="approach";
         auto approach_velocity=velocity;
         drive.reason="angular_budget";
@@ -3124,7 +3147,18 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         const auto input_sequence=drive.trace->sequence;
         const bool continuing=previous.follows(frame,input_sequence,face,retained,physical.actual);
         drive.held_basis=continuing;
-        if(!landing_pitch::approaching(face,position,velocity,false)) {
+        // A loaded board callback is paired by execute_landing_pitch, then
+        // board() verifies its published reference again before writing.
+        auto carrier_velocity=velocity;
+        const bool pitch_sweep=drive.preparing?
+            (continuing && driven_sweep.next(face,position,velocity,physical.actual,bodies.seconds,carrier_velocity)):
+            preparing_sweep.paired(face,position,velocity,physical.actual,bodies.seconds);
+        const bool direct=landing_pitch::approaching(face,position,velocity,false);
+        if(!direct && pitch_sweep) {
+            if(drive.preparing)approach_velocity=carrier_velocity;
+            drive.swept=true;
+            drive.wheel_swing=true;
+        } else if(!direct) {
             drive.reason="approach";
             // In the drive callback the matching preparation was accepted
             // on this frame. board() still authenticates its exact targets.
@@ -3176,6 +3210,8 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             drive.requested=publication.reference[9];
             if(!publish(address,before,after))return false;
             landing_publication=publication;
+            preparing_sweep={position,pitch_sweep?carrier_velocity:approach_velocity,
+                physical.actual,publication.reference};
             return true;
         }
         drive.reason="board_publication";
@@ -3188,6 +3224,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         drive.requested=after[9];
         if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
         previous={frame,input_sequence,face,retained};
+        driven_sweep=preparing_sweep;
         return true;
     } catch(...) {return false;}
 }
@@ -3217,9 +3254,10 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     if(reported&bit)return;
     reported|=bit;
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={} step={} redirect={}",
+        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={} step={} redirect={} wheel_v={}/{}/{} swept={}",
         trace.sequence,preparing?"prepare":"drive",accepted?"accepted":drive.reason?drive.reason:trace.reason,
-        drive.height,drive.actual,drive.requested,drive.budget,drive.held_basis,drive.wheel_swing,trace.step,trace.redirect);
+        drive.height,drive.actual,drive.requested,drive.budget,drive.held_basis,drive.wheel_swing,trace.step,trace.redirect,
+        drive.wheel_velocity[0],drive.wheel_velocity[1],drive.wheel_velocity[2],drive.swept);
 }
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();

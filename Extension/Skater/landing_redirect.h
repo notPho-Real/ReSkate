@@ -101,7 +101,9 @@ bool launched(const Rows& rows,const skater_control::Frame& current,const AirMot
 enum class Drop { none,static_deck,stationary };
 template<class Rows>
 Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_control::Frame& source,
-        const AirMotionRequest& request,const Vec& position,const Vec& applied,bool initialized) noexcept {
+        const AirMotionRequest& request,const Vec& position,const Vec& applied,bool initialized,
+        bool* released=nullptr) noexcept {
+    if(released)*released=false;
     const auto axis=direction(request.face);
     if(!axis || !request.face.lip || !request.redirect_clear || request.control!=17 ||
        !current.valid || !current.airborne || current.state!=201 || !current.airborne_episode ||
@@ -167,7 +169,10 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
         if(!hit || hit->normal[1]<.98f || row.contacts.publication==prior ||
            !(std::abs(hit->point[1]-request.face.point[1])<1.2f))return Drop::none;
         surface=hit->surface_revision;prior=row.contacts.publication;
-        if(++flat==2)return Drop::static_deck;
+        if(++flat==2) {
+            if(released)*released=unload && pop && f.selection_generation==unload->selection_generation;
+            return Drop::static_deck;
+        }
     }
     return Drop::none;
 }

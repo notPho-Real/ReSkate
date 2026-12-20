@@ -1438,6 +1438,18 @@ void drop_authority_cases(){
             lift.contacts={};lift.motion.velocity[1]=4.29f;
             const auto valid=[&]{return rd::dropped(pop,current.frame,source.frame,request,p,applied,false)==rd::Drop::static_deck;};
             check(valid(),"one unloading 103 after two matching wheel publications");
+            bool released=false;
+            const auto pop_witness=[&]{
+                return rd::dropped(pop,current.frame,source.frame,request,p,applied,false,&released);
+            };
+            check(pop_witness()==rd::Drop::static_deck && released,"two 103 contacts and one empty lift");
+            pop[1].frame.selection_generation=6;
+            check(pop_witness()==rd::Drop::static_deck && !released,"stale selector cannot grant release sweep");
+            pop[1].frame.selection_generation=7;
+            const auto original=lift.contacts;
+            lift.contacts=near.contacts;lift.contacts.publication+=10;
+            check(pop_witness()==rd::Drop::static_deck && !released,"wheel contact is not an unload");
+            lift.contacts=original;
             near.frame.selection_generation=6;
             check(!valid(),"no bridging across changed Ollie selection");
             near.frame.selection_generation=7;
@@ -1452,6 +1464,29 @@ void drop_authority_cases(){
     }
 }
 void landing_axle_cases() {
+    for(float hz:{30.f,40.f,60.f,120.f})for(int fault=0;fault<=7;++fault){
+        namespace axle=dingosdk::control_program::landing_axle;
+        dingosdk::control_program::AirMotionExecution e{};
+        const float dt=1/hz;
+        e.frame.physics_step=8;e.source.step=7;e.source.seconds=dt;e.released_ollie=true;
+        e.source.velocity={.31f,3.19f,4.98f};
+        auto& r=e.request;r.control=17;r.redirect_clear=true;r.gravity=9.81f;
+        r.limits.velocity=1.5f*r.gravity*dt;r.limits.position=.05f;r.limits.elapsed=dt;
+        r.face={{0,3.15f,0},{0,0,1},{1,2,3},{},true};r.face.owner.value=7;
+        r.velocity={0,e.source.velocity[1]-r.limits.velocity,2.17f};
+        axle::Vec live{.21f,3.19f-22.7f*dt,4.98f},out{};
+        if(fault==1)e.released_ollie=false;
+        if(fault==2)e.frame.physics_step++;
+        if(fault==3)r.face.lip=false;
+        if(fault==4)r.redirect_clear=false;
+        if(fault==5)live[1]-=.5f;
+        if(fault==6)live[0]=.8f;
+        if(fault==7)r.limits.velocity+=.01f;
+        const bool ok=axle::released(e,{0,4.30f,-.85f},live,out);
+        check(ok==(!fault && hz<=40),"one-step release bound, unchanged at short intervals");
+        if(ok)check(out[1]<=live[1] && out[1]==r.velocity[1]-r.gravity*dt,
+            "no added lift or residual velocity drift");
+    }
     for(float hz:{30.f,60.f,120.f})for(float sign:{-1.f,1.f}){
         namespace pitch=dingosdk::landing_pitch;
         namespace axle=dingosdk::control_program::landing_axle;
@@ -1577,7 +1612,9 @@ void lip_crossing_cases() {
         check(!redirect::brake(measured,p,v,board,1.f/30),"invalid contact path cannot brake");
     }
 }
-void landing_redirect_cases(bool vertical,unsigned handoff=0) {
+enum class LandingEdge { none,ground,after_redirect,before_redirect,late_policy,before_brake,
+    unclaimed,expired,replaced,conflict,foreign_claim,lost_face,wrong_trigger,intervening };
+void landing_redirect_cases(bool vertical,unsigned handoff=0,LandingEdge fresh=LandingEdge::none,bool nose=false) {
     using namespace dingosdk;
     namespace redirect=control_program::landing_redirect;
     namespace program=control_program;
@@ -1662,6 +1699,18 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
         const bool yaw=fault>=yaw_left;
         const bool with_grab=fault==grab || fault==short_grab || fault==unreleased || (yaw && fault!=yaw_right);
         if(with_grab)include_grab(def);
+        if(fresh!=LandingEdge::none) {
+            def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+            auto& rule=def.rules[0];
+            rule.action=nose?program::Action::balance_front:program::Action::balance_rear;
+            auto& pattern=rule.pattern;
+            pattern.required_tags=2;pattern.count=2;pattern.opposed_axis=true;pattern.window_ms=450;pattern.inclusive_boundary=true;
+            pattern.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+                input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+            if(nose)std::swap(pattern.steps[0],pattern.steps[1]);
+            def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+            def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        }
         check(program::configure("flight",def,100).empty(),"redirect program configures");
         input::PadOutput pad{};
         program::observe(0,pad,100,true);
@@ -1771,6 +1820,36 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
             return pitch_pair(5,4,at,
                 [](const auto&,const auto&,void*)noexcept{return true;},nullptr);
         };
+        program::SupportTurnRequest next{};
+        const auto reserve_landing=[&](unsigned at) {
+            check(program::landing_pitch_armed(5),"the first RT still owns a live pitch before re-press");
+            if(fresh==LandingEdge::intervening) {
+                pad.right_trigger=255;program::observe(0,pad,at-2,true);
+                pad.right_trigger=0;program::observe(0,pad,at-1,true);
+            }
+            const unsigned control=fresh==LandingEdge::wrong_trigger?16u:17u;
+            if(control==17)pad.right_trigger=255;else pad.left_trigger=255;
+            program::observe(0,pad,at,true);
+            const auto original=program::press("flight",control,0,false,at);
+            check(original && !original->claimed && original->sequence>edge->sequence,
+                "landing requires one genuinely new trigger edge");
+            next={control,original->sequence,at+(fresh==LandingEdge::expired?5u:430u),
+                skater_control::RevertSide::frontside,true};
+            if(fresh==LandingEdge::unclaimed || fresh==LandingEdge::late_policy)return;
+            if(fresh==LandingEdge::foreign_claim) {
+                check(program::press("flight",17,next.sequence,true,at)->claimed,"other policy takes RT");
+                return;
+            }
+            check(program::support_turn("flight",next,at).empty(),"landing press can reserve during pitch");
+            next.reserve=false;
+            if(fresh==LandingEdge::replaced) {
+                pad.right_trigger=0;program::observe(0,pad,at+1,true);
+                pad.right_trigger=255;program::observe(0,pad,at+2,true);
+            }
+            if(fresh==LandingEdge::conflict){pad.buttons=0x1000;program::observe(0,pad,at+1,true);}
+            if(fresh==LandingEdge::lost_face)fixture::redirect_up={0,1,0};
+        };
+        if(fresh==LandingEdge::before_brake)reserve_landing(276);
         const bool pitched=fault!=stale && pitch(277);
         if(handoff) {
             program::execute_air_motion(3,278,writer);
@@ -1787,13 +1866,56 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
             if(handoff==7)fixture::step(290,30);
             if(handoff==8)program::observe(0,input::PadOutput{0x1000},304,true);
             if(handoff==9)fixture::redirect_position[2]=-2.30f;
+            const bool refused_edge=fresh>=LandingEdge::unclaimed;
+            if(refused_edge || fresh==LandingEdge::before_redirect || fresh==LandingEdge::late_policy)
+                reserve_landing(300);
             fixture::step(308,30);
             program::execute_air_motion(3,309,writer);
             check(air_writer_calls==1,"post-brake pitch must be fresh");
+            if(fresh==LandingEdge::late_policy) {
+                check(!pitch(309),"an unclaimed replacement grants no pitch");
+                check(program::support_turn("flight",next,309).empty(),"same-step claim still eligible");
+                next.reserve=false;
+            }
             if(handoff!=10)(void)pitch(310);
             program::execute_air_motion(3,311,writer);
             program::execute_air_motion(3,312,writer);
-            check(air_writer_calls==(handoff==1?2u:1u),"one verified successor, never retry a failed brake");
+            check(air_writer_calls==(handoff==1 && !refused_edge?2u:1u),
+                "only the exact same-flight landing reservation can preserve the measured redirect");
+            if(fresh!=LandingEdge::none && !refused_edge) {
+                if(fresh==LandingEdge::after_redirect)reserve_landing(320);
+                f.state=100;f.mode=1;f.contacts=0xc000;f.airborne=false;
+                ++f.air_departure;++f.action_generation;++f.mode_generation;++f.contact_generation;
+                fixture::step(341,30);
+                if(fresh==LandingEdge::ground)reserve_landing(342);
+                check(!pitch(343) && !program::landing_pitch_armed(5),"previous AIR controller is retired");
+                pad.left_y=nose?-20000:20000;program::observe(0,pad,352,true);
+                fixture::step(374,30);
+                pad.left_y=nose?20000:-20000;program::observe(0,pad,380,true);
+                const auto match=program::status("flight");
+                check(match && match->successor.parent==next.sequence && !match->balance.pending,
+                    "one pair waits solely behind the fresh edge");
+                check(program::support_turn("flight",next,389).empty(),"fresh edge starts supported Revert");
+                const auto balance_sequence=match->successor.terminal;
+                const auto applied=program::status("flight");
+                check(applied && applied->balance.pending && applied->balance.recognized_at==380 &&
+                    applied->balance.input_sequence==balance_sequence,"original gesture survives the Revert");
+                pad.left_y=0;
+                bool pressure=false;
+                for(unsigned i=1;i<=30;++i){
+                    const auto at=374+33*i;
+                    if(i==1){f.state=101;++f.action_generation;}
+                    if(i==16){f.state=100;f.contacts=nose?0x8000u:0x4000u;++f.action_generation;++f.contact_generation;}
+                    fixture::step(at,30);
+                    program::observe(0,pad,at,true);
+                    check(program::hold("flight",program::Hold::balance,true,at,balance_sequence).empty(),
+                        "hold uses one admitted direction pair");
+                    auto packet=pad;program::mask(0,packet);
+                    pressure|=packet.right_y==(nose?20000:-20000);
+                }
+                check(pressure && program::status("flight")->balance.supported,
+                    "scripted return and one-truck support follow final controller pressure");
+            }
             fixture::redirect_pose=false;
             continue;
         }
@@ -2143,6 +2265,97 @@ void upper_transition_pitch_cases() {
         !landing_pitch::approaching(face_at(.119f),{0,4,1},{0,2,-4},true) &&
         !landing_pitch::approaching(face_at(.049f),{0,4,1},{0,2,-4},true),
         "admit a measured upper transition, never a nearly vertical wall");
+}
+void lip_sweep_cases() {
+    using namespace dingosdk;
+    using landing_pitch::Vec;
+    using landing_pitch::PitchSweep;
+    using game::orientation_target::Matrix;
+    struct Entry {Vec p,v;float vertical,forward;};
+    // Consecutive 833 wheel samples from two rising RT launches. The
+    // following step's velocity also exercises a changed velocity at
+    // fixed pose in the paired callback (not recorded in 833).
+    const Entry first[]{
+        {{145.5037f,5.5227f,-100.1605f},{-.5350f,1.6508f,-3.9386f},.0865f,.9960f},
+        {{145.4859f,5.4644f,-100.3029f},{-.5353f,-1.8813f,-4.2635f},.2526f,.9673f},
+        {{145.4647f,5.3396f,-100.4128f},{-.6358f,-3.9130f,-3.2494f},.4695f,.8826f},
+        {{145.4424f,5.2188f,-100.4767f},{-.6686f,-3.7766f,-1.8480f},.6609f,.7501f},
+        {{145.4198f,5.1152f,-100.4852f},{-.6792f,-3.2439f,-.1707f},.8165f,.5770f}};
+    const Entry second[]{
+        {{146.0998f,5.6535f,-100.1727f},{-.4260f,1.8441f,-3.6301f},.0826f,.9964f},
+        {{146.0856f,5.6134f,-100.3037f},{-.4260f,-1.3273f,-3.9230f},.2369f,.9713f},
+        {{146.0681f,5.4952f,-100.4058f},{-.5256f,-3.7165f,-3.0183f},.4551f,.8901f},
+        {{146.0495f,5.3797f,-100.4615f},{-.5577f,-3.6183f,-1.6023f},.6486f,.7608f}};
+    for(const float sign:{1.f,-1.f}) {
+        const auto basis=[&](float angle){
+            const float c=std::cos(angle),s=std::sin(angle);
+            return Matrix{-sign,0,0,0,0,c,s,0,0,s*sign,-c*sign,0,0,0,0,1};
+        };
+        landing_pitch::Face lip{{145.4424f,3.0484f,-102.2812f},{0,.02327659f,-.999729f},{1,2,3},{},true};
+        lip.owner.value=3;
+        const auto replay=[&](const auto& record){
+            constexpr float dt=1.f/30;
+            Vec carrier=record[0].v;
+            for(std::size_t i=1;i<std::size(record);++i){
+                const auto& last=record[i-1];
+                const auto& curr=record[i];
+                const auto prior=basis(std::atan2(last.forward,last.vertical));
+                const auto now=basis(std::atan2(curr.forward,curr.vertical));
+                const PitchSweep step{last.p,carrier,prior,now};
+                check(step.paired(lip,last.p,curr.v,prior,dt) &&
+                      step.next(lip,curr.p,curr.v,now,dt,carrier),
+                      "two phase sweep retains a physically measured pitch response");
+                if(i+1==std::size(record)) {
+                    Matrix result{};
+                    check(!landing_pitch::approaching(lip,curr.p,curr.v,false) &&
+                         landing_pitch::propose(lip,curr.p,carrier,now,now,dt,.7f,result),
+                         "measured terminal wheel swing previously lost a preparation");
+                }
+                auto wrong=lip;wrong.owner.value=0;
+                auto stationary=step;stationary.commanded=prior;
+                auto drift=curr.p;drift[0]+=.06f;
+                auto yaw=curr.v;yaw[0]=1.1f;
+                auto reverse=curr.v;reverse[2]=4.f;
+                Vec untouched{1,2,3};
+                check(!step.paired(lip,curr.p,curr.v,prior,dt) &&
+                      !step.paired(lip,last.p,curr.v,now,dt) &&
+                      !step.next(lip,drift,curr.v,now,dt,untouched) &&
+                      !step.next(lip,curr.p,yaw,now,dt,untouched) &&
+                      !step.next(wrong,curr.p,curr.v,now,dt,untouched) &&
+                      !step.paired(lip,last.p,reverse,prior,dt) &&
+                      !stationary.paired(lip,last.p,curr.v,prior,dt) &&
+                      !stationary.next(lip,curr.p,curr.v,now,dt,untouched) &&
+                      untouched==Vec{1,2,3},"no stale, stationary, drifting or unobserved continuation");
+            }
+        };
+        replay(first);
+        lip.point[0]=146.04f;
+        replay(second);
+        // Flat pop toward a receiver facing the other direction. Rotate
+        // through a nearly stationary leading wheel at three cadences.
+        for(const float hz:{30.f,60.f,120.f}) {
+            lip.point={0,3.15f,0};lip.normal={0,0,1};
+            const float dt=1.f/hz;
+            const Matrix before=basis(.3f),after=basis(.3f+5.f*dt);
+            const Vec p{0,4.25f,-.8f},v{0,-2,2.7f},wheel{0,-3,-.15f};
+            const Vec q{0,p[1]+wheel[1]*dt,p[2]+wheel[2]*dt};
+            const PitchSweep motion{p,v,before,after};
+            Vec observed{};
+            Matrix target{};
+            check(!landing_pitch::approaching(lip,q,wheel,false) &&
+                motion.paired(lip,p,wheel,before,dt) && motion.next(lip,q,wheel,after,dt,observed) &&
+                landing_pitch::propose(lip,q,observed,after,after,dt,.75f,target),
+                "static-deck pitch sweep remains in the checked upper corridor");
+            auto stall=lip;stall.stall=true;
+            auto lower=lip;lower.lip=false;
+            const PitchSweep fall{p,v,after,before};
+            check(!motion.paired(stall,p,wheel,before,dt) && !motion.paired(lower,p,wheel,before,dt) &&
+                !motion.paired(lip,p,wheel,before,.1f) && !motion.paired(lip,p,wheel,before,0) &&
+                !motion.paired(lip,p,{0,-3,-1.6f},before,dt) && !fall.paired(lip,p,wheel,after,dt) &&
+                !motion.next(lip,{0,3.2f,0},wheel,after,dt,observed),
+                "pitch-only authority excludes stalls, ordinary faces, reversals and bad clocks");
+        }
+    }
 }
 void lip_pitch_cases() {
     using namespace dingosdk;
@@ -2615,6 +2828,8 @@ void air_motion_cases() {
             result->sequence==request.sequence && result->at==at && result->velocity==request.velocity):
             (!result || result->state!=program::AirMotionReceipt::State::submitted),
             "only uninterrupted owned flight produces a submission receipt");
+        if(result && result->state==program::AirMotionReceipt::State::refused)
+            check(result->reason && std::string_view(result->reason)!="none","flight refusal retains a cause");
         check(air_writer_calls==((success || fault==8 || fault==9)?1u:0u),
             "invalid ownership or deadline reached the native writer");
         program::execute_air_motion(3,at+1,air_writer);
@@ -3604,8 +3819,180 @@ void walk_input_cases() {
     fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
     program::cancel_all();
 }
+// One gesture only. The input and client clocks need not coincide with
+// physics publication. The truck contacts are scripted, never HIL evidence.
+void single_successor_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    enum class Case { normal,release,tied,straddle,decline,missing,incomplete,
+                      repress,expiry,bail,owner,unload,other,replace,stale,other_trigger,late,publication };
+    const auto run=[](unsigned hz,unsigned poll,unsigned client,bool nose,unsigned route,Case kind) {
+        cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        const bool air=route==1;
+        auto def=definition();
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& rule=def.rules[0];rule.action=nose?cp::Action::balance_front:cp::Action::balance_rear;
+        auto& pair=rule.pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;pair.required_tags=2;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+            input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        if(nose)std::swap(pair.steps[0],pair.steps[1]);
+        auto airborne_rule=rule;airborne_rule.pattern.required_tags=1;def.rules.push_back(airborne_rule);
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        def.capture_triggers=3;
+        skater_control::State native;
+        const float dt=1.f/static_cast<float>(hz);
+        const auto publish=[&](std::uint64_t at,unsigned state,unsigned contacts) {
+            skater_control::Sample sample{true,state,state==201?2u:1u};sample.words[1]=contacts;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,dt);
+            if(kind==Case::owner && at>=170)++fixture::observed.owner_generation;
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,dt,false});
+        };
+        publish(100,air?201u:100u,air?0u:0xc000u);
+        check(cp::configure("test",def,100).empty(),"single successor program");
+        input::PadOutput pad{};
+        cp::observe(0,pad,100,true);
+        const auto press=[&](bool down,std::uint64_t at) {
+            pad.right_trigger=down?255:0;cp::observe(0,pad,at,true);
+        };
+        const auto stick=[&](int sign,std::uint64_t at) {
+            pad.left_y=static_cast<std::int16_t>(sign*(nose?-20000:20000));
+            cp::observe(0,pad,at,true);
+        };
+        if(kind==Case::straddle)stick(1,109);
+        publish(110,air?201u:100u,air?0u:0xc000u);
+        press(true,110);
+        const auto edge=cp::press("test",17,0,false,110);
+        check(edge && edge->sequence && !edge->claimed,"one fresh RT");
+        const bool reserved=route!=2;
+        cp::SupportTurnRequest turn{17,edge->sequence,kind==Case::expiry?171u:260u,skater_control::RevertSide::frontside};
+        if(reserved) {
+            auto reserve=turn;reserve.reserve=true;
+            check(cp::support_turn("test",reserve,110).empty(),"reserve once");
+        }
+        const unsigned first=kind==Case::tied?110:110+1000/poll;
+        const unsigned terminal=kind==Case::tied?110:110+3000/poll;
+        const unsigned admit=terminal+1000/client;
+        unsigned step=1;
+        const auto advance=[&](unsigned at){
+            while(110+step*1000/hz<=at) {
+                publish(110+step*1000/hz,100,0xc000u);++step;
+            }
+        };
+        if(kind!=Case::missing && kind!=Case::straddle){advance(first);stick(1,first);}
+        if(kind==Case::release || kind==Case::decline || kind==Case::repress)press(false,first);
+        advance(terminal);
+        if(kind!=Case::missing && kind!=Case::incomplete)stick(-1,terminal);
+        auto status=cp::status("test");
+        check(status && !status->balance.pending && !status->balance.holding && !status->requests,
+            "a waiting footprint cannot drive");
+        const auto gesture=status->last_sequence;
+        auto masked=pad;cp::mask(0,masked);
+        check(!masked.right_y,"nothing delivered during reservation or policy wait");
+        if(kind==Case::repress)press(true,terminal+1);
+        if(kind==Case::other){pad.buttons=0x1000;cp::observe(0,pad,terminal+1,true);}
+        if(kind==Case::unload) {
+            (void)cp::drain_turn_journal();
+            cp::release("test");
+            const auto events=cp::drain_turn_journal();
+            check(events.count==1 && events.rows[0].terminal==gesture &&
+                std::string_view(events.rows[0].reason)=="released","release retains the terminal disposition");
+        }
+        if(kind==Case::other_trigger) {
+            pad.left_trigger=255;cp::observe(0,pad,terminal+1,true);
+            auto other=cp::press("test",16,0,false,terminal+1);
+            check(other && other->sequence && !other->direct_candidate,"opposite trigger cannot become a direct parent");
+            auto attempted=turn;attempted.control=16;attempted.sequence=other->sequence;
+            check(!cp::support_turn("test",attempted,terminal+2).empty(),"opposite trigger cannot claim the waiting gesture");
+        }
+        if(kind==Case::late) {
+            press(false,terminal+1);
+            advance(260);stick(0,260);
+            status=cp::status("test");
+            check(status && status->balance.pending && status->requests==1 &&
+                status->balance.input_sequence==gesture &&
+                std::string_view(status->successor.reason)=="standalone","150 ms direct timeout retains standalone pair");
+            turn.valid_until=540;
+            check(!cp::support_turn("test",turn,260).empty(),"a larger native TTL cannot revive packaged RT");
+            cp::release("test");return;
+        }
+        if(kind==Case::publication) {
+            fixture::action_published=false;
+            check(!cp::support_turn("test",turn,admit).empty() && !cp::status("test")->balance.pending,
+                "missing action cannot admit the pair");
+            fixture::action_published=true;
+        }
+        if(kind==Case::bail || kind==Case::owner) {
+            publish(170,kind==Case::bail?300u:100u,0xc000u);
+            cp::observe(0,pad,170,true);
+        }
+        if(kind==Case::replace) {
+            stick(1,terminal+1);stick(-1,terminal+2);
+            status=cp::status("test");
+            check(status && status->last_sequence!=gesture,"fresh equal-priority pair supersedes once");
+        }
+        if(kind==Case::decline){
+            auto decline=turn;decline.decline=true;
+            check(cp::support_turn("test",decline,admit).empty(),"policy declines direct turn");
+            check(!cp::support_turn("test",turn,admit).empty(),"declined edge cannot be reused");
+            stick(0,admit);status=cp::status("test");
+            check(status && status->balance.pending && status->requests==1 &&
+                status->balance.input_sequence==gesture,"standalone balance retains the original pair");
+            cp::release("test");return;
+        }
+        if(kind==Case::stale){
+            cp::tick(1000,true);
+            check(!cp::support_turn("test",turn,1000).empty(),"original expiry cannot move");
+            cp::release("test");return;
+        }
+        advance(admit);
+        const auto refusal=cp::support_turn("test",turn,admit);
+        const bool expect=kind==Case::normal || kind==Case::release || kind==Case::tied || kind==Case::replace || kind==Case::publication;
+        status=cp::status("test");
+        if(!expect){
+            check(!status || (!status->balance.pending && !status->balance.holding && status->requests<=1),
+                "no successor across an incomplete throw, straddle, re-press, expiry, conflict or lost owner");
+            cp::release("test");return;
+        }
+        check(refusal.empty() && status && status->balance.pending && status->requests==2 &&
+            status->balance.input_sequence==(kind==Case::replace?status->last_sequence:gesture) &&
+            status->balance.recognized_at==(kind==Case::replace?terminal+2:terminal) &&
+            status->successor.parent==edge->sequence && status->successor.first>edge->sequence &&
+            status->successor.terminal==status->balance.input_sequence,
+            "one turn and one original pair in journal order");
+        check(!cp::support_turn("test",turn,admit).empty(),"turn admission is single use");
+        bool delivered=false;
+        for(unsigned i=1;i<=hz;++i) {
+            const auto at=admit+i*1000/hz;
+            const bool turning=i<=hz/2;
+            publish(at,turning?101u:100u,turning?0xc000u:(nose?0x8000u:0x4000u));
+            stick(0,at);
+            check(cp::hold("test",cp::Hold::balance,true,at,status->balance.input_sequence).empty(),
+                "only the original pair can renew balance");
+            masked=pad;cp::mask(0,masked);
+            delivered|=masked.right_y==(nose?20000:-20000);
+        }
+        status=cp::status("test");
+        check(delivered && status && status->balance.supported && status->requests==2,
+            "native turn return and independent truck samples admit exactly one balance");
+        cp::release("test");
+    };
+    for(unsigned hz:{30u,60u,120u})for(unsigned poll:{30u,60u,120u})for(unsigned client:{30u,60u,120u})
+        for(unsigned route:{0u,1u,2u})for(bool nose:{false,true})
+            for(auto action:{Case::normal,Case::release})run(hz,poll,client,nose,route,action);
+    for(auto action:{Case::tied,Case::straddle,Case::decline,Case::missing,Case::incomplete,Case::repress,
+                     Case::expiry,Case::bail,Case::owner,Case::unload,Case::other,Case::replace,Case::stale,Case::other_trigger,Case::late,Case::publication})
+        run(60,60,60,false,2,action);
+    for(unsigned i=0;i<6;++i)run(60,60,60,false,2,Case::replace);
+    const auto journal=cp::drain_turn_journal();
+    check(journal.count==journal.rows.size() && journal.lost>0 && !cp::drain_turn_journal().count,
+        "bounded journal discloses overflow and never replays drained records");
+    cp::cancel_all();fixture::reset_frame();
+}
 }
 int main(){
+    single_successor_cases();
     returning_pivot_cases();
     walk_input_cases();
     pending_shoulder_successor_cases();
@@ -6246,6 +6633,7 @@ int main(){
     landing_lane_cases();
     landing_continuation_cases();
     lip_pitch_cases();
+    lip_sweep_cases();
     steep_landing_pitch_cases();
     released_grab_turn_cases();
     grabbed_landing_pitch_cases();
@@ -6260,6 +6648,11 @@ int main(){
     landing_axle_cases();
     lip_crossing_cases();
     for(unsigned i=1;i<=15;++i)landing_redirect_cases(true,i);
+    for(auto edge:{LandingEdge::ground,LandingEdge::after_redirect,LandingEdge::before_redirect,
+            LandingEdge::late_policy,LandingEdge::before_brake,LandingEdge::unclaimed,LandingEdge::expired,
+            LandingEdge::replaced,LandingEdge::conflict,LandingEdge::foreign_claim,LandingEdge::lost_face,
+            LandingEdge::wrong_trigger,LandingEdge::intervening})
+        for(bool nose:{false,true})landing_redirect_cases(true,1,edge,nose);
     air_stick_cases();
     // AC18: a rebound can retain the authenticated native jump actor after
     // the separate selection object retires to -1. Neither -1 nor a displayed

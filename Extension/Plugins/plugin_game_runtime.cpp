@@ -1516,19 +1516,35 @@ public:
         if(tricks::native_gesture_catalog())return InputProgramPreparation::ready;
         return finished?InputProgramPreparation::unavailable:InputProgramPreparation::loading;
     }
+    static void flush_turn_outcomes() {
+        // Never invoke the logger while holding a gameplay lock.
+        const auto events=control_program::drain_turn_journal();
+#if defined(DINGOSDK_DEV_TOOLS)
+        for(std::size_t i=0;i<events.count;++i) {
+            const auto& event=events.rows[i];
+            logging::log(logging::Level::info,logging::Channel::plugins,
+                "Turn successor session={} revision={} owner={} air={} step={} parent={} first={} terminal={} direction={} at={} observed={} reason={} lost={}",
+                event.session,event.revision,event.owner,event.air,event.step,event.parent,event.first,event.terminal,
+                event.direction,event.at,event.observed,event.reason,i==0?events.lost:0);
+        }
+#else
+        (void)events;
+#endif
+    }
     std::string configure_input_program(std::string_view plugin,std::optional<control_program::Definition> definition) override {
         cancel_contact_motion(plugin);
         if(motion_receipt_ && motion_receipt_->plugin==plugin)motion_receipt_.reset();
         if(clearance_ && clearance_->plugin==plugin) {
             control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
         }
-        if(!definition){control_program::release(plugin);return {};}
+        if(!definition){control_program::release(plugin);flush_turn_outcomes();return {};}
         if(!input_allowed())return "the game does not have gameplay input";
         if(auto why=boost_refusal();!why.empty())return why;
         if(!control_observer::start(base_))return "native control observation unavailable";
         return control_program::configure(plugin,std::move(*definition),GetTickCount64());
     }
     std::optional<control_program::Status> input_program_status(std::string_view plugin,std::string* why) override {
+        flush_turn_outcomes();
         return control_program::status(plugin,why);
     }
     std::optional<control_program::Press> input_program_press(std::string_view plugin,unsigned control,
@@ -1577,10 +1593,9 @@ public:
             if(request.control==17)next.landing={request.landing,request.valid_until};
             std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
             for(unsigned i=0;i<next.count;++i)rays[i]={request.rays[i].from,request.rays[i].to};
-            if(next.count>=45) {
+            if(next.count>=45)
                 for(unsigned i=0;i<3;++i)next.tail[i]=rays[next.count-3+i];
-                next.landing.corridor(next.tail);
-            }
+            if(!next.landing.prepare(request.require_lip,next.count,next.tail))return result;
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
                     std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
             next.ticket=++next_clearance_;
@@ -1606,6 +1621,14 @@ public:
         if(!accepted || !input_allowed() || !after || *after!=query.binding || GetTickCount64()>=query.deadline) {
             cancel_owned();return result;
         }
+        // Clearing the swept arc alone does not clear a requested wall.
+        // Keep the cast accounting even when the last ray could not run.
+        if(query.batch.state()==local_surface_scope::Clearance::State::clear &&
+           query.landing.outward && !query.landing.lip()) {
+            cancel_owned();return result;
+        }
+        if(query.batch.state()==local_surface_scope::Clearance::State::clear && query.landing.lip())
+            result.lip=control_clearance::Result::Surface{query.landing.face.point,query.landing.face.normal};
         result.ticket=query.ticket;result.count=query.count;
         result.completed=static_cast<unsigned>(query.batch.completed());
         result.state=query.batch.state()==local_surface_scope::Clearance::State::clear?State::clear:State::pending;
@@ -2954,6 +2977,7 @@ public:
             control_program::cancel_air_motion(plugin,GetTickCount64());clearance_.reset();
         }
         control_program::release(plugin);
+        flush_turn_outcomes();
         input::pad_outputs().release(plugin);
         grind_target::release(plugin);
         input::gameplay_options().release(plugin);

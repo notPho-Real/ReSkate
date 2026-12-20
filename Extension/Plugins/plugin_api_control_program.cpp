@@ -140,7 +140,8 @@ int configure(lua_State* L) {
         const int turn_policy=lua_gettop(L);
         definition.support_turn=skater_control::SupportTurnPolicy{
             number_field(L,turn_policy,"waiting_ms",2000,0,true),
-            number_field(L,turn_policy,"publication_ms",150,0,true)};
+            number_field(L,turn_policy,"publication_ms",150,0,true),
+            number_field(L,turn_policy,"direct_control",18,18,false)};
         if(!definition.balance || !definition.support_turn->valid())
             luaL_error(L,"supported turns require bounded turn and balance policies");
     }
@@ -446,6 +447,7 @@ int press(lua_State* L) {
     field_number(L,"control",control);identity(L,"balance_episode",value->balance_episode);
     field_number(L,"direction",value->direction);
     field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
+    field_bool(L,"direct_candidate",value->direct_candidate);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
     native_frame(L,value->release_origin);lua_setfield(L,-2,"release_origin");
@@ -630,6 +632,9 @@ int clearance(lua_State* L) {
                 }
             }
             lua_pop(L,1);
+            request.require_lip=boolean_field(L,1,"require_lip");
+            if(request.require_lip && !request.landing)
+                luaL_error(L,"require_lip needs a landing probe");
             for(std::size_t i=0;i<count;++i) {
                 lua_rawgeti(L,-1,static_cast<int>(i+1));luaL_checktype(L,-1,LUA_TTABLE);
                 for(const auto name:{"from","to"}) {
@@ -674,6 +679,15 @@ int clearance(lua_State* L) {
     identity(L,"ticket",receipt.ticket);
     field_number(L,"completed",receipt.completed);field_number(L,"count",receipt.count);
     field_number(L,"native_casts",receipt.native_casts);field_number(L,"rays",receipt.rays);
+    if(receipt.state==State::clear && receipt.lip) {
+        const auto coordinates=[&](const char* key,const std::array<float,3>& values) {
+            lua_createtable(L,3,0);
+            for(int i=0;i<3;++i){lua_pushnumber(L,values[static_cast<std::size_t>(i)]);lua_rawseti(L,-2,i+1);}
+            lua_setfield(L,-2,key);
+        };
+        coordinates("landing_point",receipt.lip->point);
+        coordinates("landing_normal",receipt.lip->normal);
+    }
     return 1;
 }
 float bounded_number(lua_State* L,int table,const char* name,float maximum) {
@@ -745,6 +759,9 @@ int air_motion(lua_State* L) {
         return failed(L,"invalid native motion receipt");
     lua_createtable(L,0,6);
     lua_pushstring(L,names[state]);lua_setfield(L,-2,"status");
+    if(receipt->state==State::refused && receipt->reason) {
+        lua_pushstring(L,receipt->reason);lua_setfield(L,-2,"reason");
+    }
     identity(L,"ticket",request.ticket);identity(L,"sequence",receipt->sequence);
     field_number(L,"at",static_cast<double>(receipt->at));
     native_frame(L,receipt->frame);lua_setfield(L,-2,"frame");
@@ -882,6 +899,9 @@ int support_turn(lua_State* L) {
     lua_getfield(L,1,"balance_episode");
     const bool balanced=!lua_isnil(L,-1);lua_pop(L,1);
     if(balanced)request.balance_episode=exact_field(L,1,"balance_episode",true);
+    request.decline=boolean_field(L,1,"decline");
+    if(request.decline && (request.reserve || request.balance_episode))
+        luaL_argerror(L,1,"only direct turns can be declined");
     if(request.balance_episode && request.reserve)
         luaL_argerror(L,1,"an established balance turn cannot reserve landing support");
     if(request.control<4)luaL_argerror(L,1,"turn input must be an original button or trigger");
@@ -969,6 +989,17 @@ int status(lua_State* L) {
     field_bool(L,"enabled",value->enabled);identity(L,"session",value->session);
     identity(L,"samples",value->samples);identity(L,"matches",value->matches);identity(L,"requests",value->requests);
     identity(L,"input_sequence",value->last_sequence);field_number(L,"input_at",static_cast<double>(value->last_input_at));
+    const auto& link=value->successor;
+    if(link.reason) {
+        lua_createtable(L,0,11);
+        identity(L,"revision",link.revision);identity(L,"parent",link.parent);
+        identity(L,"first",link.first);identity(L,"terminal",link.terminal);
+        identity(L,"step",link.step);identity(L,"owner",link.owner);identity(L,"air",link.air);
+        field_number(L,"at",static_cast<double>(link.at));
+        field_number(L,"observed",static_cast<double>(link.observed));
+        field_number(L,"direction",link.direction);
+        lua_pushstring(L,link.reason);lua_setfield(L,-2,"reason");lua_setfield(L,-2,"turn_successor");
+    }
     constexpr const char* phases[]{"unavailable","armed","requested","intent","committed","initialized","cancelled","expired"};
     const auto phase=static_cast<unsigned>(value->delivery.phase);
     lua_pushstring(L,phase<std::size(phases)?phases[phase]:"unavailable");lua_setfield(L,-2,"delivery");

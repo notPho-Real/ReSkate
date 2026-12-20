@@ -110,6 +110,56 @@ struct PreviousDrive {
             same_basis(reference,published) && basis_valid(measured) && error(measured,reference)<.08f;
     }
 };
+// AIR201 may change a wheel's velocity as soon as the reference is
+// published, before consuming the separate board target. Prove this
+// is the same sweep, not a second opportunity to acquire a receiver.
+// This evidence applies only to pitch. The launch, lane, brake, axle
+// and contact checks always use the raw observed positions/velocities.
+struct PitchSweep {
+    Vec start{},velocity{};
+    Matrix measured{},commanded{};
+
+    bool bounds(const Face& face,const Vec& p,const Vec& v,const Vec& carrier,
+            const Matrix& end,float dt) const noexcept {
+        using namespace game::orientation_target;
+        if(!face.lip || face.stall || !known(start) || !known(v) || !known(velocity) ||
+           !(dt>=.005f && dt<=.04f) || !basis_valid(measured) || !basis_valid(end) ||
+           !approaching(face,start,velocity,false) || !approaching(face,p,carrier,false))return false;
+        const auto& n=face.normal;
+        const float h=horizontal(n);
+        const auto lateral=[&](const Vec& d){return (d[0]*n[2]-d[2]*n[0])/h;};
+        const auto pitch=[&](const Matrix& m){return std::atan2((m[4]*n[0]+m[6]*n[2])/h,m[5]);};
+        const float angle=pitch(end)-pitch(measured);
+        const float rate=angle/dt;
+        const Vec to{face.point[0]-p[0],0,face.point[2]-p[2]};
+        const Vec dv{v[0]-carrier[0],v[1]-carrier[1],v[2]-carrier[2]};
+        // Bound swing by the same 95 cm lever used for the hip check.
+        // Require forward pitch, not a roll, yaw or reversed trajectory.
+        return rate>1 && rate<7.1f && angle>.90f*error(measured,end) &&
+            p[1]-face.point[1]>.45f && along(to,n)>0 && std::abs(lateral(to))<.25f &&
+            along(v,n)>-1.5f*h && std::abs(lateral(v))<.90f && std::abs(lateral(dv))<.40f &&
+            std::hypot(dv[0],dv[1],dv[2])<.95f*rate && horizontal(v)<7 &&
+            v[1]>=-12 && v[1]<=2.5f;
+    }
+    bool paired(const Face& face,const Vec& p,const Vec& v,const Matrix& actual,float dt) const noexcept {
+        return p==start && game::orientation_target::same_basis(measured,actual) &&
+            bounds(face,p,v,velocity,commanded,dt);
+    }
+    // Caller additionally requires PreviousDrive::follows. Check both
+    // the wheel displacement and velocity against this single measured
+    // pitch step. A gap, stalled response or lateral escape revokes it.
+    bool next(const Face& face,const Vec& p,const Vec& v,const Matrix& actual,
+              float dt,Vec& result) const noexcept {
+        if(!game::orientation_target::basis_valid(commanded) ||
+           !(game::orientation_target::error(actual,commanded)<.08f))return false;
+        const Vec carrier{velocity[0],velocity[1]-face.gravity*dt,velocity[2]};
+        if(!bounds(face,p,v,carrier,actual,dt))return false;
+        const Vec delta{p[0]-start[0]-v[0]*dt,p[1]-start[1]-v[1]*dt,p[2]-start[2]-v[2]*dt};
+        if(!(std::hypot(delta[0],delta[1],delta[2])<.5f*dt))return false;
+        result=carrier;
+        return true;
+    }
+};
 // Facing follows the observed board, including switch/fakie. Never request a
 // half turn. The downhill tangent is perpendicular to the lip, not horizontal.
 inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& actual,

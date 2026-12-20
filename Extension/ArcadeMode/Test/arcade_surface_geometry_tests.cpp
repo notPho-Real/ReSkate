@@ -576,7 +576,10 @@ void generic_patch_checks() {
         if(fault==9)f.wall_normal={.6f,0,-.8f};
         if(fault==10)f.wall_point[2]+=.04f;
         if(fault==12)probe.deadline=f.time;
-        probe.corridor(tail);
+        check(!probe.prepare(true,44,tail),"a truncated lip sweep cannot become ordinary flight");
+        check(probe.prepare(false,30,tail) && !probe.outward,"ordinary landing still accepts a short sweep");
+        const bool prepared=probe.prepare(true,45,tail);
+        check(prepared==(fault<3 || fault>6),"requested lip requires all three ordered terminal strips");
         if(fault>=3 && fault<=6) {
             check(!probe.outward,"malformed corridor cannot select a horizontal measurement");
             continue;

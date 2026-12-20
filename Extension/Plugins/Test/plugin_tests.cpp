@@ -7670,7 +7670,7 @@ void plugins_query_owned_clearance() {
             local rays={}
             for i=1,72 do rays[i]={from={i,3,0},to={i+.1,3.1,0}} end
             return {operation="begin",session="9007199254740993",epoch="2",control=17,
-                sequence="18446744073709551615",step="42",valid_until=1234,rays=rays,landing={1,2,3}}
+                sequence="18446744073709551615",step="42",valid_until=1234,rays=rays,landing={1,2,3},require_lip=true}
         end
     )";
     const auto permissions=R"("input.write","skater.control","input","skater.read","world.raycast","world.physics.observe")";
@@ -7678,6 +7678,7 @@ void plugins_query_owned_clearance() {
         local receipt=reskate.input.program_clearance(request())
         assert(receipt.status=="pending" and receipt.ticket=="9007199254740993")
         assert(receipt.completed==16 and receipt.count==72 and receipt.native_casts==16)
+        assert(receipt.landing_point==nil and receipt.landing_normal==nil)
         for _=1,3 do
             assert(reskate.input.program_clearance({operation="poll",ticket=receipt.ticket}).native_casts==16)
         end
@@ -7695,6 +7696,8 @@ void plugins_query_owned_clearance() {
             function(d) d.valid_until=0 end,
             function(d) d.rays={} end,
             function(d) d.control=16 end,
+            function(d) d.require_lip=1 end,
+            function(d) d.require_lip=true;d.landing=nil end,
             function(d) d.landing={0,1} end,
             function(d) d.landing={0,1,2,3} end,
             function(d) d.landing={0,1,math.huge} end,
@@ -7715,6 +7718,7 @@ void plugins_query_owned_clearance() {
     check(environment.fake.input_clearance_calls==6 && environment.fake.input_clearance_owner=="query_owner" &&
         environment.fake.input_clearance_request.session==9007199254740993ULL &&
         environment.fake.input_clearance_request.sequence==UINT64_MAX &&
+        environment.fake.input_clearance_request.require_lip &&
         environment.fake.input_clearance_request.landing==std::array<float,3>{1,2,3} &&
         environment.fake.input_clearance_request.rays.size()==72,
         "clearance keeps exact session/input identities and the whole footprint behind the sandbox");
@@ -7739,9 +7743,12 @@ void plugins_query_owned_clearance() {
     check(environment.fake.input_clearance_calls==6,"all six query permissions precede begin, poll and cancellation");
 
     environment.fake.input_clearance_result={State::clear,7,72,72,8,8,true};
+    environment.fake.input_clearance_result.lip=dingosdk::control_clearance::Result::Surface{{1,2,3},{0,0,1}};
     host.apply({script("completed_query",request+R"(
         local value=reskate.input.program_clearance(request())
         assert(value.status=="clear" and value.completed==72 and value.ticket=="7")
+        assert(value.landing_point[1]==1 and value.landing_point[2]==2 and value.landing_point[3]==3)
+        assert(value.landing_normal[1]==0 and value.landing_normal[2]==0 and value.landing_normal[3]==1)
     )",permissions)});
     running(host,"completed_query",environment);
     for(unsigned fault=0;fault<5;++fault) {
@@ -7855,6 +7862,14 @@ void plugins_request_owned_air_motion() {
         assert(r.accepted==nil and r.banked==nil)
     )",permissions)});
     running(host,"submitted_motion",environment);
+    auto refused=receipt;
+    refused.state=Receipt::State::refused;refused.reason="velocity_changed";
+    environment.fake.input_air_result=refused;
+    host.apply({script("refused_motion",request+R"(
+        local r=reskate.input.program_air_motion(request())
+        assert(r.status=="refused" and r.reason=="velocity_changed")
+    )",permissions)});
+    running(host,"refused_motion",environment);
     for(unsigned fault=0;fault<5;++fault) {
         auto bad=receipt;
         if(fault==0)bad.state=static_cast<Receipt::State>(99);
@@ -8023,12 +8038,29 @@ void plugins_request_owned_support_turns() {
             assert(not pcall(reskate.input.program_turn,request()))
             local reserved=request();reserved.reserve=true
             assert(not pcall(reskate.input.program_turn,reserved))
+            local declined=request();declined.decline=true
+            assert(not pcall(reskate.input.program_turn,declined))
             local balanced=request();balanced.balance_episode="1"
             assert(not pcall(reskate.input.program_turn,balanced))
         )",permissions)});
         running(host,"denied_turn",environment);
     }
     check(environment.fake.input_turn_calls==3,"all four permissions precede native turn admission");
+    // Exercise the extra parser cases in their own 20 calls/s budget.
+    host.apply({script("turn_decline",request+R"(
+        local declined=request();declined.decline=true
+        assert(reskate.input.program_turn(declined))
+        for _,change in {
+            function(d) d.decline="true" end,
+            function(d) d.decline=true;d.reserve=true end,
+            function(d) d.decline=true;d.balance_episode="1" end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_turn,d))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"turn_decline",environment);
+    check(environment.fake.input_turn_calls==4 && environment.fake.input_turn_request.decline,
+        "only a well-formed direct decline reaches the host");
 }
 void plugins_select_owned_held_actions() {
     TestEnvironment environment;
@@ -8450,7 +8482,7 @@ void plugins_compile_bounded_input_programs() {
     }
     balance_host.apply({script("balance_program",balanced+R"(
         local supported=balanced()
-        supported.support_turn={waiting_ms=1500,publication_ms=150}
+        supported.support_turn={waiting_ms=1500,publication_ms=150,direct_control=17}
         assert(reskate.input.program(supported))
         for _,field in {"acquisition_ms","air_request_ms","airborne_retention_ms"} do
             for _,value in {0,-1,2001,1.5,0/0,math.huge} do
@@ -8465,6 +8497,7 @@ void plugins_compile_bounded_input_programs() {
         balance_environment.fake.input_program->support_turn &&
         balance_environment.fake.input_program->support_turn->waiting_ms==1500 &&
         balance_environment.fake.input_program->support_turn->publication_ms==150 &&
+        balance_environment.fake.input_program->support_turn->direct_control==17 &&
         balance_environment.fake.input_program->rules[0].action==dingosdk::control_program::Action::balance_rear,
         "bounded native balance execution policy survives host parsing");
     for(const auto permissions:{R"("skater.control","input","skater.read")",
@@ -8487,6 +8520,8 @@ void plugins_compile_bounded_input_programs() {
             function(d) d.support_turn.waiting_ms=2001 end,
             function(d) d.support_turn.publication_ms=151 end,
             function(d) d.support_turn.publication_ms=0 end,
+            function(d) d.support_turn.direct_control=15 end,
+            function(d) d.support_turn.direct_control=19 end,
         } do
             local d=balanced();d.support_turn={waiting_ms=1500,publication_ms=150}
             change(d);assert(not pcall(reskate.input.program,d))

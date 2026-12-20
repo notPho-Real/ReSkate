@@ -739,6 +739,29 @@ direction events stay in the sole bounded journal for a turn successor.
 Expiry, controller loss, ownership changes, conflicting input, OFF and unload
 retire the reservation. Retirement never makes the consumed edge reusable.
 
+A supported-turn policy may select direct_control 16 or 17 with a direct
+deadline of at most 150 ms from the original press. Without an
+explicit trigger, a captured trigger still down at the first throw can
+precede the pair. A direct_candidate on program_press identifies an
+unclaimed rolling edge. If the policy skips that proposal it can pass
+decline=true on program_turn for the original control and sequence. A
+decline cannot reserve, turn, replay, or claim the trigger. On the next
+controller observation an otherwise valid independent balance can proceed
+without a turn if the original controls are clear.
+
+Both direction edges must follow the parent in original journal order.
+The controller claims their footprint once. A straddling throw cannot
+continue a turn. One waiting pair can be replaced by a fresh equal or
+higher priority command. The wait cannot renew deadlines or own sticks.
+The original support phase must still be valid at delivery. program_status
+reports the most recent such decision in turn_successor, with a revision,
+parent and direction event sequences, owner and airborne generations, step,
+direction, terminal and observation timestamps, and reason. Revisions may
+skip when multiple decisions occur between reads. Admitted means only
+that the native balance request was accepted. An eight-entry native
+diagnostic journal retains these records through cancellation and teardown.
+Development builds log the loss count on the next client-side drain.
+
 program_press also reports balance_episode as an exact decimal string ("0"
 when no owned physical balance existed at that original press). It is immutable
 provenance, not permission to claim later support. claimed continues to report
@@ -760,6 +783,15 @@ trick identity, balance support or native banking is inferred from API success.
 
 
 ## Bounded clearance queries
+
+An RT sweep may pass a three-number `landing` point and `require_lip=true`.
+The latter requires all three ordered terminal strips. The host refuses a
+malformed corridor, a spent final cast or a missing steep static face.
+Only the clear receipt reports measured `landing_point` and `landing_normal`
+arrays for that lip. These are vectors in world space. Body handles,
+world identity and write authority remain native. The motion writer
+rechecks the ticket, world, owner, deadline and corridor independently.
+A clear sweep does not establish contact or grant score.
 
 `reskate.input.program_clearance(request?)` is a read-only native ray transaction
 for the calling plugin's existing input program. It requires `input.write`,
