@@ -811,7 +811,40 @@ bool refresh_balance_input(const skater_control::Frame& action,std::uint64_t now
     balance_input.episode=episode;balance_input.at=now;balance_input.origin=current;
     return true;
 }
-bool balance_conflict() noexcept {
+// Preserve only the existing stick output for an authorized unclaimed rail
+// approach. This never authorizes a balance request or a rail attachment.
+bool supported_approach(std::uint64_t now) noexcept {
+    const auto& definition=program->definition;
+    // A proven approach may span a contact-only publication race or
+    // the ordinary two-truck rebound. Output still uses the original
+    // action and never admits support from the binding or a held button.
+    const auto& frame=captured_binding;
+    if(!definition.rail_entry || !captured.known || !frame.valid ||
+       !balance->established() || balance->support_turn_active() || balance->balance_turn_active() ||
+       balance->switching() || frame.mode!=1 || frame.airborne || frame.rail_family ||
+       (frame.stance_and_push&0x40u) ||
+       (frame.contacts!=0xc000u && !balance->supported(frame,now)))return false;
+    const auto control=definition.rail_entry->control;
+    const auto& terminal=presses.get(control);
+    const auto& edge=terminal.press;
+    const auto receipt=balance->receipt(now);
+    if(terminal.owner || terminal.released || !edge.sequence || !edge.balance_episode ||
+       edge.balance_episode!=receipt.episode || !receipt.holding || receipt.releasing ||
+       edge.origin.owner!=frame.owner || edge.origin.owner_generation!=frame.owner_generation ||
+       edge.origin.stance_and_push!=frame.stance_and_push)return false;
+    // Keep existing branch refusal semantics for an in-episode X prefix.
+    if(definition.balance_input && definition.balance_input->control==control) {
+        const auto& first=presses.get(definition.balance_input->prefix);
+        if(first.press.balance_episode==receipt.episode && first.press.at<=edge.at &&
+           (first.owner || edge.at-first.press.at<=definition.balance_input->window_ms))return false;
+    }
+    const auto intent=rail_entry(rider,now);
+    return intent.decision==RailEntryDecision::allow && intent.sequence==edge.sequence &&
+        intent.at==captured.at && intent.step==frame.physics_step && intent.state==100 &&
+        intent.controller==definition.controller && intent.session==session &&
+        intent.owner_generation==rider_generation;
+}
+bool balance_conflict(std::uint64_t deliver=0) noexcept {
     if(!balance || !program->definition.balance)return false;
     const auto& policy=*program->definition.balance;
     const auto buttons=balance->established()?policy.cancel_buttons:policy.entry_cancel_buttons;
@@ -830,6 +863,8 @@ bool balance_conflict() noexcept {
     }
     if(refresh_balance_input(captured.origin,captured.at) && program->definition.balance_input)
         held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<program->definition.balance_input->control));
+    else if(deliver && (held_buttons&buttons) && supported_approach(deliver))
+        held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<program->definition.rail_entry->control));
     return (held_buttons&buttons) || (held_triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
@@ -3821,7 +3856,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
                 (balance->switching() && captured_switch_contact))
             ?captured_binding:captured.origin;
         const auto value=balance->output(balance_frame,physical_at,
-            actor::permits_gesture(session,rider),balance_conflict() ||
+            actor::permits_gesture(session,rider),balance_conflict(physical_at) ||
                 (balance->switching() && (captured.controls.triggers || captured.pad.buttons)),held,captured_push_contact);
         if(balance->reserve_vertical()) {
             output.left_y=0;

@@ -6690,19 +6690,27 @@ int main(){
         check(!program::mask(0,masked) && masked==rt,"unload during a turn restores original controls exactly");
     }
     // A caller-declared supported branch reserves only its original terminal
-    // while Luau claims the pair. It must never turn ordinary Y into a hold.
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<15;++fault) {
+    // while Luau claims the pair. A separate rail intent may keep an existing support live.
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<26;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+        // 15 nose, 16 legacy, 17 A conflict, 18 RT conflict, 19 directed, 20 attachment.
+        // 21 rebound, 22 held contact race, 23 fresh race, 24 stance race, 25 unsupported origin.
+        const bool lone=fault==2 || fault>=15;
+        const bool nose=fault==15;
         const auto base=1350000u+hz*10000u+fault*1000u;
         fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
         fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
         fixture::observed.orientation={true,false};
         auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
+        if(nose) {
+            controlled.rules[0].action=program::Action::balance_front;
+            std::swap(controlled.rules[0].pattern.steps[0],controlled.rules[0].pattern.steps[1]);
+        }
         controlled.rules[0].pattern.required_tags=2;controlled.capture_buttons|=0xc000;
         controlled.control_order={14,15,16,17};controlled.capture_triggers=3;
         controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
         controlled.balance_input=program::BalanceInputPolicy{14,15,300,0x31330};
-        controlled.rail_entry=program::RailEntryPolicy{15,0x37030};
+        if(fault!=16)controlled.rail_entry=program::RailEntryPolicy{15,0x37030};
         auto broad=definition().rules[0];broad.action=program::Action::kickflip;
         broad.pattern.required_tags=2;broad.pattern.forbidden_tags=8;broad.pattern.count=1;broad.pattern.window_ms=300;
         broad.pattern.steps[0]={input::ControlSource::buttons,14,input::ControlEdge::press};
@@ -6710,9 +6718,10 @@ int main(){
         check(program::configure("test",controlled,base).empty(),"supported reservation configures without gameplay identity");
         program::observe(0,up,base,true);
         auto first=up;first.left_y=20000;auto opposite=up;opposite.left_y=-20000;
+        if(nose)std::swap(first,opposite);
         program::observe(0,first,base+1,true);program::observe(0,opposite,base+2,true);
         masked=opposite;program::mask(0,masked);
-        fixture::observed.contacts=0x4000;++fixture::observed.contact_generation;
+        fixture::observed.contacts=nose?0x8000u:0x4000u;++fixture::observed.contact_generation;
         fixture::step(base+18,hz);program::observe(0,up,base+18,true);masked=up;program::mask(0,masked);
         const auto initial=program::status("test")->balance;
         check(initial.supported,"reservation starts from independent physical balance");
@@ -6722,23 +6731,78 @@ int main(){
         if(fault!=1)check(program::hold("test",program::Hold::balance_input,true,base+18,initial.input_sequence).empty(),
             "script readiness leases an existing supported input");
         auto x=up;x.buttons=0x4000;auto y=up;y.buttons=0x8000;
-        if(fault!=2) {
+        if(!lone) {
             program::observe(0,x,base+20,true);masked=x;program::mask(0,masked);
             program::observe(0,up,base+21,true);
         }
         const auto prefix=program::press("test",14,0,false,base+21);
-        if(fault!=2)check(prefix && !prefix->claimed,
+        if(!lone)check(prefix && !prefix->claimed,
             "the real broad ground flip rule cannot consume an originally balanced prefix");
         if(fault==3)++fixture::observed.contact_generation;
-        if(fault==4)y.right_trigger=255;
-        if(fault==5)y.buttons|=0x1000;
+        if(fault==23) {
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=base+23;
+            fixture::diagnostic_sample={true,100,1};fixture::diagnostic_sample.words[1]=0xc000;
+        }
+        if(fault==25) {
+            fixture::observed.contacts=0xc000;++fixture::observed.contact_generation;
+            fixture::step(base+22,hz);
+        }
+        if(fault==19)y.left_x=-22000;
+        if(fault==4 || fault==18)y.right_trigger=255;
+        if(fault==5 || fault==17)y.buttons|=0x1000;
         if(fault==6)program::hold("test",program::Hold::balance_input,false,base+22,initial.input_sequence);
         program::observe(0,y,base+23,true);masked=y;program::mask(0,masked);
-        const bool initially_held=fault==0 || fault>=7;
+        fixture::diagnostic_active=false;
+        const bool initially_held=fault==0 || (fault>=7 && fault<15);
+        if(fault==24) {
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=base+24;
+            fixture::diagnostic_sample={true,100,1};fixture::diagnostic_sample.words[1]=0xc000;
+            fixture::diagnostic_sample.words[0]=0x20;
+            program::observe(0,y,base+24,true);masked=y;program::mask(0,masked);
+            fixture::diagnostic_active=false;
+        }
         if(fault==0 || fault==2)check(program::rail_entry(fixture::rider,base+23).decision==
             (fault==0?program::RailEntryDecision::deny:program::RailEntryDecision::allow),
             "Casper reservation wins while standalone Manual Y can authorize an entry");
-        check(program::status("test")->balance.holding==initially_held,
+        if(fault==2 || nose || (fault>=19 && fault<=22)) {
+            const int expected=nose?20000:-20000;
+            check(program::status("test")->balance.holding && masked.right_y==expected && !(masked.buttons&0x8000u),
+                "authorized Y retains the supported Manual pressure without a new action");
+            for(unsigned i=1;i<=hz/2;++i) {
+                const auto at=base+25+i*1000/hz;
+                if(fault==21 && (i==3 || i==4)) {
+                    fixture::observed.contacts=i==3?0xc000u:0x4000u;++fixture::observed.contact_generation;
+                }
+                fixture::step(at,hz);
+                if(fault==22 && i==3) {
+                    fixture::diagnostic_active=true;fixture::diagnostic_clock=at;
+                    fixture::diagnostic_sample={true,100,1};fixture::diagnostic_sample.words[1]=0xc000;
+                }
+                program::observe(0,y,at,true);fixture::diagnostic_active=false;
+                check(program::hold("test",program::Hold::balance,true,at,initial.input_sequence).empty(),
+                    "original supported input identity is retained");
+                masked=y;program::mask(0,masked);
+                const auto pressure=program::status("test")->balance;
+                check(pressure.supported==(fault!=21 || i!=3) && pressure.episode==initial.episode,
+                    "a two-truck rebound carries no support and cannot restart the episode");
+                check(masked.right_y==expected && !(masked.buttons&0x8000u) && program::status("test")->balance.holding &&
+                    program::rail_entry(fixture::rider,at).decision==program::RailEntryDecision::allow,
+                    "authorized approach follows ordinary held pressure");
+            }
+            if(fault==20) {
+                fixture::observed.state=403;fixture::observed.rail_family=true;
+                fixture::observed.contacts=0;++fixture::observed.contact_generation;
+                fixture::step(base+550,hz);program::observe(0,y,base+550,true);masked=y;program::mask(0,masked);
+                check(!program::status("test")->balance.holding && masked.right_y==0 &&
+                    program::rail_entry(fixture::rider,base+550).decision==program::RailEntryDecision::deny,
+                    "actual attachment terminates Manual and spends the approach");
+            } else {
+                fixture::step(base+550,hz);program::observe(0,up,base+550,true);masked=up;program::mask(0,masked);
+                check(program::status("test")->balance.holding && masked.right_y==expected && !(masked.buttons&0x8000u) &&
+                    program::rail_entry(fixture::rider,base+550).decision==program::RailEntryDecision::deny,
+                    "releasing Y revokes attachment without killing the Manual");
+            }
+        } else check(program::status("test")->balance.holding==initially_held,
             "only a fresh same-support prefix with a live lease protects the conflicting terminal");
         if(initially_held) {
             const auto terminal=program::press("test",15,0,false,base+24);
