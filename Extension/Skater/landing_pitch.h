@@ -1,4 +1,5 @@
 #pragma once
+#include <cstring>
 #include "Engine/Game/Abi/orientation_target.h"
 #include "Engine/Game/World/surface_probe.h"
 
@@ -150,6 +151,13 @@ bool prepare(const Face& face,const Vec& p,const Vec& v,const Matrix& root,const
     publication={target,published};
     return true;
 }
+// Compare the exact memory we are about to replace, including opaque SIMD
+// lanes. Arithmetic equality loses signed-zero changes and rejects any NaN
+// payload even when unchanged. The independent basis checks remain in force.
+template<std::size_t N>
+bool identical_target(const std::array<float,N>& a,const std::array<float,N>& b) noexcept {
+    return std::memcmp(a.data(),b.data(),N*sizeof(float))==0;
+}
 template<class Validate>
 bool board(const Publication& expected,const Matrix& root,const Matrix& world,
         const Matrix& actual,const Matrix& prepared,const Matrix& reference,
@@ -157,7 +165,7 @@ bool board(const Publication& expected,const Matrix& root,const Matrix& world,
         Matrix& target) noexcept {
     using namespace game::orientation_target;
     Matrix result{};
-    if(world!=expected.world || !same_basis(expected.reference,published) ||
+    if(!identical_target(world,expected.world) || !same_basis(expected.reference,published) ||
        !same_basis(reference,published) || !(error(actual,reference)<available) ||
        !prepared_articulated_drive(root,world,{},actual,prepared,reference,supplied,
             available,result,valid))return false;
@@ -170,8 +178,8 @@ enum class Write { changed,applied,restored,restore_failed };
 template<class Value,class Read,class Store>
 Write replace(const Value& before,const Value& after,Read read,Store store) noexcept {
     Value check{};
-    if(!read(check) || check!=before)return Write::changed;
-    if(store(after) && read(check) && check==after)return Write::applied;
-    return store(before) && read(check) && check==before?Write::restored:Write::restore_failed;
+    if(!read(check) || !identical_target(check,before))return Write::changed;
+    if(store(after) && read(check) && identical_target(check,after))return Write::applied;
+    return store(before) && read(check) && identical_target(check,before)?Write::restored:Write::restore_failed;
 }
 }

@@ -239,17 +239,17 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
             ((b.direction==-1 && f.contacts==0x4000) || (b.direction==1 && f.contacts==0x8000));
         const auto episode=manual?b.episode:0;
         const auto input_id=manual?b.input_sequence:0;
-        const auto direction=manual?b.direction:0;
+        const auto manual_truck_sign=manual?b.direction:0;
         const float speed=along(v,axis);
         if(f.state==100 && (f.contacts==0xc000 || manual) && std::abs(v[1])<1.5f &&
            speed>=2.5f && aligned(v,axis,.80f) && m.board_up[1]>.95f) {
             if(previous_speed>0 && previous_episode==episode && previous_input==input_id &&
-               previous_direction==direction && std::abs(speed-previous_speed)<.8f) {
+               previous_direction==manual_truck_sign && std::abs(speed-previous_speed)<.8f) {
                 const float approach=std::min(speed,previous_speed);
                 return Rollout{axis,std::min(11.5f,approach+std::min(.65f,.07f*approach))};
             }
             previous_speed=speed;previous_episode=episode;
-            previous_input=input_id;previous_direction=direction;
+            previous_input=input_id;previous_direction=manual_truck_sign;
         } else previous_speed=0;
     }
     return {};

@@ -1150,6 +1150,25 @@ void landing_drive_cases() {
         actual[12]=145;actual[13]=5;actual[14]=-102;
     }
     check(actual[9]<-.998f,"ideal physical following can approach vertical through the native target pair");
+    // Opaque fourth lanes are copied with the target but are never part of
+    // its position or orientation. Preserve their exact payload on commit.
+    for(unsigned fault=0;fault<3;++fault) {
+        auto before=basis(.2f),after=basis(-.1f);
+        before[3]=after[3]=std::numeric_limits<float>::quiet_NaN();
+        before[7]=after[7]=0.f;
+        auto live=before;
+        unsigned stores{};
+        if(fault==1)live[7]=-0.f;
+        const auto result=landing_pitch::replace(before,after,
+            [&](Matrix& value){value=live;return true;},
+            [&](const Matrix& value){live=value;++stores;
+                if(fault==2 && stores==1)live[7]=-0.f;
+                return true;});
+        check((fault==0 && result==Write::applied && stores==1) ||
+            (fault==1 && result==Write::changed && !stores) ||
+            (fault==2 && result==Write::restored && stores==2),
+            "target comparison preserves opaque lanes and detects even a single changed sign bit");
+    }
     for(unsigned fault=0;fault<4;++fault) {
         const auto before=basis(.2f),after=basis(-.1f);
         auto live=before;
