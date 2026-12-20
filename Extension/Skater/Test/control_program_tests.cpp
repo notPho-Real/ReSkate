@@ -1087,6 +1087,89 @@ bool pitch_pair(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
     return program::execute_landing_pitch(rig,context,now,program::PitchPass::prepare,prepare,nullptr) &&
         program::execute_landing_pitch(rig,context,now,program::PitchPass::drive,writer,user);
 }
+void landing_continuation_cases() {
+    using namespace dingosdk;
+    namespace orient=game::orientation_target;
+    using namespace landing_pitch;
+    const auto valid=[](const Matrix& m){return orient::basis_valid(m);};
+    const auto basis=[](float pitch) {
+        const float c=std::cos(pitch),s=std::sin(pitch);
+        return Matrix{-1,0,0,0,0,c,-s,0,0,-s,-c,0,0,0,0,1};
+    };
+    Face face{{146,3.05f,-102.28f},{0,.02327659f,-.999729f},{1,2,3},{},true};
+    face.owner.value=7;
+    // A wheel swung towards the rider while the skater travelled across
+    // the wall. Both the horizontal and vertical directions are measured.
+    const Vec wheel{146.07f,4.56f,-101.43f},velocity{-.1f,-3.3f,-.3f};
+    const Vec hips{0,-4,-3},spin{7,0,0};
+    check(!approaching(face,wheel,velocity,false) && swinging(face,wheel,velocity,hips,spin) &&
+        !approaching(face,wheel,velocity,true),"swing is distinct from a new approach");
+    check(!swinging(face,wheel,velocity,hips,{}) &&
+        !swinging(face,wheel,velocity,{0,-4,3},spin) &&
+        !swinging(face,wheel,velocity,{0,4,-3},spin) &&
+        !swinging(face,wheel,{0,-4,.7f},hips,spin) &&
+        !swinging(face,wheel,{.6f,-4,0},hips,spin) &&
+        !swinging(face,{146.27f,4.05f,-102.35f},velocity,hips,spin) &&
+        !swinging(face,{146,4.05f,-102.8f},velocity,hips,spin) &&
+        !swinging(face,wheel,velocity,hips,{0,7,0}) &&
+        !swinging(face,wheel,velocity,hips,{1,0,0}) &&
+        !swinging(face,wheel,velocity,hips,{std::numeric_limits<float>::infinity(),0,0}),
+        "a stationary, departing, unowned or implausible movement cannot explain the wheel");
+    skater_control::Frame a{};
+    a.valid=a.airborne=true;a.state=201;a.physics_step=89;a.sampled_at=1790;
+    a.owner={1,2,3,4,5};a.owner_generation=13;a.airborne_episode=3;
+    const auto actual=basis(.33f);
+    PreviousDrive retained{a,12,face,actual};
+    for(unsigned fault=0;fault<=14;++fault) {
+        auto next=a;next.physics_step++;next.sampled_at+=33;
+        auto observed=actual,measured=actual;
+        auto destination=face;
+        if(fault==1)++next.physics_step;
+        if(fault==2)++next.owner_generation;
+        if(fault==3)++next.airborne_episode;
+        if(fault==4)++next.air_departure;
+        if(fault==5)++next.owner.rig;
+        if(fault==6)next.contacts=0x4000;
+        if(fault==7)next.rail_family=true;
+        if(fault==8)next.sampled_at+=100;
+        if(fault==9)destination.shape.index++;
+        if(fault==10)destination.owner.value++;
+        if(fault==11)observed=basis(.329f);
+        if(fault==12)measured=basis(.1f);
+        if(fault==13)destination.point[0]+=.01f;
+        check(retained.follows(next,fault==14?13:12,destination,observed,measured)==(fault==0),
+            "the same input, native publication, step, rider, receiver and physical follow-through are required");
+    }
+    // Model the reluctant stock AIR target seen after several driven
+    // steps. Its 52 degree rewind exceeds the residual angular budget.
+    const auto world=basis(-.58f);
+    const auto root=orient::compose_basis(basis(0),orient::inverse_basis(basis(0)));
+    Targets supplied{},moved{};
+    std::copy(root.begin(),root.end(),supplied.begin());
+    std::copy(world.begin(),world.end(),supplied.begin()+16);
+    const auto inverse=orient::inverse_basis(world);
+    std::copy(inverse.begin(),inverse.end(),supplied.begin()+32);
+    for(const float hz:{30.f,60.f,120.f}) {
+        auto measured=actual;
+        for(unsigned i=0;i<unsigned(hz*.25f);++i) {
+            Publication receipt{};
+            check(!prepare(face,wheel,hips,root,measured,supplied,1.f/hz,1.08f,.62f,valid,moved,receipt),
+                "stale stock reference fails initial admission");
+            check(prepare(face,wheel,hips,root,measured,supplied,1.f/hz,1.08f,.62f,valid,moved,receipt,&measured) &&
+                orient::error(measured,receipt.reference)<=7.f/hz+.001f && receipt.reference[9]<=measured[9]+1e-5f,
+                "verified prior drive keeps advancing within the physical budget");
+            measured=receipt.reference;
+        }
+        check(measured[9]<-.998f,"drive continuity reaches the tangent through repeated stock preparation");
+    }
+    Publication receipt{};
+    auto changed=basis(.1f);
+    check(!prepare(face,wheel,hips,root,actual,supplied,1.f/30,1.08f,.62f,valid,moved,receipt,&changed),
+        "a changed physical board cannot continue");
+    supplied[32]+=.1f;
+    check(!prepare(face,wheel,hips,root,actual,supplied,1.f/30,1.08f,.62f,valid,moved,receipt,&actual),
+        "target coherence is mandatory on continuing drives");
+}
 void landing_drive_cases() {
     using namespace dingosdk;
     namespace orient=game::orientation_target;
@@ -1309,11 +1392,11 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
     };
     enum Fault {clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
         not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
-        interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel};
+        interrupted,steep_only,stale,grab,short_grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel};
     if(vertical){face.normal={0,0,-1};face.lip=true;}
     for(auto fault:{clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
             not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
-            interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel}) {
+            interrupted,steep_only,stale,grab,short_grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel}) {
         if(handoff && fault!=clean)continue;
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
@@ -1324,7 +1407,7 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
         f.state=100;f.mode=1;f.airborne=false;f.flip_id=-1;f.contacts=0xc000;f.airborne_episode=0;
         auto def=definition();def.capture_triggers=3;def.observe_contacts=def.observe_motion=true;
         const bool yaw=fault>=yaw_left;
-        const bool with_grab=fault==grab || fault==unreleased || (yaw && fault!=yaw_right);
+        const bool with_grab=fault==grab || fault==short_grab || fault==unreleased || (yaw && fault!=yaw_right);
         if(with_grab)include_grab(def);
         check(program::configure("flight",def,100).empty(),"redirect program configures");
         input::PadOutput pad{};
@@ -1362,6 +1445,23 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
         program::execute_air_motion(3,181,submit);
         pad.right_trigger=0;program::observe(0,pad,186,true);
         fixture::motion_velocity={0,1,-3.2f};fixture::step(209,30);
+        if(fault==short_grab) {
+            const auto drive=[](const auto&,const auto&,void*)noexcept{return true;};
+            check(pitch_pair(5,4,210,drive,nullptr),"a verified drive precedes the quick grab");
+            program::observe(0,input::PadOutput{0x2000},212,true);evaluate_grab(216);
+            program::observe(0,pad,230,true);
+            fixture::redirect_up=face.normal;
+            fixture::redirect_position={0,3.3f,-2.39f};
+            fixture::motion_velocity={0,-6,-3};
+            fixture::step(242,30);
+            program::execute_air_motion(3,243,writer);
+            check(!air_writer_calls,"a quick B grab cannot borrow an earlier pitch for braking");
+            check(pitch_pair(5,4,244,drive,nullptr),"a verified release accepts a new pitch");
+            program::execute_air_motion(3,245,writer);
+            check(air_writer_calls==1,"one brake after the matching post-grab drive");
+            fixture::redirect_pose=false;
+            continue;
+        }
         if(with_grab) {
             program::observe(0,input::PadOutput{0x2000},212,true);evaluate_grab(216);
         }
@@ -5691,6 +5791,7 @@ int main(){
     rollout_cases();
     upper_transition_pitch_cases();
     landing_drive_cases();
+    landing_continuation_cases();
     lip_pitch_cases();
     steep_landing_pitch_cases();
     grabbed_landing_pitch_cases();

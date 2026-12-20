@@ -1,5 +1,6 @@
 #pragma once
 #include <cstring>
+#include "Engine/Game/Skater/native_control_state.h"
 #include "Engine/Game/Abi/orientation_target.h"
 #include "Engine/Game/World/surface_probe.h"
 
@@ -12,6 +13,7 @@ struct Face {
     surface_probe::OwnerStamp owner{};
     bool lip{}; // Native horizontal witness and checked upper corridor.
     bool stall{}; // Derived from the native rail flip and its release history.
+    bool operator==(const Face&) const = default;
 };
 inline float horizontal(const Vec& v) noexcept {return std::hypot(v[0],v[2]);}
 inline float along(const Vec& v,const Vec& n) noexcept {return v[0]*n[0]+v[2]*n[2];}
@@ -63,6 +65,50 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     return v[1]<-.2f && height>(steep?-.44f:-.1f) && height<4 &&
         distance>(steep?-.80f:-.55f) && distance<.7f+.65f*speed;
 }
+// The wheel can move back as the board pitches, even while the rider
+// continues across the coping. Only use an independent, measured hip
+// velocity for this short interval. Both measurements are watched and
+// the original launch, braking and touchdown still require the wheel.
+inline bool swinging(const Face& face,const Vec& p,const Vec& v,const Vec& hips,
+        const Vec& spin) noexcept {
+    if(!face.lip || !known(v) || !known(hips) || !known(spin) ||
+       !approaching(face,p,hips,false))return false;
+    const float rate=std::hypot(spin[0],spin[1],spin[2]);
+    const float relative=std::hypot(v[0]-hips[0],v[1]-hips[1],v[2]-hips[2]);
+    const float h=horizontal(face.normal);
+    // Spin around the wall normal or a yaw input cannot explain
+    // pitch-induced loss of forward wheel speed.
+    const float pitch_rate=std::abs(spin[0]*face.normal[2]-spin[2]*face.normal[0])/h;
+    return rate>.5f && rate<12 && pitch_rate>.9f*rate && relative<.95f*pitch_rate &&
+        std::abs(v[0]*face.normal[2]-v[2]*face.normal[0])<.50f*h &&
+        along(v,face.normal)>=-.65f*h && horizontal(v)<6.f &&
+        v[1]>=-12 && v[1]<=2.5f && horizontal(hips)<=4 && hips[1]>=-12 &&
+        std::abs((p[0]-face.point[0])*face.normal[2]-(p[2]-face.point[2])*face.normal[0])<.25f*h;
+}
+// As in the AIR wallplant, native preparation may restore its stock
+// orientation. A completed drive on exactly the preceding physics step
+// proves continuity only if its published rig basis is still ours and
+// the physical board followed it. Never carry this across a grab or gap.
+struct PreviousDrive {
+    skater_control::Frame frame{};
+    std::uint64_t sequence{};
+    Face face{};
+    Matrix reference{};
+    bool follows(const skater_control::Frame& current,std::uint64_t input,
+            const Face& destination,const Matrix& published,const Matrix& measured) const noexcept {
+        using namespace game::orientation_target;
+        return input && sequence==input && face.lip && destination==face &&
+            frame.valid && frame.owner.valid() && current.valid && current.owner==frame.owner &&
+            frame.owner_generation && current.owner_generation==frame.owner_generation &&
+            frame.state==201 && current.state==201 && frame.airborne && current.airborne &&
+            !frame.contacts && !current.contacts && !frame.rail_family && !current.rail_family &&
+            frame.airborne_episode && current.airborne_episode==frame.airborne_episode &&
+            current.air_departure==frame.air_departure && frame.physics_step &&
+            current.physics_step>frame.physics_step && current.physics_step-frame.physics_step==1 &&
+            current.sampled_at>=frame.sampled_at && current.sampled_at-frame.sampled_at<=100 &&
+            same_basis(reference,published) && basis_valid(measured) && error(measured,reference)<.08f;
+    }
+};
 // Facing follows the observed board, including switch/fakie. Never request a
 // half turn. The downhill tangent is perpendicular to the lip, not horizontal.
 inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& actual,
@@ -129,19 +175,24 @@ struct Publication {
 template<class Validate>
 bool prepare(const Face& face,const Vec& p,const Vec& v,const Matrix& root,const Matrix& actual,
         const Targets& supplied,float seconds,float limit,float available,Validate valid,
-        Targets& replacement,Publication& publication) noexcept {
+        Targets& replacement,Publication& publication,const Matrix* previous=nullptr) noexcept {
     using namespace game::orientation_target;
     Matrix world{},target{};
     std::copy_n(supplied.begin()+16,16,world.begin());
     if(!basis_valid(root) || !valid(root) || !valid(world))return false;
     auto reference=compose_basis(root,world);
     for(unsigned k=0;k<3;++k)reference[12+k]=world[12+k];
-    if(!propose(face,p,v,actual,reference,seconds,available,target))return false;
+    if(!basis_valid(reference))return false;
+    if(previous && (!face.lip || !basis_valid(*previous) || !(error(actual,*previous)<.08f)))return false;
+    // Keep faster valid native motion. A stale stock target can exceed
+    // the residual budget even though body 8 consumed the prior command.
+    if(!propose(face,p,v,actual,reference,seconds,available,target) &&
+       !(previous && propose(face,p,v,actual,*previous,seconds,available,target)))return false;
     auto pair=supplied;
     std::copy(world.begin(),world.end(),pair.begin());
     Result report{};
     Targets result{};
-    if(!bound_articulated_reference(pair,{},root,actual,limit,target,report,available,nullptr,valid) ||
+    if(!bound_articulated_reference(pair,{},root,actual,limit,target,report,available,previous,valid) ||
        !rebase_articulated_targets(pair,{},target,result,valid))return false;
     std::copy_n(supplied.begin(),16,result.begin());
     const auto published=compose_basis(root,target);

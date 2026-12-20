@@ -13,6 +13,7 @@
 #include "Engine/Game/Build/20260929/arcade_native_probe.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Engine/Game/Build/20260929/skater_body.h"
+#include "Engine/Game/Skater/skater_body.h"
 #include "Engine/Game/Build/20260929/rigid_bodies.h"
 #include "Engine/Game/Abi/orientation_target.h"
 #include "Engine/Game/Build/20260929/body_drive.h"
@@ -3022,12 +3023,19 @@ void trainer_transition(std::uintptr_t core) noexcept {
 struct LandingDrive {
     std::uintptr_t caller{};
     bool preparing{};
+    const control_program::PitchTrace* trace{};
+    bool held_basis{},wheel_swing{};
     const char* reason{};
     float actual{},requested{},height{},budget{};
 };
-thread_local landing_pitch::Publication landing_publication{};
 bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
     auto& drive=*static_cast<LandingDrive*>(opaque);
+    // Physics workers can change between calls. execute_landing_pitch
+    // holds the program mutex across this writer and correlates each
+    // preparation with its exact driver. PreviousDrive separately checks
+    // the preceding owner, sequence, publication and physical step.
+    static landing_pitch::Publication landing_publication{};
+    static landing_pitch::PreviousDrive previous{};
     try {
         const auto& key=frame.owner;
         drive.reason="callback";
@@ -3069,7 +3077,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         const auto position=reader.value<std::array<float,3>>(root,addr::skater_body::body_transform_offset+12*sizeof(float));
         drive.height=position[1];
         drive.reason="approach";
-        if(!landing_pitch::approaching(face,position,velocity,false))return false;
+        auto approach_velocity=velocity;
         drive.reason="angular_budget";
         const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
         float travel{};
@@ -3085,6 +3093,29 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             }
             return result;
         };
+        const auto retained=matrix(key.rig,spawn::rig_published_motion_reference);
+        const auto input_sequence=drive.trace->sequence;
+        const bool continuing=previous.follows(frame,input_sequence,face,retained,physical.actual);
+        drive.held_basis=continuing;
+        if(!landing_pitch::approaching(face,position,velocity,false)) {
+            drive.reason="approach";
+            // In the drive callback the matching preparation was accepted
+            // on this frame. board() still authenticates its exact targets.
+            if(!face.lip || (drive.preparing && !continuing))return false;
+            namespace native=addr::skater_state;
+            const auto skeleton=reader.pointer(key.rig,native::rig_physics_offset);
+            const auto parts=reader.pointer(skeleton,native::physics_bodies_offset);
+            constexpr auto index=skater_body::index(skater_body::Bone::hips);
+            const auto hips=parts+index*native::physics_body_size;
+            if(reader.pointer(skeleton)!=key.base+native::rig_physics_vtable ||
+               reader.value<std::uint32_t>(parts)!=native::rig_body_count ||
+               hips!=bodies.parts[native::board_body_count+index-1] ||
+               reader.pointer(hips,native::body_owner_offset)!=skeleton)return false;
+            approach_velocity=reader.value<landing_pitch::Vec>(hips,native::body_velocity_offset);
+            if(!landing_pitch::swinging(face,position,velocity,approach_velocity,physical.reference_spin))
+                return false;
+            drive.wheel_swing=true;
+        }
         const auto publish=[&](std::uintptr_t address,const auto& before,const auto& after) {
             drive.reason="receiver";
             surface_probe::OwnerStamp stamp{};
@@ -3112,8 +3143,9 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             landing_pitch::Targets before{},after{};
             landing_pitch::Publication publication{};
             if(!reader.raw(address,before.data(),sizeof(before)) ||
-               !landing_pitch::prepare(face,position,velocity,physical.local_root,physical.actual,before,
-                    bodies.seconds,physical.limit,drive.budget,valid_flight_transform,after,publication))return false;
+               !landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
+                    bodies.seconds,physical.limit,drive.budget,valid_flight_transform,after,publication,
+                    continuing?&previous.reference:nullptr))return false;
             drive.requested=publication.reference[9];
             if(!publish(address,before,after))return false;
             landing_publication=publication;
@@ -3125,9 +3157,11 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         if(!landing_pitch::board(landing_publication,physical.local_root,
             matrix(key.rig,spawn::rig_world_motion_target),physical.actual,
             matrix(key.rig,spawn::rig_prepared_board_pose),matrix(key.context,spawn::context_motion_reference),
-            matrix(key.rig,spawn::rig_published_motion_reference),before,drive.budget,valid_flight_transform,after))return false;
+            retained,before,drive.budget,valid_flight_transform,after))return false;
         drive.requested=after[9];
-        return publish(key.rig+spawn::rig_board_drive_target,before,after);
+        if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
+        previous={frame,input_sequence,face,retained};
+        return true;
     } catch(...) {return false;}
 }
 void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing) noexcept {
@@ -3137,8 +3171,8 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     if(!no_bail_skater(owner) || rig!=owner.rig ||
        caller!=owner.base+(preparing?spawn::air_position_return:spawn::air_position_drive_return))return;
     const auto context=owner.context;
-    LandingDrive drive{caller,preparing};
     control_program::PitchTrace trace{};
+    LandingDrive drive{caller,preparing,&trace};
     const auto pass=preparing?control_program::PitchPass::prepare:control_program::PitchPass::drive;
     const bool accepted=control_program::execute_landing_pitch(rig,context,GetTickCount64(),
         pass,landing_drive,&drive,&trace);
@@ -3147,14 +3181,15 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     static thread_local std::uint64_t last_sequence{};
     static thread_local unsigned reported{};
     if(last_sequence!=trace.sequence){last_sequence=trace.sequence;reported=0;}
-    const unsigned bit=1u<<((preparing?0u:4u)+(accepted?0u:!drive.reason?1u:
+    const unsigned outcome=drive.wheel_swing?6u:drive.held_basis?5u:0u;
+    const unsigned bit=1u<<((preparing?0u:8u)+(accepted?outcome:!drive.reason?1u:
         std::string_view(drive.reason)=="approach"?2u:3u));
     if(reported&bit)return;
     reported|=bit;
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={}",
+        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={} held_basis={} wheel_swing={}",
         trace.sequence,preparing?"prepare":"drive",accepted?"accepted":drive.reason?drive.reason:trace.reason,
-        drive.height,drive.actual,drive.requested,drive.budget);
+        drive.height,drive.actual,drive.requested,drive.budget,drive.held_basis,drive.wheel_swing);
 }
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();

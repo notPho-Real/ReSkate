@@ -2731,6 +2731,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         if(!grabs::request(grab_service,rider,episode,request,grabs::find(rule.grab),!released))return;
         actor::cancel(ticket);ticket=0;cancel_repeat();
         if(balance)balance->stop();
+        // A complete tap can fit between two physics callbacks. Never
+        // let the release borrow a pre-grab drive or a pending preparation.
+        pitch_pending=false;
+        redirect_pitch_ready=false;
         grab_input={current,original->token,terminal,original->at,released_at,rule.cancel_controls,true,released};
         ++progress.requests;return;
     }
