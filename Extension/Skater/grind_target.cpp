@@ -1,10 +1,14 @@
 #include "grind_target.h"
 #include "no_bail.h"
+#include "rail_selection.h"
+#include "rail_probe.h"
+#include <intrin.h>
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/grind_target.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
+#include "Engine/Game/Build/20260929/arcade_grind_transition.h"
 #include "Extension/UI/Overlay/overlay.h"
 #include "Extension/UI/NativeMenu/throwdown_menu.h"
 #include <Windows.h>
@@ -37,7 +41,7 @@ bool targeted(const NoBailSkater& skater, Target& value) {
     value.targeting = active != 0;
     return true;
 }
-void select(std::uintptr_t object, std::uintptr_t output) {
+void native_select(std::uintptr_t object, std::uintptr_t output) {
     auto& s = state(); const auto original = s.original.load(std::memory_order_acquire);
     const auto saved_error = GetLastError();
     std::unique_lock lock(s.mutex, std::try_to_lock);
@@ -85,6 +89,59 @@ void select(std::uintptr_t object, std::uintptr_t output) {
     }
     SetLastError(returned_error);
 }
+std::atomic<std::uintptr_t> air_consumer{};
+AirProposal proposal(std::uintptr_t object,std::uintptr_t output,std::uintptr_t base) noexcept {
+    NoBailSkater owner{};
+    namespace actors=addr::arcade_grind_transition;
+    std::uintptr_t bound{},context{},actor{},table{};
+    unsigned state_id{},family_id{};
+    std::uint8_t selected{},active{};
+    if(!object || !output || !no_bail_skater(owner) || owner.base!=base ||
+       !memory::peek(owner.core+actors::active_actor,actor) || !actor ||
+       !memory::peek(actor,table) || table<=base || table==base+actors::transition_vtable ||
+       !memory::peek(owner.rig+layout::rig_selector,bound) || bound!=object ||
+       !memory::peek(object+layout::context,context) || context!=owner.context ||
+       !memory::peek(context+addr::skater_state::physics_state_offset,state_id) ||
+       !memory::peek(context+layout::family,family_id) ||
+       !memory::peek(object+layout::selected,selected) || selected>1 ||
+       !memory::peek(output+layout::output_active,active) || active>1)return {};
+    for(const auto entry:actors::contact_vtables)if(table==base+entry)return {};
+    return {owner,control_program::rail_entry(owner,GetTickCount64()),state_id,family_id,selected,active,actor};
+}
+void select(std::uintptr_t object,std::uintptr_t output) {
+    const auto base=air_consumer.load(std::memory_order_acquire);
+    if(!base || reinterpret_cast<std::uintptr_t>(_ReturnAddress())!=base+layout::select_return)
+        return native_select(object,output);
+    const auto initial_error=GetLastError();
+    const auto before=proposal(object,output,base);
+#if defined(DINGOSDK_DEV_TOOLS)
+    static std::atomic<std::uint64_t> selections{};
+    const auto pair=selections.fetch_add(1,std::memory_order_relaxed)+1;
+    if(before.owner.core)rail_probe::selection(before.owner,false,before.selected,pair,false);
+#endif
+    SetLastError(initial_error);
+    native_select(object,output);
+    const auto result_error=GetLastError();
+    if(before.owner.core) {
+        const auto after=proposal(object,output,base);
+        bool withheld=false;
+        if(deny_new_air_proposal(before,after)) {
+            const std::uint8_t empty{};
+            withheld=store(object+layout::selected,&empty,sizeof empty);
+        }
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(after.owner==before.owner)rail_probe::selection(after.owner,true,after.selected,pair,withheld);
+#else
+        (void)withheld;
+#endif
+    }
+    SetLastError(result_error);
+}
+template<std::size_t N>
+bool matches(std::uintptr_t location,const std::array<std::uint8_t,N>& expected) noexcept {
+    std::array<std::uint8_t,N> bytes{};
+    return memory::peek(location,bytes) && bytes==expected;
+}
 bool prepare(std::uintptr_t base) {
     auto& s = state(); if (s.ready.load(std::memory_order_acquire)) return true;
     std::array<std::uint8_t,layout::select_prefix.size()> actual{};
@@ -96,6 +153,14 @@ bool prepare(std::uintptr_t base) {
     if (hook_enable(target) != HookOk) return false;
     s.ready.store(true, std::memory_order_release); return true;
 }
+}
+bool start_air_selection(std::uintptr_t base) noexcept {
+    if(!base || !matches(base+layout::selector_load,layout::selector_load_prefix) ||
+        !matches(base+layout::clear_output,layout::clear_output_prefix) ||
+        !matches(base+layout::clear_selection,layout::clear_selection_prefix) ||
+        !matches(base+layout::select_return,layout::consume_prefix) || !prepare(base))return false;
+    air_consumer.store(base,std::memory_order_release);
+    return true;
 }
 std::optional<Target> read() {
     NoBailSkater skater{}; Target value{};

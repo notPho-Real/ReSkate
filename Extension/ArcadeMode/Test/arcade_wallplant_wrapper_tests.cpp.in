@@ -147,6 +147,9 @@ struct LARGE_INTEGER{long long QuadPart{};};
 void QueryPerformanceCounter(LARGE_INTEGER* value){value->QuadPart=1000;}
 namespace skater_events {void note_wipeout(std::uintptr_t){}}
 void track_spin(std::uintptr_t selector,std::uint32_t){event("track_spin",selector);}
+#if defined(DINGOSDK_DEV_TOOLS)
+void rail_choice(std::uintptr_t,const char*,unsigned,unsigned,unsigned){}
+#endif
 @wallplant_wrapper_choose@
 #if defined(DINGOSDK_DEV_TOOLS)
 // Diagnostic readers are outside this extracted callback. Verify the original

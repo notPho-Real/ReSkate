@@ -66,6 +66,26 @@ inline constexpr std::uint32_t root_dynamic_restriction = 0x800;
 inline constexpr std::uintptr_t edge_data = 0x10, shape_generations = 0xff8, context_flags = 0x13cc, context_position = 0x70,
                                 query_half = 0x65e7540;
 inline constexpr std::uint32_t disabled_query = 0x400000;
+// Local grind update: core+0x420 -> update, update+0x10 -> cache,
+// update+0x20 -> evaluator, evaluator+0x10 -> the same cache. Each starts
+// with the skater context. The caller reads the gathered count before the
+// physical candidate pass, including for prospective AIR targeting.
+inline constexpr std::uintptr_t core_update = 0x420, update_cache = 0x10, update_receiver = 0x20,
+                                receiver_cache = 0x10, context_family = 0x1418;
+// Win64: evaluate(receiver, result, uint8 mode) -> result. In the count-zero
+// branch only receiver[0], context+0x1414/+0x1434, receiver+0x10 and
+// cache+0x10 are read. Native construction, copy and cleanup run unchanged.
+inline constexpr std::uintptr_t evaluate = 0x47ee930, evaluate_call = 0x47ee8d0, gather_call = 0x47fb347;
+// FNV-1a/64 over the entire empty path and caller contracts for this build.
+// Match before attachment. Unlike a prefix-only check this includes the
+// zero-count branch, target and return, and the argument setup at the caller.
+struct EdgeCode { std::uintptr_t rva; unsigned size; std::uint64_t fingerprint; };
+inline constexpr std::array edge_code{
+    EdgeCode{evaluate, 0xc0, 0x29744cfeda99b723ULL}, EdgeCode{0x47f00f3, 0x8a, 0xf141023aa7e51fffULL},
+    EdgeCode{0x47ee8c1, 0x24, 0xafb576dae81adee7ULL}, EdgeCode{0x47fb33b, 0x11, 0x364fcba6f2071347ULL},
+    EdgeCode{0x47d9ff8, 0xc, 0x1e404f87eeab476aULL}, EdgeCode{0x47fb43c, 0x21, 0x6469e9a08e7d903eULL},
+    EdgeCode{0x4801366, 0x16, 0x92ca8ed2382bb053ULL}, EdgeCode{0x47ee740, 0x2b, 0xe5e6f6a9f31b1b80ULL},
+    EdgeCode{0x47fb388, 0x16, 0x7e27331456e33b51ULL}};
 // A grind's skater context pointer (grind + grind_context).
 inline constexpr std::uintptr_t grind_context = 8;
 // A skater's board (core + skater_board, skater_movement.h) has its physics object (board_physics,

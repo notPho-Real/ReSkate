@@ -8420,6 +8420,49 @@ void plugins_compile_bounded_input_programs() {
     }
 
     {
+        TestEnvironment entry_environment;
+        Host entry_host(entry_environment,Side::client);
+        const auto request=definition+R"(
+            local function entry()
+                local d=definition()
+                d.control_order={14,15,16,17};d.capture_buttons=0xc000
+                d.rail_entry={control=15,cancel_controls=0x37030}
+                return d
+            end
+        )";
+        entry_host.apply({script("entry_policy",request+R"(
+            assert(reskate.input.program(entry()))
+            for _,mutate in {
+                function(d) d.rail_entry=true end,
+                function(d) d.rail_entry.control=nil end,
+                function(d) d.rail_entry.control=3 end,
+                function(d) d.rail_entry.control=16 end,
+                function(d) d.rail_entry.control=15.5 end,
+                function(d) d.rail_entry.cancel_controls=nil end,
+                function(d) d.rail_entry.cancel_controls=0x8000 end,
+                function(d) d.rail_entry.cancel_controls=0x40000 end,
+                function(d) d.control_order={14,16,17} end,
+                function(d) d.capture_buttons=0x4000 end,
+            } do
+                local d=entry();mutate(d);assert(not pcall(reskate.input.program,d))
+            end
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(entry_host,"entry_policy",entry_environment);
+        const auto& entry=entry_environment.fake.input_program->rail_entry;
+        check(entry_environment.fake.input_program_writes==1 && entry &&
+            entry->control==15 && entry->cancel_controls==0x37030,"only a declared original entry control");
+        for(const auto permissions:{R"("skater.control","input","skater.read")",
+                R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+                R"("input.write","skater.control","input")"}) {
+            entry_host.apply({script("denied_entry",request+R"(
+                assert(not pcall(reskate.input.program,entry()))
+            )",permissions)});
+            running(entry_host,"denied_entry",entry_environment);
+        }
+        check(entry_environment.fake.input_program_writes==1,"no rail entry without input and observation permissions");
+    }
+
+    {
     TestEnvironment balance_environment;
     Host balance_host(balance_environment,Side::client);
     const auto balanced=definition+R"(

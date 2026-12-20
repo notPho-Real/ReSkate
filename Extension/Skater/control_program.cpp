@@ -1,4 +1,5 @@
 #include "control_program.h"
+#include "rail_entry.h"
 #include "landing_rollout.h"
 #include "landing_redirect.h"
 #include "landing_lane.h"
@@ -964,7 +965,108 @@ std::int32_t retired_native_pop(const skater_control::Frame& original,
     if(after!=owner || checked.action!=original)return -1;
     return *native;
 }
+// Serialized writers publish into the inactive slot. Physics never waits
+// on the input or pad mutex. Atomic fields keep a lapped reader race-free,
+// and the revision checks keep one owner's edge out of another's result.
+struct RailEntryPublication {
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    static_assert(std::atomic<RailEntryDecision>::is_always_lock_free);
+    struct Slot {
+        std::atomic<std::uint64_t> lease{},sampled_at{},base{},entity{},core{},context{},rig{};
+        std::atomic<std::uint64_t> controller{},program_id{},generation{},sequence{},poll{},step{},state{};
+        std::atomic<RailEntryDecision> decision{RailEntryDecision::stock};
+    };
+    std::array<Slot,2> slots{};
+    std::atomic<std::uint64_t> revision{};
+
+    void publish(const RailEntrySnapshot& value,const NoBailSkater& owner,
+                 std::uint64_t lease,std::uint64_t sampled_at) noexcept {
+        const auto next=revision.load()+1;
+        auto& s=slots[next&1u];
+        s.lease=lease;s.sampled_at=sampled_at;
+        s.base=owner.base;s.entity=owner.entity;s.core=owner.core;s.context=owner.context;s.rig=owner.rig;
+        s.controller=value.controller;s.program_id=value.session;s.generation=value.owner_generation;
+        s.sequence=value.sequence;s.poll=value.at;s.step=value.step;s.state=value.state;s.decision=value.decision;
+        revision=next;
+    }
+    RailEntrySnapshot read(const NoBailSkater& owner,std::uint64_t now) const noexcept {
+        for(unsigned attempt=0;attempt<2;++attempt) {
+            const auto start=revision.load();
+            const auto& s=slots[start&1u];
+            RailEntrySnapshot result{s.decision.load(),static_cast<unsigned>(s.controller.load()),
+                s.program_id.load(),s.generation.load(),s.sequence.load(),s.poll.load(),s.step.load(),
+                static_cast<unsigned>(s.state.load())};
+            const NoBailSkater actual{s.base.load(),s.entity.load(),s.core.load(),s.context.load(),s.rig.load()};
+            const auto lease=s.lease.load(),sampled_at=s.sampled_at.load();
+            if(start!=revision.load())continue;
+            if(result.decision==RailEntryDecision::stock)return {RailEntryDecision::stock};
+            if(owner!=actual || !result.owner_generation || !result.session ||
+               !input::pad_outputs().current_reservation(result.controller,lease))return {};
+            if(!result.step || !sampled_at || now<sampled_at || now-sampled_at>150)return {};
+            if(!result.at || now<result.at || now-result.at>=input::PadOutputs::lifetime_ms)
+                result.decision=RailEntryDecision::unknown;
+            return result;
+        }
+        return {};
+    }
+} entry_publication;
+struct RailEntryIntent {
+    RailEntrySnapshot value;
+    std::uint64_t frame_at{};
+    void publish() const noexcept {entry_publication.publish(value,rider,reservation,frame_at);}
+    void reset() noexcept {
+        *this={};
+        entry_publication.publish({RailEntryDecision::stock},{},0,0);
+    }
+    void start(const skater_control::Frame& f) noexcept {
+        if(!program->definition.rail_entry){reset();return;}
+        value={RailEntryDecision::unknown,program->definition.controller,session,rider_generation,0,0,f.physics_step,f.state};
+        frame_at=f.sampled_at;publish();
+    }
+    static bool approach(const skater_control::Frame& f) noexcept {
+        if(!f.valid || f.rail_family || reserved_turn.sequence ||
+           (balance && (balance->support_turn_active() || balance->balance_turn_active())))return false;
+        return f.airborne ? f.state==200 || f.state==201 : f.state==100 || f.state==101 || f.state==103;
+    }
+    void observe(const skater_control::Frame& f) noexcept {
+        if(!program->definition.rail_entry || f.physics_step<value.step)return;
+        // Once attached, this held press is spent. Its release cannot
+        // detach a grind, and a later pop out cannot recycle it.
+        if(!approach(f))value.decision=RailEntryDecision::deny;
+        value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;publish();
+    }
+    void capture(const control_observer::ControlFrames& seen,std::uint64_t now,
+                 bool first,bool reserved) noexcept {
+        const auto& definition=program->definition;
+        if(!definition.rail_entry)return;
+        const auto& policy=*definition.rail_entry;
+        const auto& f=seen.binding;
+        const auto& press=presses.get(policy.control);
+        const auto& edge=press.press;
+        const bool continuing=value.decision==RailEntryDecision::allow && edge.sequence==value.sequence &&
+            now>=value.at && now-value.at<input::PadOutputs::lifetime_ms;
+        value.at=now;value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;value.sequence=edge.sequence;
+        value.decision=RailEntryDecision::deny;
+        // A live truck change cannot invent a button edge or extend a
+        // released one. It need not retire a still-held proven approach.
+        const bool contact_only=continuing && !seen.action.valid && seen.live.valid &&
+            seen.correlation.mismatches==skater_control::Correlation::contacts_changed &&
+            seen.correlation.observed==f;
+        if(!(captured.pad.buttons&(1u<<policy.control)))value.sequence=0;
+        else if((!seen.action.valid || seen.action!=f) && !contact_only)value.decision=RailEntryDecision::unknown;
+        else if((first || continuing) && !reserved && edge.sequence && !press.released && approach(f) &&
+           edge.origin.valid && edge.origin.owner==f.owner && edge.origin.owner_generation==f.owner_generation &&
+           (!first || (edge.at==now && edge.origin==f && !press.owner)) &&
+           !walk.dismounting() && !walk.output() && !grab_input.active &&
+           !flight_button_conflict(policy.cancel_controls,edge.token,edge.sequence,edge.at,f) &&
+           actor::available(session))
+            value.decision=RailEntryDecision::allow;
+        publish();
+    }
+} entry_intent;
+
 void clear_locked(const char* why="native input was released") noexcept {
+    entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
     rejected_input_edges=0;
@@ -1224,6 +1326,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     check_pending_sticks(current,current.sampled_at,true);
     check_pending_rail_launch(current,current.sampled_at,true);
     walk.check(current);
+    entry_intent.observe(current);
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
@@ -1347,6 +1450,12 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
     if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
         return "supported turns require bounded turn and balance policies";
+    if(definition.rail_entry) {
+        const auto& policy=*definition.rail_entry;
+        if(!policy.valid() || !(definition.capture_buttons&(1u<<policy.control)) ||
+           std::find(definition.control_order.begin(),definition.control_order.end(),policy.control)==definition.control_order.end())
+            return "rail entry requires a declared captured button and separate conflicting controls";
+    }
     if(definition.balance_input) {
         const auto& policy=*definition.balance_input;
         const auto declared=[&](unsigned control) {
@@ -1598,6 +1707,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
 #if defined(DINGOSDK_DEV_TOOLS)
     rejected_input_edges=0;
 #endif
+    entry_intent.start(observed.binding);
     selected.store(program->definition.controller);
     return {};
 }
@@ -3084,6 +3194,10 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
     return next;
 }
 }
+RailEntrySnapshot rail_entry(const NoBailSkater& owner,std::uint64_t now) noexcept {
+    return entry_publication.read(owner,now);
+}
+
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
     if(controller!=selected.load())return;
@@ -3124,8 +3238,12 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool continuous=journal.advance(now);
     if(!continuous){clear_locked("original controller timestamp ordering changed");return;}
     if(!baselined) {
-        previous=raw;direction=digital.direction;baselined=true;return;
+        previous=raw;direction=digital.direction;baselined=true;
+        entry_intent.capture(observed,now,false,true);return;
     }
+    const auto& entry=program->definition.rail_entry;
+    const bool entry_press=entry && (raw.buttons&~previous.buttons&(1u<<entry->control));
+    const bool walking=walk.dismounting() || walk.output();
     if(program->definition.walk_controls) {
         const bool pending=walk.dismounting();
         walk.observe(observed,raw.buttons,previous.buttons,now);
@@ -3260,7 +3378,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
-    if(refresh_balance_input(observed.action,now))return;
+    const bool reserved_input=refresh_balance_input(observed.action,now);
+    // Use the original physical journal, including direction, before
+    // mask(). An ordinary Manual owns pressure but need not own Y.
+    entry_intent.capture(observed,now,entry_press,walking || reserved_input);
+    if(reserved_input)return;
     refresh_turn_reservation(observed,now);
     observe_air_sticks(observed,now);
     observe_rail_launch(observed,now);

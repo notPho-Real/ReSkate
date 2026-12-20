@@ -1,4 +1,7 @@
 #include "placement_adapters.h"
+#include "rail_candidate.h"
+#include "Extension/Skater/rail_probe.h"
+#include <utility>
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Game/Build/20260929/local_placements.h"
 #include "Engine/Game/Build/20260929/placement_adapters.h"
@@ -38,7 +41,7 @@ struct Support {
 Support supporting;
 std::uintptr_t surface_context{};
 struct CachedEdge {
-    Edge local;
+    Edge object_space;
     Body shape;
 };
 struct NativeChain {
@@ -50,7 +53,7 @@ struct NativeChain {
 // given is not written under. It writes only when the body has moved.
 struct CachedChain {
     Body body{}, shape{};
-    std::vector<Edge> local;
+    std::vector<Edge> object_space;
     std::array<std::vector<Edge>, 2> world;
     unsigned front{};
     Pose posed{};
@@ -67,6 +70,12 @@ bool chains_retired{};
 constexpr std::size_t max_chain_edges = 65536;
 bool (*chain_original)(const std::uint64_t*, NativeChain*){};
 void (*edges_original)(std::uintptr_t){};
+std::uintptr_t (*candidate_original)(std::uintptr_t, std::uintptr_t, std::uint8_t){};
+std::mutex edge_install;
+std::uintptr_t edge_image{};
+std::atomic<bool> placement_active{}, candidate_active{};
+std::atomic<std::uint64_t> edge_world{}, next_pair{};
+thread_local candidate::Observation latest_gather{};
 bool (*edge_query_original)(std::uintptr_t, const float*, std::uintptr_t){};
 void (*friction_original)(std::uintptr_t, float, float, float){};
 int (*motion_original)(const Body*){};
@@ -302,21 +311,21 @@ void adapt_edges(std::uintptr_t result, Vec3 center, Vec3 half) {
                                      [&](const auto& e) { return e.identity == edge.identity && e.details[1] == index && finite(e); }))
                         continue;
                     auto& stored = cached_chains[edge.identity];
-                    if (!stored || stored->body != body || stored->shape != shape || stored->local.size() != chain.count) {
+                    if (!stored || stored->body != body || stored->shape != shape || stored->object_space.size() != chain.count) {
                         if (chain_edge_count + chain.count > max_chain_edges)
                             continue;
                         chain_storage.emplace_back();
                         stored = &chain_storage.back();
                         stored->body = body;
                         stored->shape = shape;
-                        stored->local.resize(chain.count);
+                        stored->object_space.resize(chain.count);
                         for (auto& copy : stored->world)
                             copy.resize(chain.count);
                         chain_edge_count += chain.count;
                     }
                     stored->placed = false; // its local edges may have changed
                     for (unsigned n = 0; n < chain.count; ++n)
-                        stored->local[n] = transform(snapshot[n], inverse, rotate(inverse, {-pose[8], -pose[9], -pose[10]}));
+                        stored->object_space[n] = transform(snapshot[n], inverse, rotate(inverse, {-pose[8], -pose[9], -pose[10]}));
                 }
                 const auto complete = cached_chains.find(edge.identity);
                 if (complete == cached_chains.end() || !complete->second || complete->second->body != body ||
@@ -324,7 +333,7 @@ void adapt_edges(std::uintptr_t result, Vec3 center, Vec3 half) {
                     continue;
                 const auto local = transform(edge, inverse, rotate(inverse, {-pose[8], -pose[9], -pose[10]}));
                 auto& edges = cached_edges[body];
-                const auto old = std::find_if(edges.begin(), edges.end(), [&](const auto& e) { return same_edge(e.local, edge); });
+                const auto old = std::find_if(edges.begin(), edges.end(), [&](const auto& e) { return same_edge(e.object_space, edge); });
                 if (old != edges.end())
                     *old = {local, shape};
                 else if (edges.size() < 100)
@@ -345,12 +354,12 @@ void adapt_edges(std::uintptr_t result, Vec3 center, Vec3 half) {
             for (const auto& edge : edges) {
                 if (count >= 100)
                     break;
-                const auto chain = cached_chains.find(edge.local.identity);
+                const auto chain = cached_chains.find(edge.object_space.identity);
                 if (chain == cached_chains.end() || !chain->second || chain->second->body != body || chain->second->shape != edge.shape)
                     continue;
-                if (std::any_of(native.begin(), native.end(), [&](const auto& e) { return same_edge(edge.local, e); }))
+                if (std::any_of(native.begin(), native.end(), [&](const auto& e) { return same_edge(edge.object_space, e); }))
                     continue;
-                const auto current = transform(edge.local, {pose[4], pose[5], pose[6], pose[7]}, {pose[8], pose[9], pose[10]});
+                const auto current = transform(edge.object_space, {pose[4], pose[5], pose[6], pose[7]}, {pose[8], pose[9], pose[10]});
                 if (!overlaps(current, center, half))
                     continue;
                 std::memcpy(reinterpret_cast<void*>(result + abi::edge_data + count * sizeof(Edge)), &current, sizeof(current));
@@ -386,8 +395,8 @@ bool chain_hook(const std::uint64_t* identity, NativeChain* out) {
             return false;
         if (!chain.placed || !same_pose(chain.posed, pose)) {
             auto& next = chain.world[chain.front ^ 1];
-            for (std::size_t n = 0; n < chain.local.size(); ++n)
-                next[n] = transform(chain.local[n], {pose[4], pose[5], pose[6], pose[7]}, {pose[8], pose[9], pose[10]});
+            for (std::size_t n = 0; n < chain.object_space.size(); ++n)
+                next[n] = transform(chain.object_space[n], {pose[4], pose[5], pose[6], pose[7]}, {pose[8], pose[9], pose[10]});
             chain.front ^= 1;
             chain.posed = pose;
             chain.placed = true;
@@ -401,9 +410,8 @@ bool chain_hook(const std::uint64_t* identity, NativeChain* out) {
 }
 // The game's edge gather around a grind context: the box is its position +/- query_half (1.2 m on
 // each axis), and it gathers nothing while the context has disabled_query set.
-void edges_hook(std::uintptr_t cache) {
-    edges_original(cache);
-    if (!world_live.load(std::memory_order_acquire))
+void moving_edges(std::uintptr_t cache) {
+    if (!placement_active.load(std::memory_order_acquire) || !world_live.load(std::memory_order_acquire))
         return;
     std::uintptr_t context{};
     std::uint32_t flags{};
@@ -417,6 +425,92 @@ void edges_hook(std::uintptr_t cache) {
             return;
     }
     adapt_edges(cache + abi::edge_data, center, half);
+}
+// Only an original, local gather can be paired with the immediately following
+// grind evaluator. Do not infer a skater from proximity, held tools or placements.
+candidate::Observation edge_sample(std::uintptr_t cache, std::uint64_t pair) noexcept {
+    candidate::Observation sample;
+    sample.world = edge_world.load(std::memory_order_acquire);
+    auto& owner = sample.owner;
+    std::uintptr_t update{}, receiver{}, attached_cache{}, parent{};
+    std::uint32_t flags{};
+    if (!world_live.load(std::memory_order_acquire) || !cache || !no_bail_skater(owner) ||
+        owner.base != edge_image || !owner.context || !owner.core ||
+        !memory::peek(owner.core + abi::core_update, update) || !update ||
+        !memory::peek(update, parent) || parent != owner.context ||
+        !memory::peek(update + abi::update_cache, attached_cache) || attached_cache != cache ||
+        !memory::peek(cache, parent) || parent != owner.context ||
+        !memory::peek(update + abi::update_receiver, receiver) || !receiver ||
+        !memory::peek(receiver, parent) || parent != owner.context ||
+        !memory::peek(receiver + abi::receiver_cache, attached_cache) || attached_cache != cache ||
+        !memory::peek(owner.core + addr::arcade_grind_transition::active_actor, sample.actor) || !sample.actor ||
+        !memory::peek(sample.actor, sample.actor_table) ||
+        !memory::peek(parent + addr::skater_state::physics_state_offset, sample.state) ||
+        !memory::peek(parent + abi::context_family, sample.family) ||
+        !memory::peek(parent + abi::context_flags, flags))
+        return {};
+    if (!memory::peek(cache + abi::edge_data, sample.count) || sample.count > 100)
+        sample.count = UINT32_MAX;
+    sample.disabled = (flags & abi::disabled_query) != 0;
+    sample.at = GetTickCount64();
+    sample.policy = control_program::rail_entry(owner, sample.at);
+    sample.pair = pair;
+    sample.cache = cache;
+    sample.receiver = receiver;
+    return sample;
+}
+void edges_hook(std::uintptr_t cache) {
+    const auto saved = GetLastError();
+    latest_gather = {};
+    const bool watch = candidate_active.load(std::memory_order_acquire) &&
+        reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == edge_image + abi::gather_call + 5;
+    const auto before = watch ? edge_sample(cache, 1 + next_pair.fetch_add(1, std::memory_order_relaxed))
+                              : candidate::Observation{};
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (before.matches_owner())
+        rail_probe::edge(before.owner, false, before.count, before.pair, before.disabled);
+#endif
+    SetLastError(saved);
+    edges_original(cache);
+    const auto returned = GetLastError();
+    moving_edges(cache);
+    latest_gather = {};
+    if (before.matches_owner()) {
+        const auto after = edge_sample(cache, before.pair);
+        if (after.matches_owner() && before.owner == after.owner && before.world == after.world &&
+            before.receiver == after.receiver && before.state == after.state && before.family == after.family &&
+            before.actor == after.actor && before.actor_table == after.actor_table &&
+            before.policy.state == after.policy.state &&
+            before.policy.session == after.policy.session && before.policy.controller == after.policy.controller &&
+            before.policy.owner_generation == after.policy.owner_generation && before.policy.step == after.policy.step) {
+            latest_gather = after;
+#if defined(DINGOSDK_DEV_TOOLS)
+            rail_probe::edge(after.owner, true, after.count, after.pair, after.disabled);
+#endif
+        }
+    }
+    SetLastError(returned);
+}
+std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, std::uint8_t mode) {
+    const auto saved = GetLastError();
+    const auto gathered = std::exchange(latest_gather, {});
+    const bool matched = gathered.matches_owner() && receiver == gathered.receiver && output &&
+        reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == edge_image + abi::evaluate_call + 5;
+    const auto live = matched ? edge_sample(gathered.cache, gathered.pair) : candidate::Observation{};
+    const bool empty = candidate::withhold(gathered, live);
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (live.matches_owner())
+        rail_probe::candidate(live.owner, false, live.count, live.pair, empty);
+#endif
+    SetLastError(saved);
+    const auto result = candidate::invoke(candidate_original, receiver, output, mode, live.owner.context, empty);
+#if defined(DINGOSDK_DEV_TOOLS)
+    const auto returned = GetLastError();
+    if (live.matches_owner())
+        rail_probe::candidate(live.owner, true, empty ? 0u : live.count, live.pair, empty);
+    SetLastError(returned);
+#endif
+    return result;
 }
 // The game's edge query over a box: bounds is its min (floats 0-2) and max (floats 4-6); true when it
 // found any.
@@ -481,7 +575,52 @@ template <std::size_t N> bool calls(const std::array<std::uintptr_t, N>& sites, 
         return site + 5 + static_cast<std::intptr_t>(offset) == target;
     });
 }
+// Placement physics and the input observer can start in either order. Once
+// prepared, verify relay ownership instead of comparing already hooked bytes.
+bool prepare_gather(std::uintptr_t image) {
+    if (edge_image)
+        return edge_image == image && edges_original;
+    if (!image || !matches(image + abi::edges, abi::edges_prefix) ||
+        hook_prepare(reinterpret_cast<void*>(image + abi::edges), reinterpret_cast<void*>(&edges_hook),
+                     reinterpret_cast<void**>(&edges_original)) != HookOk)
+        return false;
+    edge_image = image;
+    return true;
+}
+bool verified_consumer(std::uintptr_t image) {
+    std::array<unsigned char, 192> bytes{};
+    for (auto code : abi::edge_code) {
+        if (!code.size || code.size > bytes.size() || !memory::peek_bytes(image + code.rva, bytes.data(), code.size))
+            return false;
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (unsigned i = 0; i < code.size; ++i)
+            hash = (hash ^ bytes[i]) * 1099511628211ULL;
+        if (hash != code.fingerprint)
+            return false;
+    }
+    return true;
+}
 } // namespace
+bool start_edges(std::uintptr_t image) noexcept {
+    try {
+        std::lock_guard lock(edge_install);
+        if (candidate_active.load(std::memory_order_acquire))
+            return edge_image == image;
+        if (!image || !verified_consumer(image) || !prepare_gather(image))
+            return false;
+        auto* evaluator = reinterpret_cast<void*>(image + abi::evaluate);
+        if (!candidate_original && hook_prepare(evaluator, reinterpret_cast<void*>(&candidate_hook),
+                                                reinterpret_cast<void**>(&candidate_original)) != HookOk)
+            return false;
+        if (hook_queue_enable(reinterpret_cast<void*>(image + abi::edges)) != HookOk ||
+            hook_queue_enable(evaluator) != HookOk || hook_apply_queued() != HookOk)
+            return false;
+        candidate_active.store(true, std::memory_order_release);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
 bool start(std::uintptr_t image_base) {
     if (attempted)
         return ready;
@@ -491,7 +630,7 @@ bool start(std::uintptr_t image_base) {
     if (!base || !matches(base + abi::select, abi::select_prefix) || !matches(base + abi::finish, abi::finish_prefix) ||
         !matches(base + abi::pose, abi::pose_prefix) || !matches(base + abi::friction, abi::friction_prefix) ||
         !matches(base + abi::point_velocity, abi::point_velocity_prefix) || !matches(base + abi::shape_body, abi::shape_body_prefix) ||
-        !matches(base + abi::edges, abi::edges_prefix) || !matches(base + abi::edge_query, abi::edge_query_prefix) ||
+        !matches(base + abi::edge_query, abi::edge_query_prefix) ||
         !matches(base + abi::chain, abi::chain_prefix) || !matches(base + physics::motion_type, physics::motion_type_prefix) ||
         !matches(base + physics::body_pose, physics::body_pose_prefix) ||
         !matches(base + addr::local_placements::object_root, addr::local_placements::object_root_prefix) ||
@@ -517,12 +656,14 @@ bool start(std::uintptr_t image_base) {
         Hook{abi::finish, reinterpret_cast<void*>(&finish_hook), reinterpret_cast<void**>(&finish_original)},
         Hook{abi::pose, reinterpret_cast<void*>(&pose_hook), reinterpret_cast<void**>(&pose_original)},
         Hook{abi::friction, reinterpret_cast<void*>(&friction_hook), reinterpret_cast<void**>(&friction_original)},
-        Hook{abi::edges, reinterpret_cast<void*>(&edges_hook), reinterpret_cast<void**>(&edges_original)},
         Hook{abi::edge_query, reinterpret_cast<void*>(&edge_query_hook), reinterpret_cast<void**>(&edge_query_original)},
         Hook{abi::chain, reinterpret_cast<void*>(&chain_hook), reinterpret_cast<void**>(&chain_original)},
         Hook{physics::motion_type, reinterpret_cast<void*>(&motion_hook), reinterpret_cast<void**>(&motion_original)},
         Hook{addr::local_placements::object_root, reinterpret_cast<void*>(&root_hook), reinterpret_cast<void**>(&root_original)},
         Hook{movement[2].rva, reinterpret_cast<void*>(&transform_hook), reinterpret_cast<void**>(&transform_original)}};
+    std::lock_guard lock(edge_install);
+    if (!prepare_gather(base))
+        return false;
     HookBatch batch;
     for (const auto& hook : hooks)
         if (hook_prepare(reinterpret_cast<void*>(base + hook.rva), hook.replacement, hook.original) != HookOk)
@@ -530,7 +671,10 @@ bool start(std::uintptr_t image_base) {
     for (const auto& hook : hooks)
         if (hook_queue_enable(reinterpret_cast<void*>(base + hook.rva)) != HookOk)
             return false;
+    if (hook_queue_enable(reinterpret_cast<void*>(base + abi::edges)) != HookOk)
+        return false;
     ready = hook_apply_queued() == HookOk;
+    placement_active.store(ready, std::memory_order_release);
     return ready;
 }
 void publish(const std::map<std::uint64_t, Published>& roots) {
@@ -595,6 +739,7 @@ void reset() {
 }
 void world_gone() noexcept {
     world_live.store(false, std::memory_order_release);
+    edge_world.fetch_add(1, std::memory_order_acq_rel);
     try {
         reset();
         std::lock_guard lock(mutex);

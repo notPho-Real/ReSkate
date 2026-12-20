@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -38,7 +39,10 @@ public:
             for (auto& lease : leases_) lease = {};
             for (std::size_t i = 0; i < reservations_.size(); ++i) {
                 auto& slot = reservations_[i];
-                if (slot.serial) blocked_[i] = slot.serial;
+                if (slot.serial) {
+                    live_[i].store(0);
+                    blocked_[i] = slot.serial;
+                }
                 slot = {};
             }
             return std::nullopt;
@@ -65,8 +69,14 @@ public:
             return {0,lease.owner+" replaces this controller"};
         if(next_reservation_==UINT64_MAX)return {0,"controller reservation identity exhausted"};
         reservation={std::string(owner),++next_reservation_};
+        live_[controller].store(reservation.serial);
         lease={};
         return {reservation.serial,{}};
+    }
+    // A physics callback cannot take the pad lock. A matching unique
+    // reservation is necessary for a previously published policy to survive.
+    bool current_reservation(unsigned controller,std::uint64_t serial) const noexcept {
+        return serial && controller<live_.size() && live_[controller].load()==serial;
     }
     bool owns(std::string_view owner,unsigned controller,std::uint64_t serial) {
         if(!serial || controller>playstation)return false;
@@ -84,12 +94,16 @@ public:
         if(!serial || controller>playstation)return;
         std::lock_guard lock(mutex_);
         auto& reservation=reservations_[controller];
-        if(reservation.serial==serial && reservation.owner==owner)reservation={};
+        if(reservation.serial==serial && reservation.owner==owner) {
+            live_[controller].store(0);reservation={};
+        }
     }
     void release(std::string_view owner) {
         std::lock_guard lock(mutex_);
         for (auto& lease : leases_) if (lease.owner == owner) lease = {};
-        for (auto& reservation : reservations_) if (reservation.owner == owner) reservation = {};
+        for(std::size_t i=0;i<reservations_.size();++i)if(reservations_[i].owner==owner) {
+            live_[i].store(0);reservations_[i]={};
+        }
     }
 private:
     struct Lease { std::string owner; PadOutput pad; std::uint64_t expires{}; };
@@ -98,6 +112,7 @@ private:
     struct Reservation {std::string owner;std::uint64_t serial{};};
     std::array<Reservation,5> reservations_{};
     std::array<std::uint64_t, 5> blocked_{};
+    std::array<std::atomic<std::uint64_t>,5> live_{};
     std::uint64_t next_reservation_{};
 };
 inline PadOutputs& pad_outputs() { static auto* value = new PadOutputs; return *value; }

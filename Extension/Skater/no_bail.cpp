@@ -1,6 +1,9 @@
 #include "no_bail.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "skater_physics.h"
+#include "rail_entry.h"
+#include "rail_probe.h"
+#include "Engine/Game/Build/20260929/grind_target.h"
 #endif
 #include "Extension/ArcadeMode/arcade_native_wall_contact.h"
 #include "client_source_spawn.h"
@@ -1957,6 +1960,118 @@ std::uint32_t dark_pop_after(std::uintptr_t selector, std::uint32_t current, std
     }
     return chosen;
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+// One ordered capture across candidate gathering, air selection and the
+// physics chooser. No allocations, file I/O or waiting in these callbacks.
+// Contact count and selector fields are evidence only, never authorization.
+struct RailObservation {
+    const char* phase{};
+    control_program::RailEntrySnapshot intent{};
+    std::uint64_t time{}, ordinal{}, pair{}, lost{};
+    unsigned current{}, proposed{}, result{}, state{}, contacts{}, type{}, active{}, targeting{}, requests{}, flags{};
+};
+struct RailObservations {
+    std::atomic_flag busy{};
+    std::atomic<std::uint64_t> lost{};
+    std::uint64_t head{},tail{};
+    std::array<RailObservation,512> rows{};
+    void add(RailObservation row) noexcept {
+        if (busy.test_and_set(std::memory_order_acquire)) { ++lost; return; }
+        if (head-tail==rows.size()) ++lost;
+        else {
+            row.ordinal=head+1;
+            row.lost=lost.load(std::memory_order_relaxed);
+            rows[head%rows.size()]=row;
+            ++head;
+        }
+        busy.clear(std::memory_order_release);
+    }
+    bool pop(RailObservation& row) noexcept {
+        if (busy.test_and_set(std::memory_order_acquire)) return false;
+        const bool available=tail<head;
+        if (available) row=rows[tail++%rows.size()];
+        busy.clear(std::memory_order_release);
+        return available;
+    }
+};
+RailObservations rail_records;
+void rail_observe(const NoBailSkater& skater,const char* phase,std::uint64_t pair,
+                  unsigned current,unsigned proposed,unsigned result) noexcept {
+    LastError error;
+    RailObservation row{};
+    row.time=GetTickCount64();
+    row.intent=control_program::rail_entry(skater,row.time);
+    if (!row.intent.session || !row.intent.owner_generation || row.intent.controller>=4) return;
+    row.phase=phase;
+    row.pair=pair;
+    row.current=current;
+    row.proposed=proposed;
+    row.result=result;
+    const auto field=[&](std::uintptr_t offset) {
+        std::uint32_t value{};
+        return read(skater.context+offset,value) ? value : UINT32_MAX;
+    };
+    row.state=field(addr::skater_state::physics_state_offset);
+    row.contacts=field(context_contacts_offset);
+    row.type=field(addr::grind_target::contact_type);
+    row.requests=field(addr::grind_target::request_flags);
+    row.flags=field(addr::no_bail::body_contact_context_offset);
+    std::uint8_t active{};
+    row.active=read(skater.context+addr::grind_target::contact_pair,active) && active<=1 ? active : 2u;
+    const auto root=pointer(skater.core,addr::grind_target::root);
+    const auto target=pointer(root,addr::grind_target::target);
+    row.targeting=target && read(target+addr::grind_target::targeting,active) && active<=1 ? active : 2u;
+    rail_records.add(row);
+}
+void rail_choice(std::uintptr_t selector,const char* phase,unsigned current,unsigned proposed,unsigned result) noexcept {
+    LastError error;
+    Owner owner;
+    if (!local_owner(selector,&Owner::selector,&owner)) return;
+    rail_observe({protection().base,owner.entity,owner.core,owner.context,owner.rig},phase,0,current,proposed,result);
+}
+void write_rail_observation(const RailObservation& row) noexcept {
+    const auto& input=row.intent;
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE RailProbe n={} lost={} t={} stage={} pair={} slot={} session={} owner={} step={} state={} live={} "
+        "intent={} seq={} poll={} target={} contact={} class={} count={} flags={:x} request={:x} from={} proposal={} result={}",
+        row.ordinal,row.lost,row.time,row.phase,row.pair,input.controller,input.session,input.owner_generation,
+        input.step,input.state,row.state,static_cast<unsigned>(input.decision),input.sequence,input.at,
+        row.targeting,row.active,row.type,row.contacts,row.flags,row.requests,row.current,row.proposed,row.result);
+}
+// Drain on the client tick. Hold a short pre-roll so a direct 100 -> 403
+// includes the preceding ground choices without logging idle play.
+void drain_rail_observations() noexcept {
+    static std::array<RailObservation,48> recent{};
+    static std::size_t first{},pending{};
+    static std::uint64_t session{},generation{},through{};
+    RailObservation row{};
+    for(unsigned i=0;i<256 && rail_records.pop(row);++i) {
+        const auto& input=row.intent;
+        if (session!=input.session || generation!=input.owner_generation) {
+            session=input.session; generation=input.owner_generation;
+            first=pending=0; through=0;
+        }
+        const bool entering=row.current<400 && row.proposed>=400 && row.proposed<500;
+        if(row.state==200 || row.state==201 || row.state==103 || entering ||
+           row.targeting==1 || row.result==1 || row.state==701)
+            through=input.step+3;
+        if (input.step>through) {
+            if (pending==recent.size()) { first=(first+1)%recent.size(); --pending; }
+            recent[(first+pending)%recent.size()]=row;
+            ++pending;
+            continue;
+        }
+        while (pending) {
+            const auto& before=recent[first];
+            if (before.intent.step<=input.step && input.step-before.intent.step<=3)
+                write_rail_observation(before);
+            first=(first+1)%recent.size();
+            --pending;
+        }
+        write_rail_observation(row);
+    }
+}
+#endif
 constexpr std::size_t fast_probe_capacity = 8192; // rows; about a minute of choices per drain interval at most
 struct FastProbe {
     std::atomic<bool> enabled{};
@@ -1965,6 +2080,9 @@ struct FastProbe {
 };
 FastProbe& fast_probe() { static auto* value = new FastProbe; return *value; }
 void fast_probe_record(std::uintptr_t selector, std::uint32_t current, std::uint32_t wanted, std::uint32_t chosen) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    rail_choice(selector,"return",current,wanted,chosen);
+#endif
     auto& f = fast_probe();
     if (!f.enabled.load(std::memory_order_relaxed)) return;
     Owner owner;
@@ -2181,8 +2299,14 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     // retain the current state only for that result, never ordinary Offboard.
     const bool filtered = filter_requests(selector, &Owner::selector);
     const auto wallplant_ticket=apply_arcade_wallplant_before_selection(selector,current);
+#if defined(DINGOSDK_DEV_TOOLS)
+    rail_choice(selector,"choose",current,0,0);
+#endif
     auto next = protection().choose_original(selector, current);
     LastError error;
+#if defined(DINGOSDK_DEV_TOOLS)
+    rail_choice(selector,"native",current,next,next);
+#endif
     if (force_wipeout && next != wipeout_physics_state) {
         logging::log(logging::Level::debug, logging::Channel::skater, "No Bail: a wipeout was asked for (state {} would have been {}).", current, next);
         next = wipeout_physics_state;
@@ -2439,6 +2563,17 @@ bool compatible(std::uintptr_t base) noexcept {
     return true;
 }
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+void rail_probe::edge(const NoBailSkater& owner,bool after,std::uint32_t count,std::uint64_t pair,bool disabled) noexcept {
+    rail_observe(owner,after ? "edge_out" : "edge_in",pair,0,count,disabled ? 1u : 0u);
+}
+void rail_probe::candidate(const NoBailSkater& owner,bool after,unsigned count,std::uint64_t pair,bool withheld) noexcept {
+    rail_observe(owner,after ? "candidate_out" : "candidate_in",pair,0,count,withheld ? 1u : 0u);
+}
+void rail_probe::selection(const NoBailSkater& owner,bool after,unsigned selected,std::uint64_t pair,bool withheld) noexcept {
+    rail_observe(owner,after ? "air_out" : "air_in",pair,0,selected,withheld ? 1u : 0u);
+}
+#endif
 bool start_no_bail(std::uintptr_t base) noexcept {
     LastError error;
     try {
@@ -2505,6 +2640,9 @@ bool update_no_bail(std::uintptr_t client, std::uintptr_t entity, bool manual,
     bool flying, std::uint64_t flight_expires) noexcept {
     LastError error;
     auto& p = protection();
+#if defined(DINGOSDK_DEV_TOOLS)
+    drain_rail_observations();
+#endif
     Lease next;
     const bool available = p.ready.load(std::memory_order_acquire) && resolve(client, entity, next.owner);
     if (available) {

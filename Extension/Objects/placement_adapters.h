@@ -26,6 +26,9 @@ struct Inbox {
     std::vector<Edit> edits;
     std::set<std::uint64_t> selected;
 };
+// Install the local edge observer and candidate gate independently of
+// placement physics. The placement adapter reuses this same gather hook.
+bool start_edges(std::uintptr_t base) noexcept;
 bool start(std::uintptr_t base);
 // Exact validated server/client root allowlist. No game lock is taken by hooks.
 void publish(const std::map<std::uint64_t, Published>& roots);

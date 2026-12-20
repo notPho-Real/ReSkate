@@ -27,6 +27,8 @@
 #include "Extension/World/stack_check_report.h"
 #include "Extension/World/world_entities.h"
 #include "Extension/Objects/placement_physics.h"
+#include "Extension/Objects/placement_adapters.h"
+#include "Extension/Skater/grind_target.h"
 #include "Extension/Music/music_inject.h"
 #include "Extension/Music/spotify_web.h"
 #include "Extension/Music/plex_web.h"
@@ -531,6 +533,9 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
         const bool camera_hook = dingosdk::start_camera_observer(r.base);
         record("{\"event\":\"camera_observer_initialized\",\"active\":" + std::string(camera_hook ? "true" : "false") + "}");
         (void)dingosdk::start_no_bail(r.base);
+        const bool rail_air=dingosdk::grind_target::start_air_selection(r.base);
+        const bool rail_edges=dingosdk::placement_adapters::start_edges(r.base);
+        record(std::format(R"({{"event":"rail_consumers","air":{},"edges":{}}})",rail_air,rail_edges));
         const bool arcade = dingosdk::arcade_mode::start(r.base);
         // Lab acceptance must be observable at the launcher's normal info level.
         dingosdk::logging::event(dingosdk::logging::Channel::runtime,

@@ -6,6 +6,8 @@
 #include "Extension/Skater/landing_lane.h"
 #include "Extension/Skater/control_observer.h"
 #include "Extension/Skater/contact_motion_receipt.h"
+#include "Extension/Skater/rail_entry.h"
+#include "Extension/Skater/rail_selection.h"
 #include "Extension/Skater/native_flip.h"
 #include "Extension/Skater/native_grab.h"
 #include "Extension/Skater/native_held_flip.h"
@@ -4026,6 +4028,194 @@ void returning_pivot_cases() {
             "backward pivot requires the same truck, corroborated travel change, board and rider");
     }
 }
+void rail_selection_cases() {
+    using namespace dingosdk;
+    using Decision=control_program::RailEntryDecision;
+    using grind_target::deny_new_air_proposal;
+    // AC138 step 2321 approached without Y, 5021 with Y. Neither
+    // decision is a request to alter the resulting 403 or its contacts.
+    const grind_target::AirProposal ground{{1,2,3,4,5},{Decision::deny,0,8,9,0,100,2320,103},201,200,0,0,6};
+    auto selected=ground;
+    selected.selected=1;
+    check(deny_new_air_proposal(ground,selected),"first air uses the same owned release from the preceding unload");
+    for(const unsigned observed_state:{100u,101u,103u,200u,201u}) {
+        for(const unsigned live_state:{100u,101u,103u,200u,201u,400u,401u,402u,403u,404u,405u,406u,504u,701u}) {
+            auto initial=ground;
+            initial.intent.state=observed_state;
+            initial.state=live_state;
+            initial.family=live_state/100*100;
+            auto result=initial;
+            result.selected=1;
+            check(deny_new_air_proposal(initial,result)==(live_state<400 && !(observed_state>=200 && live_state<200)),
+                "selection is limited to new live approaches including the first air after unload");
+            result.intent.decision=Decision::allow;
+            result.intent.sequence=77;
+            check(!deny_new_air_proposal(initial,result),"fresh permission during selection keeps native candidate");
+            result.intent.decision=Decision::stock;
+            check(!deny_new_air_proposal(initial,result),"disabled between callbacks keeps original");
+        }
+    }
+    auto allowed=selected;
+    allowed.intent.decision=Decision::allow;
+    allowed.intent.sequence=77;
+    allowed.intent.step=5020;
+    auto start=allowed;
+    start.selected=0;
+    check(!deny_new_air_proposal(start,allowed),"controller-owned press retains native choice");
+    allowed.intent.decision=Decision::unknown;
+    check(deny_new_air_proposal(start,allowed),"stale press cannot authorize an otherwise trusted live approach");
+    auto preserved=[&](auto change){
+        auto other=selected;
+        change(other);
+        check(!deny_new_air_proposal(ground,other),"unowned, existing, torn or unsupported selection is unchanged");
+    };
+    preserved([](auto& x){++x.actor;});
+    preserved([](auto& x){++x.owner.context;});
+    preserved([](auto& x){++x.intent.step;});
+    preserved([](auto& x){++x.intent.owner_generation;});
+    preserved([](auto& x){++x.intent.session;});
+    preserved([](auto& x){++x.intent.controller;});
+    preserved([](auto& x){x.intent={};});
+    preserved([](auto& x){x.intent.state=403;});
+    preserved([](auto& x){x.selected=0;});
+    preserved([](auto& x){x.output=1;});
+    preserved([](auto& x){x.family=400;});
+    check(!deny_new_air_proposal(selected,selected),"a selection on entry is not ours");
+}
+void rail_entry_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    using Decision=cp::RailEntryDecision;
+    fixture::rider={1,2,3,4,5};
+    fixture::native_ready=fixture::gesture_permitted=true;
+    fixture::diagnostic_active=false;
+    auto d=definition();
+    d.capture_buttons=0xf38f;d.capture_triggers=3;d.control_order={14,15,12,13,8,9,16,17};
+    d.rail_entry=cp::RailEntryPolicy{15,0x37030};
+    const auto state=[](unsigned code,unsigned contacts) {
+        auto& f=fixture::observed;
+        f.state=code;f.airborne=code==200 || code==201;f.rail_family=code>=400 && code<500;
+        f.flip_id=-1;f.mode=f.airborne?2:1;f.contacts=contacts;
+    };
+    const auto begin=[&](unsigned code,unsigned contacts) {
+        cp::cancel_all();fixture::reset_frame();state(code,contacts);
+        const auto reason=cp::configure("entry",d,100);
+        if(!reason.empty())std::cerr<<reason<<'\n';
+        check(reason.empty(),"optional rail entry configured");
+    };
+    const auto read=[](std::uint64_t now){return cp::rail_entry(fixture::rider,now);};
+    input::PadOutput up{},y{};y.buttons=0x8000;
+    begin(100,0xc000);
+    check(read(100).decision==Decision::unknown,"configuration is not physical input");
+    cp::observe(0,y,101,true);
+    check(read(101).decision==Decision::deny,"no held Y inherited on enable");
+    cp::cancel_all();
+    check(read(101).decision==Decision::stock,"disabled uses stock selection");
+    auto bad=d;bad.rail_entry->cancel_controls|=0x8000;
+    check(!cp::configure("entry",bad,102).empty(),"no self-cancelling policy");
+    bad=d;bad.capture_buttons&=0x7fff;
+    check(!cp::configure("entry",bad,102).empty(),"authorization requires masked control");
+    bad=d;bad.rail_entry.reset();
+    check(cp::configure("entry",bad,102).empty(),"older definitions still bind");
+    cp::observe(0,up,103,true);cp::observe(0,y,104,true);
+    check(read(104).decision==Decision::stock,"legacy program keeps stock selection");
+    for(const unsigned code:{100u,101u,103u,200u,201u})for(const unsigned trucks:{0u,0x4000u,0x8000u,0xc000u}) {
+        begin(code,trucks);
+        cp::observe(0,up,101,true);
+        check(read(101).decision==Decision::deny,"no magnetic catch without Y");
+        auto directed=y;directed.left_x=-25000;directed.buttons|=1;
+        cp::observe(0,directed,102,true);
+        const auto edge=cp::press("entry",15,0,false,102);
+        const auto selected=read(102);
+        check(edge && selected.decision==Decision::allow && selected.sequence==edge->sequence &&
+              selected.at==102 && selected.session && selected.owner_generation==1 &&
+              !selected.controller && selected.step==1 && selected.state==code,
+              "original directed entry is bound to this controller, request and physics step");
+        check(cp::mask(0,directed) && !(directed.buttons&0x8000) && read(102).decision==Decision::allow,
+              "masking cannot erase intent");
+        auto other=fixture::rider;++other.context;
+        check(!cp::rail_entry(other,102).session && !cp::rail_entry(other,102).step,
+              "foreign skater has no authority");
+        fixture::observed.contacts^=0x4000;++fixture::observed.contact_generation;fixture::step(110);
+        cp::observe(0,y,111,true);
+        check(read(111).decision==Decision::allow && read(111).sequence==selected.sequence && read(111).step==2,
+              "truck change preserves the original held intent");
+        cp::observe(0,up,112,true);
+        check(read(112).decision==Decision::deny && !read(112).sequence,"release cancels admission");
+    }
+    // Drive the real owner/action split. A live contact can differ from the
+    // latest original step without conferring permission on a new press.
+    for(unsigned fault=0;fault<6;++fault) {
+        begin(100,0x4000);cp::observe(0,up,101,true);
+        if(fault!=1 && fault!=4)cp::observe(0,y,102,true);
+        fixture::diagnostic_active=true;fixture::diagnostic_clock=103;
+        fixture::diagnostic_sample={true,100,1};fixture::diagnostic_sample.words[1]=0xc000;
+        if(fault==3)fixture::diagnostic_sample.words[0]=0x20;
+        auto held=fault==2 || fault==4?up:y;
+        if(fault==5)held.left_trigger=255;
+        cp::observe(0,held,103,true);
+        const auto result=read(103);
+        check(result.owner_generation && result.step && result.decision==
+            (fault==0?Decision::allow:fault==1 || fault==3?Decision::unknown:Decision::deny),
+            "contact-only race protects the owner and original edge, never a new or conflicting input");
+        fixture::diagnostic_active=false;
+        if(fault!=2 && fault!=4) {
+            cp::observe(0,y,104,true);
+            check(read(104).decision==(fault==0?Decision::allow:Decision::deny),"no revival from an invalid hold");
+        }
+    }
+    begin(100,0x4000);cp::observe(0,up,101,true);cp::observe(0,y,102,true);
+    ++fixture::observed.owner_generation;fixture::step(103);
+    check(read(103).decision==Decision::stock,"a new rider generation cannot inherit a held press");
+    d.walk_controls=true;
+    begin(504,0);cp::observe(0,up,101,true);cp::observe(0,y,102,true);
+    auto mount=y;
+    check(cp::mask(0,mount) && mount.buttons==0x8000 && read(102).decision==Decision::deny,
+          "on-foot Y still remounts and does not authorize a rail");
+    begin(100,0xc000);cp::observe(0,up,101,true);auto shoulders=up;shoulders.buttons=0x300;
+    cp::observe(0,shoulders,102,true);
+    check(cp::mask(0,shoulders) && shoulders.buttons==0x8000 && read(102).decision==Decision::deny,
+          "a projected dismount Y is not original intent");
+    d.walk_controls=false;
+    for(const unsigned code:{400u,401u,403u,404u,504u,701u}) {
+        begin(201,0);cp::observe(0,up,101,true);cp::observe(0,y,102,true);
+        check(read(102).decision==Decision::allow,"approach starts authorized");
+        state(code,0);fixture::step(108);
+        check(read(108).decision==Decision::deny && read(108).state==code,"attached or walking consumes held Y");
+        state(201,0);fixture::step(122);cp::observe(0,y,124,true);
+        check(read(124).decision==Decision::deny,"pop cannot recycle held Y");
+        cp::observe(0,up,125,true);cp::observe(0,y,126,true);
+        check(read(126).decision==Decision::allow,"fresh press after pop re-arms");
+    }
+    for(const unsigned conflict:{4u,5u,12u,13u,14u,16u,17u}) {
+        begin(201,0);cp::observe(0,up,101,true);auto chord=y;
+        if(conflict==16)chord.left_trigger=255;
+        else if(conflict==17)chord.right_trigger=255;
+        else chord.buttons|=static_cast<std::uint16_t>(1u<<conflict);
+        cp::observe(0,chord,102,true);cp::observe(0,y,103,true);
+        check(read(103).decision==Decision::deny,"conflicting edge cannot mature into a later Y");
+    }
+    begin(201,0);cp::observe(0,up,101,true);
+    auto x=up;x.buttons=0x4000;cp::observe(0,x,102,true);cp::observe(0,up,103,true);
+    for(unsigned at=120;at<280;at+=20){fixture::step(at);cp::observe(0,up,at,true);}
+    cp::observe(0,y,280,true);
+    check(read(280).decision==Decision::allow,"released air flip is not a Casper reservation");
+    begin(201,0);cp::observe(0,up,101,true);cp::observe(0,y,102,true);fixture::step(120);
+    check(!read(119).step && !read(271).step,"future or expired physical steps are unbound");
+    check(read(202).decision==Decision::unknown && read(202).step==2,"pad timestamps are not renewed by physics");
+    cp::observe(0,y,202,true);
+    check(read(202).decision==Decision::deny,"a stale hold requires release");
+    cp::observe(0,up,203,true);cp::observe(0,y,204,true);
+    input::pad_outputs().read(0,205,false);
+    check(!read(205).session,"focus loss revokes a published decision independently");
+    d.controller=1;begin(100,0x4000);cp::observe(1,up,101,true);cp::observe(0,y,102,true);
+    check(read(102).decision==Decision::deny,"wrong slot cannot donate Y");
+    cp::observe(1,y,103,true);
+    check(read(103).decision==Decision::allow && read(103).controller==1,"bound slot owns new Y");
+    cp::observe(1,std::nullopt,104,true);
+    check(read(104).decision==Decision::stock,"disconnect revokes authorization");
+    cp::cancel_all();fixture::reset_frame();
+}
 void walk_input_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -4842,7 +5032,7 @@ static void landing_rt_cases(){
 void turn_throw_cases(){
     using namespace dingosdk;
     namespace cp=control_program;
-    for(bool nose:{false,true})for(std::string_view scenario:{"coherent","race","published","terminal","one_poll",
+    for(bool nose:{false,true})for(std::string_view scenario:{"turn_y","coherent","race","published","terminal","one_poll",
                  "missing_first","missing_second","mode","stance","revoked","no_hold","held","swap","held_mode","brief_mode",
                  "duplicate","duplicate_loss","duplicate_twice","duplicate_only","duplicate_mode",
                  "interleave","interleave_tied","interleave_no_hold","interleave_actor","interleave_swap",
@@ -4863,6 +5053,10 @@ void turn_throw_cases(){
         def.rules[0].action=nose?cp::Action::balance_front:cp::Action::balance_rear;
         def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
         def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        if(scenario=="turn_y"){
+            def.capture_buttons|=0x8000;def.control_order.push_back(15);
+            def.rail_entry=cp::RailEntryPolicy{15,0x37030};
+        }
         skater_control::State native;constexpr auto dt=1.f/30;
         input::PadOutput pad{};
         auto publish=[&](unsigned at,unsigned state=100,unsigned mask=0xc000){
@@ -4906,6 +5100,13 @@ void turn_throw_cases(){
             observe(at);
         }
 
+        if(scenario=="turn_y"){
+            pad.buttons=0x8000;observe(602);
+            const auto active=cp::rail_entry(fixture::rider,602);
+            check(active.decision==cp::RailEntryDecision::deny && active.state==101 && active.sequence,
+                "a released trigger does not free Y during the active 101 turn");
+            cp::release("test");continue;
+        }
         pad.left_y=(scenario=="missing_first"?-1:nose?-29201:29198);
         if(interleave) {
             observe(634,0xc000);
@@ -5047,6 +5248,8 @@ int main(){
     single_successor_cases();
     returning_pivot_cases();
     truck_switch_cases();
+    rail_entry_cases();
+    rail_selection_cases();
     walk_input_cases();
     pending_shoulder_successor_cases();
     rail_mode_witness_cases();
@@ -6499,6 +6702,7 @@ int main(){
         controlled.control_order={14,15,16,17};controlled.capture_triggers=3;
         controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
         controlled.balance_input=program::BalanceInputPolicy{14,15,300,0x31330};
+        controlled.rail_entry=program::RailEntryPolicy{15,0x37030};
         auto broad=definition().rules[0];broad.action=program::Action::kickflip;
         broad.pattern.required_tags=2;broad.pattern.forbidden_tags=8;broad.pattern.count=1;broad.pattern.window_ms=300;
         broad.pattern.steps[0]={input::ControlSource::buttons,14,input::ControlEdge::press};
@@ -6531,6 +6735,9 @@ int main(){
         if(fault==6)program::hold("test",program::Hold::balance_input,false,base+22,initial.input_sequence);
         program::observe(0,y,base+23,true);masked=y;program::mask(0,masked);
         const bool initially_held=fault==0 || fault>=7;
+        if(fault==0 || fault==2)check(program::rail_entry(fixture::rider,base+23).decision==
+            (fault==0?program::RailEntryDecision::deny:program::RailEntryDecision::allow),
+            "Casper reservation wins while standalone Manual Y can authorize an entry");
         check(program::status("test")->balance.holding==initially_held,
             "only a fresh same-support prefix with a live lease protects the conflicting terminal");
         if(initially_held) {

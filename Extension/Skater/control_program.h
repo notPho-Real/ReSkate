@@ -80,6 +80,16 @@ struct BalanceInputPolicy {
             cancel_controls<=0x3ffffu && !(cancel_controls&((1u<<prefix)|(1u<<control)));
     }
 };
+// A physical intent for prospective rail entry only. Already attached
+// methods and their existing native writers have independent ownership.
+struct RailEntryPolicy {
+    unsigned control{};
+    std::uint32_t cancel_controls{};
+    bool valid() const noexcept {
+        return control>=4 && control<16 && cancel_controls<=0x3ffffu &&
+            !(cancel_controls&(1u<<control));
+    }
+};
 struct Definition {
     unsigned controller{};
     input::AxisGates gates{};
@@ -97,6 +107,7 @@ struct Definition {
     std::vector<Rule> rules;
     std::vector<AirStickBinding> air_sticks; // At most eight; no overlapping source rules.
     bool walk_controls{}; // Captured A -> native jump, Y -> mount on foot, LB+RB -> dismount.
+    std::optional<RailEntryPolicy> rail_entry;
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };
