@@ -2,7 +2,7 @@
 #include "landing_rollout.h"
 
 // A high transfer can leave the curved wall before either wheel loads.
-// Only dissipate excess speed across the lip, once, while airborne over
+// Dissipate excess speed from one shared budget while airborne over
 // the landing verified in the original RT sweep. Never add lift or speed.
 namespace dingosdk::control_program::landing_redirect {
 using Vec=std::array<float,3>;
@@ -97,9 +97,9 @@ bool launched(const Rows& rows,const skater_control::Frame& current,const AirMot
 }
 // Predict a short tangent inside the checked final strip. Keep the existing
 // down speed and lateral component. Limit change, normal impact and travel.
-inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec& velocity,const Vec& up) noexcept {
+inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec& velocity,const Vec& up,float spent=0) noexcept {
     const auto axis=direction(face);
-    if(!axis || !unit(up) || up[1]<-.02f || up[1]>.60f || along(up,*axis)<.78f ||
+    if(!(spent>=0 && spent<4) || (spent>0 && !face.lip) || !axis || !unit(up) || up[1]<-.02f || up[1]>.60f || along(up,*axis)<.78f ||
        !aligned(velocity,*axis,.94f))return {};
     const auto d=subtract(position,face.point);
     const float across=along(d,*axis),speed=along(velocity,*axis),fall=-velocity[1];
@@ -124,7 +124,7 @@ inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec&
         // or more than the existing 4 m/s change in downhill velocity.
         const float target=(radius/h-across)/seconds;
         const float impact=ny*(fall+9.81f*seconds)-h*target;
-        if(!(target>=-.65f && target<0 && -target<speed && speed-target<=4 &&
+        if(!(target>=-.65f && target<0 && -target<speed && spent+speed-target<=4 &&
              impact>.01f && impact<2.5f))return {};
         const float trim=target-speed;
         return Vec{trim*(*axis)[0],0,trim*(*axis)[2]};
@@ -141,16 +141,72 @@ inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec&
     const float trim=target-speed;
     return Vec{trim*(*axis)[0],0,trim*(*axis)[2]};
 }
+// A 30 Hz wheel can cross the entire return window between observations.
+// Only slow outward motion when the next sample would overshoot. The
+// outgoing velocity must still carry the wheel clear of coping even if
+// the final correction is refused. Never pull a wheel across the plane.
+inline std::optional<Vec> brake(const Face& face,const Vec& position,const Vec& velocity,
+        const Vec& up,float dt) noexcept {
+    const auto axis=direction(face);
+    if(!face.lip || !axis || !(dt>=.005f && dt<=.04f) ||
+       !landing_pitch::approaching(face,position,velocity,false))return {};
+    const auto d=subtract(position,face.point);
+    const float x=along(d,*axis),speed=along(velocity,*axis),fall=-velocity[1];
+    if(!(x>=-.12f && x<.034f && speed>=1 && speed<4 && fall>=3 && fall<12 &&
+         d[1]>=.55f && d[1]<=1.40f && aligned(velocity,*axis,.94f)))return {};
+    const float nextHeight=d[1]-dt*(fall+4.905f*dt),nextFall=fall+9.81f*dt;
+    if(!(nextHeight>=.35f && nextFall<=12))return {};
+    const float time=2*nextHeight/(nextFall+std::sqrt(nextFall*nextFall+19.62f*nextHeight));
+    const float far=.029f+time*std::min(.64f,3.995f-speed);
+    if(!(far>.035f && x+speed*dt>far))return {};
+    const float aim=(.034f+far)*.5f;
+    const float through=(aim-x)/dt;
+    if(!(through>.75f && through<speed-.05f))return {};
+    const float trim=through-speed;
+    const Vec delta{trim*(*axis)[0],0,trim*(*axis)[2]};
+    auto next=position,v=velocity;
+    for(std::size_t i=0;i<3;++i) {
+        v[i]+=delta[i];
+        next[i]+=dt*v[i];
+    }
+    next[1]-=4.905f*dt*dt;
+    v[1]-=9.81f*dt;
+    // Reject even a planned brake if its result would lose the drive's
+    // approach guard or could not return inside the single speed budget.
+    if(!landing_pitch::approaching(face,next,v,false) ||
+       !change(face,next,v,up,speed-through+.002f))return {};
+    return delta;
+}
+struct Brake {
+    std::uint64_t at{},step{},pitch{};
+    Vec position{},velocity{};
+    float seconds{},spent{};
+    bool follows(const Vec& p,const Vec& v,float dt) const noexcept {
+        if(!(std::abs(dt-seconds)<.00001f))return false;
+        Vec expected=position,speed=velocity;
+        for(std::size_t i=0;i<3;++i)expected[i]+=dt*speed[i];
+        expected[1]-=4.905f*dt*dt;
+        speed[1]-=9.81f*dt;
+        const auto dp=subtract(p,expected),dv=subtract(v,speed);
+        return std::hypot(dp[0],dp[2])<.035f && std::abs(dp[1])<.085f &&
+               std::hypot(dv[0],dv[2])<.40f && std::abs(dv[1])<.85f;
+    }
+};
 inline bool stage(const AirMotionExecution& execution,const Vec& position,const Vec& up,
         std::array<Vec,32>& velocities,std::size_t count) noexcept {
     const auto& f=execution.frame;
     if(!count || count>velocities.size() || !execution.redirect || !execution.request.redirect_clear ||
        execution.request.control!=17 || execution.source.step!=f.physics_step || !f.valid || !f.airborne ||
        f.state!=201 || f.contacts || f.rail_family || !f.flip_known || f.flip_id!=-1)return false;
+    const float maxVelocity=execution.redirect_brake?.001f:execution.redirect_spent>0?.12f:.30f;
+    const float maxPosition=execution.redirect_brake?.002f:execution.redirect_spent>0?.02f:.18f;
     for(std::size_t k=0;k<3;++k)
-        if(!(std::abs(velocities[0][k]-execution.source.velocity[k])<.30f &&
-             std::abs(position[k]-execution.source.position[k])<.18f))return false;
-    const auto delta=change(execution.request.face,position,velocities[0],up);
+        if(!(std::abs(velocities[0][k]-execution.source.velocity[k])<maxVelocity &&
+             std::abs(position[k]-execution.source.position[k])<maxPosition))return false;
+    if(execution.redirect_brake && execution.redirect_spent!=0)return false;
+    const auto delta=execution.redirect_brake?
+        brake(execution.request.face,position,velocities[0],up,execution.source.seconds):
+        change(execution.request.face,position,velocities[0],up,execution.redirect_spent);
     if(!delta)return false;
     for(std::size_t i=0;i<count;++i) {
         velocities[i][0]+=(*delta)[0];velocities[i][2]+=(*delta)[2];

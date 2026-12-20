@@ -294,8 +294,11 @@ struct AirMotionRequest {
 // Only the existing native physical target callback consumes this. No script
 // pose, raw shape or normal crosses the public request/receipt boundary.
 using PitchWriter=bool (*)(const skater_control::Frame&,const landing_pitch::Face&,void*) noexcept;
+enum class PitchPass { prepare,drive };
+struct PitchTrace {std::uint64_t sequence{};const char* reason{"authority"};};
+bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
-    PitchWriter writer,void* user) noexcept;
+    PitchPass pass,PitchWriter writer,void* user,PitchTrace* trace=nullptr) noexcept;
 struct AirMotionReceipt {
     enum class State { none,pending,submitted,refused };
     State state{};
@@ -344,7 +347,8 @@ struct AirMotionExecution {
     body_motion::Sample source{};
     AirMotionRequest request{};
     Rollout rollout{};
-    bool redirect{};
+    bool redirect{},redirect_brake{};
+    float redirect_spent{};
 };
 // Only the existing post-velocity-update hook calls this private C++ bridge.
 // No script callback or user-selected function/address can enter this phase.

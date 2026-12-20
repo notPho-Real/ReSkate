@@ -106,12 +106,15 @@ AirMotionExecution air_motion{};
 PreparedMotionParameters prepared_parameters{};
 enum class MotionBoundary { velocity,preparation,rollout };
 bool rollout_available{},redirect_armed{},redirect_pitch_ready{};
+landing_redirect::Brake redirect_brake{};
 constexpr std::uint32_t redirect_yaw=0x0300u;
 MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
 std::atomic<std::uintptr_t> pitch_rig{};
 AirMotionRequest pitch_request{};
 std::uint64_t pitch_step{};
+skater_control::Frame pitch_prepared{};
+bool pitch_pending{};
 std::uint64_t last_air_motion_sequence{};
 std::atomic<bool> resistance_active{};
 ResistanceExecution resistance_lease{};
@@ -1642,15 +1645,41 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
     const auto& motion=last.motion;
     if((last.contacts.known && last.contacts.count) ||
        (last.publication.support.known && last.publication.support.count))return stop();
-    if(!motion.known || !motion.root_known || now<last.at || now-last.at>60 ||
-       !landing_redirect::change(pitch_request.face,motion.root_position,motion.velocity,motion.board_up))return;
+    if(!motion.known || !motion.root_known || now<last.at || now-last.at>60)return;
+    const auto& face=pitch_request.face;
+    if(redirect_brake.step) {
+        if(current.physics_step==redirect_brake.step)return;
+        if(current.physics_step-redirect_brake.step!=1 || now<redirect_brake.at ||
+           now-redirect_brake.at>80 || !redirect_brake.follows(motion.root_position,
+               motion.velocity,last.seconds))return stop();
+        if(pitch_step<=redirect_brake.pitch)return;
+    }
     AirMotionExecution execution{};
+    execution.redirect_spent=redirect_brake.spent;
+    const auto& p=motion.root_position;
+    const auto& v=motion.velocity;
+    if(!landing_redirect::change(face,p,v,motion.board_up,execution.redirect_spent)) {
+        if(redirect_brake.step)return stop();
+        if(!landing_redirect::brake(face,p,v,motion.board_up,last.seconds))return;
+        execution.redirect_brake=true;
+    }
     execution.frame=current;execution.request=pitch_request;execution.request.valid_until=now+25;
-    execution.source={motion.root_position,motion.velocity,last.seconds,current.physics_step};
+    execution.source={p,v,last.seconds,current.physics_step};
     execution.redirect=true;
     stop();
     std::array<float,3> applied{};
-    (void)writer(execution,applied);
+    if(!writer(execution,applied) || !execution.redirect_brake)return;
+    const auto axis=landing_redirect::direction(face);
+    if(!axis || !landing_pitch::known(applied))return;
+    const auto removed=landing_redirect::subtract(v,applied);
+    // The brake writer checks the live velocity to 1 mm/s per axis.
+    // Round the recorded cost up to cover both horizontal components.
+    const float spent=std::hypot(removed[0],removed[2])+.002f;
+    if(!(spent>.05f && spent<4 && std::abs(removed[1])<.002f &&
+         std::abs(landing_redirect::lateral(removed,*axis))<.002f &&
+         landing_redirect::along(removed,*axis)>0 && landing_redirect::along(applied,*axis)>.75f))return;
+    redirect_brake={now,current.physics_step,pitch_step,p,applied,last.seconds,spent};
+    redirect_armed=true;
 }
 }
 void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept {
@@ -1711,25 +1740,33 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         redirect_armed=contact_subscription && pending.request.redirect_clear &&
             landing_redirect::launched(physics_history.events(),observed.action,pending.request,
                 pending.source.position,applied);
-        pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;
+        pitch_prepared={};pitch_pending=false;
+        pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
         pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
     }
 }
+bool landing_pitch_armed(std::uintptr_t rig) noexcept {
+    return rig && pitch_rig.load(std::memory_order_acquire)==rig;
+}
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
-        PitchWriter writer,void* user) noexcept {
+        PitchPass pass,PitchWriter writer,void* user,PitchTrace* trace) noexcept {
     if(!rig || pitch_rig.load(std::memory_order_acquire)!=rig)return false;
     // Native motion can be called while another writer owns the program.
     // Never wait on that writer from a physics callback.
     std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock.owns_lock() || pitch_rig.load(std::memory_order_relaxed)!=rig || !writer ||
        pitch_request.binding.owner.context!=context)return false;
+    if(trace)trace->sequence=pitch_request.sequence;
     const auto retire=[] {pitch_rig.store(0,std::memory_order_release);return false;};
     if(air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
        now<air_receipt.at || now-air_receipt.at>1500 || air_motion_pending.load(std::memory_order_relaxed))
         return retire();
     NoBailSkater owner{};
     const auto current=frame(now,owner).action;
-    if(!current.valid)return false;
+    if(!current.valid) {
+        if(trace)trace->reason="no_current_frame";
+        return false;
+    }
     const auto& press=presses.get(17);
     if(press.owner!=1 || press.press.sequence!=pitch_request.sequence ||
        !same_air_motion(air_receipt.frame,current,true))return retire();
@@ -1745,11 +1782,28 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
            !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
            grab_conflict(conflicts&~0x2000u))return retire();
         if(!grab_input.released || current.sampled_at<grab_input.released_at ||
-           !evaluated_grab(current) || grabs::blocks_flip(rider))return false;
+           !evaluated_grab(current) || grabs::blocks_flip(rider)) {
+            if(trace)trace->reason="grab";
+            return false;
+        }
         check=MotionCheck::post_grab_pitch;
     }
-    if(motion_authority_refusal(pitch_request.binding,conflicts,current,owner,now,check))return retire();
+    if(const auto reason=motion_authority_refusal(pitch_request.binding,conflicts,current,owner,now,check)) {
+        if(trace)trace->reason=reason;
+        return retire();
+    }
+    // AIR201 publishes the reference between these two callbacks. Only
+    // its same-frame drive may consume that publication, exactly once.
     if(current.physics_step<=pitch_step)return false;
+    if(trace)trace->reason="publication_order";
+    if(pass==PitchPass::prepare) {
+        if(current.physics_step<=pitch_prepared.physics_step)return false;
+        if(!writer(current,pitch_request.face,user))return false;
+        pitch_prepared=current;pitch_pending=true;redirect_pitch_ready=false;
+        return true;
+    }
+    if(pass!=PitchPass::drive || !pitch_pending || current!=pitch_prepared)return false;
+    pitch_pending=false;
     if(!writer(current,pitch_request.face,user))return false;
     pitch_step=current.physics_step;
     redirect_pitch_ready=(captured.pad.buttons&redirect_yaw)==0;

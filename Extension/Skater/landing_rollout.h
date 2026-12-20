@@ -18,6 +18,12 @@ inline bool unit(const Vector& v) noexcept {
 // Credit neither a label nor a board tilted over flat ground. Require a
 // same-step wheel publication on a static face pointing down the chosen slope.
 inline bool lip(const Vector& normal) noexcept {return normal[1]<=.12f;}
+// Either stance is valid, but a board sliding sideways down the face
+// can have the same board-up vector as one rolling along its length.
+inline bool down_face(const Vector& forward,const Vector& normal) noexcept {
+    return unit(forward) && std::abs(forward[1])>.96f &&
+        std::abs(forward[0]*normal[2]-forward[2]*normal[0])<.09f;
+}
 // A near-vertical catch has to ride the arc before it reaches flat.
 // Admission remains within 200 ms of touchdown for both paths.
 inline std::uint64_t duration(const Vector& normal) noexcept {return lip(normal)?850:200;}
@@ -95,7 +101,8 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
                 if(!hit || (publication && row.contacts.publication>=publication))return {};
                 surface=hit->surface_revision;publication=row.contacts.publication;
                 const float ny=hit->normal[1];
-                if(touched && !(v[1]<-1 && std::abs(m.board_up[1])<.35f && aligned(m.board_up,axis,.94f)))return {};
+                if(touched && !(v[1]<-1 && std::abs(m.board_up[1])<.35f && aligned(m.board_up,axis,.94f) &&
+                    down_face(m.board_forward,normal)))return {};
                 if(!aligned(v,axis,.90f) && !(ny<=.12f && horizontal(v)<=.05f && v[1]<-1))return {};
                 if(require_slope) {
                     if(i==rows.size() && (ny<.98f || f.contacts!=0xc000 || m.board_up[1]<.98f ||

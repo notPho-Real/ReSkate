@@ -110,4 +110,60 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
     return interpolate(start,desired,angle>0?std::min(1.,advance/angle):1.,turned) &&
         bound(actual,turned,available,out,report) && error(actual,out)<available;
 }
+
+// AIR201 composes the board reference from the local root and world
+// motion target. The native solver then consumes a separate board target.
+using Targets=std::array<float,48>;
+struct Publication {
+    Matrix world{},reference{};
+};
+template<class Validate>
+bool prepare(const Face& face,const Vec& p,const Vec& v,const Matrix& root,const Matrix& actual,
+        const Targets& supplied,float seconds,float limit,float available,Validate valid,
+        Targets& replacement,Publication& publication) noexcept {
+    using namespace game::orientation_target;
+    Matrix world{},target{};
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    if(!basis_valid(root) || !valid(root) || !valid(world))return false;
+    auto reference=compose_basis(root,world);
+    for(unsigned k=0;k<3;++k)reference[12+k]=world[12+k];
+    if(!propose(face,p,v,actual,reference,seconds,available,target))return false;
+    auto pair=supplied;
+    std::copy(world.begin(),world.end(),pair.begin());
+    Result report{};
+    Targets result{};
+    if(!bound_articulated_reference(pair,{},root,actual,limit,target,report,available,nullptr,valid) ||
+       !rebase_articulated_targets(pair,{},target,result,valid))return false;
+    std::copy_n(supplied.begin(),16,result.begin());
+    const auto published=compose_basis(root,target);
+    if(!basis_valid(published) || !(error(actual,published)<available))return false;
+    for(unsigned k=0;k<3;++k)if(target[12+k]!=world[12+k])return false;
+    replacement=result;
+    publication={target,published};
+    return true;
+}
+template<class Validate>
+bool board(const Publication& expected,const Matrix& root,const Matrix& world,
+        const Matrix& actual,const Matrix& prepared,const Matrix& reference,
+        const Matrix& published,const Matrix& supplied,float available,Validate valid,
+        Matrix& target) noexcept {
+    using namespace game::orientation_target;
+    Matrix result{};
+    if(world!=expected.world || !same_basis(expected.reference,published) ||
+       !same_basis(reference,published) || !(error(actual,reference)<available) ||
+       !prepared_articulated_drive(root,world,{},actual,prepared,reference,supplied,
+            available,result,valid))return false;
+    // Preserve the board getter's own native translation and SIMD lanes.
+    for(unsigned k=0;k<3;++k)result[12+k]=supplied[12+k];
+    target=result;
+    return true;
+}
+enum class Write { changed,applied,restored,restore_failed };
+template<class Value,class Read,class Store>
+Write replace(const Value& before,const Value& after,Read read,Store store) noexcept {
+    Value check{};
+    if(!read(check) || check!=before)return Write::changed;
+    if(store(after) && read(check) && check==after)return Write::applied;
+    return store(before) && read(check) && check==before?Write::restored:Write::restore_failed;
+}
 }

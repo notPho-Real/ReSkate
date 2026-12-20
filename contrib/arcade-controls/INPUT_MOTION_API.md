@@ -30,18 +30,30 @@ respect the measured angular budget and give no landing credit.
 For a verified lip with an upward component below 0.12 the target
 approaches the wall tangent, up to 88 degrees nose-down.
 
+The AIR201 preparation callback updates the world and inverse motion
+targets while preserving the local transform. The subsequent board drive
+must match the original physics frame, the prepared board and the
+published reference. Both stages independently check the current actor,
+world and input. Only the second stage can authorize a correction of
+horizontal speed. The native solver retains the physical body poses.
+
 For a steep receiver, the native writer may reduce excess horizontal
-travel once during descent. It requires a rising transition in wheel
+travel during descent. It requires a rising transition in wheel
 history, the same unselected flight and a fresh pitch request. The last
 three rays after the swept arc must clear vertical strips 12 cm downhill
 of the verified target, at centre and 30 cm on each side. Each extends
 from 1.60 m above the target to 12 cm above it. Missing evidence,
 a changed world owner, a new input or contact suppresses correction.
-For a vertical lip, the front wheel must have already cleared the
-plane by more than its radius. A bounded adjustment can then turn its
-remaining horizontal travel slightly back toward the surface. The
-intercept targets one wheel radius from the wall. It preserves downward
-speed and spin and cannot move a wheel across the coping from behind.
+For a vertical lip the wheel can cross the entire arrival window in
+one physics step. When this would happen, one preparatory brake may slow
+outward travel above the coping. The wheel must still be on course to
+clear the edge even if the next write never happens. Only the immediately
+following physics step can complete the adjustment after braking. It must
+confirm the new trajectory, renew pitch and pass the full checks again.
+The final turn toward the wall requires the front wheel to have already
+cleared its plane by more than one radius. Both steps together can change
+speed along the approach by at most 4 m/s. Neither alters downward speed,
+sideways motion, position or spin.
 
 A caller first claims an original physical press through the existing input
 journal and completes `input.program_clearance`. Submission accepts that query's
@@ -112,7 +124,8 @@ local receipt, why = reskate.input.program_air_motion({
 The six motion permissions still apply. Poll with the same ticket. A pending
 request has made no change. Admission requires the first supported step within 200 ms. Ordinary
 slopes have a 200 ms execution window. A vertical entry (normal Y from 0
-to 0.12) requires a matching steep wheel at touchdown and allows up to
+to 0.12) requires a matching steep wheel and a board pointing down the wall
+in either stance at touchdown. It allows up to
 850 ms to ride through the bend. Each step must show fresh wheel evidence
 on the same static surface. Speed recovery requires at least 0.5 m of
 descent and stable two-truck support on the flat. The writer rejects

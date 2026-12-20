@@ -2274,6 +2274,12 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
                 [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
             applied=velocities[0];
+            if(execution.redirect) {
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE RT AIR201 sequence={} brake={} height={} velocity={},{},{}",
+                    execution.request.sequence,execution.redirect_brake,position[1],
+                    applied[0],applied[1],applied[2]);
+            }
             return true;
         }
         const auto rebased=body_motion::rebase(execution.source,
@@ -2302,6 +2308,13 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
             [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
         applied=rebased.velocity;
+        if(execution.request.control==17) {
+            const auto& face=execution.request.face;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE RT AIR201 pitch sequence={} phase=launch measured={} lip={} approach={} normal_y={}",
+                execution.request.sequence,face.owner.value!=0,face.lip,
+                landing_pitch::approaching(face,execution.source.position,applied,true),face.normal[1]);
+        }
         return true;
     } catch(...) {return false;}
 }
@@ -3003,24 +3016,43 @@ void trainer_transition(std::uintptr_t core) noexcept {
         r.phase = 0;
     } catch (...) {}
 }
-// Scoped to a submitted RT flight. Only propose a basis to the existing
-// physical drive, never publish a body, pose, translation or contact here.
+// Route a submitted RT flight through the two existing AIR201 hooks.
+// These values never authorize a write. The second callback must freshly
+// validate the original input, physical frame and native publication.
 struct LandingDrive {
-    const std::array<float,16>* supplied;
-    std::array<float,16>& target;
+    std::uintptr_t caller{};
+    bool preparing{};
+    const char* reason{};
+    float actual{},requested{},height{},budget{};
 };
+thread_local landing_pitch::Publication landing_publication{};
 bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
+    auto& drive=*static_cast<LandingDrive*>(opaque);
     try {
-        auto& drive=*static_cast<LandingDrive*>(opaque);
+        const auto& key=frame.owner;
+        drive.reason="callback";
+        if(frame.state!=201 || drive.caller!=key.base+
+           (drive.preparing?spawn::air_position_return:spawn::air_position_drive_return))return false;
         auto& state=source_state();
+        drive.reason="busy";
+        if(!state.initialized.load(std::memory_order_acquire) ||
+           !state.velocity_guard_active.load(std::memory_order_acquire) ||
+           !state.air_position_original.load(std::memory_order_acquire) ||
+           !state.rig_drive_original.load(std::memory_order_acquire) ||
+           state.busy.test_and_set(std::memory_order_acquire))return false;
+        SourceBusyScope scope{state.busy};
         const auto& identity=push_speed();
         const auto now=GetTickCount64();
-        if(!drive.supplied || now>=identity.expires.load(std::memory_order_acquire) ||
-           arcade_mode::enabled() || multiplayer_session_active() || rollout_conflict(now) ||
-           state.trial.debug.forward_velocity.valid || state.trial.debug.revert_boost)return false;
+        drive.reason="conflict";
+        const auto& debug=state.trial.debug;
+        if(now>=identity.expires.load(std::memory_order_acquire) ||
+           arcade_mode::enabled() || multiplayer_session_active() || competition_stock_physics() ||
+           wallplant_hold_core.load(std::memory_order_acquire) || wallplant_physical_hold().command ||
+           !session_boosts_allowed() || rollout_conflict(now) || debug.noclip || debug.park_editor ||
+           debug.forward_velocity.valid || debug.revert_boost || debug.offboard_up_velocity.valid)return false;
         const auto client=identity.client.load(std::memory_order_relaxed);
         const auto entity=identity.entity.load(std::memory_order_relaxed);
-        const auto& key=frame.owner;
+        drive.reason="owner";
         NoBailSkater owner{};
         if(!no_bail_skater(owner) || key!=skater_control::Owner{owner.base,owner.entity,owner.core,owner.context,owner.rig} ||
            state.trial.base!=key.base || entity!=key.entity)return false;
@@ -3029,31 +3061,100 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
            bodies.parts.empty() || bodies.offboard || bodies.wipeout ||
            !simulation_time::same_step(bodies.seconds,frame.physics_seconds))return false;
         SourceReader reader;
-        if(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport))return false;
+        if(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport) ||
+           reader.pointer(key.rig)!=key.context ||
+           reader.value<std::uint32_t>(key.context,game::build::v20260929::arcade_native_probe::selected_state)!=201)return false;
         const auto root=bodies.parts[addr::skater_state::board_root_body];
         const auto velocity=reader.value<std::array<float,3>>(root,addr::skater_state::body_velocity_offset);
         const auto position=reader.value<std::array<float,3>>(root,addr::skater_body::body_transform_offset+12*sizeof(float));
+        drive.height=position[1];
+        drive.reason="approach";
         if(!landing_pitch::approaching(face,position,velocity,false))return false;
-        std::array<float,16> supplied{},proposed{};
-        if(!reader.raw(reinterpret_cast<std::uintptr_t>(drive.supplied),supplied.data(),sizeof(supplied)) ||
-           !valid_flight_transform(supplied))return false;
+        drive.reason="angular_budget";
         const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
-        float available{},travel{};
+        float travel{};
+        drive.actual=physical.actual[9];
         if(physical.root_body!=root ||
            !game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,
-                physical.reference_spin,available,travel) ||
-           !landing_pitch::propose(face,position,velocity,physical.actual,supplied,bodies.seconds,available,proposed) ||
-           !valid_flight_transform(proposed))return false;
-        surface_probe::OwnerStamp stamp{};
-        if(!native_contacts::detail::static_world_owner(face.shape,stamp) || stamp!=face.owner)return false;
-        NoBailSkater checked{};
-        const auto live=control_observer::sample(checked);
-        if(checked!=owner || control_observer::correlate(GetTickCount64(),checked,live)!=frame ||
-           multiplayer_session_active() || competition_stock_physics() || rollout_conflict(GetTickCount64()))return false;
-        reader.verify();
-        drive.target=proposed;
-        return true;
-    }catch(...) {return false;}
+                physical.reference_spin,drive.budget,travel))return false;
+        const auto matrix=[&](std::uintptr_t base,std::uintptr_t offset) {
+            landing_pitch::Matrix result{};
+            for(unsigned row=0;row<4;++row) {
+                const auto lanes=reader.value<std::array<float,4>>(base,offset+row*16);
+                std::copy(lanes.begin(),lanes.end(),result.begin()+row*4);
+            }
+            return result;
+        };
+        const auto publish=[&](std::uintptr_t address,const auto& before,const auto& after) {
+            drive.reason="receiver";
+            surface_probe::OwnerStamp stamp{};
+            if(!native_contacts::detail::static_world_owner(face.shape,stamp) || stamp!=face.owner)return false;
+            drive.reason="revalidation";
+            NoBailSkater checked{};
+            const auto live=control_observer::sample(checked);
+            if(checked!=owner || control_observer::correlate(GetTickCount64(),checked,live)!=frame ||
+               multiplayer_session_active() || competition_stock_physics() || !session_boosts_allowed() ||
+               rollout_conflict(GetTickCount64()) || wallplant_hold_core.load(std::memory_order_acquire) ||
+               !source_writable(address,sizeof(before)))return false;
+            reader.verify();
+            const auto result=landing_pitch::replace(before,after,
+                [&](auto& value){return reader.raw(address,value.data(),sizeof(value));},
+                [&](const auto& value){return copy_to(address,value.data(),sizeof(value));});
+            drive.reason=result==landing_pitch::Write::restore_failed?"restore_failed":
+                result==landing_pitch::Write::restored?"restored":"target_changed";
+            return result==landing_pitch::Write::applied;
+        };
+        if(drive.preparing) {
+            drive.reason="reference";
+            static_assert(spawn::rig_world_motion_target==spawn::rig_local_motion_target+64 &&
+                spawn::rig_inverse_motion_target==spawn::rig_world_motion_target+64);
+            const auto address=key.rig+spawn::rig_local_motion_target;
+            landing_pitch::Targets before{},after{};
+            landing_pitch::Publication publication{};
+            if(!reader.raw(address,before.data(),sizeof(before)) ||
+               !landing_pitch::prepare(face,position,velocity,physical.local_root,physical.actual,before,
+                    bodies.seconds,physical.limit,drive.budget,valid_flight_transform,after,publication))return false;
+            drive.requested=publication.reference[9];
+            if(!publish(address,before,after))return false;
+            landing_publication=publication;
+            return true;
+        }
+        drive.reason="board_publication";
+        const auto before=matrix(key.rig,spawn::rig_board_drive_target);
+        landing_pitch::Matrix after{};
+        if(!landing_pitch::board(landing_publication,physical.local_root,
+            matrix(key.rig,spawn::rig_world_motion_target),physical.actual,
+            matrix(key.rig,spawn::rig_prepared_board_pose),matrix(key.context,spawn::context_motion_reference),
+            matrix(key.rig,spawn::rig_published_motion_reference),before,drive.budget,valid_flight_transform,after))return false;
+        drive.requested=after[9];
+        return publish(key.rig+spawn::rig_board_drive_target,before,after);
+    } catch(...) {return false;}
+}
+void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing) noexcept {
+    SourceLastError error;
+    if(!control_program::landing_pitch_armed(rig))return;
+    NoBailSkater owner{};
+    if(!no_bail_skater(owner) || rig!=owner.rig ||
+       caller!=owner.base+(preparing?spawn::air_position_return:spawn::air_position_drive_return))return;
+    const auto context=owner.context;
+    LandingDrive drive{caller,preparing};
+    control_program::PitchTrace trace{};
+    const auto pass=preparing?control_program::PitchPass::prepare:control_program::PitchPass::drive;
+    const bool accepted=control_program::execute_landing_pitch(rig,context,GetTickCount64(),
+        pass,landing_drive,&drive,&trace);
+    if(!trace.sequence)return;
+    // At most one message per outcome and stage on this physics thread.
+    static thread_local std::uint64_t last_sequence{};
+    static thread_local unsigned reported{};
+    if(last_sequence!=trace.sequence){last_sequence=trace.sequence;reported=0;}
+    const unsigned bit=1u<<((preparing?0u:4u)+(accepted?0u:!drive.reason?1u:
+        std::string_view(drive.reason)=="approach"?2u:3u));
+    if(reported&bit)return;
+    reported|=bit;
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "ARCADE RT AIR201 pitch sequence={} phase={} result={} height={} actual_y={} target_y={} budget={}",
+        trace.sequence,preparing?"prepare":"drive",accepted?"accepted":drive.reason?drive.reason:trace.reason,
+        drive.height,drive.actual,drive.requested,drive.budget);
 }
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();
@@ -3138,8 +3239,6 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
     if (!debug.noclip && !debug.park_editor && !debug.offboard_up_velocity.valid) {
         try { if (arcade_air_target(rig, context, supplied, target)) return true; }
         catch (...) { arcade_air().ready_until.store(0, std::memory_order_release); }
-        LandingDrive drive{supplied,target};
-        if(control_program::execute_landing_pitch(rig,context,hold_now,landing_drive,&drive))return true;
     }
     auto& boost = debug.offboard_up_velocity;
     if (!debug.noclip && boost.valid && boost.applied) {
@@ -3505,6 +3604,7 @@ void noclip_air_position(std::uintptr_t rig,const std::array<float,4>* position)
 #endif
     original(rig,position);
     wallplant_prepared_air_position(rig,caller);
+    landing_air_target(rig,caller,true);
 }
 void wallplant_prepare_board_drive(std::uintptr_t rig,std::uintptr_t caller) noexcept {
     SourceLastError error;
@@ -3593,6 +3693,7 @@ bool noclip_rig_drive(std::uintptr_t rig) {
     const auto caller=reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
 #endif
     wallplant_prepare_board_drive(rig,caller);
+    if(original)landing_air_target(rig,caller,false);
     return original?original(rig):false;
 }
 void noclip_skater_motion(std::uintptr_t rig, std::uintptr_t context,

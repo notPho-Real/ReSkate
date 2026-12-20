@@ -44,6 +44,7 @@ skater_control::Sample publication_value{};
 bool root_missing{},root_nonfinite{};
 std::array<float,3> motion_position{11,22,33},motion_velocity{4,5,6};
 bool redirect_pose{}; std::array<float,3> redirect_position{},redirect_up{};
+std::optional<std::array<float,3>> rollout_forward;
 control_observer::Listener listener{};
 bool catalog_ready=true,gesture_permitted=true;
 std::shared_ptr<skater_actions::NativeGestureCatalog> catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
@@ -89,6 +90,7 @@ Step read_step(const NoBailSkater&,float seconds,bool wipeout) noexcept {
     board.transform[8]=std::sin(fixture::board_angle);board.transform[10]=std::cos(fixture::board_angle);
     body.transform[8]=std::sin(fixture::body_angle);body.transform[10]=std::cos(fixture::body_angle);
     if(fixture::redirect_pose)for(std::size_t k=0;k<3;++k)board.transform[4+k]=fixture::redirect_up[k];
+    if(fixture::rollout_forward)for(std::size_t k=0;k<3;++k)board.transform[8+k]=(*fixture::rollout_forward)[k];
     result.board_reference=board;
     if(!fixture::root_missing) {
         auto root=board;root.transform[12]=fixture::root_nonfinite?std::numeric_limits<float>::quiet_NaN():44;
@@ -1018,7 +1020,149 @@ void lip_wheel_cases() {
         check(!redirect::change(measured,p,v,up),"no suction, stale owner, missed corridor or top strike");
     }
 }
-void landing_redirect_cases(bool vertical) {
+bool pitch_pair(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
+        dingosdk::control_program::PitchWriter writer,void* user) {
+    namespace program=dingosdk::control_program;
+    const auto prepare=[](const auto&,const auto&,void*)noexcept{return true;};
+    return program::execute_landing_pitch(rig,context,now,program::PitchPass::prepare,prepare,nullptr) &&
+        program::execute_landing_pitch(rig,context,now,program::PitchPass::drive,writer,user);
+}
+void landing_drive_cases() {
+    using namespace dingosdk;
+    namespace orient=game::orientation_target;
+    using namespace landing_pitch;
+    const auto valid=[](const Matrix& m) {return orient::basis_valid(m);};
+    const auto basis=[](float angle) {
+        const float c=std::cos(angle),s=std::sin(angle);
+        return Matrix{-1,0,0,7,0,c,s,8,0,s,-c,9,145,5,-102,1};
+    };
+    const auto root=orient::compose_basis(basis(.15f),orient::inverse_basis(basis(0)));
+    auto actual=basis(1.49f);
+    Face face{{145,3.1f,-102.3f},{0,0,-1},{1,2,3},{},true};
+    face.owner.value=7;
+    const Vec pos{145,4.7f,-101.9f},velocity{0,-4,-2};
+    for(unsigned i=0;i<24;++i) {
+        auto world=orient::compose_basis(orient::inverse_basis(root),actual);
+        std::copy_n(actual.begin()+12,4,world.begin()+12);
+        auto inverse=orient::inverse_basis(world);
+        for(unsigned k=0;k<3;++k) {
+            inverse[12+k]=0;
+            for(unsigned j=0;j<3;++j)inverse[12+k]-=world[4*k+j]*world[12+j];
+        }
+        Targets supplied{},moved{};
+        std::copy_n(actual.begin(),16,supplied.begin());
+        std::copy_n(world.begin(),16,supplied.begin()+16);
+        std::copy_n(inverse.begin(),16,supplied.begin()+32);
+        Publication receipt{};
+        check(prepare(face,pos,velocity,root,actual,supplied,1.f/30,1,.75f,valid,moved,receipt),
+            "AIR201 prepares the bounded reference in the articulated frame");
+        check(std::equal(supplied.begin(),supplied.begin()+16,moved.begin()) &&
+            std::equal(world.begin()+12,world.end(),receipt.world.begin()+12) &&
+            orient::error(actual,receipt.reference)<.75f,"leave local and root motion positions intact");
+        auto expected=orient::compose_basis(root,receipt.world);
+        for(unsigned k=0;k<3;++k) {
+            expected[12+k]=receipt.world[12+k];
+            for(unsigned j=0;j<3;++j)expected[12+k]+=root[12+j]*receipt.world[4*j+k];
+        }
+        auto prepared=actual;
+        prepared[12]+=1.f;
+        for(unsigned fault=0;fault<7;++fault) {
+            auto observed=expected,published=expected,source=prepared;
+            auto witness=receipt;
+            if(fault==1)observed[12]+=.02f;
+            if(fault==2)published[4]+=.1f;
+            if(fault==3)source[12]+=.1f;
+            if(fault==4)witness.world[5]+=.1f;
+            if(fault==5)witness.reference[4]+=.1f;
+            if(fault==6)observed[4]+=.1f;
+            Matrix target{};
+            check(board(witness,root,receipt.world,actual,prepared,observed,published,source,.75f,valid,target)==
+                (fault==0),"board drive requires the exact matching reference, world and getter");
+            if(!fault)check(orient::same_basis(target,expected) &&
+                std::equal(prepared.begin()+12,prepared.end(),target.begin()+12),
+                "drive routes the bounded board basis while retaining the native position");
+        }
+        auto bad=supplied;
+        bad[32]+=.3f;
+        check(!prepare(face,pos,velocity,root,actual,bad,1.f/30,1,.75f,valid,moved,receipt),
+            "incoherent inverse never changes a target");
+        actual=orient::rotation(orient::quaternion(expected));
+        actual[12]=145;actual[13]=5;actual[14]=-102;
+    }
+    check(actual[9]<-.998f,"ideal physical following can approach vertical through the native target pair");
+    for(unsigned fault=0;fault<4;++fault) {
+        const auto before=basis(.2f),after=basis(-.1f);
+        auto live=before;
+        if(fault==1)live[1]+=.2f;
+        unsigned stores{};
+        const auto result=landing_pitch::replace(before,after,
+            [&](Matrix& value){value=live;return true;},
+            [&](const Matrix& value){live=value;++stores;
+                if(fault==2 && stores==1)live[4]+=.1f;
+                return fault!=3;});
+        check((fault==0 && result==Write::applied && live==after && stores==1) ||
+            (fault==1 && result==Write::changed && !stores) ||
+            (fault==2 && result==Write::restored && stores==2 && live==before) ||
+            (fault==3 && result==Write::restore_failed && stores==2),
+            "each bounded target replacement compares, verifies and rolls back a partial copy");
+    }
+}
+void lip_crossing_cases() {
+    using namespace dingosdk;
+    namespace redirect=control_program::landing_redirect;
+    using Vec=redirect::Vec;
+    landing_pitch::Face face{{0,0,0},{0,0,1},{1,2,3},{},true};
+    face.owner.value=8;
+    // At 30 Hz this short flight would otherwise pass the entire signed
+    // return window in one step. Only positive motion is allowed on entry.
+    const Vec up{0,.035f,std::sqrt(1-.035f*.035f)};
+    for(float speed:{2.88f,3.32f,3.72f,3.93f})
+    for(float fall:{4.f,6.5f,9.f,11.f})for(float height:{.85f,1.1f,1.39f})
+    for(float rate:{30.f,60.f,120.f}) {
+        const float dt=1/rate;
+        unsigned natural{},corrected{};
+        for(unsigned i=0;i<40;++i) {
+            const float x=.034f-dt*speed*(i+.5f)/40;
+            const Vec p{0,height,x},v{0,-fall,speed};
+            const Vec raw{0,height-dt*(fall+4.905f*dt),x+speed*dt};
+            const Vec down{0,-fall-9.81f*dt,speed};
+            if(redirect::change(face,raw,down,up))++natural;
+            const auto brake=redirect::brake(face,p,v,up,dt);
+            if(!brake)continue;
+            const float through=speed+(*brake)[2];
+            const Vec next{0,raw[1],x+through*dt},moving{0,down[1],through};
+            check(through>.75f && through<speed && next[1]>.34f && next[2]>=.034f &&
+                (*brake)[0]==0 && (*brake)[1]==0 && landing_pitch::approaching(face,next,moving,false),
+                "positive braking leaves a clear approach before and after the plane");
+            const auto tuck=redirect::change(face,next,moving,up,speed-through+.002f);
+            check(tuck && through+(*tuck)[2]<0 && (*brake)[2]+(*tuck)[2]>=-4,
+                "both writes share the original 4 m/s turn budget");
+            check(!redirect::change(face,next,moving,up,4-through),
+                "unused speed cannot be borrowed twice");
+            if(!redirect::change(face,raw,down,up))++corrected;
+        }
+        if(speed>3.7f && rate==30.f && height>1 && fall<9)
+            check(natural+corrected>=30,"short launch remains eligible across sub-frame phases");
+    }
+    for(unsigned i=0;i<11;++i) {
+        auto measured=face;Vec p{0,.91f,-.025f},v{0,-6,3.5f},board=up;
+        switch(i) {
+        case 0:p[2]=-.13f;break;
+        case 1:p[1]=.53f;break;
+        case 2:v[2]=-3;break;
+        case 3:v[2]=4.1f;break;
+        case 4:v[1]=-12;break;
+        case 5:board={0,1,0};break;
+        case 6:measured.owner.value=0;break;
+        case 7:measured.lip=false;break;
+        case 8:p[0]=.28f;break;
+        case 9:p[2]=.061f;break;
+        case 10:v[0]=.55f;break;
+        }
+        check(!redirect::brake(measured,p,v,board,1.f/30),"invalid contact path cannot brake");
+    }
+}
+void landing_redirect_cases(bool vertical,unsigned handoff=0) {
     using namespace dingosdk;
     namespace redirect=control_program::landing_redirect;
     namespace program=control_program;
@@ -1053,6 +1197,7 @@ void landing_redirect_cases(bool vertical) {
     const auto submit=+[](const program::AirMotionExecution& launch,Vec& result) noexcept {
         result=launch.request.velocity;return true;
     };
+    static Vec staged{};
     const auto writer=+[](const program::AirMotionExecution& request,Vec& result) noexcept {
         ++air_writer_calls;
         std::array<Vec,32> bodies{};
@@ -1074,9 +1219,10 @@ void landing_redirect_cases(bool vertical) {
         }
         check(redirect::stage(request,request.source.position,request.request.face.normal,bodies,2),
             "verified steep receiver stages a single trim");
-        result=bodies[0];
+        result=bodies[0];staged=result;
         check(result[0]==request.source.velocity[0] && result[1]==request.source.velocity[1] &&
-            (request.request.face.lip?(result[2]>0 && result[2]<=.65f):(result[2]<-.2f && result[2]>-1.3f)) &&
+            (request.redirect_brake?result[2]<-.75f:
+             request.request.face.lip?(result[2]>0 && result[2]<=.65f):(result[2]<-.2f && result[2]>-1.3f)) &&
             bodies[1][0]==1 && bodies[1][1]==2 &&
             std::abs((bodies[1][2]-3)-(result[2]-request.source.velocity[2]))<.001f,
             "redirect preserves relative body motion, vertical and lateral speed");
@@ -1089,11 +1235,12 @@ void landing_redirect_cases(bool vertical) {
     for(auto fault:{clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
             not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
             interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel}) {
+        if(handoff && fault!=clean)continue;
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::motion_missing=fixture::publication_available=false;
         fixture::redirect_pose=true;fixture::redirect_up={0,1,0};
-        air_writer_calls=0;air_writer_fault=fault==refused;
+        air_writer_calls=0;air_writer_fault=fault==refused || handoff==11;
         auto& f=fixture::observed;
         f.state=100;f.mode=1;f.airborne=false;f.flip_id=-1;f.contacts=0xc000;f.airborne_episode=0;
         auto def=definition();def.capture_triggers=3;def.observe_contacts=def.observe_motion=true;
@@ -1149,15 +1296,44 @@ void landing_redirect_cases(bool vertical) {
         fixture::redirect_up=fault==not_pitched?Vec{0,1,0}:face.normal;
         fixture::redirect_position={fault==wrong_lane?.42f:0.f,fault==late?2.5f:3.3f,-2.39f};
         fixture::motion_velocity={0,fault==uphill?5.f:-6.f,fault==backwards?3.f:-3.f};
+        if(handoff) {
+            fixture::redirect_position={0,3.16f,-2.294f};
+            fixture::motion_velocity={0,-6,-3.72f};
+        }
         fixture::step(275,30);
         if(fault==busy)fixture::gesture_permitted=false;
         if(fault==button)program::observe(0,input::PadOutput{0x1000},276,true);
         if(fault==second)program::observe(0,input::PadOutput{0,0,255},276,true);
         const auto pitch=[](std::uint64_t at) {
-            return program::execute_landing_pitch(5,4,at,
+            return pitch_pair(5,4,at,
                 [](const auto&,const auto&,void*)noexcept{return true;},nullptr);
         };
         const bool pitched=fault!=stale && pitch(277);
+        if(handoff) {
+            program::execute_air_motion(3,278,writer);
+            program::execute_air_motion(3,279,writer);
+            check(air_writer_calls==1 && staged[2]<-.75f,"positive brake attempted once on the original step");
+            fixture::motion_velocity=staged;fixture::motion_velocity[1]-=9.81f/30;
+            fixture::redirect_position[2]+=staged[2]/30;
+            fixture::redirect_position[1]-=(6+4.905f/30)/30;
+            if(handoff==2)fixture::redirect_position[0]+=.08f;
+            if(handoff==3)fixture::motion_velocity[2]-=.6f;
+            if(handoff==4)f.contacts=0x4000;
+            if(handoff==5)++f.action_generation;
+            if(handoff==6)fixture::redirect_up={0,1,0};
+            if(handoff==7)fixture::step(290,30);
+            if(handoff==8)program::observe(0,input::PadOutput{0x1000},304,true);
+            if(handoff==9)fixture::redirect_position[2]=-2.30f;
+            fixture::step(308,30);
+            program::execute_air_motion(3,309,writer);
+            check(air_writer_calls==1,"post-brake pitch must be fresh");
+            if(handoff!=10)(void)pitch(310);
+            program::execute_air_motion(3,311,writer);
+            program::execute_air_motion(3,312,writer);
+            check(air_writer_calls==(handoff==1?2u:1u),"one verified successor, never retry a failed brake");
+            fixture::redirect_pose=false;
+            continue;
+        }
         if(yaw) {
             check(pitched==(fault!=yaw_cancel),"explicit request cancellation still overrides yaw");
             if(fault==yaw_tapped) {
@@ -1191,6 +1367,9 @@ void rollout_cases() {
     namespace rollout=program::landing_rollout;
     using Vec=std::array<float,3>;
     using Result=program::AirMotionReceipt::State;
+    check(rollout::down_face({.12f,-std::sqrt(.96f),-.16f},{.6f,0,-.8f}) &&
+        !rollout::down_face({.16f,-std::sqrt(.96f),.12f},{.6f,0,-.8f}),
+        "measure lateral board tilt relative to a diagonal lip");
     const Vec downhill{0,.8f,-.6f};
     const auto submit=+[](const program::AirMotionExecution& launch,Vec& result) noexcept {
         result=launch.request.velocity;return true;
@@ -1210,12 +1389,14 @@ void rollout_cases() {
         wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
         released,other,slower,stationary,excessive,interruption,other_flight,grabbed,
         vertical,lip_limit,lip_wrong,lip_missing,lip_inverted,lip_climb,lip_side,lip_revision,lip_moving,
-        lip_repeat,lip_gap,lip_no_bend,lip_not_flat,lip_no_drop,lip_changed,lip_slow};
+        lip_repeat,lip_gap,lip_no_bend,lip_not_flat,lip_no_drop,lip_changed,lip_slow,
+        lip_axis_pitch,lip_axis_lateral,lip_bad_axis};
     for(auto fault:{clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
         wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
         released,other,slower,stationary,excessive,interruption,other_flight,grabbed,
         vertical,lip_limit,lip_wrong,lip_missing,lip_inverted,lip_climb,lip_side,lip_revision,lip_moving,
-        lip_repeat,lip_gap,lip_no_bend,lip_not_flat,lip_no_drop,lip_changed,lip_slow}) {
+        lip_repeat,lip_gap,lip_no_bend,lip_not_flat,lip_no_drop,lip_changed,lip_slow,
+        lip_axis_pitch,lip_axis_lateral,lip_bad_axis}) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::motion_missing=fixture::publication_available=false;
@@ -1273,6 +1454,15 @@ void rollout_cases() {
         if(steep) {
             fixture::redirect_pose=true;fixture::redirect_position=hit.point;
             fixture::redirect_up=lip_normal;
+            fixture::rollout_forward=Vec{0,lip_normal[2],-lip_normal[1]};
+            if(fault==lip_limit)fixture::rollout_forward=Vec{0,-lip_normal[2],lip_normal[1]};
+            if(fault==lip_slow)fixture::rollout_forward=Vec{-.089f,-std::sqrt(1-.089f*.089f),0};
+            if(fault==lip_axis_pitch) {
+                fixture::redirect_up={0,.28f,-.96f};
+                fixture::rollout_forward=Vec{0,.96f,.28f};
+            }
+            if(fault==lip_axis_lateral)fixture::rollout_forward=Vec{.09f,-std::sqrt(1-.09f*.09f),0};
+            if(fault==lip_bad_axis)fixture::rollout_forward=Vec{0,1.4f,0};
             fixture::motion_velocity={0,-5,0};
             hit.normal=lip_normal;hit.owner_known=true;hit.surface_revision=42;
             if(fault==lip_wrong)hit.normal=downhill;
@@ -1288,7 +1478,9 @@ void rollout_cases() {
             fault==contact?landing-1:landing,steep?lip_normal:downhill,fault==late?482:277);
         if(steep) {
             fixture::redirect_pose=false;
-            const bool admitted=fault!=lip_wrong && fault!=lip_missing && fault!=lip_inverted && fault!=lip_climb && fault!=lip_side;
+            fixture::rollout_forward.reset();
+            const bool admitted=fault!=lip_wrong && fault!=lip_missing && fault!=lip_inverted && fault!=lip_climb &&
+                fault!=lip_side && fault!=lip_axis_pitch && fault!=lip_axis_lateral && fault!=lip_bad_axis;
             check(queued.empty()==admitted,"only a matching current static lip catch can pend");
             if(!admitted)continue;
             program::execute_air_motion(3,279,writer);
@@ -1524,9 +1716,9 @@ void grabbed_landing_pitch_cases() {
         check(program::queue_air_motion("flight",request,120).empty(),"original RT queues before grab");
         program::execute_air_motion(3,125,air_writer);
         auto pitch=[](std::uint64_t now) {
-            return program::execute_landing_pitch(5,4,now,[](const auto&,const auto&,void*)noexcept{return true;},nullptr);
+            return pitch_pair(5,4,now,[](const auto&,const auto&,void*)noexcept{return true;},nullptr);
         };
-        check(!program::execute_landing_pitch(5,4,125,[](const auto&,const auto&,void*)noexcept {
+        check(!pitch_pair(5,4,125,[](const auto&,const auto&,void*)noexcept {
             return false;
         },nullptr),"a rising drive target can defer its correction");
         program::observe(0,neutral,126,true);fixture::step(140);
@@ -1555,7 +1747,7 @@ void grabbed_landing_pitch_cases() {
         if(fault==during_release)grab::withdrawing=true;
         if(fault==unavailable)fixture::gesture_permitted=false;
         if(fault==yaw_release) {
-            check(!program::execute_landing_pitch(5,4,171,[](const auto&,const auto&,void*)noexcept {
+            check(!pitch_pair(5,4,171,[](const auto&,const auto&,void*)noexcept {
                 return false;
             },nullptr),"a sideways board can defer pitch during grab release");
             program::observe(0,neutral,172,true);
@@ -1598,6 +1790,32 @@ void air_motion_cases() {
     };
     landing_pitch::Face face{{46,54,68.4f},{.48f,.6f,.64f},{1,2,3},{}};
     face.owner.value=8;
+    for(unsigned fault=0;fault<7;++fault) {
+        auto request=prepare();air_writer_fault=0;request.face=face;
+        check(program::queue_air_motion("flight",request,120).empty(),"paired AIR201 flight queues");
+        program::execute_air_motion(3,125,air_writer);
+        using Pass=program::PitchPass;
+        unsigned calls{};
+        const auto stage=[&](Pass pass,std::uint64_t now,bool accepted=true) {
+            program::PitchTrace trace{};
+            bool allow=accepted;
+            const auto count=program::execute_landing_pitch(5,4,now,pass,
+                [](const auto&,const auto&,void* value)noexcept{return *static_cast<bool*>(value);},&allow,&trace);
+            if(count)++calls;
+            return count;
+        };
+        check(program::landing_pitch_armed(5) && !program::landing_pitch_armed(4) &&
+            !stage(Pass::drive,126) && stage(Pass::prepare,127) && !stage(Pass::prepare,128),
+            "only the right rig can prepare one fresh reference before drive");
+        if(fault==1)fixture::step(129);
+        if(fault==2)fixture::gesture_permitted=false;
+        if(fault==3)program::release("flight");
+        if(fault==4)fixture::observed.contacts=0x4000;
+        if(fault==5)program::observe(0,input::PadOutput{0x2000},129,true);
+        check(stage(Pass::drive,130,fault!=6)==(fault==0) && !stage(Pass::drive,131) &&
+            calls==(fault==0?2u:1u),"contact, input, actor, frame or failed publication cannot reuse a drive");
+        fixture::gesture_permitted=true;
+    }
     for(unsigned fault=0;fault<13;++fault) {
         auto request=prepare();air_writer_fault=0;
         request.face=face;
@@ -1609,7 +1827,7 @@ void air_motion_cases() {
         check(program::queue_air_motion("flight",request,120).empty(),"pitch query queues original velocity");
         unsigned calls{};
         const auto pitch=[&](std::uint64_t now,std::uintptr_t rig=5) {
-            return program::execute_landing_pitch(rig,4,now,[](const skater_control::Frame&,
+            return pitch_pair(rig,4,now,[](const skater_control::Frame&,
                     const landing_pitch::Face& measured,void* context) noexcept {
                 ++*static_cast<unsigned*>(context);return measured.owner.value==8;
             },&calls);
@@ -5196,6 +5414,7 @@ int main(){
     rollout_evidence_cases();
     rollout_cases();
     upper_transition_pitch_cases();
+    landing_drive_cases();
     lip_pitch_cases();
     steep_landing_pitch_cases();
     grabbed_landing_pitch_cases();
@@ -5205,6 +5424,8 @@ int main(){
     lip_wheel_cases();
     landing_redirect_cases(false);
     landing_redirect_cases(true);
+    lip_crossing_cases();
+    for(unsigned i=1;i<=11;++i)landing_redirect_cases(true,i);
     air_stick_cases();
     // AC18: a rebound can retain the authenticated native jump actor after
     // the separate selection object retires to -1. Neither -1 nor a displayed

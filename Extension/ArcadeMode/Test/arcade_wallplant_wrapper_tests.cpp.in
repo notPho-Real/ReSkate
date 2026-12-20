@@ -839,6 +839,7 @@ void wallplant_update_physical_drive(WallplantDriveFrame frame,const std::array<
  ++physical_drive_updates;
 }
 void wallplant_admit_motion(std::uintptr_t,std::uintptr_t) {}
+void landing_air_target(std::uintptr_t,std::uintptr_t,bool) noexcept {}
 @wallplant_wrapper_ground@
 void reset(){
  released_value={};wallplant_released_core=0;
