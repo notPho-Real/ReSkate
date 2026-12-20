@@ -16,8 +16,21 @@ the ordinary flight path intact. Level Out omits the hint.
 
 After successful submission, assistance is limited to descending on the
 same unselected flight toward that face. It preserves native position and
-fakie direction. The reference target advances at most 2.5 radians per
-second within the measured angular budget. It gives no landing credit.
+fakie direction. On an ordinary face the drive adds up to 2.5 radians per
+second. On a steep face with measured upward normal component 0.12 to
+0.35, the target uses wheel height and falling speed to approach the
+tangent before contact. This correction uses up to 7 radians per second,
+including any progress already supplied by the native drive. Both paths
+respect the measured angular budget and give no landing credit.
+
+For a steep receiver, the native writer may reduce excess horizontal
+travel once during descent. It requires a rising transition in wheel
+history, the same unselected flight and a fresh pitch request. The last
+three rays after the swept arc must clear vertical strips 12 cm downhill
+of the verified target, at centre and 30 cm on each side. Each extends
+from 1.60 m above the target to 12 cm above it. Missing evidence,
+a changed world owner, a new input or contact suppresses correction.
+This adjustment preserves downward speed and spin.
 
 A caller first claims an original physical press through the existing input
 journal and completes `input.program_clearance`. Submission accepts that query's

@@ -289,6 +289,7 @@ struct AirMotionRequest {
     body_motion::Limits limits{};
     std::uint32_t cancel_controls{};
     landing_pitch::Face face{};
+    bool redirect_clear{}; // Extra terminal segments in the completed clearance batch.
 };
 // Only the existing native physical target callback consumes this. No script
 // pose, raw shape or normal crosses the public request/receipt boundary.
@@ -343,6 +344,7 @@ struct AirMotionExecution {
     body_motion::Sample source{};
     AirMotionRequest request{};
     Rollout rollout{};
+    bool redirect{};
 };
 // Only the existing post-velocity-update hook calls this private C++ bridge.
 // No script callback or user-selected function/address can enter this phase.

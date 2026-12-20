@@ -20,14 +20,22 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     if(!face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
        !known(p) || !known(v) ||
        !known(face.point) || !known(n) ||
-       n[1]<.15f || n[1]>.86f || std::abs(along(n,n)+n[1]*n[1]-1)>.001f)return false;
+       n[1]<.12f || n[1]>.86f || std::abs(along(n,n)+n[1]*n[1]-1)>.001f)return false;
     const Vec offset{face.point[0]-p[0],0,face.point[2]-p[2]};
     const float h=horizontal(n),speed=horizontal(v),height=p[1]-face.point[1];
     const float distance=along(offset,n)/h;
     const float across=std::abs(offset[0]*n[2]-offset[2]*n[0])/h;
-    if(!(speed>.5f && along(v,n)>.88f*speed*h && across<.8f))return false;
+    // A steep tangent has very little horizontal travel. Continue only
+    // on descent close to the verified plane; retain the launch checks.
+    const bool steep=n[1]<=.35f;
+    const bool tangent=steep && !launching && v[1]<-2.5f && height<1.4f &&
+        distance<0 && distance>-.55f && across<.25f;
+    if(!(speed>(tangent?.20f:.5f) && along(v,n)>.88f*speed*h && across<.8f))return false;
     if(launching)return height>=.4f && height<12 && distance>.15f && distance<12;
-    return v[1]<-.2f && height>-.1f && height<4 && distance>-.55f && distance<.7f+.65f*speed;
+    // Body zero is a wheel centre. Aiming through the first wheel's
+    // arrival should not flatten the trailing truck one wheelbase early.
+    return v[1]<-.2f && height>(steep?-.44f:-.1f) && height<4 &&
+        distance>(steep?-.80f:-.55f) && distance<.7f+.65f*speed;
 }
 // Facing follows the observed board, including switch/fakie. Never request a
 // half turn. The downhill tangent is perpendicular to the lip, not horizontal.
@@ -61,9 +69,23 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
     if(!std::isfinite(physical) || !std::isfinite(native))return false;
     const auto& start=native<physical?supplied:actual;
     const double angle=std::min(physical,native);
+    double advance=2.5*seconds;
+    if(n[1]<=.35f) {
+        // Reach the tangent before the front truck reaches the face.
+        // Recompute the remaining fall from the physical wheel at each
+        // step, leaving a wheelbase and 100 ms for the drive to settle.
+        // Only the target turns; every step retains the native spin budget.
+        const double drop=std::max(0.,double(p[1])-face.point[1]-.44);
+        // Standard gravity estimates lead time only; the trajectory and
+        // the native spin constraints remain independently measured.
+        const double fall=2*drop/(std::sqrt(double(v[1])*v[1]+2*9.81*drop)-v[1]);
+        const double rate=std::clamp(physical/std::max(double(seconds),fall-.10),2.5,7.0);
+        // A leading native drive already supplied part of the step.
+        advance=std::max(0.,rate*seconds-(physical-angle));
+    }
     Matrix turned{};
     Result report{};
-    return interpolate(start,desired,angle>0?std::min(1.,2.5*seconds/angle):1.,turned) &&
+    return interpolate(start,desired,angle>0?std::min(1.,advance/angle):1.,turned) &&
         bound(actual,turned,available,out,report) && error(actual,out)<available;
 }
 }

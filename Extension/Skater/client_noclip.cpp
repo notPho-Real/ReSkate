@@ -39,6 +39,7 @@
 #include "native_body_motion.h"
 #include "control_program.h"
 #include "landing_rollout.h"
+#include "landing_redirect.h"
 #include "prepared_contact_motion.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
@@ -2242,13 +2243,26 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         }
         const auto position=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
             addr::skater_body::body_transform_offset+12*sizeof(float));
-        if(execution.rollout.target>0) {
+        if(execution.rollout.target>0 || execution.redirect) {
             source_require(session_boosts_allowed() && !competition_stock_physics() &&
                 !arcade_mode::enabled() && !state.trial.debug.forward_velocity.valid &&
                 !state.trial.debug.revert_boost && !rollout_conflict(now) &&
-                simulation_time::same_step(bodies.seconds,execution.frame.physics_seconds) &&
-                control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
-                "Landing velocity, ownership or writer changed.");
+                simulation_time::same_step(bodies.seconds,execution.frame.physics_seconds),
+                "Landing ownership or writer changed.");
+            if(execution.redirect) {
+                const auto& face=execution.request.face;
+                surface_probe::OwnerStamp stamp{};
+                source_require(bodies.parts.size()>addr::body_drive::board_reference_index &&
+                    native_contacts::detail::static_world_owner(face.shape,stamp) && stamp==face.owner,
+                    "Steep receiver changed.");
+                const auto up=reader.value<std::array<float,3>>(bodies.parts[addr::body_drive::board_reference_index],
+                    addr::skater_body::body_transform_offset+4*sizeof(float));
+                source_require(control_program::landing_redirect::stage(execution,position,up,velocities,bodies.parts.size()),
+                    "Steep approach changed.");
+            } else {
+                source_require(control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
+                    "Landing velocity changed.");
+            }
             NoBailSkater checked{};
             const auto live=control_observer::sample(checked);
             const auto current=control_observer::correlate(GetTickCount64(),checked,live);

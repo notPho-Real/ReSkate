@@ -1,4 +1,5 @@
 #include "Extension/Skater/contact_pose.h"
+#include "Extension/Skater/landing_redirect.h"
 #include "Extension/World/local_surface_clearance.h"
 #include "plugin_game_runtime.h"
 #include "plugin_ui_values.h"
@@ -1576,6 +1577,7 @@ public:
             if(request.control==17)next.landing={request.landing,request.valid_until};
             std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
             for(unsigned i=0;i<next.count;++i)rays[i]={request.rays[i].from,request.rays[i].to};
+            if(next.count>=45)for(unsigned i=0;i<3;++i)next.tail[i]=rays[next.count-3+i];
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
                     std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
             next.ticket=++next_clearance_;
@@ -1651,6 +1653,7 @@ public:
             request.limits,request.cancel_controls};
         const auto& face=query.landing.face;
         native.face={face.point,face.normal,face.body,face.world_owner};
+        native.redirect_clear=control_program::landing_redirect::corridor(native.face,query.tail);
         if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);
@@ -3278,6 +3281,7 @@ private:
         skater_control::Frame frame{};
         local_surface_scope::Clearance batch;
         local_surface_scope::LandingProbe landing{};
+        std::array<surface_probe::Segment,3> tail{};
         std::uint64_t ticket{},sequence{},deadline{};
         unsigned control{},count{};
     };
