@@ -944,7 +944,81 @@ void evaluate_grab(std::uint64_t at) {
     const auto& req=g::last_request;
     g::evaluated={fixture::rider,req.generations,req.air_episode,req.input_sequence,at,g::selected->actor_index+1};
 }
-void landing_redirect_cases() {
+void lip_wheel_cases() {
+    using namespace dingosdk;
+    namespace redirect=control_program::landing_redirect;
+    using Vec=redirect::Vec;
+    landing_pitch::Face face{{0,3.05f,0},{0,0,-1},{1,2,3},{},true};
+    face.owner.value=8;
+    const Vec pose{0,.035f,-std::sqrt(1-.035f*.035f)};
+    std::array<surface_probe::Segment,3> tail{};
+    for(unsigned i=0;i<3;++i) {
+        const auto x=i==0?0.f:i==1?.30f:-.30f;
+        tail[i]={{x,4.65f,-.12f},{x,3.17f,-.12f}};
+    }
+    check(redirect::corridor(face,tail),"horizontal static lip witness with terminal clearance");
+    for(unsigned i=0;i<7;++i) {
+        auto changed=face;auto rays=tail;
+        switch(i) {
+        case 0:changed.lip=false;break;
+        case 1:changed.owner.value=0;break;
+        case 2:changed.shape.world=0;break;
+        case 3:changed.shape.index=UINT32_MAX;break;
+        case 4:changed.normal[1]=-.011f;break;
+        case 5:changed.normal={0,.12f,-std::sqrt(1-.12f*.12f)};break;
+        case 6:rays[2].end[1]+=.20f;break;
+        }
+        check(!redirect::corridor(changed,rays),"an unverified wall or stale corridor cannot opt in");
+    }
+    for(float yaw:{0.f,.32f,1.57f,2.36f,3.14f,-1.57f})for(float incline:{-.009f,0.f,.049f,.119f})
+    for(float above:{.301f,.55f,.90f,1.399f})for(float falling:{3.1f,6.f,9.f,11.9f}) {
+        const float x=std::sin(yaw),z=-std::cos(yaw),h=std::sqrt(1-incline*incline);
+        auto measured=face;measured.normal={x*h,incline,z*h};
+        // Model a near-vertical board at the leading wheel, never a
+        // retrieved gameplay receipt. Vary yaw, drop and late approach.
+        const Vec up{-pose[2]*x,pose[1],-pose[2]*z};
+        const float across=.041f+.0115f*above;
+        const Vec p{x*across,3.05f+above,z*across},v{x*3.f-z*.08f,-falling,z*3.f+x*.08f};
+        const auto delta=redirect::change(measured,p,v,up);
+        check(delta && (*delta)[1]==0,"verified leading wheel can meet a high or low vertical drop");
+        const Vec final{v[0]+(*delta)[0],v[1],v[2]+(*delta)[2]};
+        const float target=x*final[0]+z*final[2];
+        check(target<0 && target>=-.65f && std::abs(3.f-target)<=4.f &&
+            std::abs(x*final[2]-z*final[0]-.08f)<1e-5f,
+            "one bounded correction dissipates speed without lift or sideways change");
+        const auto separation=[&](float remaining) {
+            const float seconds=(std::sqrt(falling*falling+19.62f*(above-remaining))-falling)/9.81f;
+            return h*(across+seconds*target)+incline*remaining;
+        };
+        check(separation(.10f)>.029f && std::abs(separation(0)-.029f)<1e-5f &&
+            separation(-.09f)<.029f,"clear the upper edge and meet the face by the first wheel radius");
+    }
+    for(unsigned i=0;i<17;++i) {
+        auto measured=face;
+        Vec p{0,4.05f,-.06f},v{0,-6,-3},up=pose;
+        switch(i) {
+        case 0:p[2]=.08f;break; // Behind the lip.
+        case 1:p[2]=0;break;
+        case 2:p[2]=-.033f;break; // Already within the wheel guard.
+        case 3:p[2]=-.18f;break;
+        case 4:p[1]=3.34f;break;
+        case 5:p[1]=4.46f;break;
+        case 6:up={0,.5f,-std::sqrt(.75f)};break;
+        case 7:v[2]=1;break;
+        case 8:v[1]=1;break;
+        case 9:v[1]=-2.99f;break;
+        case 10:v[2]=-3.95f;break; // More than 4 m/s of change.
+        case 11:v[0]=.55f;break;
+        case 12:p[0]=.22f;v[0]=.38f;break;
+        case 13:measured.lip=false;break;
+        case 14:p[1]=3.36f;p[2]=-.12f;break; // Too late for a gentle return.
+        case 15:p[1]=3.36f;up={0,.25f,-std::sqrt(.9375f)};break;
+        case 16:measured.owner.value=0;break;
+        }
+        check(!redirect::change(measured,p,v,up),"no suction, stale owner, missed corridor or top strike");
+    }
+}
+void landing_redirect_cases(bool vertical) {
     using namespace dingosdk;
     namespace redirect=control_program::landing_redirect;
     namespace program=control_program;
@@ -1002,7 +1076,8 @@ void landing_redirect_cases() {
             "verified steep receiver stages a single trim");
         result=bodies[0];
         check(result[0]==request.source.velocity[0] && result[1]==request.source.velocity[1] &&
-            result[2]<-.2f && result[2]>-1.3f && bodies[1][0]==1 && bodies[1][1]==2 &&
+            (request.request.face.lip?(result[2]>0 && result[2]<=.65f):(result[2]<-.2f && result[2]>-1.3f)) &&
+            bodies[1][0]==1 && bodies[1][1]==2 &&
             std::abs((bodies[1][2]-3)-(result[2]-request.source.velocity[2]))<.001f,
             "redirect preserves relative body motion, vertical and lateral speed");
         return air_writer_fault==0;
@@ -1010,6 +1085,7 @@ void landing_redirect_cases() {
     enum Fault {clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
         not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
         interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel};
+    if(vertical){face.normal={0,0,-1};face.lip=true;}
     for(auto fault:{clean,refused,flat,wall,ordinary,rail,foreign,missing,other,same,backwards,
             not_pitched,uphill,wrong_lane,late,contact,turned,second,offboard,busy,expired,button,
             interrupted,steep_only,stale,grab,unreleased,yaw_left,yaw_right,yaw_busy,yaw_other,yaw_tapped,yaw_cancel}) {
@@ -1055,7 +1131,7 @@ void landing_redirect_cases() {
         request.face=face;request.redirect_clear=fault!=missing;
         if(fault==yaw_cancel)request.cancel_controls|=0x100u;
         if(fault==flat)request.face.normal={0,1,0};
-        if(fault==wall)request.face.normal={0,0,-1};
+        if(fault==wall){request.face.normal={0,0,-1};request.face.lip=false;}
         check(program::queue_air_motion("flight",request,180).empty(),"normal velocity request unchanged");
         program::execute_air_motion(3,181,submit);
         pad.right_trigger=0;program::observe(0,pad,186,true);
@@ -1132,10 +1208,14 @@ void rollout_cases() {
     };
     enum Fault {clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
         wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
-        released,other,slower,stationary,excessive,interruption,other_flight,grabbed};
+        released,other,slower,stationary,excessive,interruption,other_flight,grabbed,
+        vertical,lip_limit,lip_wrong,lip_missing,lip_inverted,lip_climb,lip_side,lip_revision,lip_moving,
+        lip_repeat,lip_gap,lip_no_bend,lip_not_flat,lip_no_drop,lip_changed,lip_slow};
     for(auto fault:{clean,missing_claim,foreign,binding,flight,contact,late,backwards,sideways,flat,
         wrong_slope,missing_slope,moving,changed,second,expired,refused,menu,neutral,follow,delayed,
-        released,other,slower,stationary,excessive,interruption,other_flight,grabbed}) {
+        released,other,slower,stationary,excessive,interruption,other_flight,grabbed,
+        vertical,lip_limit,lip_wrong,lip_missing,lip_inverted,lip_climb,lip_side,lip_revision,lip_moving,
+        lip_repeat,lip_gap,lip_no_bend,lip_not_flat,lip_no_drop,lip_changed,lip_slow}) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::motion_missing=fixture::publication_available=false;
@@ -1188,11 +1268,66 @@ void rollout_cases() {
         hit.identity_valid=hit.categories_known=true;hit.static_body=fault!=moving;
         hit.shape_group=hit.world_group=1;hit.point={44,55,66};
         hit.normal=fault==flat?Vec{0,1,0}:fault==wrong_slope?Vec{0,.8f,.6f}:downhill;
+        const bool steep=fault>=vertical;
+        const Vec lip_normal=fault==lip_limit?Vec{0,.12f,-std::sqrt(1-.12f*.12f)}:Vec{0,0,-1};
+        if(steep) {
+            fixture::redirect_pose=true;fixture::redirect_position=hit.point;
+            fixture::redirect_up=lip_normal;
+            fixture::motion_velocity={0,-5,0};
+            hit.normal=lip_normal;hit.owner_known=true;hit.surface_revision=42;
+            if(fault==lip_wrong)hit.normal=downhill;
+            if(fault==lip_missing)hit.surface_revision=0;
+            if(fault==lip_inverted)fixture::redirect_up={0,-.8f,-.6f};
+            if(fault==lip_climb)fixture::motion_velocity[1]=5;
+            if(fault==lip_side)fixture::motion_velocity[0]=2;
+        }
         fixture::step(275,30);program::observe(0,pad,276,true);
         const auto landing=f.physics_step;
         if(fault==binding)++owner.session;
         const auto queued=program::queue_rollout(fault==foreign?"other":"flight",owner,edge->sequence,
-            fault==contact?landing-1:landing,downhill,fault==late?482:277);
+            fault==contact?landing-1:landing,steep?lip_normal:downhill,fault==late?482:277);
+        if(steep) {
+            fixture::redirect_pose=false;
+            const bool admitted=fault!=lip_wrong && fault!=lip_missing && fault!=lip_inverted && fault!=lip_climb && fault!=lip_side;
+            check(queued.empty()==admitted,"only a matching current static lip catch can pend");
+            if(!admitted)continue;
+            program::execute_air_motion(3,279,writer);
+            check(!air_writer_calls,"a vertical landing alone never applies velocity");
+            fixture::redirect_pose=true;
+            for(unsigned j=1;j<=12;++j) {
+                const auto tick=275+33*j;
+                const float y=static_cast<float>(j)/12;
+                const float z=std::sqrt(1-y*y);
+                const float speed=fault==lip_slow?2.1f:5.f;
+                fixture::motion_velocity={0,-speed*z,-speed*y};
+                fixture::redirect_up={0,y,-z};
+                auto& p=fixture::redirect_position;
+                if(fault!=lip_no_drop)p[1]+=fixture::motion_velocity[1]/30;
+                p[2]+=fixture::motion_velocity[2]/30;
+                hit.point=p;hit.normal=fixture::redirect_up;
+                if(fault==lip_no_bend && j<12)hit.normal=lip_normal;
+                if(fault==lip_not_flat && j==12)hit.normal=downhill;
+                if(fault==lip_revision && j==4)++hit.surface_revision;
+                hit.static_body=fault!=lip_moving || j!=4;
+                if(fault==lip_changed && j==4)++f.airborne_episode;
+                sample.known=fault!=lip_gap || j!=4;
+                sample.sampled_at=tick;
+                if(fault!=lip_repeat || j!=4)++sample.publication;
+                fixture::step(tick,30);program::observe(0,pad,tick+1,true);
+                program::execute_air_motion(3,tick+2,writer);
+                if(j<12)check(!air_writer_calls,"no addition anywhere on the curve");
+            }
+            fixture::redirect_pose=false;
+            const bool applied=fault==vertical || fault==lip_limit || fault==lip_slow;
+            auto final_receipt=program::air_motion_receipt("flight");
+            check(air_writer_calls==unsigned(applied) && final_receipt &&
+                (final_receipt->state==Result::submitted)==applied,"require uninterrupted static wheel arc to flat");
+            if(applied)check(std::abs(final_receipt->velocity[2]+(fault==lip_slow?3.99f:9.5f))<.01f,
+                "vertical exit preserves the existing per-speed restoration cap");
+            program::execute_air_motion(3,1200,writer);
+            check(air_writer_calls==unsigned(applied),"no late or duplicate lip impulse");
+            continue;
+        }
         const bool accepted=fault!=foreign && fault!=missing_claim && fault!=binding &&
             fault!=flight && fault!=contact && fault!=late && fault!=backwards && fault!=sideways &&
             fault!=stationary && fault!=interruption && fault!=other_flight;
@@ -1279,6 +1414,61 @@ void upper_transition_pitch_cases() {
         !landing_pitch::approaching(face_at(.119f),{0,4,1},{0,2,-4},true) &&
         !landing_pitch::approaching(face_at(.049f),{0,4,1},{0,2,-4},true),
         "admit a measured upper transition, never a nearly vertical wall");
+}
+void lip_pitch_cases() {
+    using namespace dingosdk;
+    using namespace game::orientation_target;
+    const auto measured=[](float up) {
+        landing_pitch::Face face{{0,3.1f,0},{0,up,-std::sqrt(1-up*up)},{1,2,3},{},true};
+        face.owner.value=7;
+        return face;
+    };
+    for(const float sign:{1.f,-1.f})for(const float hz:{30.f,60.f,120.f}) {
+        const auto basis=[&](float angle) {
+            const float c=std::cos(angle),s=std::sin(angle);
+            return Matrix{-sign,0,0,7,0,c,s,8,0,s*sign,-c*sign,9,13,14,15,1};
+        };
+        for(float up:{-.009f,0.f,.049f,.119f}) {
+            const auto lip=measured(up);
+            check(landing_pitch::approaching(lip,{0,4.65f,2.3f},{0,2.4f,-3.2f},true),
+                "an owned horizontal witness can arm on a rising transfer");
+            auto physical=basis(.72f);
+            Matrix result{};
+            for(unsigned k=0;k<unsigned(hz*.70f);++k) {
+                const float t=float(k)/hz;
+                const landing_pitch::Vec p{.04f,4.65f+2.4f*t-4.905f*t*t,2.3f-3.2f*t},v{0,2.4f-9.81f*t,-3.2f};
+                check(landing_pitch::propose(lip,p,v,physical,physical,1/hz,.75f,result) &&
+                    basis_valid(result) && error(physical,result)<=7.f/hz+.00002f &&
+                    result[9]*sign<=physical[9]*sign+.00001f && result[10]*sign<0 && result[5]>.03f,
+                    "the early drive follows vertical coping without inverting");
+                if(!k)check(result[9]*sign<physical[9]*sign-.001f,"start rotating before the apex");
+                physical=result;
+            }
+            check(std::abs(physical[5]-std::max(.0348995f,up))<.002f &&
+                (up>.05f || physical[9]*sign<-.9986f),"reach the verified tangent before lip height");
+            for(float carriage:{-.64f,-.1f,0.f,.1f,.4f}) {
+                const landing_pitch::Vec v{.10f,-5.f,-carriage};
+                check(landing_pitch::propose(lip,{.02f,3.21f,-.06f},v,physical,physical,1/hz,.75f,result) &&
+                    std::abs(result[5]-physical[5])<.002f && result[9]*sign<-.99f,
+                    "hold the tangent through wheel arrival even after signed horizontal trim");
+            }
+            const landing_pitch::Vec p{.02f,3.45f,-.06f};
+            check(!landing_pitch::propose(lip,p,{0,-5,.66f},physical,physical,1/hz,.75f,result) &&
+                !landing_pitch::propose(lip,p,{.55f,-5,0},physical,physical,1/hz,.75f,result) &&
+                !landing_pitch::propose(lip,{.24f,3.9f,-.06f},{.4f,-5,0},physical,physical,1/hz,.75f,result) &&
+                !landing_pitch::propose(lip,{0,3.2f,.2f},{0,-5,0},physical,physical,1/hz,.75f,result) &&
+                !landing_pitch::propose(lip,p,{0,2,.1f},physical,physical,1/hz,.75f,result) &&
+                !landing_pitch::propose(lip,p,{0,-5,0},physical,basis(0),1/hz,.75f,result),
+                "no steering on reverse flight, drift, a missed lane or unavailable spin budget");
+        }
+    }
+    auto ordinary=measured(0);
+    ordinary.lip=false;
+    check(!landing_pitch::approaching(ordinary,{0,5,2},{0,2,-4},true) &&
+        !landing_pitch::approaching(measured(-.011f),{0,5,2},{0,2,-4},true) &&
+        !landing_pitch::approaching(measured(.12f),{0,5,2},{0,2,-4},true) &&
+        !landing_pitch::approaching(measured(0),{0,3.2f,-.06f},{0,-5,0},true),
+        "a bare wall, overhang or near-stationary launch is never a lip transfer");
 }
 void steep_landing_pitch_cases() {
     using namespace dingosdk;
@@ -5006,12 +5196,15 @@ int main(){
     rollout_evidence_cases();
     rollout_cases();
     upper_transition_pitch_cases();
+    lip_pitch_cases();
     steep_landing_pitch_cases();
     grabbed_landing_pitch_cases();
     air_motion_cases();
     prepared_pop_handoff_cases();
     prepared_followup_cases();
-    landing_redirect_cases();
+    lip_wheel_cases();
+    landing_redirect_cases(false);
+    landing_redirect_cases(true);
     air_stick_cases();
     // AC18: a rebound can retain the authenticated native jump actor after
     // the separate selection object retires to -1. Neither -1 nor a displayed

@@ -17,21 +17,30 @@ inline bool unit(const Vector& v) noexcept {
 }
 // Credit neither a label nor a board tilted over flat ground. Require a
 // same-step wheel publication on a static face pointing down the chosen slope.
-inline bool slope(const PhysicsStep& row,const Vector& axis) noexcept {
+inline bool lip(const Vector& normal) noexcept {return normal[1]<=.12f;}
+// A near-vertical catch has to ride the arc before it reaches flat.
+// Admission remains within 200 ms of touchdown for both paths.
+inline std::uint64_t duration(const Vector& normal) noexcept {return lip(normal)?850:200;}
+inline const skater_control::ContactFact* wheel(const PhysicsStep& row,const Vector& axis,
+        bool steep,bool first,std::uint64_t surface) noexcept {
     const auto& c=row.contacts;
     if(!c.known || !c.publication || c.state!=row.frame.state || c.state_after!=c.state ||
        c.count>c.contacts.size() || c.sampled_at>row.at || row.at-c.sampled_at>100 ||
-       !(std::abs(c.seconds-row.seconds)<1e-6f))return false;
+       !(std::abs(c.seconds-row.seconds)<1e-6f))return nullptr;
     for(std::size_t i=0;i<c.count;++i) {
         const auto& hit=c.contacts[i];
         const auto& up=hit.normal;
         if(!hit.identity_valid || !hit.static_body || !hit.categories_known || !hit.world_group ||
            !hit.shape_group || hit.bone>=4 || hit.kind==4 || hit.kind==5 || hit.kind==8 || hit.kind==11 ||
-           !unit(up) || up[1]<.10f || up[1]>.995f || !aligned(up,axis,.94f))continue;
+           !unit(up))continue;
+        if(steep) {
+            if(!hit.owner_known || !hit.surface_revision || (surface && hit.surface_revision!=surface) ||
+               up[1]<0 || (first && up[1]>.12f) || (up[1]<.98f && !aligned(up,axis,.94f)))continue;
+        } else if(up[1]<.10f || up[1]>.995f || !aligned(up,axis,.94f))continue;
         const auto& p=row.motion.root_position;
-        if(std::hypot(hit.point[0]-p[0],hit.point[1]-p[1],hit.point[2]-p[2])<1.2f)return true;
+        if(std::hypot(hit.point[0]-p[0],hit.point[1]-p[1],hit.point[2]-p[2])<1.2f)return &hit;
     }
-    return false;
+    return nullptr;
 }
 inline bool riding(const skater_control::Frame& frame) noexcept {
     return frame.valid && !frame.airborne && !frame.rail_family && frame.state==100 && frame.mode==1 &&
@@ -45,11 +54,15 @@ inline bool same(const skater_control::Frame& a,const skater_control::Frame& b) 
 template<class Rows>
 std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submitted,
         std::uint64_t landing,const Vector& normal,std::uint64_t now,bool require_slope=true) noexcept {
-    if(!unit(normal) || normal[1]<.05f || normal[1]>.98f || !submitted.valid ||
+    if(!unit(normal) || normal[1]<0 || normal[1]>.98f || !submitted.valid ||
        !submitted.airborne || !submitted.airborne_episode || !submitted.owner.valid() ||
        !submitted.owner_generation || landing<=submitted.physics_step || rows.empty())return {};
     const float length=horizontal(normal);
     const Vector axis{normal[0]/length,0,normal[2]/length};
+    const bool steep=lip(normal);
+    const auto window=require_slope?duration(normal):200;
+    std::uint64_t surface=0,publication=0;
+    bool curve=false;
     bool touched=false,witness=false,descent=false,source=false;
     float touchdown_height=0;unsigned intermediate=0;
     std::uint64_t preceding_step=0,stamp=0,takeoff=0;
@@ -72,10 +85,26 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
         preceding_step=f.physics_step;stamp=row.at;
         if(f.physics_step>=landing) {
             if(!riding(f) || !same(f,submitted) || f.air_departure<=submitted.air_departure ||
-               f.air_departure-submitted.air_departure!=1 || now-row.at>200 || !aligned(v,axis,.90f))return {};
+               f.air_departure-submitted.air_departure!=1 || now-row.at>window)return {};
             touched=f.physics_step==landing;
             if(touched)touchdown_height=m.root_position[1];
-            if(slope(row,axis))witness=true;
+            const auto* hit=wheel(row,axis,steep,touched,surface);
+            if(steep) {
+                // Only tolerate absent forward travel on the vertical portion.
+                // Require the same authenticated surface, not per-sample group IDs.
+                if(!hit || (publication && row.contacts.publication>=publication))return {};
+                surface=hit->surface_revision;publication=row.contacts.publication;
+                const float ny=hit->normal[1];
+                if(touched && !(v[1]<-1 && std::abs(m.board_up[1])<.35f && aligned(m.board_up,axis,.94f)))return {};
+                if(!aligned(v,axis,.90f) && !(ny<=.12f && horizontal(v)<=.05f && v[1]<-1))return {};
+                if(require_slope) {
+                    if(i==rows.size() && (ny<.98f || f.contacts!=0xc000 || m.board_up[1]<.98f ||
+                        std::abs(v[1])>.55f))return {};
+                    if(ny>.12f && ny<.95f && v[1]<-1)curve=true;
+                    if(touched && (!curve || touchdown_height-rows.back().motion.root_position[1]<.5f))return {};
+                }
+            } else if(!aligned(v,axis,.90f))return {};
+            if(hit)witness=true;
             continue;
         }
         if(!touched || (require_slope && !witness))return {};

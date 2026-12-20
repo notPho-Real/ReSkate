@@ -29,13 +29,44 @@ struct LandingProbe {
     std::optional<surface_probe::Vec> hint{};
     std::uint64_t deadline{};
     surface_probe::Hit face{};
+    std::optional<surface_probe::Vec> outward{};
+    // The three terminal strips select a measurement direction only. The
+    // sweep must clear before sampling, and the resulting normal must
+    // independently agree with these strips before a native submission.
+    void corridor(const std::array<surface_probe::Segment,3>& tail) noexcept {
+        outward.reset();
+        if(!hint || !surface_probe::finite(*hint))return;
+        const auto& p=*hint;
+        const float dx=tail[0].end[0]-p[0],dz=tail[0].end[2]-p[2];
+        const float length=std::hypot(dx,dz);
+        if(!(std::abs(length-.12f)<.005f))return;
+        const float x=dx/length,z=dz/length;
+        constexpr std::array<float,3> lanes{0,.30f,-.30f};
+        for(std::size_t i=0;i<tail.size();++i) {
+            const auto& a=tail[i].start;
+            const auto& b=tail[i].end;
+            if(!(std::abs((a[0]-p[0])-dx+z*lanes[i])<.005f &&
+                 std::abs((a[2]-p[2])-dz-x*lanes[i])<.005f &&
+                 std::abs(a[1]-p[1]-1.60f)<.005f && std::abs(b[1]-p[1]-.12f)<.005f &&
+                 std::abs(b[0]-a[0])<.005f && std::abs(b[2]-a[2])<.005f))return;
+        }
+        outward=surface_probe::Vec{x,0,z};
+    }
+    bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<.12f;}
     void sample(const Api& api,const Context& context,body_query::Budget& budget,unsigned& rays) noexcept {
         if(!hint || !rays || !budget.remaining() || !api.static_world_owner)return;
         const auto p=*hint;
         hint.reset();
         if(!surface_probe::finite(p))return;
         surface_probe::Segment segment{p,p};
-        segment.start[1]+=.20f;segment.end[1]-=.20f;
+        if(outward) {
+            // A vertical query can run parallel to a vertical wall. Spend
+            // the same single ray across the wall at the requested height.
+            for(unsigned i=0;i<3;++i) {
+                segment.start[i]+=.12f*(*outward)[i];
+                segment.end[i]-=.12f*(*outward)[i];
+            }
+        } else {segment.start[1]+=.20f;segment.end[1]-=.20f;}
         surface_probe::CastBudget casts{budget,false,false,deadline};
         surface_probe::Exclusions exclusions{};
         --rays;
@@ -50,8 +81,15 @@ struct LandingProbe {
                    measured.surface.scope_allocator!=api.surface.scope_allocator)return;
             }
             const auto hit=surface_probe::cast(measured,context,segment,exclusions,nullptr,nullptr,true,nullptr,&casts);
-            if(hit && !casts.expired && !casts.exhausted && hit->world_owner.value &&
-               std::hypot(hit->point[0]-p[0],hit->point[1]-p[1],hit->point[2]-p[2])<=.06f)face=*hit;
+            if(!hit || casts.expired || casts.exhausted || !hit->world_owner.value)return;
+            if(outward) {
+                const auto& n=hit->normal;
+                if(!(n[1]>=-.01f && n[1]<=.35f &&
+                     n[0]*(*outward)[0]+n[2]*(*outward)[2]>.998f*std::hypot(n[0],n[2]) &&
+                     std::abs(hit->point[1]-p[1])<.005f))return;
+            }
+            if(std::hypot(hit->point[0]-p[0],hit->point[1]-p[1],hit->point[2]-p[2])
+               <=(outward?.025f:.06f))face=*hit;
         } catch(...) {face={};}
     }
 };

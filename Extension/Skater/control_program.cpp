@@ -1556,7 +1556,7 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
     if(!program || plugin!=owner || !contact_subscription || !rollout_available ||
        air_motion_pending.load(std::memory_order_relaxed) || !sequence || air_receipt.sequence!=sequence ||
        air_receipt.state!=AirMotionReceipt::State::submitted || now<air_receipt.at ||
-       now-air_receipt.at>3000 || now>UINT64_MAX-200)return "no submitted flight";
+       now-air_receipt.at>3000 || now>UINT64_MAX-landing_rollout::duration(normal))return "no submitted flight";
     NoBailSkater current_owner{};
     const auto observed=frame(now,current_owner);
     const auto rows=physics_history.events();
@@ -1571,7 +1571,7 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
     motion_boundary=MotionBoundary::rollout;
     air_motion={};
     air_motion.frame=air_receipt.frame;
-    air_motion.request={binding,17,sequence,landing,now+200,{},0,{},conflicts};
+    air_motion.request={binding,17,sequence,landing,now+landing_rollout::duration(normal),{},0,{},conflicts};
     air_motion.rollout.axis=normal;
     air_receipt={AirMotionReceipt::State::pending,sequence,now,observed.action,{}};
     air_motion_pending.store(true,std::memory_order_release);
@@ -1673,8 +1673,11 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
            !landing_rollout::riding(current)) {retire();return;}
         const auto& latest=rows.back();
         const auto& motion=latest.motion;
-        if(!motion.known || !motion.root_known || !landing_rollout::aligned(motion.velocity,
-             air_motion.rollout.axis,.90f*landing_rollout::horizontal(air_motion.rollout.axis))) {retire();return;}
+        const auto& normal=air_motion.rollout.axis;
+        const bool dropping=landing_rollout::lip(normal) && motion.velocity[1]<-1 &&
+            landing_rollout::horizontal(motion.velocity)<=.05f;
+        if(!motion.known || !motion.root_known || (!dropping && !landing_rollout::aligned(motion.velocity,
+             normal,.90f*landing_rollout::horizontal(normal)))) {retire();return;}
         if(current.contacts!=0xc000 || motion.board_up[1]<.98f || std::abs(motion.velocity[1])>.55f)return;
         const auto plan=landing_rollout::plan(rows,air_motion.frame,request.step,
             air_motion.rollout.axis,now);

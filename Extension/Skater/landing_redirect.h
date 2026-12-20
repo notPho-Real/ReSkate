@@ -19,7 +19,8 @@ inline float lateral(const Vec& d,const Vec& axis) noexcept {
 inline std::optional<Vec> direction(const Face& face) noexcept {
     const auto& n=face.normal;
     if(!face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
-       !landing_pitch::known(face.point) || !unit(n) || n[1]<.12f || n[1]>.35f)return {};
+       !landing_pitch::known(face.point) || !unit(n) ||
+       (face.lip?(n[1]<-.01f || n[1]>=.12f):(n[1]<.12f || n[1]>.35f)))return {};
     const float h=landing_pitch::horizontal(n);
     return Vec{n[0]/h,0,n[2]/h};
 }
@@ -65,6 +66,8 @@ bool launched(const Rows& rows,const skater_control::Frame& current,const AirMot
             return false;
         priorPhysicsStep=f.physics_step;at=row.at;
         if(f.airborne) {
+            if(request.face.lip && ((row.contacts.known && row.contacts.count) ||
+               (row.publication.support.known && row.publication.support.count)))return false;
             if(grounded || f.contacts || f.airborne_episode!=current.airborne_episode ||
                (f.state!=200 && f.state!=201))return false;
             continue;
@@ -100,6 +103,32 @@ inline std::optional<Vec> change(const Face& face,const Vec& position,const Vec&
        !aligned(velocity,*axis,.94f))return {};
     const auto d=subtract(position,face.point);
     const float across=along(d,*axis),speed=along(velocity,*axis),fall=-velocity[1];
+    if(face.lip) {
+        // A wheel cannot be pulled over coping. Its centre must already
+        // be on the far side by more than the measured 29 mm radius.
+        // The six tracks and three terminal rays were clear at submission.
+        constexpr float radius=.029f;
+        const float h=landing_pitch::horizontal(face.normal),ny=face.normal[1];
+        const float height=d[1],sideSpeed=std::abs(lateral(velocity,*axis));
+        if(!(height>=.30f && height<=1.40f && across>=radius+.005f && across<=.16f &&
+             h*across+ny*height>=radius+.005f && speed>.5f && speed<=4 &&
+             fall>=3 && fall<=12 && sideSpeed<.50f && along(up,*axis)>.90f))return {};
+        // A shorter approach leaves less time to finish pitching. Use
+        // the authenticated wheel height, not the trailing body centre.
+        const float seconds=2*height/(fall+std::sqrt(fall*fall+19.62f*height));
+        if(!(up[1]<=std::min(.38f,.09f+1.65f*seconds) &&
+             std::abs(lateral(d,*axis))+seconds*sideSpeed<.25f))return {};
+        // Estimate time to the measured upper wall; never prescribe
+        // vertical speed. Bring the leading wheel tangent to its plane.
+        // No correction if it would need a hard reversal, added speed
+        // or more than the existing 4 m/s change in downhill velocity.
+        const float target=(radius/h-across)/seconds;
+        const float impact=ny*(fall+9.81f*seconds)-h*target;
+        if(!(target>=-.65f && target<0 && -target<speed && speed-target<=4 &&
+             impact>.01f && impact<2.5f))return {};
+        const float trim=target-speed;
+        return Vec{trim*(*axis)[0],0,trim*(*axis)[2]};
+    }
     if(!(d[1]>=.55f && d[1]<=1.40f && across>=.015f && across<=.20f &&
          fall>=3 && fall<=12 && speed>.5f && speed<=5))return {};
     const float time=(d[1]-.12f)/fall;

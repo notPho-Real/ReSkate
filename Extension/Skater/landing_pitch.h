@@ -9,6 +9,7 @@ struct Face {
     Vec point{},normal{};
     surface_probe::Shape shape{};
     surface_probe::OwnerStamp owner{};
+    bool lip{}; // Native horizontal witness and checked upper corridor.
 };
 inline float horizontal(const Vec& v) noexcept {return std::hypot(v[0],v[2]);}
 inline float along(const Vec& v,const Vec& n) noexcept {return v[0]*n[0]+v[2]*n[2];}
@@ -20,11 +21,23 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     if(!face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
        !known(p) || !known(v) ||
        !known(face.point) || !known(n) ||
-       n[1]<.12f || n[1]>.86f || std::abs(along(n,n)+n[1]*n[1]-1)>.001f)return false;
+       (face.lip?(n[1]<-.01f || n[1]>=.12f):(n[1]<.12f || n[1]>.86f)) ||
+       std::abs(along(n,n)+n[1]*n[1]-1)>.001f)return false;
     const Vec offset{face.point[0]-p[0],0,face.point[2]-p[2]};
     const float h=horizontal(n),speed=horizontal(v),height=p[1]-face.point[1];
     const float distance=along(offset,n)/h;
     const float across=std::abs(offset[0]*n[2]-offset[2]*n[0])/h;
+    // After the verified crossing, the front wheel can travel nearly
+    // vertically or tuck slightly back towards the wall. This narrow strip
+    // cannot authorize launch or a second approach from behind the wall.
+    if(face.lip && !launching && v[1]<-2.5f && height>-.44f && height<1.4f &&
+       distance<=-.005f && distance>=-.22f && across<.25f && speed<=.85f) {
+        const float lane=(offset[0]*n[2]-offset[2]*n[0])/h;
+        const float drift=(v[0]*n[2]-v[2]*n[0])/h;
+        const float seconds=std::max(0.f,height-.10f)/-v[1];
+        return along(v,n)>=-.65f*h && std::abs(drift)<.50f &&
+            std::abs(lane-drift*seconds)<.25f;
+    }
     // A steep tangent has very little horizontal travel. Continue only
     // on descent close to the verified plane; retain the launch checks.
     const bool steep=n[1]<=.35f;
@@ -32,6 +45,11 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
         distance<0 && distance>-.55f && across<.25f;
     if(!(speed>(tangent?.20f:.5f) && along(v,n)>.88f*speed*h && across<.8f))return false;
     if(launching)return height>=.4f && height<12 && distance>.15f && distance<12;
+    // Start the transition on approach to the apex. A late, short crossing
+    // leaves too little drive time to turn the front truck before coping.
+    if(face.lip)return height>-.44f && height<4 && across<.40f &&
+        distance>-.28f && distance<.7f+.65f*speed &&
+        (v[1]<-.2f || (v[1]<=2.5f && height>.50f && distance>.15f));
     // Body zero is a wheel centre. Aiming through the first wheel's
     // arrival should not flatten the trailing truck one wheelbase early.
     return v[1]<-.2f && height>(steep?-.44f:-.1f) && height<4 &&
@@ -51,13 +69,17 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
     const float sign=heading<0?-1.f:1.f;
     for(const auto* matrix:{&actual,&supplied}) {
         const auto& m=*matrix;
-        if(m[5]<.08f || std::abs(m[1])>.5f ||
+        if(m[5]<(face.lip?.005f:.08f) || std::abs(m[1])>.5f ||
            sign*(m[8]*x+m[10]*z)<.65f*std::hypot(m[8],m[10]))return false;
     }
     auto desired=supplied;
     desired[0]=sign*z;desired[1]=0;desired[2]=-sign*x;
-    desired[4]=n[0];desired[5]=n[1];desired[6]=n[2];
-    desired[8]=sign*x*n[1];desired[9]=-sign*h;desired[10]=sign*z*n[1];
+    // Stop two degrees short of vertical, preserving the observed facing
+    // and a well-defined horizontal component throughout the handoff.
+    const float up=face.lip?std::max(n[1],.0348995f):n[1];
+    const float down=face.lip?std::sqrt(1-up*up):h;
+    desired[4]=face.lip?x*down:n[0];desired[5]=up;desired[6]=face.lip?z*down:n[2];
+    desired[8]=sign*x*up;desired[9]=-sign*down;desired[10]=sign*z*up;
     // Never brake a faster native transition. Advance from the drive when
     // it already leads toward the face, or from the measured reference when
     // the drive still requests a flat board. Preserve native position/W lanes.
@@ -78,7 +100,7 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
         const double drop=std::max(0.,double(p[1])-face.point[1]-.44);
         // Standard gravity estimates lead time only; the trajectory and
         // the native spin constraints remain independently measured.
-        const double fall=2*drop/(std::sqrt(double(v[1])*v[1]+2*9.81*drop)-v[1]);
+        const double fall=(std::sqrt(double(v[1])*v[1]+2*9.81*drop)+v[1])/9.81;
         const double rate=std::clamp(physical/std::max(double(seconds),fall-.10),2.5,7.0);
         // A leading native drive already supplied part of the step.
         advance=std::max(0.,rate*seconds-(physical-angle));

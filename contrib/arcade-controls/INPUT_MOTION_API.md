@@ -10,18 +10,25 @@ the sandbox boundary.
 An RT clearance begin request can include `landing = {x, y, z}` in metres.
 After clearance, one remaining ray can probe 20 cm above to 20 cm below
 that location. The nearest authenticated static hit must agree within 6 cm.
-Only its measured normal can guide the physical drive down a transition.
+For a near-vertical receiver the three terminal rays described below
+instead select a horizontal probe extending 12 cm on each side of the
+requested point. The static hit must lie within 2.5 cm of the hint,
+within 5 mm of its height and face along the measured corridor.
+Only the measured normal can guide the physical drive down a transition.
 The probe shares the current ray and cast budgets. Missing evidence leaves
 the ordinary flight path intact. Level Out omits the hint.
 
-After successful submission, assistance is limited to descending on the
-same unselected flight toward that face. It preserves native position and
+After successful submission, assistance follows the same unselected
+flight toward that face during descent. A verified vertical receiver
+can begin pitching near the apex so the board clears the coping. It preserves native position and
 fakie direction. On an ordinary face the drive adds up to 2.5 radians per
 second. On a steep face with measured upward normal component 0.12 to
 0.35, the target uses wheel height and falling speed to approach the
 tangent before contact. This correction uses up to 7 radians per second,
 including any progress already supplied by the native drive. Both paths
 respect the measured angular budget and give no landing credit.
+For a verified lip with an upward component below 0.12 the target
+approaches the wall tangent, up to 88 degrees nose-down.
 
 For a steep receiver, the native writer may reduce excess horizontal
 travel once during descent. It requires a rising transition in wheel
@@ -30,7 +37,11 @@ three rays after the swept arc must clear vertical strips 12 cm downhill
 of the verified target, at centre and 30 cm on each side. Each extends
 from 1.60 m above the target to 12 cm above it. Missing evidence,
 a changed world owner, a new input or contact suppresses correction.
-This adjustment preserves downward speed and spin.
+For a vertical lip, the front wheel must have already cleared the
+plane by more than its radius. A bounded adjustment can then turn its
+remaining horizontal travel slightly back toward the surface. The
+intercept targets one wheel radius from the wall. It preserves downward
+speed and spin and cannot move a wheel across the coping from behind.
 
 A caller first claims an original physical press through the existing input
 journal and completes `input.program_clearance`. Submission accepts that query's
@@ -99,8 +110,12 @@ local receipt, why = reskate.input.program_air_motion({
 ```
 
 The six motion permissions still apply. Poll with the same ticket. A pending
-request has made no change. The native writer waits up to 200 ms from contact
-for a matching static wheel sample and stable two-truck support. It rejects
+request has made no change. Admission requires the first supported step within 200 ms. Ordinary
+slopes have a 200 ms execution window. A vertical entry (normal Y from 0
+to 0.12) requires a matching steep wheel at touchdown and allows up to
+850 ms to ride through the bend. Each step must show fresh wheel evidence
+on the same static surface. Speed recovery requires at least 0.5 m of
+descent and stable two-truck support on the flat. The writer rejects
 conflicting motion, a new owner or a different flight. A submitted rollout
 reports the resulting velocity and original sequence. It cannot prove the
 next physics step adopted the change, award a trick or consume a new input.

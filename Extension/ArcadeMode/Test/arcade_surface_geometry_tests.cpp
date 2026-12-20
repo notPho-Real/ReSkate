@@ -544,6 +544,53 @@ void generic_patch_checks() {
         }
         check(f.calls==f.pops && f.calls==f.frees,"landing frees all query allocations");
     }
+    for(unsigned fault=0;fault<15;++fault) {
+        Fixture f;f.wall=f.unknown=f.allow_world_owner=true;
+        const auto c=context(f);const auto original=f.api();
+        local_surface_scope::Api api;
+        api.base=original.base;api.surface=original.surface;api.static_world_owner=original.static_world_owner;
+        api.picking={original.picking.hit_body,original.picking.body_valid,original.picking.body_entity,true};
+        api.user=&f;api.now=original.now;api.read_bytes=original.read_bytes;
+        api.current=[](void* value,const Context& scope)noexcept {
+            const auto& fixture=*static_cast<Fixture*>(value);
+            return !fixture.no_context && scope.world_generation==fixture.live.world_generation;
+        };
+        const float x=fault==1?.6f:0.f,z=fault==1?-.8f:-1.f;
+        const float up=fault==1?.049f:fault==2?.147f:fault==11?-.05f:0.f;
+        const float h=std::sqrt(1-up*up);
+        f.wall_normal={x*h,up,z*h};f.wall_point={5,3.1f,7};
+        local_surface_scope::LandingProbe probe;
+        probe.hint=f.wall_point;probe.deadline=1100;
+        std::array<surface_probe::Segment,3> tail{};
+        for(unsigned i=0;i<3;++i) {
+            const float lane=i==1?.30f:i==2?-.30f:0.f;
+            const float px=5+.12f*x-z*lane,pz=7+.12f*z+x*lane;
+            tail[i]={{px,4.70f,pz},{px,3.22f,pz}};
+        }
+        if(fault==3)std::swap(tail[1],tail[2]);
+        if(fault==4)tail[0].end[1]+=.1f;
+        if(fault==5)tail[2].start[1]-=.1f;
+        if(fault==6)tail[2].end[0]+=.10f;
+        if(fault==7)f.reversed_normal=true;
+        if(fault==8)f.reject_world_owner=true;
+        if(fault==9)f.wall_normal={.6f,0,-.8f};
+        if(fault==10)f.wall_point[2]+=.04f;
+        if(fault==12)probe.deadline=f.time;
+        probe.corridor(tail);
+        if(fault>=3 && fault<=6) {
+            check(!probe.outward,"malformed corridor cannot select a horizontal measurement");
+            continue;
+        }
+        check(probe.outward.has_value(),"only the exact final lane layout selects a horizontal cast");
+        body_query::Budget budget{fault==13?64u:63u};
+        unsigned rays=fault==14?0u:1u;
+        probe.sample(api,c,budget,rays);
+        check(probe.lip()==(fault<2) && bool(probe.face.world_owner.value)==(fault<3),
+            "the measured horizontal face needs an aligned original static normal and current budget");
+        if(fault<3)check(!rays && budget.used==64 && f.calls==1 &&
+            std::abs(probe.face.point[1]-3.10f)<.001f,"a single final ray measures exactly the requested height");
+        check(f.calls==f.pops && f.calls==f.frees,"horizontal measurement releases every native result");
+    }
     for(float extent:{.2f,24.f*.0254f,1.1f})for(unsigned fault=0;fault<8;++fault) {
         Fixture f;f.wall=true;f.live.phase=SurfaceGeometryPhase::motion_admission;
         const auto c=context(f);const auto original=f.api();
