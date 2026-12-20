@@ -412,6 +412,9 @@ void concurrent_producers() {
     std::uint64_t received{}, reported{};
     bool ordered = true, intact = true;
     for (;;) {
+        // A producer can publish its last row between an empty take and
+        // a completion check. Only an empty take after completion is final.
+        const bool done = finished.load(std::memory_order_acquire) == producers;
         const auto n = queue.take(out);
         reported += queue.take_dropped();
         for (std::size_t i = 0; i < n; ++i) {
@@ -421,7 +424,7 @@ void concurrent_producers() {
             previous[row.producer] = row.ordinal;
             ++received;
         }
-        if (finished.load(std::memory_order_acquire) == producers && !n) break;
+        if (done && !n) break;
         std::this_thread::yield();
     }
     for (auto& thread : threads) thread.join();
