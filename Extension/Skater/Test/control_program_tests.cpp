@@ -2857,7 +2857,7 @@ void rolling_ollie_drop_cases() {
         fixture::motion_available=true;fixture::publication_available=false;
         fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
         // The authored flick ends long before its 32-tick neutral tail.
-        for(int id:{1,16})fixture::catalog->prepared.emplace_back(id,id==16,skater_actions::NativeGestureContext::ground,
+        for(const auto id:std::array<std::uint8_t,2>{1,16})fixture::catalog->prepared.emplace_back(id,id==16,skater_actions::NativeGestureContext::ground,
             std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{fault==flick_live?52u:24u,0,0},{56,0,0}});
         auto d=definition();d.observe_motion=d.observe_contacts=true;d.capture_triggers=3;
         d.capture_buttons|=0x1000;d.control_order.push_back(12);
