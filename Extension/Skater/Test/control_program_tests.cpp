@@ -4466,6 +4466,147 @@ static void rt_publication_cases() {
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
 }
+// First full touchdown, contact-only RT race into a temporary one-truck
+// interval, then first restored full support. Exercise both truck masks.
+static void restored_landing_cases(){
+    using namespace dingosdk;
+    namespace program=control_program;
+    for(unsigned hz:{30u,60u,120u})
+    for(unsigned mask:{0x4000u,0x8000u})
+    for(std::string_view fault:{"restored","no_air","wrong_truck","first_missing","foreign","jump",
+         "no_hold","released","button","intervening","selection","stance","new_air","zero",
+         "switch","rail","replaced","again","timed_out","late_reserve","moved","wrong_step","new_attempt",
+         "flip","partial","broken_time","no_reserve","consume_twice","early","only_one","double_read","stale_poll","unproven_middle","last_change"}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        const auto dt=1.f/static_cast<float>(hz);
+        const unsigned gap=1000u/hz;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=fault!="disabled";
+        def.observe_contacts=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+            input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        def.rules[0].action=program::Action::balance_rear;
+        pair.required_tags=2;
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,fault=="wrong_program"?16u:17u};
+        if(fault=="nobalance")def.support_turn.reset();
+        check(program::configure("rt",def,100).empty(),"landing config");
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        const std::uint64_t now=400;
+        skater_control::State native;
+        const skater_control::Owner who{1,2,3,4,5};
+        const auto publish=[&](std::uint64_t at,skater_control::Sample sample){
+            fixture::observed=native.observe(at,who,sample,{true,-1,6},false,dt);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,dt,false});
+        };
+
+        skater_control::Sample air{true,201,2},full{true,100,1};
+        full.words[1]=0xc000;
+        auto partial=full;
+        partial.words[1]=mask;
+        publish(now-4*gap,air);
+        publish(now-3*gap,air);
+        publish(now-2*gap,fault=="no_air"?full:air);
+        publish(now-gap,full);
+        const auto first=fixture::observed;
+        pad.right_trigger=255;
+        fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+        fixture::diagnostic_sample=partial;
+        program::observe(0,pad,now,true);
+        if(fault=="double_read")program::observe(0,pad,now+1,true);
+        const auto inspect=[&](std::uint64_t at){
+            fixture::diagnostic_clock=at;
+            return program::press("rt",17,0,false,at);
+        };
+        const auto raw=inspect(now);
+        check(raw && !raw->origin.valid && !raw->landing_truck.valid && !raw->direct_candidate,
+              "unloading never authenticates the generic RT");
+        auto changed=partial;
+        changed.words[1]=0xc000u^mask;
+        const auto step=[&](std::uint64_t at,skater_control::Sample sample,bool middle){
+            fixture::diagnostic_sample=sample;
+            auto f=native.observe(at,who,sample,{true,-1,6},false,dt);
+            if(middle){
+                if(fault=="foreign")++f.owner_generation;
+                if(fault=="selection")++f.selection_generation;
+                if(fault=="jump")++f.physics_step;
+                if(fault=="stance")f.stance_and_push|=0x20u;
+                if(fault=="new_air")++f.airborne_episode;
+                if(fault=="new_attempt")++f.airborne_started_at;
+                if(fault=="flip")f.flip_id=1;
+                if(fault=="broken_time")f.sampled_at=now-1;
+            }
+            fixture::observed=f;
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},f,f.sampled_at,dt,false});
+        };
+        if(fault!="first_missing")step(now+2,fault=="wrong_truck"?changed:partial,false);
+        const auto single=inspect(now+2);
+        check(single && !single->landing_truck.valid,"partial is never enough");
+        if(fault=="early"){
+            program::SupportTurnRequest req{17,raw->sequence,now+180,skater_control::RevertSide::frontside};
+            req.reserve=true;req.landing_step=first.physics_step;
+            check(!program::support_turn("rt",req,now+2).empty(),"no early reservation");
+        }
+        if(fault=="button" || fault=="intervening")pad.buttons=0x4000;
+        if(fault=="released" || fault=="replaced")pad.right_trigger=0;
+        if(fault!="no_hold"){
+            if(fault=="unproven_middle")fixture::diagnostic_sample=full;
+            fixture::diagnostic_clock=now+4;
+            program::observe(0,pad,now+4,true);
+        }
+        if(fault=="intervening" || fault=="replaced"){
+            pad.buttons=0;pad.right_trigger=255;
+            fixture::diagnostic_clock=now+5;program::observe(0,pad,now+5,true);
+        }
+        auto middle=partial;
+        if(fault=="zero")middle.words[1]=0;
+        if(fault=="switch")middle=changed;
+        if(fault=="rail")middle.state=401;
+        if(fault=="again")middle=full;
+        if(fault!="only_one") {
+            step(now+gap,middle,true);
+            if(fault!="no_hold" && fault!="stale_poll"){
+                fixture::diagnostic_clock=now+gap+1;
+                program::observe(0,pad,now+gap+1,true);
+            }
+            step(now+gap*2,partial,false);
+            if(fault!="no_hold" && fault!="stale_poll"){
+                if(fault=="last_change")fixture::diagnostic_sample=full;
+                fixture::diagnostic_clock=now+gap*2+1;
+                program::observe(0,pad,now+gap*2+1,true);
+            }
+        }
+        const auto restore=now+gap*(fault=="only_one"?1u:3u);
+        step(restore,fault=="partial"?partial:full,false);
+        if(fault=="moved")step(restore+1,full,false);
+        const auto at=fault=="timed_out"?now+150:restore+1;
+        const auto edge=inspect(at);
+        const bool proven=fault=="restored" || fault=="last_change" || fault=="early" || fault=="consume_twice" ||
+            fault=="only_one" || fault=="wrong_step" || fault=="late_reserve" || fault=="no_reserve";
+        const bool witnessed=edge && edge->sequence==raw->sequence && edge->landing_truck.valid;
+        if(proven!=witnessed)std::cerr<<hz<<" mask "<<mask<<" "<<fault<<" witness="<<witnessed<<"\n";
+        check(proven==witnessed,"only a continuous, independently confirmed recovery qualifies");
+        if(witnessed)check(edge->landing_truck==first && !edge->origin.valid && !edge->direct_candidate,
+            "touchdown clock and invalid generic origin retained");
+        program::SupportTurnRequest req{17,raw->sequence,now+180,skater_control::RevertSide::frontside};
+        req.landing_step=first.physics_step+unsigned(fault=="wrong_step");
+        req.reserve=fault!="no_reserve";
+        if(fault=="late_reserve")req.valid_until=first.sampled_at+251;
+        const auto reason=program::support_turn("rt",req,at);
+        const bool allow=fault=="restored" || fault=="last_change" || fault=="early" || fault=="consume_twice" || fault=="only_one";
+        check(allow==reason.empty(),"no unsupported reservation or direct launch");
+        if(allow){
+            req.reserve=false;
+            check(program::support_turn("rt",req,at).empty(),"confirmed restoration admits the turn");
+            check(!program::support_turn("rt",req,at).empty(),"restoration cannot replay");
+        }
+    }
+    program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
+}
 static void landing_rt_cases(){
     using namespace dingosdk;
     namespace program=control_program;
@@ -4587,7 +4728,11 @@ void turn_throw_cases(){
     using namespace dingosdk;
     namespace cp=control_program;
     for(bool nose:{false,true})for(std::string_view scenario:{"coherent","race","published","terminal","one_poll",
-                 "missing_first","missing_second","mode","stance","revoked","no_hold","held","swap","held_mode","brief_mode"}) {
+                 "missing_first","missing_second","mode","stance","revoked","no_hold","held","swap","held_mode","brief_mode",
+                 "duplicate","duplicate_loss","duplicate_twice","duplicate_only","duplicate_mode",
+                 "duplicate_truck","duplicate_button","duplicate_100","duplicate_101","duplicate_terminal"}) {
+        const bool duplicate=scenario.starts_with("duplicate");
+        const bool losing=scenario=="duplicate_loss" || scenario=="duplicate_truck";
         cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::diagnostic_active=false;
@@ -4613,7 +4758,7 @@ void turn_throw_cases(){
             fixture::diagnostic_active=(contacts!=0);
             fixture::diagnostic_sample={true,101,1};fixture::diagnostic_sample.words[1]=contacts;
             if((at==634 && scenario=="mode") || (at==666 && scenario=="held_mode") ||
-               (at==640 && scenario=="brief_mode"))fixture::diagnostic_sample.crouch_mode=2;
+               (at==640 && (scenario=="brief_mode" || scenario=="duplicate_mode")))fixture::diagnostic_sample.crouch_mode=2;
             if(at==634 && scenario=="stance")fixture::diagnostic_sample.words[0]=0x20;
             fixture::diagnostic_clock=at;
             cp::observe(0,pad,at,true);
@@ -4627,32 +4772,52 @@ void turn_throw_cases(){
         check(bool(edge),"RT");
         check(cp::support_turn("test",{17,edge->sequence,490,skater_control::RevertSide::frontside},350).empty(),"support turn");
         for(unsigned at:{370,402,435,467,502,533,567,601}) {
-            publish(at,at<567?100:101);if(at>=402)pad.right_trigger=0;observe(at);
+            publish(at,at<567?100:101,at==601 && duplicate && !losing?0x4000u:0xc000u);
+            if(at>=402)pad.right_trigger=0;
+            observe(at);
         }
 
-        // Swap order at identical ms with a c000 -> 4000 contact publication.
-        if(scenario=="published")publish(634,101,0x4000);
         pad.left_y=(scenario=="missing_first"?-1:nose?-29201:29198);
-        const bool coherent=scenario=="coherent" || scenario=="terminal" ||
-            scenario=="missing_first" || scenario=="missing_second";
-        observe(634,coherent?0xc000:0x4000);
-        if(scenario!="published")publish(634,101,0x4000);
-        if(scenario!="held" && scenario!="no_hold")observe(640,scenario=="brief_mode"?0x4000:0);
-        observe(666,0xc000);publish(667,101);if(scenario!="no_hold")observe(698);
-        publish(701,101);
-        pad.left_y=-1;observe(722);publish(734,101);observe(741);
+        if(duplicate) {
+            // A single physical throw, with a second read before the new
+            // truck bits publish. Neither invalid read is the held proof.
+            const auto mask=losing?0x4000u:0xc000u;
+            observe(634,mask);
+            if(scenario=="duplicate_twice")observe(635,mask);
+            if(scenario=="duplicate_truck")observe(636,0x8000);
+            if(scenario=="duplicate_button")pad.buttons=0x8000;
+            observe(640,mask);pad.buttons=0;
+            publish(641,101,mask);
+            const bool boundary=scenario=="duplicate_100" || scenario=="duplicate_101";
+            if(!boundary && scenario!="duplicate_only")observe(666,mask);
+            publish(667,101);publish(701,101);
+            if(boundary)observe(scenario=="duplicate_100"?734:735);
+            publish(737,101);pad.left_y=-1;observe(741);
+        } else {
+            // Swap order at identical ms with a c000 -> 4000 contact publication.
+            if(scenario=="published")publish(634,101,0x4000);
+            const bool coherent=scenario=="coherent" || scenario=="terminal" ||
+                scenario=="missing_first" || scenario=="missing_second";
+            observe(634,coherent?0xc000:0x4000);
+            if(scenario!="published")publish(634,101,0x4000);
+            if(scenario!="held" && scenario!="no_hold")observe(640,scenario=="brief_mode"?0x4000:0);
+            observe(666,0xc000);publish(667,101);if(scenario!="no_hold")observe(698);
+            publish(701,101);
+            pad.left_y=-1;observe(722);publish(734,101);observe(741);
+        }
         publish(767,101);observe(769);publish(801,101);observe(805);
         pad.left_y=scenario=="missing_second"?-1:nose?29198:-29201;
         fixture::gesture_permitted=scenario!="revoked";
-        observe(822,scenario=="terminal"?0x4000:0xc000);
+        observe(822,(scenario=="terminal" || scenario=="duplicate_terminal")?0x4000:0xc000);
         if(scenario!="one_poll")observe(826);
         publish(835,101);
         auto st=cp::status("test");
         check(bool(st),"status");
 
-        const bool match=scenario!="terminal" && scenario!="missing_first" && scenario!="missing_second";
+        const bool match=scenario!="terminal" && scenario!="duplicate_terminal" && scenario!="missing_first" && scenario!="missing_second";
         const bool allowed=scenario=="coherent" || scenario=="race" || scenario=="published" ||
-            scenario=="one_poll" || scenario=="held";
+            scenario=="one_poll" || scenario=="held" || scenario=="duplicate" ||
+            scenario=="duplicate_loss" || scenario=="duplicate_twice" || scenario=="duplicate_100";
         check(st->matches==static_cast<unsigned>(match),"terminal recognition mismatch");
         check(st->requests==(allowed?2:1) && st->balance.pending==allowed && (st->balance.input_sequence!=0)==allowed,
             "admission mismatch");
@@ -4663,6 +4828,7 @@ void turn_throw_cases(){
 int main(){
     turn_throw_cases();
     landing_rt_cases();
+    restored_landing_cases();
     rt_publication_cases();
 #if defined(DINGOSDK_DEV_TOOLS)
     board_rate_cases();
