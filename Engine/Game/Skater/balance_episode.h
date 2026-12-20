@@ -26,6 +26,7 @@ public:
         Owner owner{};
         std::uint64_t owner_generation{}, physics_step{}, sampled_at{};
         std::array<float,3> board_forward{}, body_forward{};
+        std::array<float,3> velocity{};
         bool operator==(const PivotMotion&) const = default;
     };
     enum class PivotStatus { inactive, tracking, rejected, observed };
@@ -42,8 +43,11 @@ public:
     // balance restoration or combo, and success grants no native score credit.
     bool begin_pivot(std::uint64_t transition,const Frame& frame,
                      const PivotMotion& motion,std::uint64_t now) noexcept {
-        if(!transition || transition>now || pivot_.status==PivotStatus::tracking ||
-            (pivot_.episode==serial_ && transition<=pivot_.transition))return false;
+        if(!transition || transition>now || (pivot_.episode==serial_ && transition<=pivot_.transition))return false;
+        // The prior turn can be physically over while its hips never qualified.
+        // Only a new admission on its settled successor may retire that trace.
+        if(pivot_.status==PivotStatus::tracking && !(transition_completed_ &&
+            transition_id_==pivot_.transition && actuatable(now) && pivot_frame_current(frame)))return false;
         pivot_={PivotStatus::tracking,PivotRejection::none,transition,serial_,frame.sampled_at,0,0,pose_};
         pivot_frame_=frame;pivot_motion_=motion;pivot_board_path_=pivot_body_path_=0;pivot_native_turn_=false;
         if(!owned_ || !actuatable(now) || !pivot_frame_current(frame) ||
@@ -53,6 +57,7 @@ public:
         if(!pivot_support(frame)) {reject_pivot(PivotRejection::support);return false;}
         if(!pivot_motion_current(frame,motion)) {reject_pivot(PivotRejection::motion);return false;}
         pivot_initial_orientation_=frame.orientation;
+        pivot_approach_=pivot_travel(motion,-1);
         return true;
     }
     // Call after observe() on EVERY original physics step while tracking. A
@@ -104,18 +109,27 @@ public:
             frame.contacts!=(pose_==Support::rear_truck?0x4000u:0x8000u)) {
             reject_pivot(PivotRejection::successor);return;
         }
-        constexpr float tolerance=pi/6; // Both measured bodies must turn180 +/-30 degrees.
+        constexpr float tolerance=pi/6;
         const auto board_error=std::abs(pivot_.board_radians)-pi;
         const auto body_error=std::abs(pivot_.body_radians)-pi;
         // A small overshoot and a small undershoot add in the pairwise
         // difference. Also accept a pair whose joint distance to (180,180)
         // fits the same angular budget. Never average away a partial turn.
-        if(std::abs(board_error)>tolerance || std::abs(body_error)>tolerance ||
-            pivot_.board_radians*pivot_.body_radians<=0 ||
-            (std::abs(board_error-body_error)>tolerance &&
-             board_error*board_error+body_error*body_error>tolerance*tolerance)) {
-            // Keep observing the same supported successor within its original window.
-            return;
+        if(pivot_.board_radians*pivot_.body_radians<=0)return;
+        const bool together=std::abs(board_error)<=tolerance && std::abs(body_error)<=tolerance &&
+            (std::abs(board_error-body_error)<=tolerance ||
+             board_error*board_error+body_error*body_error<=tolerance*tolerance);
+        if(!together) {
+            // A fakie return can open the hips toward travel rather than turn
+            // them through 180 (AC87, AC92). Require a tighter board arc,
+            // at least a quarter turn of the rider, and independent proof
+            // of backward -> forward travel on the same line. The original
+            // stance change, two delivered-support contacts and lease still apply.
+            const auto exit=pivot_travel(motion,1);
+            if(std::abs(board_error)>pi/12 || body_error< -pi/2 || body_error> -pi/12 ||
+               pivot_board_path_-std::abs(pivot_.board_radians)>tolerance ||
+               pivot_body_path_-std::abs(pivot_.body_radians)>tolerance ||
+               pivot_approach_[0]*exit[0]+pivot_approach_[1]*exit[1]<.94f)return;
         }
         pivot_.status=PivotStatus::observed;pivot_.successor=pose_;
         pivot_.completed_at=frame.sampled_at;pivot_.completed_step=frame.physics_step;
@@ -300,11 +314,20 @@ private:
         }
         return true;
     }
+    static std::array<float,2> pivot_travel(const PivotMotion& motion,float sign) noexcept {
+        const auto& v=motion.velocity;
+        const auto& b=motion.board_forward;
+        const float speed=std::hypot(v[0],v[2]);
+        if(!(speed>=1 && speed<40 && std::abs(v[1])<1 &&
+             sign*(b[0]*v[0]+b[2]*v[2])>=.96f*speed*std::hypot(b[0],b[2])))return {};
+        return {v[0]/speed,v[2]/speed};
+    }
     static float pivot_delta(const std::array<float,3>& before,const std::array<float,3>& after) noexcept {
         return std::atan2(before[2]*after[0]-before[0]*after[2],before[0]*after[0]+before[2]*after[2]);
     }
     PivotEvidence pivot_{};PivotMotion pivot_motion_{};Frame pivot_frame_{};
     NativeOrientation pivot_initial_orientation_{};
+    std::array<float,2> pivot_approach_{};
     float pivot_board_path_{},pivot_body_path_{};bool pivot_native_turn_{};
     Phase phase_{Phase::inactive};Exit exit_{Exit::none};Support pose_{Support::unknown};
     Owner owner_{};Frame last_{};BalanceAdmission::Transition successor_{};

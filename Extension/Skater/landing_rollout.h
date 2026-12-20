@@ -41,12 +41,20 @@ inline const skater_control::ContactFact* wheel(const PhysicsStep& row,const Vec
            !unit(up))continue;
         if(steep) {
             if(!hit.owner_known || !hit.surface_revision || (surface && hit.surface_revision!=surface) ||
-               up[1]<0 || (first && up[1]>.12f) || (up[1]<.98f && !aligned(up,axis,.94f)))continue;
+               up[1]<-.00001f || (first && up[1]>.12f) || (up[1]<.98f && !aligned(up,axis,.94f)))continue;
         } else if(up[1]<.10f || up[1]>.995f || !aligned(up,axis,.94f))continue;
         const auto& p=row.motion.root_position;
         if(std::hypot(hit.point[0]-p[0],hit.point[1]-p[1],hit.point[2]-p[2])<1.2f)return &hit;
     }
     return nullptr;
+}
+// At the tangent the horizontal vector approaches zero and even tiny
+// residual motion can point across the wall or back toward the surface.
+// Limit both components independently while descending the vertical part.
+inline bool dropping(const Vector& v,const Vector& axis) noexcept {
+    const float forward=along(v,axis);
+    return v[1]<-1 && forward>=-.65f && forward<=.65f &&
+        std::abs(v[0]*axis[2]-v[2]*axis[0])<.25f;
 }
 inline bool riding(const skater_control::Frame& frame) noexcept {
     return frame.valid && !frame.airborne && !frame.rail_family && frame.state==100 && frame.mode==1 &&
@@ -55,12 +63,82 @@ inline bool riding(const skater_control::Frame& frame) noexcept {
 inline bool same(const skater_control::Frame& a,const skater_control::Frame& b) noexcept {
     return a.owner==b.owner && a.owner_generation==b.owner_generation && a.airborne_episode==b.airborne_episode;
 }
+// A short impulse can be published before the rail state becomes AIR.
+// Walk back through that impulse only for an initialized rail flip. The
+// preceding quiet samples, never the rising wheel, supply the drop height.
+template<class Rows>
+std::optional<float> stall_release(const Rows& rows,std::size_t first_air,const Vector& axis) noexcept {
+    if(first_air<3 || first_air>=rows.size())return {};
+    const auto& air=rows[first_air].frame;
+    const auto& launch=rows[first_air-1];
+    if(!air.airborne || air.state!=200 || !air.valid || !air.airborne_episode ||
+       !air.owner.valid() || !air.owner_generation || launch.frame.state<400 || launch.frame.state>405 ||
+       !(launch.motion.velocity[1]>1.f && launch.motion.velocity[1]<=8.f))return {};
+    unsigned quiet=0;bool compressed=false;
+    for(std::size_t i=first_air;i && first_air-i<5;--i) {
+        const auto& row=rows[i-1];const auto& f=row.frame;
+        const auto& m=row.motion;const auto& v=m.velocity;
+        const auto& a=launch.motion.root_position;const auto& b=m.root_position;
+        if(!f.valid || !f.rail_family || f.airborne || f.state!=launch.frame.state ||
+           f.owner!=air.owner || f.owner_generation!=air.owner_generation ||
+           f.air_departure!=air.air_departure || f.airborne_episode!=air.airborne_episode-1 ||
+           !f.physics_step || rows[i].frame.physics_step-f.physics_step!=1 ||
+           row.at!=f.sampled_at || row.at>rows[i].at || rows[i].at-row.at>100 ||
+           air.sampled_at-row.at>180 || !m.known || !m.root_known || !unit(m.board_up) ||
+           !(row.seconds>=.005f && row.seconds<=.04f) ||
+           !(std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])<=.35f))return {};
+        if(!quiet && !compressed && first_air-i<=2 && f.mode==0) {
+            if(first_air-i<2 && f.contacts==0 && horizontal(v)<=1.5f && v[1]>0 &&
+               (i==first_air || v[1]<launch.motion.velocity[1]))continue;
+            // Nose compression: one rearward pressure step under the front truck.
+            if(i<first_air && f.state==404 && f.contacts==0x4000 && horizontal(v)<=1.25f &&
+               v[1]>=-.25f && v[1]<=0 && along(v,axis)<-.7f &&
+               std::abs(v[0]*axis[2]-v[2]*axis[0])<.3f) {
+                compressed=true;
+                continue;
+            }
+        }
+        if(!(horizontal(v)<=.5f && std::abs(v[1])<=.5f))return {};
+        if(++quiet==2)return b[1];
+    }
+    return {};
+}
+// Authorize early pitch only on a demonstrated stationary release, its
+// own actor receipt and a near-vertical, already descending source sample.
+template<class Rows>
+bool stall_pitch(const Rows& rows,const skater_control::Frame& source,const landing_pitch::Face& face) noexcept {
+    if(face.lip || !(face.normal[1]>.35f && face.normal[1]<=.86f))return false;
+    const float h=horizontal(face.normal);
+    if(!(h>.5f))return false;
+    const Vector axis{face.normal[0]/h,0,face.normal[2]/h};
+    bool flip=false,seen=false;
+    for(std::size_t j=rows.size();j>0;--j) {
+        const auto& row=rows[j-1];const auto& f=row.frame;
+        if(f.physics_step>source.physics_step)continue;
+        if(!f.valid || !same(f,source) || !f.airborne || f.rail_family ||
+           f.air_departure!=source.air_departure || f.contacts || f.sampled_at!=row.at ||
+           row.at>source.sampled_at || source.sampled_at-row.at>900)return false;
+        if(f.physics_step==source.physics_step) {
+            seen=true;
+            if(f!=source || !row.motion.known || !row.motion.root_known ||
+               !(horizontal(row.motion.velocity)<=.45f && row.motion.velocity[1]<=-1.5f))return false;
+        } else if(!seen || j==rows.size() || rows[j].frame.physics_step-f.physics_step!=1 ||
+           rows[j].at<row.at || rows[j].at-row.at>100)return false;
+        if(f.state==200) {
+            if(j>1 && rows[j-2].frame.state==200)continue;
+            return flip && stall_release(rows,j-1,axis).has_value();
+        }
+        if(f.state!=201)return false;
+        flip=flip || row.rail_flip>=0;
+    }
+    return false;
+}
 // Walk backward from the exact touchdown to the original submitted AIR
 // frame and a sustained approach. A missing interval cannot be bridged.
 template<class Rows>
 std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submitted,
         std::uint64_t landing,const Vector& normal,std::uint64_t now,bool require_slope=true) noexcept {
-    if(!unit(normal) || normal[1]<0 || normal[1]>.98f || !submitted.valid ||
+    if(!unit(normal) || normal[1]<-.00001f || normal[1]>.98f || !submitted.valid ||
        !submitted.airborne || !submitted.airborne_episode || !submitted.owner.valid() ||
        !submitted.owner_generation || landing<=submitted.physics_step || rows.empty())return {};
     const float length=horizontal(normal);
@@ -69,10 +147,12 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
     const auto window=require_slope?duration(normal):200;
     std::uint64_t surface=0,publication=0;
     bool curve=false;
-    bool touched=false,witness=false,descent=false,source=false;
+    bool touched=false,witness=false,descent=false,source=false,rail_flip=false;
     float touchdown_height=0;unsigned intermediate=0;
     std::uint64_t preceding_step=0,stamp=0,takeoff=0;
     float previous_speed=0;
+    std::uint64_t previous_episode=0,previous_input=0;
+    int previous_direction=0;
     Vector next_position{};
     for(std::size_t i=rows.size();i>0;--i) {
         const auto& row=rows[i-1];
@@ -103,7 +183,7 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
                 const float ny=hit->normal[1];
                 if(touched && !(v[1]<-1 && std::abs(m.board_up[1])<.35f && aligned(m.board_up,axis,.94f) &&
                     down_face(m.board_forward,normal)))return {};
-                if(!aligned(v,axis,.90f) && !(ny<=.12f && horizontal(v)<=.05f && v[1]<-1))return {};
+                if(!aligned(v,axis,.90f) && !(ny<=.12f && dropping(v,axis)))return {};
                 if(require_slope) {
                     if(i==rows.size() && (ny<.98f || f.contacts!=0xc000 || m.board_up[1]<.98f ||
                         std::abs(v[1])>.55f))return {};
@@ -120,6 +200,7 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
             if(!same(f,submitted) || f.air_departure!=submitted.air_departure ||
                (f.state!=200 && f.state!=201) || f.contacts || now-row.at>3000)return {};
             if(f.physics_step==submitted.physics_step)source=f==submitted;
+            if(source && f.state==201 && row.rail_flip>=0)rail_flip=true;
             if(!source && v[1]<-1 && along(v,axis)>.5f)descent=true;
             takeoff=row.at;
             continue;
@@ -131,6 +212,14 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
         // A stationary launch off coping has no approach. Require an
         // immediately preceding supported stall and a real vertical drop.
         // Only a fraction of the gravitational speed budget is recoverable.
+        if(f.rail_family && rail_flip && previous_speed==0 && !intermediate && !steep &&
+           normal[1]<.85f && v[1]>1.f) {
+            const auto height=stall_release(rows,i,axis);
+            if(!height)return {};
+            const float drop=*height-touchdown_height;
+            if(!(drop>=1.75f && drop<=8.f))return {};
+            return Rollout{axis,std::min(7.f,.8f*std::sqrt(19.62f*drop))};
+        }
         if(f.state==701 && previous_speed==0 && intermediate<2) {++intermediate;continue;}
         if(f.rail_family && f.state>=400 && f.state<=405 && takeoff-row.at<=180 &&
            horizontal(v)<1.2f && std::abs(v[1])<.6f && normal[1]<.85f) {
@@ -141,16 +230,26 @@ std::optional<Rollout> plan(const Rows& rows,const skater_control::Frame& submit
             continue;
         }
         if(intermediate || previous_speed<0 || f.rail_family || (f.state!=100 && f.state!=103))return {};
-        // The last flat, two-truck approach is the energy budget. Exclude
-        // one-frame spikes and the vertical climb immediately before takeoff.
+        // Require two consecutive flat approach samples. A Manual has
+        // only one truck, so both rows must have the same supported
+        // balance episode, original press and physical truck.
+        const auto& b=row.balance;
+        const bool manual=steep && riding(f) && b.supported && b.episode && b.input_sequence &&
+            !b.pending && !b.releasing && !b.airborne && !b.ended &&
+            ((b.direction==-1 && f.contacts==0x4000) || (b.direction==1 && f.contacts==0x8000));
+        const auto episode=manual?b.episode:0;
+        const auto input_id=manual?b.input_sequence:0;
+        const auto direction=manual?b.direction:0;
         const float speed=along(v,axis);
-        if(f.state==100 && f.contacts==0xc000 && std::abs(v[1])<1.5f &&
+        if(f.state==100 && (f.contacts==0xc000 || manual) && std::abs(v[1])<1.5f &&
            speed>=2.5f && aligned(v,axis,.80f) && m.board_up[1]>.95f) {
-            if(previous_speed>0 && std::abs(speed-previous_speed)<.8f) {
+            if(previous_speed>0 && previous_episode==episode && previous_input==input_id &&
+               previous_direction==direction && std::abs(speed-previous_speed)<.8f) {
                 const float approach=std::min(speed,previous_speed);
                 return Rollout{axis,std::min(11.5f,approach+std::min(.65f,.07f*approach))};
             }
-            previous_speed=speed;
+            previous_speed=speed;previous_episode=episode;
+            previous_input=input_id;previous_direction=direction;
         } else previous_speed=0;
     }
     return {};

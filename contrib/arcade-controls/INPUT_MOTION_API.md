@@ -28,7 +28,21 @@ tangent before contact. This correction uses up to 7 radians per second,
 including any progress already supplied by the native drive. Both paths
 respect the measured angular budget and give no landing credit.
 For a verified lip with an upward component below 0.12 the target
-approaches the wall tangent, up to 88 degrees nose-down.
+approaches the wall tangent, up to 88 degrees nose-down. The drive
+aims to reach that angle before the horizontal braking step, using the
+same angular budget at 30, 60 and 120 Hz.
+
+After RT submits the trajectory, the original held trigger can overlap
+a subsequent B grab for that airborne episode. The grab owns the board
+while held. Pitch must reacquire the same flight after release. A new
+press or a changed action still conflicts.
+
+On a confirmed stationary rail flip the ordinary 2.5 rad/s drive may
+start during the short lift of a descending RT drop. This requires
+the actual initialized actor, an uninterrupted departure from a held
+rail and a measured downhill face. An upward release still published
+as a rail frame supplies no approach speed. The quiet samples before
+the release supply the height for any subsequent rollout calculation.
 
 The AIR201 preparation callback updates the world and inverse motion
 targets while preserving the local transform. The subsequent board drive
@@ -124,7 +138,7 @@ local receipt, why = reskate.input.program_air_motion({
 The six motion permissions still apply. Poll with the same ticket. A pending
 request has made no change. Admission requires the first supported step within 200 ms. Ordinary
 slopes have a 200 ms execution window. A vertical entry (normal Y from 0
-to 0.12) requires a matching steep wheel and a board pointing down the wall
+to 0.12, with 0.00001 tolerance below zero for floating-point noise) requires a matching steep wheel and a board pointing down the wall
 in either stance at touchdown. It allows up to
 850 ms to ride through the bend. Each step must show fresh wheel evidence
 on the same static surface. Speed recovery requires at least 0.5 m of
@@ -134,7 +148,11 @@ reports the resulting velocity and original sequence. It cannot prove the
 next physics step adopted the change, award a trick or consume a new input.
 
 The SDK sets the speed budget from the last two consistent approach samples
-projected across the lip. It can recover losses plus up to 0.65 m/s, bounded
+projected across the lip. For a Manual, both samples must confirm the
+same truck, original press and supported balance episode. Near vertical,
+a small sideways drift and the residual approach back toward the wall
+are allowed only during descent. The normal flat exit checks still apply.
+The rollout can recover losses plus up to 0.65 m/s, bounded
 by 11.5 m/s total across the lip and at most 5 m/s or 90% of existing forward
 speed added in one step. A verified stationary coping launch onto a steep
 face can instead recover up to 80% of the measured drop's gravitational
@@ -149,6 +167,14 @@ episode and the current genuinely supported balance episode. A balanced request
 cannot reserve landing support and must keep its original 150 ms deadline.
 The same native Pivot actuator, contact checks and balance output owner execute
 it. No body rotation is written by Luau.
+
+An admitted Pivot still needs a new stance, a measured board turn and
+a supported successor. A backward-to-forward Pivot can end with the hips
+trailing the board. That path requires independent motion along the same
+line before and after the turn, a 165–195 degree board rotation, at least
+90 degrees of rotation in the hips in the same direction, and two support
+samples after input delivery. A later RT press can only retire a previous
+turn trace after the corresponding support transition has settled.
 
 Original owner, contact/action generation, stance and airborne history must
 remain coherent. Intervening ordinary physics steps are allowed; the actuator

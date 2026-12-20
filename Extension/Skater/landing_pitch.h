@@ -10,6 +10,7 @@ struct Face {
     surface_probe::Shape shape{};
     surface_probe::OwnerStamp owner{};
     bool lip{}; // Native horizontal witness and checked upper corridor.
+    bool stall{}; // Derived from the native rail flip and its release history.
 };
 inline float horizontal(const Vec& v) noexcept {return std::hypot(v[0],v[2]);}
 inline float along(const Vec& v,const Vec& n) noexcept {return v[0]*n[0]+v[2]*n[2];}
@@ -50,6 +51,12 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     if(face.lip)return height>-.44f && height<4 && across<.40f &&
         distance>-.28f && distance<.7f+.65f*speed &&
         (v[1]<-.2f || (v[1]<=2.5f && height>.50f && distance>.15f));
+    // A short stall drop can be recaught by the rail before the usual
+    // descent-only handoff. During the bounded lift, start the existing
+    // 2.5 rad/s drive on that same static receiver. Keep both stances.
+    if(face.stall && n[1]>.35f && v[1]>=-.2f && v[1]<=2.f)
+        return height>1.5f && height<4.f && distance>.15f && distance<1.65f &&
+            across<.25f && speed>=1.5f && speed<3.5f && along(v,n)>.96f*speed*h;
     // Body zero is a wheel centre. Aiming through the first wheel's
     // arrival should not flatten the trailing truck one wheelbase early.
     return v[1]<-.2f && height>(steep?-.44f:-.1f) && height<4 &&
@@ -95,9 +102,10 @@ inline bool propose(const Face& face,const Vec& p,const Vec& v,const Matrix& act
     if(n[1]<=.35f) {
         // Reach the tangent before the front truck reaches the face.
         // Recompute the remaining fall from the physical wheel at each
-        // step, leaving a wheelbase and 100 ms for the drive to settle.
+        // step. A lip needs the pose before the 1.4 m braking window
+        // closes. Leave 100 ms for the drive to settle.
         // Only the target turns; every step retains the native spin budget.
-        const double drop=std::max(0.,double(p[1])-face.point[1]-.44);
+        const double drop=std::max(0.,double(p[1])-face.point[1]-(face.lip?1.22:.44));
         // Standard gravity estimates lead time only; the trajectory and
         // the native spin constraints remain independently measured.
         const double fall=(std::sqrt(double(v[1])*v[1]+2*9.81*drop)+v[1])/9.81;

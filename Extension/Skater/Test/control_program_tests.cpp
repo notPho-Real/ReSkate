@@ -890,6 +890,66 @@ void rollout_evidence_cases() {
         const auto plan=accepted(rows);
         check(plan && std::abs(plan->target-.8f*std::sqrt(19.62f*3))<.001f,
             "confirmed low-speed coping launch can use a bounded fraction of actual drop");
+        // AC92 bank3 and AC78 lip6: the release impulse arrived in
+        // 404 / 402 before the first 200. Never use that impulse itself
+        // to compute speed or extend the release through unowned frames.
+        for(unsigned rail=400;rail<=405;++rail)for(int fault=0;fault<=14;++fault) {
+            auto test=rows;
+            test.insert(test.begin(),2,rows.front());test[4]=test[5];
+            for(std::size_t i=0;i<test.size();++i) {
+                auto& r=test[i];auto& f=r.frame;
+                f.physics_step=i+1;f.sampled_at=r.at=100+1000*i/rate;
+                if(i<4) {f.state=rail;f.rail_family=true;f.mode=i>=2?0:1;}
+            }
+            test.back().contacts.sampled_at=test.back().at;
+            test[2].motion.velocity=rail==404?Vec{.10f,-.15f,1.06f}:Vec{0,1.11f,-.30f};
+            test[2].frame.contacts=rail==404?0x4000:0;
+            test[3].motion.velocity={.22f,4.68f,.24f};
+            test[3].motion.root_position[1]+=.12f;
+            test[4].frame.state=200;
+            test[5].rail_flip=rail==402?11:2;
+            test[5].motion.velocity={.04f,-2.44f,-.09f};
+            switch(fault) {
+            case 1:test[5].rail_flip=-1;break;
+            case 2:test[0].motion.velocity[2]=.51f;break;
+            case 3:test[1].motion.velocity[1]=.51f;break;
+            case 4:test[2].motion.velocity[1]=-1;break;
+            case 5:test[2].motion.velocity[0]=1.6f;break;
+            case 6:test[3].motion.velocity[1]=8.1f;break;
+            case 7:test[3].frame.owner.rig++;break;
+            case 8:test[2].frame.state=405+(rail==405);break;
+            case 9:test[3].frame.mode=1;break;
+            case 10:test[1].frame.physics_step++;break;
+            case 11:test[1].motion.root_position[0]+=1;break;
+            case 12:test[0].motion.root_known=false;break;
+            case 13:test[3].frame.contacts=0xc000;break;
+            case 14:test[4].frame.state=201;break;
+            }
+            landing_pitch::Face face{{0,.54f,-1.45f},downhill,{1,2,3},{}};
+            face.owner.value=7;
+            check(rollout::stall_pitch(test,test[5].frame,face)==(fault==0),
+                "early pitch requires a witnessed steady hold, ordered unload and initialized rail flip");
+            const auto actual=rollout::plan(test,test[5].frame,test.back().frame.physics_step,downhill,test.back().at);
+            check(bool(actual)==(fault==0) && (!actual || actual->target==plan->target),
+                "only a supported release may recover speed, from the quiet height");
+            if(!fault) {
+                if(rail==404) {
+                    // AC78 lip1 published two distinct rising samples after compression.
+                    auto two=test;
+                    two.insert(two.begin()+3,test[3]);
+                    for(std::size_t i=3;i<two.size();++i) {
+                        two[i].frame.physics_step=i+1;
+                        two[i].frame.sampled_at=two[i].at=100+1000*i/rate;
+                    }
+                    two[3].motion.velocity={-.046f,3.44f,0};
+                    check(rollout::stall_pitch(two,two[6].frame,face),"bounded two-step nose unload");
+                    two[3].motion.velocity[1]=5;
+                    check(!rollout::stall_pitch(two,two[6].frame,face),"a second impulse may not slow or reverse");
+                }
+                test[5].motion.velocity[0]=.46f;
+                check(!rollout::stall_pitch(test,test[5].frame,face),"moving launch cannot request early pitch");
+            }
+        }
         for(unsigned fault=0;fault<18;++fault) {
             auto test=rows;
             switch(fault) {
@@ -1361,6 +1421,61 @@ void landing_redirect_cases(bool vertical,unsigned handoff=0) {
     }
     air_writer_fault=0;program::cancel_all();
 }
+void manual_approach_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace rollout=program::landing_rollout;
+    using Vec=std::array<float,3>;
+    const Vec normal{0,0,-1};
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1}) {
+        std::vector<program::PhysicsStep> rows(8);
+        for(unsigned i=0;i<rows.size();++i) {
+            auto& row=rows[i];auto& f=row.frame;auto& m=row.motion;
+            f.owner={1,2,3,4,5};f.valid=true;f.owner_generation=3;f.physics_step=i+1;
+            row.seconds=f.physics_seconds=1.f/static_cast<float>(hz);
+            row.at=f.sampled_at=100+i*1000/hz;
+            f.state=(i<2 || i>4)?100:201;f.mode=f.state==100?1:2;
+            f.airborne=f.state==201;f.airborne_episode=i>=2?1:0;f.air_departure=i>4?1:0;
+            f.contacts=f.airborne?0:0xc000;m.known=m.root_known=true;
+            m.velocity={0,-4,-3};m.board_up={0,1,0};m.board_forward={0,-1,0};
+            m.root_position={0,1,0};
+            if(i<2) {
+                f.contacts=direction<0?0x4000:0x8000;
+                row.balance.direction=direction;row.balance.supported=true;row.balance.episode=7;
+                row.balance.input_sequence=11;
+                m.velocity={0,0,-8};m.board_forward=normal;
+            } else if(i>4) {
+                if(i==5) {m.board_up=normal;m.velocity={.12f,-6,.08f};}
+                if(i==6) {m.board_up={0,.6f,-.8f};m.velocity={0,-4,-3};m.root_position[1]=.55f;}
+                if(i==7) {m.velocity={0,0,-5};m.root_position[1]=0;}
+                auto& c=row.contacts;c.known=true;c.publication=i;c.sampled_at=row.at;
+                c.state=c.state_after=100;c.seconds=row.seconds;c.count=1;
+                auto& hit=c.contacts[0];hit.point=m.root_position;hit.normal=m.board_up;
+                hit.world_group=hit.shape_group=1;hit.surface_revision=44;
+                hit.owner_known=hit.categories_known=hit.static_body=hit.identity_valid=true;
+            }
+        }
+        for(unsigned fault=0;fault<12;++fault) {
+            auto trial=rows;
+            switch(fault) {
+            case 1:trial[1].balance.episode++;break;
+            case 2:trial[1].balance.input_sequence++;break;
+            case 3:trial[1].balance.supported=false;break;
+            case 4:trial[1].balance.direction=-direction;break;
+            case 5:trial[1].balance.releasing=true;break;
+            case 6:trial[5].motion.velocity[0]=.9f;break;
+            case 7:trial[6].motion.velocity[2]=2;break;
+            case 8:trial[1].frame.contacts=0xc000;break;
+            case 9:trial[0].motion.velocity[2]=-9;break;
+            case 10:trial[5].contacts.contacts[0].normal[1]=-.02f;break;
+            case 11:trial[5].contacts.contacts[0].normal[1]=-.000002f;break;
+            }
+            const auto plan=rollout::plan(trial,trial[2].frame,trial[5].frame.physics_step,normal,trial.back().at);
+            check(bool(plan)==(fault==0 || fault==11),"same-truck Manual speed evidence and low lateral wheel drift");
+            if(plan)check(std::abs(plan->target-8.56f)<.001f,"use measured Manual speed within the same rollout cap");
+        }
+    }
+}
 void rollout_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -1570,6 +1685,25 @@ void upper_transition_pitch_cases() {
             const float c=std::cos(angle),s=std::sin(angle);
             return Matrix{-sign,0,0,7,0,c,s,8,0,s*sign,-c*sign,9,13,14,15,1};
         };
+        {
+            auto drop=face_at(.78f);
+            const auto flat=basis(0);
+            const landing_pitch::Vec p{0,5.80f,1.45f},v{0,.73f,-2.32f};
+            Matrix result{};
+            check(!landing_pitch::propose(drop,p,v,flat,flat,1/hz,.75f,result),
+                "ordinary flight still requires descent before pitching");
+            drop.stall=true;
+            check(landing_pitch::propose(drop,p,v,flat,flat,1/hz,.75f,result) &&
+                result[6]<0 && result[10]*sign<0 && error(flat,result)<=2.5/hz+.00002,
+                "post-flip drop tips downhill before recapture, both stances");
+            check(!landing_pitch::propose(drop,p,{0,.73f,2.32f},flat,flat,1/hz,.75f,result) &&
+                !landing_pitch::propose(drop,p,{0,2.1f,-2.32f},flat,flat,1/hz,.75f,result) &&
+                !landing_pitch::propose(drop,{.3f,p[1],p[2]},v,flat,flat,1/hz,.75f,result),
+                "no backwards, high, or sideways pull");
+            drop.owner={};
+            check(!landing_pitch::propose(drop,p,v,flat,flat,1/hz,.75f,result),
+                "no pitch without the measured static receiver");
+        }
         auto reference=basis(.72f);
         // A falling front wheel with .34 s until it reaches lip height.
         for(unsigned k=0;k<unsigned(hz/3);++k) {
@@ -1620,6 +1754,28 @@ void lip_pitch_cases() {
             const float c=std::cos(angle),s=std::sin(angle);
             return Matrix{-sign,0,0,7,0,c,s,8,0,s*sign,-c*sign,9,13,14,15,1};
         };
+        // The crossing correction is gated by the real board angle at
+        // height, before the wheels reach the wall. Model a solver that
+        // consumes only a fraction of each request, including after a grab.
+        for(const float speed:{3.1f,3.45f,3.78f}) {
+            const auto lip=measured(0);
+            auto actual=basis(1.32f);
+            const float step=1/hz;
+            const float rise=2.4f;
+            float height=0;
+            for(unsigned i=0;i<unsigned(hz);++i) {
+                const float t=float(i)*step;
+                height=2.07f+rise*t-4.905f*t*t;
+                const landing_pitch::Vec p{.02f,3.1f+height,speed*(.78f-t)},v{0,rise-9.81f*t,-speed};
+                if(height<1.15f)break;
+                Matrix desired{},measured_step{};
+                check(landing_pitch::propose(lip,p,v,actual,actual,step,.75f,desired) &&
+                    interpolate(actual,desired,.70,measured_step),"partial response keeps a valid target");
+                actual=measured_step;
+            }
+            check(height>.82f && actual[5]<.25f && actual[9]*sign<-.96f,
+                "physical response reaches the braking angle before the wheel crosses");
+        }
         for(float up:{-.009f,0.f,.049f,.119f}) {
             const auto lip=measured(up);
             check(landing_pitch::approaching(lip,{0,4.65f,2.3f},{0,2.4f,-3.2f},true),
@@ -1691,10 +1847,10 @@ void grabbed_landing_pitch_cases() {
     namespace grab=skater_actions::grabs;
     enum Fault {clean,unevaluated,foreign_owner,foreign_sequence,foreign_lineage,foreign_air,
         bad_profile,unloaded,expired,changed_mode,other_input,other_press,contact,
-        during_release,unavailable,late_confirmed,not_selected,yaw_release};
+        during_release,unavailable,late_confirmed,not_selected,yaw_release,rt_held,rt_held_level,rt_new,rt_both,rt_other_flight,rt_pending,rt_changed_mode,alternate_grab};
     for(const auto fault:{clean,unevaluated,foreign_owner,foreign_sequence,foreign_lineage,foreign_air,
             bad_profile,unloaded,expired,changed_mode,other_input,other_press,contact,
-            during_release,unavailable,late_confirmed,not_selected,yaw_release}) {
+            during_release,unavailable,late_confirmed,not_selected,yaw_release,rt_held,rt_held_level,rt_new,rt_both,rt_other_flight,rt_pending,rt_changed_mode,alternate_grab}) {
         program::cancel_all();fixture::reset_frame();
         fixture::rider={1,2,3,4,5};
         fixture::observed.flip_id=-1;
@@ -1703,6 +1859,7 @@ void grabbed_landing_pitch_cases() {
         fixture::motion_velocity={4,5,6};air_writer_fault=0;
         auto def=definition();def.capture_triggers=3;def.observe_motion=true;
         if(fault!=not_selected)include_grab(def);
+        if(fault==alternate_grab)def.rules[0].pattern.steps[0].code=14;
         check(program::configure("flight",def,100).empty(),"grab-to-pitch fixture configures");
         input::PadOutput neutral{},rt{},b{0x2000};rt.right_trigger=255;
         program::observe(0,neutral,100,true);fixture::step(110);
@@ -1713,17 +1870,44 @@ void grabbed_landing_pitch_cases() {
         program::AirMotionRequest request{owner,17,edge->sequence,2,160,{5,3,6},9,
             {.05f,.00001f,.3f,.25f},0xf030};
         request.face={{46,54,68.4f},{.48f,.6f,.64f},{1,2,3},{}};request.face.owner.value=8;
+        if(fault==rt_held_level)request.face={};
         check(program::queue_air_motion("flight",request,120).empty(),"original RT queues before grab");
-        program::execute_air_motion(3,125,air_writer);
+        if(fault!=rt_pending)program::execute_air_motion(3,125,air_writer);
         auto pitch=[](std::uint64_t now) {
             return pitch_pair(5,4,now,[](const auto&,const auto&,void*)noexcept{return true;},nullptr);
         };
         check(!pitch_pair(5,4,125,[](const auto&,const auto&,void*)noexcept {
             return false;
         },nullptr),"a rising drive target can defer its correction");
-        program::observe(0,neutral,126,true);fixture::step(140);
+        // B can follow while only the original, submitted RT remains held.
+        const bool keep=fault==rt_held || fault==rt_held_level || fault==rt_both || fault==rt_other_flight ||
+            fault==rt_pending || fault==rt_changed_mode || fault==alternate_grab;
+        program::observe(0,keep?rt:neutral,126,true);fixture::step(140);
+        if(keep || fault==rt_new)b.right_trigger=255;
+        if(fault==alternate_grab)b.buttons=0x4000;
+        if(fault==rt_both)b.left_trigger=255;
+        if(fault==rt_other_flight)++fixture::observed.airborne_episode;
+        if(fault==rt_changed_mode)++fixture::observed.mode_generation;
+        const auto before=grab::requests;
         program::observe(0,b,142,true);
-        check(!pitch(143),"no pitch during grab");
+        if(fault==rt_both || fault==rt_new || fault==rt_other_flight || fault==rt_pending || fault==rt_changed_mode || fault==alternate_grab) {
+            check(before==grab::requests,"non-B mappings, new RT, LT overlap and foreign flights preserve the conflict");
+            continue;
+        }
+        if(keep) {
+            check(grab::requests==before+1,"B after a submitted flight can overlap that exact held RT");
+            auto delivered=b;
+            program::mask(0,delivered);
+            check(delivered.left_trigger || delivered.right_trigger,"native grab controls reach the held RT flight");
+            fixture::action_published=false;
+            program::observe(0,b,144,true);delivered=b;program::mask(0,delivered);
+            check(grab::holding && !delivered.left_trigger && !delivered.right_trigger,
+                "uncorrelated publication pauses but never delivers the held RT grab");
+            fixture::action_published=true;program::observe(0,b,145,true);delivered=b;program::mask(0,delivered);
+            check(grab::requests==before+1 && (delivered.left_trigger || delivered.right_trigger),
+                "held RT grab resumes once after a publication gap");
+        }
+        check(!pitch(146),"no pitch during grab");
         if(fault!=not_selected)evaluate_grab(150);
         if(fault==unevaluated)grab::evaluated={};
         if(fault==foreign_owner)++grab::evaluated.owner.rig;
@@ -1735,7 +1919,7 @@ void grabbed_landing_pitch_cases() {
         fixture::step(155);
         if(fault==other_input)program::observe(0,input::PadOutput{0x3000},156,true);
         check(!pitch(157),"actor evaluation alone never authorizes another writer");
-        auto released=neutral;
+        auto released=keep?rt:neutral;
         if(fault==yaw_release)released.buttons=0x0100;
         program::observe(0,released,158,true);
         check(!pitch(159),"released button still requires a newer original physics sample");
@@ -1756,10 +1940,10 @@ void grabbed_landing_pitch_cases() {
             continue;
         }
         const bool first=pitch(fault==expired?1626:171);
-        check(first==(fault==clean),"only a confirmed owned release resumes pitch");
+        check(first==(fault==clean || fault==rt_held),"only a confirmed owned release resumes pitch");
         grab::withdrawing=false;fixture::gesture_permitted=true;
         fixture::step(185);
-        const bool ready=fault==clean || fault==during_release || fault==late_confirmed;
+        const bool ready=fault==clean || fault==rt_held || fault==during_release || fault==late_confirmed;
         check(pitch(186)==ready && !pitch(187),"recheck after native withdrawal, stale evidence stays retired");
     }
     program::cancel_all();
@@ -2620,6 +2804,72 @@ void rail_mode_witness_cases() {
 }
 }
 namespace {
+// The captures give endpoints only. Synthesize the intervening physical
+// steps and vary each independent witness, keeping the other evidence fixed.
+void returning_pivot_cases() {
+    using namespace dingosdk::skater_control;
+    using Status=BalanceEpisode::PivotStatus;
+    constexpr float rad=3.14159265358979323846f/180;
+    enum Case {finish87,left92,right92,hips149,hips151,forward,sideways,reverse,slow,vertical,missing,partial,
+        counter,short_board,overshoot,retrace,changed,truck,stance,no_delivery,late};
+    for(unsigned hz:{30u,60u,120u})for(bool nose:{true,false})for(float sign:{-1.f,1.f})
+    for(auto test:{finish87,left92,right92,hips149,hips151,forward,sideways,reverse,slow,vertical,missing,partial,
+        counter,short_board,overshoot,retrace,changed,truck,stance,no_delivery,late}) {
+        BalanceEpisode episode(500);
+        State native;
+        Sample sample{true,100,1};sample.words[1]=nose?0x8000u:0x4000u;
+        const Owner owner{1,2,3,4,5};
+        const auto make=[&](unsigned at,bool fakie){
+            return native.observe(at,owner,sample,{true,-1,6},false,1.f/hz,{true,fakie});
+        };
+        auto frame=make(1000,true);
+        const auto axis=[](float a) {return std::array<float,3>{std::sin(a),0,std::cos(a)};};
+        const auto pose=[&](float board,float hips,std::array<float,3> v) {
+            return BalanceEpisode::PivotMotion{true,owner,frame.owner_generation,frame.physics_step,
+                frame.sampled_at,axis(sign*board*rad),axis(sign*hips*rad),v};
+        };
+        const int direction=nose?1:-1;
+        episode.delivery(frame,{true,true,direction,1000,{}},true);
+        episode.admit(frame,{nose?BalanceAdmission::Support::front_truck:BalanceAdmission::Support::rear_truck,true,true});
+        const auto start=pose(0,0,{0,0,test==forward?5.f:-5.f});
+        check(episode.begin_pivot(1000,frame,start,1000),"admitted truck begins one pivot");
+        const unsigned duration=test==late?hz*12/10:hz*4/5;
+        const float board=test==hips149 || test==hips151?192.f:test==left92?182.3f:
+            test==finish87?186.4f:test==short_board?160.f:test==overshoot?200.f:185.9f;
+        const float body=test==hips149?149.f:test==hips151?151.f:test==left92?144.5f:
+            test==finish87?99.6f:test==partial?89.f:test==counter?-95.f:95.6f;
+        for(unsigned i=1;i<=duration+4;++i) {
+            const unsigned at=1000+i*1000/hz;
+            const bool back=i>duration;
+            sample.state=back?100:101;
+            frame=make(at,!back || test==stance);
+            if(i==duration/2 && test==changed)++frame.owner_generation;
+            if(i==duration/2 && test==truck)frame.contacts=0xc000;
+            episode.observe(frame,1000);
+            const float progress=std::min(1.f,static_cast<float>(i)/duration);
+            std::array<float,3> velocity{0,0,-3.5f};
+            if(test==sideways)velocity={3.5f,0,0};
+            if(test==reverse)velocity={0,0,3.5f};
+            if(test==missing)velocity={};
+            if(test==slow)velocity={0,0,-.8f};
+            if(test==vertical)velocity[1]=3;
+            const auto physical=pose(board*progress,body*progress+(test==retrace && i==duration/2?25.f:0.f),velocity);
+            if(i==duration+1 && test!=no_delivery)
+                episode.delivery(frame,{true,true,direction,at,{frame.owner_generation,1,1,at}},true);
+            episode.observe_pivot(frame,physical,1000);
+            if(i<=duration+2)check(episode.pivot_evidence().status!=Status::observed,
+                "first returning contact cannot certify a returning pivot");
+            if(i==duration+4 && test==partial) {
+                check(episode.pivot_evidence().status==Status::tracking,"partial early hips receive no score");
+                check(episode.begin_pivot(at,frame,physical,at) && episode.pivot_evidence().transition==at &&
+                    !episode.pivot_evidence().completed_step,"new supported RT starts its own evidence while previous hips lag");
+            }
+        }
+        check((episode.pivot_evidence().status==Status::observed)==
+            (test==finish87 || test==left92 || test==right92 || test==hips149 || test==hips151),
+            "backward pivot requires the same truck, corroborated travel change, board and rider");
+    }
+}
 void walk_input_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -2785,6 +3035,7 @@ void walk_input_cases() {
 }
 }
 int main(){
+    returning_pivot_cases();
     walk_input_cases();
     pending_shoulder_successor_cases();
     rail_mode_witness_cases();
@@ -3865,8 +4116,10 @@ int main(){
                 "original attributed truck contact sustains input beyond the three-second minimum");
         }
         const auto balance_identity=program::status("test")->balance;
-        for(bool backside:{false,true}) {
+        const auto saved_velocity=fixture::motion_velocity;
+        for(bool open_hips:{false,true})for(bool backside:{false,true}) {
             const auto started=at+1;
+            if(open_hips)fixture::motion_velocity={0,0,4};
             auto turn_pad=rt;turn_pad.left_x=backside?-20000:0;
             const auto requests=program::status("test")->requests;
             program::observe(0,turn_pad,started,true);
@@ -3908,7 +4161,8 @@ int main(){
                 fixture::board_angle=initial+pi*std::min(1.f,static_cast<float>(i)*2/static_cast<float>(rate));
                 // Hips converge later than the independently observed board;
                 // do not reject or claim completion at the first wheel return.
-                fixture::body_angle=initial+pi*std::min(1.f,static_cast<float>(i)*1.5f/static_cast<float>(rate));
+                const float hips=open_hips && backside?95.6f/180:1.f;
+                fixture::body_angle=initial+pi*hips*std::min(1.f,static_cast<float>(i)*1.5f/static_cast<float>(rate));
                 publish(at,i<rate/2?101:100,nose?0x8000:0x4000);
                 // A native turn can change before its action publication
                 // catches up. The authenticated transport owner and original
@@ -3935,10 +4189,12 @@ int main(){
                 "two original successor contacts restore support without replaying held RT");
             const auto evidence=program::status("test")->balance.turn;
             check(evidence.status==skater_control::BalanceEpisode::PivotStatus::observed &&
-                evidence.completed_step && std::abs(evidence.board_radians)>2.6f && std::abs(evidence.body_radians)>2.6f,
+                evidence.completed_step && std::abs(evidence.board_radians)>2.6f &&
+                std::abs(evidence.body_radians)>(open_hips && backside?1.57f:2.6f),
                 "only independent board and hips motion plus successor support complete turn observation");
             program::observe(0,up,at,true);masked=up;program::mask(0,masked);
         }
+        fixture::motion_velocity=saved_velocity;
         if(!leading && !nose && rate==60) {
             const auto started=at+1;
             program::observe(0,rt,started,true);
@@ -5412,6 +5668,7 @@ int main(){
     }
     program::cancel_all();
     rollout_evidence_cases();
+    manual_approach_cases();
     rollout_cases();
     upper_transition_pitch_cases();
     landing_drive_cases();

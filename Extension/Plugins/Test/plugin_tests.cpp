@@ -7828,6 +7828,8 @@ void plugins_request_owned_air_motion() {
         end
         local lip=rollout();lip.normal={0,0,-1}
         assert(reskate.input.program_air_motion(lip).status=="pending")
+        lip.normal={0,-.000002,-1}
+        assert(reskate.input.program_air_motion(lip).status=="pending")
         local r=reskate.input.program_air_motion(rollout())
         assert(r.status=="pending" and r.ticket=="9007199254740993" and r.sequence=="18446744073709551615")
         for _,change in {
@@ -7840,7 +7842,7 @@ void plugins_request_owned_air_motion() {
         end
     )",permissions)});
     running(host,"landing_motion",environment);
-    check(environment.fake.input_air_calls==5 && environment.fake.input_air_owner=="landing_motion" &&
+    check(environment.fake.input_air_calls==6 && environment.fake.input_air_owner=="landing_motion" &&
         environment.fake.input_air_request.landing==9007199254740995ULL &&
         environment.fake.input_air_request.normal==std::array<float,3>{0,.8f,-.6f} &&
         environment.fake.input_air_request.velocity==std::array<float,3>{},

@@ -728,7 +728,7 @@ int air_motion(lua_State* L) {
                 request.normal[static_cast<unsigned>(axis)]=static_cast<float>(value);
             }
             lua_pop(L,1);
-            if(!(std::abs(length_squared-1)<.02 && request.normal[1]>=0 && request.normal[1]<=.98f))
+            if(!(std::abs(length_squared-1)<.02 && request.normal[1]>=-.00001f && request.normal[1]<=.98f))
                 luaL_error(L,"rollout needs a unit transition normal");
             if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
         } else if(operation!="cancel")luaL_error(L,"motion operation is submit, poll, rollout or cancel");

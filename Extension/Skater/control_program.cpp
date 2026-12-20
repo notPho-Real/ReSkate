@@ -323,6 +323,25 @@ bool grab_conflict(std::uint32_t mask) noexcept {
     if(retired_rail_live())held&=~retired_rail_controls;
     return (held&mask)!=0;
 }
+// Only the original RT which already spent its one velocity command may
+// remain down while B starts and holds a grab on the same flight. A second
+// RT, an unsubmitted command or a separate flight still conflicts.
+bool flight_grab_conflict(std::uint32_t mask,input::ControlToken token,
+        std::uint64_t sequence,std::uint64_t at,const skater_control::Frame& current) noexcept {
+    const auto& rt=presses.get(17);
+    if(token.source==input::ControlSource::buttons && token.code==13 && token.edge==input::ControlEdge::press &&
+       rollout_available && air_receipt.state==AirMotionReceipt::State::submitted &&
+       rt.owner==1 && !rt.released && rt.press.sequence==air_receipt.sequence &&
+       rt.press.sequence<sequence && rt.press.at<=air_receipt.at && air_receipt.at<=at &&
+       captured.known && captured.at>=at && captured.at-air_receipt.at<=1500 &&
+       same_grab_flight(rt.press.origin,current) && same_grab_flight(air_receipt.frame,current) &&
+       air_receipt.frame.physics_step<=current.physics_step &&
+       air_receipt.frame.contact_generation==current.contact_generation &&
+       air_receipt.frame.action_generation==current.action_generation &&
+       air_receipt.frame.mode_generation==current.mode_generation)
+        mask&=~(1u<<17);
+    return grab_conflict(mask);
+}
 unsigned evaluated_grab(const skater_control::Frame& current) noexcept {
     if(!grab_input.active || current.state!=201 || current.contacts)return 0;
     const auto& origin=grab_input.origin;
@@ -801,7 +820,8 @@ skater_control::BalanceEpisode::PivotMotion balance_motion(const control_observe
     const auto& board=physical->board_reference->transform;
     const auto& body=hips->transform;
     return {true,frame.owner,frame.owner_generation,frame.physics_step,frame.sampled_at,
-        {board[8],board[9],board[10]},{body[8],body[9],body[10]}};
+        {board[8],board[9],board[10]},{body[8],body[9],body[10]},
+        physical->state==frame.state && physical->velocity?*physical->velocity:std::array<float,3>{}};
 }
 MotionSample board_motion(const std::optional<skater_physics::Step>& physical) noexcept {
     if(!physical || !physical->board_reference || !physical->velocity)return {};
@@ -1703,8 +1723,8 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         const auto& latest=rows.back();
         const auto& motion=latest.motion;
         const auto& normal=air_motion.rollout.axis;
-        const bool dropping=landing_rollout::lip(normal) && motion.velocity[1]<-1 &&
-            landing_rollout::horizontal(motion.velocity)<=.05f;
+        const bool dropping=landing_rollout::lip(normal) &&
+            landing_rollout::dropping(motion.velocity,normal);
         if(!motion.known || !motion.root_known || (!dropping && !landing_rollout::aligned(motion.velocity,
              normal,.90f*landing_rollout::horizontal(normal)))) {retire();return;}
         if(current.contacts!=0xc000 || motion.board_up[1]<.98f || std::abs(motion.velocity[1])>.55f)return;
@@ -1742,6 +1762,8 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
                 pending.source.position,applied);
         pitch_prepared={};pitch_pending=false;
         pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
+        pitch_request.face.stall=!pending.request.redirect_clear && rail_exit.initialized(observed.action)>=0 &&
+            landing_rollout::stall_pitch(physics_history.events(),pending.frame,pending.request.face);
         pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
     }
 }
@@ -2482,7 +2504,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             }
         }
         if(grab_input.active) {
-            if(grab_conflict(grab_input.cancel_controls) ||
+            if(flight_grab_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,
+                   observed.action.valid?observed.action:grab_input.origin) ||
                (observed.action.valid && !same_grab_flight(grab_input.origin,observed.action)))cancel_grab();
             else grabs::refresh(grab_service,rider,grab_input.origin.airborne_episode,!grab_input.released,true);
         }
@@ -2683,7 +2706,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     }
     if(action==Action::grab) {
         if(!grab_service || !grabs::available(grab_service) || gesture_playback.busy() || pending_decision.active ||
-           grab_conflict(rule.cancel_controls) ||
+           flight_grab_conflict(rule.cancel_controls,original->token,terminal,original->at,current) ||
            (rule.after_release?!release_air:(!same_grab_flight(origin,current) ||
                origin.action_generation!=current.action_generation || origin.contact_generation!=current.contact_generation ||
                origin.mode_generation!=current.mode_generation)))return;
@@ -2924,7 +2947,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         if(value.owns_stick) {output.right_x=value.x;output.right_y=value.y;}
     }
     if(grab_input.active && !gesture_playback.busy() && !pending_decision.active &&
-       same_grab_flight(grab_input.origin,captured.origin) && !grab_conflict(grab_input.cancel_controls)) {
+       same_grab_flight(grab_input.origin,captured.origin) &&
+       !flight_grab_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,captured.origin)) {
         const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
         const auto controls=grabs::physical_control(native,
             !(captured.origin.stance_and_push&game::build::v20260929::launches::stance_switch_mask));
