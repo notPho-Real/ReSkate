@@ -6966,8 +6966,10 @@ int main(){
         }
         grab::evaluated=receipt;fixture::step(119,rate);
         const auto rows=program::steps("test",subscribe->cursor,119);
-        check(rows && rows->count==10 && rows->rows[9].air_grab==id,"confirmed native grab publishes one-based actor identity");
-        for(unsigned i=0;i<9;++i)check(!rows->rows[i].air_grab,"missing, foreign or stale grab does not publish");
+        check(rows && rows->count==10 && rows->rows[9].air_grab==id && req.input_sequence &&
+              rows->rows[9].air_grab_sequence==req.input_sequence,"confirmed actor publishes the matching physical press");
+        for(unsigned i=0;i<9;++i)check(!rows->rows[i].air_grab && !rows->rows[i].air_grab_sequence,
+            "missing, foreign or stale grab publishes neither profile nor press");
         std::uint64_t now=119;
         for(unsigned frame=0;frame<rate;++frame) {
             now+=(1000u+rate-1)/rate;fixture::step(now,rate);

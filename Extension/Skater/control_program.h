@@ -184,6 +184,7 @@ struct PhysicsStep {
 #if defined(DINGOSDK_DEV_TOOLS)
     skater_physics::BoardRates rates{};
 #endif
+    std::uint64_t air_grab_sequence{}; // Original control edge of this exact evaluated actor.
     unsigned air_grab{}; // One-based native grab profile, including one-foot variants.
 };
 struct StepPage {

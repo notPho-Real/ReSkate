@@ -606,7 +606,7 @@ bool flight_button_conflict(std::uint32_t mask,input::ControlToken token,
         mask&=~(1u<<17);
     return grab_conflict(mask);
 }
-unsigned evaluated_grab(const skater_control::Frame& current) noexcept {
+unsigned evaluated_grab(const skater_control::Frame& current,std::uint64_t* sequence=nullptr) noexcept {
     if(!grab_input.active || current.state!=201 || current.contacts)return 0;
     const auto& origin=grab_input.origin;
     const auto receipt=grabs::delivery(grab_service);
@@ -615,6 +615,7 @@ unsigned evaluated_grab(const skater_control::Frame& current) noexcept {
        receipt.air!=grabs::Flight{origin.airborne_episode,origin.air_departure} ||
        receipt.evaluated_at<grab_input.pressed_at || receipt.evaluated_at<origin.sampled_at ||
        receipt.evaluated_at>current.sampled_at || receipt.profile>grabs::profiles.size())return 0;
+    if(sequence && receipt.profile)*sequence=receipt.sequence;
     return receipt.profile;
 }
 void cancel_grab() noexcept {
@@ -1376,7 +1377,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         if(!air_flip.matches(current))air_flip={};
         else if(current.state==201 && !current.contacts)interval.air_flip=air_flip.initialized(current);
     }
-    interval.air_grab=evaluated_grab(current);
+    interval.air_grab=evaluated_grab(current,&interval.air_grab_sequence);
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
     // from the future to an earlier physics interval or manufacture its age.
