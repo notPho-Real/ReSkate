@@ -598,6 +598,8 @@ int steps(lua_State* L) {
             field_number(L,"air_grab",row.air_grab);
             if(row.air_grab_sequence)identity(L,"air_grab_sequence",row.air_grab_sequence);
         }
+        if(row.walk_runout)field_bool(L,"walk_runout",true);
+        if(row.walk_wipeout)field_bool(L,"walk_wipeout",true);
         if(row.rail_input_at) {
             field_number(L,"rail_input_at",static_cast<double>(row.rail_input_at));
             if(row.rail_input_context.valid) {

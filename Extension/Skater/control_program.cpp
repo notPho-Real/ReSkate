@@ -121,6 +121,7 @@ struct PendingRailLaunch {
 } pending_rail_launch;
 std::uint64_t rail_launch_cursor{};
 input::EventJournal<PhysicsStep,256> physics_history;
+WalkCounts previous_walk_counts{};
 input::PhysicalControls previous{};
 std::int16_t direction{};
 bool baselined{};
@@ -168,6 +169,11 @@ PhysicsStep::RailInputProbe rail_sample{};
 struct RailButtonObservation {
     std::uint64_t sequence{},step{};
     unsigned control{},expected_contacts{};
+    // A follow rule without a launch can retire this event before the next
+    // controller poll. It cannot launch anything or grant a new claim.
+    bool retired_follow{};
+    std::uint64_t neutral_step{},neutral_at{};
+    bool same_step_press{},departing{};
 
     static bool on_rail(const skater_control::Frame& f) noexcept {
         return f.valid && f.rail_family && !f.airborne && f.state>=400 && f.state<500 &&
@@ -190,7 +196,8 @@ struct RailButtonObservation {
         const auto events=journal.events();
         if(events.empty() || events.back().sequence!=sequence || key.press.sequence!=sequence)
             reject("edge_changed");
-        else if(events.back().owners || key.owner || key.released)reject("claimed_or_released");
+        else if(events.back().owners!=(retired_follow?2u:0u) || key.owner || key.released)
+            reject("claimed_or_released");
         else if(!actor::permits_gesture(session,rider))reject("actor_interlock");
         else return true;
         return false;
@@ -215,14 +222,24 @@ struct RailButtonObservation {
             }
         }
 #endif
-        if(!program->definition.rail_entry || !buttons)return reject("released");
+        if(!program->definition.rail_entry || !buttons) {
+            reject("released");
+            if(!buttons && captured.known && captured.controls.available && !captured.controls.triggers &&
+               on_rail(f) && f.state==403 && seen.action==f && captured.at>=f.sampled_at) {
+                neutral_step=f.physics_step;
+                neutral_at=captured.at;
+            }
+            return;
+        }
         if((buttons&(buttons-1)) || !(buttons&program->definition.capture_buttons) ||
            !captured.controls.available || captured.controls.buttons!=buttons ||
            captured.controls.triggers)return reject("conflict");
         if(!on_rail(f))return reject("rail_binding");
         if(captured.at<f.sampled_at || captured.at-f.sampled_at>150)return reject("poll_clock");
         if(from_neutral) {
+            const bool proven=neutral_step==f.physics_step && neutral_at<captured.at && seen.action==f;
             *this={};
+            same_step_press=proven;
             control=static_cast<unsigned>(std::countr_zero(buttons));
             const auto& key=presses.get(control).press;
             if(key.at!=captured.at || key.buttons!=buttons || key.balance_episode)return reject("edge_origin");
@@ -233,11 +250,19 @@ struct RailButtonObservation {
         if((1u<<control)!=buttons || (step && step!=f.physics_step))return reject("poll_changed");
         step=f.physics_step;
         if(seen.action.valid) {
-            if(seen.action!=f || expected_contacts)reject("poll_reversed");
+            if(seen.action!=f || expected_contacts || departing)reject("poll_reversed");
+            return;
+        }
+        // A subsequent poll can already see the native rail departure.
+        // Only the state may have changed. Never start an edge this way.
+        if(retired_follow && same_step_press && !expected_contacts && seen.live.valid &&
+           seen.live.state==701 && seen.correlation.observed==f &&
+           seen.correlation.mismatches==skater_control::Correlation::state_changed) {
+            departing=true;
             return;
         }
         const auto trucks=seen.live.words[1]&0xc000u;
-        if(!trucks || trucks==f.contacts || (expected_contacts && expected_contacts!=trucks) ||
+        if(departing || !trucks || trucks==f.contacts || (expected_contacts && expected_contacts!=trucks) ||
            !seen.live.valid || seen.correlation.observed!=f ||
            seen.correlation.mismatches!=skater_control::Correlation::contacts_changed)return reject("correlation");
         expected_contacts=trucks;
@@ -251,9 +276,21 @@ struct RailButtonObservation {
         const auto at=presses.get(control).press.at;
         if(prior!=captured_binding || prior.physics_step!=step || next.physics_step!=step+1)
             return reject("publication_step");
-        if(!on_rail(next) || next.owner!=prior.owner || next.owner_generation!=prior.owner_generation ||
-           next.state!=prior.state || next.mode!=prior.mode || next.stance_and_push!=prior.stance_and_push ||
-           next.action_generation!=prior.action_generation || next.mode_generation!=prior.mode_generation ||
+        // Preserve the prior 403 edge once. A 701 is never an attachment
+        // or a new playable input. A consumer must independently confirm
+        // rail support again before using this evidence.
+        const bool departure=next.valid && next.state==701 && !next.rail_family && !next.airborne &&
+            retired_follow && same_step_press && !expected_contacts && prior.state==403 && prior.mode==1 &&
+            presses.get(control).press.origin==prior && at>=prior.sampled_at &&
+            next.contacts==prior.contacts && next.flip_known && prior.flip_id==-1 &&
+            next.contact_generation>prior.contact_generation && next.contact_generation-prior.contact_generation==1 &&
+            next.action_generation>prior.action_generation && next.action_generation-prior.action_generation==1 &&
+            next.flip_wait_generation>prior.flip_wait_generation && next.flip_wait_generation-prior.flip_wait_generation==1;
+        if((!departure && (departing || !on_rail(next) || next.state!=prior.state ||
+                           next.action_generation!=prior.action_generation)) ||
+           next.owner!=prior.owner || next.owner_generation!=prior.owner_generation ||
+           next.mode!=prior.mode || next.stance_and_push!=prior.stance_and_push ||
+           next.mode_generation!=prior.mode_generation ||
            next.selection_generation!=prior.selection_generation || next.selection_object!=prior.selection_object ||
            next.flip_id!=prior.flip_id || next.airborne_episode!=prior.airborne_episode ||
            next.air_departure!=prior.air_departure)return reject("publication_context");
@@ -262,8 +299,16 @@ struct RailButtonObservation {
         if(expected_contacts && (next.contacts!=expected_contacts ||
            next.contact_generation!=prior.contact_generation+1))return reject("publication_contacts");
         row.rail_input_at=at;
-        if(expected_contacts)row.rail_input_context=prior;
+        if(expected_contacts || departure)row.rail_input_context=prior;
+        if(departure) {
+#if defined(DINGOSDK_DEV_TOOLS)
+            rail_sample.reason="rail_departure";
+#endif
+            *this={};
+            return;
+        }
         step=0;
+        same_step_press=false;
         expected_contacts=0;
     }
     void publish(PhysicsStep& row) noexcept {
@@ -1585,9 +1630,13 @@ PublicationSample read_publication(const control_observer::Observation& observat
 }
 void physics_step(const control_observer::Observation& observation) noexcept {
     if(selected.load()==no_controller)return;
+    // Sample on this original callback before waiting on a client reader.
+    // Never assign a live client counter retrospectively to earlier rows.
+    const auto& current=observation.frame;
+    const auto counts=current.valid && current.state==offboard && !observation.wipeout
+        ? watched_walk_counts(observation.owner) : WalkCounts{};
     std::lock_guard lock(mutex);
     if(!program)return;
-    const auto& current=observation.frame;
     if(observation.wipeout){clear_locked("native physics reported a wipeout");return;}
     if(const auto why=rider_refusal(current,observation.owner)){clear_locked(why);return;}
     if(!current.physics_step || current.physics_step<gesture_step) {
@@ -1660,6 +1709,22 @@ void physics_step(const control_observer::Observation& observation) noexcept {
        (interval.publication.support.known && interval.publication.support.count)))
         redirect_armed=false;
     rail_button.publish(interval);
+    if(program->definition.walk_controls && counts.known && previous_walk_counts.known) {
+        const auto history=physics_history.events();
+        if(!history.empty()) {
+            const auto& prior=history.back().frame;
+            if(prior.valid && prior.state==offboard && prior.owner==current.owner &&
+               prior.owner_generation==current.owner_generation && current.physics_step>prior.physics_step &&
+               current.physics_step-prior.physics_step==1 && current.sampled_at>=prior.sampled_at &&
+               current.sampled_at-prior.sampled_at<=150 && counts.runouts>=previous_walk_counts.runouts &&
+               counts.wipeouts>=previous_walk_counts.wipeouts) {
+                interval.walk_runout=counts.runouts>previous_walk_counts.runouts;
+                interval.walk_wipeout=counts.wipeouts>previous_walk_counts.wipeouts;
+            }
+        }
+    }
+    // An empty history (new session), a gap or an unknown watch only rebases.
+    previous_walk_counts=counts;
     physics_history.record(interval,current.sampled_at);
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
@@ -3872,6 +3937,15 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(rail_retry)pending_rail_launch={};
     else if(balance_retry)pending_balance={};
     else if(!journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
+    // Rail switch buttons can also bind a flip or grab. Without a pop there
+    // is no flight to follow. Keep the normal journal retirement, but do
+    // not mistake it for a playable claim in read-only switch evidence.
+    if(rule.after_release && (action==Action::grab || flip_identity(action)) && match.footprint.count==1 &&
+       !rail_retry && !balance_retry && !follows_release && !launch_live && !pending_decision.active &&
+       !rail_release.pressed_at && !gesture_playback.busy() && !repeat_input.playback.busy() &&
+       !pending_rail_launch.match && !grab_input.active &&
+       rail_button.sequence==terminal && original->at==now && origin==current &&
+       RailButtonObservation::on_rail(origin))rail_button.retired_follow=true;
     if(repeat_input.playback.busy())return;
     if(rail.active() && !rail_action(action) && !held_action(action))return;
     const bool own_rail_flight=gesture_origin.rail_family && current.valid && current.airborne &&

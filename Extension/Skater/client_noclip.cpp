@@ -2348,6 +2348,18 @@ struct HandoffTrace {
         const auto& s=execution.source;
         const auto& frame=execution.frame;
         const auto& root=live.parts[0];
+        // Physical button 15 on the Arcade program. Emit the exact rebase
+        // operands after the decision. A ready rebase is not a submitted write.
+        if(r.control==15) {
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE Y rebase sequence={} owner={} source_step={} execution_step={} rebase={} at={} deadline={} dt={} live_dt={} gravity={} elapsed_cap={} cadence_cap={} velocity_cap={} position_cap={} source={}/{}/{} position={}/{}/{} incoming={}/{}/{} live={}/{}/{} requested={}/{}/{}",
+                r.sequence,frame.owner_generation,s.step,frame.physics_step,static_cast<unsigned>(status),
+                at,r.valid_until,s.seconds,step_seconds,r.gravity,r.limits.elapsed,r.limits.cadence,
+                r.limits.velocity,r.limits.position,s.position[0],s.position[1],s.position[2],
+                root.position[0],root.position[1],root.position[2],s.velocity[0],s.velocity[1],s.velocity[2],
+                root.velocity[0],root.velocity[1],root.velocity[2],r.velocity[0],r.velocity[1],r.velocity[2]);
+            return;
+        }
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE RT handoff sequence={} step={} source_step={} released={} rebase={} dt={} gravity={} limit={} start={}/{}/{} now={}/{}/{} incoming={}/{}/{} live={}/{}/{} requested={}/{}/{} owner={} at={} live_dt={} elapsed_cap={} cadence_cap={} position_cap={}",
             r.sequence,frame.physics_step,s.step,execution.released_ollie,static_cast<unsigned>(status),
@@ -2491,6 +2503,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         // decision so logging cannot spend the remaining publication window.
         HandoffTrace diagnostic{execution};
         curve_log::Writer curve_observation{execution,now};
+        if(execution.request.control==15) {
+            diagnostic.active=true;
+            diagnostic.status=rebased.status;
+            diagnostic.step_seconds=bodies.seconds;
+            diagnostic.at=now;
+            diagnostic.live.parts[0].velocity=velocities[0];
+            diagnostic.live.parts[0].position=position;
+        }
         if(execution.request.control==17 && execution.request.face.lip) {
             diagnostic.active=true;
             diagnostic.status=rebased.status;

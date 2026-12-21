@@ -7362,6 +7362,7 @@ void plugins_read_original_program_intervals() {
     environment.fake.input_step_result=page;
     environment.fake.input_step_result->rows[0].rail_flip=2;
     auto& rail_sample=environment.fake.input_step_result->rows[0];
+    rail_sample.walk_runout=rail_sample.walk_wipeout=true;
     rail_sample.rail_input_at=999;
     rail_sample.rail_input_context=row.frame;
     rail_sample.rail_input_context.rail_family=true;
@@ -7376,6 +7377,7 @@ void plugins_read_original_program_intervals() {
         assert(#page.rows==1)
         local row=page.rows[1]
         assert(row.rail_flip==2 and row.air_flip==3 and row.air_grab==1 and row.air_grab_sequence=="9007199254740995")
+        assert(row.walk_runout==true and row.walk_wipeout==true)
         assert(row.rail_input_at==999 and row.rail_input_context.step=="41")
         assert(row.rail_input_context.rail_family and row.rail_input_context.owner_episode=="12")
         assert(row.rail_input_context.owner==nil and row.rail_input_context.selection_object==nil)
@@ -7446,6 +7448,7 @@ void plugins_read_original_program_intervals() {
         unknown_host.apply({script("unknown_selection",R"(
             local row=reskate.input.program_steps().rows[1]
             assert(row.rail_flip==nil and row.air_flip==nil and row.air_grab==nil and row.air_grab_sequence==nil)
+            assert(row.walk_runout==nil and row.walk_wipeout==nil)
             assert(row.rail_input_context==nil and row.rail_input_at==nil)
             local c=row.context
             assert(not c.flip_known and c.flip_id==nil and c.selection_revision=="0")

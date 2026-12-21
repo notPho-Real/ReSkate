@@ -57,6 +57,7 @@ std::array<float,3> motion_position{11,22,33},motion_velocity{4,5,6};
 bool redirect_pose{}; std::array<float,3> redirect_position{},redirect_up{};
 std::optional<std::array<float,3>> rollout_forward;
 control_observer::Listener listener{};
+WalkCounts walk_counts{};
 bool catalog_ready=true,gesture_permitted=true;
 std::shared_ptr<skater_actions::NativeGestureCatalog> catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
 void step(std::uint64_t now,unsigned rate=60,bool wipeout=false) {
@@ -74,6 +75,9 @@ void reset_frame(){
 }
 namespace dingosdk {
 bool no_bail_skater(NoBailSkater& owner) noexcept {owner=fixture::rider;return true;}
+WalkCounts watched_walk_counts(const NoBailSkater& owner) noexcept {
+    return owner==fixture::rider?fixture::walk_counts:WalkCounts{};
+}
 NativeBailStatus balance_bail_status() noexcept {return fixture::bail_status;}
 void cancel_balance_bail() noexcept {++fixture::bail_cancellations;fixture::bail_status={};}
 void cancel_balance_bail(std::uint64_t serial) noexcept {
@@ -4214,10 +4218,10 @@ void rail_button_cases() {
         {68431,401,271325446,271325467,271325467,271325468,271325498,271325501,0x4000},
         {68437,401,271325635,271325650,271325666,271325669,0,0,0xc000}};
     const input::PadOutput neutral{},button{0x4000};
-    const auto setup=[&](const Trial& t,unsigned hz) {
+    const auto setup=[&](const Trial& t,unsigned hz,unsigned initial_contacts=0xc000u) {
         cp::cancel_all();fixture::reset_frame();fixture::diagnostic_active=false;
         auto& f=fixture::observed;
-        f.rail_family=true;f.airborne=false;f.state=t.state;f.mode=1;f.contacts=0xc000;
+        f.rail_family=true;f.airborne=false;f.state=t.state;f.mode=1;f.contacts=initial_contacts;
         f.flip_id=-1;f.selection_generation=1;f.physics_step=t.step-1;f.sampled_at=t.base-4;
         check(cp::configure("rail",def,t.base-4).empty(),"rail button policy configures");
         cp::observe(0,neutral,t.base-3,true);
@@ -4239,6 +4243,140 @@ void rail_button_cases() {
         f.contacts=trucks;
         fixture::step(when,hz);
     };
+    // AC148 switch1: the packaged rail X/B rules are present even when A was
+    // never pressed. The after-release matcher retires that footprint.
+    const auto base_rules=def;
+    const auto previous_catalog=fixture::catalog;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    fixture::catalog->prepared.emplace_back(std::uint8_t{2},false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}});
+    fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+    for(unsigned hz:{30u,60u,120u})for(bool grab_follow:{false,true})for(unsigned variant=0;variant<8;++variant) {
+        def=base_rules;
+        auto follow=definition().rules.front();
+        follow.pattern.window_ms=300;follow.pattern.required_tags=4;
+        follow.direction=std::int16_t{0};follow.after_release=true;
+        const auto code=grab_follow?13u:14u;
+        const input::PadOutput original_pad{static_cast<std::uint16_t>(1u<<code)};
+        if(grab_follow) {
+            follow.action=cp::Action::grab;follow.grab="basic_bs_grab";follow.pattern.priority=3;
+            follow.pattern.steps[0].code=13;follow.cancel_controls=0x39030;
+        } else {
+            follow.repeat_limit=3;follow.repeat_ms=300;follow.cancel_controls=0x3b030;
+        }
+        def.rules.push_back(follow);
+        const auto& t=trials[1];
+        const auto cursor=setup(t,hz);
+        auto& f=fixture::observed;
+        const auto now=t.base+1000/hz;
+        const auto edge_at=now-6;
+        const auto prior_requests=fixture::requests;
+        const auto prior_grabs=skater_actions::grabs::requests;
+        poll(edge_at,variant==3?0x8000:0xc000,original_pad);
+        if(variant==5)fixture::gesture_permitted=false;
+        poll(now-2,(variant==1 || variant==3)?0x8000:0xc000,variant==4?neutral:original_pad);
+        if(variant==2){f.state=100;f.rail_family=false;}
+        if(variant==6)++f.selection_generation;
+        if(variant==7)++f.action_generation;
+        publish(now,(variant==1 || variant==3)?0x8000:0xc000,hz);
+        fixture::gesture_permitted=true;
+        const auto page=cp::steps("rail",cursor,now);
+        check(page && page->count==1,"one original rail switch sample");
+        const auto& row=page->rows[0];
+        check(prior_requests==fixture::requests && prior_grabs==skater_actions::grabs::requests,
+              "a switch input without a released pop cannot flip or grab");
+        const bool accepted=variant==0 || variant==1 || variant==3;
+        check(row.rail_input_at==(accepted?edge_at:0u) &&
+              row.rail_input_context.valid==(variant==1 || variant==3),
+              "only an unused rail follow keeps the read-only original switch timing");
+        if(accepted) {
+            const auto edge=cp::press("rail",code,0,false,now);
+            check(edge && !cp::press("rail",code,edge->sequence,true,now),
+                  "retired rail follow cannot be reclaimed as a playable action");
+        }
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(accepted)check(row.rail_input_probe.reason && std::string_view(row.rail_input_probe.reason)==
+            (variant==0?"correlated":"contact_confirmed"),"unused rail follow reports the original observation");
+#endif
+    }
+    // AC148 switch1: a valid X at 8497 was still held as the chooser
+    // entered 701. Only the original rail edge may survive this boundary.
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<29;++fault) {
+        def=base_rules;
+        auto follow=definition().rules.front();
+        follow.pattern.window_ms=300;follow.pattern.required_tags=4;
+        follow.direction=std::int16_t{0};follow.after_release=true;
+        follow.repeat_limit=3;follow.repeat_ms=300;follow.cancel_controls=0x3b030;
+        def.rules.push_back(follow);
+        const Trial trial{8497,403,277531790,0,0,0,0,0,0};
+        auto cursor=setup(trial,hz,0x8000u);
+        auto& f=fixture::observed;
+        auto now=trial.base+(hz==30?32u:1000u/hz);
+        const auto pressed_at=trial.base+(hz==30?11u:3u);
+        const auto before=fixture::requests;
+        if(fault!=2)poll(pressed_at-1,0x8000,neutral);
+        poll(pressed_at,fault==3?0xc000:0x8000,button);
+        if(fault==25) {
+            publish(now,0x8000,hz);
+            const auto prior=cp::steps("rail",cursor,now);
+            check(prior && prior->count==1 && prior->rows[0].rail_input_at==pressed_at,
+                  "ordinary switch evidence is consumed on its own publication");
+            cursor=prior->cursor;
+            now+=1000/hz;
+        }
+        if(fault==4)fixture::gesture_permitted=false;
+        fixture::diagnostic_active=true;
+        fixture::diagnostic_clock=now-1;
+        fixture::diagnostic_sample={true,fault==1?403u:fault==5?100u:701u,fault==6?2u:1u};
+        fixture::diagnostic_sample.words[0]=fault==7?0x20u:0u;
+        fixture::diagnostic_sample.words[1]=fault==8?0xc000u:0x8000u;
+        auto held=button;
+        if(fault==9)held=neutral;
+        if(fault==10)held.buttons|=0x1000;
+        if(fault==11)held.left_trigger=255;
+        cp::observe(0,held,now-1,true);cp::mask(0,held);
+        fixture::diagnostic_active=false;
+        fixture::gesture_permitted=true;
+        if(fault==12)poll(now,0x8000,button);
+        f.state=fault==13?100:701;f.rail_family=false;
+        if(fault!=14)++f.action_generation;
+        if(fault!=15)++f.contact_generation;
+        if(fault!=16)++f.flip_wait_generation;
+        if(fault==17)++f.selection_generation;
+        if(fault==18)++f.airborne_episode;
+        if(fault==19)f.flip_id=1;
+        if(fault==20)++f.mode_generation;
+        if(fault==21)f.contacts=0xc000;
+        if(fault==22)f.stance_and_push=0x20;
+        if(fault==23)++f.action_generation;
+        if(fault==24)f.mode=2;
+        if(fault==26)++f.air_departure;
+        if(fault==27)++f.selection_object;
+        if(fault==28)f.flip_known=false;
+        fixture::step(now,hz);
+        const auto page=cp::steps("rail",cursor,now);
+        check(page && page->count==1,"one publication at rail departure");
+        const auto& row=page->rows[0];
+        const bool expected=fault<2;
+        check(row.rail_input_at==(expected?pressed_at:0u) && row.rail_input_context.valid==expected,
+              "only a proven rail press reaches the first adjacent 701 publication");
+        if(!expected)continue;
+        check(row.rail_input_context.state==403 && row.rail_input_context.physics_step+1==row.frame.physics_step &&
+              !row.frame.rail_family && row.frame.state==701 && row.input.origin.valid==(fault==1) &&
+              fixture::requests==before,"departure witness never turns 701 into rail or grants action authority");
+#if defined(DINGOSDK_DEV_TOOLS)
+        check(row.rail_input_probe.reason && std::string_view(row.rail_input_probe.reason)=="rail_departure" &&
+              row.rail_input_probe.mismatches==(fault==1?0u:skater_control::Correlation::state_changed),
+              "departure reports the live mismatch separately from the original press");
+#endif
+        const auto edge=cp::press("rail",14,0,false,now);
+        check(edge && !cp::press("rail",14,edge->sequence,true,now),"departure witness cannot be consumed");
+        poll(now+1,0x8000,button);fixture::step(now+1000/hz,hz);
+        const auto again=cp::steps("rail",page->cursor,now+1000/hz);
+        check(again && again->count==1 && !again->rows[0].rail_input_at && !again->rows[0].rail_input_context.valid,
+              "retained edge cannot be emitted again in 701");
+    }
+    def=base_rules;fixture::catalog=previous_catalog;
     for(const auto& t:trials) {
         const auto cursor=setup(t,30);
         if(t.press<t.poll)poll(t.press,0xc000,button);
@@ -4631,6 +4769,59 @@ void rail_entry_cases() {
     cp::observe(1,std::nullopt,104,true);
     check(read(104).decision==Decision::stock,"disconnect revokes authorization");
     cp::cancel_all();fixture::reset_frame();
+}
+void walk_counter_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    fixture::rider={1,2,3,4,5};
+    fixture::native_ready=fixture::gesture_permitted=true;
+    for(unsigned hz:{30u,60u,120u}) {
+        for(const std::string_view fault:{"runout","wipeout","both","steady","unknown","missing","skipped",
+            "late","reset","ride","disabled","tie","next","restart"}) {
+            cp::cancel_all();
+            fixture::reset_frame();
+            auto& f=fixture::observed;
+            f.state=504;f.airborne=false;f.flip_id=-1;
+            auto def=definition();
+            def.capture_buttons=0xf30f;def.control_order={14,15,12,8,9,16,17};
+            def.walk_controls=fault!="disabled";
+            check(cp::configure("walk",def,100).empty(),"walk observation configured");
+            cp::observe(0,input::PadOutput{},101,true);
+            const auto at=100u+1000u/hz;
+            if(fault=="ride")f.state=100;
+            fixture::walk_counts={9,4,fault!="unknown"};
+            fixture::step(at,hz);
+            f.state=504;
+            if(fault=="restart") {
+                cp::cancel_all();
+                check(cp::configure("walk",def,at).empty(),"walk observation restarted");
+            }
+            const auto page=cp::steps("walk",{},at);
+            check(page.has_value(),"walk baseline delivered");
+            if(!page)continue;
+            if(fault=="skipped")++f.physics_step;
+            const auto expiry=at+(fault=="late"?151u:fault=="tie"?0u:1000u/hz);
+            fixture::walk_counts={fault=="wipeout" || fault=="steady" || fault=="next"?9u:10u,
+                fault=="reset"?3u:fault=="wipeout" || fault=="both"?5u:4u,fault!="missing"};
+            fixture::step(expiry,hz);
+            const auto subsequent=expiry+1000u/hz;
+            if(fault=="next")++fixture::walk_counts.runouts;
+            fixture::step(subsequent,hz);
+            const auto rows=cp::steps("walk",page->cursor,subsequent);
+            check(rows && rows->count==2,"expired and subsequent observations delivered together");
+            if(!rows || rows->count!=2)continue;
+            const auto& first=rows->rows[0];
+            const auto& last=rows->rows[1];
+            check(first.at==expiry && last.at==subsequent &&
+                  first.walk_runout==(fault=="runout" || fault=="both" || fault=="tie") &&
+                  first.walk_wipeout==(fault=="wipeout" || fault=="both"),
+                  "only the original consecutive walking interval witnesses a counter increment");
+            check(last.walk_runout==(fault=="next") && !last.walk_wipeout,
+                  "the next step neither replays nor backdates failure evidence");
+        }
+    }
+    cp::cancel_all();
+    fixture::walk_counts={};
 }
 void walk_input_cases() {
     using namespace dingosdk;
@@ -5689,6 +5880,7 @@ int main(){
     rail_button_cases();
     rail_entry_cases();
     rail_selection_cases();
+    walk_counter_cases();
     walk_input_cases();
     pending_shoulder_successor_cases();
     rail_mode_witness_cases();

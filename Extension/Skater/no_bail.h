@@ -40,6 +40,13 @@ struct NoBailSkater {
     bool operator==(const NoBailSkater&) const = default;
 };
 bool no_bail_skater(NoBailSkater& skater) noexcept;
+// Read-only publication counts for an original off-board observation.
+// A stale or foreign watch must not establish a baseline.
+struct WalkCounts {
+    std::uint64_t runouts{},wipeouts{};
+    bool known{};
+};
+WalkCounts watched_walk_counts(const NoBailSkater& skater) noexcept;
 // One native impact request for an owned balance failure. The complete
 // local owner is revalidated at queue and selector delivery; No Bail wins.
 std::uint64_t request_balance_bail(const NoBailSkater& observed) noexcept;

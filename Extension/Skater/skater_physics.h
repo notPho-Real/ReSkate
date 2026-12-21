@@ -177,11 +177,15 @@ struct Guard {
         else missed.fetch_add(1,std::memory_order_relaxed);
     }
 };
+inline std::uint64_t thread_token() noexcept {
+    static std::atomic<std::uint64_t> threads{};
+    static thread_local const auto token=1+threads.fetch_add(1,std::memory_order_relaxed);
+    return token;
+}
 inline std::uint64_t append(const char* phase,std::uint64_t callback,
         const Vector& velocity,const Vector& position,bool known) noexcept {
     const auto ordinal=++history.last;
-    static std::atomic<std::uint64_t> threads{};
-    static thread_local const auto thread=1+threads.fetch_add(1,std::memory_order_relaxed);
+    const auto thread=thread_token();
     const auto micros=std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     history.rows[(ordinal-1)%history.rows.size()]={ordinal,history.step,history.generation,

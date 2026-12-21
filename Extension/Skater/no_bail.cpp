@@ -1,5 +1,6 @@
 #include "no_bail.h"
 #if defined(DINGOSDK_DEV_TOOLS)
+#include "air_curve_trace.h"
 #include "skater_physics.h"
 #include "rail_entry.h"
 #include "rail_probe.h"
@@ -1970,9 +1971,13 @@ struct RailObservation {
     struct Launch {
         std::uint64_t begin{},end{},lost{},sequence{};
         std::array<skater_physics::phase_trace::Point,10> rows{};
-        bool attempted{},complete{};
+        std::uint64_t previous_thread{},return_thread{},edge_thread{};
+        bool attempted{},complete{},split{};
+        const char* reason{"unavailable"};
     } launch{};
     control_program::RailEntrySnapshot intent{};
+    air_curve_trace::Observation curve{};
+    bool curve_attempt{};
     bool motion_attempt{},motion_known{};
     float board_x{},board_z{},board_vx{},board_vz{};
     std::uint64_t time{}, ordinal{}, pair{}, lost{};
@@ -2011,30 +2016,39 @@ void rail_launch(const NoBailSkater& skater,RailObservation& row) noexcept {
     namespace trace=skater_physics::phase_trace;
     struct Cursor {
         NoBailSkater owner{};
-        std::uint64_t session{},generation{},step{},last{},lost{},thread{},sequence{};
+        std::uint64_t session{},generation{},step{},last{},lost{},previous_thread{},thread{},sequence{};
         unsigned slot{},expected{};
     };
-    static thread_local Cursor cursor{};
+    // The same local skater can move between workers. Protect its cursor
+    // and Y window with the same nonblocking guard as the phase history.
+    static Cursor cursor{};
+    static std::atomic<bool> armed{};
     const auto& input=row.intent;
     const bool at_return=std::strcmp(row.phase,"return")==0;
     const bool takeoff=at_return && row.current==103 && (row.result==200 || row.result==201);
+    const bool approach=at_return && row.current==201 && row.state==201 && input.state==201 &&
+        row.result==201 && !row.targeting;
+    const bool edge=std::strcmp(row.phase,"edge_in")==0 && armed.load(std::memory_order_acquire);
+    if(!takeoff && !approach && !edge)return;
+    trace::Guard guard;
+    if(!guard.acquired)return;
     // Up to three consecutive return-to-gather intervals per physical
     // approach. A release during the interval must not erase the record.
     // This diagnostic never grants permission or touches the input policy.
     std::uint64_t sequence{};
-    if(at_return && row.current==201 && row.state==201 && input.state==201 &&
-       row.result==201 && !row.targeting) {
+    if(approach) {
         struct Window {
+            NoBailSkater owner{};
             std::uint64_t session{},generation{},sequence{},start{},held{};
             unsigned slot{};
         };
-        static thread_local Window window{};
-        const bool same=window.session==input.session && window.generation==input.owner_generation &&
+        static Window window{};
+        const bool same=window.owner==skater && window.session==input.session && window.generation==input.owner_generation &&
             window.slot==input.controller;
         using Decision=control_program::RailEntryDecision;
         if(input.decision==Decision::allow && input.sequence) {
             if(!same || window.sequence!=input.sequence)
-                window={input.session,input.owner_generation,input.sequence,input.step,input.step,input.controller};
+                window={skater,input.session,input.owner_generation,input.sequence,input.step,input.step,input.controller};
             window.held=input.step;
             if(input.step>=window.start && input.step-window.start<3)sequence=input.sequence;
         } else if(same && input.decision==Decision::deny && !input.sequence &&
@@ -2042,14 +2056,18 @@ void rail_launch(const NoBailSkater& skater,RailObservation& row) noexcept {
                   input.step>=window.start && input.step-window.start<3)sequence=window.sequence;
     }
     const bool returning=takeoff || sequence;
-    if(!returning && (!cursor.expected || std::strcmp(row.phase,"edge_in")!=0))return;
+    if(!returning && (!edge || !cursor.expected))return;
     const auto prior=cursor;
     cursor={};
+    armed.store(false,std::memory_order_release);
     auto& span=row.launch;
     span.attempted=!returning;
     span.sequence=prior.sequence;
-    trace::Guard guard;
-    if(!guard.acquired)return;
+    span.previous_thread=prior.previous_thread;
+    span.return_thread=prior.thread;
+    const auto callback_thread=trace::thread_token();
+    if(!returning)span.edge_thread=callback_thread;
+    span.reason="history";
     const auto& history=trace::history;
     if(!row.motion_known || history.owner!=skater || history.generation!=input.owner_generation ||
        history.step!=input.step || !history.last)return;
@@ -2058,22 +2076,30 @@ void rail_launch(const NoBailSkater& skater,RailObservation& row) noexcept {
         const auto& last=history.rows[(history.last-1)%history.rows.size()];
         if(row.state==row.current && input.state==row.current && last.thread && last.ordinal==history.last &&
            last.step==input.step && last.generation==input.owner_generation)
-            cursor={skater,input.session,input.owner_generation,input.step,history.last,lost,last.thread,
+            cursor={skater,input.session,input.owner_generation,input.step,history.last,lost,last.thread,callback_thread,
                     sequence,input.controller,row.result};
+        armed.store(cursor.expected!=0,std::memory_order_release);
         return;
     }
+    span.reason="identity";
     if(prior.owner!=skater || prior.session!=input.session || prior.generation!=input.owner_generation ||
        prior.slot!=input.controller || prior.step+1!=input.step || prior.expected!=row.state || input.state!=row.state)return;
     span.begin=prior.last;
     span.end=history.last;
     span.lost=lost;
+    span.reason="loss_or_range";
     if(lost!=prior.lost || span.end<=span.begin || span.end-span.begin>span.rows.size())return;
+    span.reason="phase";
     bool published=false;
+    bool split=span.previous_thread!=span.return_thread || span.return_thread!=span.edge_thread;
     for(auto i=span.begin;i<span.end;++i) {
         const auto& point=history.rows[i%history.rows.size()];
         if(point.ordinal!=i+1 || point.generation!=input.owner_generation ||
            (point.step!=prior.step && point.step!=input.step) || !point.phase)return;
-        if(!point.known || point.thread!=prior.thread)return;
+        if(!point.known || !point.thread)return;
+        if(point.callback && (i==span.begin || point.callback!=i ||
+            span.rows[i-span.begin-1].thread!=point.thread))return;
+        if(point.thread!=prior.thread)split=true;
         if(std::strcmp(point.phase,"skeleton")==0) {
             if(published || point.step!=input.step)return;
             published=true;
@@ -2081,7 +2107,36 @@ void rail_launch(const NoBailSkater& skater,RailObservation& row) noexcept {
         if(point.step!=(published?input.step:prior.step))return;
         span.rows[i-span.begin]=point;
     }
-    span.complete=published;
+    if(!published)return;
+    // Keep a migrated slice visibly distinct. Never certify it as the
+    // uninterrupted same-thread evidence consumed by existing readers.
+    span.split=split;
+    span.complete=!split;
+    span.reason=split?"worker_change":"ok";
+}
+// Observe the same authenticated packet as the RT trace. Its selected
+// flag can describe an older curve. Never consume a pending native result.
+void sample_rail_curve(const NoBailSkater& skater,RailObservation& row) noexcept {
+    if(!row.phase || !row.intent.step || row.intent.state!=row.state ||
+       row.intent.decision==control_program::RailEntryDecision::stock)return;
+    const bool launch=row.state==103 && (std::strcmp(row.phase,"candidate_out")==0 ||
+        std::strcmp(row.phase,"choose")==0 || std::strcmp(row.phase,"native")==0 ||
+        (std::strcmp(row.phase,"return")==0 && (row.result==200 || row.result==201)));
+    const bool arrival=row.launch.attempted && row.launch.begin && !row.launch.sequence &&
+        (row.state==200 || row.state==201) && std::strcmp(row.phase,"edge_in")==0;
+    if(!launch && !arrival)return;
+    row.curve_attempt=true;
+    // The caller already resolved the local skater. Recheck its exact
+    // rig, object, context and data twice without acquiring a lease lock.
+    const auto object=pointer(skater.core,addr::trajectory::core_object);
+    if(!object || object%8)return;
+    const auto sample=air_curve_trace::observe(
+        {skater.base,skater.entity,skater.core,skater.context,skater.rig},object,
+        [](std::uintptr_t at,auto& v){return memory::peek(at,v);});
+    std::uint32_t state_after{};
+    if(sample.known && sample.curve.pending<=1 && sample.curve.selected<=1 &&
+       read(skater.context+addr::skater_state::physics_state_offset,state_after) &&
+       state_after==row.state)row.curve=sample;
 }
 void rail_observe(const NoBailSkater& skater,const char* phase,std::uint64_t pair,
                   unsigned current,unsigned proposed,unsigned result,
@@ -2130,6 +2185,7 @@ void rail_observe(const NoBailSkater& skater,const char* phase,std::uint64_t pai
     }
     if(offer)row.offer=*offer;
     if(phase)rail_launch(skater,row);
+    sample_rail_curve(skater,row);
     rail_records.add(row);
 }
 void rail_choice(std::uintptr_t selector,const char* phase,unsigned current,unsigned proposed,unsigned result) noexcept {
@@ -2137,6 +2193,36 @@ void rail_choice(std::uintptr_t selector,const char* phase,unsigned current,unsi
     Owner owner;
     if (!local_owner(selector,&Owner::selector,&owner)) return;
     rail_observe({protection().base,owner.entity,owner.core,owner.context,owner.rig},phase,0,current,proposed,result);
+}
+// Emit only a launch and its immediately preceding, unbroken local history.
+void write_rail_curve(const RailObservation& row) noexcept {
+    if(!row.curve_attempt)return;
+    static std::array<RailObservation,3> prior{};
+    if(std::strcmp(row.phase,"candidate_out")==0){prior[0]=row;return;}
+    if(std::strcmp(row.phase,"choose")==0){prior[1]=row;return;}
+    if(std::strcmp(row.phase,"native")==0){prior[2]=row;return;}
+    const auto emit=[](const RailObservation& point) {
+        const auto& curve=point.curve.curve;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE RailCurve n={} lost={} stage={} session={} owner={} step={} known={} pending={} selected={} "
+            "requested={}/{}/{} reference={}/{}/{} curve_p={}/{}/{} curve_v={}/{}/{}",
+            point.ordinal,point.lost,point.phase,point.intent.session,point.intent.owner_generation,point.intent.step,
+            point.curve.known,static_cast<unsigned>(curve.pending),static_cast<unsigned>(curve.selected),
+            curve.requested[0],curve.requested[1],curve.requested[2],curve.reference[0],curve.reference[1],curve.reference[2],
+            curve.origin[0],curve.origin[1],curve.origin[2],curve.velocity[0],curve.velocity[1],curve.velocity[2]);
+    };
+    if(row.state==103) {
+        std::size_t first=prior.size();
+        while(first) {
+            const auto& p=prior[first-1];
+            if(!p.curve_attempt || p.ordinal+prior.size()-first+1!=row.ordinal || p.lost!=row.lost ||
+               p.intent.controller!=row.intent.controller || p.intent.session!=row.intent.session ||
+               p.intent.owner_generation!=row.intent.owner_generation || p.intent.step!=row.intent.step)break;
+            --first;
+        }
+        for(;first<prior.size();++first)emit(prior[first]);
+    }
+    emit(row);
 }
 void write_rail_observation(const RailObservation& row) noexcept {
     const auto& input=row.intent;
@@ -2146,6 +2232,7 @@ void write_rail_observation(const RailObservation& row) noexcept {
         row.ordinal,row.lost,row.time,row.phase,row.pair,input.controller,input.session,input.owner_generation,
         input.step,input.state,row.state,static_cast<unsigned>(input.decision),input.sequence,input.at,
         row.targeting,row.active,row.type,row.contacts,row.flags,row.requests,row.current,row.proposed,row.result);
+    write_rail_curve(row);
     if(row.motion_attempt)
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE RailMotion n={} lost={} t={} stage={} session={} owner={} step={} live={} known={} x={} z={} vx={} vz={}",
@@ -2163,16 +2250,18 @@ void write_rail_observation(const RailObservation& row) noexcept {
     const auto& span=row.launch;
     if(!span.attempted)return;
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE RailLaunch n={} pair={} complete={} begin={} end={} lost={} approach={}",
-        row.ordinal,row.pair,span.complete,span.begin,span.end,span.lost,span.sequence);
-    if(!span.complete)return;
+        "ARCADE RailLaunch n={} pair={} complete={} begin={} end={} lost={} approach={} "
+        "split={} reason={} previous_thread={} return_thread={} edge_thread={}",
+        row.ordinal,row.pair,span.complete,span.begin,span.end,span.lost,span.sequence,
+        span.split,span.reason,span.previous_thread,span.return_thread,span.edge_thread);
+    if(!span.complete && !span.split)return;
     for(auto i=span.begin;i<span.end;++i) {
         const auto& point=span.rows[i-span.begin];
         const auto& p=point.position;
         const auto& v=point.velocity;
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE RailPhase n={} ordinal={} phase={} callback={} thread={} micros={} step={} known={} dt={} p={}/{}/{} v={}/{}/{}",
-            row.ordinal,point.ordinal,point.phase,point.callback,point.thread,point.micros,point.step,
+            "ARCADE {} n={} ordinal={} phase={} callback={} thread={} micros={} step={} known={} dt={} p={}/{}/{} v={}/{}/{}",
+            span.split?"RailSplitPhase":"RailPhase",row.ordinal,point.ordinal,point.phase,point.callback,point.thread,point.micros,point.step,
             point.known,point.dt,p[0],p[1],p[2],v[0],v[1],v[2]);
     }
 }
@@ -3109,6 +3198,23 @@ void watch_physics_state(std::uintptr_t client, std::uintptr_t entity) noexcept 
     w.causes.store(owner.causes, std::memory_order_release);
     w.core.store(owner.core, std::memory_order_release);
     w.until.store(GetTickCount64() + 500, std::memory_order_release);
+}
+WalkCounts watched_walk_counts(const NoBailSkater& skater) noexcept {
+    LastError error;
+    const auto& w=state_watch();
+    const auto selector=w.selector.load(std::memory_order_acquire);
+    const auto matches=[&]() noexcept {
+        return selector && skater.core && protection().ready.load(std::memory_order_acquire) &&
+            w.core.load(std::memory_order_acquire)==skater.core &&
+            w.selector.load(std::memory_order_acquire)==selector &&
+            w.state.load(std::memory_order_acquire)==offboard_physics_state &&
+            GetTickCount64()<w.until.load(std::memory_order_acquire) &&
+            pointer(skater.core,0x440)==selector;
+    };
+    if(!matches())return {};
+    const WalkCounts sample{w.runouts.load(std::memory_order_relaxed),
+        w.wipeouts.load(std::memory_order_relaxed),true};
+    return matches()?sample:WalkCounts{};
 }
 PhysicsStateWatch watched_physics_state() noexcept {
     auto& w = state_watch();

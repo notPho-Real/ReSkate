@@ -170,6 +170,8 @@ struct PublicationSample {
 struct PhysicsStep {
     std::uint64_t at{},sequence{};
     std::uint32_t owners{};
+    // Independent counter edges witnessed by this step. Never an input.
+    bool walk_runout{},walk_wipeout{};
     skater_control::Frame frame{};
     float seconds{};
     Capture input{};
