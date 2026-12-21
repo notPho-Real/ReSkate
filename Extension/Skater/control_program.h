@@ -183,9 +183,21 @@ struct PhysicsStep {
     std::int32_t air_flip{-1}; // Ordinary pop, never authorizes a rail exit.
 #if defined(DINGOSDK_DEV_TOOLS)
     skater_physics::BoardRates rates{};
+    // First refusal within this interval or the last confirming poll.
+    // The reason always points at a static literal, never gameplay memory.
+    struct RailInputProbe {
+        const char* reason{};
+        std::uint64_t at{},step{},press_at{},sequence{};
+        unsigned buttons{},triggers{},mismatches{},live_contacts{};
+        bool from_neutral{};
+    } rail_input_probe{};
 #endif
     std::uint64_t air_grab_sequence{}; // Original control edge of this exact evaluated actor.
     unsigned air_grab{}; // One-based native grab profile, including one-foot variants.
+    // Original single-button time, with separate read-only context only
+    // when the adjacent rail publication confirms a live truck change.
+    std::uint64_t rail_input_at{};
+    skater_control::Frame rail_input_context{};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };

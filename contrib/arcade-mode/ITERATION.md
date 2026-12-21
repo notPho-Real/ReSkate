@@ -75,3 +75,23 @@ launcher for local commands so temporary output also stays on the SSD.
 In a native UI trial, distinguish startup, menu rendering, a valid loaded level,
 a local skater and actual gameplay. Inspect the current level before sending
 gameplay inputs. A screenshot of the map is not a loading or scoring pass.
+
+## Before submitting a candidate for Windows validation
+
+Run the fast checks on the clean, locally committed candidate in a trusted
+checkout with the lab Python environment. Include submissions through the
+GitHub connector, which can bypass a local push hook.
+
+```sh
+python3 -B contrib/arcade-mode/ci/pre_submit.py --before "$DESTINATION_SHA"
+```
+
+Use the destination's full lowercase SHA. Check a clean candidate whose
+only parent is that commit. For a stack of offline edits, prepare a disposable
+single-parent candidate with the exact combined tree. The Windows preflight
+floor is always included. Retain all four IDs in the result. The local check
+does not contact the remote or move a branch. Before publishing, independently
+confirm the live destination still matches the recorded parent and verify the
+proposed object's tree and only parent against the receipt. Recheck after a
+destination change or any tree change. This quick single-line scanner cannot
+certify preprocessing, compilation, linking or gameplay.

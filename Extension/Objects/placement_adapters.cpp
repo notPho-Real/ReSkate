@@ -499,8 +499,25 @@ std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, st
     const auto live = matched ? edge_sample(gathered.cache, gathered.pair) : candidate::Observation{};
     const bool empty = candidate::withhold(gathered, live);
 #if defined(DINGOSDK_DEV_TOOLS)
-    if (live.matches_owner())
-        rail_probe::candidate(live.owner, false, live.count, live.pair, empty, live.policy);
+    if (live.matches_owner()) {
+        rail_probe::GroundOffer offer{};
+        if (live.state == 100 && live.count && live.count <= 100) {
+            offer.mode = mode;
+            // The cache holds the list at edge_data, the list its first edge
+            // at edge_data again. Use the same layout as moving_edges.
+            const auto list = live.cache + abi::edge_data;
+            for (auto& segment : offer.edges) {
+                if (offer.sampled == live.count)
+                    break;
+                placement_geometry::Edge edge{};
+                if (memory::peek(list + abi::edge_data + offer.sampled * sizeof(edge), edge) &&
+                    placement_geometry::finite(edge))
+                    segment = {placement_geometry::xyz(edge.from), placement_geometry::xyz(edge.to), true};
+                ++offer.sampled;
+            }
+        }
+        rail_probe::candidate(live.owner, false, live.count, live.pair, empty, live.policy, &offer);
+    }
 #endif
     SetLastError(saved);
     const auto result = candidate::invoke(candidate_original, receiver, output, mode, live.owner.context, empty);

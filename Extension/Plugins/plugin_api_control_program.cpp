@@ -598,6 +598,27 @@ int steps(lua_State* L) {
             field_number(L,"air_grab",row.air_grab);
             if(row.air_grab_sequence)identity(L,"air_grab_sequence",row.air_grab_sequence);
         }
+        if(row.rail_input_at) {
+            field_number(L,"rail_input_at",static_cast<double>(row.rail_input_at));
+            if(row.rail_input_context.valid) {
+                native_frame(L,row.rail_input_context);lua_setfield(L,-2,"rail_input_context");
+            }
+        }
+#if defined(DINGOSDK_DEV_TOOLS)
+        const auto& probe=row.rail_input_probe;
+        if(probe.reason) {
+            lua_createtable(L,0,10);
+            lua_pushstring(L,probe.reason);lua_setfield(L,-2,"reason");
+            field_number(L,"at",static_cast<double>(probe.at));
+            identity(L,"step",probe.step);
+            field_number(L,"press_at",static_cast<double>(probe.press_at));
+            identity(L,"sequence",probe.sequence);
+            field_number(L,"buttons",probe.buttons);field_number(L,"triggers",probe.triggers);
+            field_number(L,"mismatches",probe.mismatches);field_number(L,"live_contacts",probe.live_contacts);
+            field_bool(L,"from_neutral",probe.from_neutral);
+            lua_setfield(L,-2,"rail_input_probe");
+        }
+#endif
         captured_input(L,row.input);lua_setfield(L,-2,"input");
         balance_receipt(L,row.balance);lua_setfield(L,-2,"balance");
         if(plugin.has("events.physics") && plugin.has("events.physics.geometry")) {

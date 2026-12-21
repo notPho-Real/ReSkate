@@ -7361,6 +7361,11 @@ void plugins_read_original_program_intervals() {
 
     environment.fake.input_step_result=page;
     environment.fake.input_step_result->rows[0].rail_flip=2;
+    auto& rail_sample=environment.fake.input_step_result->rows[0];
+    rail_sample.rail_input_at=999;
+    rail_sample.rail_input_context=row.frame;
+    rail_sample.rail_input_context.rail_family=true;
+    rail_sample.rail_input_context.physics_step=41;
     environment.fake.input_step_result->rows[0].air_flip=3;
     environment.fake.input_step_result->rows[0].air_grab=1;
     environment.fake.input_step_result->rows[0].air_grab_sequence=9007199254740995ull;
@@ -7371,12 +7376,17 @@ void plugins_read_original_program_intervals() {
         assert(#page.rows==1)
         local row=page.rows[1]
         assert(row.rail_flip==2 and row.air_flip==3 and row.air_grab==1 and row.air_grab_sequence=="9007199254740995")
+        assert(row.rail_input_at==999 and row.rail_input_context.step=="41")
+        assert(row.rail_input_context.rail_family and row.rail_input_context.owner_episode=="12")
+        assert(row.rail_input_context.owner==nil and row.rail_input_context.selection_object==nil)
+        assert(row.input.at==1001 and not row.input.context.valid)
         assert(row.sequence=="9007199254740995" and row.at==1017 and row.seconds>0)
         assert(row.context.step=="42" and row.context.contacts==0x4000 and row.context.request_flags==0x20)
         assert(row.context.owner==nil and row.context.selection_object==nil)
         assert(row.context.selection_revision=="9007199254740997")
         assert(row.context.flip_known and row.context.flip_id==-1)
         assert(row.context.mode_revision=="13" and row.context.flip_wait_revision=="14")
+        assert(row.rail_input_probe==nil)
         assert(row.context.airborne_started_known and row.context.airborne_started_at==900)
         assert(row.motion==nil and row.contacts==nil) -- Geometry is not available through the ordinary interval permission.
         assert(row.balance.holding and row.balance.supported and row.balance.direction==-1)
@@ -7410,6 +7420,24 @@ void plugins_read_original_program_intervals() {
         running(host,"denied_steps",environment);
     }
     check(environment.fake.input_step_calls==1,"all original physics read permissions precede native access");
+#if defined(DINGOSDK_DEV_TOOLS)
+    {
+        TestEnvironment probe_environment;
+        Host probe_host(probe_environment,Side::client);
+        probe_environment.fake.input_step_result=page;
+        probe_environment.fake.input_step_result->rows[0].rail_input_probe={
+            "correlation",1005,41,1001,9007199254740995ULL,0x4000,0,384,0xc000,true};
+        probe_host.apply({script("rail_evidence",R"(
+            local proof=reskate.input.program_steps().rows[1].rail_input_probe
+            assert(proof.reason=="correlation" and proof.at==1005 and proof.step=="41")
+            assert(proof.press_at==1001 and proof.sequence=="9007199254740995")
+            assert(proof.buttons==0x4000 and proof.triggers==0 and proof.from_neutral)
+            assert(proof.mismatches==384 and proof.live_contacts==0xc000)
+            assert(proof.owner==nil and proof.selection_object==nil)
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(probe_host,"rail_evidence",probe_environment);
+    }
+#endif
     {
         TestEnvironment unknown_environment;Host unknown_host(unknown_environment,Side::client);
         unknown_environment.fake.input_step_result=page;
@@ -7418,6 +7446,7 @@ void plugins_read_original_program_intervals() {
         unknown_host.apply({script("unknown_selection",R"(
             local row=reskate.input.program_steps().rows[1]
             assert(row.rail_flip==nil and row.air_flip==nil and row.air_grab==nil and row.air_grab_sequence==nil)
+            assert(row.rail_input_context==nil and row.rail_input_at==nil)
             local c=row.context
             assert(not c.flip_known and c.flip_id==nil and c.selection_revision=="0")
             assert(not c.airborne_started_known and c.airborne_started_at==nil)

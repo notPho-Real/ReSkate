@@ -4195,6 +4195,170 @@ void rail_selection_cases() {
     preserved([](auto& x){x.family=400;});
     check(!deny_new_air_proposal(selected,selected),"a selection on entry is not ours");
 }
+// AC146 original publication and pad times. The live contact-only read
+// is a hypothesis tested here, not a value logged by the earlier DLL.
+void rail_button_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    fixture::rider={1,2,3,4,5};
+    fixture::native_ready=fixture::gesture_permitted=true;
+    auto def=definition();
+    def.capture_buttons=0xf38f;def.capture_triggers=3;def.control_order={14,15,12,13,8,9,16,17};
+    def.rail_entry=cp::RailEntryPolicy{15,0x37030};
+    struct Trial {
+        unsigned step,state,base,press,poll,published,next_poll,next_published,trucks;
+    };
+    const Trial trials[]{
+        {59744,401,271035401,271035433,271035433,271035434,271035465,271035466,0x4000},
+        {59750,403,271035601,271035617,271035633,271035633,271035665,271035666,0x8000},
+        {68431,401,271325446,271325467,271325467,271325468,271325498,271325501,0x4000},
+        {68437,401,271325635,271325650,271325666,271325669,0,0,0xc000}};
+    const input::PadOutput neutral{},button{0x4000};
+    const auto setup=[&](const Trial& t,unsigned hz) {
+        cp::cancel_all();fixture::reset_frame();fixture::diagnostic_active=false;
+        auto& f=fixture::observed;
+        f.rail_family=true;f.airborne=false;f.state=t.state;f.mode=1;f.contacts=0xc000;
+        f.flip_id=-1;f.selection_generation=1;f.physics_step=t.step-1;f.sampled_at=t.base-4;
+        check(cp::configure("rail",def,t.base-4).empty(),"rail button policy configures");
+        cp::observe(0,neutral,t.base-3,true);
+        fixture::step(t.base,hz);
+        const auto page=cp::steps("rail",{},t.base);
+        check(page.has_value(),"rail input observer is live");
+        return page->cursor;
+    };
+    const auto poll=[](unsigned when,unsigned trucks,input::PadOutput pad) {
+        fixture::diagnostic_active=true;fixture::diagnostic_clock=when;
+        fixture::diagnostic_sample={true,fixture::observed.state,1};
+        fixture::diagnostic_sample.words[1]=trucks;
+        cp::observe(0,pad,when,true);cp::mask(0,pad);
+        fixture::diagnostic_active=false;
+    };
+    const auto publish=[](unsigned when,unsigned trucks,unsigned hz) {
+        auto& f=fixture::observed;
+        if(f.contacts!=trucks)++f.contact_generation;
+        f.contacts=trucks;
+        fixture::step(when,hz);
+    };
+    for(const auto& t:trials) {
+        const auto cursor=setup(t,30);
+        if(t.press<t.poll)poll(t.press,0xc000,button);
+        poll(t.poll,t.trucks,button);
+        publish(t.published,t.trucks,30);
+        if(t.next_poll) {
+            poll(t.published+4,t.trucks,button);
+            poll(t.next_poll,0xc000,button);
+            publish(t.next_published,0xc000,30);
+        }
+        const auto when=t.next_poll?t.next_published:t.published;
+        const auto page=cp::steps("rail",cursor,when);
+        check(page && page->count==(t.next_poll?2u:1u),"adjacent rail publications are retained");
+        for(std::size_t i=0;i<page->count;++i) {
+            const auto& row=page->rows[i];
+#if defined(DINGOSDK_DEV_TOOLS)
+            const auto& evidence=row.rail_input_probe;
+            check(evidence.reason && std::string_view(evidence.reason)==(t.next_poll?"contact_confirmed":"correlated") &&
+                  evidence.at==row.input.at && evidence.step+1==row.frame.physics_step && evidence.press_at==t.press &&
+                  evidence.sequence && evidence.buttons==0x4000 && !evidence.triggers &&
+                  evidence.live_contacts==row.frame.contacts &&
+                  evidence.mismatches==(t.next_poll?skater_control::Correlation::contacts_changed:0u),
+                  "rail diagnostics copy the exact live comparison and original edge");
+#endif
+            check(row.rail_input_at==t.press && row.input.at==(i?t.next_poll:t.poll),
+                  "earliest physical edge survives repeat polls with independent poll time");
+            check(row.input.origin.valid==!t.next_poll && row.rail_input_context.valid==bool(t.next_poll),
+                  "only a contact-only race gets separate read-only context");
+            if(t.next_poll)check(row.rail_input_context.physics_step+1==row.frame.physics_step,
+                  "the original publication remains the witness");
+        }
+        if(t.poll==t.press) {
+            const auto original=cp::press("rail",14,0,false,when);
+            check(original && !original->origin.valid && !cp::press("rail",14,original->sequence,true,when),
+                  "a read-only rail context cannot claim a generic action");
+        }
+    }
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<27;++fault) {
+        const auto& t=trials[0];
+        const auto cursor=setup(t,hz);
+        const auto time=t.base+1000/hz;
+        auto& f=fixture::observed;
+        if(fault==1)f.rail_family=false;
+        if(fault==2)f.airborne=true;
+        if(fault==3)f.selection_generation=0;
+        auto pad=button;
+        if(fault==4)pad.left_trigger=255;
+        if(fault==5)pad.buttons|=0x2000;
+        if(fault==18)pad.left_x=32767;
+        if(fault==19) {
+            poll(time-4,0xc000,button);
+            const auto edge=cp::press("rail",14,0,false,time-4);
+            check(edge && cp::press("rail",14,edge->sequence,true,time-4),"original correlated button was claimed");
+        }
+        if(fault==20) {
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=time-4;
+            fixture::diagnostic_sample={true,f.state,1};
+            fixture::diagnostic_sample.words[1]=t.trucks;
+            fixture::diagnostic_sample.words[0]=0x20u;
+            cp::observe(0,button,time-4,true);
+            fixture::diagnostic_active=false;
+        }
+        poll(time-3,fault==6?0u:t.trucks,pad);
+        if(fault==7)poll(time-2,0x8000,button);
+        if(fault==8)poll(time-2,t.trucks,neutral);
+        if(fault==9)poll(time-2,0xc000,button);
+        if(fault!=8)poll(time-1,t.trucks,button);
+        if(fault==10)++f.physics_step;
+        if(fault==11)++f.selection_generation;
+        if(fault==12)++f.action_generation;
+        if(fault==13)++f.mode_generation;
+        if(fault==14)f.stance_and_push=0x20u;
+        if(fault==15)++f.contact_generation;
+        if(fault==16)fixture::gesture_permitted=false;
+        if(fault==21)++f.air_departure;
+        if(fault==22)f.rail_family=false;
+        if(fault==23)++f.selection_object;
+        if(fault==24)f.state=403;
+        if(fault==25)f.flip_id=0;
+        const auto dispatch=fault==26?t.base+151:time;
+        publish(dispatch,fault==17?0x8000u:t.trucks,hz);
+        fixture::gesture_permitted=true;
+        const auto page=cp::steps("rail",cursor,dispatch);
+        check(page && page->count==1 && page->rows[0].rail_input_context.valid==(fault==0) &&
+              bool(page->rows[0].rail_input_at)==(fault==0),"only uninterrupted owned contact publication can qualify");
+#if defined(DINGOSDK_DEV_TOOLS)
+        const auto& evidence=page->rows[0].rail_input_probe;
+        if(fault==1)check(!evidence.reason,"nonrail input stays outside the rail diagnostic");
+        else {
+            check(evidence.reason && evidence.at<=time && evidence.step==t.step,"rail refusal retains its original poll");
+            const std::string_view reason=evidence.reason?evidence.reason:"";
+            if(fault==4)check(reason=="conflict" && evidence.triggers==1 && evidence.from_neutral,
+                              "trigger refusal survives subsequent clean holds");
+            if(fault==10)check(reason=="publication_step","skipped publication has a separate reason");
+            if(fault==16)check(reason=="actor_interlock","actor permission is never inferred from a poll");
+            if(fault==17)check(reason=="publication_contacts","rejected truck confirmation remains visible");
+            if(fault==19)check(reason=="claimed_or_released","the consumed edge is distinct from an interlock");
+            if(fault==20)check(reason=="correlation" && evidence.mismatches==384 && evidence.at==time-4,
+                               "retain the first combined stance and contact failure across overwritten polls");
+            if(fault==26)check(reason=="publication_clock","stale witness rejected at publication");
+        }
+#endif
+    }
+    const auto& trial=trials[0];
+    for(unsigned boundary=0;boundary<3;++boundary) {
+        const auto cursor=setup(trial,30);
+        poll(trial.press,trial.trucks,button);
+        if(boundary==0)++fixture::observed.owner_generation;
+        if(boundary==1)cp::observe(0,button,trial.press,false);
+        publish(trial.published,trial.trucks,30);
+        if(boundary==2) {
+            fixture::step(trial.published+33,30);
+            const auto page=cp::steps("rail",cursor,trial.published+33);
+            check(page && page->count==2 && page->rows[0].rail_input_context.valid &&
+                  !page->rows[1].rail_input_context.valid && !page->rows[1].rail_input_at,
+                  "second publication cannot replay the same poll");
+        } else check(!cp::steps("rail",cursor,trial.published),"focus or owner loss cancels rail observation");
+    }
+    cp::cancel_all();fixture::reset_frame();
+}
 void rail_entry_cases() {
     using namespace dingosdk;
     namespace cp=control_program;
@@ -5522,6 +5686,7 @@ int main(){
     single_successor_cases();
     returning_pivot_cases();
     truck_switch_cases();
+    rail_button_cases();
     rail_entry_cases();
     rail_selection_cases();
     walk_input_cases();

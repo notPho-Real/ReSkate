@@ -42,6 +42,68 @@ class TestPreflight(unittest.TestCase):
         self.assertFalse(gate.risky_name("const float return_limit = 0; // near"))
         self.assertFalse(gate.risky_name("const auto far_wall = 4;"))
 
+    def test_sdk_names_in_a_declaration_list(self):
+        for line in ("std::uintptr_t type{},interface{},child{};",
+                     "int *far;", "int id, small;", "void near();",
+                     "auto OUT = 2;", "long double small;", "const float far=.029f+time;"):
+            with self.subTest(line=line):
+                self.assertTrue(gate.risky_name(line))
+        for line in ('auto s="float far";', "float x=other.interface;",
+                     "int x = f(0, near);", "int normal; // int near;",
+                     "/* int far; */ float plot;", "auto far_wall=2;"):
+            with self.subTest(line=line):
+                self.assertFalse(gate.risky_name(line))
+
+    def test_initialized_names_and_nested_commas(self):
+        for line in ("unsigned first = 0, near = 1;", "int farthest{3}, far{4};",
+                     "const auto a = f(4, 5), b{2}, small = 1;",
+                     "int a[2]{1,2}, * const interface = ptr;",
+                     "int *const near = p;", "bool ok(true), OUT(false);"):
+            with self.subTest(line=line):
+                self.assertTrue(gate.risky_name(line))
+        for line in ("int x = f(1, near);", "auto t{f(2, far)};",
+                     "auto v = [](int i) { return f(i, ERROR); };",
+                     "auto p = pair<int, small>{};", 'auto msg = "a, near";',
+                     "int x = f(1, 2); log(x, OUT);"):
+            with self.subTest(line=line):
+                self.assertFalse(gate.risky_name(line))
+
+    def test_submission_requires_exactly_one_destination_parent(self):
+        from unittest.mock import patch
+        import pre_submit
+        parent, head, tree = "1"*40, "2"*40, "3"*40
+        for parents, argument, accepted in (
+            ([parent], parent, True), ([parent], "HEAD", False),
+            ([parent], head, False), ([parent], "4"*40, False),
+            ([parent, "4"*40], parent, False), ([], parent, False)
+        ):
+            header = "tree " + tree + "\n" + "".join("parent " + p + "\n" for p in parents)
+            with self.subTest(parents=parents, argument=argument), patch.object(
+                    gate, "git", side_effect=[head, header + "\nmessage", tree, ""]):
+                if accepted:
+                    self.assertEqual(pre_submit.snapshot(argument), (head, tree))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        pre_submit.snapshot(argument)
+
+    def test_direct_numeric_limit_call_is_advisory(self):
+        patch = ("@@ -3 +4,2 @@\n+if(v == std::numeric_limits<unsigned>::max())\n"
+                 "+    return (std::numeric_limits<int>::min)();")
+        issues = list(gate.lint_patch(Path("a.h"), patch))
+        self.assertEqual([i[:3] for i in issues], [("review", "a.h", 4)])
+
+    def test_report_all_sdk_errors_once_across_ranges(self):
+        patch = ("+++ b/source.h\n@@ -1 +5,2 @@\n-float small;\n+int a;\n"
+                 "+unsigned a{},interface{};\n@@ -13 +19 @@\n+float far;\n")
+        issues = list(gate.lint_patch(Path("source.h"), patch))
+        other = list(gate.lint_patch(Path("wrapper.cpp.in"), "@@ -0,0 +1 @@\n+int near;"))
+        with self.assertRaises(RuntimeError) as error:
+            gate.report_lint(issues + issues + other)
+        result = str(error.exception)
+        self.assertEqual(result.count("Windows SDK name collision"), 3)
+        for where in ("source.h:6:", "source.h:19:", "wrapper.cpp.in:1:"):
+            self.assertIn(where, result)
+
     def test_transitive_and_deleted_header(self):
         with tempfile.TemporaryDirectory() as folder:
             a, b, c, d = (Path(folder) / n for n in ("a.h", "b.h", "c.cpp", "d.cpp"))

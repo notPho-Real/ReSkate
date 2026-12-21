@@ -31,21 +31,91 @@ def native(path):
     return path.suffix.lower() in UNITS | HEADERS or path.name.endswith((".cpp.in", ".h.in"))
 
 
+# The real MSVC preprocessor remains authoritative. Retain the existing
+# declaration check and cover pointer-sized and comma-separated names.
+_TYPES = re.compile(r"\b(?:auto|bool|char|short|int|long|float|double|unsigned|size_t|"
+                    r"struct|class|enum|u?int(?:\d+|ptr)_t|void)\b")
+_NAME = r"\s*(?:[*&]\s*(?:(?:const|volatile)\b\s*)*)*([A-Za-z_]\w*)"
+_DECL = re.compile(_TYPES.pattern + r"(?:\s+(?:const|volatile|long|int|double)\b)*" + _NAME)
+_NEXT = re.compile(_NAME)
+_LIMIT = re.compile(r"\bnumeric_limits\s*<[^;()]+?>\s*::\s*(?:max|min)\s*\(\s*\)")
+_MASK = re.compile(r"""//.*|/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
+
+
+def next_declaration(code, start):
+    # Scan only one declarator. Commas in calls, subscripts, braced values,
+    # lambda bodies and template argument lists do not start new names.
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = []
+    initialized = False
+    for i in range(start, len(code)):
+        c = code[i]
+        if c in pairs:
+            stack.append(pairs[c])
+        elif stack and c == stack[-1]:
+            stack.pop()
+        elif stack:
+            continue
+        elif c == ",":
+            return _NEXT.match(code, i + 1)
+        elif c in ";)]}":
+            break
+        elif c == "=":
+            initialized = True
+        elif not c.isspace() and not initialized:
+            break
+        elif c == "<" and code[i - 1] not in " <" and ">" in code[i + 1:]:
+            stack.append(">")
+    return None
+
+
 def risky_name(line):
-    # Limit this lint to added declarations. The actual SDK preprocessor is authoritative.
-    code = line.partition("//")[0]
-    return any(re.search(r'\b(?:auto|bool|char|short|int|long|float|double|unsigned|size_t|'
-                         r'struct|class|enum|u?int\d+_t|void)\s*[*&]*\s+$', code[:m.start()])
-               for m in SDK_NAMES.finditer(code))
+    code = _MASK.sub(" ", line)
+    # Check every type token so a second type in multi-word declarations
+    # can still introduce a name.
+    for token in _TYPES.finditer(code):
+        decl = _DECL.match(code, token.start())
+        while decl:
+            if SDK_NAMES.fullmatch(decl[1]):
+                return True
+            decl = next_declaration(code, decl.end())
+    return False
+
+
+def lint_patch(path, patch):
+    number = None
+    for line in patch.splitlines():
+        hunk = re.match(r"^@@ -[0-9,]+ \+(\d+)", line)
+        if hunk:
+            number = int(hunk[1])
+        elif number is not None and line.startswith("+"):
+            if risky_name(line[1:]):
+                yield ("error", str(path), number, "Windows SDK name collision")
+            if _LIMIT.search(_MASK.sub(" ", line[1:])):
+                yield ("review", str(path), number, "Check Windows min/max macro visibility")
+            number += 1
+        elif number is not None and line.startswith(" "):
+            number += 1
 
 
 def lint(base, paths):
-    for path in paths:
-        if not native(path) or not path.is_file() or "External" in path.parts:
-            continue
-        for line in git("diff", "-U0", base, "HEAD", "--", str(path)).splitlines():
-            if line.startswith("+") and risky_name(line[1:]):
-                raise RuntimeError(f"Windows SDK name collision in {path}: {line}")
+    for path in sorted(paths):
+        if native(path) and path.is_file() and "External" not in path.parts:
+            patch = git("diff", "--no-ext-diff", "--no-textconv", "-U0",
+                        base, "HEAD", "--", str(path))
+            yield from lint_patch(path.relative_to(ROOT), patch)
+
+
+def report_lint(issues):
+    errors = []
+    for level, path, number, message in sorted(set(issues)):
+        text = f"{path}:{number}: {message}"
+        if level == "error":
+            errors.append(text)
+        else:
+            print("Review", text)
+    if errors:
+        raise RuntimeError("\n".join(errors))
 
 
 def impact(files, changes):
@@ -356,6 +426,7 @@ def run():
         before = parents[1] if len(parents) > 1 else None
     chosen = set()
     changes = set()
+    findings = set()
     for base in {BASE, before}:
         if not base or not re.fullmatch("[0-9a-f]{40}", base) or subprocess.run(
                 ["git", "merge-base", "--is-ancestor", base, sha], cwd=ROOT).returncode:
@@ -365,7 +436,8 @@ def run():
             continue
         changes.update(ROOT / p for p in git("diff", "--no-renames", "--name-only",
                                               "-z", base, sha).split("\0") if p)
-        lint(base, changes)
+        findings.update(lint(base, changes))
+    report_lint(findings)
     chosen.update(impact(files, changes))
     model = release_model(ROOT, BUILD)
     names = {name for name, _ in model}

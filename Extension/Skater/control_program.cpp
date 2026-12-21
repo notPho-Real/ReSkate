@@ -24,6 +24,7 @@
 #include "Engine/Game/Input/press_claims.h"
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdlib>
 #if defined(DINGOSDK_DEV_TOOLS)
 #include <cstdio>
@@ -158,6 +159,124 @@ skater_control::Frame captured_binding{};
 // Same original capture as the output packet; never repoll older native history in mask().
 bool captured_push_contact{},captured_switch_contact{};
 unsigned captured_return_contacts{};
+// A rail can alternate between one truck and both while a button stays
+// down. Keep the physical edge separate from action and claim authority.
+// All polls must agree, even those overwritten before the next publication.
+#if defined(DINGOSDK_DEV_TOOLS)
+PhysicsStep::RailInputProbe rail_sample{};
+#endif
+struct RailButtonObservation {
+    std::uint64_t sequence{},step{};
+    unsigned control{},expected_contacts{};
+
+    static bool on_rail(const skater_control::Frame& f) noexcept {
+        return f.valid && f.rail_family && !f.airborne && f.state>=400 && f.state<500 &&
+            f.contacts && f.selection_generation && f.selection_object && f.flip_known;
+    }
+    void reset() noexcept {
+        *this={};
+#if defined(DINGOSDK_DEV_TOOLS)
+        rail_sample={};
+#endif
+    }
+    void reject([[maybe_unused]] const char* reason) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(rail_sample.at && !rail_sample.reason)rail_sample.reason=reason;
+#endif
+        *this={};
+    }
+    bool unclaimed() noexcept {
+        const auto& key=presses.get(control);
+        const auto events=journal.events();
+        if(events.empty() || events.back().sequence!=sequence || key.press.sequence!=sequence)
+            reject("edge_changed");
+        else if(events.back().owners || key.owner || key.released)reject("claimed_or_released");
+        else if(!actor::permits_gesture(session,rider))reject("actor_interlock");
+        else return true;
+        return false;
+    }
+    void poll(const control_observer::ControlFrames& seen,bool from_neutral) noexcept {
+        const auto buttons=captured.pad.buttons;
+        const auto& f=seen.binding;
+#if defined(DINGOSDK_DEV_TOOLS)
+        // Keep the first failure even if a later controller poll replaces
+        // captured before dispatch. A new physical edge starts a new record.
+        if(program->definition.rail_entry && ((f.rail_family && buttons) || sequence) &&
+           (!rail_sample.reason || from_neutral)) {
+            rail_sample={nullptr,captured.at,f.physics_step,0,0,buttons,captured.controls.triggers,
+                seen.correlation.mismatches,seen.live.words[1]&0xc000u,from_neutral};
+            const auto bit=sequence && !from_neutral ? control : static_cast<unsigned>(std::countr_zero(buttons));
+            if(bit<16) {
+                const auto& edge=presses.get(bit).press;
+                if((sequence && sequence==edge.sequence) || edge.at==captured.at) {
+                    rail_sample.press_at=edge.at;
+                    rail_sample.sequence=edge.sequence;
+                }
+            }
+        }
+#endif
+        if(!program->definition.rail_entry || !buttons)return reject("released");
+        if((buttons&(buttons-1)) || !(buttons&program->definition.capture_buttons) ||
+           !captured.controls.available || captured.controls.buttons!=buttons ||
+           captured.controls.triggers)return reject("conflict");
+        if(!on_rail(f))return reject("rail_binding");
+        if(captured.at<f.sampled_at || captured.at-f.sampled_at>150)return reject("poll_clock");
+        if(from_neutral) {
+            *this={};
+            control=static_cast<unsigned>(std::countr_zero(buttons));
+            const auto& key=presses.get(control).press;
+            if(key.at!=captured.at || key.buttons!=buttons || key.balance_episode)return reject("edge_origin");
+            sequence=key.sequence;
+        }
+        if(!sequence)return reject("no_edge");
+        if(!unclaimed())return;
+        if((1u<<control)!=buttons || (step && step!=f.physics_step))return reject("poll_changed");
+        step=f.physics_step;
+        if(seen.action.valid) {
+            if(seen.action!=f || expected_contacts)reject("poll_reversed");
+            return;
+        }
+        const auto trucks=seen.live.words[1]&0xc000u;
+        if(!trucks || trucks==f.contacts || (expected_contacts && expected_contacts!=trucks) ||
+           !seen.live.valid || seen.correlation.observed!=f ||
+           seen.correlation.mismatches!=skater_control::Correlation::contacts_changed)return reject("correlation");
+        expected_contacts=trucks;
+    }
+    void confirm(PhysicsStep& row) noexcept {
+        const auto history=physics_history.events();
+        if(!sequence || !step || history.empty() || !row.input.known)return reject("no_poll");
+        if(!unclaimed())return;
+        const auto& prior=history.back().frame;
+        const auto& next=row.frame;
+        const auto at=presses.get(control).press.at;
+        if(prior!=captured_binding || prior.physics_step!=step || next.physics_step!=step+1)
+            return reject("publication_step");
+        if(!on_rail(next) || next.owner!=prior.owner || next.owner_generation!=prior.owner_generation ||
+           next.state!=prior.state || next.mode!=prior.mode || next.stance_and_push!=prior.stance_and_push ||
+           next.action_generation!=prior.action_generation || next.mode_generation!=prior.mode_generation ||
+           next.selection_generation!=prior.selection_generation || next.selection_object!=prior.selection_object ||
+           next.flip_id!=prior.flip_id || next.airborne_episode!=prior.airborne_episode ||
+           next.air_departure!=prior.air_departure)return reject("publication_context");
+        if(next.sampled_at<row.input.at || next.sampled_at-prior.sampled_at>150 ||
+           row.input.at<at || next.sampled_at-at>150)return reject("publication_clock");
+        if(expected_contacts && (next.contacts!=expected_contacts ||
+           next.contact_generation!=prior.contact_generation+1))return reject("publication_contacts");
+        row.rail_input_at=at;
+        if(expected_contacts)row.rail_input_context=prior;
+        step=0;
+        expected_contacts=0;
+    }
+    void publish(PhysicsStep& row) noexcept {
+        confirm(row);
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(rail_sample.at) {
+            if(!rail_sample.reason)rail_sample.reason=row.rail_input_context.valid?"contact_confirmed":"correlated";
+            row.rail_input_probe=rail_sample;
+        }
+        rail_sample={};
+#endif
+    }
+} rail_button;
 // Keep physical provenance independent of projection. In particular, a held
 // mount, jump or shoulder must never gain a second meaning across a transition.
 constexpr auto offboard=game::build::v20260929::control_observation::offboard_state;
@@ -1241,6 +1360,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
+    rail_button.reset();
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
@@ -1539,6 +1659,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
        (interval.contacts.known && interval.contacts.count) ||
        (interval.publication.support.known && interval.publication.support.count)))
         redirect_armed=false;
+    rail_button.publish(interval);
     physics_history.record(interval,current.sampled_at);
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
@@ -1848,6 +1969,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
+    rail_button.reset();
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
@@ -3504,6 +3626,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     };
     (void)program->edges.direction(direction,digital.direction,emit);
     journal.qualify(digital.direction,projection,now);
+    const bool from_neutral=!previous.buttons;
     program->edges.buttons(previous,raw,emit);
     retired_rail_controls&=raw.buttons&previous.buttons;
     previous=raw;direction=digital.direction;physical_at=now;
@@ -3570,6 +3693,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
+    rail_button.poll(observed,from_neutral);
     const bool reserved_input=refresh_balance_input(observed.action,now);
     // Use the original physical journal, including direction, before
     // mask(). An ordinary Manual owns pressure but need not own Y.
