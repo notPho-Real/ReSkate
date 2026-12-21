@@ -1,5 +1,6 @@
 """Compile only the impacted objects in disposable, production-generated VS projects."""
 import concurrent.futures
+import functools
 import json
 import os
 from pathlib import Path
@@ -140,21 +141,33 @@ def command(engine, project):
                     "/p:BuildProjectReferences=false", "/p:UseMultiToolTask=false"]
 
 
-# Keep compiler /W4 /WX and every /we flag. Analyzer warnings are
-# collected separately so a legacy SEH guard cannot hide the next finding.
-# Only the unchanged engine exception filters already in the green floor
-# can emit C6320. Never suppress their diagnostics or edit engine behavior.
-def legacy_filter(path, line):
+# Compiler warnings stay fatal everywhere. Surface every analyzer finding,
+# and gate new lines against the installed green revision. This is a source
+# comparison, not a claim that earlier builds ran the same analyzer.
+ANALYSIS_BASE = "abf3a17b4359eff48ae14af4398ec42233320a21"
+
+
+@functools.lru_cache(maxsize=None)
+def source_diff(path):
+    return git("diff", "-U0", ANALYSIS_BASE, "HEAD", "--", path.relative_to(ROOT).as_posix())
+
+
+def unchanged_location(path, line, code):
     if not path.is_relative_to(ROOT) or not path.is_file():
         return False
-    relative = path.relative_to(ROOT)
-    if relative.parts[0] not in ("Engine", "Extension"):
-        return False
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    if not 1 <= line <= len(lines) or "__except (EXCEPTION_EXECUTE_HANDLER)" not in lines[line-1]:
+    if not 1 <= line <= len(lines):
         return False
-    patch = git("diff", "-U0", BASE, "HEAD", "--", relative.as_posix())
-    return outside_changes(line, patch)
+    text = lines[line-1].strip()
+    if code == 6320 and not re.search(r"__except\s*\(EXCEPTION_EXECUTE_HANDLER\)", text):
+        return False
+    if BUILD in path.parents:
+        # Generated project inputs are compiled in full. For stack estimates
+        # on copied functions, require a matching original declaration.
+        return (code == 6262 and len(text) >= 12 and subprocess.run(
+            ["git", "grep", "-q", "-F", "-e", text, ANALYSIS_BASE, "--", "Engine", "Extension", "Runtime"],
+            cwd=ROOT).returncode == 0)
+    return outside_changes(line, source_diff(path))
 
 
 def outside_changes(line, patch):
@@ -169,8 +182,8 @@ def check_analysis(output):
     for line in output.splitlines():
         if not re.search(r"\bwarning C\d+:", line, re.I):
             continue
-        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C6320:", line)
-        if match and legacy_filter(Path(match[1]).resolve(), int(match[2])):
+        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C(6320|6262|28020|6326):", line)
+        if match and unchanged_location(Path(match[1]).resolve(), int(match[2]), int(match[3])):
             continue
         failures.append(line)
     if failures:

@@ -762,7 +762,9 @@ void capture_repeat(const skater_control::Frame& current,std::uint64_t now,std::
             }
             repeat.used=true;
         } else if(repeat.count==2)accepted=repeat.hold.extend(now,repeat.id,native,true);
-        for(std::size_t i=1;i<repeat.queued;++i)repeat.pending[i-1]=repeat.pending[i];
+        // The FIFO has exactly two slots. Its only possible shift is 1 -> 0.
+        static_assert(std::tuple_size_v<decltype(repeat.pending)> == 2);
+        if(repeat.queued==2)repeat.pending[0]=repeat.pending[1];
         --repeat.queued;
         if(!accepted){repeat.queued=0;return;}
         ++repeat.count;++progress.requests;

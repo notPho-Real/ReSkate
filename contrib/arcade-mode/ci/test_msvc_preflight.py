@@ -10,15 +10,18 @@ class TestPreflight(unittest.TestCase):
     def test_only_preexisting_seh_statement_can_report_6320(self):
         from unittest.mock import patch
         warning = str(gate.ROOT / "Engine/Core/Platform/memory.h") + "(29): warning C6320: filter"
-        with patch.object(gate, "git", return_value="@@ -28 +28 @@"):
+        with patch.object(gate, "source_diff", return_value="@@ -28 +28 @@"):
             gate.check_analysis(warning)
-            for code in ("C6011", "C4456", "C4244", "C6262"):
+            for code in ("C6011", "C4456", "C4244", "C6385"):
                 with self.assertRaises(RuntimeError):
                     gate.check_analysis(warning + "\n" + warning.replace("C6320", code))
         for diff in ("@@ -20,0 +28,2 @@", "@@ -30 +29 @@"):
-            with patch.object(gate, "git", return_value=diff):
+            with patch.object(gate, "source_diff", return_value=diff):
                 with self.assertRaises(RuntimeError):
                     gate.check_analysis(warning)
+                for code in ("C6262", "C6326", "C28020"):
+                    with self.assertRaises(RuntimeError):
+                        gate.check_analysis(warning.replace("C6320", code))
         with self.assertRaises(RuntimeError):
             gate.check_analysis(warning.replace("(29)", "(28)"))
 

@@ -156,7 +156,7 @@ int main() {
     check(server_restore(bodiless) == bodiless, "a bodiless copy goes back to its layout pose by transform");
     check(inherit(unseen, bodiless) == bodiless, "a new claim takes over a bodiless copy still owed its restore");
     check(!client_claimable(bodiless), "a client replica without a body is never claimed");
-    check(bodiless != unseen, "bodiless is not mistaken for unread");
+    static_assert(bodiless != unseen, "bodiless is not mistaken for unread");
     check(body_motion(fixed) && body_motion(keyframed) && body_motion(dynamic), "the game's motions may be written to a body");
     check(!body_motion(bodiless) && !body_motion(unseen) && !body_motion(7), "only real motions are written to a body");
 
