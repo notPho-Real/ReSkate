@@ -7445,8 +7445,21 @@ void plugins_read_original_program_intervals() {
             assert(proof.buttons==0x4000 and proof.triggers==0 and proof.from_neutral)
             assert(proof.mismatches==384 and proof.live_contacts==0xc000)
             assert(proof.owner==nil and proof.selection_object==nil)
+            assert(proof.live_state==nil and proof.live_mode==nil and proof.live_stance_and_push==nil)
         )",R"("input.write","skater.control","input","skater.read")")});
         running(probe_host,"rail_evidence",probe_environment);
+        probe_environment.fake.input_step_result->rows[0].rail_input_probe={
+            "push_uncorrelated",1006,42,0,0,0,0,32,0x8000,false,true,0,1,64};
+        probe_host.apply({script("push_gap",R"(
+            local row=reskate.input.program_steps().rows[1]
+            local proof=row.rail_input_probe
+            assert(proof.reason=="push_uncorrelated" and proof.at==1006 and proof.step=="42")
+            assert(proof.live_state==0 and proof.live_mode==1 and proof.live_stance_and_push==64)
+            assert(proof.live_contacts==0x8000 and proof.mismatches==32)
+            assert(proof.press_at==0 and proof.sequence=="0" and not proof.from_neutral)
+            assert(proof.owner==nil and proof.selection_object==nil)
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(probe_host,"push_gap",probe_environment);
     }
 #endif
     {
@@ -7906,6 +7919,15 @@ void plugins_request_owned_air_motion() {
         assert(r.accepted==nil and r.banked==nil)
     )",permissions)});
     running(host,"submitted_motion",environment);
+    auto curve_receipt=receipt;
+    curve_receipt.state=Receipt::State::trajectory_submitted;
+    environment.fake.input_air_result=curve_receipt;
+    host.apply({script("trajectory_motion",request+R"(
+        local r=reskate.input.program_air_motion({operation="poll",ticket="9007199254740993"})
+        assert(r.status=="trajectory_submitted" and r.frame.step=="42")
+        assert(r.trajectory_velocity[2]==-2 and r.velocity==nil and r.banked==nil)
+    )",permissions)});
+    running(host,"trajectory_motion",environment);
     auto refused=receipt;
     refused.state=Receipt::State::refused;refused.reason="velocity_changed";
     environment.fake.input_air_result=refused;
@@ -7914,8 +7936,11 @@ void plugins_request_owned_air_motion() {
         assert(r.status=="refused" and r.reason=="velocity_changed")
     )",permissions)});
     running(host,"refused_motion",environment);
-    for(unsigned fault=0;fault<5;++fault) {
+    for(unsigned fault=0;fault<7;++fault) {
         auto bad=receipt;
+        if(fault==5 || fault==6)bad.state=Receipt::State::trajectory_submitted;
+        if(fault==5)bad.frame.valid=false;
+        if(fault==6)bad.velocity[0]=std::numeric_limits<float>::quiet_NaN();
         if(fault==0)bad.state=static_cast<Receipt::State>(99);
         if(fault==1)bad.sequence=0;
         if(fault==2)bad.frame.valid=false;

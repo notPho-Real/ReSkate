@@ -619,6 +619,11 @@ int steps(lua_State* L) {
             field_number(L,"buttons",probe.buttons);field_number(L,"triggers",probe.triggers);
             field_number(L,"mismatches",probe.mismatches);field_number(L,"live_contacts",probe.live_contacts);
             field_bool(L,"from_neutral",probe.from_neutral);
+            if(probe.push_gap) {
+                field_number(L,"live_state",probe.live_state);
+                field_number(L,"live_mode",probe.live_mode);
+                field_number(L,"live_stance_and_push",probe.live_stance_and_push);
+            }
             lua_setfield(L,-2,"rail_input_probe");
         }
 #endif
@@ -794,9 +799,10 @@ int air_motion(lua_State* L) {
     if(!receipt)return failed(L,"owned native motion is unavailable");
     using State=control_program::AirMotionReceipt::State;
     const auto state=static_cast<unsigned>(receipt->state);
-    constexpr const char* names[]{"none","pending","submitted","refused"};
+    constexpr const char* names[]{"none","pending","submitted","refused","trajectory_submitted"};
+    const bool trajectory_only=receipt->state==State::trajectory_submitted;
     if(state>=std::size(names) || (receipt->state!=State::none && !receipt->sequence) ||
-       (receipt->state==State::submitted && (!receipt->frame.valid ||
+       ((receipt->state==State::submitted || trajectory_only) && (!receipt->frame.valid ||
         !std::all_of(receipt->velocity.begin(),receipt->velocity.end(),
             [](float value){return std::isfinite(value) && std::abs(value)<1000;}))))
         return failed(L,"invalid native motion receipt");
@@ -812,7 +818,7 @@ int air_motion(lua_State* L) {
     for(unsigned axis=0;axis<3;++axis) {
         lua_pushnumber(L,receipt->velocity[axis]);lua_rawseti(L,-2,static_cast<int>(axis+1));
     }
-    lua_setfield(L,-2,"velocity");
+    lua_setfield(L,-2,trajectory_only?"trajectory_velocity":"velocity");
     return 1;
 }
 int contact_motion(lua_State* L) {

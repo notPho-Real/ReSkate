@@ -311,6 +311,8 @@ unsigned air_writer_calls{},air_writer_fault{};
 bool air_writer(const dingosdk::control_program::AirMotionExecution& execution,
         std::array<float,3>& applied) noexcept {
     ++air_writer_calls;
+    if(execution.request.control==16 || execution.request.control==17)
+        check(!execution.rail_trajectory,"native trigger retains physical body publication");
     check(execution.source.step==2 && execution.source.position==std::array{44.f,55.f,66.f},
         "native writer receives the retained original physical source");
     applied=execution.request.velocity;
@@ -6499,6 +6501,195 @@ int main(){
         }
         program::cancel_all();fixture::diagnostic_active=false;
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    // Identical empty input contexts can hide several different live
+    // mismatches. Inspect the first poll even if a later one is current.
+    for(unsigned gap_case=0;gap_case<9;++gap_case) {
+        setup_ground();
+        constexpr std::uint64_t probe_at=220000;
+        auto& binding=fixture::observed;
+        binding.sampled_at=probe_at;binding.flip_id=-1;
+        fixture::diagnostic_active=true;
+        auto& live=fixture::diagnostic_sample;
+        live={true,100,1,{0,0xc000}};
+        fixture::diagnostic_clock=probe_at;
+        auto pad=up;pad.left_y=31998;
+        check(program::configure("test",launch,probe_at).empty(),"push probe setup");
+        const auto probe_cursor=program::status("test")->physics_cursor;
+        program::observe(0,up,probe_at,true);
+        const auto poll_push=[&](unsigned elapsed) {
+            fixture::diagnostic_clock=probe_at+elapsed;
+            program::observe(0,pad,fixture::diagnostic_clock,true);
+            auto delivered=pad;
+            program::mask(0,delivered);
+            return (delivered.buttons&0x4000u)!=0;
+        };
+        check(!poll_push(1) && program::hold("test",program::Hold::push,true,probe_at+1).empty() &&
+            poll_push(2),"probe observes actual delivery");
+        const auto step_id=binding.physics_step;
+        using Corr=skater_control::Correlation;
+        unsigned expected=Corr::state_changed;
+        if(gap_case==1){live.crouch_mode=0;expected=Corr::mode_changed;}
+        else if(gap_case==2){live.words[1]=0;expected=Corr::contacts_changed;}
+        else if(gap_case==3){live.words[0]=0x20;expected=Corr::stance_changed;}
+        else if(gap_case==4){live.words[0]=0x40;expected=0;}
+        else if(gap_case==5){live.state=103;live.crouch_mode=2;expected|=Corr::mode_changed;}
+        else live.state=0;
+        if(gap_case==6)check(program::hold("test",program::Hold::push,false,probe_at+3).empty(),"release before probe");
+        if(gap_case==7)pad.right_y=-16000;
+        const auto missed=live;
+        check(poll_push(27)==(gap_case==4),"probe leaves output decisions unchanged");
+        if(gap_case<=3 || gap_case==5) {
+            live={true,100,1,{0,0xc000}};
+            check(!poll_push(29),"probe cannot renew or synthesize X");
+        }
+        if(gap_case==8)++binding.physics_step;
+        fixture::diagnostic_clock=probe_at+32;
+        fixture::step(probe_at+32,30);
+        const auto sampled=program::steps("test",probe_cursor,probe_at+32);
+        check(sampled && sampled->count==1,"push probe paired to original publication");
+        const auto& witness=sampled->rows[0].rail_input_probe;
+        if(gap_case==4 || gap_case>=6)check(!witness.reason,"no loss report for continuation, release, conflict or missed step");
+        else check(witness.reason && std::string_view(witness.reason)=="push_uncorrelated" &&
+            witness.push_gap && witness.at==probe_at+27 && witness.step==step_id && !witness.press_at &&
+            !witness.sequence && !witness.buttons && !witness.triggers && !witness.from_neutral &&
+            witness.mismatches==expected && witness.live_state==missed.state &&
+            witness.live_mode==missed.crouch_mode && witness.live_contacts==missed.words[1] &&
+            witness.live_stance_and_push==missed.words[0],"push probe keeps the first actual predicate failure");
+        fixture::diagnostic_clock=probe_at+65;
+        fixture::step(probe_at+65,30);
+        const auto after_probe=program::steps("test",sampled->cursor,probe_at+65);
+        check(after_probe && after_probe->count==1 && !after_probe->rows[0].rail_input_probe.reason,
+            "push probe is bounded to a single interval");
+        program::cancel_all();fixture::diagnostic_active=false;
+    }
+#endif
+    // FrameReader sees a support change just before the original physics step
+    // publishes it. The live read cannot grant a push or extend its deadline.
+    enum class PushGap { lift,finish,returning };
+    enum class PushFault { none, limit, no_native, release, expired, button, vertical, neutral, actor,
+        stance, mode, state, zero, mixed, unavailable, other_wheel, expired_recovery, missing_step, generation,
+        selection, changed_owner, changed_mode, changed_support, missed_mask, late_recovery,
+        pulse, withdrawn, contact_generation, count };
+    for(const auto phase:{PushGap::lift,PushGap::finish,PushGap::returning})
+    for(const unsigned wheel:{0x4000u,0x8000u})
+    for(unsigned fc=0;fc<static_cast<unsigned>(PushFault::count);++fc) {
+        const auto fault=static_cast<PushFault>(fc);
+        const bool positive=fault==PushFault::none || fault==PushFault::limit;
+        if((fault==PushFault::limit || fault==PushFault::late_recovery || fault==PushFault::expired_recovery) &&
+           phase!=PushGap::returning)continue;
+        setup_ground();
+        constexpr std::uint64_t start=217000;
+        auto& f=fixture::observed;
+        f.flip_id=-1;f.sampled_at=start;
+        const unsigned stance=wheel==0x4000u?0x20u:0u;
+        f.stance_and_push=stance;
+        fixture::diagnostic_active=true;
+        auto& sample=fixture::diagnostic_sample;
+        sample={true,100,1,{stance,0xc000}};
+        auto pad=up;
+        pad.left_y=31998;
+        const auto clock_at=[&](unsigned ms){
+            fixture::diagnostic_clock=start+ms;
+            return fixture::diagnostic_clock;
+        };
+        const auto observe_pad=[&](unsigned ms){program::observe(0,pad,clock_at(ms),true);};
+        const auto emit=[&]() {
+            auto out=pad;
+            program::mask(0,out);
+            return (out.buttons&0x4000u)!=0;
+        };
+        const auto publish_push=[&](unsigned ms,unsigned flags,unsigned support) {
+            if(f.stance_and_push!=flags)++f.action_generation;
+            if(f.contacts!=support)++f.contact_generation;
+            sample.words[0]=f.stance_and_push=flags;
+            sample.words[1]=f.contacts=support;
+            fixture::step(clock_at(ms),30);
+        };
+        check(program::configure("test",launch,clock_at(0)).empty(),"push support fixture configures");
+        program::observe(0,up,start,true);
+        if(fault!=PushFault::no_native) {
+            observe_pad(1);
+            check(program::hold("test",program::Hold::push,true,start+1).empty() && emit(),"original delivered push");
+        }
+        publish_push(32,stance|0x40u,phase==PushGap::lift?0xc000u:wheel);
+        if(phase==PushGap::returning) {
+            publish_push(65,stance,wheel);
+            publish_push(98,stance,wheel);
+            publish_push(132,stance,wheel);
+        }
+        const unsigned anchor=fault==PushFault::limit?199:fault==PushFault::expired_recovery?206:
+            fault==PushFault::late_recovery?200:phase==PushGap::returning?132:32;
+        if(anchor>132)publish_push(anchor,stance,wheel);
+        observe_pad(anchor+1);
+        check(program::hold("test",program::Hold::push,true,start+anchor+1).empty() && emit(),"valid push before transition");
+        sample.words[0]=phase==PushGap::lift?stance|0x40u:stance;
+        sample.words[1]=phase==PushGap::returning?0xc000u:wheel;
+        switch(fault) {
+        case PushFault::release:program::hold("test",program::Hold::push,false,clock_at(anchor+2));break;
+        case PushFault::button:pad.buttons=0x2000;break;
+        case PushFault::vertical:pad.left_y=26000;break;
+        case PushFault::neutral:pad.left_y=0;break;
+        case PushFault::actor:fixture::gesture_permitted=false;break;
+        case PushFault::stance:sample.words[0]^=0x20u;break;
+        case PushFault::mode:sample.crouch_mode=2;break;
+        case PushFault::state:sample.state=103;break;
+        case PushFault::zero:sample.words[1]=0;break;
+        case PushFault::mixed:
+            if(phase==PushGap::finish)sample.words[1]=0xc000u;
+            else sample.words[0]^=0x40u;
+            break;
+        case PushFault::unavailable:sample.valid=false;break;
+        case PushFault::other_wheel:
+            if(phase==PushGap::lift)sample.words[0]^=0x20u;
+            else sample.words[1]=wheel^0xc000u;
+            break;
+        default:break;
+        }
+        const bool bridge=positive || fault>=PushFault::missing_step;
+        if(bridge) {
+            const auto early=program::press("test",12,0,false,clock_at(anchor+25));
+            check(early && !early->current.valid && early->push_lease_owner==f.owner_generation,
+                "a bounded native wheel transition retains only the original push lease");
+        }
+        observe_pad(anchor+(fault==PushFault::expired?101:27));
+        const auto gap_x=program::press("test",14,0,false,fixture::diagnostic_clock);
+        check(!gap_x || (!gap_x->sequence && !gap_x->push_lease_owner),"no synthetic X press or unrelated witness");
+        if(fault!=PushFault::missed_mask)check(emit()==bridge,"only verified support transitions retain X");
+        if(bridge) {
+            const auto pending=program::press("test",12,0,false,clock_at(anchor+28));
+            check(pending && !pending->capture.origin.valid && !pending->capture.push_permitted &&
+                !pending->current.valid && pending->push_lease_owner==f.owner_generation,"no new action from early live support");
+            check(!program::hold("test",program::Hold::push,true,clock_at(anchor+29)).empty(),"no renewal while uncorrelated");
+            if(fault==PushFault::pulse) {
+                // A second early poll contradicts the pending wheel, then
+                // restores it before the next publication. Retire it once.
+                const auto previous_wheel=sample.words[1];
+                sample.words[1]=wheel^0xc000u;
+                observe_pad(anchor+30);
+                check(!emit(),"a different live wheel ends the bridge");
+                sample.words[1]=previous_wheel;
+            }
+            if(fault==PushFault::withdrawn)program::hold("test",program::Hold::push,false,clock_at(anchor+30));
+            if(fault==PushFault::contact_generation)++f.contact_generation;
+            if(fault==PushFault::missing_step)++f.physics_step;
+            if(fault==PushFault::generation)++f.action_generation;
+            if(fault==PushFault::selection)++f.selection_generation;
+            if(fault==PushFault::changed_owner)++f.owner_generation;
+            if(fault==PushFault::changed_mode)++f.mode_generation;
+            if(fault==PushFault::changed_support)sample.words[1]=wheel^0xc000u;
+            publish_push(anchor+33,sample.words[0],sample.words[1]);
+            const auto updated=program::press("test",12,0,false,clock_at(anchor+34));
+            if(positive)
+                check(updated && updated->current.valid && updated->push_lease_owner==f.owner_generation,
+                    "only the adjacent publication confirms the pending transition");
+            observe_pad(anchor+35);
+            check(emit()==positive,"reject reordered, different, or undelivered support");
+            observe_pad(anchor+101);
+            check(!emit(),"support never extends the original push deadline");
+        }
+        fixture::gesture_permitted=true;fixture::diagnostic_active=false;program::cancel_all();
+    }
     // A script read, native publication and pad mask can race in either order.
     // Only a live previously delivered lease gets a read-only owner token.
     for(const auto hz:{30u,60u,120u})for(unsigned stage_index=0;stage_index<9;++stage_index) {
@@ -8566,7 +8757,7 @@ int main(){
         return value;
     };
     // Same rule that holds the native stick. The journal grants no second claim.
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<24;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<26;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
         fixture::observed.flip_id=-1;
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
@@ -8622,8 +8813,23 @@ int main(){
             if(fault==23)program::observe(0,neutral,when,true);
         }
         const auto prior_writes=air_writer_calls;
-        program::execute_air_motion(3,when,air_writer);program::execute_air_motion(3,when+1,air_writer);
-        check(air_writer_calls==prior_writes+((fault==0 || fault==19 || fault==20)?1u:0u),"one write only while the same Y still owns the approach");
+        const auto approach_writer=[](const program::AirMotionExecution& candidate,std::array<float,3>& applied) noexcept {
+            check(candidate.rail_trajectory && candidate.request.control==15 && !candidate.redirect &&
+                !candidate.request.face.lip,"only the owned rail press submits a trajectory without body writes");
+            return air_writer(candidate,applied);
+        };
+        air_writer_fault=fault==24?1u:fault==25?2u:0u;
+        program::execute_air_motion(3,when,approach_writer);program::execute_air_motion(3,when+1,approach_writer);
+        air_writer_fault=0;
+        const bool sent=fault==0 || fault==19 || fault==20;
+        check(air_writer_calls==prior_writes+((sent || fault>=24)?1u:0u),"one write only while the same Y still owns the approach");
+        if(refusal.empty()) {
+            const auto result=program::air_motion_receipt("approach");
+            const auto expected=sent?program::AirMotionReceipt::State::trajectory_submitted:
+                program::AirMotionReceipt::State::refused;
+            check(result && result->state==expected && result->sequence==edge->sequence &&
+                (!sent || result->velocity==request.velocity),"trajectory receipt never implies physical publication");
+        }
         if(!fault) {
             check(program::rail_entry(fixture::rider,117).decision==program::RailEntryDecision::allow &&
                 !program::queue_air_motion("approach",request,117).empty(),"correction spends no second press and leaves selection native");

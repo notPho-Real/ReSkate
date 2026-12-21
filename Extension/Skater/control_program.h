@@ -192,6 +192,9 @@ struct PhysicsStep {
         std::uint64_t at{},step{},press_at{},sequence{};
         unsigned buttons{},triggers{},mismatches{},live_contacts{};
         bool from_neutral{};
+        // Set only for a successfully read but uncorrelated push poll.
+        bool push_gap{};
+        unsigned live_state{},live_mode{},live_stance_and_push{};
     } rail_input_probe{};
 #endif
     std::uint64_t air_grab_sequence{}; // Original control edge of this exact evaluated actor.
@@ -362,7 +365,9 @@ bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
     PitchPass pass,PitchWriter writer,void* user,PitchTrace* trace=nullptr) noexcept;
 struct AirMotionReceipt {
-    enum class State { none,pending,submitted,refused };
+    // Only submitted certifies body publication. trajectory_submitted
+    // carries the bounded AIR query velocity and no body-write claim.
+    enum class State { none,pending,submitted,refused,trajectory_submitted };
     State state{};
     std::uint64_t sequence{},at{};
     skater_control::Frame frame{};
@@ -419,6 +424,7 @@ struct AirMotionExecution {
     std::uint64_t queue_ordinal{};
 #endif
     float lane_delta{}; // Signed perpendicular component of a single neutral drift trim.
+    bool rail_trajectory{}; // Native-only delivery choice for an authorized Y approach.
 };
 #if defined(DINGOSDK_DEV_TOOLS)
 namespace phase_trace {

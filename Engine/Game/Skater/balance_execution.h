@@ -104,6 +104,7 @@ public:
         turn_link_.orientation=frame.orientation;
         // One press must not maintain stick pressure indefinitely in state 101.
         turn_link_.limit_native_duration=true;
+        pivot_coasting_=false;
         (void)episode_.begin_pivot(now,frame,motion_,now);
         return true;
     }
@@ -153,7 +154,8 @@ public:
         auto value=turn_.sample(now,permitted && same_owner(frame) && pending_turn(frame,now)!=0);
         // Native return can precede the recipe's held lateral endpoint.
         // Finish neutral on LS while preserving the original Manual pressure.
-        if(turn_link_.returned_at)value.left_x=value.left_y=0;
+        if(turn_link_.returned_at || (pivot_coasting_ && value.phase==RevertPhase::settle))
+            value.left_x=value.left_y=0;
         return value;
     }
     bool balance_turn_active() const noexcept {return turn_link_.direction!=0;}
@@ -194,7 +196,19 @@ public:
             if(!advance_switch(frame))stop();
         }
         (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300);
+        const float prior_angle=episode_.pivot_evidence().board_radians;
         episode_.observe_pivot(frame,motion,pending_turn(frame,frame.sampled_at));
+        // Stop holding the lateral endpoint when the last measured step
+        // projects the board through a half-turn. Keep the original sweep,
+        // RS pressure and return proof. Never reapply LS on a slower sample.
+        const auto& pivot=episode_.pivot_evidence();
+        if(frame.state==101 && turn_link_.native_started && pivot.transition==turn_link_.started &&
+           pivot.status==BalanceEpisode::PivotStatus::tracking) {
+            constexpr float half_turn=3.14159265358979323846f;
+            const float delta=pivot.board_radians-prior_angle;
+            if(pivot.board_radians*delta>0 && pivot.board_radians*pivot.body_radians>0 &&
+               std::abs(pivot.board_radians+delta)>=half_turn)pivot_coasting_=true;
+        }
         if(episode_.ended())stop();
         const auto admitted=admission_.sample(frame.sampled_at,frame,frame.valid,input_.busy());
         episode_.admit(frame,admitted);
@@ -421,6 +435,6 @@ private:
     Frame origin_{};
     int direction_{};
     std::uint64_t at_{},sequence_{};
-    bool pending_{},delivered_{},neutral_pending_{};
+    bool pending_{},delivered_{},neutral_pending_{},pivot_coasting_{};
 };
 }

@@ -312,6 +312,65 @@ int main() {
             "a single continuous acquisition clock and fresh delivery cover both phases");
     }
 
+    // Exercise the actual Manual/Pivot owner. Only the held endpoint can
+    // release early. Measured angles are synthetic, with no implied catch.
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})
+    for(int sign:{-1,1})for(unsigned fault=0;fault<7;++fault) {
+        Native native;native.hz=hz;
+        BalanceExecution execution({1200,700,500});
+        const auto truck=direction<0?0x4000u:0x8000u;
+        auto frame=native.step(100);
+        check(execution.request(frame,direction,100,5,100),"endpoint Manual setup");
+        auto deliver=[&] {
+            const auto at=frame.sampled_at;
+            const auto pressure=execution.output(frame,at,true,false,false);
+            const auto turn=execution.turn_output(frame,at,true);
+            execution.delivered(frame,at,pressure,turn.owns_sticks?turn.right_x:0,
+                turn.owns_sticks?turn.right_y:pressure.y);
+            return turn;
+        };
+        const auto forward=[&](float degrees) {
+            const float angle=static_cast<float>(sign)*degrees*.01745329252f;
+            return std::array<float,3>{std::sin(angle),0,std::cos(angle)};
+        };
+        const auto publish=[&](std::uint64_t at,unsigned state,float board,float body,bool valid) {
+            frame=native.step(at,state,truck);
+            frame.orientation={true,false};
+            execution.observe(frame,{valid,frame.owner,frame.owner_generation,frame.physics_step,
+                at,forward(board),forward(body)});
+        };
+        deliver();publish(133,100,0,0,true);deliver();
+        const auto side=sign<0?RevertSide::backside:RevertSide::frontside;
+        check(execution.start_turn(frame,side,10,133,133),"endpoint accepted Manual Pivot");
+        check(deliver().owns_sticks,"endpoint setup owns sticks");
+        for(unsigned i=1;i<=hz/2;++i) {
+            const auto elapsed=i*1000/hz;
+            const bool last=i==hz/2;
+            const float progress=static_cast<float>(i)/static_cast<float>(hz/2-1);
+            const float board=last?(fault==1?164.f:fault==2?145.f:fault==5?177.f:168.f):
+                (fault==5?165.f:152.f)*progress;
+            const float body=board*(fault==3?-.55f:.55f);
+            publish(133+elapsed,elapsed<120?100u:101u,board,body,!(last && fault==4));
+            const auto turn=deliver();
+            check(turn.owns_sticks && !turn.right_x && turn.right_y==direction*20000,
+                  "endpoint retains original Manual lease");
+            const bool coast=last && (fault==0 || fault==5 || fault==6);
+            check((!turn.left_x && !turn.left_y)==coast,
+                  "only a corroborated half-turn projection releases lateral pressure");
+            if(coast)check(turn.phase==RevertPhase::settle &&
+                          execution.receipt(frame.sampled_at).turn.status==BalanceEpisode::PivotStatus::tracking,
+                          "endpoint release cannot establish Pivot evidence");
+        }
+        if(fault==0 || fault==6) {
+            publish(666,101,169.f,98.f,fault==0);
+            const auto turn=deliver();
+            check(turn.owns_sticks && !turn.left_x && !turn.left_y && turn.right_y==direction*20000,
+                "lower speed or motion loss cannot reapply lateral steering");
+            execution.stop();
+            check(!execution.turn_output(frame,666,true).owns_sticks,"revocation still cancels the endpoint");
+        }
+    }
+
     // Reproduce two short turns and then a 5,532 ms state 101 interval
     // with one RT tap per turn and no repeated press or Casper input.
     // Supply synthetic board/body orientations to test independent completion.

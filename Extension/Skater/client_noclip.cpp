@@ -2588,11 +2588,25 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
 #if defined(DINGOSDK_DEV_TOOLS)
         curve_observation.submitted=true;
 #endif
-        execution.refusal="body_publication";
+        execution.refusal=execution.rail_trajectory?"trajectory_verification":"body_publication";
         reader.verify();
         NoBailSkater after{};
         source_require(no_bail_skater(after) && after==owner && GetTickCount64()<execution.request.valid_until,
             "Native flight ownership changed before body publication.");
+        // AIR owns collision selection and rig drive on a held Y approach.
+        // A parallel kick of all bodies moves the deck ahead of that drive
+        // for one interval and is followed by an opposing velocity change.
+        // Keep the same staging, source, authority and deadline checks.
+        if(execution.rail_trajectory) {
+            applied=rebased.velocity;
+#if defined(DINGOSDK_DEV_TOOLS)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE Y trajectory sequence={} owner={} step={} trajectory_velocity={}/{}/{} body_published=false",
+                execution.request.sequence,execution.frame.owner_generation,execution.frame.physics_step,
+                applied[0],applied[1],applied[2]);
+#endif
+            return true;
+        }
         native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
             [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
 #if defined(DINGOSDK_DEV_TOOLS)

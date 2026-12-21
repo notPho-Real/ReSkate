@@ -108,6 +108,14 @@ projection and applied velocity. `submitted` means the native AIR setter and
 body publications completed. It does not prove solver adoption or gameplay
 success. Partial publication is refused and never retried automatically.
 
+A configured control 15 rail approach has one distinct terminal state,
+`trajectory_submitted`. The authenticated AIR setter accepted the bounded
+query and the post-submit check passed. The receipt carries the query vector
+in `trajectory_velocity` and omits `velocity`. No direct body velocity was
+published. Native AIR retains selection, collision response and drive.
+Only subsequent physical observations can establish a catch. All original
+input, clearance, expiry and one-attempt checks still apply.
+
 Passing nil cancels pending work for this caller. Replacing/cancelling the query,
 reconfiguring/releasing the input program, losing gameplay input or changing the
 native owner also withdraws authority. The input claim is never restored.
