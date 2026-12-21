@@ -1,5 +1,6 @@
 #include "control_program.h"
 #include "rail_entry.h"
+#include "ground_transfer.h"
 #include "grind_target.h"
 #include "landing_rollout.h"
 #include "landing_redirect.h"
@@ -156,6 +157,7 @@ void reset_resistance() noexcept {
     resistance_lease={};resistance_budget.reset();resistance_previous={};resistance_material=0;
 }
 Capture captured{};
+GroundTransfer transfer_trial{};
 skater_control::Frame captured_binding{};
 // Same original capture as the output packet; never repoll older native history in mask().
 bool captured_push_contact{},captured_switch_contact{};
@@ -1047,6 +1049,25 @@ bool supported_approach(std::uint64_t now) noexcept {
         intent.controller==definition.controller && intent.session==session &&
         intent.owner_generation==rider_generation;
 }
+bool ground_transfer_now(std::uint64_t poll_at) noexcept {
+    if(!transfer_trial.offer.sequence || !program || !program->definition.rail_entry ||
+       program->definition.rail_entry->control!=15)return false;
+    const auto rows=physics_history.events();
+    const auto& f=captured_binding;
+    if(rows.size()<2 || !f.valid || f!=captured.origin || rows.back().frame!=f ||
+       !captured.controls.available || captured.pad.buttons!=0x8000u ||
+       captured.controls.buttons!=captured.pad.buttons || captured.controls.triggers ||
+       captured.controls.direction || !supported_approach(poll_at))return false;
+    const auto& before=rows[rows.size()-2].frame;
+    const auto& row=rows.back();
+    if(!before.valid || before.physics_step!=transfer_trial.offer.step ||
+       before.owner!=f.owner || before.owner_generation!=f.owner_generation ||
+       before.mode_generation!=f.mode_generation || before.action_generation!=f.action_generation ||
+       before.state!=100 || before.airborne || before.rail_family || !row.motion.known ||
+       !row.contacts.known || row.contacts.publication==rows[rows.size()-2].contacts.publication)return false;
+    return transfer_trial.pulse(rail_entry(rider,poll_at),poll_at,before.sampled_at,
+        f.sampled_at,row.contacts,row.motion.velocity);
+}
 bool balance_conflict(std::uint64_t deliver=0) noexcept {
     if(!balance || !program->definition.balance)return false;
     const auto& policy=*program->definition.balance;
@@ -1404,6 +1425,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
+    transfer_trial={};
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
     rail_button.reset();
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
@@ -3570,6 +3592,22 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
     return next;
 }
 }
+void note_ground_edge(const NoBailSkater& owner,const RailEntrySnapshot& offer,std::uint64_t now,
+                      std::array<float,3> a,std::array<float,3> b) noexcept {
+    std::unique_lock lock(mutex,std::try_to_lock);
+    if(!lock || !program || !balance || rider!=owner || session!=offer.session ||
+       rider_generation!=offer.owner_generation || offer.controller!=program->definition.controller ||
+       !GroundTransfer::allowed(offer) || !supported_approach(now) ||
+       offer.at!=physical_at || offer.step!=captured_binding.physics_step ||
+       offer.sequence!=rail_entry(rider,now).sequence)return;
+    // A later gather during the spent step must not replace the proof
+    // used by repeat reads. Poll identity and release are rechecked in mask.
+    if(transfer_trial.spent_session==offer.session && transfer_trial.spent_press==offer.sequence &&
+       transfer_trial.spent_step==offer.step)return;
+    transfer_trial.offer=offer;transfer_trial.observed=now;
+    transfer_trial.a=a;transfer_trial.b=b;
+}
+
 RailEntrySnapshot rail_entry(const NoBailSkater& owner,std::uint64_t now) noexcept {
     return entry_publication.read(owner,now);
 }
@@ -4219,6 +4257,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         }
         if(value.owns_stick) {
             output.right_x=0;output.right_y=value.y;
+            if(value.y==-20000 && ground_transfer_now(physical_at))output.right_y=0;
             balance_delivery=value;
         }
         const auto turn=balance->turn_output(balance_frame,physical_at,actor::permits_gesture(session,rider));

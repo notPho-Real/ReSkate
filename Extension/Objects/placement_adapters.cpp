@@ -516,6 +516,12 @@ std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, st
                 ++offer.sampled;
             }
         }
+        // Lab only. Reuse the exact segment sampled at the evaluator.
+        if (!empty && live.count == 1 && offer.sampled == 1 && offer.edges[0].known &&
+            live.policy.state == 100 && live.policy.decision == control_program::RailEntryDecision::allow &&
+            candidate::matched_approach(gathered, live) && !multiplayer_session_active())
+            control_program::note_ground_edge(live.owner, live.policy, live.at,
+                                              offer.edges[0].from, offer.edges[0].to);
         rail_probe::candidate(live.owner, false, live.count, live.pair, empty, live.policy, &offer);
     }
 #endif

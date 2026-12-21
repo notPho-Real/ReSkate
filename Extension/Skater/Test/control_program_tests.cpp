@@ -7440,7 +7440,7 @@ int main(){
     }
     // A caller-declared supported branch reserves only its original terminal
     // while Luau claims the pair. A separate rail intent may keep an existing support live.
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<26;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<32;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         // 15 nose, 16 legacy, 17 A conflict, 18 RT conflict, 19 directed, 20 attachment.
         // 21 rebound, 22 held contact race, 23 fresh race, 24 stance race, 25 unsupported origin.
@@ -7460,6 +7460,10 @@ int main(){
         controlled.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
         controlled.balance_input=program::BalanceInputPolicy{14,15,300,0x31330};
         if(fault!=16)controlled.rail_entry=program::RailEntryPolicy{15,0x37030};
+        if(fault>=26) {
+            controlled.observe_contacts=controlled.observe_motion=true;
+            contact_fixture::value={};
+        }
         auto broad=definition().rules[0];broad.action=program::Action::kickflip;
         broad.pattern.required_tags=2;broad.pattern.forbidden_tags=8;broad.pattern.count=1;broad.pattern.window_ms=300;
         broad.pattern.steps[0]={input::ControlSource::buttons,14,input::ControlEdge::press};
@@ -7513,6 +7517,47 @@ int main(){
         if(fault==0 || fault==2)check(program::rail_entry(fixture::rider,base+23).decision==
             (fault==0?program::RailEntryDecision::deny:program::RailEntryDecision::allow),
             "Casper reservation wins while standalone Manual Y can authorize an entry");
+        if(fault>=26) {
+            // A real program, real consumed packet and modeled single rail edge.
+            // 26 top, 27 end, 28 early release, 29 stale contact, 30 foreign owner, 31 contact before offer.
+            const auto saved_motion=fixture::motion_velocity;
+            fixture::motion_velocity={0,0,6};
+            auto client=fixture::rider;
+            if(fault==30)++client.core;
+            const auto offer=program::rail_entry(fixture::rider,base+23);
+            check(offer.decision==program::RailEntryDecision::allow && masked.right_y==-20000,
+                "a candidate alone must preserve Manual pressure");
+            program::note_ground_edge(client,offer,base+24,{11,22,31},{11,22,35});
+            auto& hit=contact_fixture::value;
+            hit.known=true;hit.publication=123;hit.state=hit.state_after=100;
+            hit.seconds=1.f/static_cast<float>(hz);
+            hit.sampled_at=base+(fault==29?17:fault==31?23:25);hit.count=1;
+            hit.contacts[0].point={11,22,33};hit.contacts[0].normal={0,1,0};
+            hit.contacts[0].identity_valid=hit.contacts[0].static_body=true;hit.contacts[0].bone=8;
+            if(fault==27)hit.contacts[0].normal={0,0,-1};
+            const auto packet=fault==28?up:y;
+            fixture::step(base+26,hz);program::observe(0,packet,base+27,true);
+            masked=packet;program::mask(0,masked);
+            check(masked.right_y==(fault==26?0:-20000) && program::status("test")->balance.holding,
+                "only current top contact under live Y may yield the rear stick");
+            if(fault==26) {
+                program::observe(0,packet,base+28,true);masked=packet;program::mask(0,masked);
+                check(!masked.right_y,"same step before a later offer stays neutral");
+            }
+            ++hit.publication;hit.sampled_at=base+30;
+            program::note_ground_edge(client,program::rail_entry(fixture::rider,base+28),base+28,
+                {11,22,31},{11,22,35});
+            if(fault==26) {
+                program::observe(0,packet,base+29,true);masked=packet;program::mask(0,masked);
+                check(!masked.right_y,"same step after a later offer stays neutral");
+            }
+            fixture::step(base+32,hz);program::observe(0,packet,base+33,true);
+            masked=packet;program::mask(0,masked);
+            check(masked.right_y==((fault==29 || fault==31)?0:-20000),"only a first fresh contact can yield during a held approach");
+            contact_fixture::value={};fixture::motion_velocity=saved_motion;
+            program::release("test");
+            continue;
+        }
         if(fault==2 || nose || (fault>=19 && fault<=22)) {
             const int expected=nose?20000:-20000;
             check(program::status("test")->balance.holding && masked.right_y==expected && !(masked.buttons&0x8000u),

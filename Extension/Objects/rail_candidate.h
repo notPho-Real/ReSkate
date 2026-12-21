@@ -43,7 +43,7 @@ inline bool attached_or_unknown(const Observation& sample) noexcept {
             return true;
     return false;
 }
-inline bool withhold(const Observation& gathered, const Observation& current) noexcept {
+inline bool matched_approach(const Observation& gathered, const Observation& current) noexcept {
     if (!gathered.matches_owner() || !current.matches_owner() || gathered.owner != current.owner ||
         gathered.world != current.world || gathered.pair != current.pair ||
         gathered.cache != current.cache || gathered.receiver != current.receiver ||
@@ -62,6 +62,11 @@ inline bool withhold(const Observation& gathered, const Observation& current) no
     if (!approaching(current.state, current.family) || gathered.actor != current.actor ||
         gathered.actor_table != current.actor_table || attached_or_unknown(current))
         return false;
+    return true;
+}
+inline bool withhold(const Observation& gathered, const Observation& current) noexcept {
+    if (!matched_approach(gathered, current)) return false;
+    const auto& live = current.policy;
     // Allow a fresh press between the gather and its consumer. A stale poll
     // for the same configured owner cannot grant a new catch.
     return live.decision != RailEntryDecision::allow || !live.sequence || !live.at;
