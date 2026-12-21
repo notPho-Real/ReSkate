@@ -770,8 +770,11 @@ std::pair<std::uint32_t, std::string> player_role(Session &s, std::uint64_t send
         if (const auto mark = identity_tag(sender, local ? own_tag_choice() : tag_choice(*peer))) return mark_role(*mark);
     // On a dedicated server: the tag the player's role there gives them, in its colour.
     if (dedicated) {
-        const auto &worn = local ? s.own_tag : peer ? peer->member.tag : std::string{};
-        if (!worn.empty()) return {(local ? s.own_tag_color : peer->member.tag_color) | 0xff000000U, worn};
+        if (local) {
+            if (!s.own_tag.empty()) return {s.own_tag_color | 0xff000000U, s.own_tag};
+        } else if (peer && !peer->member.tag.empty()) {
+            return {peer->member.tag_color | 0xff000000U, peer->member.tag};
+        }
     }
     if (!dedicated && (local ? s.mode == Mode::host : sender == s.host_id)) return {nametag_host, "Host"};
     if (!local && vouched) {

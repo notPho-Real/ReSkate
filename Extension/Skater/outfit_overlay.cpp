@@ -16,6 +16,7 @@
 #include <bit>
 #include <cmath>
 #include <set>
+#include <stdexcept>
 #include <format>
 #include <map>
 #include <optional>
@@ -171,7 +172,7 @@ void add_category(const SkaterItems& m, std::uintptr_t asset, std::uintptr_t wan
     for (std::size_t i = 0; i < count; ++i)
         if ((m.ptr(old, i * 8) & ~std::uintptr_t{4}) == wanted) return;
     auto* block = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 16 + (count + 1) * 8, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    SkaterItems::check(block != nullptr, "No memory for the item's categories.");
+    if (!block) throw std::runtime_error("No memory for the item's categories.");
     const auto elements = reinterpret_cast<std::uintptr_t>(block + 16);
     const std::uint32_t n = static_cast<std::uint32_t>(count + 1);
     std::memcpy(block + 12, &n, 4);

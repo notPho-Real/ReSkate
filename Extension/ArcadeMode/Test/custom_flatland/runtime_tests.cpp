@@ -413,7 +413,8 @@ void fresh_entry_seed(){
     check(player.clip==entry && player.ticket==ticket,"an active entry cannot be reseeded mid-playback");
     r.hold();
     r.poll(0x4000);r.poll(0);r.poll(0x8000);r.tick();
-    check(player.clip!=entry && player.clip->frame(player.clip->times.size()-1)[10].rotation==settled,
+    check(player.clip && player.clip!=entry && !player.clip->times.empty() &&
+        player.clip->frame(player.clip->times.size()-1)[10].rotation==settled,
         "the direct exit recovers the same newly planted native pose");
 }
 void rejected_entry_seed(){

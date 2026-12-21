@@ -449,11 +449,7 @@ bool read_constant(std::uintptr_t at, float &value) noexcept {
 bool write_constant(std::uintptr_t at, float value) noexcept {
     DWORD old{};
     if (!VirtualProtect(reinterpret_cast<void *>(at), sizeof(float), PAGE_EXECUTE_READWRITE, &old)) return false;
-    bool done = false;
-    __try {
-        *reinterpret_cast<float *>(at) = value;
-        done = true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    const bool done = keep_floats(&value, reinterpret_cast<float *>(at), 1);
     DWORD again{};
     VirtualProtect(reinterpret_cast<void *>(at), sizeof(float), old, &again);
     FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(at), sizeof(float));
@@ -506,11 +502,7 @@ bool set_foot_speed_cap(float metres_per_second) noexcept {
     DWORD old{};
     const auto at = base + foot_speed_cap;
     if (!VirtualProtect(reinterpret_cast<void *>(at), sizeof(float), PAGE_READWRITE, &old)) return false;
-    bool done = false;
-    __try {
-        *reinterpret_cast<float *>(at) = metres_per_second;
-        done = true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    const bool done = keep_floats(&metres_per_second, reinterpret_cast<float *>(at), 1);
     DWORD again{};
     VirtualProtect(reinterpret_cast<void *>(at), sizeof(float), old, &again);
     if (done) cap_now.store(metres_per_second, std::memory_order_relaxed);

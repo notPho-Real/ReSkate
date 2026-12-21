@@ -174,7 +174,10 @@ SteamTransport::~SteamTransport() {
     stop();
     Impl::bus.erase(impl_->state.local_id);
 }
-bool SteamTransport::open() { return impl_->state.ready = true; }
+bool SteamTransport::open() {
+    impl_->state.ready = true;
+    return true;
+}
 bool SteamTransport::host(unsigned capacity) {
     stop();
     open();
@@ -805,7 +808,8 @@ void role_checks() {
     // a roster alone, which a host fills as it likes, gives nobody a badge.
     const Role developer{nametag_developer, "Dev"};
     auto *seen = find_peer(first, id(second));
-    check(seen && seen->direct_ready && player_role(first, id(second), false) == developer &&
+    if (!seen) throw std::runtime_error("The guest has no peer for the developer");
+    check(seen->direct_ready && player_role(first, id(second), false) == developer &&
               player_role(third, id(second), false) == developer,
           "Guests connected to a developer do not see them as one");
     seen->direct_ready = false;
