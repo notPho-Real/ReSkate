@@ -203,6 +203,8 @@ struct PhysicsStep {
     // when the adjacent rail publication confirms a live truck change.
     std::uint64_t rail_input_at{};
     skater_control::Frame rail_input_context{};
+    // Ordered X transitions hidden within this step. Zero terminates a short batch.
+    std::array<std::uint64_t,4> rail_x_edges{};
 };
 struct StepPage {
     enum class State { baseline,ready,reset,ahead };

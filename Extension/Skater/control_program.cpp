@@ -341,6 +341,98 @@ struct RailButtonObservation {
 #endif
     }
 } rail_button;
+
+// A snapshot cannot distinguish X-up-X from an uninterrupted hold. Preserve
+// only original X edges between adjacent, stable rail publications. Claims
+// still belong to the physical journal. A bad poll poisons this interval.
+struct RailXWindow {
+    static constexpr unsigned x=0x4000u;
+    std::uint64_t first{},last_at{},step{};
+    unsigned count{},retired{};
+    bool rejected{},prior_retired{};
+    void poll(const control_observer::ControlFrames& seen,unsigned before) noexcept {
+        if(rejected || !program->definition.rail_entry)return;
+        const auto& f=seen.binding;
+        const auto buttons=captured.pad.buttons;
+        const auto& raw=captured.controls;
+        if(!RailButtonObservation::on_rail(f) || seen.action!=f || !captured.known ||
+           !(program->definition.capture_buttons&x) || !raw.available || raw.triggers || raw.direction ||
+           raw.buttons!=buttons || (buttons && buttons!=x) || (before && before!=x) ||
+           captured.at<f.sampled_at || captured.at-f.sampled_at>150 || (count && f.physics_step!=step) ||
+           ((count || buttons || before) && !actor::permits_gesture(session,rider))) {
+            rejected=true;
+            return;
+        }
+        if(before==buttons)return;
+        const auto& key=presses.get(14);
+        const auto& edge=buttons?key.press:key.release;
+        if(count>=4 || !edge.sequence || edge.sequence!=journal.tail_cursor().after ||
+           (count && edge.sequence!=first+count) || edge.at!=captured.at || edge.at<=last_at ||
+           edge.origin!=f || edge.balance_episode || edge.buttons!=buttons || key.owner ||
+           key.released!=(buttons==0) || (!buttons && (!rail_button.sequence ||
+           key.press.sequence!=rail_button.sequence || rail_button.control!=14 ||
+           rail_button.departing || rail_button.expected_contacts))) {
+            rejected=true;
+            return;
+        }
+        if(!count) {
+            first=edge.sequence;
+            prior_retired=!buttons && rail_button.retired_follow;
+        }
+        if(!buttons && count && rail_button.retired_follow)retired|=1u<<(count-1);
+        step=f.physics_step;
+        last_at=edge.at;
+        ++count;
+    }
+    void confirm(PhysicsStep& row) const noexcept {
+        if(rejected || count<2 || count>row.rail_x_edges.size() || !row.input.known ||
+           !actor::permits_gesture(session,rider))return;
+        const auto history=physics_history.events();
+        const auto events=journal.events();
+        if(history.empty() || events.size()<count)return;
+        const auto& prev=history.back();
+        const auto& a=prev.frame;
+        const auto& b=row.frame;
+        if(!prev.input.known || a!=captured_binding || row.input.origin!=a || a.physics_step!=step ||
+           b.physics_step!=step+1 || !RailButtonObservation::on_rail(b) || b.owner!=a.owner ||
+           b.owner_generation!=a.owner_generation || b.state!=a.state || b.mode!=a.mode ||
+           b.mode_generation!=a.mode_generation || b.action_generation!=a.action_generation ||
+           b.contacts!=a.contacts || b.contact_generation!=a.contact_generation ||
+           b.selection_object!=a.selection_object || b.selection_generation!=a.selection_generation ||
+           b.stance_and_push!=a.stance_and_push || b.flip_id!=a.flip_id ||
+           b.flip_wait_generation!=a.flip_wait_generation || b.airborne_episode!=a.airborne_episode ||
+           b.air_departure!=a.air_departure || b.sampled_at<a.sampled_at || b.sampled_at-a.sampled_at>150 ||
+           last_at>row.input.at || row.input.at>b.sampled_at || presses.get(14).owner)return;
+        const auto initial=prev.input.pad.buttons;
+        if(initial) {
+            if(initial!=x || !prev.rail_input_at || events.size()<=count || prev.rail_input_context.valid)return;
+            // A later consumer can still claim the previous completed press.
+            const auto& prior=events[events.size()-count-1];
+            if(prior.sequence+1!=first || prior.at!=prev.rail_input_at || prior.buttons!=x ||
+               prior.token.source!=input::ControlSource::buttons || prior.token.code!=14 ||
+               prior.token.edge!=input::ControlEdge::press || prior.owners!=(prior_retired?2u:0u))return;
+        }
+        unsigned mask=initial;
+        auto flags=retired;
+        if(row.input.pad.buttons) {
+            if(row.rail_input_at!=last_at || rail_button.sequence!=first+count-1)return;
+            if(rail_button.retired_follow)flags|=1u<<(count-1);
+        }
+        std::array<std::uint64_t,4> times{};
+        for(unsigned i=0;i<count;++i) {
+            const auto& e=events[events.size()-count+i];
+            mask^=x;
+            if(e.sequence!=first+i || e.token.source!=input::ControlSource::buttons || e.token.code!=14 ||
+               e.token.edge!=(mask?input::ControlEdge::press:input::ControlEdge::release) ||
+               e.origin!=a || e.buttons!=mask || e.direction || e.balance_episode ||
+               e.owners!=((flags&(1u<<i))?2u:0u) || e.at<a.sampled_at ||
+               e.at<=(i?times[i-1]:prev.input.at))return;
+            times[i]=e.at;
+        }
+        if(mask==row.input.pad.buttons && times[count-1]==last_at)row.rail_x_edges=times;
+    }
+} rail_x_window;
+
 // Keep physical provenance independent of projection. In particular, a held
 // mount, jump or shoulder must never gain a second meaning across a transition.
 constexpr auto offboard=game::build::v20260929::control_observation::offboard_state;
@@ -1134,6 +1226,50 @@ bool push_support(const skater_control::Frame& value) noexcept {
 struct PushTransition {
     bool masked{},waiting{};
     unsigned expected_contacts{};
+    // An all-zero selector/contact read is never support. A single blank
+    // delivery can suspend an existing lease. Only the next original physics
+    // publication AND next matching physical poll can resume it, once.
+    enum class Pause { none, observed, blank, published, resumed };
+    Pause pause{};
+    static constexpr unsigned poll_ms=8; // One blank delivery, no more than 8 ms to its successor.
+    bool pending() const noexcept {return pause!=Pause::none && pause!=Pause::resumed;}
+    static bool clean_pad(const control_observer::ControlFrames& seen,const input::PadOutput& pad,
+                          std::uint64_t now) noexcept {
+        return push_delivered && captured.known && now>captured.at && now-captured.at<=poll_ms &&
+            seen.checked_at>=now && seen.checked_at<push_until && seen.checked_at-captured.at<=poll_ms &&
+            !push_conflict(pad) && pad==captured.pad && !pad.left_x && pad.left_y>=13000 &&
+            captured.controls.available && (captured.controls.stick_buttons&1u) && actor::permits_gesture(session,rider);
+    }
+    bool suspend(const control_observer::ControlFrames& seen,const input::PadOutput& pad,
+                 std::uint64_t now) const noexcept {
+        using C=skater_control::Correlation;
+        const auto& f=seen.binding;
+        return masked && !waiting && pause==Pause::none && captured.push_permitted &&
+            push_delivered_at==captured.at && !seen.action.valid && seen.live.valid &&
+            !seen.live.state && seen.live.crouch_mode==1 && !(seen.live.words[0]&0x60u) &&
+            !(seen.live.words[1]&0xc000u) && f.valid && f==captured.origin && f==captured_binding &&
+            f==seen.correlation.observed && f.state==100 && f.mode==1 && f.contacts==0xc000u &&
+            f.flip_known && f.flip_id==-1 && f.selection_object && f.selection_generation &&
+            f.flip_wait_generation && !f.airborne && !f.rail_family &&
+            (f.stance_and_push==0 || f.stance_and_push==0x40u) &&
+            seen.correlation.mismatches==(C::state_changed|C::contacts_changed|(f.stance_and_push?C::stance_changed:0u)) &&
+            f.physics_step && f.sampled_at<=captured.at && now>=f.sampled_at && now-f.sampled_at<=40 &&
+            clean_pad(seen,pad,now);
+    }
+    static bool resumes(const skater_control::Frame& f) noexcept {
+        const auto& prior=captured_binding;
+        const unsigned onset=prior.stance_and_push?0u:1u;
+        return f.valid && f.owner==prior.owner && f.owner_generation==prior.owner_generation &&
+            f.physics_step>prior.physics_step && f.physics_step-prior.physics_step==1 &&
+            f.sampled_at>=captured.at && f.sampled_at-captured.at<=poll_ms && f.sampled_at<push_until &&
+            f.mode_generation==prior.mode_generation && f.contact_generation==prior.contact_generation &&
+            f.state==100 && f.mode==1 && f.contacts==0xc000u && !f.airborne && !f.rail_family &&
+            f.stance_and_push==0x40u && f.flip_known && f.flip_id==-1 &&
+            f.selection_object==prior.selection_object && f.selection_generation==prior.selection_generation &&
+            f.action_generation>=prior.action_generation && f.action_generation-prior.action_generation==onset &&
+            f.flip_wait_generation>=prior.flip_wait_generation && f.flip_wait_generation-prior.flip_wait_generation==onset &&
+            actor::permits_gesture(session,rider);
+    }
     bool matches(const control_observer::ControlFrames& seen) const noexcept {
         using C=skater_control::Correlation;
         const auto& f=seen.binding;
@@ -1198,6 +1334,19 @@ struct PushTransition {
             f.stance_and_push==(prior.stance_and_push^(contact_change?0u:0x40u)) && f.flip_known==prior.flip_known &&
             f.flip_id==prior.flip_id && f.selection_generation==prior.selection_generation &&
             f.selection_object==prior.selection_object && actor::permits_gesture(session,rider);
+    }
+    // A program_press read can follow the corroborating publication but
+    // precede the next pad. This is a read-only witness of the original
+    // lease. Neither hold() nor mask() may use it as a new capture.
+    bool published_read(const control_observer::ControlFrames& seen,std::uint64_t now) const noexcept {
+        if(pause!=Pause::published || masked || waiting || !captured.known || captured.origin.valid ||
+           captured.push_permitted || !push_delivered || !push_until || now<captured.at ||
+           seen.checked_at<now || seen.checked_at>=push_until || seen.checked_at-captured.at>poll_ms ||
+           !seen.live.valid || !seen.action.valid || seen.action!=seen.binding ||
+           seen.correlation.mismatches || seen.correlation.observed!=seen.action ||
+           seen.action.sampled_at>now || !resumes(seen.action))return false;
+        const auto history=physics_history.events();
+        return !history.empty() && history.back().frame==seen.action;
     }
     bool retaining(const control_observer::ControlFrames& seen,std::uint64_t now) const noexcept {
         if(!push_until || !push_delivered || !captured.known || now<captured.at ||
@@ -1580,7 +1729,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
     transfer_trial={};
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
-    rail_button.reset();
+    rail_button.reset();rail_x_window={};
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
@@ -1884,6 +2033,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
        (interval.publication.support.known && interval.publication.support.count)))
         redirect_armed=false;
     rail_button.publish(interval);
+    rail_x_window.confirm(interval);
+    rail_x_window={};
     if(program->definition.walk_controls && counts.known && previous_walk_counts.known) {
         const auto history=physics_history.events();
         if(!history.empty()) {
@@ -1903,6 +2054,11 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     physics_history.record(interval,current.sampled_at);
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
+    if(push_transition.pending()) {
+        if(push_transition.pause==PushTransition::Pause::blank && PushTransition::resumes(current))
+            push_transition.pause=PushTransition::Pause::published;
+        else {push_until=0;push_transition={};}
+    }
     if(push_transition.waiting && !push_transition.confirmed(current)) {push_until=0;push_transition={};}
     if(!push_support(current)) {push_until=0;push_delivered=false;push_native_at=0;}
     // The 100 ms pad lease limits emitted X, not the push that native physics
@@ -2210,7 +2366,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
-    rail_button.reset();
+    rail_button.reset();rail_x_window={};
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
@@ -2318,6 +2474,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
         if(control!=12 || sequence || claim || next || (captured.origin.valid && observed.action.valid) ||
            gesture_playback.busy() || pending_decision.active || (balance && balance->reserve_vertical()) ||
            (reserved_turn.sequence && now<reserved_turn.valid_until))return 0;
+        if(push_transition.published_read(observed,now))return observed.binding.owner_generation;
         return push_transition.retaining(observed,now)?observed.binding.owner_generation:0;
     };
     const auto baseline=[&](bool lost=false) {
@@ -3396,12 +3553,13 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
     }
     // A previously correlated read can race a transition before the script
     // submits its renewal. Refuse the renewal, preserving only the old lease.
-    if(push_transition.waiting || !push_support(observed.action)) {
+    if(!captured.origin.valid || push_transition.waiting || !push_support(observed.action)) {
         if((balance && balance->reserve_vertical()) || !push_transition.retaining(observed,now)) {
             push_until=0;push_transition={};
         }
         return "native push is not available";
     }
+    push_transition.pause=PushTransition::Pause::none;
     push_until=now+input::PadOutputs::lifetime_ms;return {};
 }
 namespace {
@@ -3854,7 +4012,21 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
        (!supported || !push_transition.masked || physical->left_y!=captured.pad.left_y ||
         !push_transition.confirmed(observed.action)))
         push_until=0;
+    using Pause=PushTransition::Pause;
+    const bool suspend=!supported && !continuing_push && push_transition.suspend(observed,*physical,now);
+    const bool resume=push_transition.pause==Pause::published && supported &&
+        observed.action==observed.binding && observed.action.sampled_at<=now &&
+        PushTransition::resumes(observed.action) && PushTransition::clean_pad(observed,*physical,now);
+    const bool resumed=resume || push_transition.pause==Pause::resumed;
+    if((push_transition.pending() && !resume) ||
+       (resumed && (!supported || *physical!=captured.pad)) ||
+       ((suspend || resumed) && (!actor::permits_gesture(session,rider) ||
+          gesture_playback.busy() || pending_decision.active ||
+          (balance && balance->reserve_vertical()) || (reserved_turn.sequence && now<reserved_turn.valid_until))))
+        push_until=0;
     push_transition={false,continuing_push,continuing_push?(observed.live.words[1]&0xc000u):0u};
+    if(push_until && suspend)push_transition.pause=Pause::observed;
+    if(push_until && resumed)push_transition.pause=Pause::resumed;
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
     if(lane_armed && !landing_lane::neutral(captured,now))lane_armed=false;
     if(physical->buttons&redirect_yaw)redirect_pitch_ready=false;
@@ -3868,7 +4040,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         balance->contact_publication(observed.binding,observed.live.words[1]&0xc000u,now);
     captured_binding=observed.binding;
     captured_push_contact=supported;
-    if(conflict || (!supported && !continuing_push))push_until=0;
+    if(conflict || (!supported && !continuing_push && !suspend))push_until=0;
     // Right-stick balance preparation cannot inherit a previous push's brief
     // one-truck recovery. A captured launch button is handled below instead.
     if(std::abs(static_cast<int>(physical->right_x))>=9000 || std::abs(static_cast<int>(physical->right_y))>=9000) {
@@ -3959,7 +4131,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     };
     (void)program->edges.direction(direction,digital.direction,emit);
     journal.qualify(digital.direction,projection,now);
-    const bool from_neutral=!previous.buttons;
+    const auto prior_buttons=previous.buttons;
+    const bool from_neutral=!prior_buttons;
     program->edges.buttons(previous,raw,emit);
     // Sample the original mask after both emitters and before matching.
     // Start/Back need not emit an edge, and a trigger can be down before
@@ -4033,6 +4206,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     presses.observe(journal.events(),[](const Event& event,std::uint32_t owner){
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
+    rail_x_window.poll(observed,prior_buttons);
     rail_button.poll(observed,from_neutral);
     const bool reserved_input=refresh_balance_input(observed.action,now);
     // Use the original physical journal, including direction, before
@@ -4485,7 +4659,13 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             if(!push_delivered)push_native_at=0;
             push_delivered=true;push_delivered_at=physical_at;
         }
-    } else if(push_transition.waiting) {push_until=0;push_transition={};}
+    } else if(push_transition.pause==PushTransition::Pause::observed && push_until &&
+              !gesture_playback.busy() && !pending_decision.active && (!balance || !balance->reserve_vertical()) &&
+              actor::permits_gesture(session,rider)) {
+        push_transition.pause=PushTransition::Pause::blank;
+    } else if(push_transition.waiting || push_transition.pause!=PushTransition::Pause::none) {
+        push_until=0;push_transition={};
+    }
     skater_control::BalanceInput::Output balance_delivery{};
     if(balance && !gesture_playback.busy() && !pending_decision.active) {
         if(!balance->support_turn_active() || physical_at>=support_turn_until)support_turn_until=0;

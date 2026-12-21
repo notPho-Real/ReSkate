@@ -601,6 +601,17 @@ int steps(lua_State* L) {
         }
         if(row.walk_runout)field_bool(L,"walk_runout",true);
         if(row.walk_wipeout)field_bool(L,"walk_wipeout",true);
+        if(row.rail_x_edges[0]) {
+            lua_createtable(L,4,0);
+            int edge_slot=0;
+            for(const auto edge_at:row.rail_x_edges) {
+                if(!edge_at)break;
+                lua_pushnumber(L,static_cast<double>(edge_at));
+                ++edge_slot;
+                lua_rawseti(L,-2,edge_slot);
+            }
+            lua_setfield(L,-2,"rail_x_edges");
+        }
         if(row.rail_input_at) {
             field_number(L,"rail_input_at",static_cast<double>(row.rail_input_at));
             if(row.rail_input_context.valid) {

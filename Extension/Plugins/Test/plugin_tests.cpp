@@ -7431,6 +7431,35 @@ void plugins_read_original_program_intervals() {
         running(host,"denied_steps",environment);
     }
     check(environment.fake.input_step_calls==1,"all original physics read permissions precede native access");
+    {
+        TestEnvironment rail_environment;
+        Host rail_host(rail_environment,Side::client);
+        auto& batch=rail_environment.fake.input_step_result.emplace();
+        batch.state=dingosdk::control_program::StepPage::State::ready;
+        batch.count=4;
+        batch.rows[0].rail_x_edges={310001002,310001004};
+        batch.rows[1].rail_x_edges={310001011,310001013,310001016};
+        batch.rows[1].rail_input_at=310001016;
+        batch.rows[2].rail_x_edges={310001020,310001022,310001024,310001026};
+        rail_host.apply({script("rail_edges",R"(
+            local rows=reskate.input.program_steps().rows
+            local expected={{310001002,310001004},{310001011,310001013,310001016},
+                {310001020,310001022,310001024,310001026}}
+            assert(#rows==4 and rows[4].rail_x_edges==nil)
+            for i,times in ipairs(expected) do
+                local edges=rows[i].rail_x_edges
+                assert(type(edges)=="table" and #edges==#times)
+                for index,value in pairs(edges) do
+                    assert(type(index)=="number" and type(value)=="number" and value==times[index])
+                end
+                for index,t in ipairs(times) do assert(edges[index]==t) end
+            end
+            assert(rows[2].rail_input_at==rows[2].rail_x_edges[3])
+            rows[1].rail_x_edges[1]=0
+            assert(reskate.input.program_steps().rows[1].rail_x_edges[1]==310001002)
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(rail_host,"rail_edges",rail_environment);
+    }
 #if defined(DINGOSDK_DEV_TOOLS)
     {
         TestEnvironment probe_environment;
