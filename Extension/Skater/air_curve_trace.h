@@ -50,7 +50,7 @@ struct Flight {
     skater_control::Owner owner{};
     std::uintptr_t object{};
     std::uint64_t generation{},episode{},departure{},sequence{},source_step{},execution_step{},at{};
-    bool submitted{},published{};
+    bool submitted{},published{},rail{};
     bool matches(const skater_control::Frame& f) const noexcept {
         return f.valid && f.owner==owner && f.owner_generation==generation &&
             f.airborne_episode==episode && f.air_departure==departure &&
@@ -70,7 +70,7 @@ class Tracker {
     std::uint64_t active_{};
     Sample last_{};
 public:
-    static constexpr unsigned capacity=240;
+    static constexpr unsigned capacity=240,rail_capacity=8;
     static constexpr std::uint64_t lifetime_ms=1800;
     bool begin(const Flight& f) noexcept {
         const auto next=epoch_.fetch_add(1)+1;
@@ -92,7 +92,7 @@ public:
         if(busy_.test_and_set(std::memory_order_acquire)){++lost_;return {};}
         const auto& f=last_.flight;
         Sample result{};
-        if(active_!=epoch_.load() || now<f.at || now-f.at>=lifetime_ms || last_.ordinal>=capacity)
+        if(active_!=epoch_.load() || now<f.at || now-f.at>=lifetime_ms || last_.ordinal>=(f.rail?rail_capacity:capacity))
             rig_.store(0,std::memory_order_release);
         else if(rig==f.owner.rig && caller==f.owner.base+game::build::v20260929::client_source_spawn::air_position_return) {
             ++last_.ordinal;

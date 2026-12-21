@@ -39,6 +39,7 @@
 #include "native_trajectory.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "air_curve_trace.h"
+#include <chrono>
 #endif
 #include "native_body_motion.h"
 #include "control_program.h"
@@ -2212,6 +2213,10 @@ bool rollout_conflict(std::uint64_t now) noexcept;
 namespace curve_log {
 using air_curve_trace::Vector;
 air_curve_trace::Tracker tracker;
+std::uint64_t sample_micros() noexcept {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 struct Point {
     air_curve_trace::Flight flight{};
     air_curve_trace::Observation observation{};
@@ -2220,6 +2225,7 @@ struct Point {
     Vector input{},root{},previous{},drive{},target{};
     float dt{};
     bool input_known{},root_known{},correlated{},drive_known{},target_known{};
+    std::uint64_t micros{},finished{};
 };
 air_curve_trace::Observation snapshot(const air_curve_trace::Flight& f) noexcept {
     NoBailSkater owner{},after{};
@@ -2236,14 +2242,14 @@ void emit(const Point& p,const char* phase) noexcept {
     const auto& f=p.flight;
     const auto& c=p.observation.curve;
     logging::log(logging::Level::info,logging::Channel::skater,
-        "ARCADE RT curve sequence={} owner={} air={} source_step={} execution_step={} phase={} ordinal={} step={} correlated={} submitted={} published={} known={} pending={} selected={} requested={}/{}/{} reference={}/{}/{} curve_p={}/{}/{} curve_v={}/{}/{} input_known={} input={}/{}/{} root_known={} root={}/{}/{} dt={} previous_known={} previous={}/{}/{} prior_drive={}/{}/{} target_known={} target={}/{}/{} lost_total={}",
-        f.sequence,f.generation,f.episode,f.source_step,f.execution_step,phase,p.ordinal,p.step,p.correlated,
+        "ARCADE {} curve sequence={} owner={} air={} source_step={} execution_step={} phase={} ordinal={} step={} correlated={} submitted={} published={} known={} pending={} selected={} requested={}/{}/{} reference={}/{}/{} curve_p={}/{}/{} curve_v={}/{}/{} input_known={} input={}/{}/{} root_known={} root={}/{}/{} dt={} previous_known={} previous={}/{}/{} prior_drive={}/{}/{} target_known={} target={}/{}/{} lost_total={} micros={} finished={}",
+        f.rail?"Y":"RT",f.sequence,f.generation,f.episode,f.source_step,f.execution_step,phase,p.ordinal,p.step,p.correlated,
         f.submitted,f.published,p.observation.known,static_cast<unsigned>(c.pending),static_cast<unsigned>(c.selected),
         c.requested[0],c.requested[1],c.requested[2],c.reference[0],c.reference[1],c.reference[2],
         c.origin[0],c.origin[1],c.origin[2],c.velocity[0],c.velocity[1],c.velocity[2],
         p.input_known,p.input[0],p.input[1],p.input[2],p.root_known,p.root[0],p.root[1],p.root[2],p.dt,
         p.drive_known,p.previous[0],p.previous[1],p.previous[2],p.drive[0],p.drive[1],p.drive[2],
-        p.target_known,p.target[0],p.target[1],p.target[2],tracker.lost());
+        p.target_known,p.target[0],p.target[1],p.target[2],tracker.lost(),p.micros,p.finished);
 }
 // Log after the writer finishes. A refusal can leave the original curve
 // unchanged. A submitted query can still be pending or select another result.
@@ -2251,27 +2257,33 @@ struct Writer {
     Point before{};
     bool submitted{},published{};
     Writer(const control_program::AirMotionExecution& e,std::uint64_t now) noexcept {
-        if(e.request.control!=17 || !e.request.face.lip || e.redirect || e.rollout.target>0)return;
+        const bool rail=e.request.control==15 && !e.request.face.lip && !e.request.redirect_clear;
+        if(e.redirect || e.rollout.target>0 || (!rail && (e.request.control!=17 || !e.request.face.lip)))return;
         SourceLastError error;
         const auto& frame=e.frame;
+        before.micros=sample_micros();
         before.step=frame.physics_step;
         before.correlated=true;
         before.dt=frame.physics_seconds;
         before.flight={frame.owner,0,frame.owner_generation,frame.airborne_episode,frame.air_departure,
             e.request.sequence,e.source.step,frame.physics_step,now};
+        before.flight.rail=rail;
         std::uintptr_t object{};
         if(memory::peek(frame.owner.core+addr::trajectory::core_object,object) && source_object(object)) {
             before.flight.object=object;
             before.observation=snapshot(before.flight);
         }
+        before.finished=sample_micros();
     }
     ~Writer() noexcept {
         if(!before.flight.sequence)return;
         SourceLastError error;
         Point after=before;
+        after.micros=sample_micros();
         after.flight.submitted=submitted;
         after.flight.published=published;
         after.observation=snapshot(after.flight);
+        after.finished=sample_micros();
         tracker.begin(after.flight);
         emit(before,"writer_entry");
         emit(after,"writer_exit");
@@ -2285,6 +2297,7 @@ Point input(std::uintptr_t rig,std::uintptr_t caller,const std::array<float,4>* 
     const auto row=tracker.next(rig,caller,GetTickCount64());
     if(!row.ordinal)return {};
     Point p{row.flight,{},0,row.ordinal};
+    p.micros=sample_micros();
     NoBailSkater owner{};
     const auto sample=control_observer::sample(owner);
     const auto observed=control_observer::control_frames(GetTickCount64(),owner,sample);
@@ -2332,6 +2345,7 @@ void finish(Point& p) noexcept {
         p.target=target;
         p.target_known=true;
     }
+    p.finished=sample_micros();
     emit(p,"air_input");
 }
 }

@@ -100,6 +100,15 @@ void tracing() {
     check(!tracker.next(trace_fixture_rider.rig,caller,120).ordinal && !tracker.watching(trace_fixture_rider.rig),"row cap");
     check(tracker.begin(flight) && !tracker.next(trace_fixture_rider.rig,caller,100+Tracker::lifetime_ms).ordinal,"timeout");
     check(tracker.begin(flight) && !tracker.next(trace_fixture_rider.rig,caller,99).ordinal,"time regression");
+    flight.rail=true;
+    check(tracker.begin(flight),"rail readback");
+    for(unsigned k=1;k<=Tracker::rail_capacity;++k) {
+        const auto row=tracker.next(trace_fixture_rider.rig,caller,125);
+        check(row.ordinal==k && row.flight.rail && row.flight.sequence==flight.sequence,"rail owner and ordinal");
+    }
+    check(!tracker.next(trace_fixture_rider.rig,caller,125).ordinal && !tracker.watching(trace_fixture_rider.rig),"rail cap");
+    flight.rail=false;
+    check(tracker.begin(flight) && !tracker.next(trace_fixture_rider.rig,caller,126).flight.rail,"reset for next RT flight");
     check(tracker.begin(flight) && !tracker.begin({}) && !tracker.watching(trace_fixture_rider.rig),"new invalid observation retires old tag");
 }
 }

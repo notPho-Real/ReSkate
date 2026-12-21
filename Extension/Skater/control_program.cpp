@@ -1115,7 +1115,53 @@ bool push_support(const skater_control::Frame& value) noexcept {
     return push_contact.poll(value.sampled_at,value.valid && !value.airborne && !value.rail_family,
         value.state,value.mode,value.contacts,(value.stance_and_push&0x40u)!=0,false);
 }
+// A published two-wheel roll and the live pad reader can straddle the native
+// start of a push. Keep only X already reaching this pad until publication.
+// No action, recovery observation, script permission or lease is issued here.
+struct PushRise {
+    bool masked{},waiting{};
+    bool continuous(const control_observer::ControlFrames& seen,const input::PadOutput& pad,
+                    std::uint64_t now,bool reading=false) const noexcept {
+        const auto& f=seen.binding;
+        // A read may fall between observe and mask. Only a prior physical
+        // delivery may bridge another physical poll.
+        return (masked || (reading && waiting)) && push_delivered && push_until && now<push_until &&
+            seen.checked_at>=now && seen.checked_at<push_until &&
+            now>=push_delivered_at && now-push_delivered_at<input::PadOutputs::lifetime_ms &&
+            captured.known && now>=captured.at && (captured.controls.stick_buttons&1u) &&
+            pad.left_y==captured.pad.left_y && !push_conflict(pad) &&
+            (waiting || (captured.push_permitted && captured.origin==f && push_delivered_at==captured.at)) &&
+            !seen.action.valid && seen.correlation.mismatches==skater_control::Correlation::stance_changed &&
+            f.valid && f==seen.correlation.observed && f==captured_binding &&
+            f.physics_step && f.sampled_at<=now && now-f.sampled_at<input::PadOutputs::lifetime_ms &&
+            !f.airborne && !f.rail_family && f.state==100 && f.mode==1 && f.contacts==0xc000u &&
+            !(f.stance_and_push&0x40u) && seen.live.valid &&
+            (seen.live.words[0]&0x60u)==(f.stance_and_push|0x40u) &&
+            actor::permits_gesture(session,rider);
+    }
+    static bool confirmed(const skater_control::Frame& f) noexcept {
+        const auto& prior=captured_binding;
+        return f.valid && f.owner==prior.owner && f.owner_generation==prior.owner_generation &&
+            f.physics_step>prior.physics_step && f.physics_step-prior.physics_step==1 &&
+            f.sampled_at>=prior.sampled_at && f.sampled_at<push_until &&
+            f.contact_generation==prior.contact_generation && f.mode_generation==prior.mode_generation &&
+            f.action_generation>prior.action_generation && f.action_generation-prior.action_generation==1 &&
+            f.state==100 && f.mode==1 && !f.airborne && !f.rail_family && f.contacts==0xc000u &&
+            f.stance_and_push==(prior.stance_and_push|0x40u) && f.flip_known==prior.flip_known &&
+            f.flip_id==prior.flip_id && f.selection_generation==prior.selection_generation &&
+            f.selection_object==prior.selection_object && actor::permits_gesture(session,rider);
+    }
+    bool retaining(const control_observer::ControlFrames& seen,std::uint64_t now) const noexcept {
+        if(!push_until || !push_delivered || !captured.known || now<captured.at ||
+           now>=push_until || seen.checked_at<now || seen.checked_at>=push_until)return false;
+        if(!seen.action.valid)return continuous(seen,captured.pad,now,true);
+        // The first matching physics step can precede the next pad poll.
+        // Its publication does not make the earlier capture actionable.
+        return waiting && !captured.origin.valid && confirmed(seen.action);
+    }
+} push_rise;
 void reset_push() noexcept {
+    push_rise={};
     push_contact.reset();push_until=push_delivered_at=push_native_at=push_handoff_at=0;
     push_delivered=push_handoff=push_cleared=false;
 }
@@ -1809,6 +1855,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     physics_history.record(interval,current.sampled_at);
     gesture_step=current.physics_step;
     gesture_tick=gesture_clock.advance(rate);
+    if(push_rise.waiting && !PushRise::confirmed(current)) {push_until=0;push_rise={};}
     if(!push_support(current)) {push_until=0;push_delivered=false;push_native_at=0;}
     // The 100 ms pad lease limits emitted X, not the push that native physics
     // already accepted. Only contiguous original pushing observations may carry
@@ -2219,8 +2266,15 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     if(!program || plugin!=owner || control>=18 || !current_locked() || (next && claim))return std::nullopt;
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now))return std::nullopt;
+    const auto lease_owner=[&]() -> std::uint64_t {
+        if(control!=12 || sequence || claim || next || (captured.origin.valid && observed.action.valid) ||
+           gesture_playback.busy() || pending_decision.active || (balance && balance->reserve_vertical()) ||
+           (reserved_turn.sequence && now<reserved_turn.valid_until))return 0;
+        return push_rise.retaining(observed,now)?observed.binding.owner_generation:0;
+    };
     const auto baseline=[&](bool lost=false) {
         Press value;value.capture=captured;value.observed_at=now;value.current=observed.action;
+        value.push_lease_owner=lease_owner();
         value.cursor=journal.tail_cursor().after;value.tail=value.cursor;value.lost=lost;return value;
     };
     const auto events=journal.events();
@@ -2276,6 +2330,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
        retained.press.sequence==latest.press.sequence)
         result.landing_truck=landing_truck(retained.press,observed.action,now);
     result.balance_episode=retained.press.balance_episode;
+    result.push_lease_owner=lease_owner();
     result.direct_candidate=retained.press.sequence==latest.press.sequence && direct_candidate(control,retained);
     result.released=retained.released;result.claimed=retained.owner==1;return result;
 }
@@ -3278,15 +3333,23 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
         balance->renew_switch();
         balance_until=now+input::PadOutputs::lifetime_ms;return {};
     }
-    if(!active) {if(program && plugin==owner)push_until=0;return {};}
+    if(!active) {if(program && plugin==owner) {push_until=0;push_rise={};}return {};}
     if(!program || plugin!=owner || !current_locked())return "no owned input program";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     if(!same_rider(observed.binding,current_owner) || !captured.known ||
        now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
        (reserved_turn.sequence && now<reserved_turn.valid_until) ||
-       push_conflict(captured.pad) || !push_support(observed.action) ||
+       push_conflict(captured.pad) ||
        gesture_playback.busy() || pending_decision.active || !actor::permits_gesture(session,rider)) {
-        push_until=0;return "native push is not available";
+        push_until=0;push_rise={};return "native push is not available";
+    }
+    // A previously correlated read can race the rise before the script
+    // submits its renewal. Refuse the renewal, preserving only the old lease.
+    if(push_rise.waiting || !push_support(observed.action)) {
+        if((balance && balance->reserve_vertical()) || !push_rise.retaining(observed,now)) {
+            push_until=0;push_rise={};
+        }
+        return "native push is not available";
     }
     push_until=now+input::PadOutputs::lifetime_ms;return {};
 }
@@ -3722,6 +3785,12 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     gesture_observation_current=observed.action.valid;
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
+    const bool continuing_push=!supported && push_rise.continuous(observed,*physical,now);
+    if(push_rise.waiting && !continuing_push &&
+       (!supported || !push_rise.masked || physical->left_y!=captured.pad.left_y ||
+        !PushRise::confirmed(observed.action)))
+        push_until=0;
+    push_rise={false,continuing_push};
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
     if(lane_armed && !landing_lane::neutral(captured,now))lane_armed=false;
     if(physical->buttons&redirect_yaw)redirect_pitch_ready=false;
@@ -3735,7 +3804,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         balance->contact_publication(observed.binding,observed.live.words[1]&0xc000u,now);
     captured_binding=observed.binding;
     captured_push_contact=supported;
-    if(conflict || !supported)push_until=0;
+    if(conflict || (!supported && !continuing_push))push_until=0;
     // Right-stick balance preparation cannot inherit a previous push's brief
     // one-truck recovery. A captured launch button is handled below instead.
     if(std::abs(static_cast<int>(physical->right_x))>=9000 || std::abs(static_cast<int>(physical->right_y))>=9000) {
@@ -4344,12 +4413,15 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     }
     apply_air_sticks(output);
     check_pending_rail_launch(captured.origin,physical_at);
-    if(push_until && physical_at<push_until && captured.push_permitted &&
+    if(push_until && physical_at<push_until && (captured.push_permitted || push_rise.waiting) &&
        (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
         output.buttons|=0x4000;
-        if(!push_delivered)push_native_at=0;
-        push_delivered=true;push_delivered_at=physical_at;
-    }
+        push_rise.masked=true;
+        if(!push_rise.waiting) {
+            if(!push_delivered)push_native_at=0;
+            push_delivered=true;push_delivered_at=physical_at;
+        }
+    } else if(push_rise.waiting) {push_until=0;push_rise={};}
     skater_control::BalanceInput::Output balance_delivery{};
     if(balance && !gesture_playback.busy() && !pending_decision.active) {
         if(!balance->support_turn_active() || physical_at>=support_turn_until)support_turn_until=0;

@@ -223,6 +223,8 @@ struct Press {
     bool released{},claimed{},lost{},direct_candidate{};
     std::uint64_t balance_episode{}; // Physical balance ownership at the original press.
     skater_control::Frame landing_truck{}; // Landing witness only, no general claim.
+    // Read-only witness for a push lease already emitted, never an action or renewal.
+    std::uint64_t push_lease_owner{};
 };
 // Read latest, read next after a cursor, or atomically claim an exact original
 // press. Completed older presses remain claimable while the journal retains

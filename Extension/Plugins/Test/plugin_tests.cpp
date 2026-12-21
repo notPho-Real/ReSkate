@@ -7255,6 +7255,7 @@ void plugins_claim_original_program_presses() {
     host.apply({script("press_owner", R"(
         local p=reskate.input.program_press(16)
         assert(p.balance_episode=="9007199254740993")
+        assert(p.push_lease_owner==nil)
         assert(p.direction==4,"direction belongs to the original physical press")
         assert(p.control==16 and p.sequence=="9007199254740993" and p.at==1000 and p.observed_at==1020 and not p.claimed)
         assert(p.cursor=="9007199254740993" and p.tail=="18446744073709551615" and not p.lost)
@@ -7295,6 +7296,14 @@ void plugins_claim_original_program_presses() {
         running(host,"denied_press",environment);
     }
     check(environment.fake.input_press_calls==3,"read and claim require all four declared permissions before the native service");
+    observed.push_lease_owner=9007199254740993ULL;
+    environment.fake.input_press_result=observed;
+    host.apply({script("push_lease", R"(
+        local p=reskate.input.program_press(12)
+        assert(p.push_lease_owner=="9007199254740993")
+        assert(not p.current.valid and not p.capture.push_permitted)
+    )", R"("input.write","skater.control","input","skater.read")")});
+    running(host,"push_lease",environment);
 }
 
 void plugins_read_native_score_sequences() {

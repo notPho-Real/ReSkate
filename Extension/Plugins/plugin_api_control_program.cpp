@@ -461,6 +461,7 @@ int press(lua_State* L) {
     field_number(L,"direction",value->direction);
     field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
     field_bool(L,"direct_candidate",value->direct_candidate);
+    if(value->push_lease_owner)identity(L,"push_lease_owner",value->push_lease_owner);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
     native_frame(L,value->current);lua_setfield(L,-2,"current");
     if(value->landing_truck.valid) {

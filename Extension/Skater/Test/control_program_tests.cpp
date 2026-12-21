@@ -6410,6 +6410,173 @@ int main(){
     check(program::status("test")->gesture.phase==program::GestureDelivery::Phase::cancelled,
         "a publication gap cannot conceal an independent native action interlock");
     fixture::gesture_permitted=true;program::cancel_all();
+    // Same owner and forward hold on both sides of a native push publication.
+    // An early physical poll must not produce a tap or grant action authority.
+    for(unsigned push_case=0;push_case<29;++push_case) {
+        setup_ground();
+        const std::uint64_t push_base=213000+push_case*250;
+        auto& published=fixture::observed;
+        published.sampled_at=push_base;
+        if(push_case==2)published.stance_and_push=0x20;
+        if(push_case==18)published.stance_and_push=0x40;
+        fixture::diagnostic_active=true;
+        auto& live_push=fixture::diagnostic_sample;
+        live_push={true,100,1,{published.stance_and_push,0xc000}};
+        fixture::diagnostic_clock=push_base;
+        auto forward_pad=up;
+        forward_pad.left_y=31998;
+        check(program::configure("test",launch,push_base).empty(),"continuous push configures");
+        program::observe(0,up,push_base,true);
+        const auto forward_poll=[&](std::uint64_t offset,bool deny_mask=false) {
+            fixture::diagnostic_clock=push_base+offset;
+            program::observe(0,forward_pad,push_base+offset,true);
+            auto forwarded=forward_pad;
+            if(deny_mask)fixture::gesture_permitted=false;
+            program::mask(0,forwarded);
+            if(deny_mask)fixture::gesture_permitted=true;
+            return (forwarded.buttons&0x4000u)!=0;
+        };
+        fixture::diagnostic_clock=push_base+1;
+        program::observe(0,forward_pad,push_base+1,true);
+        if(push_case!=3)
+            check(program::hold("test",program::Hold::push,true,push_base+1).empty(),"fresh push hold");
+        if(push_case!=4)check(forward_poll(2)==(push_case!=3),"only an owned hold delivers X");
+        live_push.words[0]|=0x40;
+        if(push_case==5)live_push.words[0]|=0x20;
+        if(push_case==6)live_push.crouch_mode=2;
+        if(push_case==7)++published.owner_generation;
+        if(push_case==8)live_push.words[1]=0x4000;
+        if(push_case==9)live_push.state=103;
+        if(push_case==10)forward_pad.left_y=-1;
+        if(push_case==11)forward_pad.buttons=0x1000;
+        if(push_case==12)forward_pad.right_y=-12000;
+        if(push_case==13)fixture::gesture_permitted=false;
+        if(push_case==14)check(program::hold("test",program::Hold::push,false,push_base+20).empty(),"release before rise");
+        if(push_case==18)live_push.words[0]=0;
+        if(push_case==19)forward_pad.right_trigger=240;
+        if(push_case==20)live_push.valid=false;
+        if(push_case!=0) {
+            const bool rise=push_case==1 || push_case==2 || push_case==16 || push_case>=21;
+            check(forward_poll(push_case==15?101:27,push_case==17)==rise,
+                "only a previously emitted forward push spans a pure native onset");
+            if(rise) {
+                const auto original_x=program::press("test",14,0,false,push_base+27);
+                check(original_x && !original_x->sequence && !original_x->current.valid &&
+                    !original_x->capture.origin.valid && !original_x->capture.push_permitted,
+                    "continuing X never creates an original press, script permission or correlated action");
+                check(forward_poll(29),"repeated polls span the same transition");
+                if(push_case==24)forward_pad.left_y=0;
+                if(push_case==25)fixture::gesture_permitted=false;
+                if(push_case==26) {
+                    fixture::diagnostic_clock=push_base+29;
+                    program::observe(0,forward_pad,push_base+29,true);
+                }
+                if(push_case==27) {
+                    live_push.words[0]=0;
+                    check(!forward_poll(29),"an unconfirmed pulse cannot latch a hold");
+                }
+                if(push_case==28) {
+                    live_push.words[1]=0x4000;
+                    check(!forward_poll(29),"contact loss during a transition revokes the output");
+                    live_push.words[1]=0xc000;
+                }
+                if(push_case==16)check(program::hold("test",program::Hold::push,false,push_base+29).empty(),"release during rise");
+            }
+        }
+        if(push_case!=25)fixture::gesture_permitted=true;
+        if(push_case<=2 || push_case==16 || push_case==17 || push_case>=21) {
+            if(push_case!=21)published.stance_and_push|=0x40u;
+            ++published.action_generation;
+            ++published.flip_wait_generation;
+            if(push_case==22)++published.physics_step;
+            if(push_case==23)published.stance_and_push^=0x20u;
+            live_push.words[0]=published.stance_and_push;
+            fixture::step(push_base+30,30);
+            fixture::gesture_permitted=true;
+            check(forward_poll(31)==(push_case<=2),"only adjacent matching confirmation preserves a held push");
+            check(forward_poll(51)==(push_case<=2),"delivery survives until next Lua poll without a fresh press");
+            check(!forward_poll(101),"a bridged push cannot extend its original lease");
+        }
+        program::cancel_all();fixture::diagnostic_active=false;
+    }
+    // A script read, native publication and pad mask can race in either order.
+    // Only a live previously delivered lease gets a read-only owner token.
+    for(const auto hz:{30u,60u,120u})for(unsigned stage_index=0;stage_index<9;++stage_index) {
+        setup_ground();
+        const std::uint64_t start_push=219000;
+        auto& track=fixture::observed;
+        track.sampled_at=start_push;track.flip_id=-1;
+        fixture::diagnostic_active=true;
+        auto& pad_sample=fixture::diagnostic_sample;
+        pad_sample={true,100,1,{0,0xc000}};
+        fixture::diagnostic_clock=start_push;
+        auto rolling_pad=up;
+        rolling_pad.left_y=31998;
+        check(program::configure("test",launch,start_push).empty(),"script push configures");
+        program::observe(0,up,start_push,true);
+        const auto observe_push=[&](std::uint64_t at) {
+            fixture::diagnostic_clock=start_push+at;
+            program::observe(0,rolling_pad,start_push+at,true);
+        };
+        const auto emit_push=[&]() {
+            auto outgoing=rolling_pad;
+            program::mask(0,outgoing);
+            return (outgoing.buttons&0x4000u)!=0;
+        };
+        const auto read_push=[&]() {
+            return program::press("test",12,0,false,fixture::diagnostic_clock);
+        };
+        observe_push(1);
+        check(program::hold("test",program::Hold::push,true,start_push+1).empty() && emit_push(),"existing push emitted");
+        auto observation=read_push();
+        check(observation && !observation->push_lease_owner,"ordinary read has no pending lease");
+        const auto dt=1000u/hz;
+        fixture::diagnostic_clock=start_push+dt-2;
+        pad_sample.words[0]=0x40;
+        observation=read_push();
+        check(observation && !observation->current.valid && observation->capture.origin.valid &&
+            observation->push_lease_owner==track.owner_generation,"early live rise cannot erase a held push");
+        if(stage_index==1) {
+            check(!program::hold("test",program::Hold::push,true,fixture::diagnostic_clock).empty(),
+                "read before rising bit cannot renew it");
+        }
+        observe_push(dt-1);
+        observation=read_push();
+        check(observation && !observation->capture.origin.valid && !observation->capture.push_permitted &&
+            observation->push_lease_owner==track.owner_generation,"script read between observe and mask");
+        check(emit_push(),"pending mask reaches pad");
+        if(stage_index==2)program::hold("test",program::Hold::push,false,fixture::diagnostic_clock);
+        if(stage_index==3)fixture::gesture_permitted=false;
+        if(stage_index==4)pad_sample.words[1]=0x4000;
+        if(stage_index==5)pad_sample.words[0]=0;
+        if(stage_index==6)++track.owner_generation;
+        if(stage_index==7)fixture::diagnostic_clock=start_push+101;
+        if(stage_index==8)pad_sample.state=401;
+        observation=read_push();
+        if(stage_index>=2) {
+            check(!observation || !observation->push_lease_owner,"no lease witness after invalidation");
+            program::hold("test",program::Hold::push,false,fixture::diagnostic_clock);
+        } else {
+            check(observation && observation->push_lease_owner==track.owner_generation,"durable witness");
+            const auto unrelated=program::press("test",14,0,false,fixture::diagnostic_clock);
+            check(unrelated && !unrelated->push_lease_owner,"no witness on unrelated query");
+            track.stance_and_push|=0x40;
+            ++track.action_generation;
+            fixture::step(start_push+dt,hz);
+            fixture::diagnostic_clock=start_push+dt;
+            observation=read_push();
+            check(observation && observation->current.valid && !observation->capture.origin.valid &&
+                observation->push_lease_owner==track.owner_generation,"publication before next capture keeps the witness");
+            check(!program::hold("test",program::Hold::push,true,start_push+dt).empty(),
+                "no renewal on invalid capture after publication");
+            observe_push(dt+1);
+            observation=read_push();
+            check(observation && !observation->push_lease_owner && emit_push(),"adjacent capture normalizes immediately");
+            observe_push(101);
+        }
+        check(!emit_push(),"neither refusal nor hold witness extends the old deadline");
+        fixture::gesture_permitted=true;program::cancel_all();fixture::diagnostic_active=false;
+    }
     setup_ground();
     check(program::configure("test",launch,220000).empty(),"native push uses the same existing output reservation");
     program::observe(0,up,220000,true);
