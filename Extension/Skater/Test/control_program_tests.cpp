@@ -685,7 +685,7 @@ void air_stick_cases() {
                 check(fixture::shoulder_diagnostics.size()==std::min(i,4u),"held rail/shoulder packets cannot spend diagnostic budget");
                 pad.buttons=0;program::observe(0,pad,at+i*3,true);
                 check(fixture::shoulder_diagnostics.size()==std::min(i,4u),"rail/shoulder releases never log");
-                pad.buttons=i%2?0x100:0x1000;fixture::diagnostic_clock=at+i*3+1;
+                pad.buttons=(i%2)?0x100:0x1000;fixture::diagnostic_clock=at+i*3+1;
                 program::observe(0,pad,at+i*3+1,true);
             }
             check(fixture::shoulder_diagnostics.size()==4 &&
@@ -1019,6 +1019,7 @@ void include_grab(dingosdk::control_program::Definition& def) {
 void evaluate_grab(std::uint64_t at) {
     namespace g=dingosdk::skater_actions::grabs;
     check(g::holding && g::selected,"the original B press dispatches the native grab");
+    if(!g::selected)return; // check terminates the test on a failed selection
     const auto& req=g::last_request;
     g::evaluated={fixture::rider,req.generations,req.air_episode,req.input_sequence,at,g::selected->actor_index+1};
 }
@@ -1662,7 +1663,7 @@ void landing_axle_cases() {
         v[8]={0,-5+spin*r[2],2.25f-spin*r[1]};
         for(unsigned i=0;i<4;++i) {
             const auto q=delta(i<2?stance:-stance);
-            x.wheels[i]={i%2?.0875f:-.0875f,x.center[1]+q[1],x.center[2]+q[2]};
+            x.wheels[i]={(i%2)?.0875f:-.0875f,x.center[1]+q[1],x.center[2]+q[2]};
             v[i]={0,v[8][1]-spin*q[2],v[8][2]+spin*q[1]};
         }
         dingosdk::control_program::AirMotionExecution e{};
@@ -3000,7 +3001,7 @@ void air_motion_cases() {
             program::PitchTrace gap{};
             bool wrote=false;
             const bool submitted=program::execute_landing_pitch(5,4,126,Pass::prepare,
-                [](const auto&,const auto&,void* value)noexcept{return *static_cast<bool*>(value)=true;},&wrote,&gap);
+                [](const auto&,const auto&,void* value)noexcept{*static_cast<bool*>(value)=true;return true;},&wrote,&gap);
             fixture::diagnostic_active=false;
             check(!submitted && !wrote && !gap.step && gap.observed_step==fixture::observed.physics_step &&
                 (gap.mismatches&skater_control::Correlation::contacts_changed) &&
@@ -4501,9 +4502,15 @@ void walk_input_cases() {
         check(!program::configure("walk",missing,now).empty(),"walk cannot use uncaptured buttons");
     }
     configure();
-    check(!poll(0x9000) && !poll(0x9000) && !poll(0),"startup holds are never walk edges");
+    // These two polls advance the observer independently, even for a held input.
+    const auto held_polls=[&](unsigned buttons,unsigned expected) {
+        const auto first_output=poll(buttons);
+        const auto second_output=poll(buttons);
+        return first_output==expected && second_output==expected;
+    };
+    check(held_polls(0x9000,0) && !poll(0),"startup holds are never walk edges");
     check(!poll(0x4000) && poll(0x5000)==0x1000 && !poll(0),"foot jump is native A even with X held");
-    check(poll(0x1000)==0x1000 && poll(0x1000)==0x1000,"fresh foot A holds native jump");
+    check(held_polls(0x1000,0x1000),"fresh foot A holds native jump");
     check(poll(0x9000)==0x8000 && !poll(0x1000),"mount supersedes jump without a second jump");
     const auto mount=program::press("walk",15,0,false,now);
     check(mount && mount->sequence && mount->released && mount->origin.state==504 &&
@@ -4514,7 +4521,7 @@ void walk_input_cases() {
     frame.state=100;fixture::step(++now);
     input::PadOutput gap{};
     check(program::mask(0,gap) && gap.buttons==0 && !poll(0x8000),"physics remount revokes held Y before the next poll");
-    check(!poll(0x100) && poll(0x300)==0x8000 && poll(0x300)==0x8000,"two fresh shoulders dismount");
+    check(!poll(0x100) && held_polls(0x300,0x8000),"two fresh shoulders dismount");
     frame.state=504;fixture::step(++now);
     check(!poll(0x300) && !poll(0) && poll(0x1000)==0x1000,"dismount does not auto mount");
     frame.state=100;fixture::step(++now);
@@ -4544,7 +4551,7 @@ void walk_input_cases() {
         frame.contacts=0xc000;
         check(!poll(0),"first contact can still be part of the putdown");
         now+=67;fixture::step(now);
-        check(poll(0)==0x8000 && poll(0)==0x8000,"fresh mount edge after both trucks settle");
+        check(held_polls(0,0x8000),"fresh mount edge after both trucks settle");
         frame.state=504;
         check(!poll(0),"buffered dismount never remounts");
         frame.state=100;frame.contacts=truck;
@@ -4587,7 +4594,7 @@ void walk_input_cases() {
         input::PadOutput pad{};
         check(!program::mask(0,pad) && !pad.buttons,"menu, focus, device, owner or wipeout revokes walking");
         configure();
-        check(!poll(0x1000) && !poll(0x1000),"new owner cannot inherit held walking controls");
+        check(held_polls(0x1000,0),"new owner cannot inherit held walking controls");
     }
     program::cancel_all();
     // Exercise real frame correlation, including a live mode mismatch and
@@ -5716,7 +5723,7 @@ int main(){
         "ordered reads do not merge quick trigger taps");
     check(!program::press("test",16,second_tap->cursor,false,2605,true),
         "caught-up cursor never repeats the latest physical press");
-    for(unsigned index=0;index<102;++index)program::observe(0,index%2?up:lt,2610+index,true);
+    for(unsigned index=0;index<102;++index)program::observe(0,(index%2)?up:lt,2610+index,true);
     const auto lost=program::press("test",16,begin,false,2720,true);
     check(lost && lost->lost && !lost->sequence && !lost->claimed && lost->cursor>second_tap->cursor,
         "journal overflow is explicit and supplies a fresh baseline without fabricated input");

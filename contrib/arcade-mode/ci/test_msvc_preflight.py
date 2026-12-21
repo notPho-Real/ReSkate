@@ -156,6 +156,15 @@ class TestPreflight(unittest.TestCase):
             gate.compile_all(jobs)
             self.assertEqual(invoke.call_count, len(jobs))
 
+    def test_collect_every_completed_object_analysis_before_failing(self):
+        from unittest.mock import patch
+        jobs = [("msbuild", Path(f"t{i}.vcxproj"), []) for i in range(5)]
+        with patch.object(gate, "compile_project", side_effect=gate.AnalysisFailure("warning")) as run:
+            with self.assertRaises(gate.AnalysisFailure) as error:
+                gate.compile_all(jobs)
+            self.assertEqual(run.call_count, len(jobs))
+            self.assertEqual(str(error.exception).count("warning"), len(jobs))
+
     def test_no_false_success_when_compiler_skips(self):
         from unittest.mock import patch
         with patch("msvc_preflight.subprocess.run") as run:

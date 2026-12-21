@@ -177,6 +177,10 @@ def outside_changes(line, patch):
     return True
 
 
+class AnalysisFailure(RuntimeError):
+    """Object exists, but this project failed static analysis."""
+
+
 def check_analysis(output):
     failures = []
     for line in output.splitlines():
@@ -187,7 +191,7 @@ def check_analysis(output):
             continue
         failures.append(line)
     if failures:
-        raise RuntimeError("MSVC warnings found:\n" + "\n".join(failures))
+        raise AnalysisFailure("MSVC warnings found:\n" + "\n".join(failures))
 
 
 def compile_project(job):
@@ -201,15 +205,15 @@ def compile_project(job):
         print(exc.stdout, flush=True)
         raise
     print(result.stdout, flush=True)
-    check_analysis(result.stdout)
     missing = [str(src) for src, obj in expected if not obj.exists() or not obj.stat().st_size]
     if missing:
         raise RuntimeError(f"MSBuild skipped required inputs: {missing}")
+    check_analysis(result.stdout)
 
 
 def compile_all(jobs):
     # Run runtime and focused tests first. Let in-flight compiler invocations finish
-    # after a failure, but don't spend another several minutes starting queued ones.
+    # after a compiler failure. Collect independent analyzer results together.
     priority = ("dingosdk_runtime", "dingosdk_placement_motion_tests",
                 "dingosdk_control_program_tests", "dingosdk_arcade_controller_route_tests")
     def rank(job):
@@ -218,6 +222,7 @@ def compile_all(jobs):
     pending = iter(sorted(jobs, key=rank))
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         running = set()
+        findings = []
         while True:
             while len(running) < 2:
                 job = next(pending, None)
@@ -225,11 +230,18 @@ def compile_all(jobs):
                     break
                 running.add(pool.submit(compile_project, job))
             if not running:
+                if findings:
+                    raise AnalysisFailure("\n".join(findings))
                 return
             finished, running = concurrent.futures.wait(
                 running, return_when=concurrent.futures.FIRST_COMPLETED)
             for future in finished:
-                future.result()
+                try:
+                    future.result()
+                except AnalysisFailure as finding:
+                    # Finish the remaining independent analyses in this pass.
+                    # A failed compiler invocation still stops new compilations.
+                    findings.append(str(finding))
 
 
 def release_model(root, build):
