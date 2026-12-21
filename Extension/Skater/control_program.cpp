@@ -1008,9 +1008,10 @@ bool refresh_balance_input(const skater_control::Frame& action,std::uint64_t now
     balance_input.episode=episode;balance_input.at=now;balance_input.origin=current;
     return true;
 }
+bool pending_manual_hold(std::uint64_t now) noexcept;
 // Preserve only the existing stick output for an authorized unclaimed rail
 // approach. This never authorizes a balance request or a rail attachment.
-bool supported_approach(std::uint64_t now) noexcept {
+bool supported_approach(std::uint64_t now,bool pressure_only=false) noexcept {
     const auto& definition=program->definition;
     // A proven approach may span a contact-only publication race or
     // the ordinary two-truck rebound. Output still uses the original
@@ -1047,7 +1048,8 @@ bool supported_approach(std::uint64_t now) noexcept {
            (first.owner || edge.at-first.press.at<=definition.balance_input->window_ms))return false;
     }
     const auto intent=rail_entry(rider,now);
-    return intent.decision==RailEntryDecision::allow && intent.sequence==edge.sequence &&
+    const bool pending=pressure_only && intent.decision==RailEntryDecision::unknown && pending_manual_hold(now);
+    return (intent.decision==RailEntryDecision::allow || pending) && intent.sequence==edge.sequence &&
         intent.at==captured.at && intent.step==frame.physics_step && intent.state==100 &&
         intent.controller==definition.controller && intent.session==session &&
         intent.owner_generation==rider_generation;
@@ -1090,7 +1092,7 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
     }
     if(refresh_balance_input(captured.origin,captured.at) && program->definition.balance_input)
         held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<program->definition.balance_input->control));
-    else if(deliver && (held_buttons&buttons) && supported_approach(deliver))
+    else if(deliver && (held_buttons&buttons) && supported_approach(deliver,true))
         held_buttons=static_cast<std::uint16_t>(held_buttons&~(1u<<program->definition.rail_entry->control));
     return (held_buttons&buttons) || (held_triggers&triggers);
 }
@@ -1283,7 +1285,36 @@ struct RailEntryIntent {
     // This input remains untrusted during an import. Only a fully correlated
     // poll on the immediately following supported step can restore the press.
     skater_control::Frame landing_from{};
-    skater_control::Frame trusted_frame{},suspended_air{};
+    skater_control::Frame trusted_frame{},suspended_air{},suspended_manual{};
+    // An already supported Manual may keep its existing pressure when the
+    // live selector alone reads zero. Never publish an allow from this read.
+    static bool blank_selector(const control_observer::ControlFrames& seen) noexcept {
+        using C=skater_control::Correlation;
+        const auto& live=seen.live;
+        return !seen.action.valid && live.valid && seen.correlation.observed==seen.binding &&
+            ((live.state==0 && seen.correlation.mismatches==C::state_changed) ||
+             (live.crouch_mode==0 && seen.correlation.mismatches==C::mode_changed));
+    }
+    bool next_manual(const skater_control::Frame& f) const noexcept {
+        auto prior=suspended_manual;
+        if(!prior.valid || f.physics_step<=prior.physics_step || f.physics_step-prior.physics_step!=1 ||
+           f.sampled_at<prior.sampled_at)return false;
+        // All identities, revisions, selectors, support and flight must match.
+        prior.physics_step=f.physics_step;prior.sampled_at=f.sampled_at;prior.physics_seconds=f.physics_seconds;
+        return prior==f;
+    }
+    static bool supported_y(const skater_control::Frame& f,std::uint64_t now) noexcept {
+        if(!balance || !balance_until || now>=balance_until || !balance->supported(f,now) ||
+           !actor::permits_gesture(session,rider) || !balance->established() ||
+           f.contacts!=0x4000u || !f.flip_known || f.flip_id!=-1 ||
+           !f.selection_generation || balance->switching() || !captured.known || captured.pad.buttons!=0x8000u ||
+           captured.pad.left_trigger || captured.pad.right_trigger || !captured.controls.available ||
+           captured.controls.direction || captured.controls.triggers || captured.controls.buttons!=0x8000u)return false;
+        const auto receipt=balance->receipt(now);
+        const auto& terminal=presses.get(15);
+        return !terminal.owner && !terminal.released && terminal.press.balance_episode &&
+            terminal.press.balance_episode==receipt.episode && receipt.holding && !receipt.releasing;
+    }
     // A transient selector or wheel import can invalidate an action even
     // though the next original physics step still reports the same flight.
     // Keep the physical hold separate from permission to acquire a rail.
@@ -1334,7 +1365,7 @@ struct RailEntryIntent {
     }
     void start(const skater_control::Frame& f) noexcept {
         if(!program->definition.rail_entry){reset();return;}
-        landing_from={};trusted_frame={};suspended_air={};trusted_at=0;
+        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};trusted_at=0;
         value={RailEntryDecision::unknown,program->definition.controller,session,rider_generation,0,0,f.physics_step,f.state};
         frame_at=f.sampled_at;publish();
     }
@@ -1347,9 +1378,10 @@ struct RailEntryIntent {
         if(!program->definition.rail_entry || f.physics_step<value.step)return;
         // Once attached, this held press is spent. Its release cannot
         // detach a grind, and a later pop out cannot recycle it.
-        if(!approach(f) || ((landing_from.valid || suspended_air.valid) &&
+        if(!approach(f) || (suspended_manual.valid && f!=suspended_manual && !next_manual(f)) ||
+           ((landing_from.valid || suspended_air.valid) &&
            f!=landing_from && f!=suspended_air && !landed(f) && !adjacent_air(suspended_air,f))) {
-            landing_from={};suspended_air={};
+            landing_from={};suspended_air={};suspended_manual={};
             value.decision=RailEntryDecision::deny;
         }
         value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;publish();
@@ -1366,7 +1398,11 @@ struct RailEntryIntent {
             fresh_authorization(trusted_at,now);
         const bool continuing=held && value.decision==RailEntryDecision::allow;
         const bool correlated=seen.action.valid && seen.action==f;
-        const bool confirmed=held && correlated && (landed(f) || adjacent_air(suspended_air,f));
+        const bool manual=held && policy.control==15 && (suspended_manual.valid ||
+            (continuing && trusted_frame==f && blank_selector(seen))) && supported_y(f,now);
+        const bool pause_manual=manual && trusted_frame==f && (correlated || blank_selector(seen));
+        const bool confirmed=held && correlated && (landed(f) || adjacent_air(suspended_air,f) ||
+            (manual && next_manual(f)));
         // A second poll on the ambiguous step cannot grant permission or
         // advance the clock. Never carry uncertainty into a second step.
         const bool pending_air=held && suspended_air.valid && suspended_air==f;
@@ -1374,7 +1410,7 @@ struct RailEntryIntent {
             (continuing && (trusted_frame==f || adjacent_air(trusted_frame,f)) && transient_air(seen));
         const bool importing_now=held && (continuing || (landing_from.valid && f==landing_from)) &&
             importing(seen);
-        landing_from={};suspended_air={};
+        landing_from={};suspended_air={};suspended_manual={};
         value.at=now;value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;value.sequence=edge.sequence;
         value.decision=RailEntryDecision::deny;
         // A live truck change cannot invent a button edge or extend a
@@ -1383,15 +1419,16 @@ struct RailEntryIntent {
             seen.correlation.mismatches==skater_control::Correlation::contacts_changed &&
             seen.correlation.observed==f;
         if(!(captured.pad.buttons&(1u<<policy.control)))value.sequence=0;
-        else if(!correlated && !contact_only && !importing_now && !suspend)
+        else if(!correlated && !contact_only && !importing_now && !suspend && !pause_manual)
             value.decision=RailEntryDecision::unknown;
-        else if((first || continuing || confirmed || importing_now || suspend) && !reserved && edge.sequence && !press.released && approach(f) &&
+        else if((first || continuing || confirmed || importing_now || suspend || pause_manual) && !reserved && edge.sequence && !press.released && approach(f) &&
            edge.origin.valid && edge.origin.owner==f.owner && edge.origin.owner_generation==f.owner_generation &&
            (!first || (edge.at==now && edge.origin==f && !press.owner)) &&
            !walk.dismounting() && !walk.output() && !grab_input.active &&
            !flight_button_conflict(policy.cancel_controls,edge.token,edge.sequence,edge.at,f) &&
            actor::available(session)) {
-            if(importing_now || (suspend && !contact_only)) {
+            if(pause_manual || importing_now || (suspend && !contact_only)) {
+                if(pause_manual)suspended_manual=f;
                 if(importing_now)landing_from=f;
                 if(suspend)suspended_air=f;
                 value.decision=RailEntryDecision::unknown;
@@ -1402,9 +1439,28 @@ struct RailEntryIntent {
                 value.decision=RailEntryDecision::allow;
             }
         }
+#if defined(DINGOSDK_DEV_TOOLS)
+        // Attribute the first lost action to this poll even if another read
+        // replaces captured before publication. Never overwrite a switch.
+        if(!rail_sample.at && continuing && !correlated && f.state==100 &&
+           policy.control==15 && edge.balance_episode && (captured.pad.buttons&0x8000u)) {
+            const char* reason="manual_y_uncorrelated";
+            if(suspended_manual.valid)
+                reason=seen.live.state==0?"manual_y_pending_state":"manual_y_pending_mode";
+            else if(blank_selector(seen))reason="manual_y_rejected_blank";
+            else if(contact_only)reason="manual_y_contact";
+            rail_sample={reason,captured.at,f.physics_step,edge.at,edge.sequence,
+                captured.pad.buttons,captured.controls.triggers,seen.correlation.mismatches,
+                seen.live.words[1]&0xc000u,false};
+        }
+#endif
         publish();
     }
 } entry_intent;
+bool pending_manual_hold(std::uint64_t now) noexcept {
+    return entry_intent.suspended_manual.valid && entry_intent.suspended_manual==captured_binding &&
+        fresh_authorization(entry_intent.trusted_at,now) && RailEntryIntent::supported_y(captured_binding,now);
+}
 
 void clear_locked(const char* why="native input was released") noexcept {
     entry_intent.reset();

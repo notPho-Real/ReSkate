@@ -7440,7 +7440,7 @@ int main(){
     }
     // A caller-declared supported branch reserves only its original terminal
     // while Luau claims the pair. A separate rail intent may keep an existing support live.
-    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<32;++fault) {
+    for(unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<57;++fault) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
         // 15 nose, 16 legacy, 17 A conflict, 18 RT conflict, 19 directed, 20 attachment.
         // 21 rebound, 22 held contact race, 23 fresh race, 24 stance race, 25 unsupported origin.
@@ -7450,6 +7450,10 @@ int main(){
         fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.mode=1;
         fixture::observed.contacts=0xc000;fixture::observed.sampled_at=base;
         fixture::observed.orientation={true,false};
+        if(fault>=32) {
+            fixture::observed.flip_id=-1;
+            fixture::observed.selection_generation=9;
+        }
         auto controlled=projected;controlled.rules[0].action=program::Action::balance_rear;
         if(nose) {
             controlled.rules[0].action=program::Action::balance_front;
@@ -7517,6 +7521,90 @@ int main(){
         if(fault==0 || fault==2)check(program::rail_entry(fixture::rider,base+23).decision==
             (fault==0?program::RailEntryDecision::deny:program::RailEntryDecision::allow),
             "Casper reservation wins while standalone Manual Y can authorize an entry");
+        if(fault>=32) {
+            // AC150 seven5: a lost action poll on sustained Manual Y between
+            // unchanged publications. Model the live zero selector variant.
+            using Decision=program::RailEntryDecision;
+            const auto previous_y=program::rail_entry(fixture::rider,base+23);
+            check(previous_y.decision==Decision::allow && previous_y.sequence && masked.right_y==-20000,
+                "confirmed rear Manual Y starts a real approach");
+#if defined(DINGOSDK_DEV_TOOLS)
+            const auto before_gap=program::steps("test",std::nullopt,base+24);
+            check(before_gap.has_value(),"subscribe to the original Manual publication");
+#endif
+            const auto at=base+26;
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=at;
+            fixture::diagnostic_sample={true,0,1};
+            if(fault==33)fixture::diagnostic_sample={true,100,0};
+            fixture::diagnostic_sample.words[1]=fault==36?0xc000:0x4000;
+            if(fault==34)fixture::diagnostic_sample.words[0]=0x20;
+            if(fault==35)fixture::diagnostic_sample.state=403;
+            if(fault==37)y.left_trigger=255;
+            if(fault==38)y.buttons=0;
+            if(fault==46)fixture::gesture_permitted=false;
+            if(fault==47)fixture::actor_permitted=false;
+            if(fault==48)fixture::diagnostic_sample.state=101;
+            if(fault==49)y.buttons|=0x4000;
+            program::observe(0,y,at,true);masked=y;program::mask(0,masked);
+            check(program::rail_entry(fixture::rider,at).decision!=Decision::allow,
+                "uncorrelated original cannot admit rail");
+            if(fault==32 || fault==33)
+                check(masked.right_y==-20000 && program::status("test")->balance.holding,
+                    "a zero selector must not cancel established Manual Y pressure");
+            fixture::diagnostic_active=false;
+            fixture::actor_permitted=fixture::gesture_permitted=true;
+            if(fault==32 || fault==33 || fault==50) {
+                if(fault==50)y.buttons=0;
+                program::observe(0,y,at+1,true);masked=y;program::mask(0,masked);
+                check(program::rail_entry(fixture::rider,at+1).decision!=Decision::allow,
+                    "same-step poll cannot resume an uncertain Manual approach");
+            }
+            if(fault==51)fixture::gesture_permitted=false;
+            if(fault==52)++fixture::observed.selection_object;
+            if(fault==53)++fixture::observed.mode_generation;
+            if(fault==54)fixture::observed.stance_and_push=0x20;
+            if(fault==55)fixture::observed.contacts=0xc000;
+            if(fault==56)fixture::observed.flip_id=2;
+            if(fault==39)++fixture::observed.contact_generation;
+            if(fault==40)++fixture::observed.action_generation;
+            if(fault==41)++fixture::observed.selection_generation;
+            if(fault==42)++fixture::observed.physics_step;
+            if(fault==43)fixture::observed.contacts=0;
+            const auto next=fault==44?base+123:at+1000/hz;
+            fixture::step(next,hz);
+#if defined(DINGOSDK_DEV_TOOLS)
+            if(fault==32 || fault==33 || fault==35 || fault==50) {
+                const auto gap_page=program::steps("test",before_gap->cursor,next);
+                check(gap_page && gap_page->count==1,"retain the original Manual step");
+                const auto& first_gap=gap_page->rows[0].rail_input_probe;
+                const char* expected_gap=fault==33?"manual_y_pending_mode":
+                    fault==35?"manual_y_uncorrelated":"manual_y_pending_state";
+                check(first_gap.reason && std::string_view(first_gap.reason)==expected_gap &&
+                    first_gap.at==at && first_gap.sequence==previous_y.sequence &&
+                    first_gap.step==previous_y.step && first_gap.live_contacts==0x4000u &&
+                    first_gap.mismatches==(fault==33?skater_control::Correlation::mode_changed:
+                        skater_control::Correlation::state_changed),
+                    "preserve original held Y mismatch before same-step replacement");
+            }
+#endif
+            if(fault==45) {
+                fixture::diagnostic_active=true;
+                fixture::diagnostic_clock=next;
+            }
+            program::observe(0,y,next,true);masked=y;program::mask(0,masked);
+            fixture::diagnostic_active=false;
+            if(fault==45)program::observe(0,y,next+1,true);
+            fixture::gesture_permitted=true;
+            const auto after=program::rail_entry(fixture::rider,next+1);
+            check((after.decision==Decision::allow)==(fault==32 || fault==33),
+                "only one unchanged adjacent supported frame restores Manual Y");
+            if(fault==32 || fault==33)
+                check(after.sequence==previous_y.sequence && masked.right_y==-20000 &&
+                    program::status("test")->balance.episode==initial.episode,
+                    "recovery neither synthesizes Y nor restarts balance");
+            program::release("test");
+            continue;
+        }
         if(fault>=26) {
             // A real program, real consumed packet and modeled single rail edge.
             // 26 top, 27 end, 28 early release, 29 stale contact, 30 foreign owner, 31 contact before offer.
