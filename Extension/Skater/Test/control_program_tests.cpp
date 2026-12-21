@@ -8001,6 +8001,107 @@ int main(){
     fixture::catalog->prepared.emplace_back(std::uint8_t{2},false,skater_actions::NativeGestureContext::ground,
         std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}});
     fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+    // AC149 run2. Native 403 selected Ollie, rose through 200 into 201,
+    // then retired its flip selector while the authored RS tail was live.
+    enum class Tail { clean, late, trigger, button, actor, gap, expired, landing, flight, selection, owner, held, repeat, prefix, prefix_trigger, between,
+                      start, back, preheld, corrupt, start_wait, back_wait, prior };
+    for(bool nose:{false,true})for(auto fault:{Tail::clean,Tail::late,Tail::trigger,Tail::button,Tail::actor,Tail::gap,
+       Tail::expired,Tail::landing,Tail::flight,Tail::selection,Tail::owner,Tail::held,Tail::repeat,Tail::prefix,Tail::prefix_trigger,Tail::between,
+       Tail::start,Tail::back,Tail::preheld,Tail::corrupt,Tail::start_wait,Tail::back_wait,Tail::prior}) {
+        const bool admit=fault==Tail::clean || fault==Tail::late || fault==Tail::prior;
+        const unsigned terminal_at=fault==Tail::late?756u:740u;
+        fixture::action_published=true;
+        program::cancel_all();fixture::gesture_permitted=true;
+        fixture::motion_available=true;fixture::motion_missing=false;fixture::motion_state_mismatch=false;
+        fixture::root_missing=false;fixture::root_nonfinite=false;fixture::motion_owner_changed=false;
+        fixture::motion_state_override=0;fixture::publication_available=false;fixture::actor_permitted=true;
+        skater_control::State native;
+        auto publish=[&](unsigned at) {
+            const auto time=at-100;
+            skater_control::Sample sample;sample.valid=true;
+            sample.state=time>=350?201u:time>=248?200u:403u;
+            sample.crouch_mode=time>=281?2u:time>=182?0u:1u;
+            sample.words[1]=0x40u;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,time>=182 && time<401?1:-1,6},false,1.f/30);
+            if(time>=762) {
+                if(fault==Tail::landing) {
+                    fixture::observed.state=101;fixture::observed.airborne=false;
+                    fixture::observed.contacts=0xc000;++fixture::observed.air_departure;
+                }
+                if(fault==Tail::flight)++fixture::observed.airborne_episode;
+                if(fault==Tail::selection)++fixture::observed.selection_generation;
+                if(fault==Tail::owner)++fixture::observed.owner_generation;
+            }
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},fixture::observed,at,1.f/30,false});
+        };
+        publish(100);
+        // Shipped order. Start and Back are cancel bits but emit no tokens.
+        auto value=definition();value.control_order={13,14,15,12,8,16,6,9,17,7};
+        value.capture_buttons=0xf38f;value.capture_triggers=3;
+        auto& pop=value.rules[0];pop.action=program::Action::ollie;pop.pattern.required_tags=4;pop.pattern.steps[0].code=12;
+        value.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        value.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        program::Rule balance_rule;balance_rule.action=program::Action::balance_rear;
+        balance_rule.pattern=pair;balance_rule.pattern.required_tags=1;balance_rule.pattern.priority=5;
+        if(fault==Tail::expired)value.balance->air_request_ms=10;
+        if(nose) {
+            balance_rule.action=program::Action::balance_front;
+            std::swap(balance_rule.pattern.steps[0],balance_rule.pattern.steps[1]);
+        }
+        value.rules.push_back(balance_rule);
+        check(program::configure("test",value,100).empty(),"released rail Manual setup");
+        program::observe(0,up,100,true);
+        constexpr unsigned publications[]={16,49,83,115,148,182,216,248,281,350,374,401,432,458,
+            495,528,563,592,628,660,696,730,762,791,821,864,893};
+        std::uint64_t terminal_sequence{};
+        bool pressure=false;
+        for(unsigned t=0;t<=920;++t) {
+            for(unsigned publication:publications)if(t==publication)publish(100+t);
+            if(t%4!=0)continue;
+            auto pad=t<140 || fault==Tail::held?a_down:up;
+            if(t>=528 && t<616)pad.left_y=nose?-29201:29198;
+            if(t>=terminal_at && t<880)pad.left_y=nose?29198:-29201;
+            fixture::action_published=!(fault==Tail::gap && t==748) && !(fault==Tail::corrupt && t==648);
+            fixture::gesture_permitted=!(fault==Tail::actor && t==748);
+            if(t==748 && fault==Tail::trigger)pad.right_trigger=255;
+            if(t==748 && fault==Tail::button)pad.buttons=0x2000;
+            if(t==748 && fault==Tail::repeat)pad.buttons=0x1000;
+            if(t==528 && fault==Tail::prefix)pad.buttons=0x2000;
+            if(t==528 && fault==Tail::prefix_trigger)pad.right_trigger=255;
+            if(t==632 && fault==Tail::between)pad.buttons=0x2000;
+            if((t==632 && fault==Tail::start) || (t==748 && fault==Tail::start_wait))pad.buttons=0x10;
+            if((t==632 && fault==Tail::back) || (t==748 && fault==Tail::back_wait))pad.buttons=0x20;
+            if(t==508 && fault==Tail::prior)pad.buttons=0x10;
+            if(t>=480 && t<552 && fault==Tail::preheld)pad.left_trigger=255;
+            const auto at=101+t;
+            program::observe(0,pad,at,true);program::mask(0,pad);
+            const auto report=program::status("test");
+            if(!report) {
+                check(fault==Tail::owner,"only a changed owner can terminate this program");
+                break;
+            }
+            if(t==terminal_at && fault!=Tail::held) {
+                terminal_sequence=report->last_sequence;
+                check(report->matches==2 && report->requests==1 && !report->balance.holding &&
+                      report->gesture.phase==program::GestureDelivery::Phase::releasing,
+                      "the authored rail tail retains stick ownership");
+            }
+            if(t==760 && fault!=Tail::held)
+                check(!report->balance.pending && !report->balance.holding && report->requests==1,
+                      "no pressure or request while the original pop is still playing");
+            if(report->balance.holding) {
+                check(admit && report->gesture.phase==program::GestureDelivery::Phase::delivered &&
+                      report->balance.input_sequence==terminal_sequence && report->balance.recognized_at==101+terminal_at &&
+                      !report->balance.supported,"only the original held airborne pair can prepare a landing");
+                check(program::hold("test",program::Hold::balance,true,at,terminal_sequence).empty(),
+                      "renew only the same Manual");
+                if(pad.right_y==(nose?20000:-20000))pressure=true;
+            }
+        }
+        const auto result=program::status("test");
+        check(admit?(result && result->requests==2 && pressure):(!result || !result->balance.recognized_at),
+              "one airborne Manual only after a completed owned rail pop");
+    }
     // AC66: X may be released before the first airborne sample. State 701
     // was absent on both takes. The selected jump and mode did not change
     // together. Use the real controller matcher for both original contexts.

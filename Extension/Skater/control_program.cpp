@@ -91,6 +91,9 @@ NoBailSkater rider{};
 std::uint64_t rider_generation{};
 class PhysicalHistory : public input::EventJournal<Event> {
 public:
+    // Journal sequence IDs survive clear/reset. Only a later first throw
+    // can start another rail Manual after an untrusted poll or raw conflict.
+    std::uint64_t rail_balance_barrier{};
     // A poll between publications can be overwritten before the physics
     // recorder sees it. Invalidate an outstanding witness on such conflicts.
     TurnThrow* pending_throw() noexcept {
@@ -113,7 +116,7 @@ PhysicalHistory journal;
 struct PendingBalance {
     input::SequenceProgram::Match<100> match{};
     skater_control::Frame origin{};
-    std::uint64_t at{};
+    std::uint64_t at{},rail_release_sequence{};
 } pending_balance;
 struct PendingRailLaunch {
     input::SequenceProgram::Match<100> match{};
@@ -3337,6 +3340,44 @@ void observe_rail_launch(const control_observer::ControlFrames& observed,std::ui
         }
     }
 }
+// A rail Ollie can retire its native jump selector before its authored
+// stick tail finishes. Preserve only a complete airborne Manual pair on
+// that exact launch. Neither a held setup nor a later A can inherit it.
+bool rail_balance_tail(const Event& first,const Event& last,const skater_control::Frame& current,
+                       std::uint64_t now) noexcept {
+    const auto& g=progress.gesture;
+    if(!launch_live || !launch_release_sent || !launch_jump_observed || air_gesture ||
+       !gesture_origin.valid || !gesture_origin.rail_family || gesture_origin.airborne ||
+       !skater_control::rail_pop_jump(g.native_id) || !g.press_sequence ||
+       g.release_sequence<=g.press_sequence || first.sequence<=g.release_sequence ||
+       g.released_at<g.pressed_at || current.sampled_at>now || now-current.sampled_at>150 ||
+       first.at<g.released_at || first.sequence>=last.sequence || first.at>=last.at ||
+       last.at>now || !program->definition.balance ||
+       now-last.at>program->definition.balance->air_request_ms ||
+       !unselected_air(current) || current.mode!=2 || current!=launch_frame ||
+       current.owner!=gesture_origin.owner || current.owner_generation!=gesture_origin.owner_generation ||
+       gesture_origin.airborne_episode==UINT64_MAX ||
+       current.airborne_episode!=gesture_origin.airborne_episode+1 ||
+       current.air_departure!=gesture_origin.air_departure || !held_stance(current) ||
+       !same_air_motion(first.origin,current) || !same_air_motion(last.origin,current) ||
+       first.origin.selection_generation!=current.selection_generation ||
+       last.origin.selection_generation!=current.selection_generation ||
+       !same_grab_flight(first.origin,current) || !same_grab_flight(last.origin,current) ||
+       ((first.buttons|last.buttons)&program->definition.balance->entry_cancel_buttons) ||
+       (g.phase!=GestureDelivery::Phase::releasing && g.phase!=GestureDelivery::Phase::delivered))return false;
+    if(first.sequence<=journal.rail_balance_barrier)return false;
+    // A trigger or conflicting button may have been released before
+    // the terminal throw. Its original edge still splits this pair.
+    const auto& policy=*program->definition.balance;
+    const auto cancel=policy.entry_cancel_buttons|(std::uint32_t{policy.entry_cancel_triggers}<<16);
+    for(unsigned id=0;id<18;++id)
+        if((cancel&(1u<<id)) && control_versions[id]>=first.sequence)return false;
+    const auto control=channel(gesture_control);
+    if(control>=16 || (captured.pad.buttons&(1u<<control)))return false;
+    const auto& released=presses.get(control);
+    return released.press.sequence==g.press_sequence && released.released &&
+        released.release.sequence==g.release_sequence && released.release.at==g.released_at;
+}
 bool owned_released_pop(const skater_control::Frame& proof) noexcept {
     if(!launch_live || !launch_release_sent || air_gesture || gesture_origin.rail_family ||
        !gesture_origin.valid || gesture_origin.airborne ||
@@ -3731,6 +3772,13 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     journal.qualify(digital.direction,projection,now);
     const bool from_neutral=!previous.buttons;
     program->edges.buttons(previous,raw,emit);
+    // Sample the original mask after both emitters and before matching.
+    // Start/Back need not emit an edge, and a trigger can be down before
+    // the first directional throw. Never translate either into a command.
+    if(const auto& policy=program->definition.balance;policy &&
+       (!observed.action.valid || !digital.available ||
+        (raw.buttons&policy->entry_cancel_buttons) || (digital.triggers&policy->entry_cancel_triggers)))
+        journal.rail_balance_barrier=journal.tail_cursor().after;
     retired_rail_controls&=raw.buttons&previous.buttons;
     previous=raw;direction=digital.direction;physical_at=now;
     if(grab_input.active) {
@@ -3930,6 +3978,27 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(follows_release && current.valid && !current.airborne &&
        (gesture_origin.rail_family?(current.rail_family || current.state==701):
            (current.state==100 || current.state==103)))return;
+    const auto rail_wait=balance_retry?pending_balance.rail_release_sequence:0;
+    if(rail_wait || (balance_action(action) && !balance_retry && gesture_playback.busy() &&
+       gesture_origin.rail_family && current.flip_id==-1 && rule.pattern.opposed_axis &&
+       match.footprint.count==2)) {
+        const Event* first{};
+        for(const auto& event:journal.events())if(event.sequence==match.footprint.events[0])first=&event;
+        const bool valid=first && balance && !balance_conflict() && !pending_decision.active &&
+            !repeat_input.playback.busy() && !rail.active() && !grab_input.active &&
+            actor::permits_gesture(session,rider) && rail_balance_tail(*first,*original,current,now);
+        if(rail_wait && (!valid || rail_wait!=progress.gesture.release_sequence)) {
+            pending_balance={};
+            return;
+        }
+        if(valid && gesture_playback.busy()) {
+            // Keep the original journal ownership and expiry. Wait for the
+            // authored stick output to finish before requesting any balance.
+            if(!rail_wait && journal.consume(std::span(match.footprint.events).first(2),2))
+                pending_balance={match,origin,original->at,progress.gesture.release_sequence};
+            return;
+        }
+    }
     if(!held_action(action) && gesture_playback.busy() && (same_air_action(origin,current) || release_air ||
         (gesture_origin.rail_family && launch_live && launch_release_sent && launch_jump_observed &&
             current.physics_step==launch_frame.physics_step && same_grab_flight(origin,current)) ||
