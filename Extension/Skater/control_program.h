@@ -85,6 +85,8 @@ struct BalanceInputPolicy {
 struct RailEntryPolicy {
     unsigned control{};
     std::uint32_t cancel_controls{};
+    // Optional. Retain native targeting but require input for takeoff assistance.
+    bool require_launch_input{};
     bool valid() const noexcept {
         return control>=4 && control<16 && cancel_controls<=0x3ffffu &&
             !(cancel_controls&(1u<<control));

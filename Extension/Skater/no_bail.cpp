@@ -1968,6 +1968,7 @@ std::uint32_t dark_pop_after(std::uintptr_t selector, std::uint32_t current, std
 struct RailObservation {
     const char* phase{};
     rail_probe::GroundOffer offer{};
+    rail_probe::Adjustment adjustment{};
     struct Launch {
         std::uint64_t begin{},end{},lost{},sequence{};
         std::array<skater_physics::phase_trace::Point,10> rows{};
@@ -2148,6 +2149,12 @@ void rail_observe(const NoBailSkater& skater,const char* phase,std::uint64_t pai
     // Candidate entry and return refer to the exact decision consumed.
     row.intent=decision?*decision:control_program::rail_entry(skater,row.time);
     if (!row.intent.session || !row.intent.owner_generation || row.intent.controller>=4) return;
+    if (phase && std::strcmp(phase,"choose")==0) {
+        auto& adjust=rail_probe::adjustment;
+        if(adjust.pair && adjust.session==row.intent.session && adjust.owner==row.intent.owner_generation &&
+           adjust.slot==row.intent.controller && adjust.step==row.intent.step)row.adjustment=adjust;
+        adjust={};
+    }
     row.phase=phase;
     row.pair=pair;
     row.current=current;
@@ -2233,6 +2240,14 @@ void write_rail_observation(const RailObservation& row) noexcept {
         input.step,input.state,row.state,static_cast<unsigned>(input.decision),input.sequence,input.at,
         row.targeting,row.active,row.type,row.contacts,row.flags,row.requests,row.current,row.proposed,row.result);
     write_rail_curve(row);
+    const auto& adj=row.adjustment;
+    if(adj.pair)
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE RailLaunch n={} pair={} step={} poll={} pending={} up={} invoked={} same_row={} same_poll={} "
+            "known={} suppressed={} frames={} dt={} limit={} before={}/{}/{} shift={}/{}/{} after={}/{}/{}",
+            row.ordinal,adj.pair,adj.step,adj.poll,adj.pending,adj.up,adj.invoked,adj.same_row,adj.same_poll,
+            adj.known,adj.suppressed,adj.frames,adj.dt,adj.limit,adj.before[0],adj.before[1],adj.before[2],
+            adj.shift[0],adj.shift[1],adj.shift[2],adj.after[0],adj.after[1],adj.after[2]);
     if(row.motion_attempt)
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE RailMotion n={} lost={} t={} stage={} session={} owner={} step={} live={} known={} x={} z={} vx={} vz={}",

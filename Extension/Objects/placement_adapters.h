@@ -29,6 +29,8 @@ struct Inbox {
 // Install the local edge observer and candidate gate independently of
 // placement physics. The placement adapter reuses this same gather hook.
 bool start_edges(std::uintptr_t base) noexcept;
+// Optional launch adjustment. Failure preserves both contact consumers.
+bool start_launch(std::uintptr_t image) noexcept;
 bool start(std::uintptr_t base);
 // Exact validated server/client root allowlist. No game lock is taken by hooks.
 void publish(const std::map<std::uint64_t, Published>& roots);

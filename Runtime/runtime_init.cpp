@@ -535,6 +535,9 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
         (void)dingosdk::start_no_bail(r.base);
         const bool rail_air=dingosdk::grind_target::start_air_selection(r.base);
         const bool rail_edges=dingosdk::placement_adapters::start_edges(r.base);
+        const bool rail_launch=rail_edges && dingosdk::placement_adapters::start_launch(r.base);
+        dingosdk::logging::event(dingosdk::logging::Channel::runtime,
+            std::format(R"({{"event":"rail_launch","active":{}}})",rail_launch),dingosdk::logging::Level::info);
         const bool arcade = dingosdk::arcade_mode::start(r.base);
         // Lab acceptance must be observable at the launcher's normal info level.
         dingosdk::logging::event(dingosdk::logging::Channel::runtime,

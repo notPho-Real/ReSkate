@@ -43,12 +43,12 @@ inline bool attached_or_unknown(const Observation& sample) noexcept {
             return true;
     return false;
 }
-inline bool matched_approach(const Observation& gathered, const Observation& current) noexcept {
+inline bool same_approach(const Observation& gathered, const Observation& current) noexcept {
     if (!gathered.matches_owner() || !current.matches_owner() || gathered.owner != current.owner ||
         gathered.world != current.world || gathered.pair != current.pair ||
         gathered.cache != current.cache || gathered.receiver != current.receiver ||
         gathered.disabled || current.disabled || current.at < gathered.at || current.at - gathered.at > 16 ||
-        gathered.count != current.count || !current.count || current.count > 100)
+        gathered.count != current.count || current.count > 100)
         return false;
     const auto& first = gathered.policy;
     const auto& live = current.policy;
@@ -63,6 +63,25 @@ inline bool matched_approach(const Observation& gathered, const Observation& cur
         gathered.actor_table != current.actor_table || attached_or_unknown(current))
         return false;
     return true;
+}
+inline bool matched_approach(const Observation& gathered, const Observation& current) noexcept {
+    return current.count && same_approach(gathered, current);
+}
+// The board can be far outside the contact gather while the native
+// landing projection already sees the edge. Never manufacture contact.
+inline bool same_launch_input(const Observation& previous, const Observation& current) noexcept {
+    const auto& first = previous.policy;
+    const auto& poll = current.policy;
+    return first.unassisted_launch && poll.unassisted_launch && first.unassisted_epoch &&
+        first.unassisted_epoch == poll.unassisted_epoch && first.at && first.at <= previous.at &&
+        first.at <= poll.at && poll.at <= current.at && first.state == poll.state &&
+        first.decision == RailEntryDecision::deny && poll.decision == RailEntryDecision::deny &&
+        !first.sequence && !poll.sequence;
+}
+inline bool unaided_takeoff(const Observation& gather, const Observation& live) noexcept {
+    const auto& poll = live.policy;
+    return !live.count && live.state == 103 && poll.state == 103 && same_approach(gather, live) &&
+        same_launch_input(gather, live);
 }
 inline bool withhold(const Observation& gathered, const Observation& current) noexcept {
     if (!matched_approach(gathered, current)) return false;

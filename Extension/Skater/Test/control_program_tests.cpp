@@ -4628,6 +4628,39 @@ void rail_entry_cases() {
     check(read(101).decision==Decision::deny,"no held Y inherited on enable");
     cp::cancel_all();
     check(read(101).decision==Decision::stock,"disabled uses stock selection");
+    for(const bool opt_in:{false,true})for(const auto hz:{30u,60u,120u}) {
+        d.rail_entry->require_launch_input=opt_in;
+        begin(103,0);
+        cp::observe(0,up,101,true);
+        check(!read(101).unassisted_launch,"a baseline is not an original launch poll");
+        cp::observe(0,up,102,true);
+        check(read(102).unassisted_launch==opt_in,"only a declared policy opts out of launch assist");
+        const auto epoch=read(102).unassisted_epoch;
+        cp::observe(0,up,103,true);
+        check(read(103).unassisted_epoch==epoch && ((epoch!=0)==opt_in),"same-step up repeats share evidence");
+        cp::observe(0,y,103,true);cp::observe(0,up,103,true);
+        check(!opt_in || (read(103).unassisted_epoch && read(103).unassisted_epoch!=epoch),
+              "even tied down and up changes epoch");
+        check(!read(203).unassisted_launch,"old button-up is not evidence");
+        fixture::step(103,hz);
+        check(!read(103).unassisted_launch,"physics advance retires a previous up witness");
+        cp::observe(0,up,104,true);
+        check(read(104).unassisted_launch==opt_in,"fresh original up with the same controller");
+        cp::observe(0,y,105,true);
+        check(!read(105).unassisted_launch,"later physical press always wins");
+        auto competing=up;
+        competing.left_trigger=255;
+        cp::observe(0,competing,106,true);
+        check(!read(106).unassisted_launch,"held trigger retains its own flight policy");
+        competing.left_trigger=0;competing.right_trigger=255;
+        cp::observe(0,competing,107,true);
+        check(!read(107).unassisted_launch,"competing trigger cannot be treated as neutral");
+        begin(103,0);
+        cp::observe(0,y,101,true);cp::observe(0,y,102,true);
+        check(!read(102).unassisted_launch,"unclaimed held input is not up");
+        cp::cancel_all();
+    }
+    d.rail_entry->require_launch_input=false;
     auto bad=d;bad.rail_entry->cancel_controls|=0x8000;
     check(!cp::configure("entry",bad,102).empty(),"no self-cancelling policy");
     bad=d;bad.capture_buttons&=0x7fff;

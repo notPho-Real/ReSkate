@@ -204,7 +204,8 @@ int configure(lua_State* L) {
         need(L,plugin,"skater.read","reskate.input.program");
         luaL_checktype(L,-1,LUA_TTABLE);const int row=lua_gettop(L);
         const control_program::RailEntryPolicy policy{
-            number_field(L,row,"control",15,0,true),number_field(L,row,"cancel_controls",0x3ffffu,0,true)};
+            number_field(L,row,"control",15,0,true),number_field(L,row,"cancel_controls",0x3ffffu,0,true),
+            boolean_field(L,row,"require_launch_input")};
         if(!policy.valid() || !(definition.capture_buttons&(1u<<policy.control)) ||
            std::find(definition.control_order.begin(),definition.control_order.end(),policy.control)==definition.control_order.end())
             luaL_error(L,"rail entry requires a declared captured button and separate conflicting controls");

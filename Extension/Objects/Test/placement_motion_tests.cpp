@@ -2,7 +2,10 @@
 // which copies may be claimed or mirrored, and what a released server copy is put back in.
 #include "Extension/Objects/placement_motion.h"
 #include <iostream>
-#include "Extension/Objects/rail_candidate.h"
+#include "Extension/Objects/rail_launch.h"
+#include <map>
+#include <limits>
+#include <type_traits>
 
 namespace {
 int failures = 0;
@@ -24,6 +27,107 @@ void candidates() {
     sample.at = 62;
     sample.count = 3;
     sample.family = sample.state = 100;
+    auto launch = sample;
+    launch.state = launch.policy.state = 103;
+    launch.policy.unassisted_launch = true;
+    launch.policy.unassisted_epoch = 9;
+    launch.count = 0;
+    check(c::unaided_takeoff(launch,launch) && !c::withhold(launch,launch), "projected rail is distinct from local contact");
+    auto refreshed = launch;
+    refreshed.policy.at = refreshed.at;
+    check(c::unaided_takeoff(launch,refreshed),"newer up poll during scoring belongs to the same uninterrupted run");
+    for (unsigned fault = 0; fault < 18; ++fault) {
+        auto live = launch;
+        switch (fault) {
+        case 0: live.policy.decision = Decision::stock; break;
+        case 1: live.policy.decision = Decision::allow; break;
+        case 2: live.policy.decision = Decision::unknown; break;
+        case 3: live.policy.unassisted_launch = false; break;
+        case 4: ++live.policy.sequence; break;
+        case 5: ++live.policy.owner_generation; break;
+        case 6: ++live.policy.controller; break;
+        case 7: ++live.policy.session; break;
+        case 8: ++live.policy.step; break;
+        case 9: ++live.policy.unassisted_epoch; break;
+        case 10: ++live.world; break;
+        case 11: ++live.actor; break;
+        case 12: ++live.count; break;
+        case 13: live.state = 404; break;
+        case 14: live.disabled = true; break;
+        case 15: live.at += 17; break;
+        case 16: live.actor_table = live.owner.base + grind::transition_vtable; break;
+        default: ++live.owner.context; break;
+        }
+        check(!c::unaided_takeoff(launch,live),"changed, attached and ambiguous approaches retain native adjustment");
+    }
+    namespace layout = c::contract;
+    namespace curve = c::trajectory;
+    namespace target = dingosdk::game::build::v20260929::grind_target;
+    constexpr std::uintptr_t object = 0x100000, root = 0x200000, record = 0x300000;
+    constexpr auto packet = object+layout::first_packet;
+    launch.owner = {0x10000,2,0x400000,0x500000,0x600000};
+    launch.actor = 0x700000;
+    launch.actor_table = launch.owner.base+layout::pop_vtable;
+    std::map<std::uintptr_t,std::uintptr_t> fields{
+        {launch.owner.core+layout::pop_actor,launch.actor},{launch.actor+layout::pop_trajectory,object},
+        {launch.owner.rig,launch.owner.context},{launch.owner.core+grind::core_context,launch.owner.context},
+        {launch.actor+grind::actor_context,launch.owner.context},
+        {launch.owner.context+target::request_flags,0},{launch.owner.context+target::contact_pair,0},
+        {launch.owner.core+target::root,root},{root+target::target,record},{record+target::targeting,0},
+        {launch.owner.core+curve::core_object,object},{object+curve::object_context,launch.owner.context},
+        {object+curve::curve_selected,0},{object+curve::query_pending,1},{object+layout::air_update,0},
+        {object+layout::refinement,0},{object+layout::accepted_edge,0},{object+layout::pass_index,0},
+        {object+layout::winner_index,UINT16_MAX},{object+layout::row_count,13},{object+layout::alternate_row,0},
+        {object+layout::row_ready,0},{object+layout::winning_row,0},{object+layout::has_edges,1},
+        {object+layout::projected_edges,1}};
+    std::uintptr_t unavailable{};
+    const auto observe = [&](bool scoring) {
+        return c::Takeoff{launch,c::launch_row(launch,scoring,[&](std::uintptr_t at,auto& value) {
+            if(at==unavailable || !fields.contains(at))return false;
+            value=static_cast<std::remove_reference_t<decltype(value)>>(fields.at(at));
+            return true;
+        })};
+    };
+    const auto origin = observe(false);
+    check(origin.row.object==object && !observe(true).row.object,"row may finish asynchronously");
+    fields[object+layout::row_ready]=1;
+    check(observe(false).row==origin.row,"ready before selection also valid");
+    fields[object+curve::query_pending]=0;
+    fields[object+layout::pass_index]=1;
+    fields[object+layout::winner_index]=0;
+    const auto score = observe(true);
+    check(score.row==origin.row && !observe(false).row.object,"first ranked row for this player only");
+    for(const auto& field:fields) {
+        unavailable=field.first;
+        check(!observe(true).row.object,"any missing link retains original correction");
+    }
+    unavailable=0;
+    for(const auto key:{record+target::targeting, object+layout::refinement, object+layout::accepted_edge,
+            object+layout::air_update, object+layout::winning_row, object+layout::winner_index,
+            object+layout::alternate_row, launch.owner.context+target::contact_pair}) {
+        fields[key]=1;
+        check(!observe(true).row.object,"existing target, contact or another scoring pass");
+        fields[key]=0;
+    }
+    for(float hz:{30.f,60.f,120.f})for(float side:{-1.f,1.f}) {
+        c::Contribution term{{-.04f,3.3f,-6.2f,0.f},{.21f*side,.06f,-.02f,0.f},16,1.f/hz,999.f};
+        check(c::suppress_adjustment(origin,score,packet,term),"matched original no-button launch");
+        check(!c::suppress_adjustment(origin,score,packet+16,term),"not another row");
+        for(unsigned fault=0;fault<8;++fault) {
+            auto bad=term;
+            switch(fault) {
+            case 0: bad.frames=0; break;
+            case 1: bad.limit=0.f; break;
+            case 2: bad.dt=0.f; break;
+            case 3: bad.shift[0]=std::numeric_limits<float>::quiet_NaN(); break;
+            case 4: bad.velocity[1]=std::numeric_limits<float>::infinity(); break;
+            case 5: bad.shift={}; break;
+            case 6: bad.shift={1e-21f,0,0,0}; break;
+            default: bad.frames=-1; break;
+            }
+            check(!c::suppress_adjustment(origin,score,packet,bad),"never redirect untrusted arguments");
+        }
+    }
     for (const auto state : {100u, 101u, 103u, 200u, 201u}) {
         auto before = sample;
         before.state = before.policy.state = state;

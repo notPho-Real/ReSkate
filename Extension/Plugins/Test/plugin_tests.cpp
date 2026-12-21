@@ -8527,7 +8527,7 @@ void plugins_compile_bounded_input_programs() {
             local function entry()
                 local d=definition()
                 d.control_order={14,15,16,17};d.capture_buttons=0xc000
-                d.rail_entry={control=15,cancel_controls=0x37030}
+                d.rail_entry={control=15,cancel_controls=0x37030,require_launch_input=true}
                 return d
             end
         )";
@@ -8536,6 +8536,7 @@ void plugins_compile_bounded_input_programs() {
             for _,mutate in {
                 function(d) d.rail_entry=true end,
                 function(d) d.rail_entry.control=nil end,
+                function(d) d.rail_entry.require_launch_input=1 end,
                 function(d) d.rail_entry.control=3 end,
                 function(d) d.rail_entry.control=16 end,
                 function(d) d.rail_entry.control=15.5 end,
@@ -8551,7 +8552,7 @@ void plugins_compile_bounded_input_programs() {
         running(entry_host,"entry_policy",entry_environment);
         const auto& entry=entry_environment.fake.input_program->rail_entry;
         check(entry_environment.fake.input_program_writes==1 && entry &&
-            entry->control==15 && entry->cancel_controls==0x37030,"only a declared original entry control");
+            entry->control==15 && entry->cancel_controls==0x37030 && entry->require_launch_input,"only a declared original entry control");
         for(const auto permissions:{R"("skater.control","input","skater.read")",
                 R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
                 R"("input.write","skater.control","input")"}) {

@@ -1,5 +1,5 @@
 #include "placement_adapters.h"
-#include "rail_candidate.h"
+#include "rail_launch.h"
 #include "Extension/Skater/rail_probe.h"
 #include <utility>
 #include "Engine/Core/Hooks/hooks.h"
@@ -76,6 +76,10 @@ std::uintptr_t edge_image{};
 std::atomic<bool> placement_active{}, candidate_active{};
 std::atomic<std::uint64_t> edge_world{}, next_pair{};
 thread_local candidate::Observation latest_gather{};
+using Adjust = void (*)(std::uintptr_t, int, std::uintptr_t, float);
+Adjust adjust_original{};
+std::atomic<bool> launch_ready{};
+thread_local candidate::Takeoff launch_sample{};
 bool (*edge_query_original)(std::uintptr_t, const float*, std::uintptr_t){};
 void (*friction_original)(std::uintptr_t, float, float, float){};
 int (*motion_original)(const Body*){};
@@ -459,9 +463,61 @@ candidate::Observation edge_sample(std::uintptr_t cache, std::uint64_t pair) noe
     sample.receiver = receiver;
     return sample;
 }
+bool solo_launch() noexcept {
+    return candidate_active.load(std::memory_order_acquire) && launch_ready.load(std::memory_order_acquire) &&
+        world_live.load(std::memory_order_acquire) && !multiplayer_session_active() && !competition_stock_physics();
+}
+constexpr auto read_launch = [](std::uintptr_t location, auto& value) { return memory::peek(location, value); };
+void adjust_launch(std::uintptr_t packet, int frames, std::uintptr_t shift, float limit) {
+    const auto saved = GetLastError();
+    const auto prior = std::exchange(launch_sample, {});
+    if (!prior.sample.pair || !solo_launch() || !packet || !shift ||
+        reinterpret_cast<std::uintptr_t>(_ReturnAddress()) != edge_image + abi::launch_return) {
+        SetLastError(saved);
+        return adjust_original(packet, frames, shift, limit);
+    }
+    const auto current = edge_sample(prior.sample.cache, prior.sample.pair);
+    const candidate::Takeoff live{current, candidate::launch_row(current, true, read_launch)};
+    candidate::Contribution term{};
+    term.frames = frames;
+    term.limit = limit;
+    const bool known = prior.sample.owner == current.owner &&
+        memory::peek(packet + abi::packet_velocity, term.velocity) && memory::peek(shift, term.shift) &&
+        memory::peek(packet + abi::packet_dt, term.dt);
+    bool unassisted = false;
+    if (known && candidate::suppress_adjustment(prior, live, packet, term)) {
+        auto latest = current;
+        latest.at = GetTickCount64();
+        latest.policy = control_program::rail_entry(current.owner, latest.at);
+        unassisted = candidate::unaided_takeoff(prior.sample, latest) && solo_launch();
+    }
+    SetLastError(saved);
+    adjust_original(packet, frames, shift, unassisted ? 0.0f : limit);
+#if defined(DINGOSDK_DEV_TOOLS)
+    const auto returned = GetLastError();
+    auto& trace = rail_probe::adjustment;
+    if (trace.pair == prior.sample.pair) {
+        trace.invoked = true;
+        trace.suppressed = unassisted;
+        trace.same_row = live.row.object && live.row == prior.row && packet == live.row.object + abi::first_packet;
+        trace.same_poll = prior.sample.policy == current.policy;
+        trace.dt = term.dt;
+        trace.frames = frames;
+        trace.limit = limit;
+        trace.before = term.velocity;
+        trace.shift = term.shift;
+        trace.known = known && memory::peek(packet + abi::packet_velocity, trace.after);
+    }
+    SetLastError(returned);
+#endif
+}
 void edges_hook(std::uintptr_t cache) {
     const auto saved = GetLastError();
     latest_gather = {};
+    launch_sample = {};
+#if defined(DINGOSDK_DEV_TOOLS)
+    rail_probe::adjustment = {};
+#endif
     const bool watch = candidate_active.load(std::memory_order_acquire) &&
         reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == edge_image + abi::gather_call + 5;
     const auto before = watch ? edge_sample(cache, 1 + next_pair.fetch_add(1, std::memory_order_relaxed))
@@ -484,6 +540,12 @@ void edges_hook(std::uintptr_t cache) {
             before.policy.session == after.policy.session && before.policy.controller == after.policy.controller &&
             before.policy.owner_generation == after.policy.owner_generation && before.policy.step == after.policy.step) {
             latest_gather = after;
+            // The contact veto still consumes the latest intent. Launch
+            // assistance needs uninterrupted evidence across the gather.
+            if (after.policy.unassisted_launch && !candidate::same_launch_input(before, after)) {
+                latest_gather.policy.unassisted_launch = false;
+                latest_gather.policy.unassisted_epoch = 0;
+            }
 #if defined(DINGOSDK_DEV_TOOLS)
             rail_probe::edge(after.owner, true, after.count, after.pair, after.disabled);
 #endif
@@ -493,6 +555,7 @@ void edges_hook(std::uintptr_t cache) {
 }
 std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, std::uint8_t mode) {
     const auto saved = GetLastError();
+    launch_sample = {};
     const auto gathered = std::exchange(latest_gather, {});
     const bool matched = gathered.matches_owner() && receiver == gathered.receiver && output &&
         reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == edge_image + abi::evaluate_call + 5;
@@ -527,12 +590,31 @@ std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, st
 #endif
     SetLastError(saved);
     const auto result = candidate::invoke(candidate_original, receiver, output, mode, live.owner.context, empty);
-#if defined(DINGOSDK_DEV_TOOLS)
     const auto returned = GetLastError();
+    if (live.state == 103 && !live.count && candidate::same_approach(gathered, live) && solo_launch()) {
+        const auto after = edge_sample(live.cache, live.pair);
+        if (candidate::same_approach(live, after) &&
+            (gathered.policy == live.policy || candidate::same_launch_input(gathered, live)) &&
+            (after.policy == live.policy || candidate::same_launch_input(live, after)))
+            launch_sample = {after, candidate::launch_row(after, false, read_launch)};
+#if defined(DINGOSDK_DEV_TOOLS)
+        auto& trace = rail_probe::adjustment;
+        trace = {};
+        trace.pair = live.pair;
+        trace.owner = live.policy.owner_generation;
+        trace.session = live.policy.session;
+        trace.step = live.policy.step;
+        trace.poll = live.policy.at;
+        trace.slot = live.policy.controller;
+        trace.pending = launch_sample.row.object != 0;
+        trace.up = live.policy.unassisted_launch;
+#endif
+    }
+#if defined(DINGOSDK_DEV_TOOLS)
     if (live.matches_owner())
         rail_probe::candidate(live.owner, true, empty ? 0u : live.count, live.pair, empty, live.policy);
-    SetLastError(returned);
 #endif
+    SetLastError(returned);
     return result;
 }
 // The game's edge query over a box: bounds is its min (floats 0-2) and max (floats 4-6); true when it
@@ -610,9 +692,9 @@ bool prepare_gather(std::uintptr_t image) {
     edge_image = image;
     return true;
 }
-bool verified_consumer(std::uintptr_t image) {
+template <class Ranges> bool verified_consumer(std::uintptr_t image, const Ranges& ranges) {
     std::array<unsigned char, 192> bytes{};
-    for (auto code : abi::edge_code) {
+    for (auto code : ranges) {
         if (!code.size || code.size > bytes.size() || !memory::peek_bytes(image + code.rva, bytes.data(), code.size))
             return false;
         std::uint64_t hash = 14695981039346656037ULL;
@@ -629,7 +711,7 @@ bool start_edges(std::uintptr_t image) noexcept {
         std::lock_guard lock(edge_install);
         if (candidate_active.load(std::memory_order_acquire))
             return edge_image == image;
-        if (!image || !verified_consumer(image) || !prepare_gather(image))
+        if (!image || !verified_consumer(image, abi::edge_code) || !prepare_gather(image))
             return false;
         auto* evaluator = reinterpret_cast<void*>(image + abi::evaluate);
         if (!candidate_original && hook_prepare(evaluator, reinterpret_cast<void*>(&candidate_hook),
@@ -643,6 +725,29 @@ bool start_edges(std::uintptr_t image) noexcept {
     } catch (...) {
         return false;
     }
+}
+// Install independently. An unavailable launch hook must not disable either
+// existing contact veto or alter the placement and collision paths.
+bool start_launch(std::uintptr_t image) noexcept {
+    try {
+        std::lock_guard lock(edge_install);
+        if (!image || image != edge_image || !candidate_active.load(std::memory_order_acquire)) return false;
+        if (launch_ready.load(std::memory_order_acquire)) return true;
+        if (!matches(image + abi::launch_adjust, abi::launch_adjust_prefix) ||
+            !verified_consumer(image, abi::launch_code)) return false;
+        HookBatch batch;
+        auto* target = reinterpret_cast<void*>(image + abi::launch_adjust);
+        if (!adjust_original && hook_prepare(target, reinterpret_cast<void*>(&adjust_launch),
+                                           reinterpret_cast<void**>(&adjust_original)) != HookOk) return false;
+        if (hook_queue_enable(target) != HookOk || hook_apply_queued() != HookOk) {
+            // A failed transaction keeps its queue. Do not leave this
+            // optional target behind for an unrelated feature to retry.
+            if (hook_remove(target) == HookOk) adjust_original = nullptr;
+            return false;
+        }
+        launch_ready.store(true, std::memory_order_release);
+        return true;
+    } catch (...) { return false; }
 }
 bool start(std::uintptr_t image_base) {
     if (attempted)

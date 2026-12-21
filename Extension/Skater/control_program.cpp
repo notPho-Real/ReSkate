@@ -1507,6 +1507,7 @@ struct RailEntryPublication {
         std::atomic<std::uint64_t> lease{},sampled_at{},base{},entity{},core{},context{},rig{};
         std::atomic<std::uint64_t> controller{},program_id{},generation{},sequence{},poll{},trusted{},step{},state{};
         std::atomic<RailEntryDecision> decision{RailEntryDecision::stock};
+        std::atomic<std::uint64_t> unassisted_epoch{};
     };
     std::array<Slot,2> slots{};
     std::atomic<std::uint64_t> revision{};
@@ -1519,6 +1520,7 @@ struct RailEntryPublication {
         s.base=owner.base;s.entity=owner.entity;s.core=owner.core;s.context=owner.context;s.rig=owner.rig;
         s.controller=value.controller;s.program_id=value.session;s.generation=value.owner_generation;
         s.sequence=value.sequence;s.poll=value.at;s.step=value.step;s.state=value.state;s.decision=value.decision;
+        s.unassisted_epoch=value.unassisted_launch ? value.unassisted_epoch : 0;
         revision=next;
     }
     RailEntrySnapshot read(const NoBailSkater& owner,std::uint64_t now) const noexcept {
@@ -1527,7 +1529,7 @@ struct RailEntryPublication {
             const auto& s=slots[start&1u];
             RailEntrySnapshot result{s.decision.load(),static_cast<unsigned>(s.controller.load()),
                 s.program_id.load(),s.generation.load(),s.sequence.load(),s.poll.load(),s.step.load(),
-                static_cast<unsigned>(s.state.load())};
+                static_cast<unsigned>(s.state.load()),false,s.unassisted_epoch.load()};
             const NoBailSkater actual{s.base.load(),s.entity.load(),s.core.load(),s.context.load(),s.rig.load()};
             const auto lease=s.lease.load(),sampled_at=s.sampled_at.load(),trusted_at=s.trusted.load();
             if(start!=revision.load())continue;
@@ -1538,6 +1540,8 @@ struct RailEntryPublication {
             if(!result.at || now<result.at || now-result.at>=input::PadOutputs::lifetime_ms ||
                (result.decision==RailEntryDecision::allow && !fresh_authorization(trusted_at,now)))
                 result.decision=RailEntryDecision::unknown;
+            if(result.decision!=RailEntryDecision::deny)result.unassisted_epoch=0;
+            result.unassisted_launch=result.unassisted_epoch!=0;
             return result;
         }
         return {};
@@ -1638,12 +1642,15 @@ struct RailEntryIntent {
     }
     void observe(const skater_control::Frame& f) noexcept {
         if(!program->definition.rail_entry || f.physics_step<value.step)return;
+        if(value.step!=f.physics_step || value.state!=f.state || frame_at!=f.sampled_at)
+            value.unassisted_launch=false;
         // Once attached, this held press is spent. Its release cannot
         // detach a grind, and a later pop out cannot recycle it.
         if(!approach(f) || (suspended_manual.valid && f!=suspended_manual && !next_manual(f)) ||
            ((landing_from.valid || suspended_air.valid) &&
            f!=landing_from && f!=suspended_air && !landed(f) && !adjacent_air(suspended_air,f))) {
             landing_from={};suspended_air={};suspended_manual={};
+            value.unassisted_launch=false;
             value.decision=RailEntryDecision::deny;
         }
         value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;publish();
@@ -1673,8 +1680,18 @@ struct RailEntryIntent {
         const bool importing_now=held && (continuing || (landing_from.valid && f==landing_from)) &&
             importing(seen);
         landing_from={};suspended_air={};suspended_manual={};
+        const bool uninterrupted=value.unassisted_launch && value.step==f.physics_step &&
+            frame_at==f.sampled_at && value.state==f.state && now>=value.at;
         value.at=now;value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;value.sequence=edge.sequence;
         value.decision=RailEntryDecision::deny;
+        value.unassisted_launch=policy.require_launch_input && !first && !reserved && correlated &&
+            captured.known && captured.at==now && !captured.controls.triggers &&
+            !(captured.pad.buttons&(1u<<policy.control)) &&
+            f.state==103 && approach(f);
+        // Repeated up polls are harmless. A down/up pair, even in a single
+        // millisecond, cannot be mistaken for an uninterrupted release.
+        if(value.unassisted_launch && !uninterrupted)
+            value.unassisted_epoch=entry_publication.revision.load()+1;
         // A live truck change cannot invent a button edge or extend a
         // released one. It need not retire a still-held proven approach.
         const bool contact_only=continuing && !seen.action.valid && seen.live.valid &&

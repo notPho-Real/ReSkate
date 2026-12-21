@@ -80,6 +80,22 @@ inline constexpr std::uintptr_t evaluate = 0x47ee930, evaluate_call = 0x47ee8d0,
 // Match before attachment. Unlike a prefix-only check this includes the
 // zero-count branch, target and return, and the argument setup at the caller.
 struct EdgeCode { std::uintptr_t rva; unsigned size; std::uint64_t fingerprint; };
+// The first-pass rail scorer applies an optional displacement to the
+// launch row before publishing its target. Not the general landing helper.
+inline constexpr std::uintptr_t launch_adjust=0x473f180, launch_return=0x4740bc0;
+inline constexpr std::array<std::uint8_t,16> launch_adjust_prefix{
+    0x48,0x83,0xec,0x18,0xc5,0xf8,0x28,0xeb,0x85,0xd2,0x7e,0x74,0xc5,0xf8,0x57,0xc0};
+inline constexpr std::array launch_code{
+    EdgeCode{launch_adjust,0x85,0x842a9a774ffe326eULL},
+    EdgeCode{0x4740b94,0x33,0x2b673fa0abe70359ULL},
+    EdgeCode{0x4749d17,0x32,0x933c547c48448837ULL},
+    EdgeCode{0x47ddb12,0x4c,0xe02f471b7adab932ULL}};
+inline constexpr std::uintptr_t pop_actor=0x2f0, pop_vtable=0x65e8880, pop_trajectory=0x30;
+inline constexpr std::uintptr_t first_packet=0xb0, packet_velocity=0x10, packet_dt=0x34;
+inline constexpr std::uintptr_t row_ready=0x100, winning_row=0x1100, alternate_row=0x1322, projected_edges=0x8c30;
+inline constexpr std::uintptr_t has_edges=0xb800, pass_index=0xbb6c, row_count=0xbb6e;
+inline constexpr std::uintptr_t winner_index=0xbb70, accepted_edge=0xbb83;
+inline constexpr std::uintptr_t air_update=0xbb90, refinement=0xbb91;
 inline constexpr std::array edge_code{
     EdgeCode{evaluate, 0xc0, 0x29744cfeda99b723ULL}, EdgeCode{0x47f00f3, 0x8a, 0xf141023aa7e51fffULL},
     EdgeCode{0x47ee8c1, 0x24, 0xafb576dae81adee7ULL}, EdgeCode{0x47fb33b, 0x11, 0x364fcba6f2071347ULL},
