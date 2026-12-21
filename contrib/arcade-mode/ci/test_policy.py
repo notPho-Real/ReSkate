@@ -174,7 +174,7 @@ class SchedulingTests(unittest.TestCase):
             self.assertIn("dingosdk_arcade_" + kind + "_generate", generate)
         for name in ("windows-tests", "build"):
             job = DEV["jobs"][name]
-            self.assertIn("preflight", job["needs"])
+            self.assertTrue({"preflight", "linux-tests", "macos-lab"} <= set(job["needs"]))
             self.assertNotIn("always()", job["if"])
             checkout, proof = job["steps"][:2]
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")

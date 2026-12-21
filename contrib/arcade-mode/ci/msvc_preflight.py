@@ -115,7 +115,7 @@ def select(project, selected, out, analysis=True):
             opt.text = "%(AdditionalOptions)"
             opts = [opt]
         # Conditioned options for another configuration must not swallow these checks.
-        suffix = " " + STRICT + (" /analyze" if analysis else "")
+        suffix = " " + STRICT + (" /analyze /analyze:WX-" if analysis else "")
         for opt in opts:
             opt.text = (opt.text or "") + suffix
         if all("Condition" in each.attrib for each in opts):
@@ -140,10 +140,55 @@ def command(engine, project):
                     "/p:BuildProjectReferences=false", "/p:UseMultiToolTask=false"]
 
 
+# Keep compiler /W4 /WX and every /we flag. Analyzer warnings are
+# collected separately so a legacy SEH guard cannot hide the next finding.
+# Only the unchanged engine exception filters already in the green floor
+# can emit C6320. Never suppress their diagnostics or edit engine behavior.
+def legacy_filter(path, line):
+    if not path.is_relative_to(ROOT) or not path.is_file():
+        return False
+    relative = path.relative_to(ROOT)
+    if relative.parts[0] not in ("Engine", "Extension"):
+        return False
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not 1 <= line <= len(lines) or "__except (EXCEPTION_EXECUTE_HANDLER)" not in lines[line-1]:
+        return False
+    patch = git("diff", "-U0", BASE, "HEAD", "--", relative.as_posix())
+    return outside_changes(line, patch)
+
+
+def outside_changes(line, patch):
+    for start, count in re.findall(r"^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@", patch, re.M):
+        if int(start) <= line < int(start) + int(count or "1"):
+            return False
+    return True
+
+
+def check_analysis(output):
+    failures = []
+    for line in output.splitlines():
+        if not re.search(r"\bwarning C\d+:", line, re.I):
+            continue
+        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C6320:", line)
+        if match and legacy_filter(Path(match[1]).resolve(), int(match[2])):
+            continue
+        failures.append(line)
+    if failures:
+        raise RuntimeError("MSVC warnings found:\n" + "\n".join(failures))
+
+
 def compile_project(job):
     engine, project, expected = job
     print(project.stem, *(os.path.relpath(p, ROOT) for p, _ in expected), flush=True)
-    subprocess.run(command(engine, project), check=True, cwd=project.parent)
+    try:
+        result = subprocess.run(command(engine, project), check=True, cwd=project.parent,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace")
+    except subprocess.CalledProcessError as exc:
+        print(exc.stdout, flush=True)
+        raise
+    print(result.stdout, flush=True)
+    check_analysis(result.stdout)
     missing = [str(src) for src, obj in expected if not obj.exists() or not obj.stat().st_size]
     if missing:
         raise RuntimeError(f"MSBuild skipped required inputs: {missing}")

@@ -83,7 +83,7 @@ jobs:
         run: python -B contrib/arcade-mode/ci/msvc_preflight.py
 
   windows-tests:
-    needs: [preflight]
+    needs: [preflight, linux-tests, macos-lab]
     if: github.repository == 'notPho-Real/ReSkate' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[windows-test-diagnostic]'))
     concurrency:
       group: ${{ github.workflow }}-windows-tests-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]')) && 'development' || format('{0}-{1}', github.run_id, github.run_attempt) }}
@@ -133,7 +133,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-build-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]')) && 'development' || format('{0}-{1}', github.run_id, github.run_attempt) }}
       cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]') }}
-    needs: [policy, preflight]
+    needs: [policy, preflight, linux-tests, macos-lab]
     outputs:
       toolchain: ${{ steps.cache.outputs.toolchain }}
     timeout-minutes: 60
@@ -396,7 +396,7 @@ jobs:
 
 
   linux-integration:
-    needs: [policy, preflight]
+    needs: [policy, preflight, linux-tests, macos-lab]
     if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     steps:

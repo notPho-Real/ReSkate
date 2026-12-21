@@ -183,7 +183,8 @@ class WorkflowSecurity(unittest.TestCase):
                     self.assertIn('needs: [validation]', part)
                     self.assertIn("needs.validation.outputs.full == 'true'", part)
                     graph = (ROOT / '.github/workflows/arcade-validation.yml').read_text()
-                    self.assertIn('needs: [policy, targeted, build, windows-tests, linux-tests, macos-lab, deck, linux-integration]', graph)
+                    self.assertIn('needs: [policy, preflight, targeted, build, windows-tests, linux-tests, macos-lab, deck, linux-integration]', graph)
+                    self.assertIn("assert gates['preflight']['outputs']['validated'] == os.environ['GITHUB_SHA']", graph)
                     self.assertIn("all(g['result'] == 'success'", graph)
 
     def test_repository_has_no_execution_allowlist(self):

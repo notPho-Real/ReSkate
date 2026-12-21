@@ -107,7 +107,11 @@ void candidates() {
             ++calls;
             const auto& copy = *reinterpret_cast<const c::EmptyReceiver*>(self);
             check((self != receiver) == empty && copy.context == 4, "only a withheld read is private");
-            check(copy.cache != nullptr && (copy.cache != &original_list) == empty, "unaltered candidate cache");
+            if (!copy.cache) {
+                check(false, "candidate cache must be readable");
+                return destination;
+            }
+            check((copy.cache != &original_list) == empty, "unaltered candidate cache");
             check(destination == output && mode == 1, "native mode and destination are preserved");
             *reinterpret_cast<unsigned*>(destination) = copy.cache->count;
             return destination;

@@ -7,6 +7,21 @@ import msvc_preflight as gate
 
 
 class TestPreflight(unittest.TestCase):
+    def test_only_preexisting_seh_statement_can_report_6320(self):
+        from unittest.mock import patch
+        warning = str(gate.ROOT / "Engine/Core/Platform/memory.h") + "(29): warning C6320: filter"
+        with patch.object(gate, "git", return_value="@@ -28 +28 @@"):
+            gate.check_analysis(warning)
+            for code in ("C6011", "C4456", "C4244", "C6262"):
+                with self.assertRaises(RuntimeError):
+                    gate.check_analysis(warning + "\n" + warning.replace("C6320", code))
+        for diff in ("@@ -20,0 +28,2 @@", "@@ -30 +29 @@"):
+            with patch.object(gate, "git", return_value=diff):
+                with self.assertRaises(RuntimeError):
+                    gate.check_analysis(warning)
+        with self.assertRaises(RuntimeError):
+            gate.check_analysis(warning.replace("(29)", "(28)"))
+
     def test_sdk_naming(self):
         self.assertTrue(gate.risky_name("const float far=.029f+time;"))
         self.assertTrue(gate.risky_name("struct interface {"))
@@ -141,6 +156,7 @@ class TestPreflight(unittest.TestCase):
     def test_no_false_success_when_compiler_skips(self):
         from unittest.mock import patch
         with patch("msvc_preflight.subprocess.run") as run:
+            run.return_value.stdout = ""
             with self.assertRaisesRegex(RuntimeError, "skipped"):
                 gate.compile_project(("msbuild", Path("test.vcxproj"),
                                       [(gate.ROOT / "a.cpp", Path("missing.obj"))]))
