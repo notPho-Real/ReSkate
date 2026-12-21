@@ -142,11 +142,63 @@ class SchedulingTests(unittest.TestCase):
         self.assertTrue(expression(policy, ctx))
         self.assertTrue(expression(DEV["jobs"]["build"]["if"], ctx))
 
+    def test_same_source_required_before_compilation(self):
+        gate = DEV["jobs"]["preflight"]
+        self.assertEqual(gate["runs-on"], "windows-2022")
+        self.assertEqual(gate["outputs"]["validated"], "${{ steps.objects.outputs.validated }}")
+        config = next(x["run"] for x in gate["steps"] if x.get("name", "").startswith("Configure"))
+        self.assertIn("-DDINGOSDK_PREFLIGHT_SOURCES=ON", config)
+        self.assertIn("codemodel-v2", config)
+        self.assertIn("preflight_sources.cmake", config)
+        for group in ("HOOKS", "XRAY", "REPLAY_KEYFRAMES", "CAPTURE"):
+            self.assertIn("-DDINGOSDK_BUILD_" + group + "_TESTS=ON", config)
+        linux = DEV["jobs"]["linux-integration"]
+        self.assertIn("preflight", linux["needs"])
+        checkout, proof = linux["steps"][:2]
+        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+        self.assertEqual(proof["env"]["VALIDATED"], "${{ needs.preflight.outputs.validated }}")
+        self.assertIn('test "$VALIDATED" = "$GITHUB_SHA"', proof["run"])
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', proof["run"])
+        steps = [x.get("run", "") for x in gate["steps"]]
+        generate = next(x for x in steps if "cmake --build" in x)
+        objects = next(x for x in steps if "/msvc_preflight.py" in x)
+        historical = next(x for x in gate["steps"] if "/msvc_history.py" in x.get("run", ""))
+        self.assertTrue(expression(historical["if"], context(branch="arcade-stage-fall-772e0fd5")))
+        self.assertTrue(expression(historical["if"], context(message="[replay msvc]")))
+        self.assertFalse(expression(historical["if"], context(branch="main")))
+        self.assertLess(steps.index(historical["run"]), steps.index(objects))
+        self.assertLess(steps.index(config), steps.index(generate))
+        self.assertLess(steps.index(generate), steps.index(objects))
+        for kind in ("manual_lifecycle_composition", "capture_schema4", "manual_channel_reservation",
+                     "manual_reservation_consumer", "runtime_reset"):
+            self.assertIn("dingosdk_arcade_" + kind + "_generate", generate)
+        for name in ("windows-tests", "build"):
+            job = DEV["jobs"][name]
+            self.assertIn("preflight", job["needs"])
+            self.assertNotIn("always()", job["if"])
+            checkout, proof = job["steps"][:2]
+            self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+            self.assertEqual(proof["env"]["VALIDATED"], "${{ needs.preflight.outputs.validated }}")
+            self.assertIn("git rev-parse HEAD", proof["run"])
+            self.assertIn("throw", proof["run"])
+            command = next(x["run"] for x in job["steps"] if x.get("name") == "Configure")
+            for option in re.findall(r"-DDINGOSDK_\w+=ON", command):
+                self.assertIn(option, config)
+
     def test_failure_or_skipped_gate_blocks_release(self):
         gate = DEV["jobs"]["release-eligibility"]
-        expected = {"policy", "targeted", "build", "windows-tests", "linux-tests", "macos-lab", "deck", "linux-integration"}
+        expected = {"policy", "preflight", "targeted", "build", "windows-tests", "linux-tests", "macos-lab", "deck", "linux-integration"}
         self.assertEqual(set(gate["needs"]), expected)
         script = gate["steps"][0]["run"].split("<<'PYCODE'\n")[1].rsplit("\nPYCODE", 1)[0]
+        for proof in ("a" * 40, "b" * 40, ""):
+            needs = {n: {"result": "success"} for n in expected}
+            needs["preflight"]["outputs"] = {"validated": proof}
+            with patch.dict(os.environ, RESULTS=json.dumps(needs), GITHUB_SHA="a" * 40):
+                if proof == "a" * 40:
+                    exec(script, {})
+                else:
+                    with self.assertRaises(AssertionError):
+                        exec(script, {})
         for state in ("failure", "cancelled", "skipped"):
             for name in expected:
                 needs = {n: {"result": "success"} for n in expected}

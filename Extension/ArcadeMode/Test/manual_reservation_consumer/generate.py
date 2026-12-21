@@ -304,7 +304,7 @@ def generate(root,variant='current'):
      }
 
      for(unsigned dt:{8u,17u,34u})for(unsigned delay:{0u,17u,33u,66u,100u}){
-      fixture_air_mode2=true;reset_case();observe(dt/1000.f,0xc000);client(dt/1000.f,history());remap();
+      fixture_air_mode2=true;reset_case();observe(step_seconds(dt),0xc000);client(step_seconds(dt),history());remap();
       tick(dt,100,0xc000);remap(0x1000);
       for(unsigned i=0;i<3;++i){tick(dt,103,0xc000);remap(0x1000);}
       tick(dt,103,0xc000);const auto released=clock_ms;remap();
@@ -348,7 +348,7 @@ def generate(root,variant='current'):
       expect(last_pad.y==0,"owned manual correction must not also send native locomotion LSY");
       expect((snapshot().velocity-speed)*inward>0,"native axis reservation preserves real balance integration");
       expect(last_pad.ry==(nose?20000:-20000)&&last_pad.x==15000,"manual axis reservation preserves partial RS and horizontal steering");
-      observe(1.f/hz,0xc000);remap(0,inward,15000);
+      observe(frame_seconds(hz),0xc000);remap(0,inward,15000);
       expect(last_pad.y==0&&!last_pad.correction&&writer_manual_hold,"contact publication gap retains actuator axis reservation");
       reset_case();source_step=0;physical_step(hz,0xc000);remap();
       physical_step(hz,0xc000);remap(0,static_cast<short>(-inward));

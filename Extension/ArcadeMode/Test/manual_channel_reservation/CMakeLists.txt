@@ -20,6 +20,9 @@ foreach(variant current rollback-owner rollback-reservation rollback-competitor 
             "${channel_root}/Extension/ArcadeMode/arcade_mode.cpp"
             "${channel_root}/Extension/Skater/client_noclip.cpp"
         VERBATIM)
+    if(DINGOSDK_PREFLIGHT_SOURCES)
+        list(APPEND preflight_sources "${source}")
+    endif()
     add_executable(${target} "${source}")
     dingosdk_arcade_manual_test_warnings(${target})
     target_include_directories(${target} PRIVATE "${channel_root}")
@@ -37,6 +40,9 @@ foreach(variant current rollback-owner rollback-reservation rollback-competitor 
             --root "${channel_root}" --output "${source}" --variant "${variant}" --check)
     set_tests_properties("arcade_manual_lifecycle_channel_source_${variant}" PROPERTIES TIMEOUT 60)
 endforeach()
+if(DINGOSDK_PREFLIGHT_SOURCES)
+    add_custom_target(dingosdk_arcade_manual_channel_reservation_generate DEPENDS ${preflight_sources})
+endif()
 # The existing preflight composition target must build both real publication
 # and scalar-consumer controls. Lifecycle-prefixed tests enter its CTest filter.
 if(TARGET dingosdk_arcade_manual_lifecycle_composition_tests)

@@ -28,6 +28,9 @@ foreach(variant current rollback-no-reservation rollback-admitted-only rollback-
             "${reservation_root}/Extension/ArcadeMode/arcade_ground_motion_step.h"
             "${reservation_root}/Extension/Skater/client_noclip.cpp"
         VERBATIM)
+    if(DINGOSDK_PREFLIGHT_SOURCES)
+        list(APPEND preflight_sources "${source}")
+    endif()
     add_executable(${target} "${source}")
     dingosdk_arcade_manual_test_warnings(${target})
     target_include_directories(${target} PRIVATE "${reservation_root}")
@@ -45,6 +48,9 @@ foreach(variant current rollback-no-reservation rollback-admitted-only rollback-
             --root "${reservation_root}" --output "${source}" --variant "${variant}" --check)
     set_tests_properties("arcade_manual_reservation_source_${variant}" PROPERTIES TIMEOUT 60)
 endforeach()
+if(DINGOSDK_PREFLIGHT_SOURCES)
+    add_custom_target(dingosdk_arcade_manual_reservation_consumer_generate DEPENDS ${preflight_sources})
+endif()
 set_tests_properties(arcade_manual_reservation_consumer
     arcade_manual_reservation_rollback-no-reservation
     arcade_manual_reservation_rollback-admitted-only arcade_manual_reservation_rollback-first-down-mask

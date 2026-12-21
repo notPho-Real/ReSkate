@@ -162,6 +162,9 @@ public:
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return !change_.started && episode_.actuatable(now);}
+    bool retains_pressure(const Frame& frame,std::uint64_t now) const noexcept {
+        return !change_.started && input_.busy() && same_owner(frame) && episode_.retains_pressure(frame,now);
+    }
     bool supported(const Frame& frame,std::uint64_t now) const noexcept {
         return supported(now) && fresh(frame,now) && same_owner(frame) && !frame.airborne &&
             !frame.rail_family && frame.state==100 && frame.mode==1 && !(frame.stance_and_push&0x40u) &&

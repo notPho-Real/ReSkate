@@ -42,6 +42,12 @@ bool fixture_watch=true;std::uint64_t clock_ms=1000;std::atomic<std::uint64_t> c
 std::uint64_t GetTickCount64(){const auto waiting=camera_wait_clock.load();return waiting?waiting:clock_ms;}
 bool auto_kick_enabled(){return true;}
 unsigned trial_hz{};std::uint64_t trial_frame{},trial_start{};
+constexpr float step_seconds(unsigned milliseconds) noexcept {
+ return static_cast<float>(milliseconds)/1000.f;
+}
+constexpr float frame_seconds(unsigned fps) noexcept {
+ return 1.f/static_cast<float>(fps);
+}
 void advance_trial(unsigned dt){if(trial_hz)clock_ms=trial_start+(++trial_frame)*1000/trial_hz;else clock_ms+=dt;}
 // Real mutex with an optional deterministic contention seam. The try-lock
 // control reports only after its failed attempt; blocking lock reports before
@@ -173,7 +179,7 @@ bool corrupt_manual_delivery{};NativeOrientation orientation{true,false};
 void observe(float seconds,unsigned contacts,unsigned state=100,bool valid=true,bool idle_known=true,std::int32_t flip_id=-1,const skater_physics::Step& foot={}){
  if(trial_hz)seconds=1.f/static_cast<float>(trial_hz);
 #if defined(DINGOSDK_MANUAL_LIFECYCLE_HUD)
- if(hud_hz)seconds=1.f/hud_hz;
+ if(hud_hz)seconds=frame_seconds(hud_hz);
 #endif
  raw.valid=valid;raw.state=state;raw.crouch_mode=state==103?0:1;raw.words[1]=contacts;
  const auto now=clock_ms;const auto sample=raw;const NativeFlipSelection flip{idle_known,flip_id};const bool wipeout=false;
@@ -188,7 +194,7 @@ bool same(const PhysicalBalanceSample& a,const PhysicalBalanceSample& b){return 
 auto snapshot(){auto copy=physical_manual;return copy.sample(.001f,PhysicalManualControl{});}
 void client(float seconds,const ScoreLabelOccurrence& label,const ScoreLabelOccurrence& native_event={}){
 #if defined(DINGOSDK_MANUAL_LIFECYCLE_HUD)
- if(hud_hz)seconds=1.f/hud_hz;
+ if(hud_hz)seconds=frame_seconds(hud_hz);
 #endif
  update_combo(raw,owner,ControllerInput{},fixture_watch,0,clock_ms,native_event,label,false,seconds);
  const auto live=[&](auto& deadline){const auto at=deadline.load();return at>=clock_ms&&at-clock_ms<=150;};
@@ -252,10 +258,10 @@ void tick(unsigned dt,unsigned state,unsigned contacts,bool valid=true){
  if(hud_hz)clock_ms=1000+std::uint64_t{++hud_frame}*1000/hud_hz;else
 #endif
  advance_trial(dt);
- observe(dt/1000.f,contacts,state,valid);client(dt/1000.f,history());
+ observe(step_seconds(dt),contacts,state,valid);client(step_seconds(dt),history());
 }
 void prepare_air(bool nose,unsigned dt){
- reset_case();observe(dt/1000.f,0xc000);client(dt/1000.f,history());remap();
+ reset_case();observe(step_seconds(dt),0xc000);client(step_seconds(dt),history());remap();
  tick(dt,100,0xc000);const auto setup=remap(0x1000);check(setup.jump.setup_started&&setup.requested_id==1,"actual facade accepts ordinary Ollie setup on qualified ordinary ground");
  for(unsigned i=0;i<3;++i){tick(dt,103,0xc000);remap(0x1000);}
  tick(dt,103,0xc000);const auto release=remap();check(release.jump.released&&release.jump.setup_admitted,"actual facade carries one physical release after accepted ordinary setup");
@@ -484,7 +490,7 @@ void camera_lifecycle(){
   camera_events.clear();camera_input={};camera_toggle(true);on_camera_tick(1,6,true,true);
   check(camera_events==std::vector<char>{'A'},"camera phase acquires once before the OFF lifecycle boundary");
   const auto fresh=last_camera_transform;
-  clock_ms+=dt;observe(dt/1000.f,pose==100?0xc000u:0u,pose);
+  clock_ms+=dt;observe(step_seconds(dt),pose==100?0xc000u:0u,pose);
   camera_input.right_x=25000;on_camera_tick(1,6,true,true);camera_input.right_x=0;
   check(last_camera_transform!=fresh,"pre-toggle camera orbit has retained state to retire");
   const auto before=camera_events.size();camera_toggle(false);camera_toggle(true);
@@ -538,7 +544,7 @@ void camera_root_pivot(){
   check(neutral==multiplayer::camera_follow,"neutral camera preserves the observed native framing");
   camera_input.right_y=static_cast<short>(direction*28000);
   for(unsigned i=0;i<18;++i){clock_ms+=34;on_camera_tick(1,6,true,true);}
-  check(direction*(neutral[9]-last_camera_transform[9])>.1f,
+  check(static_cast<float>(direction)*(neutral[9]-last_camera_transform[9])>.1f,
         "both vertical look directions must move from the observed hip-height root");
   check(last_camera_transform[13]>.05f,"bounded look keeps the observed floor below the camera");
   camera_input={};
@@ -662,7 +668,7 @@ void hud_lifecycle(){
  render_ack.store(nullptr,std::memory_order_release);
  input_capture_correlation.schema4_enabled=false;capture_manual_join={};
  for(bool nose:{false,true})for(unsigned hz:{30u,60u}){
-  hud_hz=hz;io.DeltaTime=1.f/hz;const unsigned dt=hz==30?34:17;
+  hud_hz=hz;io.DeltaTime=frame_seconds(hz);const unsigned dt=hz==30?34:17;
   const auto wanted=nose?0x8000u:0x4000u;
   prepare_air(nose,dt);rendered(false,"delivered airborne preparation alone renders no fabricated bar");
   tick(dt,100,wanted);remap();
@@ -677,13 +683,13 @@ void hud_lifecycle(){
   }
   // Repeated client callbacks consume the unchanged physics proof. Their own
   // clock cannot renew the producer timestamp or create new dynamics intervals.
-  const auto source=latest.sampled_at;clock_ms=source+1;client(1.f/hz,history());
+  const auto source=latest.sampled_at;clock_ms=source+1;client(frame_seconds(hz),history());
   original_hud_source();rendered(true,"duplicate client callback preserves admitted display and original evidence");
-  clock_ms=source+150;client(1.f/hz,history());original_hud_source();
+  clock_ms=source+150;client(frame_seconds(hz),history());original_hud_source();
   rendered(true,"actual producer-to-render lease includes its original150ms endpoint");
   check(balance_hud_pending(),"current overlay scheduling observes the last fresh source frame");
   clock_ms=source+151;rendered(false,"source expiry between scheduling and actual draw submits no old geometry");
-  client(1.f/hz,history());rendered(false,"client republication cannot revive expired native evidence");
+  client(frame_seconds(hz),history());rendered(false,"client republication cannot revive expired native evidence");
 
   for(unsigned loss=0;loss<3;++loss){
    qualified(nose,dt,300);rendered(true,"negative control begins with an actually admitted rendered section");
@@ -779,7 +785,7 @@ void air_admission_lifecycle(){
   const auto original=remap().manual;
   check(original.from_air&&original.recognized_at&&original.recognized_at==original.request_at,
         "actual airborne delivery exports its immutable recognized request separately from landing acquisition time");
-  if(!qualified){clock_ms+=dt;observe(dt/1000.f,0,200,true,false);client(dt/1000.f,history());remap();}
+  if(!qualified){clock_ms+=dt;observe(step_seconds(dt),0,200,true,false);client(step_seconds(dt),history());remap();}
   tick(dt,100,wanted);const auto landed=clock_ms;remap();
   check(manual_balance_admitted.load()==qualified&&balance_hud_pending()==qualified,
         "only an attributed unchanged airborne request admits balance at its first matching native landing");
@@ -798,7 +804,7 @@ void air_admission_lifecycle(){
         "a later independent history edge can still admit the unchanged fallback without changing its native contract");
  }
  for(bool nose:{false,true})for(unsigned dt:{17u,34u}){
-  prepare_air(nose,dt);clock_ms+=dt;observe(dt/1000.f,0,200,true,false);client(dt/1000.f,history());remap();
+  prepare_air(nose,dt);clock_ms+=dt;observe(step_seconds(dt),0,200,true,false);client(step_seconds(dt),history());remap();
   const auto wanted=nose?0x8000u:0x4000u;tick(dt,100,wanted);remap();const auto landed=clock_ms;
   while(clock_ms<landed+1200+dt){tick(dt,100,wanted);remap();}
   check(!manual_balance_admitted.load()&&!balance_hud_pending()&&!manual_release.pending(),
@@ -806,7 +812,7 @@ void air_admission_lifecycle(){
  }
 }
 std::uint64_t start_analog_air(unsigned dt){
- reset_case();observe(dt/1000.f,0xc000);client(dt/1000.f,history());remap();
+ reset_case();observe(step_seconds(dt),0xc000);client(step_seconds(dt),history());remap();
  tick(dt,100,0xc000);const auto press=remap(0x1000);check(press.jump.setup_started,"analog trial begins with admitted physical A setup");
  for(unsigned i=0;i<3;++i){tick(dt,103,0xc000);remap(0x1000);}
  tick(dt,103,0xc000);const auto release=remap();check(release.jump.released&&release.jump.setup_admitted,"one A release precedes the analog airborne gesture");
@@ -931,7 +937,7 @@ void analog_manual_entry_tolerance(){
  for(short horizontal:{short{0},short{14000},short{-18000},short{26000},short{31000}}){
   const unsigned dt=1000/hz;
   if(air)start_analog_air(dt);
-  else {reset_case();observe(dt/1000.f,0xc000);client(dt/1000.f,history());remap();}
+  else {reset_case();observe(step_seconds(dt),0xc000);client(step_seconds(dt),history());remap();}
   arcade_input.set_recognition_capture(0,true);
   const unsigned state=air?200:100,contacts=air?0:0xc000;
   // RC3 accepts natural diagonal travel. Keep the steering negative outside
@@ -971,7 +977,7 @@ void analog_manual_cone_continuation(){
  for(bool air:{false,true})for(bool nose:{false,true})for(unsigned hz:{30u,60u,120u}){
   const unsigned dt=1000/hz;
   if(air)start_analog_air(dt);
-  else {reset_case();observe(dt/1000.f,0xc000);client(dt/1000.f,history());remap();}
+  else {reset_case();observe(step_seconds(dt),0xc000);client(step_seconds(dt),history());remap();}
   arcade_input.set_recognition_capture(0,true);
   const unsigned state=air?200:100,contacts=air?0:0xc000;
   const short sign=nose?1:-1;
@@ -1022,9 +1028,9 @@ void manual_handoff_native_boundaries(){
   // A label may exist even when the physical transition is incomplete. It
   // cannot stand in for the missing state, owner or original interval.
   ScoreLabelOccurrence event{true,score_label_bit(3),1,clock_ms,clock_ms,ScoreLabelUncertainty::none};
-  client(dt/1000.f,history(),event);
+  client(step_seconds(dt),history(),event);
   if(missing==8){
-   raw.state=100;raw.words[0]^=0x20u;client(dt/1000.f,history());
+   raw.state=100;raw.words[0]^=0x20u;client(step_seconds(dt),history());
    const auto retained=remap();
    check(!retained.manual.owns || retained.manual.request==(nose?1:-1),"client-ahead stance publication cannot substitute for a new original native transition step");
    check(manual_episode.serial()==id,"client-only publication retains original episode identity");continue;
@@ -1057,20 +1063,20 @@ void manual_pivot_physical_production(){
     p.transform={c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1};return p;};
    step.board_reference=pose(angle);step.poses[23]=pose(angle+.4f-hips_lag);return step;
   };
-  advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,motion(0,100));client(dt/1000.f,history());remap();
+  advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,motion(0,100));client(step_seconds(dt),history());remap();
   check(remap(0,0,0,255).action.owned&&manual_episode.pivot_evidence().status==ManualEpisode::PivotStatus::tracking,
       "production RT admission captures the exact original board and pelvis motion for Pivot evidence");
   const auto began=clock_ms;
   while(clock_ms-began<500){
-   advance_trial(dt);const float angle=fault==2?0.f:3.141592654f*std::min(1.f,(clock_ms-began)/500.f);
-   observe(dt/1000.f,fault==1?0xc000u:support,101,true,true,-1,motion(angle,101,fault==3?angle*.25f:0.f));
-   client(dt/1000.f,history());remap(0,0,0,255);
+   advance_trial(dt);const float angle=fault==2?0.f:3.141592654f*std::min(1.f,static_cast<float>(clock_ms-began)/500.f);
+   observe(step_seconds(dt),fault==1?0xc000u:support,101,true,true,-1,motion(angle,101,fault==3?angle*.25f:0.f));
+   client(step_seconds(dt),history());remap(0,0,0,255);
   }
   orientation.fakie=!orientation.fakie;
   for(unsigned settle=0;settle<5;++settle){
-   advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,
+   advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,
        motion(fault==2?0.f:3.141592654f,100,fault==3?.785398164f*(1.f-static_cast<float>(settle)/4.f):0.f));
-   client(dt/1000.f,history());remap(0,0,0,255);
+   client(step_seconds(dt),history());remap(0,0,0,255);
    if(fault==3&&!settle)check(manual_episode.pivot_evidence().status==ManualEpisode::PivotStatus::tracking,
        "supported successor waits for original hips convergence without claiming physical Pivot early");
   }
@@ -1140,7 +1146,7 @@ void manual_pivot_physical_production(){
    auto count=input_telemetry.pivots.size();
    emit_manual_pivot_evidence(clock_ms,capture_native_frame);remap();
    check(input_telemetry.pivots.size()==count,"duplicate physics/client polls never replay Pivot vectors");
-   advance_trial(dt);observe(dt/1000.f,support,100);
+   advance_trial(dt);observe(step_seconds(dt),support,100);
    check(input_telemetry.pivots.size()==++count&&!input_telemetry.pivots.back().motion_correlated&&
        input_telemetry.pivots.back().board_forward==std::array<float,3>{}&&
        input_telemetry.pivots.back().hips_forward==std::array<float,3>{},
@@ -1148,7 +1154,7 @@ void manual_pivot_physical_production(){
    const auto rejected=manual_episode.pivot_evidence();
    check(rejected.status==ManualEpisode::PivotStatus::rejected&&rejected.rejection==ManualEpisode::PivotRejection::motion,
        "missing physical motion ends pending convergence with its actual rejection reason");
-   advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,motion(3.141592654f,100));
+   advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,motion(3.141592654f,100));
    check(input_telemetry.pivots.size()==++count&&input_telemetry.pivots.back().motion_correlated&&
        input_telemetry.pivots.back().board_forward[2]<-.99f&&
        input_telemetry.pivots.back().hips_forward[2]<-.9f&&
@@ -1158,24 +1164,24 @@ void manual_pivot_physical_production(){
        "later exact board and hips bases do not rewrite rejected physical Pivot proof");
    auto invalid_motion=motion(3.141592654f,100);
    invalid_motion.poses[23]->transform[8]=std::numeric_limits<float>::quiet_NaN();
-   advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,invalid_motion);
+   advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,invalid_motion);
    check(input_telemetry.pivots.size()==++count&&!input_telemetry.pivots.back().motion_correlated&&
        input_telemetry.pivots.back().hips_forward==std::array<float,3>{},
        "nonfinite current hips become a visible gap without emitting a malformed basis");
    input_telemetry.accept_pivots=false;const auto lost=input_telemetry.lost;
-   advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,motion(3.141592654f,100));
+   advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,motion(3.141592654f,100));
    emit_manual_pivot_evidence(clock_ms,capture_native_frame);
    check(input_telemetry.pivots.size()==count&&input_telemetry.lost==lost+1,
        "failed enqueue is counted once and cannot retry the same motion with a new sequence");
    input_telemetry.accept_pivots=true;
-   advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,motion(3.141592654f,100));
+   advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,motion(3.141592654f,100));
    check(input_telemetry.pivots.back().client_dropped==lost+1,
        "next fresh motion exposes prior bounded queue loss");
    while(clock_ms-began<=1100){
-    advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,motion(3.141592654f,100));
+    advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,motion(3.141592654f,100));
    }
    count=input_telemetry.pivots.size();
-   advance_trial(dt);observe(dt/1000.f,support,100,true,true,-1,motion(3.141592654f,100));
+   advance_trial(dt);observe(step_seconds(dt),support,100,true,true,-1,motion(3.141592654f,100));
    check(input_telemetry.pivots.size()==count&&input_telemetry.pivots.back().ms-began<=1100,
        "rejected Pivot trace ends at its original deadline without per-frame logging afterward");
   }
@@ -1206,7 +1212,7 @@ void manual_revert_production(){
    };
    verify_left(started);
    while(clock_ms-began<ack_delay){
-    advance_trial(dt);observe(dt/1000.f,0xc000,101);client(dt/1000.f,history());
+    advance_trial(dt);observe(step_seconds(dt),0xc000,101);client(step_seconds(dt),history());
     const auto turning=remap(0,0,0,255);verify_left(turning);
     if(!((!turning.manual.owns||turning.right_y==(nose?20000:-20000))&&manual_episode.serial()==episode_id&&manual_episode.transitioning()&&balance_hud_pending()&&!manual_release.pending()))
      std::cerr<<"native progress nose="<<nose<<" hz="<<hz<<" delay="<<ack_delay<<" age="<<clock_ms-began<<" owns="<<turning.manual.owns<<" ry="<<turning.right_y<<" phase="<<static_cast<int>(manual_episode.phase())<<" exit="<<static_cast<int>(manual_episode.exit())<<" hud="<<balance_hud_pending()<<" release="<<manual_release.pending()<<"\n";
@@ -1218,7 +1224,7 @@ void manual_revert_production(){
    }
    if(ack){
     ScoreLabelOccurrence event{true,score_label_bit(3),link+1,clock_ms,clock_ms,ScoreLabelUncertainty::none};
-    client(dt/1000.f,history(),event);
+    client(step_seconds(dt),history(),event);
    }
    check(combo_session.model().state().revert_pending==ack,"physical handoff cannot fabricate a missing native score-label acknowledgment");
    const auto retained=remap(0,0,0,255);
@@ -1226,20 +1232,20 @@ void manual_revert_production(){
    // Live Deck trace: foot-leading0x20 stays unchanged through native101->100.
    // Independent native orientation changes; original manual identity remains.
    orientation.fakie=!orientation.fakie;
-   advance_trial(dt);observe(dt/1000.f,already?(nose?0x8000u:0x4000u):0xc000u);client(dt/1000.f,history());
+   advance_trial(dt);observe(step_seconds(dt),already?(nose?0x8000u:0x4000u):0xc000u);client(step_seconds(dt),history());
    const auto out=remap(already&&ack_delay==900?0x6000u:0u,0,0,255);
    check(out.manual.owns&&out.manual.request==(nose?1:-1),"observed native return with unchanged foot stance transfers manual RS before the native LS revert finishes");
    verify_left(out);
    check(!out.action.pad.owns_right_stick&&out.right_y==(nose?20000:-20000),"successor takes RS at original pressure without a native flick while RT remains held");
    // Client publication can run again before either XInput or the next
    // original physics callback. It must not erase the delivered acquisition.
-   client(dt/1000.f,history());
-   remap(0,0,0,255);client(dt/1000.f,history());remap(0,0,0,255);
+   client(step_seconds(dt),history());
+   remap(0,0,0,255);client(step_seconds(dt),history());remap(0,0,0,255);
    const auto pressure_began=clock_ms;short previous=out.right_y;
    while(clock_ms-pressure_began<200){
     const auto duplicate=remap(0,0,0,255);
     check(duplicate.right_y==previous,"duplicate client/input polls cannot advance the native-step pressure trajectory");
-    advance_trial(dt);observe(dt/1000.f,already?(nose?0x8000u:0x4000u):0xc000u);client(dt/1000.f,history());
+    advance_trial(dt);observe(step_seconds(dt),already?(nose?0x8000u:0x4000u):0xc000u);client(step_seconds(dt),history());
     const auto crossing=remap(0,0,0,255);verify_left(crossing);
     const int delta=(nose?-1:1)*(crossing.right_y-previous);
     check(crossing.manual.owns&&!crossing.action.pad.owns_right_stick&&delta==0,
@@ -1249,7 +1255,7 @@ void manual_revert_production(){
     previous=crossing.right_y;
    }
    check(previous==(nose?20000:-20000),"native observations preserve original manual pressure through fakie pose selection");
-   for(unsigned proof=0;proof<2;++proof){advance_trial(dt);observe(dt/1000.f,nose?0x8000u:0x4000u);client(dt/1000.f,history());verify_left(remap(0,0,0,255));}
+   for(unsigned proof=0;proof<2;++proof){advance_trial(dt);observe(step_seconds(dt),nose?0x8000u:0x4000u);client(step_seconds(dt),history());verify_left(remap(0,0,0,255));}
    check(manual_episode.pose()==(nose?SkatePose::nose_manual:SkatePose::manual)&&manual_balance_admitted.load()&&balance_hud_pending()&&combo_session.model().state().combo_active,
       "delivered successor owns original manual balance and HUD after consecutive original contact while native LS may still run");
    check(manual_episode.pivot_evidence().status!=ManualEpisode::PivotStatus::observed,
@@ -1277,7 +1283,7 @@ void manual_revert_contact_publication_gap(){
   const auto id=manual_episode.serial(),request_at=remap().manual.request_at;
   // Live c45 chain: original contact changes to both trucks before the next
   // client publication, in the same interval as the second physical RT edge.
-  clock_ms+=dt;observe(dt/1000.f,0xc000u);
+  clock_ms+=dt;observe(step_seconds(dt),0xc000u);
   const auto waiting=remap(0,0,0,255);
   if(!waiting.manual.owns)std::cerr<<"gap nose="<<nose<<" hz="<<hz<<" safe="<<waiting.manual.safe<<" request="<<waiting.manual.request<<" output="<<waiting.right_y<<" action="<<waiting.action.owned<<" admitted="<<manual_balance_admitted.load()<<" observed="<<static_cast<unsigned>(manual_observed.load())<<" episode="<<static_cast<unsigned>(manual_episode.phase())<<"\n";
   check(waiting.manual.owns&&waiting.manual.request==(nose?1:-1)&&waiting.right_y==(nose?20000:-20000)&&waiting.manual.request_at==request_at,
@@ -1287,7 +1293,7 @@ void manual_revert_contact_publication_gap(){
   // Publication and XInput need not occur within the physical edge's same
   // millisecond. Keep the original physics snapshot through one input frame.
   clock_ms+=gap==2?dt:gap;
-  client(dt/1000.f,history());const auto admitted=remap(0,0,0,255);
+  client(step_seconds(dt),history());const auto admitted=remap(0,0,0,255);
   check(admitted.action.owned&&admitted.manual.owns&&admitted.right_y==(nose?20000:-20000)&&!admitted.action.pad.owns_right_stick,
       "fresh authoritative episode publication admits the pending RT while preserving original RS");
   check(manual_episode.serial()==id&&balance_hud_pending()&&combo_session.model().state().combo_active,
@@ -1315,7 +1321,7 @@ void manual_revert_contact_publication_gap(){
  }
  for(bool nose:{false,true})for(unsigned loss:{0u,1u,2u,3u,4u}){
   constexpr unsigned dt=17;qualified(nose,dt,300);
-  clock_ms+=dt;observe(dt/1000.f,0xc000u);remap(0,0,0,255);
+  clock_ms+=dt;observe(step_seconds(dt),0xc000u);remap(0,0,0,255);
   if(loss==0)++owner.rig;
   if(loss==4){clock_ms+=200;}
   else {tick(loss==3?120:dt,loss==1?504:loss==2?300:100,0xc000u);}
@@ -1328,7 +1334,7 @@ void manual_ground_contact_bounce(){
  for(bool nose:{false,true})for(unsigned hz:{30u,60u,120u}){
   const unsigned dt=1000/hz;const auto wanted=nose?0x8000u:0x4000u;
   reset_case();native_score_active=false;
-  observe(1.f/hz,0xc000);client(1.f/hz,history());remap();
+  observe(frame_seconds(hz),0xc000);client(frame_seconds(hz),history());remap();
   tick(dt,100,0xc000);remap(nose?2u:1u);
   tick(dt,100,0xc000);check(remap(nose?1u:2u).manual.owns,"ground bounce delivers attributable pressure");
   for(unsigned i=0;i<3;++i){tick(dt,100,wanted);remap();}
@@ -1377,7 +1383,7 @@ void manual_revert_successor_contact_bounce(){
   while(clock_ms-returned<533){tick(dt,100,0xc000u);remap();}
   tick(dt,100,nose?0x8000u:0x4000u);remap();
   check(manual_episode.transitioning(),"first returning wheel contact is provisional, not completed handoff");
-  for(unsigned poll=0;poll<4;++poll){client(dt/1000.f,history());remap();}
+  for(unsigned poll=0;poll<4;++poll){client(step_seconds(dt),history());remap();}
   check(manual_episode.transitioning(),"repeated consumers cannot confirm one native contact as settled");
   const auto elapsed=snapshot().elapsed;
   const auto bounce=clock_ms;
@@ -1483,11 +1489,11 @@ void manual_observation_continuity(){
    // dynamics row still has a native observer frame with unchanged identity.
    clock_ms+=dt;
    if(i==30){latest=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),raw,{true,-1}));}
-   else observe(dt/1000.f,wanted);
+   else observe(step_seconds(dt),wanted);
    if(i>=50 && i<50+200/dt)continue; // queued original physics rows, no invented dt
-   client(dt/1000.f,history());
+   client(step_seconds(dt),history());
    const auto before=snapshot().elapsed;
-   client(dt/1000.f,history());
+   client(step_seconds(dt),history());
    check(snapshot().elapsed==before,"duplicate client polls never reintegrate manual time");
    if(!(manual_balance_admitted.load()&&balance_hud_pending()&&combo_session.model().state().combo_active))std::cerr<<"continuity nose="<<nose<<" dt="<<dt<<" i="<<i<<" age="<<clock_ms-start<<" active="<<physical_manual.active()<<" failed="<<combo_session.failed_section()<<" putdown="<<combo_session.manual_putdown()<<"\n";
    check(manual_balance_admitted.load()&&balance_hud_pending()&&combo_session.model().state().combo_active,
@@ -1547,10 +1553,10 @@ void episode_ten_seconds(){
  for(unsigned hz:{30u,60u,120u})for(bool nose:{false,true})for(bool early:{false,true}){
   reset_case();native_score_active=false;
   const unsigned dt=1000/hz;const auto wanted=nose?0x8000u:0x4000u;
-  observe(1.f/hz,0xc000);client(1.f/hz,history());remap();
+  observe(frame_seconds(hz),0xc000);client(frame_seconds(hz),history());remap();
   tick(dt,100,0xc000);remap(nose?2u:1u);
   tick(dt,100,0xc000);check(remap(nose?1u:2u).manual.owns,"ground gesture delivers owned manual pressure");
-  if(early){rows.push_back({900,901,nose?2u:1u});client(1.f/hz,history());}
+  if(early){rows.push_back({900,901,nose?2u:1u});client(frame_seconds(hz),history());}
   tick(dt,100,wanted);remap();
   check(balance_hud_pending(),"ground contact admits meter before late history");
   const auto id=manual_episode.serial();const auto multiplier=combo_session.model().state().multiplier;
@@ -1559,10 +1565,10 @@ void episode_ten_seconds(){
    clock_ms=started+static_cast<std::uint64_t>(i)*1000/hz;
    if(i==4&&!early)rows.push_back({900,901,nose?2u:1u});
    // One transient two-truck frame, missing dynamics and history publication.
-   observe(1.f/hz,i==hz?0xc000u:wanted);
+   observe(frame_seconds(hz),i==hz?0xc000u:wanted);
    if(i==2*hz)physical_manual_steps.invalidate();
-   client(1.f/hz,i==3*hz?ScoreLabelOccurrence{}:history());
-   const auto before=snapshot().elapsed;client(1.f/hz,history());
+   client(frame_seconds(hz),i==3*hz?ScoreLabelOccurrence{}:history());
+   const auto before=snapshot().elapsed;client(frame_seconds(hz),history());
    check(snapshot().elapsed==before,"duplicate client publication never invents physics time");
    const auto state=snapshot();const auto out=remap(0,state.velocity+.02f*state.position>0?-25000:25000);
    check(manual_episode.serial()==id&&manual_balance_admitted.load()&&balance_hud_pending()&&out.manual.owns&&
@@ -1579,8 +1585,8 @@ void episode_real_exits(){
  for(unsigned hz:{30u,60u,120u})for(bool nose:{false,true}){
   const unsigned dt=1000/hz;const auto wanted=nose?0x8000u:0x4000u;
   for(unsigned boundary:{300u,401u,504u,701u,102u}){
-   qualified(nose,dt,300);clock_ms+=dt;observe(1.f/hz,0,boundary);
-   clock_ms+=dt;observe(1.f/hz,wanted);client(1.f/hz,history());const auto out=remap();
+   qualified(nose,dt,300);clock_ms+=dt;observe(frame_seconds(hz),0,boundary);
+   clock_ms+=dt;observe(frame_seconds(hz),wanted);client(frame_seconds(hz),history());const auto out=remap();
    check(manual_episode.ended()&&!out.manual.owns&&!manual_release.pending(),
        "positive native exit between clients retires episode and actuator without synthetic putdown");
   }
@@ -1679,7 +1685,7 @@ void independent_native_history_readmission() {
  for(bool nose:{false,true})for(unsigned dt:{17u,34u})for(unsigned ending:{0u,1u,2u,3u,4u,5u,6u}) {
   reset_case();native_score_active=false;
   const auto wanted=nose?0x8000u:0x4000u;
-  observe(dt/1000.f,0xc000u);client(dt/1000.f,history());remap();
+  observe(step_seconds(dt),0xc000u);client(step_seconds(dt),history());remap();
   rows.push_back({1001,1002,nose?2u:1u});tick(dt,100,wanted);remap();
   check(manual_episode.established()&&manual_balance_admitted.load()&&balance_hud_pending(),
         "independent fresh native history plus contact admits initial unactuated Manual");
@@ -1704,9 +1710,9 @@ void independent_native_history_readmission() {
   if(ending!=1)rows.push_back({1003,1004,nose?2u:1u});
   if(ending==4)++owner.rig;
   if(ending==5) {
-   raw.words[1]=wanted;client(dt/1000.f,history());remap();
+   raw.words[1]=wanted;client(step_seconds(dt),history());remap();
   } else if(ending==6) {
-   clock_ms+=151;raw.words[1]=wanted;client(dt/1000.f,history());remap();
+   clock_ms+=151;raw.words[1]=wanted;client(step_seconds(dt),history());remap();
   } else {tick(dt,100,wanted);remap();}
   const bool expected=ending==0||ending==3;
   const bool shown=manual_balance_admitted.load()&&balance_hud_pending();
@@ -1726,7 +1732,7 @@ void native_trick_landing_readmission() {
   for(bool endpoint:{false,true})for(unsigned history_timing:{0u,1u,2u}) {
    reset_case();native_score_active=false;
    const auto original=original_nose?0x8000u:0x4000u,wanted=nose?0x8000u:0x4000u;
-   observe(dt/1000.f,0xc000u);client(dt/1000.f,history());remap();
+   observe(step_seconds(dt),0xc000u);client(step_seconds(dt),history());remap();
    rows.push_back({1101,1102,original_nose?2u:1u});tick(dt,100,original);remap();
    check(manual_balance_admitted.load()&&balance_hud_pending()&&!manual_episode.owned(),
          "trick landing case starts from independent native Manual history and contact");
@@ -1745,8 +1751,8 @@ void native_trick_landing_readmission() {
    // a claim of native actor execution. Exercise the production observer join.
    for(unsigned i=0;i<12;++i) {
     advance_trial(dt);
-    observe(dt/1000.f,0,i<5?200u:201u,true,true,i<10?2:-1);
-    client(dt/1000.f,history());remap();
+    observe(step_seconds(dt),0,i<5?200u:201u,true,true,i<10?2:-1);
+    client(step_seconds(dt),history());remap();
     check(!balance_hud_pending(),"airborne native flip selection and retirement cannot render Manual balance");
    }
    if(history_timing==0)rows.push_back({1103,1104,nose?2u:1u});

@@ -1967,6 +1967,8 @@ std::uint32_t dark_pop_after(std::uintptr_t selector, std::uint32_t current, std
 struct RailObservation {
     const char* phase{};
     control_program::RailEntrySnapshot intent{};
+    bool motion_attempt{},motion_known{};
+    float board_x{},board_z{},board_vx{},board_vz{};
     std::uint64_t time{}, ordinal{}, pair{}, lost{};
     unsigned current{}, proposed{}, result{}, state{}, contacts{}, type{}, active{}, targeting{}, requests{}, flags{};
 };
@@ -1996,11 +1998,13 @@ struct RailObservations {
 };
 RailObservations rail_records;
 void rail_observe(const NoBailSkater& skater,const char* phase,std::uint64_t pair,
-                  unsigned current,unsigned proposed,unsigned result) noexcept {
+                  unsigned current,unsigned proposed,unsigned result,
+                  const control_program::RailEntrySnapshot* decision=nullptr) noexcept {
     LastError error;
     RailObservation row{};
     row.time=GetTickCount64();
-    row.intent=control_program::rail_entry(skater,row.time);
+    // Candidate entry and return refer to the exact decision consumed.
+    row.intent=decision?*decision:control_program::rail_entry(skater,row.time);
     if (!row.intent.session || !row.intent.owner_generation || row.intent.controller>=4) return;
     row.phase=phase;
     row.pair=pair;
@@ -2021,6 +2025,22 @@ void rail_observe(const NoBailSkater& skater,const char* phase,std::uint64_t pai
     const auto root=pointer(skater.core,addr::grind_target::root);
     const auto target=pointer(root,addr::grind_target::target);
     row.targeting=target && read(target+addr::grind_target::targeting,active) && active<=1 ? active : 2u;
+    // Capture the board at the existing boundary, including the last
+    // takeoff choice and the first following gather. Never use it as input.
+    if((row.state==103 || row.state==200 || row.state==201) && phase &&
+        (std::strcmp(phase,"choose")==0 || std::strcmp(phase,"native")==0 ||
+         std::strcmp(phase,"return")==0 || std::strcmp(phase,"edge_in")==0)) {
+        row.motion_attempt=true;
+        if(skater_physics::available()) {
+            const auto pose=skater_physics::detail::read_board_root_pose(
+                [](std::uintptr_t at,auto& v){return memory::peek(at,v);},skater);
+            if(pose) {
+                row.motion_known=true;
+                row.board_x=pose->transform[12];row.board_z=pose->transform[14];
+                row.board_vx=pose->velocity[0];row.board_vz=pose->velocity[2];
+            }
+        }
+    }
     rail_records.add(row);
 }
 void rail_choice(std::uintptr_t selector,const char* phase,unsigned current,unsigned proposed,unsigned result) noexcept {
@@ -2037,6 +2057,11 @@ void write_rail_observation(const RailObservation& row) noexcept {
         row.ordinal,row.lost,row.time,row.phase,row.pair,input.controller,input.session,input.owner_generation,
         input.step,input.state,row.state,static_cast<unsigned>(input.decision),input.sequence,input.at,
         row.targeting,row.active,row.type,row.contacts,row.flags,row.requests,row.current,row.proposed,row.result);
+    if(row.motion_attempt)
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE RailMotion n={} lost={} t={} stage={} session={} owner={} step={} live={} known={} x={} z={} vx={} vz={}",
+            row.ordinal,row.lost,row.time,row.phase,input.session,input.owner_generation,input.step,row.state,
+            row.motion_known,row.board_x,row.board_z,row.board_vx,row.board_vz);
 }
 // Drain on the client tick. Hold a short pre-roll so a direct 100 -> 403
 // includes the preceding ground choices without logging idle play.
@@ -2052,7 +2077,11 @@ void drain_rail_observations() noexcept {
             first=pending=0; through=0;
         }
         const bool entering=row.current<400 && row.proposed>=400 && row.proposed<500;
-        if(row.state==200 || row.state==201 || row.state==103 || entering ||
+        // Successful ground candidates also need a flush, even with no
+        // airborne event, target hint, rejection or eventual attachment.
+        const bool ground_offer=row.proposed && row.intent.sequence &&
+            row.phase && std::strcmp(row.phase,"candidate_in")==0;
+        if(row.state==200 || row.state==201 || row.state==103 || entering || ground_offer ||
            row.targeting==1 || row.result==1 || row.state==701)
             through=input.step+3;
         if (input.step>through) {
@@ -2567,8 +2596,9 @@ bool compatible(std::uintptr_t base) noexcept {
 void rail_probe::edge(const NoBailSkater& owner,bool after,std::uint32_t count,std::uint64_t pair,bool disabled) noexcept {
     rail_observe(owner,after ? "edge_out" : "edge_in",pair,0,count,disabled ? 1u : 0u);
 }
-void rail_probe::candidate(const NoBailSkater& owner,bool after,unsigned count,std::uint64_t pair,bool withheld) noexcept {
-    rail_observe(owner,after ? "candidate_out" : "candidate_in",pair,0,count,withheld ? 1u : 0u);
+void rail_probe::candidate(const NoBailSkater& owner,bool after,unsigned count,std::uint64_t pair,bool withheld,
+        const control_program::RailEntrySnapshot& policy) noexcept {
+    rail_observe(owner,after ? "candidate_out" : "candidate_in",pair,0,count,withheld ? 1u : 0u,&policy);
 }
 void rail_probe::selection(const NoBailSkater& owner,bool after,unsigned selected,std::uint64_t pair,bool withheld) noexcept {
     rail_observe(owner,after ? "air_out" : "air_in",pair,0,selected,withheld ? 1u : 0u);

@@ -500,14 +500,14 @@ std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, st
     const bool empty = candidate::withhold(gathered, live);
 #if defined(DINGOSDK_DEV_TOOLS)
     if (live.matches_owner())
-        rail_probe::candidate(live.owner, false, live.count, live.pair, empty);
+        rail_probe::candidate(live.owner, false, live.count, live.pair, empty, live.policy);
 #endif
     SetLastError(saved);
     const auto result = candidate::invoke(candidate_original, receiver, output, mode, live.owner.context, empty);
 #if defined(DINGOSDK_DEV_TOOLS)
     const auto returned = GetLastError();
     if (live.matches_owner())
-        rail_probe::candidate(live.owner, true, empty ? 0u : live.count, live.pair, empty);
+        rail_probe::candidate(live.owner, true, empty ? 0u : live.count, live.pair, empty, live.policy);
     SetLastError(returned);
 #endif
     return result;

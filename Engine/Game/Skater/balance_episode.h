@@ -147,9 +147,13 @@ public:
     Support pose() const noexcept { return airborne()?Support::air:last_.state==103?Support::riding:pose_; }
     bool fresh(std::uint64_t now) const noexcept { return last_.valid && now>=last_.sampled_at && now-last_.sampled_at<=150; }
     bool actuatable(std::uint64_t now) const noexcept {
-        return !uncertain_ && !release_step_ && (!owned_ || (now>=delivery_at_ && now-delivery_at_<=150)) &&
-            phase_==Phase::active && fresh(now) && last_.state==100 && last_.mode==1 &&
-            last_.contacts==(pose_==Support::rear_truck?0x4000u:0x8000u);
+        return current_hold(now) && last_.contacts==(pose_==Support::rear_truck?0x4000u:0x8000u);
+    }
+    // Output ownership can survive a truck rebound. This is never a
+    // substitute for actuatable(), which requires actual truck support.
+    bool retains_pressure(const Frame& frame,std::uint64_t now) const noexcept {
+        return owned_ && current_hold(now) && frame==last_ && !frame.airborne &&
+            !frame.rail_family && !(frame.stance_and_push&0x40u);
     }
     bool owned() const noexcept { return owned_; }
     void suspend() noexcept { resume_pending_=owned_ && phase_==Phase::active; }
@@ -305,6 +309,10 @@ public:
         return false;
     }
 private:
+    bool current_hold(std::uint64_t now) const noexcept {
+        return !uncertain_ && !release_step_ && (!owned_ || (now>=delivery_at_ && now-delivery_at_<=150)) &&
+            phase_==Phase::active && fresh(now) && last_.state==100 && last_.mode==1;
+    }
     void reject_pivot(PivotRejection reason) noexcept {pivot_.status=PivotStatus::rejected;pivot_.rejection=reason;}
     bool pivot_frame_current(const Frame& frame) const noexcept {
         return frame.valid && last_.valid && frame.owner==last_.owner &&

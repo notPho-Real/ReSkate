@@ -36,7 +36,54 @@ jobs:
     with:
       full_integration: ${{ inputs.full_integration == true }}
 
+  preflight:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      validated: ${{ steps.objects.outputs.validated }}
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.ci-cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/SpotifyHelper/target
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Restore Spotify dependencies and build cache
+        uses: ./.github/actions/spotify-cache
+        with:
+          build-cache: 'false'
+          cold: ${{ inputs.cold_cache == true && 'true' || 'false' }}
+      - name: Fetch native dependencies required at configure time
+        run: cargo fetch --locked --manifest-path SpotifyHelper/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Configure the complete production and Windows test target set
+        run: |
+          $wallplants = python contrib/arcade-mode/ci/unified_candidate.py --wallplant-cmake-option
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $query = 'build/vs2022-x64/.cmake/api/v1/query'
+          New-Item -ItemType Directory -Force $query | Out-Null
+          New-Item -ItemType File -Force "$query/codemodel-v2" | Out-Null
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'contrib/arcade-mode/ci/preflight_sources.cmake'
+          cmake --preset vs2022-x64 "-DCMAKE_PROJECT_DingoSDK_INCLUDE=$probe" -DDINGOSDK_PREFLIGHT_SOURCES=ON -DDINGOSDK_BUILD_CAPTURE_TESTS=ON -DDINGOSDK_BUILD_HOOKS_TESTS=ON -DDINGOSDK_BUILD_REPLAY_KEYFRAMES_TESTS=ON -DDINGOSDK_BUILD_XRAY_TESTS=ON -DDINGOSDK_BUILD_TRAINER_TESTS=ON -DDINGOSDK_BUILD_CRASH_REPORT_TESTS=ON $wallplants -DDINGOSDK_DEV_TOOLS=ON -DDINGOSDK_BUILD_TESTS=ON -DDINGOSDK_BUILD_ARCADE_MODE_TESTS=ON -DDINGOSDK_BUILD_LAUNCHER_TESTS=ON -DDINGOSDK_BUILD_ARCADE_SCORE_ASSET_TOOLS=ON -DDINGOSDK_BUILD_PARK_EDITOR_TESTS=ON -DDINGOSDK_BUILD_ANIMATION_STUDIO_TESTS=ON -DDINGOSDK_BUILD_MULTIPLAYER_TESTS=ON -DDINGOSDK_BUILD_PLUGIN_TESTS=ON
+      - name: Generate C++ inputs without linking the game
+        run: >-
+          cmake --build --preset release --parallel 4 --target
+          dingosdk_arcade_manual_lifecycle_composition_generate
+          dingosdk_arcade_capture_schema4_generate
+          dingosdk_arcade_manual_channel_reservation_generate
+          dingosdk_arcade_manual_reservation_consumer_generate
+          dingosdk_arcade_runtime_reset_generate
+      - name: Check selection and compiler policy
+        run: python -B contrib/arcade-mode/ci/test_msvc_preflight.py
+      - name: Replay rejected and corrected native headers on the staging lineage
+        if: github.ref == 'refs/heads/arcade-stage-fall-772e0fd5' || (startsWith(github.ref, 'refs/heads/arcade-stage-') && contains(github.event.head_commit.message, '[replay msvc]'))
+        run: python -B contrib/arcade-mode/ci/msvc_history.py
+      - name: Compile affected objects, static analysis and generated wrappers
+        id: objects
+        run: python -B contrib/arcade-mode/ci/msvc_preflight.py
+
   windows-tests:
+    needs: [preflight]
     if: github.repository == 'notPho-Real/ReSkate' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[windows-test-diagnostic]'))
     concurrency:
       group: ${{ github.workflow }}-windows-tests-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]')) && 'development' || format('{0}-{1}', github.run_id, github.run_attempt) }}
@@ -49,6 +96,14 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Require the preflight and checkout to identify this commit
+        env:
+          VALIDATED: ${{ needs.preflight.outputs.validated }}
+        run: |
+          if ($env:VALIDATED -cne $env:GITHUB_SHA -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) {
+            throw 'Preflight SHA mismatch'
+          }
       - name: Restore Spotify dependencies and build cache
         uses: ./.github/actions/spotify-cache
         with:
@@ -78,7 +133,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-build-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]')) && 'development' || format('{0}-{1}', github.run_id, github.run_attempt) }}
       cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]') }}
-    needs: [policy]
+    needs: [policy, preflight]
     outputs:
       toolchain: ${{ steps.cache.outputs.toolchain }}
     timeout-minutes: 60
@@ -90,6 +145,14 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Require the preflight and checkout to identify this commit
+        env:
+          VALIDATED: ${{ needs.preflight.outputs.validated }}
+        run: |
+          if ($env:VALIDATED -cne $env:GITHUB_SHA -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) {
+            throw 'Preflight SHA mismatch'
+          }
       - name: Restore Spotify dependencies and build cache
         id: cache
         uses: ./.github/actions/spotify-cache
@@ -261,6 +324,7 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
           python3 contrib/arcade-mode/ci/test_policy.py -v
+          python3 contrib/arcade-mode/ci/test_msvc_preflight.py -v
           python3 contrib/arcade-mode/ci/test_archive_fingerprint.py -v
           python3 contrib/arcade-mode/ci/test_native_failures.py -v
           python3 Extension/ArcadeMode/Test/settings_snapshot_source_checks.py
@@ -332,13 +396,20 @@ jobs:
 
 
   linux-integration:
-    needs: [policy]
+    needs: [policy, preflight]
     if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Require the preflight and checkout to identify this commit
+        env:
+          VALIDATED: ${{ needs.preflight.outputs.validated }}
+        run: |
+          test "$VALIDATED" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Build upstream Linux server
         run: |
           cmake --preset linux-x64
@@ -350,7 +421,7 @@ jobs:
           ctest --test-dir build/integration-targeted --output-on-failure --no-tests=error
 
   release-eligibility:
-    needs: [policy, targeted, build, windows-tests, linux-tests, macos-lab, deck, linux-integration]
+    needs: [policy, preflight, targeted, build, windows-tests, linux-tests, macos-lab, deck, linux-integration]
     if: always() && needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -362,6 +433,7 @@ jobs:
           import json, os
           gates = json.loads(os.environ['RESULTS'])
           assert all(g['result'] == 'success' for g in gates.values()), gates
+          assert gates['preflight']['outputs']['validated'] == os.environ['GITHUB_SHA']
           PYCODE
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:

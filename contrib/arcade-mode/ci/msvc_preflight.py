@@ -1,0 +1,276 @@
+"""Compile only the impacted objects in disposable, production-generated VS projects."""
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[3]
+BUILD = ROOT / "build/vs2022-x64"
+# Reviewed green integration floor. Never advance to an unverified parent on a red stack.
+BASE = "0b62277669b43395f942c345558d6e569b27f819"
+UNITS = {".c", ".cc", ".cpp", ".cxx"}
+HEADERS = {".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp"}
+SDK_NAMES = re.compile(r"\b(?:far|near|small|interface|pascal|ERROR|DELETE|OPTIONAL|IN|OUT)\b")
+INCLUDE = re.compile(r'^\s*#\s*include\s+(.+)$', re.M)
+NS = "{http://schemas.microsoft.com/developer/msbuild/2003}"
+ET.register_namespace("", NS[1:-1])
+# Shadow locals, members, globals and parameters. Reject loss of precision, sign or size.
+STRICT = " ".join("/we" + str(n) for n in
+                  (4456, 4457, 4458, 4459, 4244, 4267, 4305, 4389, 4018, 4838))
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT).decode("utf-8", "surrogateescape")
+
+
+def native(path):
+    return path.suffix.lower() in UNITS | HEADERS or path.name.endswith((".cpp.in", ".h.in"))
+
+
+def risky_name(line):
+    # Limit this lint to added declarations. The actual SDK preprocessor is authoritative.
+    code = line.partition("//")[0]
+    return any(re.search(r'\b(?:auto|bool|char|short|int|long|float|double|unsigned|size_t|'
+                         r'struct|class|enum|u?int\d+_t|void)\s*[*&]*\s+$', code[:m.start()])
+               for m in SDK_NAMES.finditer(code))
+
+
+def lint(base, paths):
+    for path in paths:
+        if not native(path) or not path.is_file() or "External" in path.parts:
+            continue
+        for line in git("diff", "-U0", base, "HEAD", "--", str(path)).splitlines():
+            if line.startswith("+") and risky_name(line[1:]):
+                raise RuntimeError(f"Windows SDK name collision in {path}: {line}")
+
+
+def impact(files, changes):
+    """Over-approximate by basename, including deleted/renamed files and indirect includes."""
+    # These test-local directories produce only generated objects. Every
+    # generated (project, source) pair is mandatory, even on a script-only edit.
+    local = {"runtime_reset", "manual_channel_reservation", "manual_reservation_consumer"}
+    changes = {p for p in changes if not (p.name == "CMakeLists.txt"
+               and p.parent.name in local and p.parent.parent == ROOT / "Extension/ArcadeMode/Test")}
+    # This hook owns only the extra object probes. They are selected
+    # whenever its definition changes. General CMake edits still fan out.
+    scripts = ROOT / "contrib/arcade-mode/ci"
+    hooks = {scripts / "preflight_sources.cmake", scripts / "preflight/CMakeLists.txt"}
+    if hooks & changes:
+        changes = (changes - hooks) | {ROOT / "Extension/Skater/Test/air_curve_trace_tests.cpp",
+                                       ROOT / "Extension/ArcadeMode/Test/balance_envelope.cpp",
+                                       ROOT / "Extension/ArcadeMode/Test/arcade_wallplant_disabled_tests.cpp",
+                                       ROOT / "Extension/ArcadeMode/arcade_wallplant_runtime.cpp"}
+    affected = {p.name.casefold() for p in changes}
+    if any(p.name == "CMakeLists.txt" or p.suffix in (".cmake", ".props", ".targets")
+           or p.name == "CMakePresets.json" or p.name.endswith(".h.in")
+           or p.suffix in (".hlsl", ".json") for p in changes):
+        return set(files)
+    if not any(native(p) for p in changes):
+        return set()
+    reverse = {}
+    for path in files:
+        code = path.read_text(encoding="utf-8", errors="replace").replace("\\\n", "")
+        for raw in INCLUDE.findall(code):
+            match = re.match(r'\s*["<]([^">]+)[">]', raw)
+            if not match:
+                # Vendored ImGui and SQLite have private optional include macros.
+                # Fan out through those libraries only for vendor/config edits.
+                if ("External" not in path.parts or any("External" in c.parts or
+                        c.name == "imconfig.h" for c in changes)):
+                    affected.add(path.name.casefold())
+                continue
+            key = match[1].replace("\\", "/").split("/")[-1].casefold()
+            reverse.setdefault(key, set()).add(path.name.casefold())
+    todo = list(affected)
+    while todo:
+        for consumer in reverse.get(todo.pop(), set()) - affected:
+            affected.add(consumer)
+            todo.append(consumer)
+    return {p for p in files if p.name.casefold() in affected}
+
+
+def sources(tree, directory):
+    for group in tree.getroot().findall(NS + "ItemGroup"):
+        for item in group.findall(NS + "ClCompile"):
+            if "Include" in item.attrib:
+                yield group, item, (directory / item.attrib["Include"]).resolve()
+
+
+def select(project, selected, out, analysis=True):
+    """Leave inherited paths, forced includes, defines, runtime and language mode intact."""
+    tree = ET.parse(project)
+    expected = []
+    for group, item, source in list(sources(tree, project.parent)):
+        if source not in selected:
+            group.remove(item)
+            continue
+        obj = out / f"{len(expected)}.obj"
+        expected.append((source, obj))
+        opts = item.findall(NS + "AdditionalOptions")
+        if not opts:
+            opt = ET.SubElement(item, NS + "AdditionalOptions")
+            opt.text = "%(AdditionalOptions)"
+            opts = [opt]
+        # Conditioned options for another configuration must not swallow these checks.
+        suffix = " " + STRICT + (" /analyze" if analysis else "")
+        for opt in opts:
+            opt.text = (opt.text or "") + suffix
+        if all("Condition" in each.attrib for each in opts):
+            fallback = ET.Element(NS + "AdditionalOptions")
+            fallback.text = "%(AdditionalOptions)" + suffix
+            item.insert(0, fallback)
+        for key, value in (("ObjectFileName", str(obj)), ("WarningLevel", "Level4"),
+                           ("TreatWarningAsError", "true")):
+            for old in item.findall(NS + key):
+                item.remove(old)
+            ET.SubElement(item, NS + key).text = value
+    if expected:
+        out.mkdir(parents=True, exist_ok=False)
+        # Never touch the production build directory on another job or run a link step.
+        tree.write(project, encoding="utf-8", xml_declaration=True)
+    return expected
+
+
+def command(engine, project):
+    return [engine, str(project), "/nologo", "/v:minimal", "/t:ClCompile",
+                    "/p:Configuration=Release", "/p:Platform=x64",
+                    "/p:BuildProjectReferences=false", "/p:UseMultiToolTask=false"]
+
+
+def compile_project(job):
+    engine, project, expected = job
+    print(project.stem, *(os.path.relpath(p, ROOT) for p, _ in expected), flush=True)
+    subprocess.run(command(engine, project), check=True, cwd=project.parent)
+    missing = [str(src) for src, obj in expected if not obj.exists() or not obj.stat().st_size]
+    if missing:
+        raise RuntimeError(f"MSBuild skipped required inputs: {missing}")
+
+
+def compile_all(jobs):
+    # Run runtime and focused tests first. Let in-flight compiler invocations finish
+    # after a failure, but don't spend another several minutes starting queued ones.
+    priority = ("dingosdk_runtime", "dingosdk_placement_motion_tests",
+                "dingosdk_control_program_tests", "dingosdk_arcade_controller_route_tests")
+    def rank(job):
+        name = job[1].stem
+        return priority.index(name) if name in priority else len(priority)
+    pending = iter(sorted(jobs, key=rank))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        running = set()
+        while True:
+            while len(running) < 2:
+                job = next(pending, None)
+                if job is None:
+                    break
+                running.add(pool.submit(compile_project, job))
+            if not running:
+                return
+            finished, running = concurrent.futures.wait(
+                running, return_when=concurrent.futures.FIRST_COMPLETED)
+            for future in finished:
+                future.result()
+
+
+def release_model(root, build):
+    """Independent CMake inventory. One wrapper may be compiled by several projects."""
+    reply = build / ".cmake/api/v1/reply"
+    index, = reply.glob("index-*.json")
+    model = json.loads(index.read_bytes())["reply"]["codemodel-v2"]
+    config, = [c for c in json.loads((reply / model["jsonFile"]).read_bytes())["configurations"]
+               if c["name"] == "Release"]
+    pairs = set()
+    for ref in config["targets"]:
+        target = json.loads((reply / ref["jsonFile"]).read_bytes())
+        for row in target.get("sources", []):
+            path = (root / row["path"]).resolve()
+            if "compileGroupIndex" in row and path.suffix.lower() in UNITS:
+                pairs.add((target["name"], path))
+    return pairs
+
+
+def verify_inputs(model, projects, build, chosen):
+    generated = {(name, path) for name, path in model if build in path.parents}
+    if not any(p.name == "arcade_wallplant_wrapper_tests.cpp" for _, p in generated):
+        raise RuntimeError("Missing Arcade wrapper configuration")
+    expected = generated | {(name, p) for name, p in model if p in chosen}
+    missing = {str(p) for _, p in expected if not p.is_file() or p.stat().st_size == 0}
+    if missing:
+        raise RuntimeError(f"Missing generated or source inputs: {sorted(missing)}")
+    found = {(project.stem, path) for project in projects
+             for _, _, path in sources(ET.parse(project), project.parent)}
+    if expected - found:
+        raise RuntimeError(f"Missing project consumers: {sorted(expected - found)}")
+    return expected
+
+
+def verify_coverage(model, files, changes):
+    # A changed header can affect any consumer, including an opt-in test.
+    # Reject missing first-party consumers even for header-only changes.
+    configured = {p for _, p in model}
+    missed = sorted(str(p.relative_to(ROOT)) for p in files - configured
+                    if p.suffix.lower() in UNITS and
+                    ("External" not in p.relative_to(ROOT).parts or p in changes))
+    if missed:
+        raise RuntimeError(f"Unconfigured translation units: {missed}")
+
+
+def run():
+    sha = os.environ["GITHUB_SHA"]
+    if git("rev-parse", "HEAD").strip() != sha or git("status", "--porcelain", "-uno").strip():
+        raise RuntimeError("Preflight requires the exact clean workflow SHA")
+    engine = (BUILD / "preflight-msbuild.txt").read_text().strip()
+    if not Path(engine).is_file():
+        raise RuntimeError("VS 2022 MSBuild missing")
+    files = {ROOT / s for s in git("ls-files", "-z").split("\0") if s and native(Path(s))}
+    # Check the original push range as well. An intervening red commit must
+    # not become the only baseline. A revert to the green floor is still an edit.
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    before = event.get("pull_request", {}).get("base", {}).get("sha") or event.get("before")
+    if not before or before == "0" * 40:
+        parents = git("rev-list", "--parents", "-n", "1", sha).split()
+        before = parents[1] if len(parents) > 1 else None
+    chosen = set()
+    changes = set()
+    for base in {BASE, before}:
+        if not base or not re.fullmatch("[0-9a-f]{40}", base) or subprocess.run(
+                ["git", "merge-base", "--is-ancestor", base, sha], cwd=ROOT).returncode:
+            # A disconnected history must still compile every configured unit.
+            # Disabled test groups are not necessarily changed files.
+            chosen.update(files)
+            continue
+        changes.update(ROOT / p for p in git("diff", "--no-renames", "--name-only",
+                                              "-z", base, sha).split("\0") if p)
+        lint(base, changes)
+    chosen.update(impact(files, changes))
+    model = release_model(ROOT, BUILD)
+    names = {name for name, _ in model}
+    projects = sorted(p for p in BUILD.rglob("*.vcxproj")
+                      if "CMakeFiles" not in p.parts and p.stem in names)
+    expected = verify_inputs(model, projects, BUILD, chosen)
+    verify_coverage(model, files, changes)
+    generated = {p for _, p in expected if BUILD in p.parents}
+    jobs = []
+    for index, project in enumerate(projects):
+        selected = {p for owner, p in expected if owner == project.stem}
+        if not selected:
+            continue
+        inputs = select(project, selected, BUILD / "gate" / str(index))
+        if inputs:
+            jobs.append((engine, project, inputs))
+    compiled = [(project.stem, p) for _, project, inputs in jobs for p, _ in inputs]
+    if not jobs or set(compiled) != expected or len(compiled) != len(expected):
+        raise RuntimeError("Empty, duplicate or incomplete compilation plan")
+    print(f"{sha}: {len(generated)} wrappers, {sum(len(j[2]) for j in jobs)} compilations")
+    compile_all(jobs)
+    if git("rev-parse", "HEAD").strip() != sha or git("status", "--porcelain", "-uno").strip():
+        raise RuntimeError("Source changed during preflight")
+    print("MSVC preflight passed", sha, flush=True)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print("validated=" + sha, file=output)
+
+
+if __name__ == "__main__":
+    run()
