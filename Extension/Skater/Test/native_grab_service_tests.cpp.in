@@ -1,5 +1,6 @@
 // Actual service boundary and adapter with controlled native effects.
 #include "Extension/Skater/native_grab.h"
+#include "Extension/Skater/grab_actor.h"
 #include "Extension/ArcadeMode/arcade_native_grab_transition.h"
 #include "Extension/ArcadeMode/arcade_native_held_flip.h"
 #include "Extension/ArcadeMode/arcade_native_manual_pose.h"
@@ -65,6 +66,34 @@ int main(){
     using namespace dingosdk;
     namespace service=skater_actions::grabs;
     namespace legacy=arcade_mode::native_grab;
+    // A repeated same-profile press can arrive before the previous actor
+    // leaves its loop. Retain the physical release and isolate the receipt.
+    for (const bool held:{false,true}) {
+        service::Lease grab_lease;
+        const auto* profile=service::find("basic_bs_grab");
+        service::GrabActor loop{42,0,1,1,101,true,false,false,1};
+        check(grab_lease.request(profile,100,true) &&
+              loop.report(grab_lease,1,41,1,0,true,true),"first actor reported");
+        grab_lease.refresh(102,false,true);
+        check(!grab_lease.intent(102),"original physical release");
+        check(grab_lease.request(profile,103,held),"same profile requested");
+        loop.reported=false;
+        check(!loop.report(grab_lease,2,43,1,0,true,true) && !loop.reported &&
+              grab_lease.intent(104)==held,"old loop cannot spend new press or extend a tap");
+        loop={42,0,0,0,0,true,false,loop.reported,2};
+        check(!loop.report(grab_lease,2,43,1,0,true,true),"initialization alone cannot report");
+        loop.after=1;loop.delta=1;
+        check(!loop.report(grab_lease,2,43,1,0,false,true) &&
+              !loop.report(grab_lease,2,43,1,0,true,false) &&
+              !loop.report(grab_lease,2,43,4,0,true,true),"wrong actor, state or detail");
+        const bool accepted_once=loop.report(grab_lease,2,43,1,0,true,true);
+        loop={42,0,1,1,110,true,false,loop.reported,2};
+        const bool duplicated=loop.report(grab_lease,2,43,1,0,true,true);
+        check(accepted_once && !duplicated,"fresh loop reports only once after reinitialization");
+        loop.reported=false;
+        check(grab_lease.request(profile,110,true) &&
+              loop.report(grab_lease,3,0,1,0,true,true),"unsequenced compatibility path");
+    }
     check(legacy::start(1),"legacy original observers");
     for(const auto& observer:service::installed)observer.initialized(5,6);
     std::array<service::Evaluation,3> observations{};

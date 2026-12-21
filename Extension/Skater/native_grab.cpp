@@ -1,6 +1,6 @@
 #include "native_grab.h"
 #include "Engine/Game/Skater/native_assets.h"
-#include "Engine/Game/Skater/grab_lease.h"
+#include "grab_actor.h"
 #include "native_fingerflip.h"
 #include "Engine/Game/Skater/finger_setting_scope.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -83,7 +83,6 @@ const contract::GrabActorAsset& grab_actor_asset(unsigned index) noexcept {
         contract::footer_entry_actors[index-contract::actor_assets.size()].actor;
 }
 struct Written {std::uintptr_t at{};std::uint32_t previous{},value{};unsigned size{};};
-struct Actor {std::uintptr_t object{};float before{},after{},delta{};std::uint64_t advanced_at{};bool initialized{},missing_initialization_reported{},reported{};std::uint64_t initialized_serial{};};
 // Observation only: distinguish a failed owner proof from a native landing.
 // Missing reads remain unknown; these fields never grant permission.
 struct OwnershipObservation {
@@ -100,7 +99,7 @@ struct Session {
     unsigned caller_identity{};
     Lineage lineage{};Flight air{};
     std::array<Written,4> writes{};
-    std::array<Actor,grab_actor_count+finger_contract::actors.size()> actors{};
+    std::array<GrabActor,grab_actor_count+finger_contract::actors.size()> actors{};
     FingerflipInput finger{};
     std::uint64_t finger_settings_since{};
     unsigned finger_settings_evidence{},finger_settings_reports{};
@@ -452,9 +451,9 @@ void acknowledge(std::uint64_t now) noexcept {
         auto& a=session.actors[i];
         const auto* profile=actor_profile(i);
         if (!profile || profile->actor_index!=selected->actor_index || now<a.advanced_at || now-a.advanced_at>Lease::heartbeat_ms) continue;
-        if (session.lease.acknowledge(detail,a.delta,a.before,a.after,a.initialized,
-                                    a.object && actor_index(a.object)==static_cast<int>(i),grabbing,one_footer) && !a.reported) {
-            a.reported=true;session.reported=true;
+        if (a.report(session.lease,session.serial,session.input_sequence,detail,one_footer,
+                     a.object && actor_index(a.object)==static_cast<int>(i),grabbing)) {
+            session.reported=true;
             // Keep the acknowledgment after a tap releases its lease. A
             // reused loop from a previous request cannot prove a new grab.
             if(session.input_sequence && a.initialized_serial==session.serial &&
