@@ -2,6 +2,25 @@
 #include "Engine/Game/Skater/grab_lease.h"
 
 namespace dingosdk::skater_actions::grabs {
+// The old hand can still be animating after its input lease is gone.
+// Neither the release callback nor another controller poll proves that the
+// native transition ran neutral. Observe the clear there, then recheck it
+// on the original hand producer. No elapsed timeout grants admission.
+struct GrabReentry {
+    bool waiting{},cleared{};
+    static bool neutral(const RetargetObservation& n) noexcept {
+        return n.valid && !n.left && !n.right && !n.grabbing && !n.can_grab && n.family==0;
+    }
+    void transition(const RetargetObservation& n) noexcept { cleared=waiting && neutral(n); }
+    bool resume(const RetargetObservation& n) noexcept {
+        if(!waiting)return true;
+        if(!neutral(n))cleared=false;
+        if(!cleared)return false;
+        *this={};
+        return true;
+    }
+};
+
 struct GrabActor {
     std::uintptr_t object{};
     float before{},after{},delta{};

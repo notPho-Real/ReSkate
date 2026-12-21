@@ -194,6 +194,13 @@ struct RailButtonObservation {
     std::uint64_t neutral_step{},neutral_at{};
     bool same_step_press{},departing{};
 
+    // A 403 can remain attached after the wheels unload. This exception
+    // observes only pure X on an owned selector. It grants no rail action.
+    static bool unloaded_x(const skater_control::Frame& f) noexcept {
+        return f.valid && f.rail_family && !f.airborne && f.state==403 && f.mode==1 &&
+            !f.contacts && (f.stance_and_push==0 || f.stance_and_push==game::build::v20260929::launches::stance_switch_mask) && f.owner.valid() && f.owner_generation &&
+            f.selection_generation && f.selection_object && f.flip_known && f.flip_id==-1;
+    }
     static bool on_rail(const skater_control::Frame& f) noexcept {
         return f.valid && f.rail_family && !f.airborne && f.state>=400 && f.state<500 &&
             f.contacts && f.selection_generation && f.selection_object && f.flip_known;
@@ -221,7 +228,7 @@ struct RailButtonObservation {
         else return true;
         return false;
     }
-    void poll(const control_observer::ControlFrames& seen,bool from_neutral) noexcept {
+    void poll(const control_observer::ControlFrames& seen,bool from_neutral,bool clean_x) noexcept {
         const auto buttons=captured.pad.buttons;
         const auto& f=seen.binding;
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -253,7 +260,7 @@ struct RailButtonObservation {
         if((buttons&(buttons-1)) || !(buttons&program->definition.capture_buttons) ||
            !captured.controls.available || captured.controls.buttons!=buttons ||
            captured.controls.triggers)return reject("conflict");
-        if(!on_rail(f))return reject("rail_binding");
+        if(!on_rail(f) && !(buttons==0x4000u && clean_x && unloaded_x(f)))return reject("rail_binding");
         if(captured.at<f.sampled_at || captured.at-f.sampled_at>150)return reject("poll_clock");
         if(from_neutral) {
             const bool proven=neutral_step==f.physics_step && neutral_at<captured.at && seen.action==f;
@@ -295,6 +302,12 @@ struct RailButtonObservation {
         const auto at=presses.get(control).press.at;
         if(prior!=captured_binding || prior.physics_step!=step || next.physics_step!=step+1)
             return reject("publication_step");
+        // Never extend a pressure witness across the zero-contact boundary
+        // or infer a departure from an unloaded press.
+        const bool unloaded=!prior.contacts && control==14 && unloaded_x(prior) && unloaded_x(next) &&
+            prior.contact_generation==next.contact_generation &&
+            prior.flip_wait_generation==next.flip_wait_generation;
+        if(!prior.contacts && !unloaded)return reject("unloaded_selector");
         // Preserve the prior 403 edge once. A 701 is never an attachment
         // or a new playable input. A consumer must independently confirm
         // rail support again before using this evidence.
@@ -305,7 +318,7 @@ struct RailButtonObservation {
             next.contact_generation>prior.contact_generation && next.contact_generation-prior.contact_generation==1 &&
             next.action_generation>prior.action_generation && next.action_generation-prior.action_generation==1 &&
             next.flip_wait_generation>prior.flip_wait_generation && next.flip_wait_generation-prior.flip_wait_generation==1;
-        if((!departure && (departing || !on_rail(next) || next.state!=prior.state ||
+        if((!departure && (departing || (!unloaded && !on_rail(next)) || next.state!=prior.state ||
                            next.action_generation!=prior.action_generation)) ||
            next.owner!=prior.owner || next.owner_generation!=prior.owner_generation ||
            next.mode!=prior.mode || next.stance_and_push!=prior.stance_and_push ||
@@ -355,11 +368,12 @@ struct RailXWindow {
         const auto& f=seen.binding;
         const auto buttons=captured.pad.buttons;
         const auto& raw=captured.controls;
-        if(!RailButtonObservation::on_rail(f) || seen.action!=f || !captured.known ||
+        if((!RailButtonObservation::on_rail(f) && !RailButtonObservation::unloaded_x(f)) ||
+           seen.action!=f || !captured.known ||
            !(program->definition.capture_buttons&x) || !raw.available || raw.triggers || raw.direction ||
            raw.buttons!=buttons || (buttons && buttons!=x) || (before && before!=x) ||
            captured.at<f.sampled_at || captured.at-f.sampled_at>150 || (count && f.physics_step!=step) ||
-           ((count || buttons || before) && !actor::permits_gesture(session,rider))) {
+           ((!f.contacts || count || buttons || before) && !actor::permits_gesture(session,rider))) {
             rejected=true;
             return;
         }
@@ -394,7 +408,8 @@ struct RailXWindow {
         const auto& a=prev.frame;
         const auto& b=row.frame;
         if(!prev.input.known || a!=captured_binding || row.input.origin!=a || a.physics_step!=step ||
-           b.physics_step!=step+1 || !RailButtonObservation::on_rail(b) || b.owner!=a.owner ||
+           b.physics_step!=step+1 || (!RailButtonObservation::on_rail(b) && !RailButtonObservation::unloaded_x(b)) ||
+           b.owner!=a.owner ||
            b.owner_generation!=a.owner_generation || b.state!=a.state || b.mode!=a.mode ||
            b.mode_generation!=a.mode_generation || b.action_generation!=a.action_generation ||
            b.contacts!=a.contacts || b.contact_generation!=a.contact_generation ||
@@ -834,18 +849,25 @@ void cancel_owned_balance_bail() noexcept {
     cancel_balance_bail(balance_bail_serial);
     balance_bail_serial=0;
 }
+std::uint64_t grab_mode_sequence{};
 struct GrabInput {
     skater_control::Frame origin{};
     input::ControlToken control{};
     std::uint64_t sequence{},pressed_at{},released_at{};
     std::uint32_t cancel_controls{};
-    bool active{},released{};
+    bool active{},released{},release_verified{},reentry{};
+    std::uint64_t evaluated_action{};
 } grab_input;
 bool same_grab_flight(const skater_control::Frame& a,const skater_control::Frame& b) noexcept {
     return a.valid && b.valid && a.airborne && b.airborne && !a.rail_family && !b.rail_family &&
         a.owner==b.owner && a.owner_generation==b.owner_generation && a.airborne_episode &&
         a.airborne_episode==b.airborne_episode && a.air_departure==b.air_departure &&
         a.stance_and_push==b.stance_and_push;
+}
+bool same_grab_contact(const skater_control::Frame& a,const skater_control::Frame& b) noexcept {
+    return same_grab_flight(a,b) && a.state==201 && b.state==201 && !a.contacts && !b.contacts &&
+        a.mode_generation==b.mode_generation && a.contact_generation==b.contact_generation &&
+        a.physics_step<=b.physics_step;
 }
 // Bind the native evaluation to the exact actor requested in this flight.
 // An initialized ticket can outlive contact, so the ticket alone is insufficient.
@@ -1765,6 +1787,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
     transfer_trial={};
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
+    grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
@@ -2019,7 +2042,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     rail.observe(current);
     if(rail_input.active && !rail.active())cancel_rail();
     observe_repeat(current,current.sampled_at);
-    if(grab_input.active && !same_grab_flight(grab_input.origin,current))cancel_grab();
+    if(grab_input.active && (!same_grab_flight(grab_input.origin,current) ||
+       (grab_input.reentry && !same_grab_contact(grab_input.origin,current))))cancel_grab();
     // The original callback owns this read. Balance and script observation
     // share it; client polling neither rereads motion nor manufactures a step.
     std::optional<skater_physics::Step> physical;
@@ -2059,6 +2083,10 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         else if(current.state==201 && !current.contacts)interval.air_flip=air_flip.initialized(current);
     }
     interval.air_grab=evaluated_grab(current,&interval.air_grab_sequence);
+    // Entering the first grab may itself replace the launch action.
+    // Keep the first evaluated publication, never a later exit selector.
+    if(interval.air_grab_sequence && !grab_input.evaluated_action)
+        grab_input.evaluated_action=current.action_generation;
     interval.input=captured;
     // A controller read can race publication/dispatch. Never attach an input
     // from the future to an earlier physics interval or manufacture its age.
@@ -2402,6 +2430,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
+    grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
@@ -3623,6 +3652,7 @@ bool stick_owner(const skater_control::Frame& proof) noexcept {
             grabs::continues(grab_service,rider,origin.airborne_episode,
                 {origin.owner_generation,origin.contact_generation,origin.action_generation},
                 {origin.airborne_episode,origin.air_departure});
+        if(grab_input.reentry && !owned_grab)return false;
         const auto native=grabs::controls(grab_service,rider,origin.airborne_episode,gesture_tick);
         if(!owned_grab || native.selector() || native.transition)return false;
     }
@@ -3962,6 +3992,88 @@ void apply_air_sticks(input::PadOutput& output) noexcept {
         output.left_y=air?selected_binding->y:0;
     }
 }
+// A physical neutral B can arrive during the 201/1 -> 201/2 takeoff
+// publication. State increments contact_generation on that mode change,
+// even with no wheel contact. Keep the invalid event invalid. Only the
+// next physical poll can confirm it for a one-button airborne grab.
+bool free_grab_mode_input() noexcept {
+    return captured.known && captured.controls.available && !captured.controls.direction &&
+        captured.controls.buttons==captured.pad.buttons && !captured.controls.triggers &&
+        captured.pad.buttons==0x2000u && !captured.pad.left_trigger && !captured.pad.right_trigger &&
+        grab_service && grabs::available(grab_service) && !grab_input.active && !rail_input.active &&
+        !rail.active() && !air_motion_pending.load() && !pending_decision.active &&
+        !gesture_playback.busy() && !repeat_input.live && !(balance && balance->busy()) &&
+        !pending_balance.match && !pending_rail_launch.match && !reserved_turn.sequence && !turn_wait.parent &&
+        actor::permits_gesture(session,rider);
+}
+bool grab_mode_edge(const control_observer::ControlFrames& seen) noexcept {
+    const auto& f=seen.binding;
+    const auto rows=physics_history.events();
+    return !seen.action.valid && seen.checked_at>=captured.at && seen.correlation.mismatches==skater_control::Correlation::mode_changed &&
+        f.valid && f==seen.correlation.observed && f.state==201 && f.mode==1 &&
+        seen.live.valid && seen.live.state==201 && seen.live.crouch_mode==2 &&
+        !(seen.live.words[1]&0xc000u) && (seen.live.words[0]&0x60u)==f.stance_and_push &&
+        f.airborne && !f.contacts && !f.rail_family && f.flip_known && f.flip_id==-1 &&
+        !(f.stance_and_push&0x40u) && !previous.buttons && !previous.lt && !previous.rt && !direction &&
+        !rows.empty() && rows.back().frame==f && free_grab_mode_input();
+}
+bool clean_grab_takeoff(const PhysicsStep& row) noexcept {
+    const auto& f=row.frame;
+    const auto& live=row.publication;
+    return f.valid && f.airborne && f.airborne_started_known && !f.contacts && !f.rail_family &&
+        f.flip_known && f.flip_id==-1 && f.selection_generation && f.selection_object &&
+        live.known && !live.mismatches && live.state==f.state && live.mode==f.mode &&
+        !live.contacts && live.request_flags==f.stance_and_push &&
+        row.contacts.known && !row.contacts.count && row.contacts.publication &&
+        live.support.known && !live.support.count && live.support.publication==row.contacts.publication;
+}
+// State::observe counts a state change as contact + action, a mode
+// change as contact + mode. Both advance flip_wait outside mode 2.
+// Follow the actual departure. Neither a specific number of 200 steps
+// nor even a 200 step at all is required for an original AIR episode.
+bool first_grab_mode_publication() noexcept {
+    const auto rows=physics_history.events();
+    for(std::size_t i=rows.size();i>=2;--i) {
+        const auto& prior=rows[i-2];
+        const auto& next=rows[i-1];
+        const auto& a=prior.frame;
+        const auto& b=next.frame;
+        if(!clean_grab_takeoff(next) || !a.valid || a.owner!=b.owner || a.owner_generation!=b.owner_generation ||
+           b.physics_step!=a.physics_step+1 || b.sampled_at<a.sampled_at ||
+           next.contacts.sampled_at<a.sampled_at || b.air_departure!=a.air_departure)return false;
+        if(!a.airborne)
+            return !a.rail_family && a.state==100 && a.mode==1 && a.contacts &&
+                b.airborne_episode==a.airborne_episode+1 && b.sampled_at==b.airborne_started_at;
+        if(!same_grab_flight(a,b) || a.mode!=1 || (a.state!=200 && a.state!=201) || b.state<a.state ||
+           b.airborne_started_at!=a.airborne_started_at || b.selection_generation!=a.selection_generation ||
+           b.selection_object!=a.selection_object || next.contacts.publication!=prior.contacts.publication+1)
+            return false;
+        const auto state_delta=unsigned(a.state!=b.state);
+        const auto mode_delta=unsigned(a.mode!=b.mode);
+        if(b.action_generation!=a.action_generation+state_delta ||
+           b.mode_generation!=a.mode_generation+mode_delta ||
+           b.contact_generation!=a.contact_generation+state_delta+mode_delta ||
+           b.flip_wait_generation!=a.flip_wait_generation+state_delta+mode_delta)return false;
+    }
+    return false;
+}
+bool confirmed_grab_mode(std::uint64_t sequence,const control_observer::ControlFrames& seen) noexcept {
+    const auto events=journal.events();
+    const auto rows=physics_history.events();
+    if(events.empty() || rows.size()<3 || !seen.action.valid || seen.action!=seen.binding ||
+       seen.correlation.mismatches || seen.checked_at<captured.at || seen.action!=rows.back().frame)return false;
+    const auto& edge=events.back();
+    const auto& key_press=presses.get(13);
+    const auto& prior=rows[rows.size()-2].frame;
+    const auto& next=rows.back();
+    return edge.sequence==sequence && !edge.origin.valid && !edge.owners && !edge.balance_episode &&
+        !key_press.owner && !key_press.released && key_press.press.sequence==sequence &&
+        next.input.known && !next.input.origin.valid && next.input.at==edge.at && next.input.pad==captured.pad &&
+        edge.at>=prior.sampled_at && edge.at<=next.frame.sampled_at && captured.at>edge.at &&
+        seen.checked_at-edge.at<input::PadOutputs::lifetime_ms &&
+        prior.state==201 && prior.mode==1 && next.frame.state==201 && next.frame.mode==2 &&
+        first_grab_mode_publication() && free_grab_mode_input();
+}
 // on_step timestamps its observation before publishing it under the observer
 // lock. If input races that publication, one synchronous read can see the
 // completed original step. Never wait for a step or change the input clock.
@@ -4031,6 +4143,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(const auto why=rider_refusal(observed.binding,owner_now,observed.refusal)){clear_locked(why);return;}
     gesture_observation_current=observed.action.valid;
+    const auto prior_grab_mode=grab_mode_sequence;
+    grab_mode_sequence=0;
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
     if(push_until && push_stick_released(*physical)) {push_until=0;push_transition={};}
@@ -4152,6 +4266,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing,prefix,
             landing?(observed.live.words[1]&0xc000u):0u},now);
         const auto sequence=journal.tail_cursor().after;
+        if(control==13 && token.edge==input::ControlEdge::press && !episode && grab_mode_edge(observed))
+            grab_mode_sequence=sequence;
         // Preserve raw edges for read-only observers, but never offer a foot
         // press to grounded rules (including Y rail alignment) or later claims.
         if(program->definition.walk_controls && (observed.binding.state==offboard ||
@@ -4199,13 +4315,15 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             if(!grab_input.released) {
                 const std::array footprint{event.sequence};
                 if(!journal.consume(footprint,2)){cancel_grab();break;}
+                grab_input.release_verified=same_grab_contact(grab_input.origin,event.origin);
                 grab_input.released=true;grab_input.released_at=event.at;
             }
         }
         if(grab_input.active) {
             if(flight_button_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,
                    observed.action.valid?observed.action:grab_input.origin) ||
-               (observed.action.valid && !same_grab_flight(grab_input.origin,observed.action)))cancel_grab();
+               (observed.action.valid && (!same_grab_flight(grab_input.origin,observed.action) ||
+                    (grab_input.reentry && !same_grab_contact(grab_input.origin,observed.action)))))cancel_grab();
             else grabs::refresh(grab_service,rider,grab_input.origin.airborne_episode,!grab_input.released,true);
         }
     }
@@ -4256,7 +4374,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         return PressRecord{event,{},owner};
     },[](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);});
     rail_x_window.poll(observed,prior_buttons);
-    rail_button.poll(observed,from_neutral);
+    rail_button.poll(observed,from_neutral,!rail_x_window.rejected);
     const bool reserved_input=refresh_balance_input(observed.action,now);
     // Use the original physical journal, including direction, before
     // mask(). An ordinary Manual owns pressure but need not own Y.
@@ -4276,6 +4394,18 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
         return std::nullopt;
     },[](const Event& event){return event.projection;});
+    bool mode_grab{};
+    if(!match && prior_grab_mode && confirmed_grab_mode(prior_grab_mode,observed)) {
+        // No general journal repair or reclassification. The live edge,
+        // original transport and confirmed poll all independently prove AIR.
+        const auto& edge=journal.events().back();
+        match=program->rules.recognize(std::span(&edge,1),now,[&](std::uint64_t)->std::optional<std::uint32_t>{
+            return 1u | (1u<<(8+edge.direction)) | ((static_cast<std::uint32_t>(edge.buttons)>>4)<<18);
+        });
+        if(!match || program->definition.rules[match.rule].action!=Action::grab ||
+           program->definition.rules[match.rule].after_release || match.footprint.count!=1)return;
+        mode_grab=true;
+    }
     check_turn_wait(observed.action,now);
     if(turn_wait.parent && match &&
        program->definition.rules[match.rule].pattern.priority<=turn_wait.priority)
@@ -4464,7 +4594,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
        !rail_release.pressed_at && !gesture_playback.busy() && !repeat_input.playback.busy() &&
        !pending_rail_launch.match && !grab_input.active &&
        rail_button.sequence==terminal && original->at==now && origin==current &&
-       RailButtonObservation::on_rail(origin))rail_button.retired_follow=true;
+       (RailButtonObservation::on_rail(origin) || (original->buttons==0x4000u &&
+        RailButtonObservation::unloaded_x(origin))))rail_button.retired_follow=true;
     if(repeat_input.playback.busy())return;
     if(rail.active() && !rail_action(action) && !held_action(action))return;
     const bool own_rail_flight=gesture_origin.rail_family && current.valid && current.airborne &&
@@ -4493,9 +4624,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(action==Action::grab) {
         if(!grab_service || !grabs::available(grab_service) || gesture_playback.busy() || pending_decision.active ||
            flight_button_conflict(rule.cancel_controls,original->token,terminal,original->at,current) ||
-           (rule.after_release?!release_air:(!same_grab_flight(origin,current) ||
+           (rule.after_release?!release_air:(!mode_grab && (!same_grab_flight(origin,current) ||
                origin.action_generation!=current.action_generation || origin.contact_generation!=current.contact_generation ||
-               origin.mode_generation!=current.mode_generation)))return;
+               origin.mode_generation!=current.mode_generation))))return;
         if(ticket) {
             const auto receipt=actor::delivery(rider,ticket);
             using Phase=skater_control::ActionDelivery::Phase;
@@ -4513,15 +4644,36 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
         const auto episode=current.airborne_episode;
         grabs::Request request{{current.owner_generation,current.contact_generation,current.action_generation},
-            {episode,current.air_departure},original->at,released_at,original->at,terminal,original->direction,1};
-        if(!grabs::request(grab_service,rider,episode,request,grabs::find(rule.grab),!released))return;
+            {episode,current.air_departure},original->at,released_at,mode_grab?now:original->at,terminal,original->direction,1};
+        const auto* profile=grabs::find(rule.grab);
+        // A verified release can outlive native END. A repeated basic B on
+        // the same action must let the previous chooser exit first. A fresh
+        // action, different family or unproven release gets no special path.
+        if(profile==grabs::find("basic_bs_grab") && !rule.after_release &&
+           original->token.source==input::ControlSource::buttons && original->token.code==13 &&
+           grab_input.active && grab_input.released && grab_input.release_verified &&
+           grab_input.control.source==original->token.source && grab_input.control.code==13 &&
+           grab_input.sequence && grab_input.sequence<terminal &&
+           grab_input.pressed_at<grab_input.released_at && grab_input.released_at<original->at &&
+           same_grab_contact(grab_input.origin,current) && grab_input.evaluated_action &&
+           grab_input.evaluated_action==current.action_generation) {
+            const auto prior=grabs::delivery(grab_service);
+            if(prior.owner==rider && prior.profile==profile->actor_index+1 && prior.sequence==grab_input.sequence &&
+               prior.lineage==grabs::Lineage{current.owner_generation,current.contact_generation,grab_input.origin.action_generation} &&
+               prior.air==request.air_episode && prior.evaluated_at>=grab_input.pressed_at &&
+               prior.evaluated_at<=original->at) {
+                request.released_sequence=prior.sequence;
+                request.released_action=prior.lineage.action;
+            }
+        }
+        if(!grabs::request(grab_service,rider,episode,request,profile,!released))return;
         actor::cancel(ticket);ticket=0;cancel_repeat();
         if(balance)balance->stop();
         // A complete tap can fit between two physics callbacks. Never
         // let the release borrow a pre-grab drive or a pending preparation.
         pitch_pending=false;
         redirect_pitch_ready=false;
-        grab_input={current,original->token,terminal,original->at,released_at,rule.cancel_controls,true,released};
+        grab_input={current,original->token,terminal,original->at,released_at,rule.cancel_controls,true,released,false,request.released_sequence!=0};
         ++progress.requests;return;
     }
     if(balance_turn(action)) {
@@ -4819,6 +4971,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     }
     if(grab_input.active && !gesture_playback.busy() && !pending_decision.active &&
        same_grab_flight(grab_input.origin,captured.origin) &&
+       (!grab_input.reentry || same_grab_contact(grab_input.origin,captured.origin)) &&
        !flight_button_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,captured.origin)) {
         const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
         const auto controls=grabs::physical_control(native,

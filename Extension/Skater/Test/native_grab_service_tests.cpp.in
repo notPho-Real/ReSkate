@@ -66,6 +66,25 @@ int main(){
     using namespace dingosdk;
     namespace service=skater_actions::grabs;
     namespace legacy=arcade_mode::native_grab;
+    for(unsigned busy=0;busy<6;++busy) {
+        service::GrabReentry repeat{true,false};
+        service::RetargetObservation clear{};
+        clear.valid=true;
+        auto native=clear;
+        if(busy==0)native.valid=false;
+        if(busy==1)native.left=true;
+        if(busy==2)native.right=true;
+        if(busy==3)native.grabbing=true; // family can clear before IsGrabbing
+        if(busy==4)native.can_grab=true;
+        if(busy==5)native.family=2;
+        check(!repeat.resume(clear),"polling alone cannot admit another hand");
+        repeat.transition(native);
+        check(!repeat.resume(clear),"all five signals must clear on a native transition");
+        repeat.transition(clear);
+        check(!repeat.resume(native) && !repeat.resume(clear),"busy poll loses a prior transition");
+        repeat.transition(clear);
+        check(repeat.resume(clear) && !repeat.waiting && repeat.resume(native),"a clear pair resumes normal controls once");
+    }
     // A repeated same-profile press can arrive before the previous actor
     // leaves its loop. Retain the physical release and isolate the receipt.
     for (const bool held:{false,true}) {

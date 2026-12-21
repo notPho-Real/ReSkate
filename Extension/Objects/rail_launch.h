@@ -21,10 +21,10 @@ LaunchRow launch_row(const Observation& observation, bool scoring, Read read) no
     namespace actors = game::build::v20260929::arcade_grind_transition;
     const auto& owner = observation.owner;
     LaunchRow out{};
-    std::uintptr_t context{},root{},selected{};
+    std::uintptr_t context{},root{},winning_row_address{};
     std::uint32_t flags{},edges{};
     std::uint16_t pass{},index{};
-    std::uint8_t pending{},chosen{},ready{},alternate{},accepted{},update{},refine{},contact{},targeting{},found{};
+    std::uint8_t pending{},chosen{},row_is_ready{},alternate{},accepted{},update{},refine{},contact{},targeting{},found{};
     if (!observation.matches_owner() || observation.state != 103 || observation.family != 100 ||
         observation.policy.state != 103 || observation.count || observation.disabled ||
         attached_or_unknown(observation) ||
@@ -53,9 +53,9 @@ LaunchRow launch_row(const Observation& observation, bool scoring, Read read) no
         !read(object+contract::row_count,out.rows) || !out.rows || out.rows>16 ||
         !read(object+contract::alternate_row,alternate) || alternate ||
         // Completion can occur between the nearby gather and scoring.
-        !read(object+contract::row_ready,ready) || ready>1 || (scoring && !ready))
+        !read(object+contract::row_ready,row_is_ready) || row_is_ready>1 || (scoring && !row_is_ready))
         return {};
-    if (scoring && (!read(object+contract::winning_row,selected) || selected ||
+    if (scoring && (!read(object+contract::winning_row,winning_row_address) || winning_row_address ||
         !read(object+contract::has_edges,found) || found!=1 ||
         !read(object+contract::projected_edges,edges) || !edges || edges>100))
         return {};

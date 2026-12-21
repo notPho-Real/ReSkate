@@ -1029,6 +1029,159 @@ void evaluate_grab(std::uint64_t at) {
     const auto& req=g::last_request;
     g::evaluated={fixture::rider,req.generations,req.air_episode,req.input_sequence,at,g::selected->actor_index+1};
 }
+void grab_mode_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    namespace native=skater_actions::grabs;
+    // AC162 scoreu320 / scoreu336. Input history preserves the two clock
+    // relationships, not the live mismatch bits. Simulate those separately.
+    for(unsigned hz:{30u,60u,120u})for(bool tied:{false,true})
+    for(std::string_view fault:{"clean","direct","repeated","switch_stance","release","competing","trigger","other_direction","missing_poll",
+             "landing","changed_stance","live_stance","other_air","stale_owner","substitution","bad_mode",
+             "wrong_live","wheel","live_wheel","real_contact","missing_contact","reused_contact","wrong_state",
+             "late","wrong_flip","busy","revoked","bad_generation","expired_rule","extra_step","no_takeoff",
+             "input_conflict","unknown","actor_changed","missed_publication","old_selection","too_early","same_clock","past_clock","held_conflict","changed_grip","changed_hand","changed_trigger","missing_start","prior_mode","broken_history","delayed_poll","stale_transaction","non_air","prior_rail","wrong_start"}) {
+        cp::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
+        fixture::diagnostic_active=true;fixture::native_ready=fixture::gesture_permitted=native::ready=true;
+        fixture::motion_available=fixture::publication_available=contact_fixture::ready=true;
+        fixture::root_missing=fixture::root_nonfinite=fixture::motion_missing=fixture::motion_owner_changed=false;
+        fixture::motion_state_mismatch=false;fixture::motion_state_override=fixture::publication_fault=0;
+        fixture::motion_position={1,2,3};fixture::motion_velocity={1,4,1};
+        skater_control::State observed;
+        const auto dt=1.f/static_cast<float>(hz);
+        const auto edge_at=1000u;
+        const auto changed_at=tied?edge_at:edge_at+2;
+        const auto first_at=edge_at-(hz==30?(tied?34u:38u):1000u/hz);
+        const auto pre_at=first_at-(hz==30?(tied?34u:35u):1000u/hz);
+        const auto next_at=edge_at+(hz==30?32u:1000u/hz);
+        const auto publish=[&](unsigned at,unsigned state,unsigned mode,bool changed=false) {
+            skater_control::Sample sample{true,state,mode};
+            if(state==100)sample.words[1]=0x4000;
+            if(fault=="switch_stance")sample.words[0]=0x20;
+            if(changed && fault=="wheel")sample.words[1]=0x4000;
+            if(changed && fault=="changed_stance")sample.words[0]=0x20;
+            auto& f=fixture::observed;
+            f=observed.observe(at,{1,2,3,4,5},sample,{true,changed && fault=="wrong_flip"?1:-1,6},false,dt);
+            if(changed && fault=="wrong_start")++f.airborne_started_at;
+            if(changed && fault=="non_air")f.airborne=false;
+            if(changed && fault=="stale_owner")++f.owner_generation;
+            if(changed && fault=="other_air")++f.airborne_episode;
+            if(changed && fault=="old_selection")++f.selection_generation;
+            if(changed && fault=="bad_generation")++f.contact_generation;
+            if(changed && fault=="actor_changed")++f.action_generation;
+            if(changed && fault=="substitution")++f.selection_object;
+            fixture::diagnostic_clock=fixture::publication_at=at;
+            fixture::diagnostic_sample=fixture::publication_value=sample;
+            fixture::publication_available=!(changed && fault=="missed_publication");
+            auto& contact=contact_fixture::value;contact={};
+            contact.known=!(changed && fault=="missing_contact");
+            contact.publication=f.physics_step-(changed && fault=="reused_contact"?1u:0u);
+            contact.state=contact.state_after=state;contact.sampled_at=at;contact.seconds=dt;
+            if(changed && fault=="stale_transaction")contact.sampled_at=first_at-1;
+            if(at==pre_at && fault=="broken_history")contact.count=1;
+            if(changed && fault=="real_contact")contact.count=1;
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},f,at,dt,false});
+        };
+        const auto takeoff=hz==30?edge_at-104u:pre_at-1000u/hz;
+        const auto ground_at=takeoff-1000u/hz;
+        publish(ground_at-5,100,1);
+        auto def=definition();include_grab(def);
+        def.capture_triggers=3;def.observe_motion=def.observe_contacts=true;
+        def.rules.front().grab="basic_bs_grab";def.rules.front().direction=0;
+        def.rules.front().pattern.window_ms=fault=="expired_rule"?next_at-edge_at:300u;
+        check(cp::configure("grab",def,ground_at-5).empty(),"mode import configures");
+        input::PadOutput pad{};
+        pad.left_y=pad.right_y=-1;
+        cp::observe(0,pad,ground_at-5,true);
+        if(fault!="missing_start")publish(ground_at,fault=="prior_rail"?403u:100u,1);
+        publish(takeoff,fault=="direct"?201u:200u,fault=="prior_mode"?2u:1u);
+        publish(pre_at,(fault=="direct" || fault=="repeated")?201u:200u,1);
+        if(fault=="no_takeoff")publish(pre_at+1,504,1);
+        publish(first_at,201,1);
+        const auto before=native::requests;
+        fixture::diagnostic_clock=edge_at;
+        fixture::diagnostic_sample.crouch_mode=2;
+        if(fault=="live_stance")fixture::diagnostic_sample.words[0]=0x20;
+        if(fault=="live_wheel")fixture::diagnostic_sample.words[1]=0x4000;
+        if(fault=="wrong_live")fixture::diagnostic_sample.state=200;
+        if(fault=="unknown")fixture::diagnostic_sample.crouch_mode=0;
+        if(fault=="busy")fixture::gesture_permitted=false;
+        pad.buttons=fault=="input_conflict"?0xa000:0x2000;
+        cp::observe(0,pad,edge_at,true);
+        auto masked=pad;cp::mask(0,masked);
+        const auto edge=cp::press("grab",13,0,false,edge_at);
+        check(edge && edge->sequence && edge->at==edge_at && !edge->origin.valid &&
+            native::requests==before && !masked.left_trigger && !masked.right_trigger,
+            "mode gap grants no action on original press");
+        if(!edge)return;
+        if(fault=="too_early")cp::observe(0,pad,edge_at,true);
+        fixture::gesture_permitted=fault!="revoked";
+        publish(changed_at,fault=="landing"?100u:fault=="wrong_state"?200u:201u,fault=="bad_mode"?1u:2u,true);
+        if(fault=="extra_step")publish(changed_at+1,201,2);
+        if(fault=="release")pad.buttons=0;
+        if(fault=="competing")pad.buttons|=0x8000;
+        if(fault=="trigger")pad.right_trigger=255;
+        if(fault=="other_direction")pad.left_y=31000;
+        if(fault=="missing_poll")fixture::diagnostic_sample.crouch_mode=1;
+        const auto when=fault=="late"?changed_at+151u:fault=="delayed_poll"?edge_at+100u:next_at;
+        fixture::diagnostic_clock=fault=="past_clock"?edge_at+100u:when;
+        if(fault=="changed_grip")pad.right_x=1100;
+        if(fault=="changed_hand")pad.buttons=0x4000;
+        if(fault=="changed_trigger")pad.left_trigger=10;
+        if(fault=="held_conflict") {
+            pad.buttons|=0x4000;
+            cp::observe(0,pad,when-1,true);
+            pad.buttons=0x2000;
+        }
+        cp::observe(0,pad,fault=="same_clock"?edge_at:when,true);
+        masked=pad;cp::mask(0,masked);
+        const bool allowed=fault=="clean" || fault=="direct" || fault=="repeated" || fault=="switch_stance";
+        if((native::requests!=before)!=allowed)std::cerr<<"mode case "<<fault<<" hz="<<hz<<" tied="<<tied<<"\n";
+        check(native::requests==before+unsigned(allowed),"only a confirmed mode-only original B can dispatch");
+        if(allowed) {
+            const auto& req=native::last_request;
+            check(req.physical_pressed_at==edge_at && req.recognized_at==when && req.input_sequence==edge->sequence &&
+                req.generations.contact==fixture::observed.contact_generation &&
+                native::holding && (masked.left_trigger || masked.right_trigger),"original sequence and clock reach native hand");
+            const auto latest=cp::press("grab",13,0,false,when);
+            check(latest && !latest->origin.valid && latest->sequence==edge->sequence &&
+                !cp::press("grab",13,edge->sequence,true,when),"mode witness never repairs a general-purpose claim");
+        }
+        fixture::gesture_permitted=true;
+        fixture::diagnostic_clock=when+1;
+        fixture::diagnostic_sample=fixture::publication_value;
+        if(fault=="changed_hand")pad.buttons=0;
+        if(pad.buttons)pad.buttons=0x2000;
+        pad.left_y=0;pad.right_trigger=0;
+        cp::observe(0,pad,when+1,true);
+        check(native::requests==before+unsigned(allowed),"neither retries nor healed inputs grant a second chance");
+        if(allowed) {
+            const auto cursor=cp::steps("grab",std::nullopt,when+1);
+            if(!cursor){check(false,"grab test reads history");return;}
+            for(unsigned i=0;i<8;++i) {
+                const auto at=when+(i+1)*1000u/hz;
+                fixture::diagnostic_clock=at;
+                cp::observe(0,pad,at,true);
+                if(i==1)evaluate_grab(at);
+                publish(at,201,2);
+                check(native::requests==before+1,"held B across physical frames cannot dispatch twice");
+            }
+            const auto record=cp::steps("grab",cursor->cursor,fixture::diagnostic_clock);
+            check(record && record->count==8 && !record->rows[0].air_grab_sequence &&
+                record->rows[1].air_grab_sequence==edge->sequence,"only native evaluation publishes this exact B");
+            const auto released=fixture::diagnostic_clock+1;
+            fixture::diagnostic_clock=released;
+            pad.buttons=0;cp::observe(0,pad,released,true);
+            check(!native::holding,"release ends the native hold");
+            ++fixture::diagnostic_clock;pad.buttons=0x2000;
+            cp::observe(0,pad,released+1,true);
+            check(native::requests==before+2 && native::last_request.input_sequence>edge->sequence,
+                "a distinct second B still requests a new native grab");
+        }
+    }
+    cp::cancel_all();fixture::diagnostic_active=fixture::publication_available=false;
+    fixture::reset_frame();contact_fixture::value={};
+}
 void lip_wheel_cases() {
     using namespace dingosdk;
     namespace redirect=control_program::landing_redirect;
@@ -2670,6 +2823,65 @@ void steep_landing_pitch_cases() {
     check(landing_pitch::propose(face,{-.07f,1.91f,0},{-.03f,-6.07f,-3.25f},crossing,crossing,1.f/30,.75f,out) &&
         out[9]<crossing[9] && out[10]<0,"continued correction when reaching the target plane");
 }
+void basic_grab_reentry_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace grab=skater_actions::grabs;
+    // Real offsets in milliseconds from B1. The first native receipt may be
+    // published after B-up, but must be established before the next B-down.
+    struct Timing { unsigned up,link,down; };
+    for(auto timing:{Timing{392,357,476},Timing{320,338,344},Timing{336,349,360}})
+    for(int race=0;race<12;++race) {
+        program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
+        auto& f=fixture::observed;
+        f.flip_id=-1;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        include_grab(def);def.rules[0].grab="basic_bs_grab";
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("flight",def,100).empty(),"repeat grab configures");
+        const input::PadOutput held{0x2000};
+        program::observe(0,input::PadOutput{},100,true);fixture::step(110);
+        program::observe(0,held,120,true);
+        const auto first=grab::last_request.input_sequence;
+        const auto action=f.action_generation;
+        ++f.action_generation;
+        evaluate_grab(120+timing.link);
+        if(race==1)grab::evaluated={};
+        if(race==2)++grab::evaluated.sequence;
+        if(race==3)grab::evaluated.owner={};
+        if(race==4)++grab::evaluated.lineage.contact;
+        if(race==5)++grab::evaluated.air.number;
+        if(race==6)++grab::evaluated.profile;
+        if(race==7)grab::evaluated.evaluated_at=121+timing.down;
+        if(race==8)++grab::evaluated.lineage.action;
+        for(unsigned dt=1;dt<timing.down;++dt) {
+            if(dt%30==0 || dt==timing.link)fixture::step(120+dt);
+            if(dt%20==0 || dt==timing.up)
+                program::observe(0,dt<timing.up?held:input::PadOutput{},120+dt,true);
+        }
+        if(race==9)++f.action_generation;
+        if(race==10)++f.mode_generation;
+        if(race==11)++f.contact_generation;
+        fixture::step(119+timing.down);
+        program::observe(0,held,120+timing.down,true);
+        const auto& req=grab::last_request;
+        check(req.input_sequence>first,"repeat from a fresh physical B");
+        if(race) {
+            check(!req.released_sequence && !req.released_action,"no repeat proof on stale or unrelated evaluation");
+            continue;
+        }
+        check(req.released_sequence==first && req.released_action==action,"repeat binds to exact released original B");
+        const auto cancelled=grab::cancellations;
+        ++f.action_generation;fixture::step(140+timing.down);
+        check(grab::cancellations==cancelled,"exit action can change while the owner remains airborne");
+        ++f.contact_generation;fixture::step(160+timing.down);
+        check(grab::cancellations>cancelled,"contact change cancels repeat grab");
+    }
+    program::cancel_all();
+}
 void released_grab_turn_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -4220,10 +4432,10 @@ void rail_button_cases() {
         {68431,401,271325446,271325467,271325467,271325468,271325498,271325501,0x4000},
         {68437,401,271325635,271325650,271325666,271325669,0,0,0xc000}};
     const input::PadOutput neutral{},button{0x4000};
-    const auto setup=[&](const Trial& t,unsigned hz,unsigned initial_contacts=0xc000u) {
+    const auto setup=[&](const Trial& t,unsigned hz,unsigned initial_contacts=0xc000u,unsigned initial_stance_bits=0) {
         cp::cancel_all();fixture::reset_frame();fixture::diagnostic_active=false;
         auto& f=fixture::observed;
-        f.rail_family=true;f.airborne=false;f.state=t.state;f.mode=1;f.contacts=initial_contacts;
+        f.rail_family=true;f.airborne=false;f.state=t.state;f.mode=1;f.contacts=initial_contacts;f.stance_and_push=initial_stance_bits;
         f.flip_id=-1;f.selection_generation=1;f.physics_step=t.step-1;f.sampled_at=t.base-4;
         check(cp::configure("rail",def,t.base-4).empty(),"rail button policy configures");
         cp::observe(0,neutral,t.base-3,true);
@@ -4235,6 +4447,7 @@ void rail_button_cases() {
     const auto poll=[](unsigned when,unsigned trucks,input::PadOutput pad) {
         fixture::diagnostic_active=true;fixture::diagnostic_clock=when;
         fixture::diagnostic_sample={true,fixture::observed.state,1};
+        fixture::diagnostic_sample.words[0]=fixture::observed.stance_and_push;
         fixture::diagnostic_sample.words[1]=trucks;
         cp::observe(0,pad,when,true);cp::mask(0,pad);
         fixture::diagnostic_active=false;
@@ -4380,7 +4593,7 @@ void rail_button_cases() {
     }
     // X transitions hidden by a last-poll snapshot. Retain only one interval
     // of observed edges. Include both free X and a retired after-pop rule.
-    for(unsigned hz:{30u,60u,120u})for(bool after_pop:{false,true}) {
+    for(unsigned hz:{30u,60u,120u})for(bool after_pop:{false,true})for(bool unloaded:{false,true}) {
         def=base_rules;
         if(after_pop) {
             auto follow=definition().rules.front();
@@ -4389,12 +4602,40 @@ void rail_button_cases() {
             follow.repeat_limit=3;follow.repeat_ms=300;follow.cancel_controls=0x3b030;
             def.rules.push_back(follow);
         }
-        const auto& t=trials[0];
-        constexpr unsigned trucks=0xc000u;
         const auto gap=1000u/hz;
         using Edges=std::array<std::uint64_t,4>;
+        // Two X presses on an uninterrupted 403 can begin after both
+        // trucks have unloaded. The first tap occurs between samples.
+        if(hz==30 && unloaded) {
+            auto sample=trials[1];
+            sample.step=23977;sample.base=335144090;
+            const auto baseline=setup(sample,hz,0x4000);
+            poll(335144125,0x4000,input::PadOutput{0x8000});
+            publish(335144126,0x4000,hz);
+            const auto cursor=cp::steps("rail",baseline,335144126)->cursor;
+            poll(335144149,0x4000,neutral);
+            poll(335144153,0x4000,neutral);
+            publish(335144156,0,hz);
+            poll(335144165,0,button);
+            poll(335144189,0,neutral);
+            publish(335144189,0,hz);
+            poll(335144205,0,button);
+            poll(335144221,0,button);
+            publish(335144223,0,hz);
+            poll(335144249,0,neutral);
+            poll(335144253,0,neutral);
+            publish(335144256,0,hz);
+            const auto page=cp::steps("rail",cursor,335144256);
+            check(page && page->count==4 && page->rows[1].rail_x_edges==Edges{335144165,335144189} &&
+                  !page->rows[1].input.pad.buttons && !page->rows[1].rail_input_at &&
+                  page->rows[2].rail_input_at==335144205 && page->rows[2].input.pad.buttons==0x4000 &&
+                  page->rows[2].rail_x_edges==Edges{} && page->rows[3].rail_x_edges==Edges{},
+                  "unloaded 403 preserves only the original X tap and subsequent press clock");
+        }
+        const auto& t=trials[unloaded?1:0];
+        const unsigned trucks=unloaded?0u:0xc000u;
         for(unsigned pattern:{0u,1u,2u,3u,4u,5u}) {
-            auto cursor=setup(t,hz);
+            auto cursor=setup(t,hz,trucks);
             auto at=t.base;
             if(pattern==2 || pattern==4) {
                 poll(at+2,trucks,button);
@@ -4423,7 +4664,7 @@ void rail_button_cases() {
         // A neutral repeat cannot hide a revoked actor between two taps
         // or between the final release and the adjacent publication.
         for(bool between:{false,true}) {
-            const auto cursor=setup(t,hz);
+            const auto cursor=setup(t,hz,trucks);
             const auto at=t.base;
             poll(at+1,trucks,button);poll(at+2,trucks,neutral);
             if(!between) {poll(at+3,trucks,button);poll(at+4,trucks,neutral);}
@@ -4436,12 +4677,43 @@ void rail_button_cases() {
             check(page && page->count==1 && page->rows[0].rail_x_edges==Edges{},
                   "a neutral actor interruption poisons the compressed X interval");
         }
+        if(unloaded) {
+            for(unsigned held_flags:{0x20u,0x40u,0x60u}) {
+                const auto cursor=setup(t,hz,trucks,held_flags);
+                poll(t.base+1,trucks,button);
+                poll(t.base+3,trucks,neutral);
+                publish(t.base+gap,trucks,hz);
+                const auto page=cp::steps("rail",cursor,t.base+gap);
+                const bool only_stance=held_flags==0x20u;
+                check(page && page->count==1 &&
+                      page->rows[0].rail_x_edges==(only_stance?Edges{t.base+1,t.base+3}:Edges{}),
+                      "unchanged switch stance permits X while native push never does");
+            }
+            for(unsigned mode:{0u,1u,2u,3u,4u,5u}) {
+                const auto cursor=setup(t,hz,trucks);
+                auto& f=fixture::observed;
+                if(mode==0)f.state=401;
+                if(mode==1)f.rail_family=false;
+                if(mode==2)f.flip_id=1;
+                if(mode==3)f.selection_object=0;
+                if(mode==4)f.airborne=true;
+                if(mode==5)f.flip_known=false;
+                publish(t.base+gap,trucks,hz);
+                poll(t.base+gap+1,trucks,button);
+                poll(t.base+gap+3,trucks,neutral);
+                poll(t.base+gap+5,trucks,button);
+                publish(t.base+2*gap,trucks,hz);
+                const auto page=cp::steps("rail",cursor,t.base+2*gap);
+                check(page && page->count==2 && !page->rows[1].rail_input_at &&
+                      page->rows[1].rail_x_edges==Edges{},"zero contacts alone never authorize X");
+            }
+        }
         enum class Loss { hold, chord, trigger, direction, owner, contact, selection, action, actor,
-            depart, skip, stale, tied, overflow, claim, count };
+            depart, skip, stale, tied, overflow, claim, mode, stance, flip, revision, unknown, count };
         for(unsigned i=0;i<static_cast<unsigned>(Loss::count);++i) {
             const auto loss=static_cast<Loss>(i);
             if(loss==Loss::claim && after_pop)continue;
-            const auto cursor=setup(t,hz);
+            const auto cursor=setup(t,hz,trucks);
             const auto at=t.base;
             auto& f=fixture::observed;
             poll(at+1,trucks,button);
@@ -4469,6 +4741,11 @@ void rail_button_cases() {
             if(loss==Loss::owner)++f.owner_generation;
             if(loss==Loss::selection)++f.selection_generation;
             if(loss==Loss::action)++f.action_generation;
+            if(loss==Loss::mode)++f.mode;
+            if(loss==Loss::stance)f.stance_and_push=32;
+            if(loss==Loss::flip)f.flip_id=1;
+            if(loss==Loss::revision)++f.contact_generation;
+            if(loss==Loss::unknown)f.flip_known=false;
             if(loss==Loss::depart){f.state=701;f.rail_family=false;}
             if(loss==Loss::skip)++f.physics_step;
             const auto when=at+(loss==Loss::stale?151:gap);
@@ -9863,6 +10140,7 @@ int main(){
     lip_pitch_cases();
     lip_sweep_cases();
     steep_landing_pitch_cases();
+    basic_grab_reentry_cases();
     released_grab_turn_cases();
     grabbed_landing_pitch_cases();
     air_motion_cases();
@@ -9882,6 +10160,7 @@ int main(){
             LandingEdge::wrong_trigger,LandingEdge::intervening})
         for(bool nose:{false,true})landing_redirect_cases(true,1,edge,nose);
     air_stick_cases();
+    grab_mode_cases();
     // AC18: a rebound can retain the authenticated native jump actor after
     // the separate selection object retires to -1. Neither -1 nor a displayed
     // trick is permission to guess the pop identity.

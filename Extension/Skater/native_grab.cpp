@@ -94,7 +94,7 @@ struct OwnershipObservation {
     bool state_rechecked{},recheck_owner_verified{};
 };
 struct Session {
-    Lease lease{};NoBailSkater owner{};std::uintptr_t block{};
+    Lease lease{};GrabReentry reentry{};NoBailSkater owner{};std::uintptr_t block{};
     std::uint64_t episode{},serial{},input_sequence{};
     unsigned caller_identity{};
     Lineage lineage{};Flight air{};
@@ -421,6 +421,7 @@ int family_entry_index(const Profile& parent,const RetargetObservation& observed
     return -1;
 }
 void acknowledge(std::uint64_t now) noexcept {
+    if(session.reentry.waiting)return;
     if(session.finger.active()) {
         const auto native=finger_observation();
         if(!native.valid || session.finger.acknowledged())return;
@@ -478,7 +479,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
     std::uint64_t occurrence{};int index=-1;
     if (active.load()) {
         std::lock_guard lock(mutex);
-        if (valid() && context==session.block+contract::block_view) {occurrence=session.serial;index=actor_index(actor);}
+        if (!session.reentry.waiting && valid() && context==session.block+contract::block_view) {occurrence=session.serial;index=actor_index(actor);}
     }
     original_initialize(actor,start_tick,context,parameters);
     for(const auto& observer:observers)observer.initialized(actor,context);
@@ -548,7 +549,7 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
     std::uint64_t occurrence{};int index=-1;float before{};
     if (active.load() && std::isfinite(delta) && delta>0) {
         std::lock_guard lock(mutex);
-        if (valid() && pointer(context+contract::evaluation_view)==session.block+contract::block_view && read(actor+contract::actor_time,before)) {
+        if (!session.reentry.waiting && valid() && pointer(context+contract::evaluation_view)==session.block+contract::block_view && read(actor+contract::actor_time,before)) {
             occurrence=session.serial;index=actor_index(actor);
         }
     }
@@ -665,17 +666,32 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     std::lock_guard lock(mutex);
     if(session.finger.active())return false;
     if (session.serial && (owner!=session.owner || episode!=session.episode)) retire("request_owner_episode");
+    // Until the hand producer confirms neutral, the previous animation
+    // cannot establish eligibility for a third request. Preserve the
+    // pending press and its original deadline across any action change.
+    if (session.reentry.waiting) return false;
     // A changed native action lineage needs the same independent grab-owner
     // proof at dispatch too. Never borrow a retired flip selector as permission.
     if (session.serial && physical.generations!=session.lineage &&
         (!valid() || !session.lease.intent(GetTickCount64()) || !retarget_observation().eligible(session.lease.selected()))) return false;
+    const auto now=GetTickCount64();
+    const bool repeat=physical.released_sequence!=0;
+    if(repeat && (profile!=find("basic_bs_grab") || physical.released_sequence>=physical.input_sequence ||
+       physical.air_episode.number!=episode || evaluated_service!=active_session.load() ||
+       evaluated_grab.owner!=owner || evaluated_grab.sequence!=physical.released_sequence ||
+       evaluated_grab.lineage!=Lineage{physical.generations.owner,physical.generations.contact,physical.released_action} ||
+       evaluated_grab.air!=physical.air_episode ||
+       evaluated_grab.profile!=profile->actor_index+1 || evaluated_grab.evaluated_at>physical.physical_pressed_at ||
+       now<physical.physical_pressed_at || now-physical.physical_pressed_at>Lease::heartbeat_ms))return false;
     if (!session.serial) {session.owner=owner;session.block=block;session.episode=episode;}
+    session.reentry={repeat,false};
+    if(repeat){restore();session.actors={};}
     session.serial=++serial;session.reported=false;session.caller_identity=physical.semantic;
     session.input_sequence=physical.input_sequence;evaluated_grab={};
     for (auto& actor:session.actors) actor.reported=false;
     // A previous requested pose cannot lend its Into receipt to this request.
     for(std::size_t i=pose_actor_end;i<grab_actor_count;++i)session.actors[i]={};
-    if (!valid() || !session.lease.request(profile,GetTickCount64(),held)) {retire("request");return false;}
+    if (!valid() || !session.lease.request(profile,repeat?physical.physical_pressed_at:now,held)) {retire("request");return false;}
     exit_observation={};observing_exit.store(false);
     if(const auto* selected=session.lease.selected();selected && selected->one_footer) {
         exit_observation.owner=owner;exit_observation.block=block;
@@ -717,6 +733,7 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
         return result;
     }
     const auto observed=retarget_observation();
+    if(!session.reentry.resume(observed))return {};
     const bool changing=session.lease.changing_family();
     const auto result=session.lease.controls(observed,foot_settings_applied(now));
     if(changing && !session.lease.changing_family())
@@ -733,6 +750,7 @@ static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std:
         !session.lease.selected() || !guid_is(assets[9].object,assets[9].guid) ||
         !guid_is(assets[10].object,assets[10].guid))return false;
     const auto observed=finger_observation();
+    if(session.reentry.waiting)return false;
     const auto source=retarget_observation();
     const auto source_into=family_entry_index(*session.lease.selected(),source,now);
     if(!observed.valid || (observed.state_known && observed.in_fingerflip) || !session.finger.start(*session.lease.selected(),
@@ -755,7 +773,7 @@ static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std:
 static bool continues_impl(const NoBailSkater& owner,std::uint64_t episode,Lineage origin,Flight air) noexcept {
     if (!active.load()) return false;
     std::lock_guard lock(mutex);
-    return valid() && owner==session.owner && episode && episode==session.episode &&
+    return !session.reentry.waiting && valid() && owner==session.owner && episode && episode==session.episode &&
         air.number==episode && air==session.air && origin==session.lineage &&
         session.lease.intent(GetTickCount64()) && retarget_observation().eligible(session.lease.selected()) && valid();
 }
@@ -771,7 +789,14 @@ void before_transition(std::uintptr_t view,float delta) noexcept {
     std::lock_guard lock(mutex);
     if (!valid()) {retire("transition_owner");return;}
     if (view!=session.block+contract::block_view) return;
-    const auto now=GetTickCount64();acknowledge(now);
+    const auto now=GetTickCount64();
+    if(session.reentry.waiting) {
+        if(!session.lease.intent(now)){retire("repeat_lease");return;}
+        restore();
+        session.reentry.transition(retarget_observation());
+        return;
+    }
+    acknowledge(now);
     observe_footer_release(now);
     // Native fingerflip entry temporarily leaves IsGrabbing. Its actor and
     // destination own this handoff; the old pose must not be reasserted here.

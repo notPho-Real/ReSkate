@@ -23,6 +23,7 @@ struct Request {
     std::uint64_t physical_pressed_at{},physical_released_at{},recognized_at{},input_sequence{};
     std::int16_t direction{};
     unsigned presses{},form{},semantic{}; // Caller diagnostics only, never native selection.
+    std::uint64_t released_sequence{},released_action{}; // Matching, already evaluated basic B in this flight.
 };
 // An evaluated actor can outlive a short button press. Only the matching
 // controller request may consume this fact, never as permission to hold.
