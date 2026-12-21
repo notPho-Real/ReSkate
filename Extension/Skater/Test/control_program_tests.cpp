@@ -1087,7 +1087,7 @@ void grab_mode_cases() {
         publish(ground_at-5,100,1);
         auto def=definition();include_grab(def);
         def.capture_triggers=3;def.observe_motion=def.observe_contacts=true;
-        def.rules.front().grab="basic_bs_grab";def.rules.front().direction=0;
+        def.rules.front().grab="basic_bs_grab";def.rules.front().direction=std::int16_t{0};
         def.rules.front().pattern.window_ms=fault=="expired_rule"?next_at-edge_at:300u;
         check(cp::configure("grab",def,ground_at-5).empty(),"mode import configures");
         input::PadOutput pad{};
