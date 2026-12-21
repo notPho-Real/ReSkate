@@ -1209,6 +1209,13 @@ bool owned_push_recent(std::uint64_t now) noexcept {
     const auto at=std::max(push_delivered_at,push_native_at);
     return push_delivered && now>=at && now-at<=skater_control::NativePushContact::recovery_ms;
 }
+// Opt in only for programs which drive push from left-stick movement.
+// Mirror Push:poll at both the latest physical poll and actual delivery.
+// The stick can revoke a lease here. It never starts or renews one.
+bool push_stick_released(const input::PadOutput& pad) noexcept {
+    return program->definition.stick_push && pad.left_y<13000 &&
+        (std::abs(static_cast<int>(pad.left_x))<13000 || pad.left_y<=-9000);
+}
 bool push_conflict(const input::PadOutput& pad) noexcept {
     return pad.buttons || pad.left_trigger || pad.right_trigger ||
         std::abs(static_cast<int>(pad.right_x))>=9000 || std::abs(static_cast<int>(pad.right_y))>=9000;
@@ -1226,12 +1233,13 @@ bool push_support(const skater_control::Frame& value) noexcept {
 struct PushTransition {
     bool masked{},waiting{};
     unsigned expected_contacts{};
-    // An all-zero selector/contact read is never support. A single blank
-    // delivery can suspend an existing lease. Only the next original physics
+    // A blank is never support. One interrupted delivery can suspend
+    // an existing lease. Only the next original physics
     // publication AND next matching physical poll can resume it, once.
-    enum class Pause { none, observed, blank, published, resumed };
+    enum class Pause { none, observed, supported, blank, published, resumed };
     Pause pause{};
-    static constexpr unsigned poll_ms=8; // One blank delivery, no more than 8 ms to its successor.
+    std::uint64_t delivery_from{};
+    static constexpr unsigned poll_ms=8; // One interruption, no more than 8 ms to its successor.
     bool pending() const noexcept {return pause!=Pause::none && pause!=Pause::resumed;}
     static bool clean_pad(const control_observer::ControlFrames& seen,const input::PadOutput& pad,
                           std::uint64_t now) noexcept {
@@ -1244,15 +1252,26 @@ struct PushTransition {
                  std::uint64_t now) const noexcept {
         using C=skater_control::Correlation;
         const auto& f=seen.binding;
+        const auto wheels=seen.live.words[1]&0xc000u;
+        const bool blank_read=!seen.live.state && !wheels &&
+            seen.correlation.mismatches==(C::state_changed|C::contacts_changed|(f.stance_and_push?C::stance_changed:0u));
+        // AC159 run2 8139. A single live push-bit loss can precede an
+        // unchanged full-support push publication. Both observed contact
+        // samples must independently qualify, with the same rearm proof as
+        // a blank. A real falling edge cannot corroborate the old hold.
+        const bool lost_push=seen.live.state==100 && wheels==0xc000u &&
+            f.stance_and_push==0x40u && push_native_at && push_native_at==f.sampled_at &&
+            skater_control::native_push_allowed(f.valid,f.state,f.mode,f.contacts,true,false) &&
+            skater_control::native_push_allowed(seen.live.valid,seen.live.state,seen.live.crouch_mode,wheels,false,false) &&
+            seen.correlation.mismatches==C::stance_changed;
         return masked && !waiting && pause==Pause::none && captured.push_permitted &&
             push_delivered_at==captured.at && !seen.action.valid && seen.live.valid &&
-            !seen.live.state && seen.live.crouch_mode==1 && !(seen.live.words[0]&0x60u) &&
-            !(seen.live.words[1]&0xc000u) && f.valid && f==captured.origin && f==captured_binding &&
+            (blank_read || lost_push) && seen.live.crouch_mode==1 && !(seen.live.words[0]&0x60u) &&
+            f.valid && f==captured.origin && f==captured_binding &&
             f==seen.correlation.observed && f.state==100 && f.mode==1 && f.contacts==0xc000u &&
             f.flip_known && f.flip_id==-1 && f.selection_object && f.selection_generation &&
             f.flip_wait_generation && !f.airborne && !f.rail_family &&
             (f.stance_and_push==0 || f.stance_and_push==0x40u) &&
-            seen.correlation.mismatches==(C::state_changed|C::contacts_changed|(f.stance_and_push?C::stance_changed:0u)) &&
             f.physics_step && f.sampled_at<=captured.at && now>=f.sampled_at && now-f.sampled_at<=40 &&
             clean_pad(seen,pad,now);
     }
@@ -3547,7 +3566,7 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
     if(!same_rider(observed.binding,current_owner) || !captured.known ||
        now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
        (reserved_turn.sequence && now<reserved_turn.valid_until) ||
-       push_conflict(captured.pad) ||
+       push_conflict(captured.pad) || push_stick_released(captured.pad) ||
        gesture_playback.busy() || pending_decision.active || !actor::permits_gesture(session,rider)) {
         push_until=0;push_transition={};return "native push is not available";
     }
@@ -3559,7 +3578,10 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
         }
         return "native push is not available";
     }
-    push_transition.pause=PushTransition::Pause::none;
+    // A legitimate script renewal can race the first resumed delivery.
+    // It must not turn that undelivered packet into an ordinary mask.
+    if(push_transition.pause!=PushTransition::Pause::resumed || push_transition.masked)
+        push_transition.pause=PushTransition::Pause::none;
     push_until=now+input::PadOutputs::lifetime_ms;return {};
 }
 namespace {
@@ -3994,6 +4016,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     gesture_observation_current=observed.action.valid;
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
+    if(push_until && push_stick_released(*physical)) {push_until=0;push_transition={};}
     const bool continuing_push=!supported && push_transition.continuous(observed,*physical,now);
 #if defined(DINGOSDK_DEV_TOOLS)
     if(!push_gap_probe.first.at && push_transition.masked && push_delivered && now<push_until &&
@@ -4018,14 +4041,23 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         observed.action==observed.binding && observed.action.sampled_at<=now &&
         PushTransition::resumes(observed.action) && PushTransition::clean_pad(observed,*physical,now);
     const bool resumed=resume || push_transition.pause==Pause::resumed;
-    if((push_transition.pending() && !resume) ||
-       (resumed && (!supported || *physical!=captured.pad)) ||
+    // Keep the first corroborating binding until its controller packet is
+    // delivered. A second publication cannot replace the still-unmasked poll.
+    const bool superseded=push_transition.pause==Pause::resumed && !push_transition.masked &&
+        observed.binding!=captured_binding;
+    if(superseded || (push_transition.pending() && !resume) ||
+       (resumed && (now<captured.at || !supported || *physical!=captured.pad)) ||
        ((suspend || resumed) && (!actor::permits_gesture(session,rider) ||
           gesture_playback.busy() || pending_decision.active ||
           (balance && balance->reserve_vertical()) || (reserved_turn.sequence && now<reserved_turn.valid_until))))
         push_until=0;
+    // Repeated observations without delivery cannot restart the first
+    // corroborated packet's 8 ms budget.
+    const auto delivery_from=(resume || suspend)?captured.at:
+        ((resumed && !push_transition.masked)?push_transition.delivery_from:now);
     push_transition={false,continuing_push,continuing_push?(observed.live.words[1]&0xc000u):0u};
-    if(push_until && suspend)push_transition.pause=Pause::observed;
+    if(push_until && (suspend || resumed))push_transition.delivery_from=delivery_from;
+    if(push_until && suspend)push_transition.pause=observed.live.state==100?Pause::supported:Pause::observed;
     if(push_until && resumed)push_transition.pause=Pause::resumed;
     captured={true,supported && !conflict,now,*physical,observed.action};physical_at=now;
     if(lane_armed && !landing_lane::neutral(captured,now))lane_armed=false;
@@ -4633,10 +4665,42 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     }
     else {actor::cancel(ticket);ticket=0;}
 }
+namespace {
+// Observe and delivery take separate locks. Validate the actual packet
+// before remapping, then recheck current support and expiry at delivery.
+bool interrupted_push_delivery(bool same_packet) noexcept {
+    using C=skater_control::Correlation;
+    if(!same_packet || push_transition.masked || !push_until || !push_delivered ||
+       !captured.known || physical_at!=captured.at || !push_transition.delivery_from ||
+       physical_at<push_transition.delivery_from || !actor::permits_gesture(session,rider))return false;
+    NoBailSkater owner_now{};
+    const auto seen=frame(physical_at,owner_now);
+    if(seen.checked_at<physical_at || seen.checked_at>=push_until ||
+       seen.checked_at-push_transition.delivery_from>PushTransition::poll_ms ||
+       !same_rider(seen.binding,owner_now) || seen.binding!=captured_binding ||
+       !seen.live.valid || seen.correlation.observed!=seen.binding)return false;
+    const bool exact=seen.action.valid && seen.action==seen.binding && !seen.correlation.mismatches;
+    if(push_transition.pause!=PushTransition::Pause::supported)
+        return exact && captured.push_permitted && captured.origin==seen.action;
+    const auto& f=seen.binding;
+    const auto& live=seen.live;
+    if(f.stance_and_push!=0x40u || !push_native_at || push_native_at!=f.sampled_at ||
+       f.sampled_at>physical_at || seen.checked_at-f.sampled_at>40 ||
+       live.state!=100 || live.crouch_mode!=1 || (live.words[1]&0xc000u)!=0xc000u)return false;
+    return exact || (!seen.action.valid && seen.correlation.mismatches==C::stance_changed &&
+        !(live.words[0]&0x60u));
+}
+}
 bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(controller!=selected.load())return false;
     std::lock_guard lock(mutex);
     if(!program || controller!=program->definition.controller || !current_locked())return false;
+    if(push_until && program->definition.stick_push &&
+       (push_stick_released(output) || output!=captured.pad)) {push_until=0;push_transition={};}
+    const bool verify_interruption=push_transition.pause==PushTransition::Pause::supported ||
+        push_transition.pause==PushTransition::Pause::resumed ||
+        (push_transition.pause==PushTransition::Pause::none && push_transition.delivery_from!=0);
+    const bool same_packet=verify_interruption && output==captured.pad;
     output.buttons=static_cast<std::uint16_t>(output.buttons&~program->definition.capture_buttons);
     if(program->definition.capture_triggers&1u)output.left_trigger=0;
     if(program->definition.capture_triggers&2u)output.right_trigger=0;
@@ -4651,6 +4715,9 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     }
     apply_air_sticks(output);
     check_pending_rail_launch(captured.origin,physical_at);
+    if(verify_interruption && !interrupted_push_delivery(same_packet)) {
+        push_until=0;push_transition={};
+    }
     if(push_until && physical_at<push_until && (captured.push_permitted || push_transition.waiting) &&
        (!balance || !balance->reserve_vertical()) && !gesture_playback.busy() && !pending_decision.active && actor::permits_gesture(session,rider)) {
         output.buttons|=0x4000;
@@ -4659,9 +4726,14 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             if(!push_delivered)push_native_at=0;
             push_delivered=true;push_delivered_at=physical_at;
         }
-    } else if(push_transition.pause==PushTransition::Pause::observed && push_until &&
+    } else if((push_transition.pause==PushTransition::Pause::observed ||
+               push_transition.pause==PushTransition::Pause::supported) && push_until &&
+              physical_at<push_until &&
               !gesture_playback.busy() && !pending_decision.active && (!balance || !balance->reserve_vertical()) &&
               actor::permits_gesture(session,rider)) {
+        // Preserve one delivered X on two matching full-support samples.
+        // Never emit on a blank, refresh delivery, or grant a valid action.
+        if(push_transition.pause==PushTransition::Pause::supported)output.buttons|=0x4000;
         push_transition.pause=PushTransition::Pause::blank;
     } else if(push_transition.waiting || push_transition.pause!=PushTransition::Pause::none) {
         push_until=0;push_transition={};

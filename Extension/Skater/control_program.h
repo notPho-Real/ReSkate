@@ -108,6 +108,7 @@ struct Definition {
     std::vector<AirStickBinding> air_sticks; // At most eight; no overlapping source rules.
     bool walk_controls{}; // Captured A -> native jump, Y -> mount on foot, LB+RB -> dismount.
     std::optional<RailEntryPolicy> rail_entry;
+    bool stick_push{}; // Require original forward or steering intent for a push lease.
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };

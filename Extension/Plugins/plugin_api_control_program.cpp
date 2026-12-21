@@ -149,6 +149,7 @@ int configure(lua_State* L) {
     definition.observe_motion=boolean_field(L,1,"observe_motion");
     definition.observe_contacts=boolean_field(L,1,"observe_contacts");
     definition.walk_controls=boolean_field(L,1,"walk_controls");
+    definition.stick_push=boolean_field(L,1,"stick_push");
     if(definition.walk_controls) {
         need(L,plugin,"input","reskate.input.program");
         need(L,plugin,"skater.read","reskate.input.program");

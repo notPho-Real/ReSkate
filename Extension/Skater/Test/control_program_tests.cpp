@@ -6794,6 +6794,124 @@ int main(){
         }
         fixture::gesture_permitted=true;fixture::diagnostic_active=false;program::cancel_all();
     }
+    // Script sampled forward, then a newer original poll overtook hold().
+    // Match both inclusive movement thresholds and the strict braking bound.
+    for(unsigned move_case=0;move_case<9;++move_case) {
+        setup_ground();
+        auto guarded=launch;guarded.stick_push=true;
+        check(program::configure("test",guarded,219000).empty(),"stick push opt-in");
+        program::observe(0,up,219000,true);
+        auto pad=up;pad.left_y=31998;
+        program::observe(0,pad,219001,true);
+        const auto start_hold=[&](unsigned at){return program::hold("test",program::Hold::push,true,at).empty();};
+        const auto emit=[&](){auto packet=pad;program::mask(0,packet);return (packet.buttons&0x4000u)!=0;};
+        check(start_hold(219001) && emit(),"initial forward push");
+        const auto readback=program::press("test",12,0,false,219002);
+        check(readback && readback->capture.push_permitted,"fresh pre-release receipt");
+        pad.left_y=0;
+        switch(move_case) {
+        case 1:pad.left_y=-31998;break;
+        case 2:pad.left_y=12999;break;
+        case 3:pad.left_x=12999;break;
+        case 4:pad.left_x=13000;pad.left_y=-9000;break;
+        case 5:pad.left_y=13000;break;
+        case 6:pad.left_x=-13000;pad.left_y=-8999;break;
+        case 7:pad.left_x=13000;break;
+        default:break;
+        }
+        if(move_case==8) {
+            check(!emit(),"release at delivery with no newer observe cancels push");
+            pad.left_y=31998;check(!emit(),"a stale duplicate cannot resume a cancelled push");
+        } else {
+            program::observe(0,pad,219003,true);
+            const bool moving=move_case>=5;
+            check(emit()==moving,"observe cancels a released stick immediately");
+            check(start_hold(219004)==moving && emit()==moving,"late script request cannot undo a stick release");
+        }
+        program::cancel_all();
+    }
+    enum class MaskFault { clean, expires, after_tick, neutral, button, trigger, steering, loss,
+        support, state, revoked, cancelled, elapsed, retired, repeated, reverse, superseded, count };
+    for(unsigned phase=0;phase<3;++phase)for(unsigned i=0;i<static_cast<unsigned>(MaskFault::count);++i) {
+        const bool after_step=phase!=0;
+        const auto error=static_cast<MaskFault>(i);
+        // AC159 run2 8138–8140. Physical stamps are measured. All choices
+        // of live state except the 808 gap, script renewals and unobserved
+        // interleavings are scenario controls.
+        setup_ground();
+        auto& f=fixture::observed;
+        f.sampled_at=317566708;f.flip_id=-1;f.flip_wait_generation=33;
+        f.mode_generation=17;f.selection_generation=4;f.physics_step=8137;
+        f.owner_generation=4;f.contact_generation=43;f.action_generation=29;
+        auto& live=fixture::diagnostic_sample;
+        live={true,100,1,{0,0xc000}};
+        fixture::diagnostic_active=true;
+        auto pad=up;pad.left_y=31998;pad.right_y=-1;
+        const auto tick=[&](std::uint64_t at) {fixture::diagnostic_clock=at;return at;};
+        const auto poll=[&](std::uint64_t at){program::observe(0,pad,tick(at),true);};
+        const auto mask_x=[&]() {
+            auto out=pad;program::mask(0,out);return (out.buttons&0x4000u)!=0;
+        };
+        const auto renew=[&](std::uint64_t at) {
+            return program::hold("test",program::Hold::push,true,tick(at)).empty();
+        };
+        const auto observe_mask=[&](std::uint64_t at){poll(at);return mask_x();};
+        check(program::configure("test",launch,tick(317566708)).empty(),"run2 setup");
+        program::observe(0,up,317566708,true);
+        poll(317566712);check(renew(317566712),"initial synthetic hold");
+        for(auto at:{317566728u,317566732u,317566736u})check(observe_mask(at),"8137 pre-onset");
+        live.words[0]=0x40;
+        check(observe_mask(317566740),"8138 onset");
+        ++f.action_generation;++f.flip_wait_generation;f.stance_and_push=0x40;
+        fixture::step(tick(317566740),30);
+        for(auto at:{317566744u,317566748u,317566752u,317566756u,317566760u,
+                     317566764u,317566768u,317566772u})check(observe_mask(at),"8138 correlated push");
+        fixture::step(tick(317566775),30);
+        for(auto at:{317566776u,317566780u,317566784u,317566788u,317566792u,317566796u,
+                     317566800u,317566804u})check(observe_mask(at),"8139 correlated push");
+        const bool immediate_expiry=error==MaskFault::expires || error==MaskFault::after_tick;
+        if(after_step || !immediate_expiry)check(renew(317566805),"live script lease before gap");
+        live.words[0]=0;
+        poll(317566808);
+        if(after_step) {
+            check(mask_x(),"supported one-poll gap");
+            live.words[0]=0x40;
+            fixture::step(tick(317566811),30);
+            poll(317566812);
+        }
+        if(phase==2)check(renew(317566813),"a renewal does not release delivery checks");
+        const auto deadline=phase==2?317566913u:after_step?317566905u:317566812u;
+        const auto now=after_step?317566813u:317566809u;
+        switch(error) {
+        case MaskFault::expires:tick(deadline);break;
+        case MaskFault::after_tick:program::tick(tick(deadline+1),true);break;
+        case MaskFault::neutral:pad.left_y=0;break;
+        case MaskFault::button:pad.buttons=0x8000;break;
+        case MaskFault::trigger:pad.left_trigger=1;break;
+        case MaskFault::steering:pad.left_x=1;break;
+        case MaskFault::loss:live.words[1]=0;break;
+        case MaskFault::support:live.words[1]=0x8000;break;
+        case MaskFault::state:live.state=101;break;
+        case MaskFault::revoked:fixture::gesture_permitted=false;break;
+        case MaskFault::cancelled:program::hold("test",program::Hold::push,false,tick(now));break;
+        case MaskFault::elapsed:tick(after_step?317566817u:317566813u);break;
+        case MaskFault::retired:program::observe(0,std::nullopt,tick(now),true);break;
+        case MaskFault::repeated:check(mask_x(),"first mask must deliver");break;
+        case MaskFault::reverse:tick(now-2);break;
+        case MaskFault::superseded:
+            ++f.selection_generation;f.flip_id=1;
+            fixture::step(tick(317566816),120);poll(317566816);break;
+        default:break;
+        }
+        check(mask_x()==(error==MaskFault::clean),"delivery checks exact raw pad, owner, clock and support");
+        fixture::gesture_permitted=true;
+        if(phase==2 && error==MaskFault::clean)
+            check(renew(317566814),"second renewal after delivery");
+        tick(317566915);
+        check(!mask_x(),"a delayed second mask cannot resurrect push");
+        fixture::diagnostic_active=false;
+        program::cancel_all();
+    }
     // AC157 run5 and pop1. A read was valid but observed state=0 and
     // no wheels for one poll. The next adjacent publication was pushing.
     enum class PauseFault { none, release_after, renewal_after, no_delivery, no_mask, no_step, extra_step,
@@ -6801,20 +6919,26 @@ int main(){
         gap_cancel, gap_renew, gap_delay, post_cancel, post_renew, owner, mode, action, selection, contact, wait,
         flip, native_off, no_wheels, unconfirmed, delay, expired, neutral, actor, button, trigger, right, steering, duplicate_blank, mask_actor,
         publication_actor, resumed_actor, early_publication, repeated_publication, missing_selection, count };
-    for(bool started:{true,false})
+    // Also cover AC159 run2. On poll 317566808 only the native push
+    // bit unexpectedly vanished. Next physics step still reported 0x40.
+    for(unsigned interruption=0;interruption<4;++interruption)
     for(unsigned fidx=0;fidx<static_cast<unsigned>(PauseFault::count);++fidx) {
         const auto fault=static_cast<PauseFault>(fidx);
-        const bool positive=fault<=PauseFault::renewal_after;
+        const bool started=interruption!=1;
+        const bool lost_push=interruption>=2;
+        const bool accepted=interruption==2;
+        if(interruption==3 && fault!=PauseFault::none)continue;
+        const bool positive=fault<=PauseFault::renewal_after && interruption!=3;
         setup_ground();
-        const std::uint64_t gap_at=started?310615088:310667929;
-        const auto anchor=gap_at-(started?32u:30u);
-        const auto stamp=gap_at+(started?2u:3u);
+        const std::uint64_t gap_at=lost_push?317566808:started?310615088:310667929;
+        const auto anchor=gap_at-(lost_push?33u:started?32u:30u);
+        const auto stamp=gap_at+(lost_push?3u:started?2u:3u);
         const auto next=gap_at+(fault==PauseFault::delay?9u:started?4u:5u);
         const auto pause_begin=gap_at-(fault==PauseFault::expired?97u:60u);
         auto& f=fixture::observed;
         f.sampled_at=pause_begin;f.flip_id=-1;f.flip_wait_generation=started?73u:90u;
         f.mode_generation=started?35u:42u;f.selection_generation=started?11u:12u;
-        f.physics_step=started?10393u:11970u;
+        f.physics_step=lost_push?8138u:started?10393u:11970u;
         f.owner_generation=started?11u:12u;
         f.contact_generation=started?98u:131u;
         f.action_generation=started?65u:80u;
@@ -6836,6 +6960,7 @@ int main(){
         program::observe(0,up,pause_begin,true);
         poll(pause_begin+1);
         check(push(true,pause_begin+1),"interruption original hold");
+        if(accepted)check(mask_x(),"the original push was delivered before native acceptance");
         if(started) {
             live.words[0]=f.stance_and_push=0x40u;
             ++f.action_generation;++f.flip_wait_generation;
@@ -6844,6 +6969,7 @@ int main(){
         poll(gap_at-(fault==PauseFault::gap_delay?9u:4u));
         if(fault!=PauseFault::no_delivery)check(mask_x(),"interruption follows delivered X");
         live={true,0,1,{0,0}};
+        if(lost_push)live={true,100,1,{0,0xc000}};
         switch(fault) {
         case PauseFault::no_forward:pad.left_y=0;break;
         case PauseFault::gap_button:pad.buttons=0x8000;break;
@@ -6859,7 +6985,12 @@ int main(){
         poll(gap_at);
         if(fault==PauseFault::mask_actor)fixture::gesture_permitted=false;
         if(fault!=PauseFault::no_mask && fault!=PauseFault::early_publication)
-            check(!mask_x(),"zero-state gap emits no X");
+            check(mask_x()==(accepted && (fault<=PauseFault::renewal_after || fault==PauseFault::extra_step ||
+                fault==PauseFault::pulse || fault==PauseFault::no_step || fault==PauseFault::gap_cancel ||
+                fault==PauseFault::gap_renew || (fault>=PauseFault::post_cancel && fault<=PauseFault::duplicate_blank) ||
+                fault==PauseFault::publication_actor || fault==PauseFault::resumed_actor ||
+                fault==PauseFault::repeated_publication)),
+                "only an already accepted full-support push may deliver X during one lost bit");
         if(fault==PauseFault::duplicate_blank)check(!mask_x(),"duplicate blank cannot resume");
         if(positive) {
             const auto receipt=program::press("test",12,0,false,gap_at);
@@ -6934,15 +7065,15 @@ int main(){
         if(fault==PauseFault::unconfirmed)live.state=100;
         poll(gap_at+8);
         check(mask_x()==(positive && fault!=PauseFault::release_after),"lost evidence or released stick cannot revive X");
-        if(fault==PauseFault::none) {
+        if(fault==PauseFault::none && positive) {
             for(const unsigned offset:{12u,started?16u:18u,20u,24u,28u,32u}) {
-                if(started && offset==28u)pad.left_y=-1;
+                if(started && !lost_push && offset==28u)pad.left_y=-1;
                 poll(gap_at+offset);
-                check(mask_x()==(!started || offset<28u),"match recorded stick intent through the next tick");
+                check(mask_x()==(!started || lost_push || offset<28u),"match recorded stick intent through the next tick");
             }
             pad=forward;
             poll(gap_at+36);
-            check(mask_x()==!started,"forward after neutral cannot resurrect the earlier hold");
+            check(mask_x()==(!started || lost_push),"forward after neutral cannot resurrect the earlier hold");
         }
         poll(gap_at+41);
         check(mask_x()==(fault==PauseFault::renewal_after),"only a fresh valid renewal extends the original lease");
