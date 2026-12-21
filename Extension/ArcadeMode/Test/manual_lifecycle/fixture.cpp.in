@@ -174,7 +174,7 @@ enum class Level{info};enum class Channel{skater};
 template<class... Args>void log(Level,Channel,const char*,Args&&...){}
 }
 @@SET_ENABLED@@
-NoBailSkater owner{1,2,3,4,5};NativeRequestSample raw;NativeInputFrame latest;
+NoBailSkater manual_fixture_rider{1,2,3,4,5};NativeRequestSample raw;NativeInputFrame latest;
 bool corrupt_manual_delivery{};NativeOrientation orientation{true,false};
 void observe(float seconds,unsigned contacts,unsigned state=100,bool valid=true,bool idle_known=true,std::int32_t flip_id=-1,const skater_physics::Step& foot={}){
  if(trial_hz)seconds=1.f/static_cast<float>(trial_hz);
@@ -183,6 +183,7 @@ void observe(float seconds,unsigned contacts,unsigned state=100,bool valid=true,
 #endif
  raw.valid=valid;raw.state=state;raw.crouch_mode=state==103?0:1;raw.words[1]=contacts;
  const auto now=clock_ms;const auto sample=raw;const NativeFlipSelection flip{idle_known,flip_id};const bool wipeout=false;
+ const auto& owner=manual_fixture_rider;
  struct { NativeInputFrame frame; } observation{observation_producer.observe(now,input_owner(owner),sample,flip,wipeout,seconds,orientation)};
  // Legacy handoff fixtures supply no physical board/pelvis observations.
  std::lock_guard lock(ollie_mutex);
@@ -196,13 +197,13 @@ void client(float seconds,const ScoreLabelOccurrence& label,const ScoreLabelOccu
 #if defined(DINGOSDK_MANUAL_LIFECYCLE_HUD)
  if(hud_hz)seconds=frame_seconds(hud_hz);
 #endif
- update_combo(raw,owner,ControllerInput{},fixture_watch,0,clock_ms,native_event,label,false,seconds);
+ update_combo(raw,manual_fixture_rider,ControllerInput{},fixture_watch,0,clock_ms,native_event,label,false,seconds);
  const auto live=[&](auto& deadline){const auto at=deadline.load();return at>=clock_ms&&at-clock_ms<=150;};
  native_readiness.publish(latest,{active&&fixture_watch,raw.state==100&&raw.crouch_mode==1,false,false,false,
   live(manual_eligible_until),live(manual_prepare_until),live(manual_release_until),live(action_eligible_until),0});
 }
 void diagnostic_client(float seconds){
- update_combo(raw,owner,ControllerInput{},fixture_watch,0,clock_ms,{}, {},false,seconds);
+ update_combo(raw,manual_fixture_rider,ControllerInput{},fixture_watch,0,clock_ms,{}, {},false,seconds);
 }
 ManualHistory presenters;ManualHistoryLabels labels;
 std::vector<ManualHistoryRow> rows;
@@ -229,7 +230,7 @@ const auto gameplay_buttons=buttons;
 const unsigned char physical_left_trigger=0,physical_right_trigger=physical_rt;
 const bool grab_permitted=false;
 struct GrabRequestContext{NoBailSkater owner;std::uint64_t episode;bool held;};
-const GrabRequestContext grab_context{owner,grind_frame.airborne_episode,(physical_buttons&0x2000u)!=0};
+const GrabRequestContext grab_context{manual_fixture_rider,grind_frame.airborne_episode,(physical_buttons&0x2000u)!=0};
 const InputAdapter stance_adapter{}; // This Manual fixture has no admitted native Switch producer.
 @@POLL@@
  if(corrupt_manual_delivery)result.right_y=0;
@@ -245,7 +246,7 @@ template<class T,class... Args>void reconstruct(T& object,Args&&... args){
 void reset_case(){
  trial_hz=0;native_score_active=true;orientation={true,false};
  controller_route.reset();playback_packets={};corrupt_manual_delivery=false;
- active=true;fixture_watch=true;owner={1,2,3,4,5};reconstruct(arcade_input,true);arcade_input.enable(true);native_input_state={};observation_producer={};motion_cleanup_state={};reset_physical_manual=false;
+ active=true;fixture_watch=true;manual_fixture_rider={1,2,3,4,5};reconstruct(arcade_input,true);arcade_input.enable(true);native_input_state={};observation_producer={};motion_cleanup_state={};reset_physical_manual=false;
  physical_manual=ManualPhysics{};reconstruct(physical_manual_steps);native_readiness={};
  combo_session=ComboSession(native_combo_tuning());manual_identity={};ground_manual_balance={};manual_episode.reset();manual_hud_episode=0;manual_acquisition={};manual_release={};balance_control={};
  had_combo_owner=false;combo_tick_at=0;clock_ms=1000;presenters={};labels={};rows.clear();manual_balance_admitted=false;
@@ -332,7 +333,7 @@ void initial_ground_acquisition(){
  }
  for(bool nose:{true,false})for(unsigned loss=0;loss<10;++loss){
   provisional_ground(nose,false);
-  if(loss==0)++owner.rig;
+  if(loss==0)++manual_fixture_rider.rig;
   if(loss==1)fixture_watch=false;
   if(loss==2){active=false;arcade_input.enable(false);}
   if(loss==3){clock_ms+=151;client(.034f,history());check(!remap().manual.owns,"stale initial owner cannot retain acquisition");continue;}
@@ -405,7 +406,7 @@ bool update_arcade_camera(std::uintptr_t,std::uintptr_t,bool,bool phase,
 }
 @@CAMERA_TICK@@
 bool client_authority_phase(NativeRequestSample native,bool permitted=true){
- const auto now=clock_ms;const auto native_owner=owner;
+ const auto now=clock_ms;const auto native_owner=manual_fixture_rider;
  bool gameplay=permitted,focus_available=permitted;
  struct{bool valid=true;}watch;
  struct{bool available=true,in_menu=false;}ui;
@@ -416,9 +417,9 @@ bool client_authority_phase(NativeRequestSample native,bool permitted=true){
 void camera_client_phase(){
  camera_adapter_ready=true;camera_input={};camera_publish_input=false;camera_override_input=false;
  set_enabled(false,false);on_camera_tick(1,6,true,true);set_enabled(true,false);
- controller_route.reset();native_input_state={};observation_producer={};owner={1,2,3,4,5};clock_ms=1000;
+ controller_route.reset();native_input_state={};observation_producer={};manual_fixture_rider={1,2,3,4,5};clock_ms=1000;
  NativeRequestSample original{};original.valid=true;original.state=100;original.crouch_mode=1;original.words[1]=0xc000;
- auto frame=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),original,{true,1,16}));
+ auto frame=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(manual_fixture_rider),original,{true,1,16}));
  arcade_input.publish_native_context(frame);arcade_input.publish_authority(clock_ms,frame.owner_generation,1,true);
  controller_route.observe(0,{true,clock_ms,0,0,0,0,0,0,0});controller_route.select(clock_ms,1,true,frame);
  on_camera_tick(1,6,true,true);check(camera_lease_requested,"phase fixture acquires existing camera adapter once");
@@ -430,7 +431,7 @@ void camera_client_phase(){
   check(camera_lease_requested&&camera_events.size()==events+1&&camera_events.back()=='A',
         "a fresh client-ahead takeoff phase must not retire the current camera lease");
   check(gameplay_valid_until.load()==deadline,"deferred client phase cannot renew existing gameplay time");
-  clock_ms+=25;frame=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),next,{true,1,16}));
+  clock_ms+=25;frame=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(manual_fixture_rider),next,{true,1,16}));
   arcade_input.publish_native_context(frame);controller_route.observe(0,{true,clock_ms,0,0,0,0,0,0,0});
   check(!client_authority_phase(next),"only matching original physics restores full client publication");
   on_camera_tick(1,6,true,true);check(camera_lease_requested,"matching physical phase preserves the same camera owner");
@@ -697,7 +698,7 @@ void hud_lifecycle(){
    if(loss==1){tick(dt,100,wanted);remap();}
    rendered(false,"missing, discontinuous or invalid native contact clears the rendered section");
   }
-  qualified(nose,dt,300);++owner.rig;tick(dt,100,wanted);remap();
+  qualified(nose,dt,300);++manual_fixture_rider.rig;tick(dt,100,wanted);remap();
   rendered(false,"changed native owner cannot transplant a rendered balance");
 
   qualified(nose,dt,300);const auto hop=remap(0x1000);
@@ -873,7 +874,7 @@ void early_air_manual_landing(){
  for(bool nose:{false,true})for(unsigned exit=0;exit<8;++exit){
   const unsigned dt=17;prepare_air(nose,dt);const auto recognized=remap().manual.recognized_at;
   while(clock_ms<recognized+900){tick(dt,201,0);check(remap().manual.owns,"negative control begins with a retained early preparation");}
-  if(exit==0)owner.rig+=16;
+  if(exit==0)manual_fixture_rider.rig+=16;
   if(exit==1){tick(dt,100,0xc000);tick(dt,200,0);} // Unobserved landing and new flight.
   else if(exit==2)clock_ms+=200; // Stale producer cannot authorize a stick.
   else if(exit==3)set_enabled(false,false);
@@ -949,7 +950,7 @@ void analog_manual_entry_tolerance(){
   const bool accepted=horizontal!=31000;
   if(!air&&nose)check(first_out.suppress_reverse==accepted,
       "vertical-dominant first Down reserves native reverse during manual recognition; steering-dominant input does not");
-  for(unsigned i=0;i<140/dt;++i){tick(dt,state,contacts);remap(0,first,i%2?horizontal:0);}
+  for(unsigned i=0;i<140/dt;++i){tick(dt,state,contacts);remap(0,first,(i%2)!=0?horizontal:0);}
   tick(dt,state,contacts);const auto output=remap(0,second,horizontal);
   if(output.manual.owns!=accepted)std::cerr<<"entry air="<<air<<" nose="<<nose<<" hz="<<hz<<" x="<<horizontal<<" request="<<output.manual.request<<" safe="<<output.manual.safe<<"\n";
   check(output.manual.owns==accepted,
@@ -1036,7 +1037,7 @@ void manual_handoff_native_boundaries(){
    check(manual_episode.serial()==id,"client-only publication retains original episode identity");continue;
   }
   if(missing==2){tick(dt,103,0xc000);remap();}
-  if(missing==3){owner.rig+=16;}
+  if(missing==3){manual_fixture_rider.rig+=16;}
   raw.words[0]^=0x20u;
   if(missing==1)raw.words[0]|=0x40u;
   const unsigned state=missing==4?300:missing==5?504:missing==6?400:100;
@@ -1322,7 +1323,7 @@ void manual_revert_contact_publication_gap(){
  for(bool nose:{false,true})for(unsigned loss:{0u,1u,2u,3u,4u}){
   constexpr unsigned dt=17;qualified(nose,dt,300);
   clock_ms+=dt;observe(step_seconds(dt),0xc000u);remap(0,0,0,255);
-  if(loss==0)++owner.rig;
+  if(loss==0)++manual_fixture_rider.rig;
   if(loss==4){clock_ms+=200;}
   else {tick(loss==3?120:dt,loss==1?504:loss==2?300:100,0xc000u);}
   const auto refused=remap(0,0,0,255);
@@ -1473,7 +1474,7 @@ void manual_pressure_observation_gaps(){
   tick(dt,100,wanted);const auto next=remap();
   check(next.right_y==resumed.right_y,
       "resumed pressure still selects the original manual after a consumer gap");
-  if(owner_loss)owner.rig+=16;else clock_ms+=1200;
+  if(owner_loss)manual_fixture_rider.rig+=16;else clock_ms+=1200;
   tick(dt,100,wanted);
   const auto lost=remap();
   check(!lost.manual.owns&&!manual_release.pending()&&manual_episode.serial()==episode&&(!owner_loss||!balance_hud_pending()),
@@ -1488,7 +1489,7 @@ void manual_observation_continuity(){
    // The real producer advances independently of the client. One missing
    // dynamics row still has a native observer frame with unchanged identity.
    clock_ms+=dt;
-   if(i==30){latest=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(owner),raw,{true,-1}));}
+   if(i==30){latest=native_input_state.publish(observation_producer.observe(clock_ms,input_owner(manual_fixture_rider),raw,{true,-1}));}
    else observe(step_seconds(dt),wanted);
    if(i>=50 && i<50+200/dt)continue; // queued original physics rows, no invented dt
    client(step_seconds(dt),history());
@@ -1597,7 +1598,7 @@ void episode_real_exits(){
   for(unsigned i=0;i<hz/4;++i){tick(dt,100,0xc000);remap();}
   check(manual_episode.ended()&&!balance_hud_pending()&&!remap().manual.owns,
       "consecutive original two-truck samples after release confirm physical putdown");
-  qualified(nose,dt,300);++owner.rig;tick(dt,100,wanted);
+  qualified(nose,dt,300);++manual_fixture_rider.rig;tick(dt,100,wanted);
   check(!remap().manual.owns&&!balance_hud_pending(),"changed native owner cannot inherit stale manual authority");
   qualified(nose,dt,300);set_enabled(false,false);
   check(!balance_hud_pending()&&!remap().manual.owns,"Arcade OFF immediately retires HUD and actuator");
@@ -1708,7 +1709,7 @@ void independent_native_history_readmission() {
   }
   const auto terminal=manual_episode.termination_frame();
   if(ending!=1)rows.push_back({1003,1004,nose?2u:1u});
-  if(ending==4)++owner.rig;
+  if(ending==4)++manual_fixture_rider.rig;
   if(ending==5) {
    raw.words[1]=wanted;client(step_seconds(dt),history());remap();
   } else if(ending==6) {

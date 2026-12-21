@@ -141,7 +141,7 @@ def generate(root,variant='current'):
          'void cancel()noexcept{++cancellations;live=false;}\n'
          'StanceControl controls(const NoBailSkater&,const InputNativeContext&,std::uint64_t,std::uint64_t)noexcept{return {};}')
     once('const InputAdapter stance_adapter{};',
-         'bool stance_permitted=false;const auto native_flip_owner=owner;\nconst InputAdapter stance_adapter{};')
+         'bool stance_permitted=false;const auto native_flip_owner=manual_fixture_rider;\nconst InputAdapter stance_adapter{};')
     once(' const auto admission=native_readiness.sample(now,arcade_input.native_context(now));\n const bool game_input=active&&fixture_watch&&admission.gameplay,may_start=admission.start,may_push=false,may_toggle_board=false,offboard=admission.offboard;',
          ' bool game_input=active&&fixture_watch,capture_game_input{};\n'+control_owner+'\n (void)capture_game_input;')
     once('const bool flip_ready=admission.flip_ready,action_safe=admission.action;', '')
@@ -195,9 +195,10 @@ def generate(root,variant='current'):
     void body_write(std::uintptr_t,const std::array<float,3>&){++linear_writes;}
     void body_write(std::uintptr_t,std::uint32_t flags){source_require(flags==8,"linear batch preserves native dirty-bit contract");++dirty_writes;}
     BODY_WRITER
-    namespace dingosdk {bool no_bail_skater(NoBailSkater& value)noexcept{value=::owner;return true;}}
+    namespace dingosdk {bool no_bail_skater(NoBailSkater& value)noexcept{value=::manual_fixture_rider;return true;}}
     struct ScalarWorld{GroundResistance ground_resistance;GroundMotionStep ground_steps;};
     float FUNCTION(ScalarWorld& a){
+     const auto& owner=manual_fixture_rider;
      auto& intent=writer_intent;auto& manual=writer_manual;auto& native_frame=latest;
      const auto now=clock_ms;const auto physics=raw.state,mode=raw.crouch_mode,contacts=raw.words[1]&0xc000u,requests=raw.words[0];
      const bool ordinary=true;
@@ -427,7 +428,7 @@ def generate(root,variant='current'):
        if(protected_skater)expect(bail_vetoes>0&&bail_receipt.status().serial==0,"controlled native NoBail veto yields no issued bail ticket");
        else{
         auto ticket=bail_receipt.ticket();expect(bool(ticket),"unprotected native service boundary queues the original owner ticket");
-        expect(ticket&&bail_receipt.take(*ticket,input_owner(owner),clock_ms,false),"actual SDK ticket distinguishes consumed delivery from queue");
+        expect(ticket&&bail_receipt.take(*ticket,input_owner(manual_fixture_rider),clock_ms,false),"actual SDK ticket distinguishes consumed delivery from queue");
         const auto serial=bail_receipt.status().serial;bail_receipt.finish(serial,true,300);
         expect(bail_receipt.status().result==NativeBailResult::observed_wipeout,"actual SDK receipt needs observed native300 to report failure completion");
        }

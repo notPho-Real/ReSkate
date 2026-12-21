@@ -5222,7 +5222,8 @@ void plugins_draw_meshes_marks_and_data_pictures() {
     using Kind = plugin_ui::Shape::Kind;
     const plugin_ui::Layer* layer{};
     for (const auto& one : environment.layers) if (one.plugin == "shapes") layer = &one;
-    check(layer && layer->shapes.size() == 12, "Each is one shape\n" + environment.all());
+    if (!layer) throw std::runtime_error("Missing shapes layer\n" + environment.all());
+    check(layer->shapes.size() == 12, "Each is one shape\n" + environment.all());
     const auto& shapes = layer->shapes;
     check(shapes[0].kind == Kind::poly && shapes[0].fit == 1 && shapes[1].fit == 0, "A polygon's outline can stay open");
     check(shapes[2].kind == Kind::mesh && shapes[2].points.size() == 4 && shapes[2].indices == std::vector<std::uint16_t>{0, 1, 2, 1, 3, 2} &&
@@ -5533,7 +5534,8 @@ void glyph_pages_are_sized_filled_and_let_go() {
     check(pages::make_room(held, 13 * mb, 16 * mb, 21.0) == (std::vector<std::size_t>{1, 4, 2, 0, 3}), "Once it is no longer drawn it can");
     check(!pages::make_room(held, 17 * mb, 16 * mb, 100.0) && pages::make_room({}, 16 * mb, 16 * mb, 0.0) == std::vector<std::size_t>{},
           "and more than the whole cap never fits");
-    check(pages::bytes_of(pages::most_page_height) == 4 * mb && pages::most_bytes == 64 * mb, "A full page is 4 MB on the GPU, and all of them at most 64 MB");
+    static_assert(pages::bytes_of(pages::most_page_height) == 4 * mb, "A full page is 4 MB on the GPU");
+    static_assert(pages::most_bytes == 64 * mb, "All pages together use at most 64 MB");
 }
 
 // Files a plugin manages: a file's size and time, copies and moves, the Recycle Bin, a hash; a folder

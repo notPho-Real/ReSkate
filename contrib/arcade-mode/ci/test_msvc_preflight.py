@@ -25,6 +25,17 @@ class TestPreflight(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             gate.check_analysis(warning.replace("(29)", "(28)"))
 
+    def test_constant_analysis_is_limited_to_reviewed_copied_fixture_code(self):
+        from unittest.mock import patch
+        path = gate.BUILD / "Extension/ArcadeMode/Test/manual_channel_reservation/generated/current.cpp"
+        line = "!(physical_buttons & (classic_a | 0x0030u)) &&"
+        with patch.object(gate, "reference_lines", return_value={line}):
+            self.assertTrue(gate.fixture_constant(path, line, 6240))
+            self.assertFalse(gate.fixture_constant(path, line + " true", 6240))
+            self.assertFalse(gate.fixture_constant(path, line, 6011))
+            self.assertFalse(gate.fixture_constant(gate.BUILD / "unknown.cpp", line, 6240))
+            self.assertFalse(gate.fixture_constant(path, line, 6285))
+
     def test_sdk_naming(self):
         self.assertTrue(gate.risky_name("const float far=.029f+time;"))
         self.assertTrue(gate.risky_name("struct interface {"))

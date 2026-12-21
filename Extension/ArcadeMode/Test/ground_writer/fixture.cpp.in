@@ -51,8 +51,8 @@ void followup_publication() {
     }
 }
 }
-const NativeInputOwner owner{1,2,3,4,5};
-NativeInputFrame frame(){NativeInputFrame f;f.valid=true;f.owner=owner;f.owner_generation=2;f.contact_generation=3;f.action_generation=4;f.physics_step=5;f.sampled_at=1000;f.physics_seconds=1.f/30;return f;}
+const NativeInputOwner ground_fixture_rider{1,2,3,4,5};
+NativeInputFrame frame(){NativeInputFrame f;f.valid=true;f.owner=ground_fixture_rider;f.owner_generation=2;f.contact_generation=3;f.action_generation=4;f.physics_step=5;f.sampled_at=1000;f.physics_seconds=1.f/30;return f;}
 InputTelemetry queue;
 void reset(){
     ClientTelemetry out[64];while(queue.client.take(out)){}
@@ -61,7 +61,7 @@ void reset(){
     check(input_capture_correlation.begin(1000,1000,64,capture_native_frame,input_telemetry.client_dropped(),[](auto){}),"finite capture begins");
 }
 GroundWriterEvidence ticket(const NativeInputFrame& f=frame()){
-    auto r=begin_ground_writer_observation(1000,owner,f,true,true,0);
+    auto r=begin_ground_writer_observation(1000,ground_fixture_rider,f,true,true,0);
     r.input_ms=1000;r.input_generation=1;r.proof_ms=1000;r.proof_step=5;r.proof_owner_generation=2;r.proof_owner_matches=r.proof_valid=true;
     r.controls=11;r.bodies=2;r.before=r.staged={1,0,2};return r;
 }
@@ -82,7 +82,7 @@ namespace memory {template<class T>bool peek(std::uintptr_t p,T& v){
 }}
 @BODY_WRITE@
 using NoBailSkater=NativeInputOwner;
-bool no_bail_skater(NoBailSkater& out){out=owner;return owner_ok;}
+bool no_bail_skater(NoBailSkater& out){out=ground_fixture_rider;return owner_ok;}
 struct Reader{void verify(){source_require(verify_ok,"source changed");}};
 struct Drive{unsigned calls{};void account_resistance(float){++calls;}};
 struct Push{Drive arcade_drive;}push;
@@ -97,7 +97,7 @@ void commit_case(bool linear,bool angular,bool valid_owner=true,bool valid_sourc
         AirRotation::Output r;r.yaw_rate=7.75f;r.owns_left=true;
         observe_angular_controller(1000,frame(),BoardChord::rb,0,true,true,false,true,r);
         std::array<std::uintptr_t,32> parts{};parts[0]=1000;parts[1]=2000;
-        angular_ticket=begin_angular_writer_observation(1000,owner,frame(),parts);angular_ticket.bodies=2;
+        angular_ticket=begin_angular_writer_observation(1000,ground_fixture_rider,frame(),parts);angular_ticket.bodies=2;
         angular_ticket.before={.1f,.2f,.3f};
     }
     try{
@@ -107,6 +107,7 @@ void commit_case(bool linear,bool angular,bool valid_owner=true,bool valid_sourc
         Reader reader;struct{std::array<std::uintptr_t,2>parts{1000,2000};}bodies;
         std::array<std::array<float,3>,2>velocities{{{.5f,0,1},{.7f,0,1.2f}}},spins{};
         std::array<unsigned,2>flags{1,2};float resistance_change=-.5f;
+        const auto& owner=ground_fixture_rider;
 @COMMIT@
         commit_motion(linear,angular);
         if(later_error)throw std::runtime_error("later observer-independent failure");
@@ -298,12 +299,12 @@ void run(){
     for(unsigned mask:{4u,32u,39u,55u,63u,64u,103u,255u}){
         reset();input_capture_correlation.end(1000,frame(),0,[](auto){});
         check(angular_start(1000,1000,mask,false),"existing capture scopes accepted unchanged");
-        check((input_capture_correlation.angular_writer_owner(1000,owner)!=0)==(mask==39),"only base39 exposes read-only existing token");
+        check((input_capture_correlation.angular_writer_owner(1000,ground_fixture_rider)!=0)==(mask==39),"only base39 exposes read-only existing token");
         check(!angular_writer_capture.live(),"no legacy mask alone activates angular receipts");
-        check(!input_capture_correlation.angular_writer_owner(999,owner)&&!input_capture_correlation.angular_writer_owner(2001,owner),"capture time bounds retained");
+        check(!input_capture_correlation.angular_writer_owner(999,ground_fixture_rider)&&!input_capture_correlation.angular_writer_owner(2001,ground_fixture_rider),"capture time bounds retained");
         if(mask==39){
             observe_angular_controller(2001,frame(),BoardChord::lb,0,true,true,false,true,{});
-            check(!begin_angular_writer_observation(2001,owner,frame(),parts).capture,"expired-but-not-yet-closed capture never emits outside its original interval");
+            check(!begin_angular_writer_observation(2001,ground_fixture_rider,frame(),parts).capture,"expired-but-not-yet-closed capture never emits outside its original interval");
         }
         input_capture_correlation.end(1100,frame(),0,angular_boundary);
         ClientTelemetry rows[64];unsigned count=0;const auto n=queue.client.take(rows);
@@ -343,18 +344,18 @@ void run(){
     AirRotation::Output decision;decision.owns_left=true;decision.yaw_rate=-7.75f;
     auto air=frame();air.airborne=true;air.state=201;air.mode=2;air.airborne_episode=9;air.air_departure=4;
     observe_angular_controller(1000,air,BoardChord::lb,0,true,false,false,true,decision);
-    auto body=begin_angular_writer_observation(1000,owner,air,parts);
+    auto body=begin_angular_writer_observation(1000,ground_fixture_rider,air,parts);
     check(body.capture&&body.native_valid&&body.context_owner_matches&&body.owner==1&&body.episode==9&&body.departure==4,"exact current native epochs and owner token copied");
     body.bodies=32;finish_angular_writer_observation(body);
-    auto invalid=begin_angular_writer_observation(1001,owner,{},parts);
+    auto invalid=begin_angular_writer_observation(1001,ground_fixture_rider,{},parts);
     check(invalid.capture&&!invalid.native_valid&&!invalid.context_owner_matches&&!invalid.native_ms,"missing native frame remains unknown; no cached timestamp replacement");
     invalid.bodies=32;finish_angular_writer_observation(invalid);
     auto malformed=air;malformed.physics_step++;
-    auto rejected=begin_angular_writer_observation(1002,owner,malformed,parts);rejected.before[0]=NAN;
+    auto rejected=begin_angular_writer_observation(1002,ground_fixture_rider,malformed,parts);rejected.before[0]=NAN;
     auto before_invalid=input_telemetry.client_dropped();finish_angular_writer_observation(rejected);
     check(input_telemetry.client_dropped()==before_invalid+1,"nonfinite typed measurement is dropped, never fabricated or sanitized into evidence");
     auto drops=input_telemetry.client_dropped();std::unique_lock held(ollie_mutex);
-    std::thread contender([&]{check(!begin_angular_writer_observation(1002,owner,air,parts).capture,"observation lock contention cannot block physics");});contender.join();held.unlock();
+    std::thread contender([&]{check(!begin_angular_writer_observation(1002,ground_fixture_rider,air,parts).capture,"observation lock contention cannot block physics");});contender.join();held.unlock();
     check(input_telemetry.client_dropped()==drops+1,"observer contention charges existing loss");
     input_capture_correlation.end(1100,air,input_telemetry.client_dropped(),angular_boundary);
     ClientTelemetry rows[64];auto n=queue.client.take(rows);bool saw_end=false;
@@ -382,29 +383,29 @@ int main(){
     check(ground_writer_valid(base),"initial receipt valid");
     for(auto which:{0,1,2,3,4}){
         reset();if(which==0)mode=false;if(which==1)ground_writer_capture_live=false;if(which==2)motion_capture_until=999;
-        auto r=begin_ground_writer_observation(1000,owner,frame(),which!=3,which!=4,0);
+        auto r=begin_ground_writer_observation(1000,ground_fixture_rider,frame(),which!=3,which!=4,0);
         check(!r.capture,"OFF, no capture, expired logging, disabled intent or no brake emits nothing");
     }
-    reset();check(begin_ground_writer_observation(1000,owner,frame(),true,false,4).capture,"native brake request may be observed");
+    reset();check(begin_ground_writer_observation(1000,ground_fixture_rider,frame(),true,false,4).capture,"native brake request may be observed");
     reset();auto f=frame();f.owner.entity=99;auto drops=input_telemetry.client_dropped();
-    check(!begin_ground_writer_observation(1000,owner,f,true,true,0).capture&&input_telemetry.client_dropped()==drops+1,"changed consumed owner cannot be joined");
+    check(!begin_ground_writer_observation(1000,ground_fixture_rider,f,true,true,0).capture&&input_telemetry.client_dropped()==drops+1,"changed consumed owner cannot be joined");
     reset();f=frame();f.physics_step=4;f.sampled_at=990;f.action_generation=9;
-    auto exact=begin_ground_writer_observation(1000,owner,f,true,true,0);
+    auto exact=begin_ground_writer_observation(1000,ground_fixture_rider,f,true,true,0);
     check(exact.step==4&&exact.native_ms==990&&exact.action_generation==9&&exact.motion_valid,"exact consumed frame wins over latest original observation");
-    reset();auto revoked=begin_ground_writer_observation(1000,owner,{},true,true,0);
+    reset();auto revoked=begin_ground_writer_observation(1000,ground_fixture_rider,{},true,true,0);
     check(revoked.capture&&!revoked.motion_valid&&revoked.step==5,"withdrawn motion retains diagnostic original context, never permission");
     reset();f=frame();f.sampled_at=849;drops=input_telemetry.client_dropped();
-    check(!begin_ground_writer_observation(1000,owner,f,true,true,0).capture&&input_telemetry.client_dropped()==drops+1,"stale frame denied and counted");
-    reset();check(!input_capture_correlation.ground_writer_owner(2001,owner)&&input_capture_correlation.ground_writer_owner(2000,owner),"finite inclusive capture endpoint retained");
+    check(!begin_ground_writer_observation(1000,ground_fixture_rider,f,true,true,0).capture&&input_telemetry.client_dropped()==drops+1,"stale frame denied and counted");
+    reset();check(!input_capture_correlation.ground_writer_owner(2001,ground_fixture_rider)&&input_capture_correlation.ground_writer_owner(2000,ground_fixture_rider),"finite inclusive capture endpoint retained");
     input_capture_correlation.end(1000,frame(),input_telemetry.client_dropped(),[](auto){});
-    check(!begin_ground_writer_observation(1000,owner,frame(),true,true,0).capture,"closed capture cannot acquire receipt");
+    check(!begin_ground_writer_observation(1000,ground_fixture_rider,frame(),true,true,0).capture,"closed capture cannot acquire receipt");
     for(unsigned mask:{32u,255u}){
         input_capture_correlation={};check(input_capture_correlation.begin(1000,1000,mask,frame(),0,[](auto){}),"other scope starts");
-        check(!input_capture_correlation.ground_writer_owner(1000,owner),"nonpoll and schema4 scopes unchanged");
+        check(!input_capture_correlation.ground_writer_owner(1000,ground_fixture_rider),"nonpoll and schema4 scopes unchanged");
     }
     reset();drops=input_telemetry.client_dropped();
-    for(unsigned i=0;i<16;++i){f=frame();f.physics_step+=i;check(begin_ground_writer_observation(1000,owner,f,true,true,0).sequence==i+1,"finite writer budget");}
-    f.physics_step++;check(!begin_ground_writer_observation(1000,owner,f,true,true,0).capture&&input_telemetry.client_dropped()==drops+1,"budget exhaustion counts missing observation");
+    for(unsigned i=0;i<16;++i){f=frame();f.physics_step+=i;check(begin_ground_writer_observation(1000,ground_fixture_rider,f,true,true,0).sequence==i+1,"finite writer budget");}
+    f.physics_step++;check(!begin_ground_writer_observation(1000,ground_fixture_rider,f,true,true,0).capture&&input_telemetry.client_dropped()==drops+1,"budget exhaustion counts missing observation");
     reset();drops=input_telemetry.client_dropped();ticket();check(!ticket().capture&&input_telemetry.client_dropped()==drops+1,"duplicate step is omitted and counted, not silently complete");
     reset();drops=input_telemetry.client_dropped();std::unique_lock held(ollie_mutex);std::thread contender([]{check(!ticket().capture,"contended observer never blocks writer");});contender.join();held.unlock();
     check(input_telemetry.client_dropped()==drops+1,"contention charged to loss");

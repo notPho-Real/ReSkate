@@ -152,6 +152,37 @@ def source_diff(path):
     return git("diff", "-U0", ANALYSIS_BASE, "HEAD", "--", path.relative_to(ROOT).as_posix())
 
 
+@functools.lru_cache(maxsize=None)
+def reference_lines(source):
+    return {line.strip() for line in git("show", ANALYSIS_BASE + ":" + source).splitlines()}
+
+
+def fixture_constant(path, text, code):
+    # These offline harnesses specialize a copy of production statements
+    # with literal controls, including intentional rollback variants. Only
+    # accept folding diagnostics for an identical reviewed expression.
+    parts = path.relative_to(BUILD).parts
+    if parts[:3] != ("Extension", "ArcadeMode", "Test") or len(parts) < 5:
+        return False
+    kind = parts[3]
+    codes = {"ground_writer": {6240, 6285, 6326},
+             "manual_channel_reservation": {6240, 6235, 6326},
+             "manual_lifecycle": {6240, 6237, 6326},
+             "manual_reservation_consumer": {6240, 6326}}
+    if code not in codes.get(kind, ()) or len(text) < 24:
+        return False
+    source = ("Extension/Skater/client_noclip.cpp" if kind == "ground_writer"
+              else "Extension/ArcadeMode/arcade_mode.cpp")
+    if kind == "manual_channel_reservation" and text.endswith("|| result.flatland_triggers_owned);"):
+        # generate.py copies up to the first closing parenthesis.
+        text = text[:-1] + ");"
+    if text in reference_lines(source):
+        return True
+    # The reservation harness supplies the same rail expression for its controls.
+    return (kind == "manual_reservation_consumer" and text.startswith("const auto rail_pad=")
+            and text in reference_lines("Extension/ArcadeMode/Test/manual_reservation_consumer/generate.py"))
+
+
 def unchanged_location(path, line, code):
     if not path.is_relative_to(ROOT) or not path.is_file():
         return False
@@ -165,13 +196,19 @@ def unchanged_location(path, line, code):
         # Generated project inputs are compiled in full. For stack estimates
         # on copied functions, require a matching original declaration.
         if code != 6262:
-            return False
+            return fixture_constant(path, text, code)
         if len(text) < 12:
             # A short signature such as void run() does not identify a
             # function. Require its surrounding lines in the same template.
             if line + 3 > len(lines):
                 return False
             context = "\n".join(lines[line-1:line+3])
+            parts = path.relative_to(BUILD).parts
+            if parts[:3] == ("Extension", "ArcadeMode", "Test") and len(parts) >= 5:
+                if parts[3] not in ("capture_schema4_emitter", "ground_writer"):
+                    return False
+                template = "/".join(parts[:4]) + "/fixture.cpp.in"
+                return context in git("show", ANALYSIS_BASE + ":" + template).replace("\r\n", "\n")
             templates = git("ls-tree", "-r", "--name-only", ANALYSIS_BASE,
                             "Engine", "Extension", "Runtime").splitlines()
             return any(context in git("show", ANALYSIS_BASE + ":" + name).replace("\r\n", "\n")
@@ -179,7 +216,7 @@ def unchanged_location(path, line, code):
         return subprocess.run(
             ["git", "grep", "-q", "-F", "-e", text, ANALYSIS_BASE, "--", "Engine", "Extension", "Runtime"],
             cwd=ROOT).returncode == 0
-    return outside_changes(line, source_diff(path))
+    return code not in (6240, 6235, 6237, 6285) and outside_changes(line, source_diff(path))
 
 
 def outside_changes(line, patch):
@@ -202,7 +239,7 @@ def check_analysis(output):
     for line in output.splitlines():
         if not re.search(r"\bwarning C\d+:", line, re.I):
             continue
-        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C(6320|6262|28020|6326|6336):", line)
+        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C(6320|6262|28020|6326|6336|6240|6235|6237|6285):", line)
         if match and unchanged_location(Path(match[1]).resolve(), int(match[2]), int(match[3])):
             continue
         failures.append(line)
