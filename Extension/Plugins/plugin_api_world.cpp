@@ -2217,7 +2217,9 @@ struct WorldApi {
     static std::uint16_t joint_of(lua_State* L, int index) {
         if (lua_type(L, index) == LUA_TSTRING) {
             static constexpr std::pair<std::string_view, std::uint16_t> named[] = {
-                {"right_hand", 49}, {"left_hand", 278}, {"head", 103}, {"hips", 7}, {"spine", 42}, {"root", 1}};
+                {"right_hand", std::uint16_t{49}}, {"left_hand", std::uint16_t{278}},
+                {"head", std::uint16_t{103}}, {"hips", std::uint16_t{7}},
+                {"spine", std::uint16_t{42}}, {"root", std::uint16_t{1}}};
             const std::string_view name = lua_tostring(L, index);
             const auto at = std::find_if(std::begin(named), std::end(named), [&](const auto& n) { return n.first == name; });
             if (at == std::end(named)) luaL_error(L, "a joint is a number 0 to 394, or right_hand, left_hand, head, hips, spine or root");
@@ -4197,8 +4199,10 @@ struct WorldApi {
             lua_getfield(L, 1, "buttons");
             if (!lua_isnil(L, -1)) {
                 constexpr std::array<std::pair<std::string_view, std::uint16_t>, 11> names{{
-                    {"up", 0x1}, {"down", 0x2}, {"left", 0x4}, {"right", 0x8}, {"back", 0x20},
-                    {"lb", 0x100}, {"rb", 0x200}, {"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000},
+                    {"up", std::uint16_t{0x1}}, {"down", std::uint16_t{0x2}}, {"left", std::uint16_t{0x4}},
+                    {"right", std::uint16_t{0x8}}, {"back", std::uint16_t{0x20}},
+                    {"lb", std::uint16_t{0x100}}, {"rb", std::uint16_t{0x200}}, {"a", std::uint16_t{0x1000}},
+                    {"b", std::uint16_t{0x2000}}, {"x", std::uint16_t{0x4000}}, {"y", std::uint16_t{0x8000}},
                 }};
                 if (!lua_istable(L, -1)) luaL_error(L, "buttons is a list of names: buttons = {\"y\", \"b\"}");
                 const int count = lua_objlen(L, -1);

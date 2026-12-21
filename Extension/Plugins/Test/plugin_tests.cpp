@@ -8242,7 +8242,7 @@ void plugins_compile_bounded_input_programs() {
             assert(reskate.input.program(d))
         )",R"("input.write","skater.control")")});
         running(modifier_host,"modified_flip",env);
-        check(env.fake.input_program && env.fake.input_program->rules[0].modifier==7,
+        check(env.fake.input_program && env.fake.input_program->rules[0].modifier==7u,
             "only a captured physical button can modify the original flip press");
     }
     for(const auto action:{"rail_align","rail_nose","rail_tail"}) {

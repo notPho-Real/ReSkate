@@ -19,7 +19,7 @@ class TestPreflight(unittest.TestCase):
             with patch.object(gate, "source_diff", return_value=diff):
                 with self.assertRaises(RuntimeError):
                     gate.check_analysis(warning)
-                for code in ("C6262", "C6326", "C28020"):
+                for code in ("C6262", "C6326", "C28020", "C6336"):
                     with self.assertRaises(RuntimeError):
                         gate.check_analysis(warning.replace("C6320", code))
         with self.assertRaises(RuntimeError):
@@ -160,10 +160,20 @@ class TestPreflight(unittest.TestCase):
         from unittest.mock import patch
         jobs = [("msbuild", Path(f"t{i}.vcxproj"), []) for i in range(5)]
         with patch.object(gate, "compile_project", side_effect=gate.AnalysisFailure("warning")) as run:
-            with self.assertRaises(gate.AnalysisFailure) as error:
+            with self.assertRaises(gate.ObjectFailure) as error:
                 gate.compile_all(jobs)
             self.assertEqual(run.call_count, len(jobs))
             self.assertEqual(str(error.exception).count("warning"), len(jobs))
+
+    def test_report_rejected_projects_together(self):
+        from unittest.mock import patch
+        failures = [gate.ObjectFailure("bad object"), gate.AnalysisFailure("bad analysis"), None]
+        with patch.object(gate, "compile_project", side_effect=failures) as run:
+            with self.assertRaises(gate.ObjectFailure) as error:
+                gate.compile_all([("msbuild", Path(f"u{i}.vcxproj"), []) for i in range(3)])
+            self.assertEqual(run.call_count, 3)
+            self.assertIn("bad object", str(error.exception))
+            self.assertIn("bad analysis", str(error.exception))
 
     def test_no_false_success_when_compiler_skips(self):
         from unittest.mock import patch

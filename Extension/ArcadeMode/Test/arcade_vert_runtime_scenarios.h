@@ -139,7 +139,7 @@ void vert_runtime_ramp_publication_checks() {
             (void)vert_runtime::step(o,f.time,o.native.owner,"frame_valid");
         }
         for(unsigned i=0;i<8;++i) {
-            advance();o.native.contacts=i%2?0x8000:0xc000;++o.native.contact_generation;
+            advance();o.native.contacts=(i%2)!=0?0x8000:0xc000;++o.native.contact_generation;
             o.position[1]+=.12f;contacts();
             auto physical=o;physical.native={};
             if(fault==1)physical.native_ramp={};

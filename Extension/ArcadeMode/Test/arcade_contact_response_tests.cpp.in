@@ -120,8 +120,13 @@ void setup(){
     put(0xb0000+bail::body_contact_output_offset,std::uint8_t{1});
     put(0x80000,std::array<float,5>{1,2,3,4,5});
 }
+ResponseScope& required_scope(){
+    auto* const active=response_scope;
+    if(!active){std::cerr<<"collector lifetime missing\n";std::exit(1);}
+    return *active;
+}
 void arm(){
-    auto& scope=*response_scope;scope.armed=true;scope.collision={local,scope.collector,20};
+    auto& scope=required_scope();scope.armed=true;scope.collision={local,scope.collector,20};
     scope.board=latest_board;scope.rig=latest;scope.command=held;scope.pose_used=false;
 }
 bool consume(bool result=true,bool mode=false,std::uintptr_t caller=0){
@@ -130,11 +135,12 @@ bool consume(bool result=true,bool mode=false,std::uintptr_t caller=0){
 }
 void native_causes(std::uintptr_t collector,bool){
     ++original_calls;
-    check(response_scope && response_scope->collector==collector,"collector lifetime missing");
-    check(!response_scope->armed,"nested/next invocation inherited contact authority");
-    if(nested){nested=false;auto* parent=response_scope;arm();hooked_causes(collector+1,false);
-        check(response_scope==parent && response_scope->armed,"nested scope damaged parent");return;}
-    arm();response_result=consume();check(!response_scope->armed,"impact authority not consumed");
+    auto& parent=required_scope();
+    check(parent.collector==collector,"collector lifetime missing");
+    check(!parent.armed,"nested/next invocation inherited contact authority");
+    if(nested){nested=false;arm();hooked_causes(collector+1,false);
+        check(response_scope==&parent && parent.armed,"nested scope damaged parent");return;}
+    arm();response_result=consume();check(response_scope==&parent && !parent.armed,"impact authority not consumed");
     check(consume(),"second impact was suppressed");
 }
 void pose_setup(){

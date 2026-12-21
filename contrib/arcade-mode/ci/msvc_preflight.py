@@ -164,9 +164,21 @@ def unchanged_location(path, line, code):
     if BUILD in path.parents:
         # Generated project inputs are compiled in full. For stack estimates
         # on copied functions, require a matching original declaration.
-        return (code == 6262 and len(text) >= 12 and subprocess.run(
+        if code != 6262:
+            return False
+        if len(text) < 12:
+            # A short signature such as void run() does not identify a
+            # function. Require its surrounding lines in the same template.
+            if line + 3 > len(lines):
+                return False
+            context = "\n".join(lines[line-1:line+3])
+            templates = git("ls-tree", "-r", "--name-only", ANALYSIS_BASE,
+                            "Engine", "Extension", "Runtime").splitlines()
+            return any(context in git("show", ANALYSIS_BASE + ":" + name).replace("\r\n", "\n")
+                       for name in templates if name.endswith("/" + path.name + ".in"))
+        return subprocess.run(
             ["git", "grep", "-q", "-F", "-e", text, ANALYSIS_BASE, "--", "Engine", "Extension", "Runtime"],
-            cwd=ROOT).returncode == 0)
+            cwd=ROOT).returncode == 0
     return outside_changes(line, source_diff(path))
 
 
@@ -177,7 +189,11 @@ def outside_changes(line, patch):
     return True
 
 
-class AnalysisFailure(RuntimeError):
+class ObjectFailure(RuntimeError):
+    """The compiler rejected a project, with full diagnostics in the log."""
+
+
+class AnalysisFailure(ObjectFailure):
     """Object exists, but this project failed static analysis."""
 
 
@@ -186,7 +202,7 @@ def check_analysis(output):
     for line in output.splitlines():
         if not re.search(r"\bwarning C\d+:", line, re.I):
             continue
-        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C(6320|6262|28020|6326):", line)
+        match = re.match(r"^\s*(?:\d+>)?(.+?)\((\d+)(?:,\d+)?\)\s*:\s*warning C(6320|6262|28020|6326|6336):", line)
         if match and unchanged_location(Path(match[1]).resolve(), int(match[2]), int(match[3])):
             continue
         failures.append(line)
@@ -203,7 +219,7 @@ def compile_project(job):
                                 text=True, errors="replace")
     except subprocess.CalledProcessError as exc:
         print(exc.stdout, flush=True)
-        raise
+        raise ObjectFailure(f"{project.stem} failed with exit {exc.returncode}") from exc
     print(result.stdout, flush=True)
     missing = [str(src) for src, obj in expected if not obj.exists() or not obj.stat().st_size]
     if missing:
@@ -213,7 +229,7 @@ def compile_project(job):
 
 def compile_all(jobs):
     # Run runtime and focused tests first. Let in-flight compiler invocations finish
-    # after a compiler failure. Collect independent analyzer results together.
+    # and collect all source diagnostics. Infrastructure failures stop the gate.
     priority = ("dingosdk_runtime", "dingosdk_placement_motion_tests",
                 "dingosdk_control_program_tests", "dingosdk_arcade_controller_route_tests")
     def rank(job):
@@ -231,16 +247,15 @@ def compile_all(jobs):
                 running.add(pool.submit(compile_project, job))
             if not running:
                 if findings:
-                    raise AnalysisFailure("\n".join(findings))
+                    raise ObjectFailure("\n".join(findings))
                 return
             finished, running = concurrent.futures.wait(
                 running, return_when=concurrent.futures.FIRST_COMPLETED)
             for future in finished:
                 try:
                     future.result()
-                except AnalysisFailure as finding:
-                    # Finish the remaining independent analyses in this pass.
-                    # A failed compiler invocation still stops new compilations.
+                except ObjectFailure as finding:
+                    # No dependent full build can start until all objects pass.
                     findings.append(str(finding))
 
 

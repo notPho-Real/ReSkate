@@ -570,11 +570,12 @@ HMODULE module_of(const void* address) {
 }
 std::string module_name(HMODULE module) {
     wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(module, path, MAX_PATH);
-    const wchar_t* name = path;
-    for (const wchar_t* c = path; *c; ++c) if (*c == L'\\') name = c + 1;
+    const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return {};
+    DWORD name = 0;
+    for (DWORD i = 0; i < length; ++i) if (path[i] == L'\\') name = i + 1;
     std::string text;
-    for (; *name; ++name) text += static_cast<char>(*name);
+    for (DWORD i = name; i < length; ++i) text += static_cast<char>(path[i]);
     return text;
 }
 std::string xinput_entry_owners() {
@@ -1536,7 +1537,7 @@ bool install_input_capture() {
     auto& h = input_hooks();
     const auto hid = LoadLibraryExW(L"hid.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto kernel = GetModuleHandleW(L"kernel32.dll");
-    if (!hid || !install(h.hid_attributes, reinterpret_cast<void*>(GetProcAddress(hid, "HidD_GetAttributes")),
+    if (!hid || !kernel || !install(h.hid_attributes, reinterpret_cast<void*>(GetProcAddress(hid, "HidD_GetAttributes")),
             reinterpret_cast<void*>(captured_hid_attributes))) return false;
     const auto kernel_hook = [&](Hook& hook, const char* name, void* detour) {
         return install(hook, reinterpret_cast<void*>(GetProcAddress(kernel, name)), detour);
@@ -1550,6 +1551,7 @@ bool install_input_capture() {
         !kernel_hook(h.completion_ex, "GetQueuedCompletionStatusEx", reinterpret_cast<void*>(captured_completion_ex)) ||
         !kernel_hook(h.close_handle, "CloseHandle", reinterpret_cast<void*>(captured_close_handle))) return false;
     const auto user32 = GetModuleHandleW(L"user32.dll");
+    if (!user32) return false;
     const auto add = [&](Hook& hook, const char* name, void* detour) {
         const bool okay = install(hook, reinterpret_cast<void*>(GetProcAddress(user32, name)), detour);
         if (!okay) dingosdk::logging::write(dingosdk::logging::Level::warning, dingosdk::logging::Channel::input, name);

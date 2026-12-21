@@ -41,8 +41,8 @@ namespace arcade_mode=dingosdk::arcade_mode;
 unsigned checks{};
 void check(bool ok,const char* message){++checks;if(!ok){std::cerr<<"wrapper: "<<message<<'\n';std::exit(1);}}
 struct Event { std::string name;std::uintptr_t core;bool active; };
-std::vector<Event> events;
-void event(const char* name,std::uintptr_t core=0,bool active=false){events.push_back({name,core,active});}
+std::vector<Event> wrapper_events;
+void event(const char* name,std::uintptr_t core=0,bool active=false){wrapper_events.push_back({name,core,active});}
 std::uint32_t native_result=100;
 unsigned native_calls{},chooser_calls{},writes{},hold_releases{};
 std::atomic<std::uintptr_t> wallplant_hold_core{};
@@ -171,7 +171,7 @@ void emit_velocity_phases(unsigned){}
 #endif
 @wallplant_wrapper_physics@
 void reset(){
- events.clear();wallplant_handoff()={};native_calls=chooser_calls=writes=0;
+ wrapper_events.clear();wallplant_handoff()={};native_calls=chooser_calls=writes=0;
  arcade_mode::wallplant_runtime::retained={};arcade_mode::wallplant_runtime::retained_phases.clear();
  native_result=100;reenter=false;admit=true;
  wanted_value.until=0;watch.selector=0;watch.causes=0;
@@ -180,8 +180,8 @@ void reset(){
  physics_step_callback.store(callback);
 }
 std::size_t find(const char* name,std::size_t start=0){
- for(std::size_t i=start;i<events.size();++i)if(events[i].name==name)return i;
- return events.size();
+ for(std::size_t i=start;i<wrapper_events.size();++i)if(wrapper_events[i].name==name)return i;
+ return wrapper_events.size();
 }
 void run(){
  for(const auto current:{201u,offboard_physics_state})for(unsigned request=0;request<4;++request){
@@ -191,7 +191,7 @@ void run(){
   const bool asked=request==1;
   check(chosen==(asked?wipeout_physics_state:native_result) && chooser_calls==1,
         "upstream wipeout request preserves one original chooser call and expiry/owner checks");
-  const auto ragdolls=std::count_if(events.begin(),events.end(),[](const Event& e){return e.name=="foot_ragdoll";});
+  const auto ragdolls=std::count_if(wrapper_events.begin(),wrapper_events.end(),[](const Event& e){return e.name=="foot_ragdoll";});
   check(ragdolls==(asked && current==offboard_physics_state?1:0),
         "only a fresh requested on-foot wipeout reaches the upstream ragdoll boundary");
   check(writes==0 && native_calls==0,"on-foot bail routing grants no Arcade body write");
@@ -224,31 +224,31 @@ void run(){
   check(native_calls==1,"native reconstruction called once");
   check(find("drive_cleanup")<find("native"),"cancelled drive cleanup precedes ordinary native reconstruction");
   check(writes==(result!=504?1u:0u),"cancelled selection cannot write");
-  if(result!=504)check(find("apply_input_air_motion")==events.size() &&
-      find("apply_input_resistance")==events.size(),
+  if(result!=504)check(find("apply_input_air_motion")==wrapper_events.size() &&
+      find("apply_input_resistance")==wrapper_events.size(),
       "a qualified planted entry excludes the input-program flight writer");
   else check(find("trainer_transition")<find("apply_input_air_motion") &&
       find("apply_input_air_motion")<find("apply_input_resistance") &&
-      find("apply_input_resistance")<events.size(),
+      find("apply_input_resistance")<wrapper_events.size(),
       "ordinary flight dispatch follows all native velocity writers");
   if(result!=504){
    const auto final=find("final_write");
    for(const char* name:{"native","noclip_apply_velocity","trainer_apply_jump_scale","callback","trainer_push_speed","arcade_air_apply","apply_push_velocity","apply_plugin_velocity","trainer_pump_power","trainer_air_gravity","trainer_revert_boost","trainer_transition"})
     check(find(name)<final,"final write follows native and every ordinary writer");
-   check(events[find("arcade_air_apply")].active,"ordinary writer sees already-owned pending input");
-   check(final+1==events.size(),"no later wrapper writer overwrites rebound");
+   check(wrapper_events[find("arcade_air_apply")].active,"ordinary writer sees already-owned pending input");
+   check(final+1==wrapper_events.size(),"no later wrapper writer overwrites rebound");
   }
   noclip_physics_update(1);check(writes==(result!=504?1u:0u),"handoff is one-use");
  }
  reset();choose_state(9,201);const auto ticket=wallplant_handoff().ticket.invocation;
  noclip_physics_update(2);
  check(wallplant_handoff().ticket.invocation==ticket && writes==0,"foreign core cannot steal handoff");
- check(!events[find("arcade_air_apply")].active,"foreign core ordinary ownership unchanged");
+ check(!wrapper_events[find("arcade_air_apply")].active,"foreign core ordinary ownership unchanged");
  noclip_physics_update(1);check(writes==1,"right owner consumes after foreign callback");
  reset();choose_state(9,201);reenter=true;noclip_physics_update(1);
  check(native_calls==2 && writes==1,"nested native callback cannot duplicate handoff");
- unsigned active{};for(const auto& e:events)if(e.name=="arcade_air_apply"&&e.active)++active;
- check(active==1 && find("final_write")+1==events.size(),"nested callback cannot steal final ownership");
+ unsigned active{};for(const auto& e:wrapper_events)if(e.name=="arcade_air_apply"&&e.active)++active;
+ check(active==1 && find("final_write")+1==wrapper_events.size(),"nested callback cannot steal final ownership");
  reset();choose_state(9,201);
  std::thread other([]{noclip_physics_update(1);});other.join();
  check(writes==0 && wallplant_handoff().ticket.selected,"foreign thread cannot take local ticket");
@@ -267,24 +267,24 @@ void run(){
         "native physics and callback precede bounded hold processing");
   for(const char* name:{"noclip_apply_velocity","trainer_apply_jump_scale","trainer_push_speed","arcade_air_apply",
       "apply_push_velocity","apply_plugin_velocity","trainer_pump_power","trainer_air_gravity","trainer_revert_boost","trainer_transition","apply_input_air_motion","apply_input_resistance"})
-   check(find(name)==events.size(),"active owner prevents competing SDK velocity writers");
-  events.clear();release_hold=true;noclip_physics_update(1);
-  check(native_calls==2&&hold_releases==1&&find("hold_release")+1==events.size(),"single hold release is last after unchanged native update");
-  events.clear();noclip_physics_update(1);
-  check(native_calls==3&&hold_releases==1&&find("arcade_air_apply")<events.size(),
+   check(find(name)==wrapper_events.size(),"active owner prevents competing SDK velocity writers");
+  wrapper_events.clear();release_hold=true;noclip_physics_update(1);
+  check(native_calls==2&&hold_releases==1&&find("hold_release")+1==wrapper_events.size(),"single hold release is last after unchanged native update");
+  wrapper_events.clear();noclip_physics_update(1);
+  check(native_calls==3&&hold_releases==1&&find("arcade_air_apply")<wrapper_events.size(),
         "released owner returns to ordinary writers without replaying release");
  }
  {
   reset();wallplant_hold_core.store(1);noclip_physics_update(2);
-  check(native_calls==1&&find("arcade_air_apply")<events.size()&&find("hold_step")==events.size(),
+  check(native_calls==1&&find("arcade_air_apply")<wrapper_events.size()&&find("hold_step")==wrapper_events.size(),
         "foreign core retains ordinary physics and cannot process another owner's hold");
   check(wallplant_hold_core.load()==1,"foreign core leaves hold ownership intact");
  }
  {
   reset();wallplant_hold_core.store(1);reenter=true;noclip_physics_update(1);
   check(native_calls==2&&writes==0&&hold_releases==0,"reentrant native physics cannot create an entry or early release");
-  release_hold=true;events.clear();noclip_physics_update(1);
-  check(hold_releases==1&&find("hold_release")+1==events.size(),"reentry history cannot duplicate final release");
+  release_hold=true;wrapper_events.clear();noclip_physics_update(1);
+  check(hold_releases==1&&find("hold_release")+1==wrapper_events.size(),"reentry history cannot duplicate final release");
  }
  {
   reset();choose_state(9,201);begin_hold_on_write=true;noclip_physics_update(1);

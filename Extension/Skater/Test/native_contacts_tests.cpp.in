@@ -76,8 +76,8 @@ namespace s=game::build::v20260929::skater_state;
 namespace m=game::build::v20260929::skater_movement;
 namespace p=game::build::v20260929::physics_bodies;
 namespace r=game::build::v20260929::rigid_bodies;
-constexpr std::uintptr_t holder=0x600000,board=0x610000,bodies=0x620000,provider=0x630000;
-constexpr std::uintptr_t owners=0x640000,records=0x650000,world=0x700000,state=0x710000;
+constexpr std::uintptr_t holder=0x600000,board=0x610000,bodies=0x620000,fixture_provider=0x630000;
+constexpr std::uintptr_t owners=0x640000,records=0x650000,fixture_world=0x700000,fixture_state=0x710000;
 unsigned checks{},invalidations{},publications{};std::uint64_t watched{};
 void check(bool value,const char* why) {++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
 void receive(std::uint64_t token,const service::Snapshot& value) noexcept {
@@ -135,34 +135,34 @@ void fixture() {
     put(test_io::owner.core+s::board_holder_offset,holder);put(holder+s::board_physics_offset,board);
     put(board,base+s::board_physics_vtable);put(board+s::physics_bodies_offset,bodies);
     put(bodies,std::uint32_t{s::board_body_count});put(bodies+s::body_owner_offset,board);
-    put(board+c::board_provider,provider);put(provider,base+c::provider_vtable);
+    put(board+c::board_provider,fixture_provider);put(fixture_provider,base+c::provider_vtable);
     put(base+c::provider_vtable+c::provider_getter_slot,base+c::provider_getter);
-    put(provider+c::provider_owners,std::array<std::uintptr_t,2>{owners,owners+c::provider_owner_size});
+    put(fixture_provider+c::provider_owners,std::array<std::uintptr_t,2>{owners,owners+c::provider_owner_size});
     put(owners,board);put(owners+c::provider_contacts,std::array<std::uintptr_t,2>{records,records+c::record_size});
     put(test_io::owner.context+game::build::v20260929::arcade_native_probe::selected_state,std::uint32_t{100});
     put(test_io::owner.context+m::context_velocity,service::Vec{3,0,0});
     put(records+c::normal,service::Vec{0,1,0});put(records+c::point,service::Vec{1,2,3});
-    put(records+c::bone,std::uint32_t{0});put(records+c::shape,body_hit_identity::NativeHandle{world,2,3});
+    put(records+c::bone,std::uint32_t{0});put(records+c::shape,body_hit_identity::NativeHandle{fixture_world,2,3});
     put(records+game::build::v20260929::contact_material::packed_other,std::uint32_t{12});
     put(records+c::own_collidable,std::uintptr_t{0});put(records+c::other_collidable,std::uintptr_t{0});
-    put(records+c::fallback_kind,std::uint32_t{1});put(world+p::store_offset,state);
-    put(state+r::shape_allocated_bits,std::uintptr_t{0x720000});put(0x720000,std::uint8_t{4});
-    put(state+r::shape_generations,std::uintptr_t{0x721000});put(0x721002,std::uint8_t{3});
-    put(state+r::allocated_bits,std::uintptr_t{0x722000});put(0x722000,std::uint8_t{16});
-    put(state+r::body_capacity,std::uint32_t{16});
-    put(world+r::world_body_generations,std::uintptr_t{0x723000});put(0x723010,std::uint32_t{5});
-    put(state+r::shape_body_indices,std::uintptr_t{0x724000});put(0x724008,std::uint32_t{4});
-    put(state+r::dynamic_bits,std::uintptr_t{0x725000});put(0x725000,std::uint8_t{0});
-    put(state+c::keyframed_bits,std::uintptr_t{0x726000});put(0x726000,std::uint8_t{0});
-    put(state+r::shape_categories,std::uintptr_t{0x727000});put(0x727008,std::uint32_t{32});
+    put(records+c::fallback_kind,std::uint32_t{1});put(fixture_world+p::store_offset,fixture_state);
+    put(fixture_state+r::shape_allocated_bits,std::uintptr_t{0x720000});put(0x720000,std::uint8_t{4});
+    put(fixture_state+r::shape_generations,std::uintptr_t{0x721000});put(0x721002,std::uint8_t{3});
+    put(fixture_state+r::allocated_bits,std::uintptr_t{0x722000});put(0x722000,std::uint8_t{16});
+    put(fixture_state+r::body_capacity,std::uint32_t{16});
+    put(fixture_world+r::world_body_generations,std::uintptr_t{0x723000});put(0x723010,std::uint32_t{5});
+    put(fixture_state+r::shape_body_indices,std::uintptr_t{0x724000});put(0x724008,std::uint32_t{4});
+    put(fixture_state+r::dynamic_bits,std::uintptr_t{0x725000});put(0x725000,std::uint8_t{0});
+    put(fixture_state+c::keyframed_bits,std::uintptr_t{0x726000});put(0x726000,std::uint8_t{0});
+    put(fixture_state+r::shape_categories,std::uintptr_t{0x727000});put(0x727008,std::uint32_t{32});
 }
 void owner_fixture() {
     namespace po=game::build::v20260929::physics_owner;
-    test_io::put(state+p::body_owner_offset,std::uintptr_t{0x730000});
-    test_io::put(state+p::owner_kind_offset,std::uintptr_t{0x731000});
-    test_io::put(state+p::owner_value_offset,std::uintptr_t{0x732000});
-    test_io::put(world+po::generations_begin,std::uintptr_t{0x733000});
-    test_io::put(world+po::generations_end,std::uintptr_t{0x733040});
+    test_io::put(fixture_state+p::body_owner_offset,std::uintptr_t{0x730000});
+    test_io::put(fixture_state+p::owner_kind_offset,std::uintptr_t{0x731000});
+    test_io::put(fixture_state+p::owner_value_offset,std::uintptr_t{0x732000});
+    test_io::put(fixture_world+po::generations_begin,std::uintptr_t{0x733000});
+    test_io::put(fixture_world+po::generations_end,std::uintptr_t{0x733040});
     test_io::put(0x730008,std::uint32_t{7});test_io::put(0x73301c,std::uint32_t{9});
     test_io::put(0x731000,std::uint8_t{128});test_io::put(0x732038,std::uint64_t{0x123456780000});
 }
@@ -176,9 +176,9 @@ void material_checks(std::uint64_t subscription) {
     constexpr std::uintptr_t grid=0x800000,data=0x810000,index=0x820000,properties=0x830000,
         list=0x840000,reference=0x850000,object=0x860000,enumeration=0x870000,name=0x880000;
     fixture();
-    put(base+rc::game_context_global,world);put(owner.entity+cm::entity_world,world);
+    put(base+rc::game_context_global,fixture_world);put(owner.entity+cm::entity_world,fixture_world);
     put(base+v::materials_offset,std::uint32_t{0x1000});
-    put(world+0x1000+v::materials_ready,std::uint8_t{1});put(world+0x1000+v::materials_grid,grid);
+    put(fixture_world+0x1000+v::materials_ready,std::uint8_t{1});put(fixture_world+0x1000+v::materials_grid,grid);
     put(grid+v::grid_data,data|std::uintptr_t{4});
     put(data+v::grid_index_table,index);put(index-4,std::uint32_t{2});
     put(index,std::uint32_t{1});put(index+4,std::uint32_t{0});
@@ -257,11 +257,11 @@ void query_owner_checks(bool components) {
     namespace e=game::build::v20260929::engine;
     const auto saved=test_io::bytes;const auto original_owner=test_io::owner;
     owner_fixture();
-    const surface_probe::Shape shape{world,2,3};
+    const surface_probe::Shape shape{fixture_world,2,3};
     surface_probe::OwnerStamp stamp{};
     const auto empty=surface_probe::OwnerStamp{};
     check(service::detail::static_world_owner(shape,stamp) && stamp.kind==0 &&
-        stamp.index==7 && stamp.generation==9 && stamp.body==surface_probe::Shape{world,4,5},
+        stamp.index==7 && stamp.generation==9 && stamp.body==surface_probe::Shape{fixture_world,4,5},
         "query carries complete non-ECS owner incarnation");
     put(0x731000,std::uint8_t{0});
     check(service::detail::static_world_owner(shape,stamp) && stamp.kind==1,
@@ -296,8 +296,8 @@ void query_owner_checks(bool components) {
     put(test_io::owner.entity+po::entity_collection,collection);
     put(component+po::component_slot,std::uint8_t{2});
     put(collection+po::collection_entries+2*po::collection_entry_size,component);
-    put(component+po::component_world,world);
-    put(component+po::component_owner_handle,surface_probe::Shape{world,7,9});
+    put(component+po::component_world,fixture_world);
+    put(component+po::component_owner_handle,surface_probe::Shape{fixture_world,7,9});
     check(service::detail::local_component_owner(shape,test_io::owner.entity,stamp)==components,
         "local exclusion requires the separate component fingerprint capability");
     if(components) {
@@ -373,7 +373,7 @@ int main(int argc,char** argv) {
         "original completed native transaction");
     check(value.contacts[0].identity_valid && value.contacts[0].static_body &&
         value.contacts[0].categories_known && value.contacts[0].categories==32 &&
-        value.contacts[0].body==body_hit_identity::NativeHandle{world,4,5},"authenticated allocated body, generation, mobility and category");
+        value.contacts[0].body==body_hit_identity::NativeHandle{fixture_world,4,5},"authenticated allocated body, generation, mobility and category");
     check(invalidations==1 && publications==1,"invalidation precedes completion");
     auto observed=service::sample(passive,test_io::owner,1000);
     check(observed.known && observed.publication==value.serial && observed.count==1 &&
