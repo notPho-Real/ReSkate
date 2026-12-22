@@ -115,7 +115,8 @@ void one_journal_and_boundaries() {
         vertical = vertical || event.token.source == InputSource::direction;
         trigger = trigger || event.token.source == InputSource::triggers;
     }
-    check(button && vertical && trigger && InputHistory::capacity == 100, "all action families share one100-entry event/consumption domain");
+    static_assert(InputHistory::capacity == 100, "the shared input journal must have 100 entries");
+    check(button && vertical && trigger, "all action families share one event/consumption domain");
     for (unsigned boundary = 0; boundary < 5; ++boundary) {
         Harness test; test.poll(0); test.poll(17, {0x1000});
         if (boundary == 0) test.admission.gameplay = false;

@@ -139,20 +139,20 @@ void dedicated_slots_and_boundaries() {
     rail.poll(1091,{},air,rail_sink.adapter());
     check(rail.pending_rail().action == InputAction::none,"extra-grind expiry cannot be renewed by continued polling");
     for (unsigned boundary = 0; boundary < 3; ++boundary) {
-        UnifiedInput test; Receiver pending; InputEnvironment air{InputContext::air,true};
-        if (boundary == 2) air.native_context = {true,true,{1,1,1},1,0,false};
-        test.poll(0,{},air,pending.adapter());
-        if (boundary == 2) { air.native_context.physics_step = 2; air.native_context.sampled_at = 10; }
-        test.poll(10,{0,-25000},air,pending.adapter());
-        if (boundary == 2) { air.native_context.physics_step = 3; air.native_context.sampled_at = 20; }
-        test.poll(20,{0x6000,-25000},air,pending.adapter());
-        if (boundary == 0) air.gameplay = false;
-        if (boundary == 2) air.native_context = {true,true,{2,2,2},4,30,false};
+        UnifiedInput test; Receiver pending; InputEnvironment boundary_air{InputContext::air,true};
+        if (boundary == 2) boundary_air.native_context = {true,true,{1,1,1},1,0,false};
+        test.poll(0,{},boundary_air,pending.adapter());
+        if (boundary == 2) { boundary_air.native_context.physics_step = 2; boundary_air.native_context.sampled_at = 10; }
+        test.poll(10,{0,-25000},boundary_air,pending.adapter());
+        if (boundary == 2) { boundary_air.native_context.physics_step = 3; boundary_air.native_context.sampled_at = 20; }
+        test.poll(20,{0x6000,-25000},boundary_air,pending.adapter());
+        if (boundary == 0) boundary_air.gameplay = false;
+        if (boundary == 2) boundary_air.native_context = {true,true,{2,2,2},4,30,false};
         pending.requests.clear();
-        test.poll(30,{static_cast<std::uint16_t>(boundary == 1 ? 0x6010 : 0x6000),-25000},air,pending.adapter());
-        air.gameplay = true;
-        if (boundary == 2) { air.native_context.physics_step = 5; air.native_context.sampled_at = 40; }
-        test.poll(40,{0x6000,-25000},air,pending.adapter());
+        test.poll(30,{static_cast<std::uint16_t>(boundary == 1 ? 0x6010 : 0x6000),-25000},boundary_air,pending.adapter());
+        boundary_air.gameplay = true;
+        if (boundary == 2) { boundary_air.native_context.physics_step = 5; boundary_air.native_context.sampled_at = 40; }
+        test.poll(40,{0x6000,-25000},boundary_air,pending.adapter());
         check(pending.requests.empty(),"owner/menu/gameplay boundary clears installed work and baselines held-through faces");
     }
     ArcadeInput arcade; arcade.enable(true);

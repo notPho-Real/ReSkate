@@ -298,11 +298,11 @@ int main() {
     // A prior positive Lip read cannot be rebound to a new contact/action
     // generation merely because the owner and numeric rail state recur.
     for(unsigned fault=0;fault<5;++fault){
-        Memory memory;memory.put(memory.owner.context+0x1414,std::uint32_t{401});
-        const auto observation=memory.sample();
+        Memory lip_memory;lip_memory.put(lip_memory.owner.context+0x1414,std::uint32_t{401});
+        const auto observation=lip_memory.sample();
         NativeInputState physics;NativeRequestSample sample{};
         sample.valid=true;sample.state=401;sample.crouch_mode=1;
-        NativeInputOwner owner{memory.owner.base,memory.owner.entity,memory.owner.core,memory.owner.context,memory.owner.rig};
+        NativeInputOwner owner{lip_memory.owner.base,lip_memory.owner.entity,lip_memory.owner.core,lip_memory.owner.context,lip_memory.owner.rig};
         auto frame=physics.observe(100,owner,sample,{true,-1});
         ArcadeInput facade(true);facade.enable(true);
         facade.publish_native_context(frame);facade.publish_authority(100,frame.owner_generation,1,true);

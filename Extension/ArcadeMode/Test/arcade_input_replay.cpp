@@ -32,7 +32,7 @@ std::vector<tested::PreparedGesture> catalog() {
         result.emplace_back(static_cast<std::uint8_t>(id), nollie, GestureContext::ground,
             std::vector<AuthoredStickStep>{{0, 0, setup}, {18, x, 28000}, {21, 0, 0}, {24, 0, 0}});
     }
-    result.emplace_back(1, false, GestureContext::from_grind,
+    result.emplace_back(std::uint8_t{1}, false, GestureContext::from_grind,
         std::vector<AuthoredStickStep>{{0, 0, -32767}, {18, 0, 32767}, {21, 0, 0}, {24, 0, 0}});
     return result;
 }
@@ -115,7 +115,7 @@ int main() {
             std::vector<Frame> frames;
             for (unsigned now = 0; now < 2000; now += step) {
                 Frame f; f.now = now;
-                if (scenario == 0) { f.y = now >= 100 && now < 1200 ? 25000 : 0; f.speed = now < 500 ? 0 : 8; }
+                if (scenario == 0) { f.y = now >= 100 && now < 1200 ? 25000 : 0; f.speed = now < 500 ? 0.0f : 8.0f; }
                 if (scenario == 1) { f.buttons = now >= 100 && now < 500 ? 0x1000 : 0; if (now >= 500 && now < 1200) f.pose = SkatePose::air; }
                 if (scenario >= 2 && scenario <= 7) {
                     f.pose = now >= 400 && now < 1400 ? SkatePose::air : SkatePose::riding;

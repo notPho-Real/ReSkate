@@ -7,6 +7,11 @@
 using namespace dingosdk::arcade_mode;
 namespace {
 void require(bool good,const char* message){if(!good){std::cerr<<message<<'\n';std::exit(1);}}
+const TrickDefinition& required_trick(ArcadeTrick id) {
+    if(const auto* definition=trick_definition(id))return *definition;
+    std::cerr<<"missing required trick definition "<<static_cast<unsigned>(id)<<'\n';
+    std::exit(1);
+}
 std::string label(std::uint32_t button){return button==0x1000?"A":button==0x4000?"X":button==0x2000?"B":button==0x8000?"Y":"other";}
 }
 #include "arcade_evidence_tests.inl"
@@ -70,11 +75,11 @@ int main() {
     }
     for(const auto title:{"ID_SKATEPEDIA_FRONTFOOTIMPOSSIBLE_UNDERFLIP","ID_SKATEPEDIA_NOLLIE_BACKFOOTIMPOSSIBLE_UNDERFLIP"})
         require(!trickpedia::native_card_binding(title).trick,"underflip cannot borrow ordinary Impossible inputs");
-    const auto* triple=trick_definition(ArcadeTrick::triple_kickflip);
-    require(triple && triple->binding_count==2 && triple->bindings[1].pattern==BindingPattern::held_repeat &&
-        triple->bindings[1].direction==TrickDirection::none && triple->bindings[1].presses==3,
+    const auto& triple=required_trick(ArcadeTrick::triple_kickflip);
+    require(triple.binding_count==2 && triple.bindings[1].pattern==BindingPattern::held_repeat &&
+        triple.bindings[1].direction==TrickDirection::none && triple.bindings[1].presses==3,
         "Triple Kickflip exposes the neutral third-X binding");
-    const auto neutral_triple=trickpedia::diagram(*triple,triple->bindings[1]);
+    const auto neutral_triple=trickpedia::diagram(triple,triple.bindings[1]);
     unsigned presses{},releases{},directions{};
     for(const auto& step:neutral_triple.steps) {
         if(step.kind==StepKind::press && step.buttons==0x4000)++presses;
@@ -84,7 +89,7 @@ int main() {
     require(!neutral_triple.proposed && presses==3 && releases==2 && !directions &&
         neutral_triple.window_ms==InputTiming::extra_press_ms &&
         neutral_triple.condition.find("third X before the double catches")!=std::string::npos &&
-        trick_status(*triple)==TrickStatus::experimental,
+        trick_status(triple)==TrickStatus::experimental,
         "neutral triple guide shows three physical presses and the owned-double condition without native acceptance");
     for(const auto id:{ArcadeTrick::triple_kickflip,ArcadeTrick::triple_heelflip}) {
         const auto* definition=trick_definition(id);
@@ -93,11 +98,11 @@ int main() {
             definition->evidence.trials.empty(),
             "implemented triples explain the native acceptance gap without inventing native trials");
     }
-    const auto* laser=trick_definition(ArcadeTrick::heelflip_360);
-    require(laser && laser->name=="Laserflip" && trick_name(laser->id)=="Laserflip" &&
-        laser->key=="heelflip_360" && native_flip_id(laser->id,false)==14 && native_flip_id(laser->id,true)==27,
+    const auto& laser=required_trick(ArcadeTrick::heelflip_360);
+    require(laser.name=="Laserflip" && trick_name(laser.id)=="Laserflip" &&
+        laser.key=="heelflip_360" && native_flip_id(laser.id,false)==14 && native_flip_id(laser.id,true)==27,
         "native Laserflip identity names HUD and guide without changing serialized semantic or native routing");
-    require(select_named_trick(TrickFamily::flip,TrickDirection::down_right,2)==laser->id,
+    require(select_named_trick(TrickFamily::flip,TrickDirection::down_right,2)==laser.id,
         "Laserflip retains the existing repeated directional binding");
     for(bool full_turn:{false,true})for(bool nollie:{false,true}) {
         const auto binding=trickpedia::native_card_binding(full_turn?
@@ -217,9 +222,9 @@ int main() {
     require(trick_status(proposed)==TrickStatus::planned && registry_handler_present(proposed),"proposed sequence became executable");
     require(manual_pair_trick(1,-1)==ArcadeTrick::manual && manual_pair_trick(-1,1)==ArcadeTrick::nose_manual,"manual registry binding");
     require(neutral_flip_trick()==ArcadeTrick::kickflip,"neutral production binding");
-    const auto* turn=trick_definition(ArcadeTrick::ground_half_turn);
-    require(turn && turn->executor==TrickExecutor::ground_turn,"executable ground turn missing");
-    const auto turn_diagram=trickpedia::diagram(*turn,turn->bindings[0]);
+    const auto& turn=required_trick(ArcadeTrick::ground_half_turn);
+    require(turn.executor==TrickExecutor::ground_turn,"executable ground turn missing");
+    const auto turn_diagram=trickpedia::diagram(turn,turn.bindings[0]);
     require(turn_diagram.window_ms==333 && turn_diagram.steps.back().buttons==(1u<<9) &&
         turn_diagram.steps.front().direction==TrickDirection::down,"ground turn guide differs from recognizer descriptor");
     const auto* boneless=trick_definition(ArcadeTrick::boneless);
@@ -284,14 +289,14 @@ int main() {
         "Nollie card distinguishes tap selection from held Pressure without inventing a supported Pressure launch");
     const auto trigger_label=[](std::uint32_t b){return b==TrickControls::trigger_mask(0)?std::string("LT"):
         b==TrickControls::trigger_mask(1)?std::string("RT"):label(b);};
-    const auto* revert=trick_definition(ArcadeTrick::revert);
-    require(revert&&revert->executor==TrickExecutor::native_revert&&revert->bindings[0].context==BindingContext::qualified_vert_landing,
+    const auto& revert=required_trick(ArcadeTrick::revert);
+    require(revert.executor==TrickExecutor::native_revert&&revert.bindings[0].context==BindingContext::qualified_vert_landing,
         "Revert keeps its exact native identity while its display binding requires a qualified vert landing");
-    const auto revert_diagram=trickpedia::diagram(*revert,revert->bindings[0]);
+    const auto revert_diagram=trickpedia::diagram(revert,revert.bindings[0]);
     require(revert_diagram.condition.starts_with("Landing from a qualified vert air")&&
         revert_diagram.condition.find("also during an admitted manual")==std::string::npos,
         "Revert diagram cannot advertise ordinary ground or Manual admission");
-    const auto revert_guidance=trickpedia::native_card_guidance(*revert,trigger_label);
+    const auto revert_guidance=trickpedia::native_card_guidance(revert,trigger_label);
     require(revert_guidance.inputs[1]=="Press LT or RT at touchdown from a qualified vert air."&&
         revert_guidance.inputs.back().find("RT selects Switch")!=std::string::npos&&
         revert_guidance.inputs.back().find("RT requests Pivot / Nose Pivot")!=std::string::npos,

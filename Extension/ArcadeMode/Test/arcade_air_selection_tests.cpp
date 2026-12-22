@@ -82,7 +82,7 @@ bool selected(const Request& request,ArcadeTrick trick,float speed,unsigned slac
     if constexpr (requires { request.air.trick; })
         return request.air.trick==trick && request.air.authored_speed==speed && request.air.trick_slack==slack &&
             request.air.extra && request.air.use_current && request.air.query_ms()==300;
-    return false;
+    else return false;
 }
 template<class Request>
 bool grab_selection(const Request& request,ArcadeTrick trick,float speed,unsigned percent,bool force) {
@@ -90,7 +90,7 @@ bool grab_selection(const Request& request,ArcadeTrick trick,float speed,unsigne
         return request.air.trick==trick && request.air.authored_speed==speed &&
             request.air.minimum_percent==percent && request.air.force_init==force &&
             request.air.extra && !request.air.use_current && request.air.release_mask()==0x2000;
-    return false;
+    else return false;
 }
 void extra_row_predicates() {
     const int codes[]{4,8,6,2,7,9,1,3};

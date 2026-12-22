@@ -39,18 +39,19 @@ void camera_controls(SkateMenu& menu, const Model& model, const CallbacksV3& cal
     if (toggle_row(menu, "Freecam", "Detach the camera and explore.", flight,
             debug.available && debug.camera_available && callbacks.queue_debug))
         debug_request(menu, callbacks, {DebugAction::set_free_camera, flight});
+    const auto queue_camera_command = callbacks.queue_console_command;
     bool freecam_controller = model.bindings.freecam_controller;
     if (toggle_row(menu, "Controller flies the freecam", "Block player input and use the controller for the Freecam.", freecam_controller,
-            model.bindings.available && callbacks.queue_debug)) {
+            model.bindings.available && callbacks.queue_debug && queue_camera_command != nullptr) && queue_camera_command) {
         std::array<char, 512> result{};
-        callbacks.queue_console_command(callbacks.user, freecam_controller ? "freecam_controller true" : "freecam_controller false", result.data(), result.size());
+        queue_camera_command(callbacks.user, freecam_controller ? "freecam_controller true" : "freecam_controller false", result.data(), result.size());
     }
     flight_speed_row(menu, model, callbacks, "Also used by Noclip. Set it before or while flying.");
     if (button_row(menu, "freecam-actions", {{"TELEPORT TO FREECAM",
-            debug.free_camera && debug.camera_position_valid && callbacks.queue_console_command != nullptr, false,
-            "Move the skater to where the freecam is."}}) == 0) {
+            debug.free_camera && debug.camera_position_valid && queue_camera_command != nullptr, false,
+            "Move the skater to where the freecam is."}}) == 0 && queue_camera_command) {
         std::array<char, 512> result{};
-        callbacks.queue_console_command(callbacks.user, "tp_to_freecam", result.data(), result.size());
+        queue_camera_command(callbacks.user, "tp_to_freecam", result.data(), result.size());
     }
     if (debug.free_camera) note("Close the menu to fly. WASD / Q E move; hold the right mouse button to look.");
     if (!debug.camera_available) warn(debug.camera_unavailable.c_str());
