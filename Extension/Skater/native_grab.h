@@ -1,5 +1,6 @@
 #pragma once
 #include "no_bail.h"
+#include "Engine/Game/Input/pad_output.h"
 #include "native_gesture_playback.h"
 #include "Engine/Game/Skater/grab_catalog.h"
 #include <array>
@@ -24,6 +25,8 @@ struct Request {
     std::int16_t direction{};
     unsigned presses{},form{},semantic{}; // Caller diagnostics only, never native selection.
     std::uint64_t released_sequence{},released_action{}; // Matching, already evaluated basic B in this flight.
+    std::uint64_t released_publication_at{}; // First physics row publishing the predecessor.
+    std::uint64_t published_prior_at{}; // Delayed B2 only. Exact evaluated_at already published for B1.
 };
 // An evaluated actor can outlive a short button press. Only the matching
 // controller request may consume this fact, never as permission to hold.
@@ -35,6 +38,7 @@ struct Delivery {
     unsigned profile{}; // One-based profile index, zero when unconfirmed.
 };
 Delivery delivery(std::uint64_t service) noexcept;
+bool initializing(std::uint64_t service,std::uint64_t sequence) noexcept;
 struct InputTrace {
     std::uint64_t ms{},origin_action{},current_action{};
     Request physical{};
@@ -47,7 +51,10 @@ void release_session(std::uint64_t service) noexcept;
 void tick(std::uint64_t service,bool permitted) noexcept;
 bool available(std::uint64_t service) noexcept;
 void cancel(std::uint64_t service) noexcept;
-void refresh(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,bool held,bool permitted) noexcept;
+// Only the original control service can corroborate uninterrupted B2.
+struct RefreshStep {std::uint64_t sequence{},step{},previous{};};
+void refresh(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,bool held,bool permitted,
+             const RefreshStep& proof={}) noexcept;
 bool request(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,
     const Request&,const Profile*,bool held) noexcept;
 bool fingerflip(std::uint64_t service,const NoBailSkater&,std::uint64_t episode,std::uint8_t,

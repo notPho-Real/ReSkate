@@ -264,6 +264,7 @@ unsigned requests{},cancellations{},refreshes{};
 const Profile* selected{};
 Request last_request{};
 Delivery evaluated{};
+std::uint64_t entering_sequence{};
 }
 std::uint64_t acquire_session() noexcept {if(owned)return 0;return owned=++next;}
 void release_session(std::uint64_t value) noexcept {
@@ -274,12 +275,15 @@ bool available(std::uint64_t value) noexcept {return value && value==owned && pe
 void cancel(std::uint64_t value) noexcept {
     if(value && value==owned){++cancellations;holding=false;selected=nullptr;}
 }
-void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,bool allowed) noexcept {
+void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,bool allowed,const RefreshStep&) noexcept {
     if(value && value==owned){++refreshes;holding=holding && held && allowed;}
 }
 bool request(std::uint64_t value,const NoBailSkater&,std::uint64_t,const Request& physical,const Profile* profile,bool held) noexcept {
     if(!available(value) || !profile)return false;
     ++requests;selected=profile;last_request=physical;holding=held;evaluated={};return true;
+}
+bool initializing(std::uint64_t value,std::uint64_t sequence) noexcept {
+    return available(value) && entering_sequence && entering_sequence==sequence;
 }
 Delivery delivery(std::uint64_t value) noexcept {return available(value)?evaluated:Delivery{};}
 bool blocks_flip(const NoBailSkater&) noexcept {return holding || withdrawing;}
@@ -2879,6 +2883,116 @@ void basic_grab_reentry_cases() {
         check(grab::cancellations==cancelled,"exit action can change while the owner remains airborne");
         ++f.contact_generation;fixture::step(160+timing.down);
         check(grab::cancellations>cancelled,"contact change cancels repeat grab");
+    }
+    program::cancel_all();
+}
+void pending_basic_grab_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace grab=skater_actions::grabs;
+    // AC164 scorev320: first loop initialized between B1 down and B2,
+    // B1 up at +320 ms, B2 down at +348 ms. The capture lacked an
+    // evaluation. Simulate both its arrival and absence.
+    for(unsigned hz:{30u,60u,120u})for(std::string_view fault:{"published","between","late","boundary","last_fresh","expired",
+        "absent","release","direction","start","back","trigger","contact","mode","action","air",
+        "before","clock","owner","profile","lineage","stale","disappear","short","over","uncorrelated",
+        "selection","flip_wait","substitute","old_contact","inclusive","exclusive"}) {
+        program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
+        auto& f=fixture::observed;
+        f.flip_id=-1;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        include_grab(def);def.rules[0].grab="basic_bs_grab";def.rules[0].pattern.window_ms=fault=="short"?6u:300u;
+        if(fault=="inclusive" || fault=="exclusive") {
+            def.rules[0].pattern.window_ms=9;
+            def.rules[0].pattern.inclusive_boundary=fault=="inclusive";
+        }
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("flight",def,100).empty(),"pending native grab setup");
+        const input::PadOutput held{0x2000};
+        program::observe(0,input::PadOutput{},100,true);fixture::step(110,hz);
+        const auto before=grab::requests;
+        program::observe(0,held,120,true);
+        const auto first=grab::last_request;
+        check(first.input_sequence && grab::requests==before+1,"one first hand");
+        ++f.action_generation;
+        for(unsigned ms=124;ms<440;ms+=4) {
+            if((ms-120)%32==0)fixture::step(ms,hz);
+            program::observe(0,held,ms,true);
+        }
+        grab::entering_sequence=first.input_sequence;
+        program::observe(0,input::PadOutput{},440,true);
+        fixture::step(447,hz);
+        if(fault=="between") {
+            grab::entering_sequence=0;
+            grab::evaluated={fixture::rider,first.generations,first.air_episode,first.input_sequence,463,1};
+        }
+        program::observe(0,held,468,true);
+        check(grab::requests==before+1,"second press cannot preempt an initialized first loop");
+        const auto press=program::press("flight",13,0,false,468);
+        check(press && press->sequence==first.input_sequence+2 && !program::press("flight",13,press->sequence,true,468),
+            "matched second press is consumed exactly once");
+        auto gap=held;
+        if(fault=="release")gap.buttons=0;
+        if(fault=="direction")gap.left_x=31500;
+        if(fault=="start")gap.buttons|=16;
+        if(fault=="back")gap.buttons|=32;
+        if(fault=="trigger")gap.left_trigger=255;
+        if(fault=="disappear")grab::entering_sequence=0;
+        if(fault=="uncorrelated")fixture::action_published=false;
+        program::observe(0,gap,fault=="clock"?467:472,true);
+        fixture::action_published=true;
+        grab::entering_sequence=0;
+        if(fault=="selection")++f.selection_generation;
+        if(fault=="flip_wait")++f.flip_wait_generation;
+        if(fault=="substitute")++f.selection_object;
+        if(fault=="old_contact") {
+            f.contacts=1;fixture::step(474,hz);
+            f.contacts=0;
+        }
+        if(fault=="contact")++f.contact_generation;
+        if(fault=="mode")++f.mode_generation;
+        if(fault=="action")++f.action_generation;
+        if(fault=="air")++f.airborne_episode;
+        const auto at=fault=="over"?619u:fault=="boundary"?618u:fault=="late"?530u:
+            fault=="last_fresh"?567u:fault=="expired"?568u:477u;
+        const auto evaluated_at=fault=="between"?463u:at-2;
+        if(fault!="absent")grab::evaluated={fixture::rider,first.generations,first.air_episode,first.input_sequence,evaluated_at,1};
+        if(fault=="owner")grab::evaluated.owner={};
+        if(fault=="profile")++grab::evaluated.profile;
+        if(fault=="lineage")++grab::evaluated.lineage.action;
+        if(fault=="before")grab::evaluated.evaluated_at=119;
+        const auto cursor=program::steps("flight",std::nullopt,472);
+        if(fault=="clock") {
+            check(!cursor && grab::requests==before+1,"clock reversal retires the entire pending lease");
+            continue;
+        }
+        check(bool(cursor),"pending first sample cursor");
+        if(!cursor)return;
+        fixture::step(at,hz);
+        if(fault=="stale")--grab::evaluated.evaluated_at;
+        program::observe(0,fault=="release"?gap:held,at,true);
+        const bool accepted=fault=="published" || fault=="late" || fault=="between" || fault=="last_fresh" || fault=="inclusive";
+        if(grab::requests!=before+1+unsigned(accepted))std::cerr<<fault<<' '<<hz<<'\n';
+        check(grab::requests==before+1+unsigned(accepted),"deferred grab accepts only owned, timely, evaluated releases");
+        if(accepted) {
+            const auto request=grab::last_request;
+            check(request.physical_pressed_at==468 && request.recognized_at==at && request.released_publication_at==at &&
+                request.input_sequence==first.input_sequence+2 && request.released_sequence==first.input_sequence &&
+                request.released_action==first.generations.action && request.published_prior_at==evaluated_at,
+                "second request preserves original clock, claim and first publication");
+            fixture::step(at+7,hz);
+            evaluate_grab(at+9);
+            fixture::step(at+15,hz);
+            const auto record=program::steps("flight",cursor->cursor,at+16);
+            check(record && record->count==3 && record->rows[0].air_grab_sequence==first.input_sequence &&
+                 !record->rows[1].air_grab_sequence && record->rows[2].air_grab_sequence==request.input_sequence,
+                 "two independent acknowledgements separated by a real evaluation gap");
+        }
+        program::observe(0,fault=="release"?gap:held,at+20,true);
+        check(grab::requests==before+1+unsigned(accepted),"holding cannot reclaim a waiting physical press");
     }
     program::cancel_all();
 }
@@ -10141,6 +10255,7 @@ int main(){
     lip_sweep_cases();
     steep_landing_pitch_cases();
     basic_grab_reentry_cases();
+    pending_basic_grab_cases();
     released_grab_turn_cases();
     grabbed_landing_pitch_cases();
     air_motion_cases();

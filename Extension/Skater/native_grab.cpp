@@ -109,6 +109,8 @@ struct Session {
     OwnershipObservation last_invalid{};
     unsigned other_actor_reports{};
     unsigned state_recheck_reports{};
+    bool repeat_can_pause{},live_zero{},live_201{};
+    std::uint64_t paused_step{};
     unsigned footer_observation{0xffu};
 } session;
 Delivery evaluated_grab{};
@@ -197,6 +199,55 @@ void enqueue(Event event) noexcept {
     if (event_count<events.size()) events[event_count++]=event;
     else ++lost_events;
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+// Observation only, under the same mutex as the lease. Each accepted
+// basic-B repeat can emit at most six rows. Never infer a clear from END.
+enum class RepeatStage : unsigned { authorize, neutral, hand, init, advance, eval, withdrawn };
+struct RepeatRow {
+    RepeatStage stage{};
+    std::uint64_t ordinal{},ms{},serial_id{},owner_generation{},episode{},departure{},sequence{},prior{},pressed_at{};
+    std::uint64_t neutral_at{},advanced_at{};
+    std::uintptr_t actor{};
+    unsigned hands{};
+};
+struct RepeatWatch {
+    std::uint64_t serial_id{},sequence{},prior{},pressed_at{},neutral_at{};
+    unsigned seen{};
+} repeat_watch;
+std::array<RepeatRow,32> repeat_rows{};
+std::uint64_t repeat_ordinal{};
+unsigned repeat_count{},repeat_lost{};
+void trace_repeat(RepeatStage stage,std::uint64_t now,unsigned hands=0,
+                  std::uintptr_t actor=0,std::uint64_t advanced_at=0) noexcept {
+    auto& watch=repeat_watch;
+    if(!watch.serial_id || watch.serial_id!=session.serial || watch.sequence!=session.input_sequence)return;
+    if(stage==RepeatStage::neutral)watch.neutral_at=now;
+    const unsigned bit=1u<<static_cast<unsigned>(stage);
+    if((watch.seen & bit)!=0)return;
+    watch.seen|=bit;
+    ++repeat_ordinal;
+    if(repeat_count==repeat_rows.size()){++repeat_lost;return;}
+    repeat_rows[repeat_count++]={stage,repeat_ordinal,now,session.serial,session.lineage.owner,session.episode,session.air.departure,
+        session.input_sequence,watch.prior,watch.pressed_at,watch.neutral_at,advanced_at,actor,hands};
+}
+void flush_repeats() noexcept {
+    std::array<RepeatRow,32> pending{};
+    unsigned count{},lost{};
+    {
+        std::lock_guard lock(mutex);
+        pending=repeat_rows;count=repeat_count;lost=repeat_lost;repeat_count=repeat_lost=0;
+    }
+    constexpr std::array names{"authorize","neutral","hand","init","advance","eval","withdrawn"};
+    for(unsigned i=0;i<count;++i) {
+        const auto& row=pending[i];
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE NATIVE GRAB REPEAT: stage={} n={} ms={} serial={} owner={} episode={} departure={} seq={} prior={} pressed_at={} neutral_at={} native_hands={} actor={} advanced_at={}",
+            names[static_cast<unsigned>(row.stage)],row.ordinal,row.ms,row.serial_id,row.owner_generation,row.episode,row.departure,
+            row.sequence,row.prior,row.pressed_at,row.neutral_at,row.hands,row.actor,row.advanced_at);
+    }
+    if(lost)logging::log(logging::Level::warning,logging::Channel::skater,"ARCADE NATIVE GRAB EVIDENCE LOST: count={} trace=repeat.",lost);
+}
+#endif
 void flush_events() noexcept {
     std::array<Event,32> pending{};unsigned count{},lost{};
     {std::lock_guard lock(mutex);pending=events;count=event_count;lost=lost_events;event_count=lost_events=0;}
@@ -263,6 +314,8 @@ bool airborne(OwnershipObservation* observation=nullptr) noexcept {
         observation->state_rechecked=current.rechecked;
         observation->recheck_owner_verified=current.owner_verified;
     }
+    session.live_zero=current.rechecked && current.readable && current.owner_verified && !current.state;
+    session.live_201=current.known() && current.state==201;
     if(current.rechecked && session.state_recheck_reports<8) {
         ++session.state_recheck_reports;
         Event event{};event.serial=session.serial;event.episode=session.episode;
@@ -353,6 +406,7 @@ void retire(const char* reason) noexcept {
     restore();session={};active.store(false);
 }
 bool valid() noexcept {
+    if(session.paused_step)return false;
     OwnershipObservation observation{};
     if (!gameplay_allowed.load()) observation.validity_failure=1;
     else if (!assets_ready.load()) observation.validity_failure=2;
@@ -439,6 +493,8 @@ void acknowledge(std::uint64_t now) noexcept {
     // needs its own initialization/advancement receipt while B remains held;
     // the first actor's acknowledgment is not evidence for that second actor.
     const auto* selected=session.lease.selected();if (!selected) return;
+    // A newly advanced actor cannot revive an expired, unconfirmed request.
+    if(session.input_sequence && !session.reported && !session.lease.intent(now))return;
     bool grabbing{};
     const auto grabbing_at=address(4);
     if (!grabbing_at || !read(grabbing_at,grabbing)) return;
@@ -461,6 +517,9 @@ void acknowledge(std::uint64_t now) noexcept {
                session.air.number==session.episode && !evaluated_grab.sequence) {
                 evaluated_service=active_session.load();
                 evaluated_grab={session.owner,session.lineage,session.air,session.input_sequence,now,profile->actor_index+1};
+#if defined(DINGOSDK_DEV_TOOLS)
+                trace_repeat(RepeatStage::eval,now,0,a.object,a.advanced_at);
+#endif
             }
             if(exit_observation.serial==session.serial && one_footer==exit_observation.footer)
                 exit_observation.entered=true;
@@ -527,6 +586,10 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
             read(actor+contract::actor_duration,duration) && std::isfinite(duration) && duration>0 && duration<10000) {
             const bool reported=session.actors[index].reported;
             session.actors[index]={actor,0,0,0,0,true,false,reported,occurrence};
+#if defined(DINGOSDK_DEV_TOOLS)
+            if(occurrence==repeat_watch.serial_id && actor_profile(static_cast<unsigned>(index))==find("basic_bs_grab"))
+                trace_repeat(RepeatStage::init,GetTickCount64(),0,actor);
+#endif
             if(const auto* profile=actor_profile(static_cast<unsigned>(index)))logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB INIT: serial={} episode={} detail={} actor={} actor_asset={} duration={}.",
                 occurrence,session.episode,profile->detail,actor,grab_actor_asset(static_cast<unsigned>(index)).name,duration);
@@ -577,6 +640,12 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
             auto& a=session.actors[index];
             if (a.initialized && a.object==actor) {
                 a.before=before;a.after=after;a.delta=delta;a.advanced_at=GetTickCount64();
+#if defined(DINGOSDK_DEV_TOOLS)
+                if(occurrence==repeat_watch.serial_id && a.initialized_serial==occurrence &&
+                   std::isfinite(before) && std::isfinite(after) && after>before &&
+                   actor_profile(static_cast<unsigned>(index))==find("basic_bs_grab"))
+                    trace_repeat(RepeatStage::advance,a.advanced_at,0,actor,a.advanced_at);
+#endif
                 if (!a.reported) acknowledge(a.advanced_at);
             } else if (!a.missing_initialization_reported) {
                 // A reused native actor may advance without an initialization
@@ -606,6 +675,9 @@ bool blocks_flip(const NoBailSkater& owner) noexcept {
 }
 static void maintain(bool gameplay) noexcept {
     flush_events();
+#if defined(DINGOSDK_DEV_TOOLS)
+    flush_repeats();
+#endif
     gameplay_allowed.store(gameplay);
     if (!gameplay) {cancel_impl();return;}
     if (!hooks_ready.load()) return;
@@ -647,10 +719,28 @@ static void maintain(bool gameplay) noexcept {
         if(!exit_current()) {exit_observation={};observing_exit.store(false);}
     }
 }
-static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool held,bool permitted) noexcept {
+static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool held,bool permitted,
+                         const RefreshStep& proof={}) noexcept {
     if (!active.load()) return;
     std::lock_guard lock(mutex);
-    session.lease.refresh(GetTickCount64(),held,permitted && owner==session.owner && episode && episode==session.episode && valid());
+    const auto paused=session.paused_step;
+    session.paused_step=0;
+    session.live_zero=session.live_201=false;
+    const bool current=permitted && owner==session.owner && episode && episode==session.episode && valid();
+    const auto now=GetTickCount64();
+    const bool held_repeat=held && proof.step && proof.sequence && proof.sequence==session.input_sequence &&
+        !session.reentry.waiting && !session.reported && !session.lease.acknowledged() &&
+        session.lease.physical_hold(now) && !session.finger.active() && session.lease.selected()==find("basic_bs_grab");
+    if(paused) {
+        if(!current || !session.live_201 || !held_repeat || proof.previous!=paused || proof.step!=paused+1) {
+            retire("repeat_discontinuity");return;
+        }
+    } else if(!current && session.live_zero && session.repeat_can_pause && held_repeat) {
+        // Stop the existing output. No renewal or acceptance until the next
+        // poll has both a fresh 201 read and the adjacent physics publication.
+        restore();session.paused_step=proof.step;session.repeat_can_pause=false;return;
+    }
+    session.lease.refresh(now,held,current);
     observe_footer_release(GetTickCount64());
     if (!session.lease.selected()) retire("refresh");
     else {refresh_foot_settings(GetTickCount64());refresh_finger_settings(GetTickCount64());}
@@ -669,22 +759,40 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     // Until the hand producer confirms neutral, the previous animation
     // cannot establish eligibility for a third request. Preserve the
     // pending press and its original deadline across any action change.
-    if (session.reentry.waiting) return false;
-    // A changed native action lineage needs the same independent grab-owner
-    // proof at dispatch too. Never borrow a retired flip selector as permission.
-    if (session.serial && physical.generations!=session.lineage &&
-        (!valid() || !session.lease.intent(GetTickCount64()) || !retarget_observation().eligible(session.lease.selected()))) return false;
+    if (session.reentry.waiting || session.paused_step) return false;
     const auto now=GetTickCount64();
     const bool repeat=physical.released_sequence!=0;
+    // A deferred repeat owns one physical clock. Publication and dispatch
+    // corroborate the predecessor but neither restarts the input deadline.
+    if(physical.published_prior_at || physical.released_publication_at) {
+        if(!repeat || !held || physical.physical_released_at || !physical.published_prior_at ||
+           physical.published_prior_at!=evaluated_grab.evaluated_at ||
+           physical.published_prior_at>physical.released_publication_at ||
+           physical.physical_pressed_at>physical.released_publication_at ||
+           physical.released_publication_at>physical.recognized_at || physical.recognized_at>now ||
+           now-physical.physical_pressed_at>=::dingosdk::input::PadOutputs::lifetime_ms)return false;
+    }
     if(repeat && (profile!=find("basic_bs_grab") || physical.released_sequence>=physical.input_sequence ||
        physical.air_episode.number!=episode || evaluated_service!=active_session.load() ||
        evaluated_grab.owner!=owner || evaluated_grab.sequence!=physical.released_sequence ||
        evaluated_grab.lineage!=Lineage{physical.generations.owner,physical.generations.contact,physical.released_action} ||
        evaluated_grab.air!=physical.air_episode ||
-       evaluated_grab.profile!=profile->actor_index+1 || evaluated_grab.evaluated_at>physical.physical_pressed_at ||
+       evaluated_grab.profile!=profile->actor_index+1 ||
+       (evaluated_grab.evaluated_at>physical.physical_pressed_at && !physical.published_prior_at) ||
        now<physical.physical_pressed_at || now-physical.physical_pressed_at>Lease::heartbeat_ms))return false;
+    // END can trail the next B edge. Only retire that exact released
+    // predecessor, before the ordinary retarget check sees the new action.
+    if(session.serial && repeat) {
+        if(!session.reported || session.block!=block || session.input_sequence!=physical.released_sequence ||
+           session.lineage!=evaluated_grab.lineage || session.air!=evaluated_grab.air ||
+           session.lease.selected()!=profile || !session.lease.awaiting_retirement(now) ||
+           session.lease.intent(now) || !valid())return false;
+        retire("repeat_release");
+    }
+    if(session.serial && physical.generations!=session.lineage &&
+       (!valid() || !session.lease.intent(now) || !retarget_observation().eligible(session.lease.selected())))return false;
     if (!session.serial) {session.owner=owner;session.block=block;session.episode=episode;}
-    session.reentry={repeat,false};
+    session.reentry={repeat,false};session.repeat_can_pause=repeat;
     if(repeat){restore();session.actors={};}
     session.serial=++serial;session.reported=false;session.caller_identity=physical.semantic;
     session.input_sequence=physical.input_sequence;evaluated_grab={};
@@ -703,6 +811,12 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     input::gameplay_options().release(foot_settings_owner);session.foot_settings_since=0;
     refresh_foot_settings(GetTickCount64());
     session.lineage=physical.generations;session.air=physical.air_episode;
+#if defined(DINGOSDK_DEV_TOOLS)
+    if(repeat) {
+        repeat_watch={session.serial,session.input_sequence,physical.released_sequence,physical.physical_pressed_at};
+        trace_repeat(RepeatStage::authorize,GetTickCount64());
+    }
+#endif
     active.store(true);
     enqueue({false,held,false,false,session.serial,episode,physical.semantic,profile->detail,physical});
     return true;
@@ -733,9 +847,20 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
         return result;
     }
     const auto observed=retarget_observation();
-    if(!session.reentry.resume(observed))return {};
+    const auto admission=session.reentry.resume(observed,session.lease,now);
+    if(admission==GrabReentry::Admission::released_before_start) {
+#if defined(DINGOSDK_DEV_TOOLS)
+        trace_repeat(RepeatStage::withdrawn,now);
+#endif
+        retire("released_before_repeat_hand");return {};
+    }
+    if(admission!=GrabReentry::Admission::deliver)return {};
     const bool changing=session.lease.changing_family();
     const auto result=session.lease.controls(observed,foot_settings_applied(now));
+#if defined(DINGOSDK_DEV_TOOLS)
+    // Producer's logical hand before the stance-dependent pad mapping.
+    if(result.hands)trace_repeat(RepeatStage::hand,now,result.hands);
+#endif
     if(changing && !session.lease.changing_family())
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB FAMILY CLEAR: serial={} episode={} family={} grabbing={} can_grab={} valid={} native_actor_acceptance=false.",
@@ -794,6 +919,9 @@ void before_transition(std::uintptr_t view,float delta) noexcept {
         if(!session.lease.intent(now)){retire("repeat_lease");return;}
         restore();
         session.reentry.transition(retarget_observation());
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(session.reentry.cleared)trace_repeat(RepeatStage::neutral,now);
+#endif
         return;
     }
     acknowledge(now);
@@ -844,6 +972,19 @@ bool start(std::uintptr_t base,Observers required) noexcept {
     if(!settings::native_boolean_read().attach(&finger_setting_read)) {rollback();return false;}
     hooks_ready.store(true);return true;
 }
+static bool initializing_impl(std::uint64_t sequence) noexcept {
+    std::lock_guard lock(mutex);
+    if(!active.load() || !session.serial || !sequence || session.input_sequence!=sequence ||
+       session.reentry.waiting || session.finger.active() || session.reported || session.lease.acknowledged() ||
+       session.lease.selected()!=find("basic_bs_grab") || !session.episode || session.air.number!=session.episode ||
+       !session.lease.intent(GetTickCount64()) || !valid())return false;
+    for(unsigned i=0;i<pose_actor_end;++i) {
+        const auto& a=session.actors[i];
+        if(a.initialized && a.initialized_serial==session.serial && actor_profile(i)==session.lease.selected() &&
+           a.object && actor_index(a.object)==static_cast<int>(i))return true;
+    }
+    return false;
+}
 static Delivery delivery_impl(std::uint64_t service) noexcept {
     std::lock_guard lock(mutex);
     return evaluated_service==service && gameplay_allowed.load() && assets_ready.load()?evaluated_grab:Delivery{};
@@ -869,9 +1010,10 @@ void cancel(std::uint64_t service) noexcept {
     std::lock_guard lock(session_mutex);
     if(service && service==active_session.load())cancel_impl();
 }
-void refresh(std::uint64_t service,const NoBailSkater& owner,std::uint64_t episode,bool held,bool permitted) noexcept {
+void refresh(std::uint64_t service,const NoBailSkater& owner,std::uint64_t episode,bool held,bool permitted,
+             const RefreshStep& proof) noexcept {
     std::lock_guard lock(session_mutex);
-    if(service && service==active_session.load())refresh_impl(owner,episode,held,permitted);
+    if(service && service==active_session.load())refresh_impl(owner,episode,held,permitted,proof);
 }
 bool request(std::uint64_t service,const NoBailSkater& owner,std::uint64_t episode,
         const Request& physical,const Profile* profile,bool held) noexcept {
@@ -886,6 +1028,10 @@ bool fingerflip(std::uint64_t service,const NoBailSkater& owner,std::uint64_t ep
 Control controls(std::uint64_t service,const NoBailSkater& owner,std::uint64_t episode,std::uint64_t tick) noexcept {
     std::lock_guard lock(session_mutex);
     return service && service==active_session.load()?controls_impl(owner,episode,tick):Control{};
+}
+bool initializing(std::uint64_t service,std::uint64_t sequence) noexcept {
+    std::lock_guard lock(session_mutex);
+    return service && service==active_session.load() && initializing_impl(sequence);
 }
 Delivery delivery(std::uint64_t service) noexcept {
     std::lock_guard lock(session_mutex);

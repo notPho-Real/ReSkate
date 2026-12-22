@@ -123,6 +123,10 @@ public:
     // Keep only its physical hold, without falsely acknowledging the old pose.
     void begin_transition() noexcept {transition_=true;footer_retained_=false;}
     bool acknowledged() const noexcept {return acknowledged_;}
+    bool awaiting_retirement(std::uint64_t now) const noexcept {
+        return selected_ && released_ && acknowledged_ && !transition_ && !retiring_ &&
+            !footer_retained_ && now>=refreshed_ && now-refreshed_<=heartbeat_ms;
+    }
     Control controls(const RetargetObservation& native,bool settings_applied) noexcept {
         if (!selected_) return {};
         if (retiring_) {

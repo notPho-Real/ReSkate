@@ -12,12 +12,19 @@ struct GrabReentry {
         return n.valid && !n.left && !n.right && !n.grabbing && !n.can_grab && n.family==0;
     }
     void transition(const RetargetObservation& n) noexcept { cleared=waiting && neutral(n); }
-    bool resume(const RetargetObservation& n) noexcept {
-        if(!waiting)return true;
+    enum class Admission { blocked, released_before_start, deliver };
+    Admission resume(const RetargetObservation& n,const Lease& lease,std::uint64_t now) noexcept {
+        if(!lease.intent(now))return Admission::blocked;
+        if(!waiting)return Admission::deliver;
         if(!neutral(n))cleared=false;
-        if(!cleared)return false;
+        if(!cleared)return Admission::blocked;
+        // Wait for BOTH neutral observations even if B was released. A
+        // third press must not borrow an unfinished predecessor's hand.
+        // Once a hand actually starts, the regular lease owns its late
+        // actor confirmation, including a tap released before evaluation.
+        if(!lease.physical_hold(now))return Admission::released_before_start;
         *this={};
-        return true;
+        return Admission::deliver;
     }
 };
 

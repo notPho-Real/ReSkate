@@ -18,10 +18,11 @@ bool backend_permitted{};
 unsigned ticks{},cancels{},effects{};
 Observers installed{};
 bool available_impl() noexcept{return backend_permitted;}
+bool initializing_impl(std::uint64_t sequence) noexcept{++effects;return sequence==41;}
 Delivery delivery_impl(std::uint64_t) noexcept{++effects;Delivery receipt;receipt.profile=1;return receipt;}
 void cancel_impl() noexcept{++cancels;}
 void maintain(bool value) noexcept{++ticks;backend_permitted=value;if(!value)cancel_impl();}
-void refresh_impl(const NoBailSkater&,std::uint64_t,bool,bool) noexcept{++effects;}
+void refresh_impl(const NoBailSkater&,std::uint64_t,bool,bool,const RefreshStep&) noexcept{++effects;}
 bool request_impl(const NoBailSkater&,std::uint64_t,const Request&,const Profile*,bool) noexcept{++effects;return true;}
 bool fingerflip_impl(const NoBailSkater&,std::uint64_t,std::uint8_t,std::span<const StickStep>,std::uint64_t,bool) noexcept{++effects;return true;}
 Control controls_impl(const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept{++effects;return {2};}
@@ -68,6 +69,11 @@ int main(){
     namespace legacy=arcade_mode::native_grab;
     for(unsigned busy=0;busy<6;++busy) {
         service::GrabReentry repeat{true,false};
+        service::Lease held_repeat;
+        check(held_repeat.request(service::find("basic_bs_grab"),100,true),"held repeat request");
+        const auto resume=[&](const auto& value) {
+            return repeat.resume(value,held_repeat,101)==service::GrabReentry::Admission::deliver;
+        };
         service::RetargetObservation clear{};
         clear.valid=true;
         auto native=clear;
@@ -77,13 +83,77 @@ int main(){
         if(busy==3)native.grabbing=true; // family can clear before IsGrabbing
         if(busy==4)native.can_grab=true;
         if(busy==5)native.family=2;
-        check(!repeat.resume(clear),"polling alone cannot admit another hand");
+        check(!resume(clear),"polling alone cannot admit another hand");
         repeat.transition(native);
-        check(!repeat.resume(clear),"all five signals must clear on a native transition");
+        check(!resume(clear),"all five signals must clear on a native transition");
         repeat.transition(clear);
-        check(!repeat.resume(native) && !repeat.resume(clear),"busy poll loses a prior transition");
+        check(!resume(native) && !resume(clear),"busy poll loses a prior transition");
         repeat.transition(clear);
-        check(repeat.resume(clear) && !repeat.waiting && repeat.resume(native),"a clear pair resumes normal controls once");
+        check(resume(clear) && !repeat.waiting && resume(native),"a clear pair resumes normal controls once");
+    }
+    // AC165 fallidle: B2 at 347996297, up at +356 ms, no delivered
+    // hand until +468 ms. Vary the release against both neutral reads.
+    {
+        using Admission=service::GrabReentry::Admission;
+        const auto* basic=service::find("basic_bs_grab");
+        service::RetargetObservation clear{};clear.valid=true;
+        auto busy=clear;busy.grabbing=true;
+        for(unsigned order=0;order<4;++order) {
+            service::Lease lease;
+            service::GrabReentry repeat{true,false};
+            check(lease.request(basic,100,true),"physical repeat");
+            bool stayed_blocked=true;
+            for(unsigned at=100;at<456;at+=4) {
+                lease.refresh(at,true,true);
+                repeat.transition(busy);
+                if(repeat.resume(clear,lease,at)!=Admission::blocked)stayed_blocked=false;
+            }
+            check(stayed_blocked,"hand still active");
+            if(order==1)repeat.transition(clear);
+            lease.refresh(456,false,true);
+            if(order!=1)check(repeat.resume(clear,lease,456)==Admission::blocked && repeat.waiting,
+                              "release alone never opens the previous hand");
+            if(order==2)lease.refresh(500,true,true);
+            if(order==3) {
+                repeat.transition(clear);
+                check(repeat.resume(busy,lease,530)==Admission::blocked && !repeat.cleared,
+                      "busy hand invalidates the neutral transition even after release");
+            }
+            if(order!=1)repeat.transition(clear);
+            check(lease.intent(568) && repeat.resume(clear,lease,568)==Admission::released_before_start,
+                  "no first repeat output after B-up or later unrelated hold");
+        }
+        // A single delivered packet suffices. Releasing the button
+        // after startup must still allow that same actor to advance.
+        for(bool repeat_case:{false,true}) {
+            service::Lease lease;
+            service::GrabReentry repeat{repeat_case,false};
+            check(lease.request(basic,100,true),"short B");
+            repeat.transition(clear);
+            check(repeat.resume(clear,lease,100)==Admission::deliver && !repeat.waiting &&
+                  lease.controls(clear,false).hands==2,"start on original held poll");
+            lease.refresh(101,false,true);
+            check(repeat.resume(busy,lease,102)==Admission::deliver,"started tap can await evaluation");
+            service::GrabActor new_loop{43,0,1,1,103,true,false,false,2};
+            check(!new_loop.report(lease,2,177,1,0,false,true),"unverified actor cannot report this hand");
+            check(new_loop.report(lease,2,177,1,0,true,true) &&
+                  !new_loop.report(lease,2,177,1,0,true,true) &&
+                  repeat.resume(clear,lease,104)==Admission::blocked,"late evaluation once and immediate stop");
+        }
+        // A first tap remains playable without an earlier owner.
+        service::Lease tap;
+        service::GrabReentry first_hand{};
+        check(tap.request(basic,100,false) && first_hand.resume(clear,tap,101)==Admission::deliver,
+              "ordinary released tap remains available");
+        for(bool stale:{false,true}) {
+            service::Lease lease;
+            service::GrabReentry repeat{true,false};
+            check(lease.request(basic,100,true),"reentry cancellation");
+            repeat.transition(clear);
+            if(!stale)lease.refresh(101,true,false);
+            check(repeat.resume(clear,lease,stale?251u:101u)==Admission::blocked,
+                  "owner loss and expired heartbeat remain closed");
+        }
     }
     // A repeated same-profile press can arrive before the previous actor
     // leaves its loop. Retain the physical release and isolate the receipt.
@@ -95,7 +165,11 @@ int main(){
               loop.report(grab_lease,1,41,1,0,true,true),"first actor reported");
         grab_lease.refresh(102,false,true);
         check(!grab_lease.intent(102),"original physical release");
+        check(grab_lease.awaiting_retirement(102) && grab_lease.awaiting_retirement(252) &&
+              !grab_lease.awaiting_retirement(101) && !grab_lease.awaiting_retirement(253),
+              "only a released evaluated hand within its original heartbeat can be retiring");
         check(grab_lease.request(profile,103,held),"same profile requested");
+        check(!grab_lease.awaiting_retirement(103),"new untouched hand cannot inherit an evaluated release");
         loop.reported=false;
         check(!loop.report(grab_lease,2,43,1,0,true,true) && !loop.reported &&
               grab_lease.intent(104)==held,"old loop cannot spend new press or extend a tap");
@@ -131,7 +205,8 @@ int main(){
         check((service::controls(token,owner,4).hands!=0)==accepted,"output scoped");
         check(service::continues(token,owner,4,{},{})==accepted,"continuation scoped");
         check((service::delivery(token).profile==1)==accepted,"only the service owner can inspect a confirmed grab");
-        check(service::effects==count+(accepted?6u:0u),"foreign input never reaches native implementations");
+        check(service::initializing(token,41)==accepted && !service::initializing(token,42),"actor init scoped to service and request");
+        check(service::effects==count+(accepted?8u:0u),"foreign input never reaches native implementations");
     };
     exercise(0,false);exercise(first+1,false);exercise(first,true);
     auto count=service::ticks;
