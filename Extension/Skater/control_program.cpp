@@ -141,6 +141,10 @@ bool lane_armed{};
 constexpr std::uint32_t redirect_yaw=0x0300u;
 MotionBoundary motion_boundary{};
 AirMotionReceipt air_receipt{};
+// Queueing Y replaces the public motion receipt. Retain the prior LT
+// submission solely for the Y sequence that used it, under the same mutex.
+struct LipLT { AirMotionReceipt submitted{}; std::uint64_t y{}; };
+LipLT lip_lt{};
 std::atomic<std::uintptr_t> pitch_rig{};
 AirMotionRequest pitch_request{};
 std::uint64_t pitch_step{};
@@ -192,7 +196,7 @@ struct RailButtonObservation {
     // controller poll. It cannot launch anything or grant a new claim.
     bool retired_follow{};
     std::uint64_t neutral_step{},neutral_at{};
-    bool same_step_press{},departing{};
+    bool same_step_press{},departing{},unload_edge{};
 
     // A 403 can remain attached after the wheels unload. This exception
     // observes only pure X on an owned selector. It grants no rail action.
@@ -275,6 +279,8 @@ struct RailButtonObservation {
         if(!unclaimed())return;
         if((1u<<control)!=buttons || (step && step!=f.physics_step))return reject("poll_changed");
         step=f.physics_step;
+        // The first packet must also be the one the next publication confirms.
+        if(unload_edge)return reject("unload_poll_changed");
         if(seen.action.valid) {
             if(seen.action!=f || expected_contacts || departing)reject("poll_reversed");
             return;
@@ -288,6 +294,15 @@ struct RailButtonObservation {
             return;
         }
         const auto trucks=seen.live.words[1]&0xc000u;
+        // X-down itself may coincide with a 403 truck unload. This is
+        // a read-only switch observation, never a corrected action frame.
+        if(!trucks && from_neutral && control==14 && f.state==403 && f.contacts &&
+           f.mode==1 && f.flip_id==-1 && !captured.controls.direction &&
+           seen.live.valid && seen.correlation.observed==f &&
+           seen.correlation.mismatches==skater_control::Correlation::contacts_changed) {
+            unload_edge=true;
+            return;
+        }
         if(departing || !trucks || trucks==f.contacts || (expected_contacts && expected_contacts!=trucks) ||
            !seen.live.valid || seen.correlation.observed!=f ||
            seen.correlation.mismatches!=skater_control::Correlation::contacts_changed)return reject("correlation");
@@ -302,6 +317,16 @@ struct RailButtonObservation {
         const auto at=presses.get(control).press.at;
         if(prior!=captured_binding || prior.physics_step!=step || next.physics_step!=step+1)
             return reject("publication_step");
+        if(unload_edge) {
+            const auto& neutral=history.back().input;
+            if(!unloaded_x(next) || next.contact_generation<=prior.contact_generation ||
+               next.contact_generation-prior.contact_generation!=1 ||
+               prior.flip_wait_generation!=next.flip_wait_generation || row.input.at!=at ||
+               row.input.origin.valid || !neutral.known || !neutral.origin.valid ||
+               !neutral.controls.available || neutral.controls.direction || neutral.controls.triggers ||
+               neutral.pad.buttons || neutral.controls.buttons || neutral.at>=at || at-neutral.at>150)
+                return reject("unload_context");
+        }
         // Never extend a pressure witness across the zero-contact boundary
         // or infer a departure from an unloaded press.
         const bool unloaded=!prior.contacts && control==14 && unloaded_x(prior) && unloaded_x(next) &&
@@ -318,7 +343,7 @@ struct RailButtonObservation {
             next.contact_generation>prior.contact_generation && next.contact_generation-prior.contact_generation==1 &&
             next.action_generation>prior.action_generation && next.action_generation-prior.action_generation==1 &&
             next.flip_wait_generation>prior.flip_wait_generation && next.flip_wait_generation-prior.flip_wait_generation==1;
-        if((!departure && (departing || (!unloaded && !on_rail(next)) || next.state!=prior.state ||
+        if((!departure && (departing || (!unloaded && !unload_edge && !on_rail(next)) || next.state!=prior.state ||
                            next.action_generation!=prior.action_generation)) ||
            next.owner!=prior.owner || next.owner_generation!=prior.owner_generation ||
            next.mode!=prior.mode || next.stance_and_push!=prior.stance_and_push ||
@@ -331,10 +356,10 @@ struct RailButtonObservation {
         if(expected_contacts && (next.contacts!=expected_contacts ||
            next.contact_generation!=prior.contact_generation+1))return reject("publication_contacts");
         row.rail_input_at=at;
-        if(expected_contacts || departure)row.rail_input_context=prior;
-        if(departure) {
+        if(expected_contacts || departure || unload_edge)row.rail_input_context=prior;
+        if(departure || unload_edge) {
 #if defined(DINGOSDK_DEV_TOOLS)
-            rail_sample.reason="rail_departure";
+            rail_sample.reason=unload_edge?"unload_confirmed":"rail_departure";
 #endif
             *this={};
             return;
@@ -936,17 +961,32 @@ bool grab_conflict(std::uint32_t mask) noexcept {
     if(retired_rail_live())held&=~retired_rail_controls;
     return (held&mask)!=0;
 }
+bool lip_lt_matches(std::uint64_t sequence,std::uint64_t at,const skater_control::Frame& current) noexcept {
+    const bool queued=sequence && lip_lt.y==sequence && air_receipt.sequence==sequence;
+    const auto& proof=queued?lip_lt.submitted:air_receipt;
+    const auto& lt=presses.get(16);
+    return motion_boundary==MotionBoundary::velocity && air_receipt.sequence==last_air_motion_sequence &&
+        proof.state==AirMotionReceipt::State::submitted && lt.owner==1 && !lt.released &&
+        lt.press.sequence==proof.sequence && proof.sequence<sequence &&
+        lt.press.at<=proof.at && proof.at<=at && captured.known && captured.at>=at &&
+        captured.at-proof.at<=1500 && same_grab_flight(lt.press.origin,current) &&
+        same_grab_flight(proof.frame,current) && proof.frame.physics_step<=current.physics_step &&
+        proof.frame.contact_generation==current.contact_generation &&
+        proof.frame.action_generation==current.action_generation &&
+        proof.frame.mode_generation==current.mode_generation;
+}
 bool flight_button_conflict(std::uint32_t mask,input::ControlToken token,
         std::uint64_t sequence,std::uint64_t at,const skater_control::Frame& current) noexcept {
     // Only the original trigger which submitted this flight's velocity
     // can coexist with a later Y. RT keeps its separate grab and rollout
     // rights. Preparation and landing receipts never exempt a held LT.
-    const bool spent_lt=token.code==15 && motion_boundary==MotionBoundary::velocity &&
-        air_receipt.sequence==last_air_motion_sequence && presses.get(16).press.sequence==air_receipt.sequence;
-    const unsigned channel_index=spent_lt?16u:17u;
+    if(token.code==15 && token.source==input::ControlSource::buttons &&
+       token.edge==input::ControlEdge::press && lip_lt_matches(sequence,at,current))
+        return grab_conflict(mask&~(1u<<16));
+    constexpr unsigned channel_index=17;
     const auto& trigger=presses.get(channel_index);
     if(token.source==input::ControlSource::buttons && (token.code==13 || token.code==15) &&
-       token.edge==input::ControlEdge::press && (spent_lt || rollout_available) &&
+       token.edge==input::ControlEdge::press && rollout_available &&
        air_receipt.state==AirMotionReceipt::State::submitted &&
        trigger.owner==1 && !trigger.released && trigger.press.sequence==air_receipt.sequence &&
        trigger.press.sequence<sequence && trigger.press.at<=air_receipt.at && air_receipt.at<=at &&
@@ -1601,7 +1641,8 @@ struct RailEntryPublication {
             if(!result.at || now<result.at || now-result.at>=input::PadOutputs::lifetime_ms ||
                (result.decision==RailEntryDecision::allow && !fresh_authorization(trusted_at,now)))
                 result.decision=RailEntryDecision::unknown;
-            if(result.decision!=RailEntryDecision::deny)result.unassisted_epoch=0;
+            if(result.decision!=RailEntryDecision::deny || !fresh_authorization(trusted_at,now))
+                result.unassisted_epoch=0;
             result.unassisted_launch=result.unassisted_epoch!=0;
             return result;
         }
@@ -1613,6 +1654,51 @@ struct RailEntryIntent {
     // poll on the immediately following supported step can restore the press.
     skater_control::Frame landing_from{};
     skater_control::Frame trusted_frame{},suspended_air{},suspended_manual{};
+    // A single physical A-up/Y-down packet can immediately precede a
+    // native Ollie. The live sample may already be one phase ahead of
+    // the published frame. Keep this witness separate from permission.
+    skater_control::Frame launching{};
+    static bool starts_launch(const skater_control::Frame& from,unsigned state,unsigned mode,unsigned trucks) noexcept {
+        if(!from.valid || from.rail_family || !from.flip_known || !from.selection_generation ||
+           !from.selection_object || (from.stance_and_push&0x40u))return false;
+        if(from.state==100 && !from.airborne && from.mode==1 && from.contacts==0xc000u && from.flip_id==-1)
+            return state==100 && mode==0 && trucks==0xc000u;
+        if(from.mode || from.flip_id!=1 || state!=201 || trucks)return false;
+        if(from.state==103 && !from.airborne && (from.contacts==0x4000u || from.contacts==0x8000u))return mode==0;
+        return from.state==201 && from.airborne && !from.contacts && mode==2;
+    }
+    static bool early_launch(const control_observer::ControlFrames& seen,std::uint64_t now) noexcept {
+        using C=skater_control::Correlation;
+        const auto& live=seen.live;
+        const auto& f=seen.binding;
+        return !seen.action.valid && live.valid && seen.checked_at==now && seen.correlation.observed==f &&
+            seen.correlation.mismatches==(f.state==103?(C::state_changed|C::contacts_changed):C::mode_changed) &&
+            starts_launch(f,live.state,live.crouch_mode,live.words[1]&0xc000u);
+    }
+    bool confirms_launch(const skater_control::Frame& f) const noexcept {
+        const auto& a=launching;
+        return a.valid && f.valid && !f.rail_family && f.flip_known && f.flip_id==1 &&
+            starts_launch(a,f.state,f.mode,f.contacts) && f.airborne==(f.state==201) &&
+            f.owner==a.owner && f.owner_generation==a.owner_generation && f.stance_and_push==a.stance_and_push &&
+            f.selection_generation==a.selection_generation && f.selection_object==a.selection_object &&
+            f.physics_step>a.physics_step && f.physics_step-a.physics_step==1 && f.sampled_at>=a.sampled_at &&
+            f.action_generation==a.action_generation+(a.state!=201) &&
+            f.mode_generation==a.mode_generation+(a.state!=103) && f.contact_generation==a.contact_generation+1 &&
+            f.flip_wait_generation==a.flip_wait_generation+1 && f.airborne_episode==a.airborne_episode+(a.state==103) &&
+            f.air_departure==a.air_departure;
+    }
+    static bool launch_press(const Event& edge) noexcept {
+        const auto& jump=presses.get(12);
+        return !edge.balance_episode && edge.origin.valid && edge.origin.state==100 && edge.origin.mode==1 &&
+            edge.origin.contacts==0xc000u && edge.origin.flip_known && edge.origin.flip_id==-1 &&
+            jump.press.origin.valid && jump.press.origin.owner==edge.origin.owner &&
+            jump.press.origin.owner_generation==edge.origin.owner_generation && jump.press.buttons==0x1000u &&
+            jump.released && jump.release.at==edge.at && jump.release.origin==edge.origin &&
+            jump.release.buttons==0x8000u && edge.buttons==0x8000u &&
+            jump.press.at<edge.at && captured.known && captured.controls.available &&
+            !captured.controls.direction && !captured.controls.triggers && captured.pad.buttons==0x8000u &&
+            !captured.pad.left_trigger && !captured.pad.right_trigger;
+    }
     // An already supported Manual may keep its existing pressure when the
     // live selector alone reads zero. Never publish an allow from this read.
     static bool blank_selector(const control_observer::ControlFrames& seen) noexcept {
@@ -1685,14 +1771,20 @@ struct RailEntryIntent {
     }
     RailEntrySnapshot value;
     std::uint64_t frame_at{};
-    void publish() const noexcept {entry_publication.publish(value,rider,reservation,frame_at,trusted_at);}
+    std::uint64_t launch_up_at{};
+    void publish() const noexcept {
+        // Publish the age of the evidence for this decision, independently
+        // of the latest physical packet. Never feed Y-up evidence into allow.
+        const bool up=value.decision==RailEntryDecision::deny && value.unassisted_launch;
+        entry_publication.publish(value,rider,reservation,frame_at,up?launch_up_at:trusted_at);
+    }
     void reset() noexcept {
         *this={};
         entry_publication.publish({RailEntryDecision::stock},{},0,0,0);
     }
     void start(const skater_control::Frame& f) noexcept {
         if(!program->definition.rail_entry){reset();return;}
-        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};trusted_at=0;
+        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};launching={};trusted_at=0;
         value={RailEntryDecision::unknown,program->definition.controller,session,rider_generation,0,0,f.physics_step,f.state};
         frame_at=f.sampled_at;publish();
     }
@@ -1707,10 +1799,11 @@ struct RailEntryIntent {
             value.unassisted_launch=false;
         // Once attached, this held press is spent. Its release cannot
         // detach a grind, and a later pop out cannot recycle it.
-        if(!approach(f) || (suspended_manual.valid && f!=suspended_manual && !next_manual(f)) ||
+        if(!approach(f) || (launching.valid && f!=launching && !confirms_launch(f)) ||
+           (suspended_manual.valid && f!=suspended_manual && !next_manual(f)) ||
            ((landing_from.valid || suspended_air.valid) &&
            f!=landing_from && f!=suspended_air && !landed(f) && !adjacent_air(suspended_air,f))) {
-            landing_from={};suspended_air={};suspended_manual={};
+            landing_from={};suspended_air={};suspended_manual={};launching={};
             value.unassisted_launch=false;
             value.decision=RailEntryDecision::deny;
         }
@@ -1731,26 +1824,48 @@ struct RailEntryIntent {
         const bool manual=held && policy.control==15 && (suspended_manual.valid ||
             (continuing && trusted_frame==f && blank_selector(seen))) && supported_y(f,now);
         const bool pause_manual=manual && trusted_frame==f && (correlated || blank_selector(seen));
-        const bool confirmed=held && correlated && (landed(f) || adjacent_air(suspended_air,f) ||
+        const bool launch=held && policy.control==15 && !press.owner && launch_press(edge);
+        // The first AIR publication can confirm unloading while the live
+        // poll already reads mode 2. Keep permission unknown for this
+        // exact pair only. Neither publication refreshes trusted_at.
+        const bool air_import=launching.valid && launching.state==103 && trusted_frame==launching &&
+            confirms_launch(f);
+        const bool pause_launch=launch && ((launching==f && correlated) ||
+            ((launching==f || (continuing && trusted_frame==f) || air_import) && early_launch(seen,now)));
+        const bool confirmed=held && correlated && ((launch && confirms_launch(f)) || landed(f) || adjacent_air(suspended_air,f) ||
             (manual && next_manual(f)));
         // A second poll on the ambiguous step cannot grant permission or
-        // advance the clock. Never carry uncertainty into a second step.
+        // advance the clock. An exact launch import still needs a live confirmation.
         const bool pending_air=held && suspended_air.valid && suspended_air==f;
         const bool suspend=(pending_air && (correlated || transient_air(seen))) ||
             (continuing && (trusted_frame==f || adjacent_air(trusted_frame,f)) && transient_air(seen));
         const bool importing_now=held && (continuing || (landing_from.valid && f==landing_from)) &&
             importing(seen);
-        landing_from={};suspended_air={};suspended_manual={};
-        const bool uninterrupted=value.unassisted_launch && value.step==f.physics_step &&
+        landing_from={};suspended_air={};suspended_manual={};launching={};
+        // Never splice a new correlated packet onto an expired witness. The
+        // last physical poll can be newer than the last valid correlation.
+        const bool uninterrupted=value.unassisted_launch && fresh_authorization(launch_up_at,now) &&
+            value.step==f.physics_step &&
             frame_at==f.sampled_at && value.state==f.state && now>=value.at;
         value.at=now;value.step=f.physics_step;value.state=f.state;frame_at=f.sampled_at;value.sequence=edge.sequence;
         value.decision=RailEntryDecision::deny;
-        value.unassisted_launch=policy.require_launch_input && !first && !reserved && correlated &&
+        // The live contact can unload just before the original takeoff
+        // publishes. Only retain an already established no-assist decision
+        // for the same step. Do not create an action, grant Y or carry it
+        // over a down/up edge, a new publication or another mismatch.
+        const bool unloading=uninterrupted && fresh_authorization(launch_up_at,now) && !seen.action.valid && seen.live.valid &&
+            seen.checked_at==now && seen.correlation.observed==f &&
+            seen.correlation.mismatches==skater_control::Correlation::contacts_changed &&
+            (f.contacts==0x4000u || f.contacts==0x8000u) && !(seen.live.words[1]&0xc000u) &&
+            seen.live.state==103 && seen.live.crouch_mode==f.mode;
+        value.unassisted_launch=policy.require_launch_input && !first && !reserved && (correlated || unloading) &&
             captured.known && captured.at==now && !captured.controls.triggers &&
             !(captured.pad.buttons&(1u<<policy.control)) &&
             f.state==103 && approach(f);
         // Repeated up polls are harmless. A down/up pair, even in a single
         // millisecond, cannot be mistaken for an uninterrupted release.
+        if(!value.unassisted_launch)launch_up_at=0;
+        else if(correlated)launch_up_at=now;
         if(value.unassisted_launch && !uninterrupted)
             value.unassisted_epoch=entry_publication.revision.load()+1;
         // A live truck change cannot invent a button edge or extend a
@@ -1759,15 +1874,16 @@ struct RailEntryIntent {
             seen.correlation.mismatches==skater_control::Correlation::contacts_changed &&
             seen.correlation.observed==f;
         if(!(captured.pad.buttons&(1u<<policy.control)))value.sequence=0;
-        else if(!correlated && !contact_only && !importing_now && !suspend && !pause_manual)
+        else if(!correlated && !contact_only && !importing_now && !suspend && !pause_manual && !pause_launch)
             value.decision=RailEntryDecision::unknown;
-        else if((first || continuing || confirmed || importing_now || suspend || pause_manual) && !reserved && edge.sequence && !press.released && approach(f) &&
+        else if((first || continuing || confirmed || importing_now || suspend || pause_manual || pause_launch) && !reserved && edge.sequence && !press.released && approach(f) &&
            edge.origin.valid && edge.origin.owner==f.owner && edge.origin.owner_generation==f.owner_generation &&
            (!first || (edge.at==now && edge.origin==f && !press.owner)) &&
            !walk.dismounting() && !walk.output() && !grab_input.active &&
            !flight_button_conflict(policy.cancel_controls,edge.token,edge.sequence,edge.at,f) &&
            actor::available(session)) {
-            if(pause_manual || importing_now || (suspend && !contact_only)) {
+            if(pause_launch || pause_manual || importing_now || (suspend && !contact_only)) {
+                if(pause_launch)launching=f;
                 if(pause_manual)suspended_manual=f;
                 if(importing_now)landing_from=f;
                 if(suspend)suspended_air=f;
@@ -1820,7 +1936,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     declined_turn={};
     air_motion_pending.store(false,std::memory_order_release);
     pitch_rig.store(0,std::memory_order_release);
-    air_motion={};air_receipt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
+    air_motion={};air_receipt={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
@@ -2467,7 +2583,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     declined_turn={};
     air_motion_pending.store(false,std::memory_order_release);
     pitch_rig.store(0,std::memory_order_release);
-    air_motion={};air_receipt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
+    air_motion={};air_receipt={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
@@ -2733,9 +2849,15 @@ enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach 
 // motion or a second input claim. Repeat at the native writer.
 bool owns_rail_approach(const AirMotionRequest& request,const skater_control::Frame& current,
                        const NoBailSkater& owner,std::uint64_t now) noexcept {
+    // A held trigger is eligible only if it submitted Level Out before
+    // the Y edge. The writer requires that exact LT to remain down.
+    if(captured.controls.triggers) {
+        if(request.control!=15 || captured.controls.triggers!=1 ||
+           !lip_lt_matches(request.sequence,rail_input.pressed_at,current))return false;
+    } else if(lip_lt.y && lip_lt.y==request.sequence)return false;
     if(!rail_input.active || !rail.active() || !rail_input.sequence ||
        rail_input.sequence!=request.sequence || rail_input.control.source!=input::ControlSource::buttons ||
-       static_cast<unsigned>(rail_input.control.code)!=request.control || !captured.known || captured.controls.triggers ||
+       static_cast<unsigned>(rail_input.control.code)!=request.control || !captured.known ||
        captured.pad.buttons!=(1u<<request.control) || !same_air_motion(captured.origin,current) ||
        request.face.lip || request.redirect_clear || request.limits.elapsed>.05f ||
        request.limits.position>.25f || request.limits.cadence>.00001f || request.limits.velocity>.60f)
@@ -2785,7 +2907,9 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
         request.control==program->definition.rail_entry->control;
     if(approach && (check!=MotionCheck::exclusive || !owns_rail_approach(request,current,owner,now)))
         return "no held rail approach for this flight";
-    if(const auto why=motion_authority_refusal(request.binding,request.cancel_controls&~(1u<<request.control),
+    auto conflicts=request.cancel_controls&~(1u<<request.control);
+    if(approach && captured.controls.triggers==1)conflicts&=~(1u<<16);
+    if(const auto why=motion_authority_refusal(request.binding,conflicts,
             current,owner,now,approach?MotionCheck::rail_approach:check))return why;
     const auto& original=presses.get(request.control);
     if((!approach && original.owner!=1) || original.press.sequence!=request.sequence)
@@ -2909,6 +3033,8 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
 #endif
     if(rail_correction)rail_motion_episode=source->frame.airborne_episode;
     air_motion.rail_trajectory=rail_correction && request.control==15 && boundary==MotionBoundary::velocity;
+    lip_lt=air_motion.rail_trajectory && captured.controls.triggers==1?
+        LipLT{air_receipt,request.sequence}:LipLT{};
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
     air_motion_pending.store(true,std::memory_order_release);

@@ -405,8 +405,7 @@ void retire(const char* reason) noexcept {
     input::gameplay_options().release(finger_settings_owner);
     restore();session={};active.store(false);
 }
-bool valid() noexcept {
-    if(session.paused_step)return false;
+bool valid_owner_state() noexcept {
     OwnershipObservation observation{};
     if (!gameplay_allowed.load()) observation.validity_failure=1;
     else if (!assets_ready.load()) observation.validity_failure=2;
@@ -414,6 +413,18 @@ bool valid() noexcept {
     else if (!airborne(&observation)) observation.validity_failure=4;
     if (!observation.validity_failure) return true;
     observation.ms=GetTickCount64();session.last_invalid=observation;return false;
+}
+bool valid() noexcept {
+    return !session.paused_step && valid_owner_state();
+}
+// While input is suspended, callbacks may revoke ownership but cannot
+// drive a hand, acknowledge an actor or renew the lease. Only refresh_impl
+// can resume it with the original press and an adjacent physics step.
+bool observe_paused_repeat() noexcept {
+    if (!session.paused_step) return false;
+    if (!session.lease.physical_hold(GetTickCount64()) || !valid_owner_state() || !session.live_201)
+        retire("repeat_pause_invalid");
+    return true;
 }
 RetargetObservation retarget_observation() noexcept {
     RetargetObservation out{};
@@ -708,11 +719,13 @@ static void maintain(bool gameplay) noexcept {
     }
     if (active.load()) {
         std::lock_guard lock(mutex);
-        const bool current=valid();
-        if(current)observe_footer_release(GetTickCount64());
-        if(exit_observation.serial==session.serial && current)
-            exit_observation.expires_at=GetTickCount64()+5000;
-        if (!current || !session.lease.intent(GetTickCount64())) retire("tick");
+        if (!observe_paused_repeat()) {
+            const bool current=valid();
+            if(current)observe_footer_release(GetTickCount64());
+            if(exit_observation.serial==session.serial && current)
+                exit_observation.expires_at=GetTickCount64()+5000;
+            if (!current || !session.lease.intent(GetTickCount64())) retire("tick");
+        }
     }
     if(observing_exit.load()) {
         std::lock_guard lock(mutex);
@@ -729,7 +742,7 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
     const bool current=permitted && owner==session.owner && episode && episode==session.episode && valid();
     const auto now=GetTickCount64();
     const bool held_repeat=held && proof.step && proof.sequence && proof.sequence==session.input_sequence &&
-        !session.reentry.waiting && !session.reported && !session.lease.acknowledged() &&
+        !session.reported && !session.lease.acknowledged() &&
         session.lease.physical_hold(now) && !session.finger.active() && session.lease.selected()==find("basic_bs_grab");
     if(paused) {
         if(!current || !session.live_201 || !held_repeat || proof.previous!=paused || proof.step!=paused+1) {
@@ -738,6 +751,10 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
     } else if(!current && session.live_zero && session.repeat_can_pause && held_repeat) {
         // Stop the existing output. No renewal or acceptance until the next
         // poll has both a fresh 201 read and the adjacent physics publication.
+        // A waiting repeat may survive the same single discontinuity.
+        // Require two fresh neutral observations after it. A partial
+        // transition from before suspension cannot authorize the hand.
+        session.reentry.cleared=false;
         restore();session.paused_step=proof.step;session.repeat_can_pause=false;return;
     }
     session.lease.refresh(now,held,current);
@@ -912,6 +929,7 @@ void trace_input(const InputTrace& trace) noexcept {
 void before_transition(std::uintptr_t view,float delta) noexcept {
     if (!active.load() || !std::isfinite(delta) || delta<=0) return;
     std::lock_guard lock(mutex);
+    if (observe_paused_repeat()) return;
     if (!valid()) {retire("transition_owner");return;}
     if (view!=session.block+contract::block_view) return;
     const auto now=GetTickCount64();
