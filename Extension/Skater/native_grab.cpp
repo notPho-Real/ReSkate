@@ -203,17 +203,33 @@ void enqueue(Event event) noexcept {
 // Observation only, under the same mutex as the lease. Each accepted
 // basic-B repeat can emit at most six rows. Never infer a clear from END.
 enum class RepeatStage : unsigned { authorize, neutral, hand, init, advance, eval, withdrawn };
+// Counts only while the second physical press is held. An observation
+// with a missing field cannot be classified as clear or occupied.
+struct RepeatSamples {
+    unsigned unknown{},occupied{},neutral{};
+    void add(const RetargetObservation& value) noexcept {
+        if(!value.valid)++unknown;
+        else if(GrabReentry::neutral(value))++neutral;
+        else ++occupied;
+    }
+};
 struct RepeatRow {
     RepeatStage stage{};
     std::uint64_t ordinal{},ms{},serial_id{},owner_generation{},episode{},departure{},sequence{},prior{},pressed_at{};
     std::uint64_t neutral_at{},advanced_at{};
     std::uintptr_t actor{};
     unsigned hands{};
+    RepeatSamples transition{},producer{};
 };
 struct RepeatWatch {
     std::uint64_t serial_id{},sequence{},prior{},pressed_at{},neutral_at{};
     unsigned seen{};
+    RepeatSamples transition{},producer{};
 } repeat_watch;
+void observe_repeat(RepeatSamples& counts,const RetargetObservation& value,std::uint64_t now) noexcept {
+    if (session.reentry.waiting && repeat_watch.serial_id==session.serial &&
+        repeat_watch.sequence==session.input_sequence && session.lease.physical_hold(now))counts.add(value);
+}
 std::array<RepeatRow,32> repeat_rows{};
 std::uint64_t repeat_ordinal{};
 unsigned repeat_count{},repeat_lost{};
@@ -228,7 +244,7 @@ void trace_repeat(RepeatStage stage,std::uint64_t now,unsigned hands=0,
     ++repeat_ordinal;
     if(repeat_count==repeat_rows.size()){++repeat_lost;return;}
     repeat_rows[repeat_count++]={stage,repeat_ordinal,now,session.serial,session.lineage.owner,session.episode,session.air.departure,
-        session.input_sequence,watch.prior,watch.pressed_at,watch.neutral_at,advanced_at,actor,hands};
+        session.input_sequence,watch.prior,watch.pressed_at,watch.neutral_at,advanced_at,actor,hands,watch.transition,watch.producer};
 }
 void flush_repeats() noexcept {
     std::array<RepeatRow,32> pending{};
@@ -241,9 +257,11 @@ void flush_repeats() noexcept {
     for(unsigned i=0;i<count;++i) {
         const auto& row=pending[i];
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE NATIVE GRAB REPEAT: stage={} n={} ms={} serial={} owner={} episode={} departure={} seq={} prior={} pressed_at={} neutral_at={} native_hands={} actor={} advanced_at={}",
+            "ARCADE NATIVE GRAB REPEAT: stage={} n={} ms={} serial={} owner={} episode={} departure={} seq={} prior={} pressed_at={} neutral_at={} native_hands={} actor={} advanced_at={} held_transition_unknown={} held_transition_occupied={} held_transition_neutral={} held_producer_unknown={} held_producer_occupied={} held_producer_neutral={}",
             names[static_cast<unsigned>(row.stage)],row.ordinal,row.ms,row.serial_id,row.owner_generation,row.episode,row.departure,
-            row.sequence,row.prior,row.pressed_at,row.neutral_at,row.hands,row.actor,row.advanced_at);
+            row.sequence,row.prior,row.pressed_at,row.neutral_at,row.hands,row.actor,row.advanced_at,
+            row.transition.unknown,row.transition.occupied,row.transition.neutral,
+            row.producer.unknown,row.producer.occupied,row.producer.neutral);
     }
     if(lost)logging::log(logging::Level::warning,logging::Channel::skater,"ARCADE NATIVE GRAB EVIDENCE LOST: count={} trace=repeat.",lost);
 }
@@ -841,8 +859,14 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
 static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std::uint64_t tick) noexcept {
     if (!active.load()) return {};
     std::lock_guard lock(mutex);
-    const auto now=GetTickCount64();
-    if(!valid() || owner!=session.owner || episode!=session.episode)return {};
+    auto now=GetTickCount64();
+    if (owner!=session.owner || episode!=session.episode) return {};
+    if (!valid()) {
+        // A lost owner or air observation breaks the neutral pair. A
+        // later valid poll must not use the pre-interruption transition.
+        session.reentry.cleared=false;
+        return {};
+    }
     observe_footer_release(now);
     if(!session.lease.intent(now))return {};
     if(session.finger.active()) {
@@ -864,6 +888,20 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
         return result;
     }
     const auto observed=retarget_observation();
+    if (session.reentry.waiting && session.reentry.cleared && GrabReentry::neutral(observed)) {
+        // The producer's state reads can cross the last heartbeat or
+        // lose the airborne owner. Never renew the original press here.
+        const bool current=valid();
+        const auto checked=GetTickCount64();
+        if (!current || checked<now || !session.lease.intent(checked)) {
+            session.reentry.cleared=false;
+            return {};
+        }
+        now=checked;
+    }
+#if defined(DINGOSDK_DEV_TOOLS)
+    observe_repeat(repeat_watch.producer,observed,now);
+#endif
     const auto admission=session.reentry.resume(observed,session.lease,now);
     if(admission==GrabReentry::Admission::released_before_start) {
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -936,8 +974,10 @@ void before_transition(std::uintptr_t view,float delta) noexcept {
     if(session.reentry.waiting) {
         if(!session.lease.intent(now)){retire("repeat_lease");return;}
         restore();
-        session.reentry.transition(retarget_observation());
+        const auto observed=retarget_observation();
+        session.reentry.transition(observed);
 #if defined(DINGOSDK_DEV_TOOLS)
+        observe_repeat(repeat_watch.transition,observed,now);
         if(session.reentry.cleared)trace_repeat(RepeatStage::neutral,now);
 #endif
         return;

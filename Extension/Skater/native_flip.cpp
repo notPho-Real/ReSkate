@@ -46,6 +46,7 @@ struct Lease {
     std::uintptr_t initialized_ptm{};
 #if defined(DINGOSDK_DEV_TOOLS)
     std::uint64_t advancing_evaluations{};
+    std::uint32_t advancing_commit_steps{},prediction_commit_steps{};
 #endif
 };
 Lease lease;
@@ -133,6 +134,14 @@ bool rising(const Lease& l) noexcept {
         read(bodies+contract::body_velocity_y,vy) && std::isfinite(vy) && vy>0.25f;
 }
 Lease snapshot() noexcept { std::lock_guard lock(mutex);return lease; }
+// Called under mutex, never across a native callback. As in retire_locked,
+// read the published skater without taking the session or grab locks.
+bool current_air_locked(const Lease& seen) noexcept {
+    return seen.serial && lease.serial==seen.serial && lease.requested==seen.requested &&
+        lease.delivered==seen.delivered && lease.from_rail==seen.from_rail &&
+        lease.owner==seen.owner && lease.block==seen.block && lease.expires==seen.expires &&
+        valid(lease) && in_air(lease) && GetTickCount64()<=lease.expires;
+}
 std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_t view,float delta,std::uint32_t flags,float limit) {
     interlock.before_transition(view,delta);
     auto l=snapshot();
@@ -142,7 +151,11 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
             const bool ollie=current==1 || current==16 || (l.from_rail && current==31);
             if (ollie && l.requested && !l.delivered && allowed && rising(l) && (intent==0 || intent==current)) {
                 std::lock_guard lock(mutex);
-                if (lease.serial==l.serial && write_intent(l,l.requested)) {
+                std::int32_t actor_now{},intent_now{};
+                bool allowed_now{};
+                if (current_air_locked(l) && state(l,0,actor_now) && actor_now==current &&
+                    state(l,1,intent_now) && intent_now==intent && state(l,3,allowed_now) && allowed_now &&
+                    rising(l) && GetTickCount64()<=lease.expires && write_intent(l,l.requested)) {
                     lease.delivered=l.delivered=true;
                     (void)delivery_state.intent(l.serial,GetTickCount64());
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -160,7 +173,15 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
                 std::uint32_t count{};
                 if (entries && read(entries-contract::entries_count_before,count) && index<(count&contract::entries_count_mask) && index<contract::invalid_candidate) {
                     const auto transition=pointer(entries+contract::entry_stride*index+contract::entry_transition)&~contract::transition_tag;
-                    if (guid_is(transition,contract::exit_early) || guid_is(transition,contract::exit_done)) return contract::invalid_candidate;
+                    if (guid_is(transition,contract::exit_early) || guid_is(transition,contract::exit_done)) {
+                        std::lock_guard lock(mutex);
+                        std::int32_t actor_now{};
+                        bool changed_now{};
+                        if (current_air_locked(l) && state(l,0,actor_now) && actor_now==current &&
+                            ((ollie && rising(l)) || (l.delivered && actor_now==l.requested &&
+                             state(l,2,changed_now) && changed_now)) && GetTickCount64()<=lease.expires)
+                            return contract::invalid_candidate;
+                    }
                 }
             }
         }
@@ -170,27 +191,66 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
     return original_candidate(context,index,view,delta,flags,limit);
 }
 static_assert(std::is_same_v<decltype(&candidate), contract::Candidate>);
-struct Evaluation { Lease lease{}; std::uintptr_t ptm{}; bool initialized{}; float entry{}; };
+struct Evaluation {
+    Lease lease{};
+    std::uintptr_t ptm{};
+#if defined(DINGOSDK_DEV_TOOLS)
+    std::uint32_t commit_steps{};
+#endif
+    // Debug observations only. Each reached milestone includes all preceding
+    // checks on that call. Never consult these flags for gameplay decisions.
+    enum Step : std::uint32_t {
+        called=1, matching_path=2, live_air=4, new_motion=8,
+        matching_selection=16, matched_entry=32, native_success=64
+    };
+    void record(Step step) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+        commit_steps|=step;
+#else
+        (void)step;
+#endif
+    }
+};
 thread_local Evaluation* evaluating{};
 bool commit(std::uintptr_t path,std::uintptr_t result,std::uintptr_t parameters,bool update) {
-    auto* e=evaluating;
-    if (e && path==e->ptm+contract::ptm_path && valid(e->lease) && in_air(e->lease)) {
-        float duration{};std::int32_t selected{};
-        if (read(e->ptm+contract::ptm_duration,duration) && duration>1e30f && state(e->lease,0,selected) && selected==e->lease.requested) {
-            if (const auto entry=post_pop_entry([](auto at,auto& out){return read(at,out);},image,result)) {
-                // Stack-owned selection result; native commit below installs
-                // its pose/path and native ef2f70 owns actor init and cleanup.
-                *reinterpret_cast<std::uint32_t*>(result)=entry->key;
-                e->initialized=true;e->entry=entry->tick;
-            }
-        }
-    }
-    const bool committed=original_commit(path,result,parameters,update);
-    if (committed && e && e->initialized) {
+    auto* const e=evaluating;
+    // A rejected selection must not qualify any other call on this evaluation.
+    const auto select_entry=[&]() noexcept {
+        if (!e) return false;
+        e->record(Evaluation::called);
+        if (path!=e->ptm+contract::ptm_path) return false;
+        e->record(Evaluation::matching_path);
+        if (!valid(e->lease) || !in_air(e->lease)) return false;
+        e->record(Evaluation::live_air);
+        float duration{};
+        if (!read(e->ptm+contract::ptm_duration,duration) || !(duration>1e30f)) return false;
+        e->record(Evaluation::new_motion);
+        std::int32_t selected{};
+        if (!state(e->lease,0,selected) || selected!=e->lease.requested) return false;
+        e->record(Evaluation::matching_selection);
+        const auto entry=post_pop_entry([](auto at,auto& out){return read(at,out);},image,result);
+        if (!entry) return false;
+        // Metadata lookup may overlap cancellation or a replacement ticket.
         std::lock_guard lock(mutex);
-        if (lease.serial==e->lease.serial) {
-            lease.initialized_ptm=e->ptm;
-            (void)delivery_state.commit(e->lease.serial,GetTickCount64());
+        if (!current_air_locked(e->lease) ||
+            !read(e->ptm+contract::ptm_duration,duration) || !(duration>1e30f) ||
+            !state(e->lease,0,selected) || selected!=e->lease.requested ||
+            GetTickCount64()>lease.expires) return false;
+        // The native selection owns its path and actor. Change only the post-pop sample.
+        *reinterpret_cast<std::uint32_t*>(result)=entry->key;
+        e->record(Evaluation::matched_entry);
+        return true;
+    };
+    const bool selected_entry=select_entry();
+    const bool committed=original_commit(path,result,parameters,update);
+    if (committed && selected_entry && e) {
+        e->record(Evaluation::native_success);
+        std::lock_guard lock(mutex);
+        std::int32_t selected{};
+        if (current_air_locked(e->lease) && state(e->lease,0,selected) && selected==e->lease.requested) {
+            const auto now=GetTickCount64();
+            if (now<=lease.expires && delivery_state.commit(e->lease.serial,now))
+                lease.initialized_ptm=e->ptm;
         }
     }
     return committed;
@@ -207,23 +267,40 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
     evaluating=previous;
     // Zero-delta prediction creates disposable controllers. Only the real
     // advancing evaluation can complete delivery; do not retire on prediction.
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (eligible && delta==0 && e.commit_steps) {
+        std::lock_guard lock(mutex);
+        if(lease.serial==l.serial)lease.prediction_commit_steps|=e.commit_steps;
+    }
+#endif
     if (eligible && delta>0 && valid(l)) {
 #if defined(DINGOSDK_DEV_TOOLS)
         {
             std::lock_guard lock(mutex);
-            if(lease.serial==l.serial)++lease.advancing_evaluations;
+            if(lease.serial==l.serial) {
+                ++lease.advancing_evaluations;
+                lease.advancing_commit_steps|=e.commit_steps;
+            }
         }
 #endif
         float duration{},ticks{};std::int32_t selected{};
         if (state(l,0,selected) && selected==l.requested && read(ptm+contract::ptm_duration,duration) &&
             duration>0 && duration<10000 && read(ptm+contract::ptm_ticks,ticks) && ticks>0 && pointer(ptm+contract::ptm_controller)) {
             std::lock_guard lock(mutex);
-            if (lease.serial==l.serial && lease.initialized_ptm==ptm) {
-                // Only this advancing evaluation confirms the selected actor.
-                // A successful prediction commit alone is not initialization.
-                (void)delivery_state.initialize(l.serial,GetTickCount64());
+            // Only this advancing evaluation confirms the selected actor.
+            if (lease.initialized_ptm!=ptm || !current_air_locked(l) ||
+                !state(l,0,selected) || selected!=l.requested ||
+                pointer(context+contract::context_node)!=l.block+contract::block_view ||
+                pointer(ptm)!=image+contract::ptm_vtable ||
+                !guid_is(pointer(ptm+contract::ptm_asset),contract::launch_ptm) ||
+                !read(ptm+contract::ptm_duration,duration) || !(duration>0 && duration<10000) ||
+                !read(ptm+contract::ptm_ticks,ticks) || !(ticks>0) ||
+                !pointer(ptm+contract::ptm_controller))return result;
+            const auto now=GetTickCount64();
+            if (now<=lease.expires &&
+                delivery_state.initialize(l.serial,now)) {
                 std::int32_t intent{};
-                if (state(l,1,intent) && intent==l.requested) write_intent(l,0);
+                if (state(l,1,intent) && intent==l.requested && current_air_locked(l)) write_intent(l,0);
                 logging::log(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE FLIP: serial={} selected={} ticks={} duration={} native_evaluation=true.",l.serial,selected,ticks,duration);
                 lease={};
@@ -243,6 +320,10 @@ void retire_locked() noexcept {
             "NATIVE FLIP RETIRED: serial={} requested={} delivered={} advancing_evaluations={} committed={} expired={}.",
             lease.serial,lease.requested,lease.delivered,lease.advancing_evaluations,
             lease.initialized_ptm!=0,now>lease.expires);
+    if(lease.serial && lease.delivered && !lease.initialized_ptm)
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "NATIVE FLIP COMMIT CHECK: serial={} advancing_steps={} prediction_steps={}.",
+            lease.serial,lease.advancing_commit_steps,lease.prediction_commit_steps);
 #endif
     NoBailSkater owner{};std::int32_t intent{};
     if (lease.delivered && no_bail_skater(owner) && owner==lease.owner && state_block(owner)==lease.block &&

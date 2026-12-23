@@ -1723,7 +1723,25 @@ struct RailEntryIntent {
             seen.correlation.mismatches==(f.state==103?(C::state_changed|C::contacts_changed):C::mode_changed) &&
             starts_launch(f,live.state,live.crouch_mode,live.words[1]&0xc000u);
     }
+    // A single state-only import can precede the first two-truck 103.
+    // Never issue permission on that read. Confirm the original Ollie on
+    // the immediately following publication with its original deadline.
+    static bool ground_ollie(const skater_control::Frame& f) noexcept {
+        return f.valid && f.state==100 && !f.airborne && !f.rail_family && !f.mode &&
+            f.contacts==0xc000u && f.flip_known && f.flip_id==1 && f.selection_generation &&
+            f.selection_object && !(f.stance_and_push&0x40u);
+    }
     static bool confirms_launch(const skater_control::Frame& a,const skater_control::Frame& f) noexcept {
+        if(ground_ollie(a)) {
+            return f.valid && f.state==103 && !f.airborne && !f.rail_family && !f.mode &&
+                f.contacts==0xc000u && f.flip_known && f.flip_id==1 &&
+                f.owner==a.owner && f.owner_generation==a.owner_generation && f.stance_and_push==a.stance_and_push &&
+                f.selection_generation==a.selection_generation && f.selection_object==a.selection_object &&
+                f.physics_step>a.physics_step && f.physics_step-a.physics_step==1 && f.sampled_at>=a.sampled_at &&
+                f.action_generation==a.action_generation+1 && f.mode_generation==a.mode_generation &&
+                f.contact_generation==a.contact_generation+1 && f.flip_wait_generation==a.flip_wait_generation+1 &&
+                f.airborne_episode==a.airborne_episode && f.air_departure==a.air_departure;
+        }
         return a.valid && f.valid && !f.rail_family && f.flip_known && f.flip_id==1 &&
             starts_launch(a,f.state,f.mode,f.contacts) && f.airborne==(f.state==201) &&
             f.owner==a.owner && f.owner_generation==a.owner_generation && f.stance_and_push==a.stance_and_push &&
@@ -1819,7 +1837,7 @@ struct RailEntryIntent {
     RailEntrySnapshot value;
     std::uint64_t frame_at{};
     std::uint64_t launch_up_at{};
-    bool last_trusted_launch{};
+    bool last_trusted_launch{},last_ground_ollie{};
     void publish() const noexcept {
         // Publish the age of the evidence for this decision, independently
         // of the latest physical packet. Never feed Y-up evidence into allow.
@@ -1832,7 +1850,7 @@ struct RailEntryIntent {
     }
     void start(const skater_control::Frame& f) noexcept {
         if(!program->definition.rail_entry){reset();return;}
-        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};launching={};trusted_at=0;last_trusted_launch=false;
+        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};launching={};trusted_at=0;last_trusted_launch=false;last_ground_ollie=false;
         value={RailEntryDecision::unknown,program->definition.controller,session,rider_generation,0,0,f.physics_step,f.state};
         frame_at=f.sampled_at;publish();
     }
@@ -1885,9 +1903,20 @@ struct RailEntryIntent {
              (continuing && last_trusted_launch && !launching.valid && trusted_at==value.at &&
               trusted_at>=trusted_frame.sampled_at && trusted_at<=f.sampled_at)) &&
             confirms_launch(trusted_frame,f);
-        const bool pause_launch=launch && ((launching==f && correlated) ||
+        const bool ground_import=continuing && last_ground_ollie && !launching.valid &&
+            trusted_frame==f && trusted_at==value.at && trusted_at>=f.sampled_at &&
+            f.selection_generation==edge.origin.selection_generation && f.selection_object==edge.origin.selection_object &&
+            f.stance_and_push==edge.origin.stance_and_push &&
+            !seen.action.valid && seen.live.valid && seen.checked_at==now && seen.correlation.observed==f &&
+            seen.correlation.mismatches==skater_control::Correlation::state_changed &&
+            seen.live.state==103 && !seen.live.crouch_mode && (seen.live.words[1]&0xc000u)==0xc000u;
+        const bool pause_launch=launch && (ground_import || (launching==f && correlated && !ground_ollie(f)) ||
             ((launching==f || (continuing && trusted_frame==f) || air_import) && early_launch(seen,now)));
-        const bool confirmed=held && correlated && ((launch && confirms_launch(launching,f)) || landed(f) || adjacent_air(suspended_air,f) ||
+        const bool confirmed=held && correlated && (
+            (launch && confirms_launch(launching,f) &&
+             (!ground_ollie(launching) || (f.sampled_at>=value.at && f.sampled_at<=now &&
+              seen.checked_at>=now && fresh_authorization(trusted_at,seen.checked_at)))) ||
+            landed(f) || adjacent_air(suspended_air,f) ||
             (manual && next_manual(f)));
         // A second poll on the ambiguous step cannot grant permission or
         // advance the clock. An exact launch import still needs a live confirmation.
@@ -1966,6 +1995,7 @@ struct RailEntryIntent {
         }
 #endif
         // Contact-only and fully correlated packets can share a millisecond.
+        last_ground_ollie=launch && correlated && ground_ollie(f) && value.decision==RailEntryDecision::allow;
         last_trusted_launch=correlated && f.state==103 && value.decision==RailEntryDecision::allow;
         publish();
     }

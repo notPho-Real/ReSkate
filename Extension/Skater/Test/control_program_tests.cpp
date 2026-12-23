@@ -5351,6 +5351,160 @@ void prelaunch_rail_entry_cases() {
         check(read(388).decision==Decision::allow && read(388).sequence==sequence,"Y survives launch through air");
         poll(389,up);check(read(389).decision==Decision::deny,"Y release retires the same press");
     }
+    // AC188 left_ypre_1. Time origin at 291. The poll at 202 lies between native
+    // selection at 201 and publication at 203. A state-only mismatch is
+    // modeled here because the original poll did not retain the live word.
+    for (std::string_view fault:{"correlated","no_y","released","wrong_state","lock99","lock_boundary","lock100","lock_before_packet",
+            "missing_clock","advance","rollback","future","repeat","clock",
+            "same_ms","extra","wrong_contact","trigger","movement","other_button","gap_release","check_select",
+            "prior_axis","selection","mode","owner","step","foot","wrong_flip",
+            "wrong_action","wrong_wait","other_episode","other_contact","expired","wrong_direction","late","no_jump","separate_y"}) {
+        cp::cancel_all();fixture::reset_frame();
+        skater_control::State native;
+        auto& last=fixture::observed;
+        const auto publish=[&](unsigned at,unsigned code,unsigned mode,unsigned trucks,int flip,bool initial=false) {
+            skater_control::Sample sample{true,code,mode};sample.words[1]=trucks;
+            last=native.observe(at,{1,2,3,4,5},sample,{true,flip,6},false,1.f/30.f);
+            if(!initial)fixture::listener({fixture::rider,{},{},last,at,last.physics_seconds,false});
+        };
+        publish(66,201,2,0,-1,true);publish(100,100,1,0xc000,-1,true);
+        check(cp::configure("entry",proposed,100).empty(),"direct import configures");
+        const auto poll=[&](unsigned tick,input::PadOutput packet) {
+            cp::observe(0,packet,tick,true);cp::mask(0,packet);
+        };
+        poll(101,up);auto jump=up;jump.buttons=0x1000;
+        if(fault!="no_jump") {
+            poll(104,jump);
+            const auto queued=cp::status("entry");
+            check(queued && cp::decide("entry",{queued->gesture.press_sequence,0,queued->decision_dependency,0,
+                  cp::Action::ollie},105).empty(),"launch selects Ollie");
+            poll(106,jump);
+        }
+        publish(108,100,1,0xc000,-1);
+        if(fault=="separate_y")poll(121,up);
+        const auto held=fault=="no_y"?up:y;
+        poll(122,held);poll(136,held);
+        publish(141,100,0,0xc000,1);poll(144,held);
+
+        publish(173,100,0,0xc000,1);
+        if(fault=="check_select")++last.selection_generation;
+        for(unsigned at=174;at<=198;at+=4) {
+            auto prior=held;
+            if(fault=="prior_axis" && at==198)prior.left_x=30000;
+            poll(at,prior);
+        }
+        const auto before=read(198);
+        check((before.decision==Decision::allow)==(fault!="no_y"),"precondition");
+        const auto packet=fault=="released"?up:held;
+        if(fault!="correlated"){
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=202;
+            fixture::diagnostic_sample={true,fault=="wrong_state"?504u:103u,0};
+            fixture::diagnostic_sample.words[1]=0xc000;
+        }
+        if(fault=="same_ms") {
+            fixture::diagnostic_clock=198;
+            fixture::diagnostic_sample={true,100,0};fixture::diagnostic_sample.words[1]=0x4000;
+            poll(198,held);
+            fixture::diagnostic_clock=202;fixture::diagnostic_sample={true,103,0};fixture::diagnostic_sample.words[1]=0xc000;
+        }
+        if(fault=="wrong_contact")fixture::diagnostic_sample.words[1]=0x4000;
+        if(fault=="wrong_direction")fixture::diagnostic_sample.words[0]=0x20;
+        if(fault=="clock")++fixture::diagnostic_clock;
+        auto raw=packet;
+        if(fault=="movement")raw.left_x=30000;
+        if(fault=="other_button")raw.buttons|=0x4000;
+        if(fault=="trigger")raw.left_trigger=255;
+        poll(202,raw);
+        if(fault=="extra")poll(202,raw);
+        fixture::diagnostic_active=false;
+        const auto gap=read(202);
+        if(fault!="correlated")check(gap.decision!=Decision::allow,"no permit during mismatch");
+        if(fault=="repeat")poll(203,held);
+        publish(203,103,0,0xc000,1);
+        if(fault=="gap_release")poll(204,up);
+        if(fault=="rollback")last.sampled_at=201;
+        if(fault=="future")last.sampled_at=207;
+        if(fault=="selection")++last.selection_generation;
+        if(fault=="mode")++last.mode_generation;
+        if(fault=="owner")++last.owner_generation;
+        if(fault=="step")++last.physics_step;
+        if(fault=="foot")last.stance_and_push^=0x20;
+        if(fault=="wrong_flip")last.flip_id=16;
+        if(fault=="wrong_action")++last.action_generation;
+        if(fault=="wrong_wait")++last.flip_wait_generation;
+        if(fault=="other_episode")++last.airborne_episode;
+        if(fault=="other_contact")++last.contact_generation;
+        if(fault=="late")publish(205,103,0,0xc000,1);
+        // A physical packet can wait on the observer lock. Do not let
+        // its timestamp renew authority after the previous lease expires.
+        if(fault.starts_with("lock") || fault=="missing_clock") {
+            const unsigned locked=fault=="lock99"?297u:fault=="lock_before_packet"?205u:298u;
+            const unsigned physical=fault=="lock_boundary"?297u:206u;
+            fixture::diagnostic_active=fault!="missing_clock";
+            fixture::diagnostic_clock=locked;
+            fixture::diagnostic_sample={true,103,0};fixture::diagnostic_sample.words[1]=0xc000;
+            poll(physical,packet);
+            fixture::diagnostic_active=false;
+            const auto result=read(locked<physical?physical:locked);
+            if(fault=="lock99") {
+                check(result.decision==Decision::allow && result.sequence==before.sequence && result.at==206,
+                      "99 ms preserves the same Y and uses the physical packet clock");
+                check(read(306).decision!=Decision::allow,"lock time cannot extend a physical packet");
+            } else {
+                check(result.decision!=Decision::allow,"expired or misordered lock cannot restore ground Y");
+                poll(299,packet);
+                check(read(299).decision!=Decision::allow,"next correlated packet cannot recycle refused Y");
+            }
+            continue;
+        }
+        if(fault=="expired")poll(298,packet);
+        else {
+            fixture::diagnostic_active=true;
+            fixture::diagnostic_clock=206;
+            fixture::diagnostic_sample={true,103,0};fixture::diagnostic_sample.words[1]=0xc000;
+            poll(206,packet);
+            fixture::diagnostic_active=false;
+            for(unsigned at=210;at<=230;at+=4)poll(at,packet);
+        }
+        const auto after=read(fault=="expired"?298:230);
+        if(fault=="gap_release") {
+            check(after.sequence!=before.sequence,"repress cannot reuse held Y");
+            continue;
+        }
+        if(fault!="correlated" && fault!="advance") {
+            check(after.decision!=Decision::allow,"invalid ground import cannot restore Y");
+            continue;
+        }
+        const auto preserved=[&](unsigned at) {
+            const auto intent=read(at);
+            check(intent.decision==Decision::allow && intent.sequence==before.sequence,
+                  "same held Y survives confirmed launch");
+        };
+        preserved(230);
+        const auto early=[&](unsigned at,unsigned state,unsigned mode,unsigned trucks) {
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=at;
+            fixture::diagnostic_sample={true,state,mode};fixture::diagnostic_sample.words[1]=trucks;
+            poll(at,held);fixture::diagnostic_active=false;
+        };
+        early(234,103,0,0x4000);
+        publish(235,103,0,0x4000,1);
+        for(unsigned at=238;at<=290;at+=4)poll(at,held);
+        publish(291,103,0,0x4000,1);
+        for(unsigned at=294;at<=314;at+=4)poll(at,held);
+        preserved(314);
+        early(318,201,0,0);
+        check(read(318).decision!=Decision::allow,"unconfirmed unload");
+        publish(319,201,0,0,1);
+        for(unsigned at=322;at<=338;at+=4)poll(at,held);
+        preserved(338);
+        early(342,201,2,0);
+        check(read(342).decision!=Decision::allow,"unconfirmed air mode");
+        publish(345,201,2,0,1);
+        for(unsigned at=346;at<=386;at+=4)poll(at,held);
+        preserved(386);
+        poll(390,up);
+        check(read(390).decision!=Decision::allow,"Y release cancels restored permission");
+    }
     // AC186 right_ypre_1. Last correlated Y on 103 at +19, 201/mode 0
     // at +22, next publication 201/mode 2 at +63. Model a first live
     // mode read ahead of that publication. Its mismatch was not logged.
