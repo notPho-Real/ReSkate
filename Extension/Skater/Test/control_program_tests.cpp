@@ -228,6 +228,8 @@ std::optional<int> observed_trick(const NoBailSkater& owner) noexcept {
     if(fixture::actor_fault==4)++fixture::observed.owner_generation;
     if(fixture::actor_fault==5)fixture::action_published=false;
     if(fixture::actor_fault==6 && fixture::actor_reads>1)return 2;
+    if(fixture::actor_fault==7 && fixture::actor_reads>1)++fixture::observed.action_generation;
+    if(fixture::actor_fault==8 && fixture::actor_reads>1)fixture::gesture_permitted=false;
     return fixture::actor_trick;
 }
 std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool from_rail) noexcept {
@@ -2827,6 +2829,83 @@ void steep_landing_pitch_cases() {
     check(landing_pitch::propose(face,{-.07f,1.91f,0},{-.03f,-6.07f,-3.25f},crossing,crossing,1.f/30,.75f,out) &&
         out[9]<crossing[9] && out[10]<0,"continued correction when reaching the target plane");
 }
+void final_air_grab_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace grab=skater_actions::grabs;
+    // AC183 latert1. Relative to the second press, the last AIR row was
+    // +338, B-up +356, confirmed END +372, first supported ground +375.
+    // Evaluation time was not logged. Exercise the entire final interval.
+    for(unsigned fault=0;fault<24;++fault) {
+        program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};
+        auto& f=fixture::observed;
+        f.flip_id=-1;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        include_grab(def);def.rules[0].grab="basic_bs_grab";
+        check(program::configure("flight",def,100).empty(),"landing receipt configures");
+        const input::PadOutput held{0x2000},neutral{};
+        program::observe(0,neutral,100,true);fixture::step(110,30);
+        constexpr unsigned base=138;
+        program::observe(0,held,base,true);
+        const auto sequence=grab::last_request.input_sequence;
+        for(unsigned dt:{8u,41u,72u,102u,134u,172u,202u,242u,269u,300u,338u}) {
+            if(dt==41)++f.action_generation;
+            if(dt==338 && fault==3)evaluate_grab(base+330);
+            fixture::step(base+dt,30);
+            program::observe(0,held,base+dt,true);
+        }
+        const auto cursor=program::steps("flight",std::nullopt,base+339);
+        check(cursor.has_value(),"final air page available");
+        if(fault!=3 && fault!=4)evaluate_grab(base+339);
+        program::observe(0,neutral,base+356,true);
+        auto& receipt=grab::evaluated;
+        if(fault==1)receipt.evaluated_at=base+372;
+        if(fault==2)receipt.evaluated_at=base+338;
+        if(fault==5)++receipt.sequence;
+        if(fault==6)receipt.owner={};
+        if(fault==7)++receipt.air.number;
+        if(fault==8)++receipt.lineage.action;
+        if(fault==9)receipt.evaluated_at=base+376;
+        if(fault==10)receipt.evaluated_at=base+337;
+        f.state=fault==11?403u:100u;f.airborne=false;f.rail_family=fault==11;
+        f.contacts=fault==12?0u:0x4000u;f.mode=1;
+        ++f.action_generation;++f.contact_generation;++f.mode_generation;++f.air_departure;
+        if(fault==13)++f.air_departure;
+        if(fault==14)++f.physics_step;
+        if(fault==15)++f.contact_generation;
+        if(fault==16)f.stance_and_push^=0x20u;
+        if(fault>=17) {
+            // A poll may observe the published frame before the listener runs.
+            ++f.physics_step;f.sampled_at=base+375;f.physics_seconds=1.0f/30;
+            fixture::diagnostic_active=true;
+            auto& live=fixture::diagnostic_sample;live={};
+            live.valid=true;live.state=f.state;live.crouch_mode=f.mode;
+            live.words[0]=f.stance_and_push;live.words[1]=f.contacts;
+            input::PadOutput pad{};
+            pad.left_y=pad.right_y=-1; // Raw neutral axis values at +376.
+            if(fault==18)pad.right_trigger=255;
+            if(fault==19)pad.left_x=80;
+            const auto cancelled=grab::cancellations;
+            fixture::diagnostic_clock=base+(fault==20?377:376);
+            program::observe(0,pad,fixture::diagnostic_clock,true);
+            fixture::diagnostic_active=false;
+            check(grab::cancellations>cancelled,"poll retires the grab before listener dispatch");
+            if(fault==21)receipt={};
+            if(fault==22)++receipt.lineage.contact;
+            if(fault==23)++f.selection_generation;
+            fixture::listener({fixture::rider,{}, {},f,base+375,f.physics_seconds,false});
+        } else fixture::step(base+375,30);
+        fixture::step(base+403,30);
+        const auto rec=program::steps("flight",cursor->cursor,base+404);
+        check(rec && rec->count==2 && !rec->rows[0].air_grab && !rec->rows[1].landing_grab &&
+            ((fault<3 || fault==17)?(rec->rows[0].landing_grab_sequence==sequence && rec->rows[0].landing_grab==1 &&
+                      rec->rows[0].landing_grab_at==receipt.evaluated_at):!rec->rows[0].landing_grab_sequence),
+            "only the adjacent unpublished native grab survives landing as a scoring receipt");
+    }
+    program::cancel_all();
+}
 void basic_grab_reentry_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -5272,6 +5351,102 @@ void prelaunch_rail_entry_cases() {
         check(read(388).decision==Decision::allow && read(388).sequence==sequence,"Y survives launch through air");
         poll(389,up);check(read(389).decision==Decision::deny,"Y release retires the same press");
     }
+    // AC186 right_ypre_1. Last correlated Y on 103 at +19, 201/mode 0
+    // at +22, next publication 201/mode 2 at +63. Model a first live
+    // mode read ahead of that publication. Its mismatch was not logged.
+    for(std::string_view fault:{"clean","unload","ordinary","released","no_y","A","other","trigger",
+            "direction","late","limit","expired","other_selection","owner","wrong_flip","stance",
+            "wrong_step","mode","contact","action","wait","departure","episode","extra","bad_live",
+            "bad_clock","second_selection","second_mode","other_foot","press_again","same_frame","contact_only","same_ms","no_jump","separate_y"}) {
+        cp::cancel_all();fixture::reset_frame();
+        skater_control::State native;
+        auto& last=fixture::observed;
+        const auto publish=[&](unsigned at,unsigned code,unsigned mode,unsigned trucks,int flip,bool initial=false) {
+            skater_control::Sample sample{true,code,mode};sample.words[1]=trucks;
+            last=native.observe(at,{1,2,3,4,5},sample,{true,flip,6},false,1.f/30.f);
+            if(!initial)fixture::listener({fixture::rider,{},{},last,at,last.physics_seconds,false});
+        };
+        publish(66,201,2,0,-1,true);publish(100,100,1,0xc000,-1,true);
+        check(cp::configure("entry",proposed,100).empty(),"direct import configures");
+        const auto poll=[&](unsigned tick,input::PadOutput packet) {
+            cp::observe(0,packet,tick,true);cp::mask(0,packet);
+        };
+        poll(101,up);auto jump=up;jump.buttons=0x1000;
+        if(fault!="no_jump") {
+            poll(104,jump);
+            const auto queued=cp::status("entry");
+            check(queued && cp::decide("entry",{queued->gesture.press_sequence,0,queued->decision_dependency,0,
+                  cp::Action::ollie},105).empty(),"launch selects Ollie");
+            poll(106,jump);
+        }
+        publish(107,100,1,0xc000,-1);
+        if(fault=="separate_y")poll(115,up);
+        const auto held=fault=="no_y"?up:y;
+        poll(116,held);poll(136,held);
+        publish(141,100,0,0xc000,1);poll(144,held);
+        publish(173,100,0,0xc000,1);poll(205,held);
+        publish(211,103,0,0xc000,1);poll(237,held);
+        publish(245,103,0,0x4000,1);poll(292,held);
+        publish(301,103,0,0x4000,1);
+        for(unsigned at:{305u,308u,312u,316u,320u})poll(at,held);
+        const auto original=read(320);
+        check((original.decision==Decision::allow)==(fault!="no_y"),"only confirmed preheld Y begins launch");
+        if(fault=="unload") {
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=321;
+            fixture::diagnostic_sample={true,201,0};poll(321,y);
+            fixture::diagnostic_active=false;
+        }
+        if(fault=="contact_only" || fault=="same_ms") {
+            const unsigned extra=fault=="contact_only"?321u:320u;
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=extra;
+            fixture::diagnostic_sample={true,103,0};
+            poll(extra,y);fixture::diagnostic_active=false;
+        }
+        publish(323,201,0,0,1);
+        if(fault=="other_selection")++last.selection_generation;
+        if(fault=="owner")++last.owner_generation;
+        if(fault=="wrong_flip")last.flip_id=16;
+        if(fault=="stance")last.stance_and_push^=0x20;
+        if(fault=="wrong_step")++last.physics_step;
+        if(fault=="mode")++last.mode_generation;
+        if(fault=="contact")++last.contact_generation;
+        if(fault=="action")++last.action_generation;
+        if(fault=="wait")++last.flip_wait_generation;
+        if(fault=="departure")++last.air_departure;
+        if(fault=="episode")++last.airborne_episode;
+        if(fault=="ordinary")poll(323,held);
+        if(fault=="extra")publish(324,201,0,0,1);
+        for(unsigned at=324;at<=364;at+=4) {
+            auto packet=held;
+            if(at==324 && (fault=="released" || fault=="press_again"))packet=up;
+            if(at==324 && fault=="A")packet.buttons|=0x1000;
+            if(at==324 && fault=="other")packet.buttons|=0x4000;
+            if(at==324 && fault=="trigger")packet.right_trigger=255;
+            if(at==324 && fault=="direction")packet.left_x=30000;
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=at+(fault=="bad_clock" && at==324);
+            fixture::diagnostic_sample={true,201,2};
+            if(at==324 && fault=="bad_live")fixture::diagnostic_sample.words[0]=0x20;
+            poll(at,packet);fixture::diagnostic_active=false;
+            check(read(at).decision!=Decision::allow,"no rail authority during unresolved mode change");
+        }
+        if(fault=="same_frame") {
+            poll(364,y);
+            check(read(364).decision!=Decision::allow,"same 201 frame cannot restore a held launch");
+        }
+        publish(364,201,2,0,1);
+        if(fault=="second_selection")++last.selection_generation;
+        if(fault=="second_mode")++last.mode_generation;
+        if(fault=="other_foot")last.stance_and_push^=0x20;
+        if(fault=="late")publish(366,201,2,0,1);
+        const auto at=fault=="limit"?419u:fault=="expired"?420u:368u;
+        poll(at,fault=="released"?up:held);
+        const auto got=read(at);
+        const auto expected=fault=="clean" || fault=="unload" || fault=="ordinary" ||
+            fault=="limit" || fault=="same_frame";
+        check((got.decision==Decision::allow)==expected,"only an adjacent proved entry restores held Y");
+        if(expected)check(got.sequence==original.sequence,"no replacement Y on airborne revalidation");
+        poll(at+1,up);check(read(at+1).decision!=Decision::allow,"release removes restored permission");
+    }
     cp::cancel_all();fixture::catalog=prior_catalog;
 }
 void rail_entry_cases() {
@@ -6734,6 +6909,118 @@ static void interrupted_landing_cases() {
         const auto status=cp::status("test");
         check(status && status->requests==(fault=="clean"?1u:0u),"cancellation never starts native motion");
         cp::release("test");
+    }
+}
+// AC177. A genuine AIR X arrived 288/292 ms after the rail pop release,
+// 35/39 ms after selection retired. The separate actor was not recorded.
+// Model both possibilities, including loss between the two actor reads.
+void retired_rail_exit_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    enum class Fault { clean, no_init, absent, wrong, swapped, changed, late_change, stale, departure, stance, owner, contact, competing, denied, refused };
+    const input::PadOutput up{},x{0x4000},a{0x1000};
+    for(auto rate:{30u,60u,120u})for(auto rail:{400u,404u})
+    for(auto fault:{Fault::clean,Fault::no_init,Fault::absent,Fault::wrong,Fault::swapped,Fault::changed,
+                    Fault::late_change,Fault::stale,
+                    Fault::departure,Fault::stance,Fault::owner,Fault::contact,Fault::competing,Fault::denied,Fault::refused}) {
+        program::cancel_all();fixture::reset_frame();
+        fixture::gesture_permitted=fixture::actor_permitted=fixture::action_published=true;
+        fixture::publication_available=false;
+        fixture::actor_fault=0;fixture::actor_trick.reset();
+        fixture::armed_from_rail=false;
+        const bool accepted=fault==Fault::clean || fault==Fault::no_init;
+        const auto x_at=181u+(fault==Fault::stale?312u:rail==400?292u:288u);
+        skater_control::State native;
+        const auto publish=[&](unsigned tick) {
+            const bool off=tick>=278,air=tick>=320,retired=tick>=430;
+            skater_control::Sample sample;sample.valid=true;
+            sample.state=air?201u:off?200u:rail;sample.crouch_mode=air?2u:tick>=272?0u:1u;
+            sample.words[1]=!off && rail==404 && tick<260?0x34040u:0x40u;
+            fixture::observed=native.observe(tick+100,{1,2,3,4,5},sample,
+                {true,tick>=272 && !retired?1:-1,6},false,1.0f/static_cast<float>(rate));
+            auto& frame=fixture::observed;
+            if(retired) {
+                if(fault==Fault::departure)++frame.air_departure;
+                if(fault==Fault::stance)frame.stance_and_push^=0x20u;
+                if(fault==Fault::owner)++frame.owner_generation;
+                if(fault==Fault::contact)frame.contacts=0x4000u;
+            }
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},frame,tick+100,1.0f/static_cast<float>(rate),false});
+        };
+        publish(0);
+        auto value=definition();value.control_order={13,14,15,12,8,16,6,9,17,7};value.capture_buttons=0xf38f;
+        value.capture_axes=12;value.capture_triggers=3;value.observe_motion=true;
+        auto& pop=value.rules.front();pop.action=program::Action::ollie;pop.pattern.priority=1;pop.pattern.required_tags=4;pop.pattern.steps[0].code=12;
+        auto flip=definition().rules.front();flip.direction=std::int16_t{0};flip.pattern.window_ms=300;flip.cancel_controls=0x3b030;
+        flip.repeat_limit=3;flip.repeat_ms=300;value.rules.push_back(flip);
+        flip.pattern.required_tags=4;flip.after_release=true;value.rules.push_back(flip);
+        check(program::configure("retired-rail",value,100).empty(),"retired rail fixture configures");
+        program::observe(0,up,100,true);
+        const auto before=fixture::requests;
+        unsigned step=1;
+        for(unsigned tick=1;tick<=600;++tick) {
+            if(tick>=step*1000/rate){publish(tick);++step;}
+            if(tick%4!=1)continue;
+            auto pad=tick<181?a:tick>=x_at && tick<x_at+84?x:up;
+            if(tick==x_at) {
+                fixture::actor_reads=0;
+                if(fault!=Fault::absent)fixture::actor_trick=fault==Fault::wrong?16:1;
+                if(fault==Fault::swapped)fixture::actor_fault=6;
+                if(fault==Fault::changed)fixture::actor_fault=2;
+                if(fault==Fault::late_change)fixture::actor_fault=7;
+                if(fault==Fault::denied)fixture::actor_fault=8;
+                if(fault==Fault::refused)fixture::request_allowed=false;
+                if(fault==Fault::competing)pad.right_trigger=255;
+                if(accepted) {
+                    const auto prior=program::status("retired-rail");
+                    check(prior && prior->gesture.phase==program::GestureDelivery::Phase::releasing &&
+                        fixture::observed.state==201 && fixture::observed.flip_id==-1,
+                        "airborne retired selector with the original rail release still playing");
+                }
+            }
+            program::observe(0,pad,tick+100,true);
+            if(tick==x_at && (fault==Fault::denied || fault==Fault::refused)) {
+                const auto attempt=program::status("retired-rail");
+                check(fixture::actor_reads==2 && attempt && fixture::requests==before &&
+                    attempt->gesture.phase==program::GestureDelivery::Phase::releasing,
+                    fault==Fault::denied?"late permission loss must not consume pop":"failed request must not consume pop");
+                check(fixture::armed_from_rail==(fault==Fault::refused),
+                    "a denied gesture cannot arm the rail actor");
+                fixture::gesture_permitted=fixture::request_allowed=true;
+            }
+            program::mask(0,pad);
+            if(tick==x_at) {
+                const auto after=program::status("retired-rail");
+                if(fault==Fault::swapped || fault==Fault::late_change)
+                    check(fixture::actor_reads==2 && after && after->gesture.phase==program::GestureDelivery::Phase::releasing,
+                        "loss at delivery cannot end the existing gesture");
+                if(accepted)check(after && after->gesture.phase==program::GestureDelivery::Phase::delivered &&
+                    fixture::requests==before+1 && fixture::selection==2 && fixture::armed_from_rail &&
+                    fixture::actor_reads==2,"only a twice-confirmed original rail actor may hand off a retired selector");
+                fixture::actor_fault=0;fixture::actor_trick=1;
+            }
+        }
+        if(fault==Fault::departure) {
+            // A different flight with an independently verified native actor
+            // can still take its ordinary AIR rule. It never owns this rail.
+            check(!fixture::armed_from_rail && fixture::requests==before+1,
+                "unrelated verified AIR action cannot borrow the previous rail");
+        } else check(fixture::requests==before+(accepted?1u:0u),
+            "held X cannot repeat or revive a rejected retired rail pop");
+        if(accepted) {
+            const auto serial=fixture::next_ticket;
+            check(fixture::delivery.intent(serial,701) && fixture::delivery.commit(serial,702),
+                  "retired rail exit still requires a real actor transition");
+            if(fault==Fault::clean)check(fixture::delivery.initialize(serial,703),"native actor advances");
+            const auto base=program::steps("retired-rail",std::nullopt,703);
+            if(!base){check(false,"subscribe to retired-selector rail exit");return;}
+            publish(600+1000u/rate);
+            const auto page=program::steps("retired-rail",base->cursor,700+1000u/rate);
+            check(page && page->count==1 && page->rows[0].frame.flip_id==-1 && page->rows[0].air_flip==-1 &&
+                page->rows[0].rail_flip==(fault==Fault::clean?2:-1),
+                "only initialized rail actor gets credit and the retired selection stays retired");
+        }
+        fixture::actor_trick.reset();program::release("retired-rail");
     }
 }
 int main(){
@@ -9707,6 +9994,7 @@ int main(){
         check(admit?(result && result->requests==2 && pressure):(!result || !result->balance.recognized_at),
               "one airborne Manual only after a completed owned rail pop");
     }
+    retired_rail_exit_cases();
     // AC66: X may be released before the first airborne sample. State 701
     // was absent on both takes. The selected jump and mode did not change
     // together. Use the real controller matcher for both original contexts.
@@ -10600,6 +10888,7 @@ int main(){
     lip_pitch_cases();
     lip_sweep_cases();
     steep_landing_pitch_cases();
+    final_air_grab_cases();
     basic_grab_reentry_cases();
     pending_basic_grab_cases();
     released_grab_turn_cases();

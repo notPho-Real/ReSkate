@@ -201,6 +201,10 @@ struct PhysicsStep {
     } rail_input_probe{};
 #endif
     std::uint64_t air_grab_sequence{}; // Original control edge of this exact evaluated actor.
+    // Read-only actor receipt for the last AIR interval, carried once by
+    // its first supported landing. Never an input or an airborne sample.
+    std::uint64_t landing_grab_sequence{},landing_grab_at{};
+    unsigned landing_grab{};
     unsigned air_grab{}; // One-based native grab profile, including one-foot variants.
     // Original single-button time, with separate read-only context only
     // when the adjacent rail publication confirms a live truck change.

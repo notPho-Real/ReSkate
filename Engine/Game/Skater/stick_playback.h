@@ -142,7 +142,7 @@ public:
         holding_ = released_ = airborne_ = timed_ = endpoint_hold_ = false;
     }
     bool busy() const noexcept { return size_ != 0; }
-    bool handoff_delivered_pop(std::uint64_t tick, std::uint64_t now) noexcept {
+    bool can_handoff_delivered_pop(std::uint64_t tick, std::uint64_t now) const noexcept {
         // Only the session's independently observed native Ollie may use this.
         // Delivery-relative playback has emitted every arc, including its final
         // nonneutral endpoint, on a preceding simulation tick. The following
@@ -152,6 +152,10 @@ public:
             first_non_neutral_ >= last_non_neutral_ ||
             index_ < last_non_neutral_ || tick <= step_at_ || now <= step_at_ms_ ||
             tick < last_ || now < last_ms_) return false;
+        return true;
+    }
+    bool handoff_delivered_pop(std::uint64_t tick, std::uint64_t now) noexcept {
+        if (!can_handoff_delivered_pop(tick,now)) return false;
         cancel();
         return true;
     }

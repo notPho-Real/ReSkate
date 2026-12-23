@@ -1020,7 +1020,55 @@ unsigned evaluated_grab(const skater_control::Frame& current,std::uint64_t* sequ
     }
     return receipt.profile;
 }
+// A loop may evaluate after the last AIR publication but before ground.
+// Correlate its independent receipt while the original press still exists.
+// Leave all original cancellation and support behavior intact.
+grabs::Delivery landing_evidence(const skater_control::Frame& current) noexcept {
+    if(!grab_input.active || grab_input.evaluated_action || !current.valid ||
+       current.state!=100 || current.airborne || current.rail_family || current.mode!=1 ||
+       (current.contacts!=0x4000u && current.contacts!=0x8000u && current.contacts!=0xc000u))return {};
+    const auto rows=physics_history.events();
+    if(rows.empty())return {};
+    const auto& prior=rows.back().frame;
+    if(!same_grab_contact(grab_input.origin,prior) || current.owner!=prior.owner ||
+       current.owner_generation!=prior.owner_generation || current.stance_and_push!=prior.stance_and_push ||
+       current.airborne_episode!=prior.airborne_episode || current.air_departure!=prior.air_departure+1 ||
+       current.contact_generation!=prior.contact_generation+1 || current.physics_step!=prior.physics_step+1 ||
+       current.sampled_at<prior.sampled_at ||
+       current.sampled_at-prior.sampled_at>=input::PadOutputs::lifetime_ms)return {};
+    const auto receipt=grabs::delivery(grab_service);
+    if(!evaluated_origin(receipt,current.sampled_at) || receipt.evaluated_at<prior.sampled_at)return {};
+    return receipt;
+}
+// A neutral poll can see a published landing before this program receives
+// its callback. Never retain input authority. Consume only the identical
+// frame on the next callback and require the service to confirm it again.
+struct PendingLanding {
+    skater_control::Frame prior{},frame{};
+    grabs::Delivery proof{};
+    std::uint64_t service{};
+} pending_landing;
+void collect_landing_grab(const skater_control::Frame& current,PhysicsStep& interval) noexcept {
+    auto receipt=landing_evidence(current);
+    if(pending_landing.service) {
+        const auto saved=pending_landing;
+        pending_landing={};
+        const auto rows=physics_history.events();
+        if(grab_input.active || saved.service!=grab_service || saved.frame!=current ||
+           rows.empty() || rows.back().frame!=saved.prior)return;
+        receipt=grabs::delivery(grab_service);
+        if(receipt.owner!=rider || receipt.owner!=saved.proof.owner ||
+           receipt.sequence!=saved.proof.sequence || receipt.lineage!=saved.proof.lineage ||
+           receipt.air!=saved.proof.air || receipt.evaluated_at!=saved.proof.evaluated_at ||
+           receipt.profile!=saved.proof.profile)return;
+    }
+    if(!receipt.sequence)return;
+    interval.landing_grab=receipt.profile;
+    interval.landing_grab_sequence=receipt.sequence;
+    interval.landing_grab_at=receipt.evaluated_at;
+}
 void cancel_grab() noexcept {
+    pending_landing={};
     if(grab_input.active)pitch_rig.store(0,std::memory_order_release);
     grabs::cancel(grab_service);grab_input={};
 }
@@ -1675,8 +1723,7 @@ struct RailEntryIntent {
             seen.correlation.mismatches==(f.state==103?(C::state_changed|C::contacts_changed):C::mode_changed) &&
             starts_launch(f,live.state,live.crouch_mode,live.words[1]&0xc000u);
     }
-    bool confirms_launch(const skater_control::Frame& f) const noexcept {
-        const auto& a=launching;
+    static bool confirms_launch(const skater_control::Frame& a,const skater_control::Frame& f) noexcept {
         return a.valid && f.valid && !f.rail_family && f.flip_known && f.flip_id==1 &&
             starts_launch(a,f.state,f.mode,f.contacts) && f.airborne==(f.state==201) &&
             f.owner==a.owner && f.owner_generation==a.owner_generation && f.stance_and_push==a.stance_and_push &&
@@ -1772,6 +1819,7 @@ struct RailEntryIntent {
     RailEntrySnapshot value;
     std::uint64_t frame_at{};
     std::uint64_t launch_up_at{};
+    bool last_trusted_launch{};
     void publish() const noexcept {
         // Publish the age of the evidence for this decision, independently
         // of the latest physical packet. Never feed Y-up evidence into allow.
@@ -1784,7 +1832,7 @@ struct RailEntryIntent {
     }
     void start(const skater_control::Frame& f) noexcept {
         if(!program->definition.rail_entry){reset();return;}
-        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};launching={};trusted_at=0;
+        landing_from={};trusted_frame={};suspended_air={};suspended_manual={};launching={};trusted_at=0;last_trusted_launch=false;
         value={RailEntryDecision::unknown,program->definition.controller,session,rider_generation,0,0,f.physics_step,f.state};
         frame_at=f.sampled_at;publish();
     }
@@ -1799,7 +1847,7 @@ struct RailEntryIntent {
             value.unassisted_launch=false;
         // Once attached, this held press is spent. Its release cannot
         // detach a grind, and a later pop out cannot recycle it.
-        if(!approach(f) || (launching.valid && f!=launching && !confirms_launch(f)) ||
+        if(!approach(f) || (launching.valid && f!=launching && !confirms_launch(launching,f)) ||
            (suspended_manual.valid && f!=suspended_manual && !next_manual(f)) ||
            ((landing_from.valid || suspended_air.valid) &&
            f!=landing_from && f!=suspended_air && !landed(f) && !adjacent_air(suspended_air,f))) {
@@ -1828,11 +1876,18 @@ struct RailEntryIntent {
         // The first AIR publication can confirm unloading while the live
         // poll already reads mode 2. Keep permission unknown for this
         // exact pair only. Neither publication refreshes trusted_at.
-        const bool air_import=launching.valid && launching.state==103 && trusted_frame==launching &&
-            confirms_launch(f);
+        // A 103 poll may still be fully correlated just before takeoff.
+        // Its next poll can already see live mode 2 against the first
+        // mode-0 AIR publication. Require the same exact 103 -> 201
+        // transition as the early unload path and the original clock.
+        const bool air_import=trusted_frame.state==103 &&
+            ((launching.valid && trusted_frame==launching) ||
+             (continuing && last_trusted_launch && !launching.valid && trusted_at==value.at &&
+              trusted_at>=trusted_frame.sampled_at && trusted_at<=f.sampled_at)) &&
+            confirms_launch(trusted_frame,f);
         const bool pause_launch=launch && ((launching==f && correlated) ||
             ((launching==f || (continuing && trusted_frame==f) || air_import) && early_launch(seen,now)));
-        const bool confirmed=held && correlated && ((launch && confirms_launch(f)) || landed(f) || adjacent_air(suspended_air,f) ||
+        const bool confirmed=held && correlated && ((launch && confirms_launch(launching,f)) || landed(f) || adjacent_air(suspended_air,f) ||
             (manual && next_manual(f)));
         // A second poll on the ambiguous step cannot grant permission or
         // advance the clock. An exact launch import still needs a live confirmation.
@@ -1910,6 +1965,8 @@ struct RailEntryIntent {
                 seen.live.words[1]&0xc000u,false};
         }
 #endif
+        // Contact-only and fully correlated packets can share a millisecond.
+        last_trusted_launch=correlated && f.state==103 && value.decision==RailEntryDecision::allow;
         publish();
     }
 } entry_intent;
@@ -1927,7 +1984,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     selected.store(no_controller);
     native_contacts::release(contact_subscription);contact_subscription=0;
     actor::release_session(session);
-    grabs::release_session(grab_service);grab_service=0;grab_input={};
+    grabs::release_session(grab_service);grab_service=0;grab_input={};pending_landing={};
     held::release_session(held_service);held_service=0;cancel_repeat();cancel_rail();rail.reset();neutral_delivery={};
     if(program)input::pad_outputs().release_reservation(plugin,program->definition.controller,reservation);
     cancel_owned_balance_bail();
@@ -2199,6 +2256,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     rail.observe(current);
     if(rail_input.active && !rail.active())cancel_rail();
     observe_repeat(current,current.sampled_at);
+    PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
+    collect_landing_grab(current,interval);
     if(grab_input.active && (!same_grab_flight(grab_input.origin,current) ||
        (grab_input.reentry && !same_grab_contact(grab_input.origin,current))))cancel_grab();
     // The original callback owns this read. Balance and script observation
@@ -2206,7 +2265,6 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     std::optional<skater_physics::Step> physical;
     if(program->definition.observe_motion || (balance && balance->needs_motion()))
         physical=read_physics(observation);
-    PhysicsStep interval;interval.frame=current;interval.seconds=observation.seconds;
     if(program->definition.observe_motion)interval.publication=read_publication(observation,physical);
     // Inconsistent body state stays excluded from authoritative balance/motion.
     // The separate publication record above is observation only.
@@ -3904,6 +3962,33 @@ void observe_rail_launch(const control_observer::ControlFrames& observed,std::ui
         }
     }
 }
+// A fresh airborne flip can arrive during the released rail stick tail
+// after the selector retired. The missing selector grants no authority.
+// Require the independent actor at the edge and now, on this exact poll,
+// plus the original released rail press and uninterrupted departure.
+bool retired_rail_tail(const Event& edge,const skater_control::Frame& current,
+                       std::int32_t verified_pop,std::uint64_t now,std::uint64_t window) noexcept {
+    const auto& g=progress.gesture;
+    if(!launch_live || !launch_release_sent || !launch_jump_observed || air_gesture ||
+       !gesture_origin.valid || !gesture_origin.rail_family || gesture_origin.airborne ||
+       g.phase!=GestureDelivery::Phase::releasing || !g.press_sequence ||
+       g.release_sequence<=g.press_sequence || edge.sequence<=g.release_sequence ||
+       g.released_at<g.pressed_at || edge.at!=now || now<g.released_at || now-g.released_at>window ||
+       (verified_pop!=1 && verified_pop!=16) || verified_pop!=g.native_id || edge.retired_pop!=verified_pop ||
+       !unselected_air(current) || current.mode!=2 || current!=launch_frame ||
+       current!=edge.origin || current!=captured.origin || !captured.known || captured.at!=now ||
+       current.owner!=gesture_origin.owner || current.owner_generation!=gesture_origin.owner_generation ||
+       gesture_origin.airborne_episode==UINT64_MAX || current.airborne_episode!=gesture_origin.airborne_episode+1 ||
+       current.air_departure!=gesture_origin.air_departure || !held_stance(current) ||
+       pending_decision.active || current.sampled_at<g.released_at || current.sampled_at>now ||
+       edge.token.source!=input::ControlSource::buttons || edge.token.edge!=input::ControlEdge::press ||
+       edge.token.code>=16 || captured.pad.buttons!=(1u<<edge.token.code) || captured.controls.triggers)return false;
+    const auto control=channel(gesture_control);
+    if(control>=16 || (captured.pad.buttons&(1u<<control)))return false;
+    const auto& released=presses.get(control);
+    return released.press.sequence==g.press_sequence && released.released &&
+        released.release.sequence==g.release_sequence && released.release.at==g.released_at;
+}
 // A rail Ollie can retire its native jump selector before its authored
 // stick tail finishes. Preserve only a complete airborne Manual pair on
 // that exact launch. Neither a held setup nor a later A can inherit it.
@@ -4304,6 +4389,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(controller!=selected.load())return;
     std::lock_guard lock(mutex);
     if(!program || controller!=program->definition.controller)return;
+    pending_landing={};
     if(!permitted){clear_locked("original controller input is no longer permitted");return;}
     if(!physical){clear_locked("original controller input became unavailable");return;}
     if(!current_locked()){clear_locked(reservation_loss_locked());return;}
@@ -4490,9 +4576,24 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
         if(grab_input.active) {
             if(flight_button_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,
-                   observed.action.valid?observed.action:grab_input.origin) ||
-               (observed.action.valid && (!same_grab_flight(grab_input.origin,observed.action) ||
-                    (grab_input.reentry && !same_grab_contact(grab_input.origin,observed.action)))))cancel_grab();
+                   observed.action.valid?observed.action:grab_input.origin))cancel_grab();
+            else if(observed.action.valid && (!same_grab_flight(grab_input.origin,observed.action) ||
+                    (grab_input.reentry && !same_grab_contact(grab_input.origin,observed.action)))) {
+                PendingLanding saved{};
+                if(grab_input.released && grab_input.release_verified &&
+                   grab_input.released_at<=observed.action.sampled_at &&
+                   observed.action==observed.binding && observed.action.sampled_at<=now &&
+                   now-observed.action.sampled_at<=1 && !physical->buttons && !physical->left_trigger && !physical->right_trigger &&
+                   !physical->left_x && !physical->right_x &&
+                   (physical->left_y==0 || physical->left_y==-1) &&
+                   (physical->right_y==0 || physical->right_y==-1) && digital.available &&
+                   !digital.direction && !digital.triggers) {
+                    const auto proof=landing_evidence(observed.action);
+                    if(proof.sequence)saved={physics_history.events().back().frame,observed.action,proof,grab_service};
+                }
+                cancel_grab();
+                pending_landing=saved;
+            }
             else grabs::refresh(grab_service,rider,grab_input.origin.airborne_episode,!grab_input.released,true,
                 raw.buttons==0x2000u && digital.available && !digital.direction && !digital.triggers ?
                 repeat_step(observed,now):grabs::RefreshStep{});
@@ -4886,6 +4987,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         // let the release borrow a pre-grab drive or a pending preparation.
         pitch_pending=false;
         redirect_pitch_ready=false;
+        pending_landing={};
         grab_input={current,original->token,terminal,original->at,released_at,rule.cancel_controls,true,released,false,request.released_sequence!=0};
         ++progress.requests;return;
     }
@@ -4995,8 +5097,13 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const auto retired_pop=!rule.after_release && original->retired_pop!=-1 &&
         same_air_action(origin,current,true)?retired_native_pop(current,owner_now,now):-1;
     const bool retired_air=retired_pop!=-1 && retired_pop==original->retired_pop;
+    // An actor read can outlast gesture permission. Check the endpoint
+    // without consuming playback, then recheck permission before arming.
+    const bool rail_tail=retired_air && gesture_playback.busy() && flip_identity(action) &&
+        retired_rail_tail(*original,current,retired_pop,now,rule.pattern.window_ms) &&
+        gesture_playback.can_handoff_delivered_pop(gesture_tick,now);
     if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air)) ||
-       gesture_playback.busy())return;
+       (gesture_playback.busy() && !rail_tail))return;
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
     const auto pop_id=release_air?progress.gesture.native_id:retired_air?retired_pop:current.flip_id;
@@ -5006,6 +5113,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(!rule.after_release && motion_boundary==MotionBoundary::preparation &&
        air_receipt.state==AirMotionReceipt::State::submitted &&
        same_grab_flight(air_receipt.frame,origin) && same_grab_flight(origin,current)) {
+        if(rail_tail)return; // This handoff requires a separate native request.
         // A completed physical contact operation does not restart the jump's
         // launch evaluator. Reuse the native authored AIR gesture, as the
         // existing contact continuation does, without another pop or actor.
@@ -5031,9 +5139,15 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         current.physics_step==launch_frame.physics_step && current.owner==gesture_origin.owner &&
         current.owner_generation==gesture_origin.owner_generation &&
         current.airborne_episode==gesture_origin.airborne_episode+1 && current.air_departure==gesture_origin.air_departure;
+    if(rail_tail && (!rail_followup || !actor::permits_gesture(session,rider)))return;
     ticket=actor::arm(session,rider,rail_followup);
     rail_exit={};air_flip={};
     if(ticket && actor::request(rider,ticket,id)) {
+        if(rail_tail) {
+            // Observe owns this playback until the request succeeds.
+            gesture_playback.cancel();
+            progress.gesture.phase=GestureDelivery::Phase::delivered;
+        }
         if(rail_followup)rail_exit={current,ticket,id};
         else air_flip={current,ticket,id};
         ++progress.requests;cancel_repeat();
