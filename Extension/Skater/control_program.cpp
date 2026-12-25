@@ -26,12 +26,14 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cstdlib>
 #if defined(DINGOSDK_DEV_TOOLS)
 #include <cstdio>
 #endif
 #include <memory>
 #include <mutex>
+#include <thread>
 
 namespace dingosdk::control_program {
 namespace {
@@ -146,6 +148,7 @@ AirMotionReceipt air_receipt{};
 struct LipLT { AirMotionReceipt submitted{}; std::uint64_t y{}; };
 LipLT lip_lt{};
 std::atomic<std::uintptr_t> pitch_rig{};
+std::atomic_bool pitch_guided{}; // Set before pitch_rig, read only beside it.
 AirMotionRequest pitch_request{};
 std::uint64_t pitch_step{};
 skater_control::Frame pitch_prepared{};
@@ -3489,6 +3492,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         pitch_request.face.stall=drop==landing_redirect::Drop::stationary ||
             (!pending.request.redirect_clear && retained &&
             landing_rollout::stall_pitch(history,pending.frame,pending.request.face));
+        pitch_guided.store(pitch_request.face.guide.on,std::memory_order_release);
         pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
     }
 }
@@ -3501,6 +3505,13 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     // Native motion can be called while another writer owns the program.
     // Never wait on that writer from a physics callback.
     std::unique_lock lock(mutex,std::try_to_lock);
+    // One skipped step lets AIR201 snap a transferring board level. The other
+    // holders only copy state, so give them a moment, never an open wait.
+    if(!lock.owns_lock() && pitch_guided.load(std::memory_order_acquire)) {
+        const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(2);
+        do std::this_thread::yield();
+        while(!lock.try_lock() && std::chrono::steady_clock::now()<until);
+    }
     if(!lock.owns_lock() || pitch_rig.load(std::memory_order_relaxed)!=rig || !writer ||
        pitch_request.binding.owner.context!=context)return false;
     if(trace){trace->sequence=pitch_request.sequence;trace->redirect=redirect_status;}

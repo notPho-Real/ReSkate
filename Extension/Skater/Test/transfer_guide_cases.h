@@ -15,7 +15,7 @@ static landing_pitch::Face wall(float lip){
 struct Flight { float clearance{9},across{},angle{},drift{},rate{},height{},seconds{};bool ok{true}; };
 // The board hangs one lever from the native target and follows each published
 // reference, as in AC129. Corner is the receiving lip with its deck behind.
-static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30){
+static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30,float reach=0){
     const g::Vec n{0,0,-1};g::State s{};auto actual=g::pose(n,angle,stance);Flight r{};
     for(int i=0;i<90;++i){
         p[0]+=v[0]*dt;p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*bend*dt;v[1]-=face.gravity*dt;
@@ -23,9 +23,11 @@ static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float s
         if(!g::advance(face,s,p,v,actual,dt,out)){r.ok=false;return r;}
         r.rate=std::max(r.rate,game::orientation_target::error(actual,out.reference)/dt);
         actual=out.reference;r.seconds+=dt;
-        for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-lever*actual[4+k];
-        const float x=-(out.target[2]-face.point[2])-lever*std::sin(g::pitch(actual,n));
-        const float y=out.target[1]-face.point[1]-.10f-lever*std::cos(g::pitch(actual,n));
+        // AC194c: the legs straighten by up to .28 between 1.5 and .4 above the deck.
+        const float legs=lever+reach*std::clamp((1.5f-(p[1]-face.point[1]-.10f))/1.1f,0.f,1.f);
+        for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-legs*actual[4+k];
+        const float x=-(out.target[2]-face.point[2])-legs*std::sin(g::pitch(actual,n));
+        const float y=out.target[1]-face.point[1]-.10f-legs*std::cos(g::pitch(actual,n));
         for(float a:{-.40f,-.22f,0.f,.22f,.40f}){
             const float bx=x+a*-actual[10],by=y+a*actual[9];
             if(by<.0f && bx>0)continue; // Beside the wall, measured at arrival.
@@ -53,6 +55,14 @@ static int run(){
         check(a.ok,"acid completes");check(a.clearance>.04f,"acid clears the lip");
         check(a.across>-.02f && a.across<.24f,"acid arrives against the wall");
         check(std::abs(a.angle-1.5359f)<.06f,"acid rides down");
+    }
+    // Three Deck hops ended on the lip: a low rise, with the legs reaching down.
+    for(float stance:{1.f,-1.f})for(float rise:{3.2f,3.6f,4.2f})for(float reach:{0.f,.15f,.28f}){
+        auto face=wall(3.15f);face.guide.gap=.22f;
+        auto f=fly(face,{145.8f,4.79f,-99.01f},{0,rise,-3.3f},-1.45f,stance,.64f,1,1.f/30,reach);
+        std::printf("short stance %.0f rise %.1f reach %.2f: clear %.2f across %.2f angle %.1f drift %.2f t %.2f\n",stance,rise,reach,f.clearance,f.across,f.angle*57.3,f.drift,f.seconds);
+        check(f.ok,"short hop completes");check(f.across>.12f && f.across<.34f,"short hop lands outside the lip");
+        check(f.clearance>.06f,"short hop clears both lips");check(std::abs(f.angle-1.5359f)<.06f,"short hop rides down");
     }
     // Refusals: off, bad options, a rolled board and a non-wall.
     g::Step out{};g::State s{};auto f=wall(3.25f);const auto up=g::pose({0,0,-1},0,1);

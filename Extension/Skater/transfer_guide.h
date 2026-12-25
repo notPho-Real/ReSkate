@@ -16,6 +16,7 @@ inline constexpr float rim=.10f;     // The verified wall point is this far belo
 inline constexpr float arrival=.35f; // Rider height above the lip when the pose must be ready.
 inline constexpr unsigned longest_gap=6; // Steps a lost publication may last.
 inline constexpr float ease=1.3f;    // Leave faster than average, arrive with little drift.
+inline constexpr float early=.15f;   // Finish the travel this many seconds before arrival.
 struct Section {
     Vec axis{};     // Horizontal, away from the receiving wall.
     float across{}; // Rider's centre past the wall.
@@ -63,15 +64,17 @@ struct Step {
     Matrix reference{};
     float time{},angle{},speed{},across{},lever{};
 };
-// The rider crouches and extends, so the lever is measured in flight. Bound it
-// around the caller's value and smooth it: a trick pose must not move the goal.
+// The rider crouches and extends, so the lever is measured in flight. On a short
+// hop the legs reach for the deck and hold the board .25 further away, just as
+// it has to clear the lip. Follow that within two steps. Bound it around the
+// caller's value: a trick pose must not move the goal.
 inline float measured(const Face& face,const State& state,const Matrix& actual) noexcept {
     const float held=state.lever>0?state.lever:face.guide.lever;
     if(!state.step)return held;
     float seen=0;
     for(unsigned k=0;k<3;++k)seen+=(state.target[k]-actual[12+k])*actual[4+k];
-    if(!landing_pitch::known(state.target) || !std::isfinite(seen) || std::abs(seen-face.guide.lever)>.35f)return held;
-    return held+.25f*(std::clamp(seen,face.guide.lever-.15f,face.guide.lever+.20f)-held);
+    if(!landing_pitch::known(state.target) || !std::isfinite(seen) || std::abs(seen-face.guide.lever)>.45f)return held;
+    return held+.5f*(std::clamp(seen,face.guide.lever-.15f,face.guide.lever+.30f)-held);
 }
 // Advance one physics step. `launch` is only used before two native targets
 // have been seen. Nothing here writes memory or decides whether it may be used.
@@ -90,7 +93,7 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     const float lever=measured(face,state,actual);
     float across=now.across,speed=along;
     if(!first) {
-        const float wanted=std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time,2*dt),-.5f,7.f);
+        const float wanted=std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,7.f);
         speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
         across=state.across+speed*dt*static_cast<float>(steps);
     }
