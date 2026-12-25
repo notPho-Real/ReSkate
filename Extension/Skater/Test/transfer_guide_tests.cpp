@@ -1,0 +1,102 @@
+#include "Extension/Skater/transfer_guide.h"
+#include <cstdio>
+#include <cstdlib>
+using namespace dingosdk;
+namespace g=transfer_guide;
+static int checks,failed;
+static void check(bool ok,const char* what){++checks;if(!ok){++failed;std::printf("FAIL %s\n",what);}}
+static landing_pitch::Face wall(float lip){
+    landing_pitch::Face f;f.point={145.8f,lip-.10f,-102.28f};f.normal={0,0,-1};f.lip=true;f.gravity=9.81f;f.guide.on=true;
+    return f;
+}
+struct Flight { float clearance{9},across{},angle{},drift{},rate{},height{},seconds{};bool ok{true}; };
+// The board hangs one lever from the native target and follows each published
+// reference, as in AC129. Corner is the receiving lip with its deck behind.
+static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30){
+    const g::Vec n{0,0,-1};g::State s{};auto actual=g::pose(n,angle,stance);Flight r{};
+    for(int i=0;i<90;++i){
+        p[0]+=v[0]*dt;p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*bend*dt;v[1]-=face.gravity*dt;
+        g::Step out{};
+        if(!g::advance(face,s,p,v,actual,dt,out)){r.ok=false;return r;}
+        r.rate=std::max(r.rate,game::orientation_target::error(actual,out.reference)/dt);
+        actual=out.reference;r.seconds+=dt;
+        for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-lever*actual[4+k];
+        const float x=-(out.target[2]-face.point[2])-lever*std::sin(g::pitch(actual,n));
+        const float y=out.target[1]-face.point[1]-.10f-lever*std::cos(g::pitch(actual,n));
+        for(float a:{-.40f,-.22f,0.f,.22f,.40f}){
+            const float bx=x+a*-actual[10],by=y+a*actual[9];
+            if(by<.0f && bx>0)continue; // Beside the wall, measured at arrival.
+            const float d=bx>0?std::hypot(bx,by):by;
+            if(bx>-2.28f)r.clearance=std::min(r.clearance,d);
+        }
+        s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.reference,true};
+        r.across=x;r.height=y;r.angle=g::pitch(actual,n);r.drift=out.speed;
+        if(y<-.10f)return r;
+    }
+    r.ok=false;return r;
+}
+int main(){
+    for(float stance:{1.f,-1.f})for(float bend:{.8f,1.f,1.2f})for(float lever:{.58f,.62f,.70f,.80f,.86f}){
+        // AC129 rise: centre at -98.98, two metres over the lip.
+        auto f=fly(wall(3.25f),{145.8f,5.02f,-98.95f},{0,4.2f,-4.2f},-1.57f,stance,lever,bend);
+        std::printf("spine stance %.0f bend %.1f lever %.2f: clear %.2f across %.2f angle %.1f drift %.2f rate %.1f t %.2f\n",stance,bend,lever,f.clearance,f.across,f.angle*57.3,f.drift,f.rate,f.seconds);
+        check(f.ok,"spine completes");check(f.clearance>.06f,"spine clears both lips");
+        check(f.across>-.02f && f.across<.24f,"spine arrives against the wall");
+        check(std::abs(f.angle-1.5359f)<.06f,"spine rides down");check(f.rate<=6.51f,"spine turn rate");
+        check(std::abs(f.drift)<2.f,"spine arrives with little drift");
+        // Level Ollie off a flat deck, wall one metre ahead.
+        auto a=fly(wall(3.25f),{145.8f,4.35f,-101.2f},{0,2.2f,-3.0f},0,stance,lever,bend);
+        std::printf("acid  stance %.0f bend %.1f lever %.2f: clear %.2f across %.2f angle %.1f drift %.2f rate %.1f t %.2f\n",stance,bend,lever,a.clearance,a.across,a.angle*57.3,a.drift,a.rate,a.seconds);
+        check(a.ok,"acid completes");check(a.clearance>.04f,"acid clears the lip");
+        check(a.across>-.02f && a.across<.24f,"acid arrives against the wall");
+        check(std::abs(a.angle-1.5359f)<.06f,"acid rides down");
+    }
+    // Refusals: off, bad options, a rolled board and a non-wall.
+    g::Step out{};g::State s{};auto f=wall(3.25f);const auto up=g::pose({0,0,-1},0,1);
+    f.guide.on=false;check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out),"off");
+    f=wall(3.25f);f.guide.lever=9;check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out),"bounds");
+    f=wall(3.25f);check(!g::advance(f,s,{145,5,-100},{0,3,-3},g::pose({0,0,-1},3.0f,1),.033f,out),"inverted");
+    f=wall(3.25f);f.normal={0,.7f,-.714f};check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out),"bank");
+    f=wall(3.25f);check(!g::advance(f,s,{NAN,5,-100},{0,3,-3},up,.033f,out),"nan");
+    // A launch yawed 25 degrees is brought square within the turn limit.
+    {
+        g::State held{};auto board=g::pose({std::sin(.44f),0,-std::cos(.44f)},-.2f,1);g::Vec p{145.8f,5.0f,-100.5f};
+        for(int i=0;i<30;++i){
+            p[1]+=.02f;g::Step o{};f=wall(3.25f);
+            if(!g::advance(f,held,p,{0,.6f,-3},board,1.f/30,o)){check(false,"yawed step");break;}
+            check(game::orientation_target::error(board,o.reference)<=6.51f/30,"yawed turn rate");
+            board=o.reference;held={1,std::uint64_t(i+1),p,o.target,o.across,o.speed,o.lever,o.reference,true};
+        }
+        check(std::abs(board[0])>.999f || std::abs(board[8])<.02f,"yaw removed");
+    }
+    // The native target set stays consistent when both position and pitch move.
+    {
+        const auto valid=[](const landing_pitch::Matrix& m)noexcept{for(float v:m)if(!std::isfinite(v))return false;return true;};
+        for(float yaw:{0.f,.7f,2.4f}) {
+            const auto root=g::pose({std::sin(yaw),0,-std::cos(yaw)},0,1);
+            const auto actual=g::pose({0,0,-1},-1.2f,1);
+            auto world=game::orientation_target::compose_basis(game::orientation_target::inverse_basis(root),actual);
+            world[12]=145.8f;world[13]=5;world[14]=-100;world[15]=1;
+            landing_pitch::Targets supplied{};
+            for(unsigned k=0;k<16;++k)supplied[k]=supplied[16+k]=world[k];
+            for(unsigned c=0;c<3;++c)for(unsigned a=0;a<3;++a) {
+                supplied[32+c*4+a]=world[a*4+c];supplied[32+12+a]-=world[a*4+c]*world[12+c];
+            }
+            supplied[47]=1;
+            g::Step step{};step.target={145.8f,5,-100.12f};step.reference=g::pose({0,0,-1},-1.0f,1);
+            landing_pitch::Targets moved{};landing_pitch::Publication pub{};
+            const bool ok=g::prepare(step,root,actual,supplied,1.1f,.74f,nullptr,valid,moved,pub);
+            check(ok,"guided target publishes");
+            if(!ok)continue;
+            check(moved[28]==step.target[0] && moved[29]==step.target[1] && moved[30]==step.target[2],"guided target position");
+            check(game::orientation_target::error(pub.reference,step.reference)<.002f,"guided target pitch");
+            float inverse=0;
+            for(unsigned a=0;a<3;++a){float v=moved[44+a];for(unsigned j=0;j<3;++j)v+=moved[16+a*4+j]*moved[28+j];inverse=std::max(inverse,std::abs(v));}
+            check(inverse<.001f,"guided inverse");
+            step.reference=g::pose({0,0,-1},.2f,1);
+            check(!g::prepare(step,root,actual,supplied,1.1f,.74f,nullptr,valid,moved,pub) ||
+                game::orientation_target::error(actual,pub.reference)<.74f,"guided target stays inside the budget");
+        }
+    }
+    std::printf("%d checks, %d failed\n",checks,failed);return failed!=0;
+}

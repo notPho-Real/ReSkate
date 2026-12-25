@@ -1680,6 +1680,7 @@ public:
         const auto& face=query.landing.face;
         native.face={face.point,face.normal,face.body,face.world_owner,query.landing.lip()};
         native.redirect_clear=control_program::landing_redirect::corridor(native.face,query.tail);
+        native.face.guide=request.guide;
         // The terminal strips are an explicit request for a checked lip.
         // A spent ray budget or missing/changed wall must not silently
         // downgrade this motion to a free outward launch.

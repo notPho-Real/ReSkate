@@ -2922,6 +2922,14 @@ bool same_air_motion(const skater_control::Frame& before,const skater_control::F
         before.selection_object==after.selection_object && after.physics_step>=before.physics_step &&
         after.sampled_at>=before.sampled_at;
 }
+// One continuous flight, whatever trick is selected during it.
+bool same_transfer(const skater_control::Frame& before,const skater_control::Frame& after) noexcept {
+    return before.valid && after.valid && before.owner==after.owner &&
+        before.owner_generation==after.owner_generation && before.airborne && after.airborne &&
+        !after.contacts && !after.rail_family && (after.state==200 || after.state==201) &&
+        before.airborne_episode==after.airborne_episode && before.air_departure==after.air_departure &&
+        after.physics_step>=before.physics_step && after.sampled_at>=before.sampled_at;
+}
 bool gesture_owns_motion() noexcept {
     return gesture_playback.busy() || pending_decision.active;
 }
@@ -3117,6 +3125,9 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
            [](float v){return std::isfinite(v) && std::abs(v)<1000;}) ||
        !body_motion::rebase(copied,copied,request.velocity,request.gravity,request.limits)))
         return "invalid bounded motion request";
+    const auto& guide=request.face.guide;
+    if(guide.on && !(guide.valid() && boundary==MotionBoundary::velocity && request.control==17 &&
+        request.face.lip && request.redirect_clear))return "guided transfer needs a verified lip";
     // A zero-interval plan is tied to the exact pose that was swept.
     // Reject expiry before retiring a gesture. The writer checks again.
     if(boundary==MotionBoundary::velocity && request.limits.elapsed==0 &&
@@ -3417,7 +3428,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     // At that callback require the original owner and all launch evidence
     // again. A missing interval, cancellation or expiry still fails closed.
     const auto& request=pending.request;
-    if(!rejected && request.control==17 && request.redirect_clear && request.face.lip &&
+    if(!rejected && !request.face.guide.on && request.control==17 && request.redirect_clear && request.face.lip &&
        request.limits.velocity>.30f && request.limits.position<=.05f &&
        request.limits.elapsed>0 && pending.source.step==observed.action.physics_step)return;
     // One attempt only. Failure and partial native publication never rearm the
@@ -3431,20 +3442,26 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     const auto history=physics_history.events();
     const bool retained=rail_exit.initialized(observed.action)>=0;
     const bool redirect=contact_subscription && pending.request.redirect_clear;
-    const auto drop=redirect?
+    // A guided transfer steers every following step from the live pose. It
+    // needs this owner's flight and a checked wall, not a launch profile.
+    const bool guided=pending.request.redirect_clear && pending.request.face.guide.on;
+    const auto drop=redirect && !guided?
         landing_redirect::dropped(history,observed.action,pending.frame,pending.request,
             pending.source.position,pending.request.velocity,retained,&execution.released_ollie):landing_redirect::Drop::none;
-    const bool authorized=redirect && (drop!=landing_redirect::Drop::none ||
+    const bool authorized=guided || (redirect && (drop!=landing_redirect::Drop::none ||
         landing_redirect::launched(history,observed.action,pending.request,
-            pending.source.position,pending.request.velocity));
+            pending.source.position,pending.request.velocity)));
     // The short, higher-drift release sweep requires the actual 103
     // unload and two adjacent static-wheel witnesses. A missing face or
     // a different launch family cannot authorize its relaxed component.
     const auto& limits=pending.request.limits;
-    if(pending.request.control==17 && limits.velocity>.30f &&
+    if(!guided && pending.request.control==17 && limits.velocity>.30f &&
        (limits.position<=.05f || drop==landing_redirect::Drop::static_deck) &&
        (!authorized || !execution.released_ollie)) {
         air_receipt.reason="release_witness";return;
+    }
+    if(guided && !landing_pitch::approaching(pending.request.face,pending.source.position,pending.request.velocity,true)) {
+        air_receipt.reason="guide_approach";return;
     }
     if(pending.request.face.lip && !authorized) {
         air_receipt.reason=redirect?"launch_witness":"missing_corridor";return;
@@ -3460,10 +3477,10 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     rollout_available=pending.request.control==17;
     if(pending.request.control==17 &&
        landing_pitch::approaching(pending.request.face,pending.source.position,applied,true)) {
-        redirect_armed=authorized;
-        lane_armed=authorized && pending.request.face.lip && drop==landing_redirect::Drop::none &&
+        redirect_armed=authorized && !guided;
+        lane_armed=redirect_armed && pending.request.face.lip && drop==landing_redirect::Drop::none &&
             landing_lane::neutral(captured,now);
-        redirect_status=!authorized?"no_launch":drop==landing_redirect::Drop::static_deck?"deck":
+        redirect_status=guided?"guided":!authorized?"no_launch":drop==landing_redirect::Drop::static_deck?"deck":
             drop==landing_redirect::Drop::stationary?"rail":"rising";
         pitch_prepared={};pitch_pending=false;
         pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
@@ -3488,8 +3505,9 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
        pitch_request.binding.owner.context!=context)return false;
     if(trace){trace->sequence=pitch_request.sequence;trace->redirect=redirect_status;}
     const auto retire=[] {pitch_rig.store(0,std::memory_order_release);return false;};
+    const bool guided=pitch_request.face.guide.on;
     if(air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
-       now<air_receipt.at || now-air_receipt.at>1500 || air_motion_pending.load(std::memory_order_relaxed))
+       now<air_receipt.at || now-air_receipt.at>(guided?2400u:1500u) || air_motion_pending.load(std::memory_order_relaxed))
         return retire();
     NoBailSkater owner{};
     const auto observation=frame(now,owner);
@@ -3508,6 +3526,32 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     if(!current.valid) {
         if(trace)trace->reason="no_current_frame";
         return false;
+    }
+    if(guided) {
+        // The original press already launched this flight. Later buttons are
+        // tricks or a Revert for the landing, so they never end the crossing.
+        // A flip or grab owns the board while it plays; resume afterwards.
+        if(!same_transfer(air_receipt.frame,current))return retire();
+        if(trace)trace->reason="trick";
+        if(current.flip_id!=-1 || grab_input.active)return false;
+        if(const auto reason=motion_authority_refusal(pitch_request.binding,0,current,owner,now,
+               MotionCheck::exclusive,reserved_turn.sequence)) {
+            if(trace)trace->reason=reason;
+            return false;
+        }
+        if(current.physics_step<=pitch_step)return false;
+        if(trace)trace->reason="publication_order";
+        if(pass==PitchPass::prepare) {
+            if(current.physics_step<=pitch_prepared.physics_step ||
+               !writer(current,pitch_request.face,user))return false;
+            pitch_prepared=current;pitch_pending=true;
+            return true;
+        }
+        if(pass!=PitchPass::drive || !pitch_pending || current!=pitch_prepared)return false;
+        pitch_pending=false;
+        if(!writer(current,pitch_request.face,user))return false;
+        pitch_step=current.physics_step;
+        return true;
     }
     if(!same_air_motion(air_receipt.frame,current,true))return retire();
     const auto input_edge=pitch_edge(current,now);

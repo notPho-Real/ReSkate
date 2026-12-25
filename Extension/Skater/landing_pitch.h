@@ -7,6 +7,19 @@
 namespace dingosdk::landing_pitch {
 using surface_probe::Vec;
 using game::orientation_target::Matrix;
+// A guided transfer owns the rider's path and the board's pitch until contact.
+// The caller tunes it within these bounds; it grants no geometry or ownership.
+struct Guide {
+    bool on{};
+    float lever{.70f};  // Board centre to native flight target, along board up.
+    float gap{.12f};    // Board centre to the receiving wall at arrival.
+    float settle{.12f}; // Seconds the finished pose is held before arrival.
+    float rate{6.5f};   // Radians per second.
+    bool valid() const noexcept {
+        return lever>=.3f && lever<=1.2f && gap>=.04f && gap<=.5f && settle>=0 && settle<=.4f && rate>=2 && rate<=7;
+    }
+    bool operator==(const Guide&) const = default;
+};
 struct Face {
     Vec point{},normal{};
     surface_probe::Shape shape{};
@@ -14,6 +27,7 @@ struct Face {
     bool lip{}; // Native horizontal witness and checked upper corridor.
     bool stall{}; // Derived from the native rail flip and its release history.
     float gravity{9.81f}; // Bound once from the submitted arc on the native side.
+    Guide guide{};
     bool operator==(const Face&) const = default;
 };
 inline float horizontal(const Vec& v) noexcept {return std::hypot(v[0],v[2]);}

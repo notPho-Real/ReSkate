@@ -1,5 +1,6 @@
 #pragma once
 #include "landing_pitch.h"
+#include "transfer_guide.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "skater_physics.h"
 #endif
@@ -352,7 +353,7 @@ struct AirMotionRequest {
     float gravity{};
     body_motion::Limits limits{};
     std::uint32_t cancel_controls{};
-    landing_pitch::Face face{};
+    landing_pitch::Face face{}; // face.guide carries a guided transfer's bounded tuning.
     bool redirect_clear{}; // Extra terminal segments in the completed clearance batch.
 };
 // Only the existing native physical target callback consumes this. No script

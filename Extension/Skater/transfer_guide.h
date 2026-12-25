@@ -1,0 +1,142 @@
+#pragma once
+#include "landing_pitch.h"
+
+// Spine Transfer and Acid Drop. AIR201 flies the rider's centre along its own
+// arc and hangs the board one lever below it, along the board's up axis. To
+// ride down a wall that centre must finish a lever outside the wall with the
+// board turned to face it. Keep the native height. Own the travel across the
+// lip and the pitch about it, one step at a time, until a wheel touches.
+namespace dingosdk::transfer_guide {
+using landing_pitch::Face;
+using landing_pitch::Guide;
+using landing_pitch::Matrix;
+using landing_pitch::Targets;
+using landing_pitch::Vec;
+inline constexpr float rim=.10f;     // The verified wall point is this far below the lip.
+inline constexpr float arrival=.35f; // Rider height above the lip when the pose must be ready.
+inline constexpr unsigned longest_gap=6; // Steps a lost publication may last.
+inline constexpr float ease=1.3f;    // Leave faster than average, arrive with little drift.
+struct Section {
+    Vec axis{};     // Horizontal, away from the receiving wall.
+    float across{}; // Rider's centre past the wall.
+    float height{}; // Rider's centre above the lip.
+};
+inline bool section(const Face& face,const Vec& p,Section& out) noexcept {
+    const float h=landing_pitch::horizontal(face.normal);
+    if(!face.guide.on || !face.guide.valid() || !face.lip || !landing_pitch::known(face.point) ||
+       !landing_pitch::known(face.normal) || !landing_pitch::known(p) || !(h>.99f && h<1.01f) ||
+       !(face.gravity>=3 && face.gravity<=60))return false;
+    out.axis={face.normal[0]/h,0,face.normal[2]/h};
+    out.across=(p[0]-face.point[0])*out.axis[0]+(p[2]-face.point[2])*out.axis[2];
+    out.height=p[1]-face.point[1]-rim;
+    return true;
+}
+inline float remaining(const Face& face,float height,float rise) noexcept {
+    const float drop=height-arrival;
+    if(drop<=0)return 0;
+    return (rise+std::sqrt(rise*rise+2*face.gravity*drop))/face.gravity;
+}
+// Zero is upright. Minus a quarter turn hangs from the launch wall, plus a
+// quarter turn rides down the receiver.
+inline float pitch(const Matrix& m,const Vec& axis) noexcept {
+    return std::atan2(m[4]*axis[0]+m[6]*axis[2],m[5]);
+}
+inline Matrix pose(const Vec& n,float angle,float stance) noexcept {
+    const float s=std::sin(angle),c=std::cos(angle);
+    Matrix m{};
+    m[0]=stance*n[2];m[2]=-stance*n[0];
+    m[4]=n[0]*s;m[5]=c;m[6]=n[2]*s;
+    m[8]=stance*n[0]*c;m[9]=-stance*s;m[10]=stance*n[2]*c;
+    m[15]=1;
+    return m;
+}
+struct State {
+    std::uint64_t sequence{},step{};
+    Vec native{};      // Last untouched native target.
+    Vec target{};      // Last commanded target.
+    float across{},speed{},lever{};
+    Matrix reference{};
+    bool owned{};      // The last step's reference was published and consumed.
+};
+struct Step {
+    Vec target{};
+    Matrix reference{};
+    float time{},angle{},speed{},across{},lever{};
+};
+// The rider crouches and extends, so the lever is measured in flight. Bound it
+// around the caller's value and smooth it: a trick pose must not move the goal.
+inline float measured(const Face& face,const State& state,const Matrix& actual) noexcept {
+    const float held=state.lever>0?state.lever:face.guide.lever;
+    if(!state.step)return held;
+    float seen=0;
+    for(unsigned k=0;k<3;++k)seen+=(state.target[k]-actual[12+k])*actual[4+k];
+    if(!landing_pitch::known(state.target) || !std::isfinite(seen) || std::abs(seen-face.guide.lever)>.35f)return held;
+    return held+.25f*(std::clamp(seen,face.guide.lever-.15f,face.guide.lever+.20f)-held);
+}
+// Advance one physics step. `launch` is only used before two native targets
+// have been seen. Nothing here writes memory or decides whether it may be used.
+inline bool advance(const Face& face,const State& state,const Vec& native,const Vec& launch,
+        const Matrix& actual,float dt,Step& out,unsigned steps=1) noexcept {
+    using namespace game::orientation_target;
+    Section now{};
+    if(!section(face,native,now) || !(dt>=.005f && dt<=.04f) || !basis_valid(actual) ||
+       !landing_pitch::known(launch) || !steps || steps>longest_gap)return false;
+    const bool first=!state.step;
+    const auto& n=now.axis;
+    const float rise=first?launch[1]:(native[1]-state.native[1])/(dt*static_cast<float>(steps));
+    if(!(std::abs(rise)<20))return false;
+    const float time=remaining(face,now.height,rise);
+    const float along=launch[0]*n[0]+launch[2]*n[2];
+    const float lever=measured(face,state,actual);
+    float across=now.across,speed=along;
+    if(!first) {
+        const float wanted=std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time,2*dt),-.5f,7.f);
+        speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
+        across=state.across+speed*dt*static_cast<float>(steps);
+    }
+    out.target=native;
+    for(unsigned k:{0u,2u})out.target[k]+=(across-now.across)*n[k];
+    const Matrix& from=state.owned?state.reference:actual;
+    const float angle=pitch(from,n);
+    // A board that has rolled past the launch wall has no safe way round.
+    if(!(angle>-2.36f && angle<2.36f))return false;
+    const float end=std::acos(std::max(face.normal[1],.0348995f));
+    const float s=std::sin(angle),c=std::cos(angle);
+    const float facing=(from[8]*n[0]+from[10]*n[2])*c-from[9]*s;
+    const float stance=facing<0?-1.f:1.f;
+    const float turn=(end-angle)/std::max(time-face.guide.settle,2*dt);
+    const float next=angle+std::clamp(turn,-face.guide.rate,face.guide.rate)*dt;
+    const auto wanted=pose(n,next,stance);
+    const float gap=error(from,wanted),most=face.guide.rate*dt;
+    if(!std::isfinite(gap) || !interpolate(from,wanted,gap>most?most/gap:1.,out.reference))return false;
+    out.time=time;out.angle=next;out.speed=speed;out.across=across;out.lever=lever;
+    return true;
+}
+// Same native publication as the pitch-only landing, with an owned position.
+template<class Validate>
+bool prepare(const Step& step,const Matrix& root,const Matrix& actual,const Targets& supplied,
+        float limit,float available,const Matrix* previous,Validate valid,
+        Targets& replacement,landing_pitch::Publication& publication) noexcept {
+    using namespace game::orientation_target;
+    Matrix world{},target=step.reference;
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    if(!basis_valid(root) || !basis_valid(world) || !valid(root) || !valid(world))return false;
+    for(unsigned k=0;k<3;++k)target[12+k]=step.target[k];
+    target[15]=world[15];
+    auto pair=supplied;
+    std::copy(world.begin(),world.end(),pair.begin());
+    Result report{};
+    Targets result{};
+    if(!bound_articulated_reference(pair,{},root,actual,limit,target,report,available,previous,valid) ||
+       !basis_valid(target))return false;
+    const auto rigid=rotation(quaternion(target));
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)target[4*i+j]=rigid[4*i+j];
+    if(!rebase_articulated_targets(pair,{},target,result,valid))return false;
+    std::copy_n(supplied.begin(),16,result.begin());
+    const auto published=compose_basis(root,target);
+    if(!basis_valid(published) || !(error(actual,published)<available))return false;
+    replacement=result;
+    publication={target,published};
+    return true;
+}
+}

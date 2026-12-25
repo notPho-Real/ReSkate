@@ -792,6 +792,15 @@ int air_motion(lua_State* L) {
                 request.limits={bounded_number(L,limits,"elapsed",.15f),bounded_number(L,limits,"cadence",.1f),
                     bounded_number(L,limits,"velocity",100),bounded_number(L,limits,"position",10)};
                 lua_pop(L,1);
+                lua_getfield(L,1,"guide");
+                if(!lua_isnil(L,-1)) {
+                    luaL_checktype(L,-1,LUA_TTABLE);
+                    const int guide=lua_gettop(L);
+                    request.guide={true,bounded_number(L,guide,"lever",1.2f),bounded_number(L,guide,"gap",.5f),
+                        bounded_number(L,guide,"settle",.4f),bounded_number(L,guide,"rate",7)};
+                    if(!request.guide.valid())luaL_error(L,"guided transfer is outside its native range");
+                }
+                lua_pop(L,1);
                 if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
             }
         } else if(operation=="rollout") {
@@ -1091,5 +1100,11 @@ int status(lua_State* L) {
 }
 void install_control_program_api(Plugin&,lua_State* L) {
     add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_contact_motion",contact_motion},{"program_steps",steps}});
+    // Lets a plugin tell this host's guided transfers from an older one's.
+    lua_getfield(L,-1,"input");
+    lua_setreadonly(L,-1,false);
+    lua_pushboolean(L,1);lua_setfield(L,-2,"guided_transfers");
+    lua_setreadonly(L,-1,true);
+    lua_pop(L,1);
 }
 }

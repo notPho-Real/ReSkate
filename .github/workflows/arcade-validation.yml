@@ -342,8 +342,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]') }}
     # This single staging push also ran the lab locally on Apple Silicon.
     # Retain the dependency ID and all suites. Report the actual hosted OS.
-    name: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-fall-772e0fd5' && github.event.before == '5e8ad4df6f5c421b26667859ff1e46e9edc746a9' && 'staging-lab (Ubuntu)' || 'macos-lab' }}
-    runs-on: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-fall-772e0fd5' && github.event.before == '5e8ad4df6f5c421b26667859ff1e46e9edc746a9' && 'ubuntu-24.04' || 'macos-15' }}
+    name: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-fall-772e0fd5' && github.event.before == 'a592462f482721632811dc3afe797f1572aac8ad' && 'staging-lab (Ubuntu)' || 'macos-lab' }}
+    runs-on: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-fall-772e0fd5' && github.event.before == 'a592462f482721632811dc3afe797f1572aac8ad' && 'ubuntu-24.04' || 'macos-15' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
