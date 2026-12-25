@@ -128,6 +128,27 @@ observations. It does not invent an execution sample or treat queueing as a
 completed flight handoff. Native acceptance of this migration remains outstanding.
 
 
+## Guided transfers
+
+`reskate.input.guided_transfers` is true when the host can steer a Spine
+Transfer or Acid Drop after launch. Add `guide` to a submit whose clearance
+used `require_lip` and the three-ray corridor:
+
+```lua
+guide = {lever = .70, gap = .12, settle = .12, rate = 6.5}
+```
+
+`lever` is the distance from the board to the rider's flight target in metres
+(.3 to 1.2). `gap` is the board's distance from the wall on arrival (.04 to
+.5). `settle` is how long the finished pose is held, in seconds (0 to .4).
+`rate` is the turn limit in radians per second (2 to 7).
+
+The host keeps the flight's own height. On each AIR201 step it moves the
+rider's target across the lip and turns the board about the lip until it
+faces down the wall. It stops at the first contact, a new owner or a different
+flight, or after 2.4 seconds. A flip or grab suspends it. Later presses do not
+end it. The receipt still reports only the launch. It cannot prove a landing.
+
 ## Optional landing speed recovery
 
 After a submitted right-trigger flight reaches a matched downhill transition,

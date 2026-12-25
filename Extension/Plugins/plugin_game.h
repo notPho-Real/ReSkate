@@ -1421,6 +1421,7 @@ public:
         std::uint32_t cancel_controls{};
         std::uint64_t landing{};
         std::array<float,3> normal{};
+        landing_pitch::Guide guide{};
     };
     // The ticket names a completed query owned by this same input session.
     // A submitted receipt confirms native publication, not physical adoption.

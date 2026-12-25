@@ -7894,6 +7894,10 @@ void plugins_request_owned_air_motion() {
             function(d) d.limits.position=11 end,
             function(d) d.cancel_controls=262144 end,
             function(d) d.cancel_controls=1.5 end,
+            function(d) d.guide=true end,
+            function(d) d.guide={lever=.7,gap=.12,settle=.12} end,
+            function(d) d.guide={lever=.1,gap=.12,settle=.12,rate=6.5} end,
+            function(d) d.guide={lever=.7,gap=.12,settle=.12,rate=9} end,
             function(d) d.operation="force" end,
         } do
             local d=request();change(d);assert(not pcall(reskate.input.program_air_motion,d))
@@ -7905,6 +7909,20 @@ void plugins_request_owned_air_motion() {
         environment.fake.input_air_request.velocity==std::array<float,3>{4,-1,6} &&
         environment.fake.input_air_request.gravity==9 && environment.fake.input_air_request.cancel_controls==12288,
         "owned motion preserves exact query ticket and bounded values; invalid requests never reach the runtime");
+    check(!environment.fake.input_air_request.guide.on,"an ordinary flight is never guided");
+    {
+        const auto calls=environment.fake.input_air_calls;
+        host.apply({script("guided_motion",request+R"(
+            assert(reskate.input.guided_transfers==true)
+            local d=request();d.guide={lever=.7,gap=.12,settle=.12,rate=6.5}
+            assert(reskate.input.program_air_motion(d).status=="pending")
+        )",permissions)});
+        running(host,"guided_motion",environment);
+        const auto& guide=environment.fake.input_air_request.guide;
+        check(guide.on && guide.lever==.7f && guide.gap==.12f && guide.settle==.12f && guide.rate==6.5f,
+            "guided flight carries its bounded tuning");
+        environment.fake.input_air_calls=calls;
+    }
     for(const auto missing : {R"("skater.control","input","skater.read","world.raycast","world.physics.observe")",
             R"("input.write","input","skater.read","world.raycast","world.physics.observe")",
             R"("input.write","skater.control","skater.read","world.raycast","world.physics.observe")",

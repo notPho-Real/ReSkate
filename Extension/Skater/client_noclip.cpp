@@ -2560,8 +2560,12 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 :control_program::landing_axle::released(execution,position,velocities[0],rebased.velocity);
             source_require(matched,"Ollie handoff left the checked sweep.");
         }
+        const bool guided=execution.request.face.guide.on;
+        // The swept lane was planned from the published step. A truck can swing
+        // half a metre per second between steps; do not carry that sideways.
+        if(guided)for(unsigned k:{0u,2u})rebased.velocity[k]=execution.request.velocity[k];
         execution.refusal="swept_lane";
-        if(!execution.released_ollie || execution.request.limits.elapsed!=0)
+        if(!guided && (!execution.released_ollie || execution.request.limits.elapsed!=0))
             rebased.velocity=control_program::landing_axle::early(execution,position,rebased.velocity);
         if(execution.request.face.lip)source_require(
             control_program::landing_axle::covers(execution,position,rebased.velocity),
@@ -3393,9 +3397,9 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
         float travel{};
         drive.actual=physical.actual[9];
-        if(physical.root_body!=root ||
+        if(physical.root_body!=root || (!face.guide.on &&
            !game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,
-                physical.reference_spin,drive.budget,travel))return false;
+                physical.reference_spin,drive.budget,travel)))return false;
         const auto matrix=[&](std::uintptr_t base,std::uintptr_t offset) {
             landing_pitch::Matrix result{};
             for(unsigned row=0;row<4;++row) {
@@ -3406,15 +3410,21 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         };
         const auto retained=matrix(key.rig,spawn::rig_published_motion_reference);
         const auto input_sequence=drive.trace->sequence;
+        static transfer_guide::State guided_state{};
+        static transfer_guide::Step guided_step{};
+        static float guided_budget{};
+        const bool guided=face.guide.on;
+        if(guided && (guided_state.sequence!=input_sequence || guided_state.step>frame.physics_step))
+            guided_state={input_sequence};
         const bool continuing=previous.follows(frame,input_sequence,face,retained,physical.actual);
         drive.held_basis=continuing;
         // A loaded board callback is paired by execute_landing_pitch, then
         // board() verifies its published reference again before writing.
         auto carrier_velocity=velocity;
-        const bool pitch_sweep=drive.preparing?
+        const bool pitch_sweep=!guided && drive.preparing?
             (continuing && driven_sweep.next(face,position,velocity,physical.actual,bodies.seconds,carrier_velocity)):
-            preparing_sweep.paired(face,position,velocity,physical.actual,bodies.seconds);
-        const bool direct=landing_pitch::approaching(face,position,velocity,false);
+            !guided && preparing_sweep.paired(face,position,velocity,physical.actual,bodies.seconds);
+        const bool direct=guided || landing_pitch::approaching(face,position,velocity,false);
         if(!direct && pitch_sweep) {
             if(drive.preparing)approach_velocity=carrier_velocity;
             drive.swept=true;
@@ -3464,8 +3474,42 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             const auto address=key.rig+spawn::rig_local_motion_target;
             landing_pitch::Targets before{},after{};
             landing_pitch::Publication publication{};
-            if(!reader.raw(address,before.data(),sizeof(before)) ||
-               !landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
+            if(!reader.raw(address,before.data(),sizeof(before)))return false;
+            if(guided) {
+                drive.reason="guide";
+                const landing_pitch::Vec native{before[28],before[29],before[30]};
+                // A short publication gap keeps the path. A trick or a longer
+                // gap starts again from the live target and the live board.
+                const auto steps=guided_state.step?frame.physics_step-guided_state.step:1;
+                if(!steps || steps>transfer_guide::longest_gap)guided_state={input_sequence};
+                guided_state.owned=guided_state.owned && continuing;
+                auto spin=physical.root_spin;
+                // Our fixed reference does not turn with the root body.
+                if(guided_state.owned)spin={};
+                if(!game::orientation_target::motion_budget(physical.limit,bodies.seconds,spin,
+                       physical.reference_spin,drive.budget,travel) ||
+                   !transfer_guide::advance(face,guided_state,native,velocity,physical.actual,
+                       bodies.seconds,guided_step,guided_state.step?static_cast<unsigned>(steps):1))return false;
+                guided_budget=drive.budget;
+                drive.reason="guide_reference";
+                if(!transfer_guide::prepare(guided_step,physical.local_root,physical.actual,before,
+                       physical.limit,drive.budget,guided_state.owned?&previous.reference:nullptr,
+                       valid_flight_transform,after,publication))return false;
+                drive.requested=publication.reference[9];
+                if(!publish(address,before,after))return false;
+                landing_publication=publication;
+                guided_state={input_sequence,frame.physics_step,native,guided_step.target,
+                    guided_step.across,guided_step.speed,guided_step.lever,publication.reference,false};
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={}",
+                    input_sequence,frame.physics_step,guided_step.time,guided_step.angle,guided_step.across,
+                    guided_step.speed,guided_step.lever,native[1]-face.point[1]-transfer_guide::rim,
+                    native[0],native[1],native[2],guided_step.target[0],guided_step.target[1],guided_step.target[2],
+                    physical.actual[12],physical.actual[13],physical.actual[14],
+                    physical.actual[4],physical.actual[5],physical.actual[6],drive.budget);
+                return true;
+            }
+            if(!landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
                     bodies.seconds,physical.limit,drive.budget,valid_flight_transform,after,publication,
                     continuing?&previous.reference:nullptr,&drive.pitch_check))return false;
             drive.requested=publication.reference[9];
@@ -3475,6 +3519,8 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 physical.actual,publication.reference};
             return true;
         }
+        // The driver consumes the publication prepared on this same frame.
+        if(guided)drive.budget=guided_budget;
         drive.reason="board_publication";
         const auto before=matrix(key.rig,spawn::rig_board_drive_target);
         landing_pitch::Matrix after{};
@@ -3485,6 +3531,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         drive.requested=after[9];
         if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
         previous={frame,input_sequence,face,retained};
+        if(guided)guided_state.owned=true;
         driven_sweep=preparing_sweep;
         return true;
     } catch(...) {return false;}

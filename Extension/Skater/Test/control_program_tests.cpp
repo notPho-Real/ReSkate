@@ -15,6 +15,7 @@
 #include "Extension/Skater/trick_gestures.h"
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
+#include "transfer_guide_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include <set>
 #include <type_traits>
@@ -3558,6 +3559,54 @@ void air_motion_cases() {
         check(stage(Pass::drive,130,fault!=6)==(fault==0) && !stage(Pass::drive,131) &&
             calls==(fault==0?2u:1u),"contact, input, actor, frame or failed publication cannot reuse a drive");
         fixture::gesture_permitted=true;
+    }
+    // A guided transfer owns every step of its flight. Later presses are
+    // tricks or the landing Revert. Contact or another rider always ends it.
+    for(unsigned fault=0;fault<14;++fault) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+        if(fault==1)request.redirect_clear=false;
+        if(fault==2)request.face.lip=false;
+        if(fault==3)request.face.guide.lever=2;
+        const auto refused=program::queue_air_motion("flight",request,120);
+        if(fault>=1 && fault<=3) {
+            check(!refused.empty(),"guided transfer needs a clear, verified lip and bounded tuning");
+            continue;
+        }
+        check(refused.empty(),"guided transfer queues");
+        program::execute_air_motion(3,125,air_writer);
+        check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::submitted &&
+            air_writer_calls==1 && program::landing_pitch_armed(5),"guided transfer needs no launch profile");
+        unsigned calls{};
+        const auto step=[&](std::uint64_t now) {
+            return pitch_pair(5,4,now,[](const skater_control::Frame&,const landing_pitch::Face& f,void* n)noexcept {
+                ++*static_cast<unsigned*>(n);return f.guide.on;
+            },&calls);
+        };
+        check(step(127) && !step(128) && calls==1,"guided transfer drives once per physics step");
+        std::uint64_t now=160;fixture::step(now);
+        if(fault==4){auto pad=trigger;pad.buttons=0x4000;program::observe(0,pad,now,true);}
+        if(fault==5){program::observe(0,neutral,now,true);program::observe(0,trigger,now+1,true);}
+        if(fault==6)fixture::observed.flip_id=2;
+        if(fault==7){fixture::observed.contacts=0x4000;}
+        if(fault==8)++fixture::observed.owner_generation;
+        if(fault==9)++fixture::observed.airborne_episode;
+        if(fault==10)fixture::observed.rail_family=true;
+        if(fault==11)fixture::gesture_permitted=false;
+        if(fault==12)program::release("flight");
+        if(fault==13){now=2600;fixture::step(now);program::observe(0,trigger,now,true);}
+        const bool drove=step(now+2);
+        const bool continues=fault==0 || fault==4 || fault==5;
+        const bool suspended=fault==6 || fault==11;
+        check(drove==continues,"only an uninterrupted flight keeps its guide");
+        check(program::landing_pitch_armed(5)==(continues || suspended),"a trick suspends, a landing ends");
+        fixture::gesture_permitted=true;
+        if(suspended) {
+            fixture::observed.flip_id=-1;fixture::step(now+34);program::observe(0,trigger,now+34,true);
+            check(step(now+36),"guide resumes after the trick");
+        }
     }
     for(unsigned fault=0;fault<13;++fault) {
         auto request=prepare();air_writer_fault=0;
@@ -11211,5 +11260,6 @@ int main(){
         }
     }
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
+    check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
     std::cout<<checks<<" production control program checks passed\n";
 }
