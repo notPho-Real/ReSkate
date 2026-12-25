@@ -83,7 +83,7 @@ jobs:
         run: python -B contrib/arcade-mode/ci/msvc_preflight.py
 
   windows-tests:
-    needs: [preflight, linux-tests, macos-lab]
+    needs: [linux-tests, macos-lab]
     if: github.repository == 'notPho-Real/ReSkate' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[windows-test-diagnostic]'))
     concurrency:
       group: ${{ github.workflow }}-windows-tests-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]')) && 'development' || format('{0}-{1}', github.run_id, github.run_attempt) }}
@@ -97,12 +97,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - name: Require the preflight and checkout to identify this commit
-        env:
-          VALIDATED: ${{ needs.preflight.outputs.validated }}
+      - name: Require the checkout to identify this commit
         run: |
-          if ($env:VALIDATED -cne $env:GITHUB_SHA -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) {
-            throw 'Preflight SHA mismatch'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) {
+            throw 'Checkout SHA mismatch'
           }
       - name: Restore Spotify dependencies and build cache
         uses: ./.github/actions/spotify-cache
@@ -133,7 +131,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-build-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]')) && 'development' || format('{0}-{1}', github.run_id, github.run_attempt) }}
       cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]') }}
-    needs: [policy, preflight, linux-tests, macos-lab]
+    needs: [policy, linux-tests, macos-lab]
     outputs:
       toolchain: ${{ steps.cache.outputs.toolchain }}
     timeout-minutes: 60
@@ -146,12 +144,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - name: Require the preflight and checkout to identify this commit
-        env:
-          VALIDATED: ${{ needs.preflight.outputs.validated }}
+      - name: Require the checkout to identify this commit
         run: |
-          if ($env:VALIDATED -cne $env:GITHUB_SHA -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) {
-            throw 'Preflight SHA mismatch'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) {
+            throw 'Checkout SHA mismatch'
           }
       - name: Restore Spotify dependencies and build cache
         id: cache
@@ -342,8 +338,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/arcade-stage-') || github.ref == 'refs/heads/ci-optimization/arcade') && !inputs.full_integration && !contains(github.event.head_commit.message, '[full integration]') && !contains(github.event.head_commit.message, '[release candidate]') }}
     # This single staging push also ran the lab locally on Apple Silicon.
     # Retain the dependency ID and all suites. Report the actual hosted OS.
-    name: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-guided-transfer-3' && github.event.before == '0000000000000000000000000000000000000000' && 'staging-lab (Ubuntu)' || 'macos-lab' }}
-    runs-on: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-guided-transfer-3' && github.event.before == '0000000000000000000000000000000000000000' && 'ubuntu-24.04' || 'macos-15' }}
+    name: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-guided-transfer-5' && github.event.before == '0000000000000000000000000000000000000000' && 'staging-lab (Ubuntu)' || 'macos-lab' }}
+    runs-on: ${{ github.repository == 'notPho-Real/ReSkate' && github.event_name == 'push' && github.ref == 'refs/heads/arcade-stage-guided-transfer-5' && github.event.before == '0000000000000000000000000000000000000000' && 'ubuntu-24.04' || 'macos-15' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -361,8 +357,9 @@ jobs:
           python3 -m compileall -q contrib/arcade-mode
           find contrib/arcade-mode -type f \( -name '*.sh' -o -name '*.command' \) -print0 | xargs -0 -n1 bash -n
 
+  # The build and tests run beside the preflight. Packaging still waits for it.
   deck:
-    needs: [build, windows-tests, linux-tests, macos-lab, targeted]
+    needs: [preflight, build, windows-tests, linux-tests, macos-lab, targeted]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -370,6 +367,12 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - name: Require the preflight and checkout to identify this commit
+        env:
+          VALIDATED: ${{ needs.preflight.outputs.validated }}
+        run: |
+          test "$VALIDATED" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Test installer and updater
         run: python3 -m unittest discover -s contrib/arcade-mode -p 'test_*.py' -v
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -399,7 +402,7 @@ jobs:
 
 
   linux-integration:
-    needs: [policy, preflight, linux-tests, macos-lab]
+    needs: [policy, linux-tests, macos-lab]
     if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -407,12 +410,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - name: Require the preflight and checkout to identify this commit
-        env:
-          VALIDATED: ${{ needs.preflight.outputs.validated }}
-        run: |
-          test "$VALIDATED" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Require the checkout to identify this commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Build upstream Linux server
         run: |
           cmake --preset linux-x64

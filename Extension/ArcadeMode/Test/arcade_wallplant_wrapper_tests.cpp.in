@@ -861,6 +861,11 @@ void wallplant_update_physical_drive(WallplantDriveFrame frame,const std::array<
 }
 void wallplant_admit_motion(std::uintptr_t,std::uintptr_t) {}
 void landing_air_target(std::uintptr_t,std::uintptr_t,bool) noexcept {}
+unsigned guided_targets{};
+void guided_ground_target(std::uintptr_t rig,float seconds) {
+ check(rig==2&&seconds==passed_seconds&&originals>0,"guided landing follows the native ground target");
+ ++guided_targets;
+}
 @wallplant_wrapper_ground@
 void reset(){
  released_value={};wallplant_released_core=0;
@@ -871,7 +876,7 @@ void reset(){
  held_value={};held_value.motion.ready=true;held_value.input_sequence=7;held_value.native.owner.rig=2;held_value.native.owner.context=3;
  held_value.anchor_verified=true;held_value.anchor={7,8,9};held_value.hold_forward={1,0,0};physical_hold={held_value,100};
  wallplant_hold_core=1;cancelled.clear();clock_ms=110;originals=target_calls=copies=reads=0;state_id=100;
- passed_seconds=0;stock=change_snapshot=fail_verify=expire=fixture_stale_query=false;writable=fixture_current=allow_target=true;
+ passed_seconds=0;guided_targets=0;stock=change_snapshot=fail_verify=expire=fixture_stale_query=false;writable=fixture_current=allow_target=true;
  change_orientation_at_permission=0;
  release_permissions=0;change_release_reference=false;
  fail_copy=fail_read=0;native_context=3;prepared={};stored={};
@@ -885,6 +890,7 @@ void run(){
  check(originals==1&&passed_seconds==.03333333f&&copies==1&&cancelled.empty(),"ground preserves native call/step and commits once");
  check(stored[28]==7&&stored[29]==8&&stored[30]==9,"ground uses bounded hold anchor");
  check(std::abs(stored[16+8]-1)<.00001f&&std::abs(stored[16+10])<.00001f,"ground target faces outgoing direction");
+ check(guided_targets==1,"guided landing is offered each ground target once");
  check(!ground_state.busy.test_and_set(),"successful callback releases busy ownership");ground_state.busy.clear();
  reset();state_id=201;noclip_ground_target(2,.03333333f);
  check(originals==1&&copies==1&&target_calls==1&&cancelled.empty()&&stored[28]==7&&stored[29]==8&&stored[30]==9,

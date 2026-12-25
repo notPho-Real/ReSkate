@@ -142,7 +142,7 @@ class SchedulingTests(unittest.TestCase):
         self.assertTrue(expression(policy, ctx))
         self.assertTrue(expression(DEV["jobs"]["build"]["if"], ctx))
 
-    def test_same_source_required_before_compilation(self):
+    def test_same_source_required_before_packaging(self):
         gate = DEV["jobs"]["preflight"]
         self.assertEqual(gate["runs-on"], "windows-2022")
         self.assertEqual(gate["outputs"]["validated"], "${{ steps.objects.outputs.validated }}")
@@ -152,12 +152,15 @@ class SchedulingTests(unittest.TestCase):
         self.assertIn("preflight_sources.cmake", config)
         for group in ("HOOKS", "XRAY", "REPLAY_KEYFRAMES", "CAPTURE"):
             self.assertIn("-DDINGOSDK_BUILD_" + group + "_TESTS=ON", config)
-        linux = DEV["jobs"]["linux-integration"]
-        self.assertIn("preflight", linux["needs"])
-        checkout, proof = linux["steps"][:2]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+        deck = DEV["jobs"]["deck"]
+        self.assertIn("preflight", deck["needs"])
+        self.assertNotIn("if", deck)
+        proof = deck["steps"][1]
         self.assertEqual(proof["env"]["VALIDATED"], "${{ needs.preflight.outputs.validated }}")
         self.assertIn('test "$VALIDATED" = "$GITHUB_SHA"', proof["run"])
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', proof["run"])
+        checkout, proof = DEV["jobs"]["linux-integration"]["steps"][:2]
+        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
         self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', proof["run"])
         steps = [x.get("run", "") for x in gate["steps"]]
         generate = next(x for x in steps if "cmake --build" in x)
@@ -174,11 +177,11 @@ class SchedulingTests(unittest.TestCase):
             self.assertIn("dingosdk_arcade_" + kind + "_generate", generate)
         for name in ("windows-tests", "build"):
             job = DEV["jobs"][name]
-            self.assertTrue({"preflight", "linux-tests", "macos-lab"} <= set(job["needs"]))
+            self.assertTrue({"linux-tests", "macos-lab"} <= set(job["needs"]))
+            self.assertNotIn("preflight", job["needs"])
             self.assertNotIn("always()", job["if"])
             checkout, proof = job["steps"][:2]
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-            self.assertEqual(proof["env"]["VALIDATED"], "${{ needs.preflight.outputs.validated }}")
             self.assertIn("git rev-parse HEAD", proof["run"])
             self.assertIn("throw", proof["run"])
             command = next(x["run"] for x in job["steps"] if x.get("name") == "Configure")
