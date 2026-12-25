@@ -3341,6 +3341,17 @@ struct LandingDrive {
     float actual{},requested{},height{},budget{};
     landing_pitch::ReferenceCheck pitch_check{};
 };
+// The last guided AIR201 reference, handed to the first ground steps. It is
+// only read or changed while state.busy is held.
+struct GuidedLanding {
+    NoBailSkater owner{};
+    std::uintptr_t client{},entity{};
+    std::uint64_t sequence{},at{},landed{};
+    landing_pitch::Matrix reference{};
+    unsigned targets{};
+};
+GuidedLanding& guided_landing() {static GuidedLanding value;return value;}
+std::atomic<std::uintptr_t> guided_landing_rig{};
 bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
     auto& drive=*static_cast<LandingDrive*>(opaque);
     // Physics workers can change between calls. execute_landing_pitch
@@ -3532,7 +3543,11 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         drive.requested=after[9];
         if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
         previous={frame,input_sequence,face,retained};
-        if(guided)guided_state.owned=true;
+        if(guided) {
+            guided_state.owned=true;
+            guided_landing()={owner,client,entity,input_sequence,now,0,retained,0};
+            guided_landing_rig.store(key.rig,std::memory_order_release);
+        }
         driven_sweep=preparing_sweep;
         return true;
     } catch(...) {return false;}
@@ -4038,11 +4053,101 @@ void wallplant_prepared_target(std::uintptr_t rig,float seconds,bool world_refer
         catch(...){cancel("ground_target_exception");}
     }
 }
+void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
+    if(!rig || guided_landing_rig.load(std::memory_order_acquire)!=rig)return;
+    SourceLastError error;
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) ||
+       !state.velocity_guard_active.load(std::memory_order_acquire) ||
+       state.busy.test_and_set(std::memory_order_acquire))return;
+    SourceBusyScope scope{state.busy};
+    auto& ticket=guided_landing();
+    const auto finish=[&](const char* reason) noexcept {
+        try {
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE TRANSFER LANDING END: sequence={} targets={} reason={}.",ticket.sequence,ticket.targets,reason);
+        } catch(...) {}
+        guided_landing_rig.store(0,std::memory_order_release);ticket={};
+    };
+    try {
+        const auto now=GetTickCount64();
+        source_require(ticket.owner.rig==rig && now>=ticket.at && now-ticket.at<=transfer_guide::settle_gap_ms &&
+            ticket.targets<transfer_guide::longest_settle &&
+            (!ticket.landed || now-ticket.landed<=transfer_guide::longest_settle_ms),"lease");
+        const auto authority=[&] {
+            const auto at=GetTickCount64();
+            const auto& debug=state.trial.debug;
+            NoBailSkater current{};
+            return at<push_speed().expires.load(std::memory_order_acquire) && !arcade_mode::enabled() &&
+                !multiplayer_session_active() && !competition_stock_physics() && session_boosts_allowed() &&
+                !rollout_conflict(at) && !wallplant_hold_core.load(std::memory_order_acquire) &&
+                !wallplant_released_core.load(std::memory_order_acquire) && !wallplant_physical_hold().command &&
+                !debug.noclip && !debug.park_editor && !debug.forward_velocity.valid && !debug.revert_boost &&
+                !debug.offboard_up_velocity.valid && no_bail_skater(current) && current==ticket.owner;
+        };
+        source_require(authority(),"authority");
+        const auto& owner=ticket.owner;
+        const auto bodies=debug_noclip_bodies(owner.base,ticket.client,ticket.entity);
+        source_require(bodies.core==owner.core && bodies.rig_wrapper==rig && bodies.context==owner.context &&
+            !bodies.offboard && !bodies.wipeout,"bodies");
+        SourceReader reader;
+        source_require(reader.pointer(rig)==owner.context &&
+            !reader.value<std::uint8_t>(ticket.entity,addr::rigid_bodies::entity_teleport) &&
+            reader.value<std::uint32_t>(owner.context,game::build::v20260929::arcade_native_probe::selected_state)==100,"state");
+        landing_pitch::Matrix published{};
+        for(unsigned row=0;row<4;++row) {
+            const auto lanes=reader.value<std::array<float,4>>(rig,spawn::rig_published_motion_reference+row*16);
+            std::copy(lanes.begin(),lanes.end(),published.begin()+row*4);
+        }
+        source_require(game::orientation_target::same_basis(published,ticket.reference),"reference_changed");
+        const auto physical=wallplant_orientation_snapshot({owner.base,owner.entity,owner.core,owner.context,owner.rig},reader);
+        constexpr auto offset=spawn::rig_local_motion_target;
+        landing_pitch::Targets before{},after{};
+        source_require(reader.raw(rig+offset,before.data(),sizeof(before)),"read");
+        const auto origin=reader.value<std::array<float,3>>(rig,spawn::rig_motion_origin);
+        landing_pitch::Matrix local{},world{},target{};
+        std::copy_n(before.begin(),16,local.begin());
+        std::copy_n(before.begin()+16,16,world.begin());
+        const auto native=game::orientation_target::compose_basis(physical.local_root,local);
+        const float native_error=game::orientation_target::error(physical.actual,native);
+        const auto decision=transfer_guide::settle(physical.actual,native,published,physical.limit,target);
+        if(decision==transfer_guide::Settle::native) {finish("native_ready");return;}
+        source_require(decision==transfer_guide::Settle::hold,"orientation");
+        // Native ground preparation still moves the rider. Only its basis is held.
+        for(unsigned axis=0;axis<3;++axis)target[12+axis]=world[12+axis];
+        target[15]=world[15];
+        float budget{},travel{};
+        source_require(game::orientation_target::motion_budget(physical.limit,seconds,{},
+            physical.reference_spin,budget,travel),"budget");
+        game::orientation_target::Result turn{};
+        source_require(wallplant_ground_orientation(before,origin,physical.local_root,physical.actual,
+            physical.limit,target,turn,budget,&published) &&
+            wallplant_ground_target_matrices(before,origin,target,after),"target");
+        source_require(source_writable(rig+offset,sizeof(after)),"writable");
+        source_require(authority(),"authority");
+        reader.verify();
+        const auto result=landing_pitch::replace(before,after,
+            [&](auto& value){return reader.raw(rig+offset,value.data(),sizeof(value));},
+            [&](const auto& value){return copy_to(rig+offset,value.data(),sizeof(value));});
+        source_require(result==landing_pitch::Write::applied,"write");
+        std::copy_n(after.begin(),16,local.begin());
+        ticket.reference=game::orientation_target::compose_basis(physical.local_root,local);
+        ticket.at=now;if(!ticket.landed)ticket.landed=now;++ticket.targets;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE TRANSFER LANDING: sequence={} target={} native_error={} preceding_error={} applied_error={} limit={} up={}/{}/{} forward={}/{}/{}.",
+            ticket.sequence,ticket.targets,native_error,
+            game::orientation_target::error(physical.actual,published),turn.applied_error,physical.limit,
+            physical.actual[4],physical.actual[5],physical.actual[6],
+            ticket.reference[8],ticket.reference[9],ticket.reference[10]);
+    } catch(const SourceGuard& issue) {finish(issue.message);}
+      catch(...) {finish("exception");}
+}
 void noclip_ground_target(std::uintptr_t rig,float seconds) {
     const auto original=source_state().ground_target_original.load(std::memory_order_acquire);
     if(!original)return;
     original(rig,seconds);
     wallplant_prepared_target(rig,seconds);
+    guided_ground_target(rig,seconds);
 }
 void wallplant_prepared_air_position(std::uintptr_t rig,std::uintptr_t caller) {
     wallplant_admit_motion(rig,caller);

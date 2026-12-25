@@ -156,4 +156,23 @@ bool prepare(const Step& step,const Matrix& root,const Matrix& actual,const Targ
     publication={target,published};
     return true;
 }
+// While riding, the rider's heading copies the board reference of the step
+// before. In the air it does not, so after riding down a wall it is still level
+// at touchdown. The first ground target is built from it, stands the board up,
+// and fails the native angle check. Keep the reference that the board already
+// has until the heading has followed it, then leave the ground target alone.
+inline constexpr unsigned longest_settle=8;          // Ground steps.
+inline constexpr std::uint64_t longest_settle_ms=350;
+inline constexpr std::uint64_t settle_gap_ms=120;    // Between two of our targets.
+inline constexpr float native_ready=.45f;            // Ordinary riding stays under .2 radians.
+enum class Settle {native,hold,refused};
+inline Settle settle(const Matrix& actual,const Matrix& native,const Matrix& preceding,
+        float limit,Matrix& out) noexcept {
+    using namespace game::orientation_target;
+    if(!basis_valid(actual) || !basis_valid(native) || !basis_valid(preceding) ||
+       !std::isfinite(limit) || !(limit>0) || !(error(actual,preceding)<limit))return Settle::refused;
+    if(error(actual,native)<std::min(native_ready,.6f*limit))return Settle::native;
+    // The wheels turn the board through the curve, so follow it.
+    return interpolate(preceding,actual,.5,out)?Settle::hold:Settle::refused;
+}
 }

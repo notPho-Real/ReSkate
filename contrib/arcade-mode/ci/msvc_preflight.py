@@ -362,7 +362,7 @@ def compile_all(jobs):
                 try:
                     future.result()
                 except ObjectFailure as finding:
-                    # No dependent full build can start until all objects pass.
+                    # No package can be made until all objects pass.
                     findings.append(str(finding))
 
 

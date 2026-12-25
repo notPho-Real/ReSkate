@@ -132,6 +132,44 @@ static int run(){
                 game::orientation_target::error(actual,pub.reference)<.74f,"guided target stays inside the budget");
         }
     }
+    // AC197: five wipeouts straight down a wall. The rider's heading is level
+    // at touchdown and copies the previous reference on each ground step.
+    for(float side:{1.f,-1.f})for(bool held:{false,true}) {
+        using namespace game::orientation_target;
+        const landing_pitch::Vec wall{0,0,side};
+        // Riding down the ramp in AC197, the native reference lay along the
+        // surface. With the heading square to the wall it stayed upright.
+        const auto riding=[&](const landing_pitch::Matrix& heading,float surface) {
+            const float angle=std::atan2(-heading[9],heading[8]*wall[0]+heading[10]*wall[2]);
+            return g::pose(wall,std::abs(angle-surface)<1.1f?surface:angle,1);
+        };
+        auto actual=g::pose(wall,1.53f,1),preceding=actual,heading=g::pose(wall,-.03f,1);
+        unsigned targets=0;float worst=0;bool released=false;
+        for(unsigned i=0;i<12;++i) {
+            auto reference=riding(heading,1.53f-.12f*float(i));
+            if(held && !released) {
+                landing_pitch::Matrix target{};
+                const auto decision=g::settle(actual,reference,preceding,1.1f,target);
+                check(decision!=g::Settle::refused,"touchdown is not refused");
+                if(decision==g::Settle::hold){reference=target;++targets;}else released=true;
+            }
+            heading=preceding=reference;
+            actual=g::pose(wall,1.53f-.12f*float(i+1),1); // Down the wall and round the curve.
+            worst=std::max(worst,error(actual,reference));
+        }
+        std::printf("touchdown %+.0f held=%d: worst error %.2f, %u held steps\n",side,held,worst,targets);
+        if(held){check(worst<.45f,"held touchdown stays inside the native limit");
+            check(released && targets && targets<=3,"heading follows and the hold ends");}
+        else check(worst>1.1f,"without the hold the native limit is broken");
+    }
+    {
+        landing_pitch::Matrix target{};const auto down=g::pose({0,0,1},1.5f,1),level=g::pose({0,0,1},0,1);
+        auto broken=down;broken[4]=NAN;
+        check(g::settle(level,level,level,1.1f,target)==g::Settle::native,"flat landing is left alone");
+        check(g::settle(down,level,level,1.1f,target)==g::Settle::refused,"a lost reference is refused");
+        check(g::settle(broken,level,down,1.1f,target)==g::Settle::refused,"an unreadable board is refused");
+        check(g::settle(down,level,down,NAN,target)==g::Settle::refused,"an unreadable limit is refused");
+    }
     std::printf("%d checks, %d failed\n",checks,failed);return failed;
 }
 }
