@@ -44,6 +44,8 @@ NativeBailStatus bail_status{};
 bool bail_permitted=true;
 int selection{};bool armed_from_rail{};
 std::optional<int> actor_trick;
+unsigned launch_holds{};
+std::uint64_t launch_until{};
 unsigned actor_reads{},actor_fault{};
 float body_angle{},board_angle{};
 bool motion_available=true,motion_missing=false,motion_state_mismatch=false,motion_owner_changed=false;
@@ -242,6 +244,10 @@ bool request(const NoBailSkater&,std::uint64_t ticket,std::int32_t id) noexcept 
     ++fixture::requests;fixture::selection=id;
     return fixture::delivery.request(ticket,id,101);
 }
+void retain_launch(std::uint64_t token,const NoBailSkater& owner,std::uint64_t until) noexcept {
+    if(available(token) && owner==fixture::rider) {++fixture::launch_holds;fixture::launch_until=until;}
+}
+void release_launch(std::uint64_t token) noexcept {if(token && token==fixture::session)fixture::launch_until=0;}
 void cancel(std::uint64_t ticket) noexcept {(void)fixture::delivery.cancel(ticket,102);}
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater&,std::uint64_t ticket) noexcept {return fixture::delivery.snapshot(ticket);}
 }
@@ -10265,6 +10271,64 @@ int main(){
             fixture::selection==(departure==16?17:2),"actual rail departure identity selects one exact native follow-up actor");
         program::observe(0,down,171,true);
         check(fixture::requests==rail_requests+1,"held rail follow-up cannot replay");
+    }
+    // A late flip needs the native launch to outlast its early exit. Hold it
+    // only for a released rail pop with a declared flip, and only until the
+    // flip window closes. Holding never requests, arms or blocks anything.
+    for(int which=0;which<6;++which) {
+        program::cancel_all();fixture::gesture_permitted=true;
+        const bool rail=which!=1,flips=which!=2;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,unsigned state,int id) {
+            skater_control::Sample sample;sample.valid=true;sample.state=state;
+            sample.crouch_mode=state>=400?1u:state==100?0u:2u;
+            sample.words[1]=state>=400?0x4000:state==100?0xc000:0;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,id,6},false,1.0f/60.0f);
+            if(fixture::listener)fixture::listener({fixture::rider,{}, {},fixture::observed,at,1.0f/60.0f,false});
+        };
+        const auto poll=[&](const input::PadOutput& pad,std::uint64_t at) {
+            program::observe(0,pad,at,true);auto output=pad;program::mask(0,output);
+        };
+        const unsigned support=rail?401u:100u;
+        publish(100,support,rail?2:-1);
+        auto value=definition();value.control_order={12,14};value.capture_buttons=0x5000;
+        value.rules[0].action=program::Action::ollie;value.rules[0].pattern.required_tags=4;value.rules[0].pattern.steps[0].code=12;
+        auto flip=definition().rules[0];flip.pattern.window_ms=300;
+        if(flips)value.rules.push_back(flip);
+        check(program::configure("test",value,100).empty(),"launch hold fixture");
+        poll(up,100);poll(a_down,101);
+        publish(117,support,rail?2:-1);poll(a_down,117);
+        publish(134,support,1);poll(a_down,134);
+        fixture::launch_holds=0;fixture::launch_until=0;
+        const auto ticket=fixture::next_ticket;
+        poll(up,135);
+        publish(151,rail?701u:103u,1);poll(up,151);
+        check(!fixture::launch_holds,"a launch still on its support is not held");
+        publish(168,200,1);poll(up,168);
+        publish(185,201,1);poll(up,185);
+        const bool expected=rail && flips;
+        check((fixture::launch_holds>0)==expected && fixture::launch_until==(expected?485u:0u),
+            "hold only a released rail pop with a flip rule, until its window closes");
+        check(fixture::next_ticket==ticket,"holding a launch arms no actor");
+        if(!expected)continue;
+        if(which==3) {
+            publish(202,100,1);poll(up,202);
+            check(!fixture::launch_until,"landing releases the launch");
+        } else if(which==4) {
+            fixture::gesture_permitted=false;publish(202,201,1);poll(up,202);
+            check(!fixture::launch_until,"another actor owner releases the launch");
+            fixture::gesture_permitted=true;
+        } else if(which==5) {
+            std::uint64_t at=202;
+            for(;at<520;at+=17){publish(at,201,1);poll(up,at);if(at<485)check(fixture::launch_until==485,"polling never extends the hold");}
+            const auto holds=fixture::launch_holds;
+            publish(at,201,1);poll(up,at);
+            check(fixture::launch_holds==holds,"an expired window is not renewed");
+        } else {
+            publish(202,201,1);const auto requests=fixture::requests;poll(down,210);
+            check(fixture::requests==requests+1 && fixture::armed_from_rail,"a held launch still admits its flip");
+        }
+        program::cancel_all();
     }
     for(unsigned fault=0;fault<7;++fault) {
         program::cancel_all();fixture::gesture_permitted=true;

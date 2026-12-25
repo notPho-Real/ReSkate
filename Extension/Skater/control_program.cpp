@@ -1608,7 +1608,16 @@ bool same_air_action(const skater_control::Frame& origin,const skater_control::F
         origin.selection_object==current.selection_object && current.flip_known &&
         (current.flip_id==1 || current.flip_id==16 || (retired_selection && current.flip_id==-1));
 }
+// A flip may still be recognised until the longest declared flip window after
+// the release. Allow a few more polls for that request to reach the actor.
+std::uint64_t rail_launch_until() noexcept {
+    std::uint64_t window{};
+    for(const auto& rule:program->definition.rules)
+        if(!rule.after_release && flip_identity(rule.action))window=std::max<std::uint64_t>(window,rule.pattern.window_ms);
+    return window?progress.gesture.released_at+std::min<std::uint64_t>(window,500)+50:0;
+}
 void cancel_gesture() noexcept {
+    actor::release_launch(session);
     push_handoff=push_cleared=balance_handoff=false;
     rail_release.reset();
     gesture_playback.cancel();pending_decision={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;
@@ -2415,7 +2424,12 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         (gesture_origin.rail_family?(current.rail_family || current.state==701):
             (current.state==100 || current.state==103));
     if(!held_stance(current) ||
-       (!held_ground(current) && !own_air && !own_ground_pop))cancel_gesture();
+       (!held_ground(current) && !own_air && !own_ground_pop)) {cancel_gesture();return;}
+    if(own_air && launch_live && launch_jump_observed && gesture_origin.rail_family &&
+       skater_control::rail_pop_jump(progress.gesture.native_id)) {
+        const auto until=rail_launch_until();
+        if(current.sampled_at<until)actor::retain_launch(session,rider,until);
+    }
 }
 }
 std::string configure(std::string_view owner,Definition definition,std::uint64_t now) {

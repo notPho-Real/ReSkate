@@ -50,6 +50,12 @@ struct Lease {
 #endif
 };
 Lease lease;
+struct LaunchHold {
+    NoBailSkater owner{};
+    std::uintptr_t block{};
+    std::uint64_t until{};
+};
+LaunchHold launch_hold;
 skater_control::ActionDelivery delivery_state;
 NoBailSkater delivery_owner{};
 std::uint64_t next_serial{}, retry_at{};
@@ -142,6 +148,30 @@ bool current_air_locked(const Lease& seen) noexcept {
         lease.owner==seen.owner && lease.block==seen.block && lease.expires==seen.expires &&
         valid(lease) && in_air(lease) && GetTickCount64()<=lease.expires;
 }
+bool launch_exit(std::uintptr_t context,std::uint32_t index) noexcept {
+    const auto node=pointer(context+contract::context_node), entries=pointer(node+contract::node_entries);
+    std::uint32_t count{};
+    if (!entries || !read(entries-contract::entries_count_before,count) || index>=(count&contract::entries_count_mask) ||
+        index>=contract::invalid_candidate) return false;
+    const auto transition=pointer(entries+contract::entry_stride*index+contract::entry_transition)&~contract::transition_tag;
+    return guid_is(transition,contract::exit_early) || guid_is(transition,contract::exit_done);
+}
+// A rail pop leaves TrickLaunch through EarlyInAir before the flip window
+// closes. The actor still reports the Ollie after that exit, but a new intent
+// can no longer start a clip. Hold only those two exits, only while rising.
+bool holds_launch(std::uintptr_t context,std::uint32_t index,std::uintptr_t view) noexcept {
+    LaunchHold hold;
+    { std::lock_guard lock(mutex);if (lease.serial) return false;hold=launch_hold; }
+    if (!hold.until || view!=hold.block+contract::block_view || GetTickCount64()>hold.until ||
+        !gameplay_allowed.load() || !assets_ready.load() || !launch_exit(context,index)) return false;
+    NoBailSkater owner{};
+    if (!no_bail_skater(owner) || owner!=hold.owner || state_block(owner)!=hold.block) return false;
+    const Lease seen{hold.owner,hold.block};
+    std::int32_t current{};bool grabbing{};
+    return in_air(seen) && rising(seen) && state(seen,0,current) &&
+        (current==1 || current==16 || current==31) && state(seen,4,grabbing) && !grabbing &&
+        !interlock.blocks_flip(hold.owner);
+}
 std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_t view,float delta,std::uint32_t flags,float limit) {
     interlock.before_transition(view,delta);
     auto l=snapshot();
@@ -169,23 +199,19 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
             // self-transition. Pending selection must survive its evaluation;
             // ID changes alone are not animation acknowledgments.
             if ((ollie && rising(l)) || (l.delivered && current==l.requested && changed)) {
-                const auto node=pointer(context+contract::context_node), entries=pointer(node+contract::node_entries);
-                std::uint32_t count{};
-                if (entries && read(entries-contract::entries_count_before,count) && index<(count&contract::entries_count_mask) && index<contract::invalid_candidate) {
-                    const auto transition=pointer(entries+contract::entry_stride*index+contract::entry_transition)&~contract::transition_tag;
-                    if (guid_is(transition,contract::exit_early) || guid_is(transition,contract::exit_done)) {
-                        std::lock_guard lock(mutex);
-                        std::int32_t actor_now{};
-                        bool changed_now{};
-                        if (current_air_locked(l) && state(l,0,actor_now) && actor_now==current &&
-                            ((ollie && rising(l)) || (l.delivered && actor_now==l.requested &&
-                             state(l,2,changed_now) && changed_now)) && GetTickCount64()<=lease.expires)
-                            return contract::invalid_candidate;
-                    }
+                if (launch_exit(context,index)) {
+                    std::lock_guard lock(mutex);
+                    std::int32_t actor_now{};
+                    bool changed_now{};
+                    if (current_air_locked(l) && state(l,0,actor_now) && actor_now==current &&
+                        ((ollie && rising(l)) || (l.delivered && actor_now==l.requested &&
+                         state(l,2,changed_now) && changed_now)) && GetTickCount64()<=lease.expires)
+                        return contract::invalid_candidate;
                 }
             }
         }
     }
+    if (!l.serial && holds_launch(context,index,view)) return contract::invalid_candidate;
     // Native reads argument five at entry RSP+0x28 and argument six at
     // RSP+0x30. Both are required even when no Arcade lease is active.
     return original_candidate(context,index,view,delta,flags,limit);
@@ -362,7 +388,10 @@ skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& expected,s
 static bool available() noexcept { return hooks_ready.load() && assets_ready.load() && gameplay_allowed.load(); }
 static void maintain(bool gameplay) noexcept {
     gameplay_allowed.store(gameplay);
-    if (!gameplay) { cancel();return; }
+    if (!gameplay) {
+        { std::lock_guard lock(mutex);launch_hold={}; }
+        cancel();return;
+    }
     if (!hooks_ready.load()) return;
     if (assets_ready.load() && !native_assets_current(std::span{assets},guid_is)) {
         assets_ready.store(false);
@@ -457,6 +486,16 @@ std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail
     delivery_owner=owner;
     delivery_state.begin(lease.serial,now);
     return lease.serial;
+}
+void retain_launch(std::uint64_t session,const NoBailSkater& owner,std::uint64_t until) noexcept {
+    if (!available(session)) return;
+    const auto block=state_block(owner);
+    std::lock_guard lock(mutex);
+    if (available(session) && block) launch_hold={owner,block,until};
+}
+void release_launch(std::uint64_t session) noexcept {
+    std::lock_guard lock(mutex);
+    if (session && session==active_session.load()) launch_hold={};
 }
 bool request(const NoBailSkater& owner,std::uint64_t ticket,std::int32_t id) noexcept {
     if (!ticket || !available() || !ordinary_flip(id)) return false;

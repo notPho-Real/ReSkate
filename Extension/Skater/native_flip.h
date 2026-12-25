@@ -33,6 +33,11 @@ bool permits_air_steering(std::uint64_t session,const NoBailSkater& owner,
 // A delayed caller can retire only the exact lease it acquired.
 void cancel(std::uint64_t ticket) noexcept;
 std::uint64_t arm(std::uint64_t session, const NoBailSkater& owner, bool from_rail=false) noexcept;
+// Keep a rising rail launch's native node open until the given time, so a flip
+// pressed within its input window still has a launch to change. This selects
+// nothing, holds no ticket and never blocks another action.
+void retain_launch(std::uint64_t session, const NoBailSkater& owner, std::uint64_t until) noexcept;
+void release_launch(std::uint64_t session) noexcept;
 bool request(const NoBailSkater& owner, std::uint64_t ticket, std::int32_t selection) noexcept;
 std::optional<int> observed_trick(const NoBailSkater& owner) noexcept;
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& owner, std::uint64_t ticket) noexcept;
