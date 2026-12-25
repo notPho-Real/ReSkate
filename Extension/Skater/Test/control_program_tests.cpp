@@ -67,8 +67,9 @@ void step(std::uint64_t now,unsigned rate=60,bool wipeout=false) {
     listener({rider,{}, {},observed,now,observed.physics_seconds,wipeout});
 }
 skater_control::ActionDelivery delivery;
+bool live_known{};
 void reset_frame(){
-    action_published=true;binding_refusal=nullptr;
+    action_published=true;live_known=false;binding_refusal=nullptr;
     observed={};observed.valid=observed.flip_known=observed.airborne=true;
     observed.owner={1,2,3,4,5};observed.owner_generation=observed.contact_generation=observed.action_generation=1;
     observed.physics_step=1;observed.sampled_at=100;observed.state=201;observed.mode=2;
@@ -192,7 +193,9 @@ ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_c
         }
         return result;
     }
-    return {fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
+    ControlFrames result{fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
+    if(fixture::live_known)result.live={true,fixture::observed.state};
+    return result;
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
     return fixture::observed;
@@ -272,6 +275,7 @@ unsigned requests{},cancellations{},refreshes{};
 const Profile* selected{};
 Request last_request{};
 Delivery evaluated{};
+RefreshStep last_step{};
 std::uint64_t entering_sequence{};
 }
 std::uint64_t acquire_session() noexcept {if(owned)return 0;return owned=++next;}
@@ -283,8 +287,8 @@ bool available(std::uint64_t value) noexcept {return value && value==owned && pe
 void cancel(std::uint64_t value) noexcept {
     if(value && value==owned){++cancellations;holding=false;selected=nullptr;}
 }
-void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,bool allowed,const RefreshStep&) noexcept {
-    if(value && value==owned){++refreshes;holding=holding && held && allowed;}
+void refresh(std::uint64_t value,const NoBailSkater&,std::uint64_t,bool held,bool allowed,const RefreshStep& step) noexcept {
+    if(value && value==owned){++refreshes;last_step=step;holding=holding && held && allowed;}
 }
 bool request(std::uint64_t value,const NoBailSkater&,std::uint64_t,const Request& physical,const Profile* profile,bool held) noexcept {
     if(!available(value) || !profile)return false;
@@ -2970,6 +2974,49 @@ void basic_grab_reentry_cases() {
         check(grab::cancellations>cancelled,"contact change cancels repeat grab");
     }
     program::cancel_all();
+}
+// AC189e late1: a first press lost its grab to one zero state read, with 201
+// on both neighboring steps. The native service may pause it for one step only
+// if this program proves the same held B and adjacent physics publications.
+void first_grab_step_cases() {
+    using namespace dingosdk;
+    namespace program=control_program;
+    namespace grab=skater_actions::grabs;
+    for(std::string_view fault:{"held","released","direction","trigger","extra","blank","skipped","action","contact","unread","state"}) {
+        program::cancel_all();fixture::reset_frame();fixture::rider={1,2,3,4,5};fixture::live_known=true;
+        auto& f=fixture::observed;f.flip_id=-1;f.airborne_started_known=true;f.airborne_started_at=90;
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=fixture::catalog_ready=true;
+        fixture::motion_missing=fixture::publication_available=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        include_grab(def);def.rules[0].grab="basic_bs_grab";
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150};
+        check(program::configure("flight",def,100).empty(),"first grab configures");
+        input::PadOutput pad{0x2000};
+        program::observe(0,input::PadOutput{},100,true);fixture::step(110);
+        const auto requests=grab::requests;
+        program::observe(0,pad,120,true);
+        check(grab::requests==requests+1 && !grab::last_request.released_sequence,"an ordinary press is not a repeat");
+        const auto sequence=grab::last_request.input_sequence;
+        fixture::step(144);program::observe(0,pad,150,true);fixture::step(178);
+        if(fault=="skipped")++f.physics_step;
+        if(fault=="action")++f.action_generation;
+        if(fault=="contact")++f.contact_generation;
+        if(fault=="state")f.state=200;
+        fixture::step(212);
+        if(fault=="released")pad={};
+        if(fault=="direction")pad.left_x=30000;
+        if(fault=="trigger")pad.right_trigger=255;
+        if(fault=="extra")pad.buttons|=0x0100;
+        if(fault=="blank")fixture::action_published=false;
+        if(fault=="unread")fixture::live_known=false;
+        grab::last_step={};
+        program::observe(0,pad,216,true);
+        const auto step=grab::last_step;
+        const bool adjacent=step.sequence==sequence && step.step==f.physics_step && step.previous+1==step.step;
+        check(adjacent==(fault=="held"),"only a plainly held first B on adjacent air steps may pause and resume");
+    }
+    program::cancel_all();fixture::reset_frame();
 }
 void pending_basic_grab_cases() {
     using namespace dingosdk;
@@ -11108,6 +11155,7 @@ int main(){
     steep_landing_pitch_cases();
     final_air_grab_cases();
     basic_grab_reentry_cases();
+    first_grab_step_cases();
     pending_basic_grab_cases();
     released_grab_turn_cases();
     grabbed_landing_pitch_cases();

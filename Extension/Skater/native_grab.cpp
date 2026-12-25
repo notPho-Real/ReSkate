@@ -109,7 +109,7 @@ struct Session {
     OwnershipObservation last_invalid{};
     unsigned other_actor_reports{};
     unsigned state_recheck_reports{};
-    bool repeat_can_pause{},live_zero{},live_201{};
+    bool can_pause{},live_zero{},live_201{};
     std::uint64_t paused_step{};
     unsigned footer_observation{0xffu};
 } session;
@@ -766,14 +766,14 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
         if(!current || !session.live_201 || !held_repeat || proof.previous!=paused || proof.step!=paused+1) {
             retire("repeat_discontinuity");return;
         }
-    } else if(!current && session.live_zero && session.repeat_can_pause && held_repeat) {
+    } else if(!current && session.live_zero && session.can_pause && held_repeat) {
         // Stop the existing output. No renewal or acceptance until the next
         // poll has both a fresh 201 read and the adjacent physics publication.
-        // A waiting repeat may survive the same single discontinuity.
+        // An ordinary press or a waiting repeat may survive this single discontinuity.
         // Require two fresh neutral observations after it. A partial
         // transition from before suspension cannot authorize the hand.
         session.reentry.cleared=false;
-        restore();session.paused_step=proof.step;session.repeat_can_pause=false;return;
+        restore();session.paused_step=proof.step;session.can_pause=false;return;
     }
     session.lease.refresh(now,held,current);
     observe_footer_release(GetTickCount64());
@@ -827,7 +827,11 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     if(session.serial && physical.generations!=session.lineage &&
        (!valid() || !session.lease.intent(now) || !retarget_observation().eligible(session.lease.selected())))return false;
     if (!session.serial) {session.owner=owner;session.block=block;session.episode=episode;}
-    session.reentry={repeat,false};session.repeat_can_pause=repeat;
+    session.reentry={repeat,false};
+    // An ordinary press meets the same transient zero as a repeat. A Deck
+    // capture had 201 on both neighboring steps and lost its second grab.
+    // One pause per request, under the same held-B and adjacent-step proof.
+    session.can_pause=true;
     if(repeat){restore();session.actors={};}
     session.serial=++serial;session.reported=false;session.caller_identity=physical.semantic;
     session.input_sequence=physical.input_sequence;evaluated_grab={};

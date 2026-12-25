@@ -902,11 +902,11 @@ bool continuing_second_grab(const skater_control::Frame& original,const skater_c
         original.selection_generation==now.selection_generation && original.selection_object==now.selection_object &&
         original.flip_wait_generation==now.flip_wait_generation && original.mode==now.mode;
 }
-// A zero selector can only suspend a held repeat. Only a fully correlated,
+// A zero state can only suspend a held basic grab, first press or repeat. Only a fully correlated,
 // adjacent publication can restore it. The binding alone never enables output.
 grabs::RefreshStep repeat_step(const control_observer::ControlFrames& observed,std::uint64_t now) noexcept {
     const auto& f=observed.binding;
-    if(!grab_input.reentry || grab_input.released || !same_grab_contact(grab_input.origin,f) ||
+    if(grab_input.released || !same_grab_contact(grab_input.origin,f) ||
        !f.physics_step || !f.sampled_at || now<f.sampled_at || now-f.sampled_at>=input::PadOutputs::lifetime_ms ||
        !observed.live.valid || observed.action!=f || observed.correlation.mismatches)return {};
     const auto rows=physics_history.events();
