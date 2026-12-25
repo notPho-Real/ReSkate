@@ -17,9 +17,12 @@ inline constexpr float arrival=.35f; // Rider height above the lip when the pose
 inline constexpr unsigned longest_gap=6; // Steps a lost publication may last.
 inline constexpr float ease=1.3f;    // Leave faster than average, arrive with little drift.
 inline constexpr float early=.15f;   // Finish the travel this many seconds before arrival.
+inline constexpr float below=0;      // Board centre this far under the lip: its tail is nearly past, so close on the wall.
+inline constexpr float press=2.f;   // Closing speed. Late contact meets the curve with the nose still straight down.
 struct Section {
     Vec axis{};     // Horizontal, away from the receiving wall.
     float across{}; // Rider's centre past the wall.
+    float side{};   // Rider's centre along the wall, from the verified point.
     float height{}; // Rider's centre above the lip.
 };
 inline bool section(const Face& face,const Vec& p,Section& out) noexcept {
@@ -29,6 +32,7 @@ inline bool section(const Face& face,const Vec& p,Section& out) noexcept {
        !(face.gravity>=3 && face.gravity<=60))return false;
     out.axis={face.normal[0]/h,0,face.normal[2]/h};
     out.across=(p[0]-face.point[0])*out.axis[0]+(p[2]-face.point[2])*out.axis[2];
+    out.side=(p[2]-face.point[2])*out.axis[0]-(p[0]-face.point[0])*out.axis[2];
     out.height=p[1]-face.point[1]-rim;
     return true;
 }
@@ -56,13 +60,14 @@ struct State {
     Vec native{};      // Last untouched native target.
     Vec target{};      // Last commanded target.
     float across{},speed{},lever{};
+    float side{},slide{};
     Matrix reference{};
     bool owned{};      // The last step's reference was published and consumed.
 };
 struct Step {
     Vec target{};
     Matrix reference{};
-    float time{},angle{},speed{},across{},lever{};
+    float time{},angle{},speed{},across{},lever{},side{},slide{};
 };
 // The rider crouches and extends, so the lever is measured in flight. On a short
 // hop the legs reach for the deck and hold the board .25 further away, just as
@@ -91,16 +96,25 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     const float time=remaining(face,now.height,rise);
     const float along=launch[0]*n[0]+launch[2]*n[2];
     const float lever=measured(face,state,actual);
-    float across=now.across,speed=along;
-    if(!first) {
-        const float wanted=std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,7.f);
-        speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
-        across=state.across+speed*dt*static_cast<float>(steps);
-    }
-    out.target=native;
-    for(unsigned k:{0u,2u})out.target[k]+=(across-now.across)*n[k];
     const Matrix& from=state.owned?state.reference:actual;
     const float angle=pitch(from,n);
+    // Sideways speed from an angled launch would carry on to the ramp's end.
+    // Only the verified point is known to have a wall below it.
+    float across=now.across,speed=along,side=now.side,slide=launch[2]*n[0]-launch[0]*n[2];
+    if(!first) {
+        const float span=dt*static_cast<float>(steps);
+        const bool landing=time<=0 && angle>1.40f && now.height-lever*std::cos(angle)<-below;
+        const float wanted=landing?std::clamp((lever-state.across)/.10f,-press,0.f):
+            std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,7.f);
+        speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
+        across=state.across+speed*span;
+        const float line=std::clamp(-ease*state.side/std::max(time,.15f),-2.f,2.f);
+        slide=state.slide+std::clamp(line-state.slide,-12*dt,12*dt);
+        side=state.side+slide*span;
+    }
+    out.target=native;
+    out.target[0]+=(across-now.across)*n[0]-(side-now.side)*n[2];
+    out.target[2]+=(across-now.across)*n[2]+(side-now.side)*n[0];
     // A board that has rolled past the launch wall has no safe way round.
     if(!(angle>-2.36f && angle<2.36f))return false;
     const float end=std::acos(std::max(face.normal[1],.0348995f));
@@ -112,7 +126,7 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     const auto wanted=pose(n,next,stance);
     const float gap=error(from,wanted),most=face.guide.rate*dt;
     if(!std::isfinite(gap) || !interpolate(from,wanted,gap>most?most/gap:1.,out.reference))return false;
-    out.time=time;out.angle=next;out.speed=speed;out.across=across;out.lever=lever;
+    out.time=time;out.angle=next;out.speed=speed;out.across=across;out.lever=lever;out.side=side;out.slide=slide;
     return true;
 }
 // Same native publication as the pitch-only landing, with an owned position.

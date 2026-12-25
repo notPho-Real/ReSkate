@@ -165,7 +165,7 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
         }
         if(!flat && unload && (!pop || f.mode!=unload->mode ||
            f.selection_generation!=unload->selection_generation ||
-           unload->sampled_at-f.sampled_at>50))return Drop::none;
+           unload->sampled_at-f.sampled_at>100))return Drop::none; // One late frame held this step for 72 ms.
         if(!hit || hit->normal[1]<.98f || row.contacts.publication==prior ||
            !(std::abs(hit->point[1]-request.face.point[1])<1.2f))return Drop::none;
         surface=hit->surface_revision;prior=row.contacts.publication;

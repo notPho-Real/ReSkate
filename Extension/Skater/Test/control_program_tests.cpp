@@ -1723,6 +1723,14 @@ void drop_authority_cases(){
                 return rd::dropped(pop,current.frame,source.frame,request,p,applied,false,&released);
             };
             check(pop_witness()==rd::Drop::static_deck && released,"two 103 contacts and one empty lift");
+            // AC195: a late frame put 67 and 68 ms between the last wheel contact and the lift.
+            for(const std::uint64_t gap:{68u,100u,101u}) {
+                const auto kept=pop;
+                const auto shift=gap-(pop[3].at-pop[2].at);
+                for(unsigned k:{0u,1u,2u}){pop[k].at-=shift;pop[k].frame.sampled_at-=shift;pop[k].contacts.sampled_at-=shift;}
+                check((pop_witness()==rd::Drop::static_deck && released)==(gap<=100),"late unloading frame");
+                pop=kept;
+            }
             pop[1].frame.selection_generation=6;
             check(pop_witness()==rd::Drop::static_deck && !released,"stale selector cannot grant release sweep");
             pop[1].frame.selection_generation=7;

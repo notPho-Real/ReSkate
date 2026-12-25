@@ -3499,14 +3499,15 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 if(!publish(address,before,after))return false;
                 landing_publication=publication;
                 guided_state={input_sequence,frame.physics_step,native,guided_step.target,
-                    guided_step.across,guided_step.speed,guided_step.lever,publication.reference,false};
+                    guided_step.across,guided_step.speed,guided_step.lever,guided_step.side,guided_step.slide,
+                    publication.reference,false};
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={}",
+                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={}",
                     input_sequence,frame.physics_step,guided_step.time,guided_step.angle,guided_step.across,
                     guided_step.speed,guided_step.lever,native[1]-face.point[1]-transfer_guide::rim,
                     native[0],native[1],native[2],guided_step.target[0],guided_step.target[1],guided_step.target[2],
                     physical.actual[12],physical.actual[13],physical.actual[14],
-                    physical.actual[4],physical.actual[5],physical.actual[6],drive.budget);
+                    physical.actual[4],physical.actual[5],physical.actual[6],drive.budget,guided_step.side);
                 return true;
             }
             if(!landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,

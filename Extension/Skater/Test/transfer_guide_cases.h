@@ -12,10 +12,13 @@ static landing_pitch::Face wall(float lip){
     landing_pitch::Face f;f.point={145.8f,lip-.10f,-102.28f};f.normal={0,0,-1};f.lip=true;f.gravity=9.81f;f.guide.on=true;
     return f;
 }
-struct Flight { float clearance{9},across{},angle{},drift{},rate{},height{},seconds{};bool ok{true}; };
+struct Flight { float clearance{9},across{},angle{},drift{},rate{},height{},seconds{},side{},tail{9};bool ok{true}; };
 // The board hangs one lever from the native target and follows each published
 // reference, as in AC129. Corner is the receiving lip with its deck behind.
-static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30,float reach=0){
+// A 3.15 m quarterpipe leaves the vertical plane as it falls. Wheels sit .09 off the deck.
+// Recorded: .14 out met it .7 down and rode away; .20 out met it 1.3 down and fell.
+static float curve(float down){constexpr float r=3.15f;return down<r?r-std::sqrt(r*r-down*down):r;}
+static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30,float reach=0,float floor=-.10f){
     const g::Vec n{0,0,-1};g::State s{};auto actual=g::pose(n,angle,stance);Flight r{};
     for(int i=0;i<90;++i){
         p[0]+=v[0]*dt;p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*bend*dt;v[1]-=face.gravity*dt;
@@ -34,9 +37,12 @@ static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float s
             const float d=bx>0?std::hypot(bx,by):by;
             if(bx>-2.28f)r.clearance=std::min(r.clearance,d);
         }
-        s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.reference,true};
+        s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.side,out.slide,out.reference,true};
+        r.side=out.target[0]-face.point[0];
+        // The raised tail must still be outside while it is above the lip.
+        if(y-.40f<0 && y+.40f>0 && r.angle>1.4f)r.tail=std::min(r.tail,x);
         r.across=x;r.height=y;r.angle=g::pitch(actual,n);r.drift=out.speed;
-        if(y<-.10f)return r;
+        if(y<floor || (floor<-.10f && y<-.10f && x<.09f+curve(-y)))return r;
     }
     r.ok=false;return r;
 }
@@ -61,8 +67,23 @@ static int run(){
         auto face=wall(3.15f);face.guide.gap=.22f;
         auto f=fly(face,{145.8f,4.79f,-99.01f},{0,rise,-3.3f},-1.45f,stance,.64f,1,1.f/30,reach);
         std::printf("short stance %.0f rise %.1f reach %.2f: clear %.2f across %.2f angle %.1f drift %.2f t %.2f\n",stance,rise,reach,f.clearance,f.across,f.angle*57.3,f.drift,f.seconds);
-        check(f.ok,"short hop completes");check(f.across>.12f && f.across<.34f,"short hop lands outside the lip");
+        check(f.ok,"short hop completes");check(f.across>.07f && f.across<.34f,"short hop lands outside the lip"); // Already closing by up to .05 here.
         check(f.clearance>.06f,"short hop clears both lips");check(std::abs(f.angle-1.5359f)<.06f,"short hop rides down");
+    }
+    // Under the lip the board closes on the wall instead of falling beside it.
+    for(float reach:{0.f,.15f,.28f})for(float rise:{2.4f,3.6f,5.2f}){
+        auto face=wall(3.15f);face.guide.gap=.24f;
+        auto f=fly(face,{145.8f,4.79f,-99.01f},{0,rise,-3.3f},-1.45f,1,.64f,1,1.f/30,reach,-2.5f);
+        std::printf("press rise %.1f reach %.2f: contact %.2f below lip, tail %.2f\n",rise,reach,-f.height,f.tail);
+        check(f.ok,"closes on the wall");check(f.height>-1.f,"meets the wall near the top");
+        check(f.tail>.05f,"tail stays outside the lip");
+    }
+    // AC195 spine1: 1.0 to 1.6 m/s sideways took the rider past the ramp's end.
+    for(float drift:{-1.6f,-1.f,0.f,1.f,1.6f}){
+        auto face=wall(3.15f);face.guide.gap=.24f;
+        auto f=fly(face,{145.62f,4.79f,-99.01f},{drift,4.2f,-3.3f},-1.45f,1,.70f);
+        std::printf("sideways %.1f: ends %.2f from the verified point, clear %.2f\n",drift,f.side,f.clearance);
+        check(f.ok && std::abs(f.side)<.20f,"returns to the verified wall");check(f.clearance>.06f,"sideways launch clears");
     }
     // Refusals: off, bad options, a rolled board and a non-wall.
     g::Step out{};g::State s{};auto f=wall(3.25f);const auto up=g::pose({0,0,-1},0,1);
@@ -78,7 +99,7 @@ static int run(){
             p[1]+=.02f;g::Step o{};f=wall(3.25f);
             if(!g::advance(f,held,p,{0,.6f,-3},board,1.f/30,o)){check(false,"yawed step");break;}
             check(game::orientation_target::error(board,o.reference)<=6.51f/30,"yawed turn rate");
-            board=o.reference;held={1,std::uint64_t(i+1),p,o.target,o.across,o.speed,o.lever,o.reference,true};
+            board=o.reference;held={1,std::uint64_t(i+1),p,o.target,o.across,o.speed,o.lever,o.side,o.slide,o.reference,true};
         }
         check(std::abs(board[0])>.999f || std::abs(board[8])<.02f,"yaw removed");
     }
