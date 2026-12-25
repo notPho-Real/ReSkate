@@ -16,6 +16,12 @@ struct Lease {
     bool from_rail{};
 };
 Lease lease;
+struct LaunchHold {
+    NoBailSkater owner{};
+    std::uintptr_t block{};
+    std::uint64_t until{};
+};
+LaunchHold launch_hold;
 std::mutex mutex, session_mutex;
 std::atomic<std::uint64_t> active_session{};
 std::uint64_t next_session{}, next_serial{};
@@ -177,6 +183,20 @@ int main(){
     check(legacy && available(legacy),"legacy gameplay reacquires its service only after the conflict ends");
     legacy_adapter::tick(false);
     check(!legacy_adapter::legacy_session.load() && !active_session.load() && !available_now,"actual legacy OFF releases only its own native session");
+    launch_hold={};
+    retain_launch(1,rider,500);
+    check(!launch_hold.until,"no session cannot hold a launch");
+    const auto holder=acquire_session();tick(holder,true);
+    retain_launch(holder+1,rider,500);
+    check(!launch_hold.until,"a foreign session cannot hold a launch");
+    retain_launch(holder,rider,500);
+    check(launch_hold.owner==rider && launch_hold.block==5 && launch_hold.until==500 && !lease.serial,
+        "the current session holds a launch without arming an actor");
+    release_launch(0);release_launch(holder+1);
+    check(launch_hold.until==500,"a foreign release cannot end the current hold");
+    release_launch(holder);
+    check(!launch_hold.until,"the current session ends its hold");
+    release_session(holder);
     next_session=UINT64_MAX;
     check(!acquire_session() && !active_session.load(),"session identity exhaustion fails closed");
     std::cout<<checks<<" production native flip ticket checks passed\n";
