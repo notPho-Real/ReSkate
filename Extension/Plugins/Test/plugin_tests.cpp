@@ -7913,7 +7913,7 @@ void plugins_request_owned_air_motion() {
     {
         const auto calls=environment.fake.input_air_calls;
         host.apply({script("guided_motion",request+R"(
-            assert(reskate.input.guided_transfers==true)
+            assert(reskate.input.guided_transfers==true) assert(reskate.input.guided_window_ms==400)
             local d=request();d.guide={lever=.7,gap=.12,settle=.12,rate=6.5}
             assert(reskate.input.program_air_motion(d).status=="pending")
         )",permissions)});

@@ -1,6 +1,8 @@
 #pragma once
 #include "landing_pitch.h"
+#include <atomic>
 #include <chrono>
+#include <string_view>
 #include <thread>
 
 // Spine Transfer and Acid Drop. AIR201 flies the rider's centre along its own
@@ -163,8 +165,8 @@ bool prepare(const Step& step,const Matrix& root,const Matrix& actual,const Targ
 // at touchdown. The first ground target is built from it, stands the board up,
 // and fails the native angle check. Keep the reference that the board already
 // has until the heading has followed it, then leave the ground target alone.
-// Another reader can hold the motion lock as a guided step arrives. Skipping
-// that one step lets the game bail the landing. Wait a moment, never openly.
+// Another reader can hold the motion lock as a guided step arrives, and a
+// guided step should not be lost to it. Wait a moment, never openly.
 inline constexpr std::chrono::milliseconds longest_wait{3};
 template<class Attempt>
 bool take_turn(Attempt attempt,std::chrono::milliseconds longest=longest_wait) noexcept {
@@ -180,6 +182,43 @@ inline constexpr unsigned longest_settle=8;          // Ground steps.
 inline constexpr std::uint64_t longest_settle_ms=350;
 inline constexpr std::uint64_t settle_gap_ms=120;    // Between two of our targets.
 inline constexpr float native_ready=.45f;            // Ordinary riding stays under .2 radians.
+// The rider's body brushes the ramp in the first steps of a drop down a wall.
+// The game reports that to its animation apart from impacts and bail causes,
+// and four of four touchdown wipeouts in AC198-AC200 followed the report. Name
+// the landing whose report is withheld: one skater, from its first ground step
+// for a bounded time. Impacts, causes and every other landing stay native.
+class ContactShield {
+public:
+    void raise(std::uintptr_t core,std::uint64_t sequence,std::uint64_t now) noexcept {
+        if(!core || !sequence)return;
+        if(sequence!=sequence_.load(std::memory_order_relaxed) || core!=core_.load(std::memory_order_relaxed)) {
+            core_.store(0,std::memory_order_release);
+            last_.store(now+longest_settle_ms,std::memory_order_relaxed);
+            sequence_.store(sequence,std::memory_order_relaxed);
+        }
+        until_.store(std::min(now+settle_gap_ms,last_.load(std::memory_order_relaxed)),std::memory_order_relaxed);
+        core_.store(core,std::memory_order_release);
+    }
+    // The guided landing's sequence, or zero when this skater has none.
+    std::uint64_t covers(std::uintptr_t core,std::uint64_t now) const noexcept {
+        if(!core || core_.load(std::memory_order_acquire)!=core || now>=until_.load(std::memory_order_relaxed))return 0;
+        return sequence_.load(std::memory_order_relaxed);
+    }
+    void drop() noexcept {until_.store(0,std::memory_order_relaxed);core_.store(0,std::memory_order_release);}
+private:
+    std::atomic<std::uintptr_t> core_{};
+    std::atomic<std::uint64_t> sequence_{},until_{},last_{};
+};
+inline ContactShield& contact_shield() noexcept {static ContactShield value;return value;}
+// A transfer may be asked for at any point in the air. One slow frame must
+// not spend the press: a guided start may use a later step of the same flight.
+inline constexpr std::uint64_t press_window_ms=400;
+inline constexpr unsigned longest_tries=3;
+// Refusals that were decided before anything was written to the skater.
+inline bool retryable(std::string_view reason) noexcept {
+    return reason=="deadline" || reason=="velocity_changed" || reason=="position_changed" ||
+        reason=="cadence_changed" || reason=="source_age";
+}
 enum class Settle {native,hold,refused};
 inline Settle settle(const Matrix& actual,const Matrix& native,const Matrix& preceding,
         float limit,Matrix& out) noexcept {

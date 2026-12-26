@@ -3581,6 +3581,43 @@ void air_motion_cases() {
             calls==(fault==0?2u:1u),"contact, input, actor, frame or failed publication cannot reuse a drive");
         fixture::gesture_permitted=true;
     }
+    // AC200: one slow frame or one odd step refused the only start of a drop.
+    for(unsigned fault=0;fault<7;++fault) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=fault!=1;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+        const auto press=program::press("flight",17,request.sequence,false,120);
+        check(press.has_value(),"retry fixture has its press");if(!press)continue;
+        request.valid_until=130;
+        static std::uint64_t flown{};flown=0;
+        const auto late=[&](std::uint64_t now) {
+            program::execute_air_motion(3,now,[](const program::AirMotionExecution& e,std::array<float,3>& applied)noexcept {
+                ++air_writer_calls;flown=e.source.step;applied=e.request.velocity;return true;
+            });
+        };
+        if(!program::queue_air_motion("flight",request,120).empty()){check(false,"first start queues");continue;}
+        if(fault==2){late(125);} else late(131);
+        const auto first=program::air_motion_receipt("flight");
+        check(first && (fault==2?first->state==program::AirMotionReceipt::State::submitted:
+            first->state==program::AirMotionReceipt::State::refused && std::string_view(first->reason)=="deadline"),"the first start is settled");
+        fixture::step(160);
+        auto next=request;next.step=fixture::observed.physics_step;next.valid_until=press->at+(fault==3?transfer_guide::press_window_ms+1:180);
+        if(fault==4)--next.sequence;
+        if(fault==5)++fixture::observed.airborne_episode;
+        const auto why=program::queue_air_motion("flight",next,162);
+        check(why.empty()==(fault==0 || fault==6),"only a guided start refused before its write is tried again");
+        if(fault==0) {
+            late(165);
+            check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::submitted && air_writer_calls==1 && flown==next.step,
+                "the later step flies the transfer");
+        }
+        if(fault==6) {
+            late(600);
+            check(program::queue_air_motion("flight",next,162).empty(),"a third start is allowed");late(600);
+            check(!program::queue_air_motion("flight",next,162).empty(),"a fourth is not");
+        }
+    }
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
     for(unsigned fault=0;fault<14;++fault) {

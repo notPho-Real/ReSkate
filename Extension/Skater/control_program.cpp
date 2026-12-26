@@ -154,6 +154,7 @@ std::uint64_t pitch_step{};
 skater_control::Frame pitch_prepared{};
 bool pitch_pending{};
 std::uint64_t last_air_motion_sequence{};
+unsigned guided_tries{}; // Starts queued from the last sequence.
 // The session is revoked on owner changes. A later press on the same
 // launch may still select a grind, but must not steer the trajectory twice.
 std::uint64_t rail_motion_episode{};
@@ -3037,7 +3038,8 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
     if(original.press.origin.sampled_at>original.press.at ||
        original.press.at-original.press.origin.sampled_at>150 ||
        now<original.press.at || request.valid_until<original.press.at ||
-       request.valid_until-original.press.at>150)
+       request.valid_until-original.press.at>
+           (request.face.guide.on?transfer_guide::press_window_ms:std::uint64_t{150}))
         return "original motion input has invalid observation timing";
     return nullptr;
 }
@@ -3089,8 +3091,13 @@ bool checked_ollie_drop(const AirMotionRequest& request,const PhysicsStep& sourc
 }
 std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& request,
         MotionBoundary boundary,std::uint64_t now) {
+    // A guided start refused before any write may try a later step. Anything
+    // else still spends its press on the first attempt.
+    const bool again=request.face.guide.on && request.sequence==last_air_motion_sequence &&
+        air_receipt.sequence==request.sequence && air_receipt.state==AirMotionReceipt::State::refused &&
+        transfer_guide::retryable(air_receipt.reason) && guided_tries<transfer_guide::longest_tries;
     if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
-       request.sequence<=last_air_motion_sequence || air_motion_pending.load(std::memory_order_relaxed) ||
+       (request.sequence<=last_air_motion_sequence && !again) || air_motion_pending.load(std::memory_order_relaxed) ||
        request.cancel_controls>0x3ffffu)return "no available owned motion request";
     const auto& definition=program->definition;
     if(std::find(definition.control_order.begin(),definition.control_order.end(),request.control)==definition.control_order.end() ||
@@ -3151,6 +3158,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     air_motion.rail_trajectory=rail_correction && request.control==15 && boundary==MotionBoundary::velocity;
     lip_lt=air_motion.rail_trajectory && captured.controls.triggers==1?
         LipLT{air_receipt,request.sequence}:LipLT{};
+    guided_tries=again?guided_tries+1:1;
     last_air_motion_sequence=request.sequence;
     air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
     air_motion_pending.store(true,std::memory_order_release);
