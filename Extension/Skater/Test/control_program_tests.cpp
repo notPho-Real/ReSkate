@@ -1731,6 +1731,19 @@ void drop_authority_cases(){
                 check((pop_witness()==rd::Drop::static_deck && released)==(gap<=100),"late unloading frame");
                 pop=kept;
             }
+            // AC198 acid3: a cut-short Ollie at 0.2 m/s needs 1.01 m/s of rise and
+            // 3.3 m/s of travel. Only a guided request may ask for that much.
+            {
+                auto& hop=pop[5].motion.velocity;const auto kept=hop;const auto asked=applied;
+                hop={.04f,.2f,-2.4f};applied={0,1.0131f,-3.3009f};
+                check(!valid(),"an unguided drop cannot gain energy");
+                request.face.guide={true,.70f,.24f,.12f,6.5f};
+                check(valid(),"a guided drop may restore a weak hop");
+                applied[1]=3.05f;check(!valid(),"guided rise is capped against the hop");
+                applied[1]=1;applied[2]=-4.7f;check(!valid(),"guided travel is capped");
+                applied={2,1,-3.3f};check(!valid(),"a guided drop still faces its lip");
+                request.face.guide={};hop=kept;applied=asked;
+            }
             pop[1].frame.selection_generation=6;
             check(pop_witness()==rd::Drop::static_deck && !released,"stale selector cannot grant release sweep");
             pop[1].frame.selection_generation=7;
@@ -6523,15 +6536,17 @@ static void board_rate_cases() {
 #endif
 // AC126 rise and neutral bracket RT with 200/1 -> 201/1 -> 201/2.
 // Simulate a publication completing between two synchronous locked reads.
-// Neither a later physics timestamp nor a later poll may repair the edge.
+// Neither a later physics timestamp nor a later poll may repair the edge. A
+// press that beats its publication belongs to the flight step before it.
 static void rt_publication_cases() {
     using namespace dingosdk;
     namespace program=control_program;
     enum class Race {state_only,mode_only,both,late,missing,owner,flight,departure,step,selection,contact,
-        other_trigger,wrong_slot,focus,disabled,simultaneous};
+        other_trigger,wrong_slot,focus,disabled,simultaneous,stale,late_flight,landed};
     for(const auto fault:{Race::state_only,Race::mode_only,Race::both,Race::late,Race::missing,
             Race::owner,Race::flight,Race::departure,Race::step,Race::selection,Race::contact,
-            Race::other_trigger,Race::wrong_slot,Race::focus,Race::disabled,Race::simultaneous}) {
+            Race::other_trigger,Race::wrong_slot,Race::focus,Race::disabled,Race::simultaneous,
+            Race::stale,Race::late_flight,Race::landed}) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::diagnostic_active=false;
@@ -6543,22 +6558,23 @@ static void rt_publication_cases() {
         const skater_control::Owner owner_key{1,2,3,4,5};
         const skater_control::Sample before{true,fault==Race::mode_only?201u:200u,1};
         const skater_control::Sample live{true,201,fault==Race::state_only?1u:2u};
-        fixture::observed=native.observe(120,owner_key,before,{true,-1,6});
-        const auto next_frame=native.observe(fault==Race::late?151:150,owner_key,live,{true,-1,6});
+        const auto prior_frame=native.observe(fault==Race::stale?89:120,owner_key,before,{true,-1,6});
+        fixture::observed=prior_frame;
+        const auto next_frame=native.observe(fault==Race::late || fault==Race::late_flight?151:150,owner_key,live,{true,-1,6});
         auto arriving=next_frame;
         if(fault==Race::owner)++arriving.owner_generation;
-        if(fault==Race::flight)++arriving.airborne_episode;
+        if(fault==Race::flight || fault==Race::late_flight)++arriving.airborne_episode;
         if(fault==Race::departure)++arriving.air_departure;
         if(fault==Race::step)++arriving.physics_step;
         if(fault==Race::selection)++arriving.selection_generation;
         if(fault==Race::contact)arriving.contacts=0x4000;
-        if(fault!=Race::missing)fixture::rt_publication=arriving;
-        fixture::diagnostic_sample=live;fixture::diagnostic_clock=151;fixture::diagnostic_active=true;
+        if(fault!=Race::missing && fault!=Race::stale && fault!=Race::landed)fixture::rt_publication=arriving;
+        fixture::diagnostic_sample=live;if(fault==Race::landed)fixture::diagnostic_sample.words[1]=0x4000;fixture::diagnostic_clock=151;fixture::diagnostic_active=true;
         if(fault==Race::other_trigger)pad.left_trigger=255;else pad.right_trigger=255;
         if(fault==Race::simultaneous)pad.buttons=0x4000;
         program::observe(fault==Race::wrong_slot?1u:0u,pad,150,fault!=Race::focus);
         fixture::rt_publication.reset();
-        fixture::observed=next_frame;fixture::diagnostic_clock=177;
+        fixture::observed=next_frame;fixture::diagnostic_sample=live;fixture::diagnostic_clock=177;
         if(fault==Race::missing)program::observe(0,pad,177,true);
         const auto control=fault==Race::other_trigger?16u:17u;
         const auto edge=program::press("rt",control,0,false,177);
@@ -6569,9 +6585,12 @@ static void rt_publication_cases() {
         check(edge && edge->sequence && edge->at==150,"retained single physical RT timestamp");
         const bool allowed=fault==Race::state_only || fault==Race::mode_only ||
             fault==Race::both || fault==Race::simultaneous;
+        const bool preceding=fault==Race::late || fault==Race::missing;
         const auto claim=program::press("rt",control,edge->sequence,true,177);
         if(allowed)check(edge->origin==next_frame && claim && claim->claimed,
             "RT admits only the exact authenticated on-time step");
+        else if(preceding)check(edge->origin==prior_frame && edge->current==next_frame && claim && claim->claimed,
+            "RT ahead of its publication keeps the flight step before it");
         else check(!edge->origin.valid && !claim,"RT cannot claim an invalid origin");
         if(fault==Race::simultaneous) {
             const auto button=program::press("rt",14,0,false,177);

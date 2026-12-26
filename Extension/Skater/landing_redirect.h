@@ -145,6 +145,13 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
                std::abs(along(travel,*axis))<.85f && length(subtract(applied,incoming))<=5.34f))return Drop::none;
             return landing_rollout::stall_pitch(rows,source,request.face)?Drop::stationary:Drop::none;
         }
+        // An unguided drop may only lose energy. A guided one returns a weak
+        // hop some of the height the games give it (AC197 and AC198 acid3),
+        // inside the same rise and travel caps as its planner.
+        const bool energy=applied[1]<=3.2f && (request.face.guide.on?
+            applied[1]<=std::max(incoming[1],0.f)+2.801f && landing_pitch::horizontal(applied)<=4.61f:
+            length(applied)<=length(incoming) && length(subtract(applied,incoming))<=.65f*length(incoming) &&
+                applied[1]<=incoming[1]+.001f);
         // A flat Ollie unloads the front truck before air. Keep the same
         // two authenticated wheel publications as an ordinary launch.
         // Bridge at most one contiguous 103 unload at the selector edge.
@@ -153,8 +160,7 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
             !(f.stance_and_push&0x40u);
         if(initialized || !(landing_rollout::riding(f)||pop) || !row.motion.known || !row.motion.root_known ||
            !aligned(incoming,*axis,.92f) || landing_pitch::horizontal(incoming)<1 ||
-           !(length(applied)<=length(incoming) && length(subtract(applied,incoming))<=.65f*length(incoming) &&
-             applied[1]<=incoming[1]+.001f && applied[1]<=3.2f))return Drop::none;
+           !energy)return Drop::none;
         const auto* hit=landing_rollout::wheel(row,*axis,true,false,surface);
         if(!hit && !flat && !unload && pop && f.selection_generation &&
            row.motion.velocity[1]>0 && row.motion.board_up[1]>.55f &&

@@ -4442,15 +4442,27 @@ bool rt_publication_race(const control_observer::ControlFrames& seen) noexcept {
         !(prior.stance_and_push&0x40u) && seen.live.valid && seen.live.state==201 &&
         (seen.live.crouch_mode==1 || seen.live.crouch_mode==2);
 }
+constexpr std::uint64_t rt_prior_ms=60;
 skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
         const control_observer::ControlFrames& seen) noexcept {
     NoBailSkater verified_owner{};
     const auto verified=frame(at,verified_owner);
     const auto& prior=seen.correlation.observed;
-    const auto& next=verified.action;
-    if(!next.valid || verified.correlation.mismatches || verified.binding!=next || verified.live!=seen.live ||
-       !same_rider(next,verified_owner) || controller!=selected.load() || !current_locked() ||
-       verified.checked_at<seen.checked_at || next.sampled_at>at || next.sampled_at<prior.sampled_at ||
+    // A frame stamped just after the press reads as future at the press time.
+    const bool ahead=!verified.action.valid && verified.correlation.mismatches==skater_control::Correlation::future_frame;
+    const auto& next=ahead?verified.binding:verified.action;
+    if(controller!=selected.load() || !current_locked() || verified.checked_at<seen.checked_at)return {};
+    // AC198 spine2 and spine4: the mode changed up to 37 ms after the last
+    // publication and its own step arrived 1 ms after the press. The press
+    // then belongs to the flight step already published before it. That frame
+    // is older than the press, so nothing later repairs the edge, and every
+    // consumer still needs a current correlated frame of the same flight.
+    const bool recent=prior.sampled_at<=at && at-prior.sampled_at<=rt_prior_ms;
+    if(!ahead && !next.valid && verified.binding==seen.binding && verified.live==seen.live &&
+       verified.correlation.mismatches==seen.correlation.mismatches && same_rider(prior,verified_owner))
+        return recent?prior:skater_control::Frame{};
+    if(!next.valid || (!ahead && verified.correlation.mismatches) || verified.binding!=next || verified.live!=seen.live ||
+       !same_rider(next,verified_owner) || next.sampled_at<prior.sampled_at ||
        next.physics_step!=prior.physics_step+1 || next.state!=201 || next.mode!=seen.live.crouch_mode || !next.airborne ||
        next.rail_family || next.contacts || next.stance_and_push!=prior.stance_and_push ||
        next.airborne_episode!=prior.airborne_episode || next.air_departure!=prior.air_departure ||
@@ -4460,6 +4472,7 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
        next.action_generation!=prior.action_generation+unsigned(next.state!=prior.state) ||
        next.mode_generation!=prior.mode_generation+unsigned(next.mode!=prior.mode) ||
        next.contact_generation!=prior.contact_generation+1)return {};
+    if(ahead || next.sampled_at>at)return recent?prior:skater_control::Frame{};
     return next;
 }
 }

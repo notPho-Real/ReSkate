@@ -1685,7 +1685,12 @@ public:
         // A spent ray budget or missing/changed wall must not silently
         // downgrade this motion to a free outward launch.
         if(query.landing.outward && !(native.face.lip && native.redirect_clear))return std::nullopt;
-        if(!control_program::queue_air_motion(plugin,native,GetTickCount64()).empty())return std::nullopt;
+        if(const auto why=control_program::queue_air_motion(plugin,native,GetTickCount64());!why.empty()) {
+            if(request.guide.on)
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE TRANSFER REFUSED: sequence={} step={} reason={}.",query.sequence,query.frame.physics_step,why);
+            return std::nullopt;
+        }
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);
     }
