@@ -1,5 +1,7 @@
 #pragma once
 #include "landing_pitch.h"
+#include <chrono>
+#include <thread>
 
 // Spine Transfer and Acid Drop. AIR201 flies the rider's centre along its own
 // arc and hangs the board one lever below it, along the board's up axis. To
@@ -161,6 +163,19 @@ bool prepare(const Step& step,const Matrix& root,const Matrix& actual,const Targ
 // at touchdown. The first ground target is built from it, stands the board up,
 // and fails the native angle check. Keep the reference that the board already
 // has until the heading has followed it, then leave the ground target alone.
+// Another reader can hold the motion lock as a guided step arrives. Skipping
+// that one step lets the game bail the landing. Wait a moment, never openly.
+inline constexpr std::chrono::milliseconds longest_wait{3};
+template<class Attempt>
+bool take_turn(Attempt attempt,std::chrono::milliseconds longest=longest_wait) noexcept {
+    if(attempt())return true;
+    const auto until=std::chrono::steady_clock::now()+longest;
+    do {
+        std::this_thread::yield();
+        if(attempt())return true;
+    } while(std::chrono::steady_clock::now()<until);
+    return false;
+}
 inline constexpr unsigned longest_settle=8;          // Ground steps.
 inline constexpr std::uint64_t longest_settle_ms=350;
 inline constexpr std::uint64_t settle_gap_ms=120;    // Between two of our targets.

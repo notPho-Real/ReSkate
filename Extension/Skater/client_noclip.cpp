@@ -3371,8 +3371,9 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         if(!state.initialized.load(std::memory_order_acquire) ||
            !state.velocity_guard_active.load(std::memory_order_acquire) ||
            !state.air_position_original.load(std::memory_order_acquire) ||
-           !state.rig_drive_original.load(std::memory_order_acquire) ||
-           state.busy.test_and_set(std::memory_order_acquire))return false;
+           !state.rig_drive_original.load(std::memory_order_acquire))return false;
+        const auto take=[&]{return !state.busy.test_and_set(std::memory_order_acquire);};
+        if(!(face.guide.on?transfer_guide::take_turn(take):take()))return false;
         SourceBusyScope scope{state.busy};
         const auto& identity=push_speed();
         const auto now=GetTickCount64();
@@ -3836,8 +3837,11 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
     SourceLastError error;
     auto& state=source_state();
     if(!state.initialized.load(std::memory_order_acquire) ||
-       !state.velocity_guard_active.load(std::memory_order_acquire) ||
-       state.busy.test_and_set(std::memory_order_acquire))return;
+       !state.velocity_guard_active.load(std::memory_order_acquire))return;
+    if(!transfer_guide::take_turn([&]{return !state.busy.test_and_set(std::memory_order_acquire);})) {
+        try{logging::log(logging::Level::info,logging::Channel::skater,"ARCADE TRANSFER LANDING BUSY.");}catch(...){}
+        return;
+    }
     SourceBusyScope scope{state.busy};
     auto& ticket=guided_landing();
     const auto finish=[&](const char* reason) noexcept {

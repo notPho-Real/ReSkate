@@ -1,6 +1,7 @@
 #pragma once
 // Built into control_program_tests: a new CMake target makes the Windows preflight recompile everything.
 #include "Extension/Skater/transfer_guide.h"
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 namespace transfer_guide_cases {
@@ -169,6 +170,18 @@ static int run(){
         check(g::settle(down,level,level,1.1f,target)==g::Settle::refused,"a lost reference is refused");
         check(g::settle(broken,level,down,1.1f,target)==g::Settle::refused,"an unreadable board is refused");
         check(g::settle(down,level,down,NAN,target)==g::Settle::refused,"an unreadable limit is refused");
+    }
+    {
+        // AC198 acid2 and AC199 acid3: one held step lost to a busy lock.
+        std::atomic_flag busy{};busy.test_and_set();
+        const auto take=[&]{return !busy.test_and_set(std::memory_order_acquire);};
+        const auto began=std::chrono::steady_clock::now();
+        check(!g::take_turn(take),"a lock that stays busy is given up");
+        check(std::chrono::steady_clock::now()-began>=g::longest_wait,"the wait is used before giving up");
+        unsigned tries=0;
+        check(g::take_turn([&]{return ++tries==3;}) && tries==3,"a lock freed during the wait is taken once");
+        tries=0;
+        check(g::take_turn([&]{if(++tries==50)busy.clear();return take();}) && busy.test_and_set(),"a released lock is owned afterwards");
     }
     std::printf("%d checks, %d failed\n",checks,failed);return failed;
 }
