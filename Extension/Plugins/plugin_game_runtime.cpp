@@ -1585,7 +1585,9 @@ public:
             if(!press || press->lost || !press->origin.valid || !press->current.valid ||
                press->sequence!=request.sequence || press->current.physics_step!=request.step ||
                press->current.owner!=binding->owner || press->current.owner_generation!=binding->owner_generation ||
-               request.valid_until<press->at || request.valid_until-press->at>150)return result;
+               request.valid_until<press->at || request.valid_until-press->at>
+                   // Geometry grants no motion. Only a guided start may use the longer window.
+                   (request.control==17?transfer_guide::press_window_ms:std::uint64_t{150}))return result;
             ClearanceState next;
             next.plugin=plugin;next.binding=*binding;next.frame=press->current;
             next.control=request.control;next.sequence=request.sequence;next.deadline=request.valid_until;

@@ -1104,6 +1104,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_getfield(L,-1,"input");
     lua_setreadonly(L,-1,false);
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_transfers");
+    // How long after its press a refused guided start may be tried again.
+    lua_pushnumber(L,static_cast<double>(transfer_guide::press_window_ms));lua_setfield(L,-2,"guided_window_ms");
     lua_setreadonly(L,-1,true);
     lua_pop(L,1);
 }

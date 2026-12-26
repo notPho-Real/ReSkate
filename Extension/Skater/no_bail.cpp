@@ -8,6 +8,7 @@
 #endif
 #include "Extension/ArcadeMode/arcade_native_wall_contact.h"
 #include "client_source_spawn.h"
+#include "transfer_guide.h"
 #include "Extension/Skater/skater_events.h"
 #include "Engine/Game/Input/controller_bindings.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -2637,10 +2638,48 @@ bool clear_contact_output(std::uintptr_t contacts) noexcept {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// What a guided landing told the animation in this step and what the animation
+// asked for in the last one, so that a wipeout can be traced to its cause.
+void log_landing_contact(const Owner& owner, std::uint64_t sequence, std::uint32_t state, std::uint8_t contact, bool withheld) noexcept {
+    try {
+        std::array<std::uint8_t, 35> set{};
+        std::array<float, 35> force{};
+        std::string causes;
+        if (memory::peek_bytes(owner.causes + 0x28, set.data(), set.size()) &&
+            memory::peek_bytes(owner.causes + 0x4c, force.data(), sizeof(force))) {
+            for (std::size_t i = 0; i < set.size(); ++i)
+                if (set[i]) causes += std::format("{}{}:{:.2f}", causes.empty() ? "" : "/", i, force[i]);
+        } else causes = "unread";
+        std::uint32_t requests{}, dismount{}, asked{};
+        std::uint8_t impact{}, wipeout{}, runout{}, bail{};
+        (void)read(owner.context + impact_request_offset, requests);
+        (void)read(owner.context + animation_request_offset, dismount);
+        if (const auto told = pointer(pointer(owner.core, 0x3b8), 0x38)) {
+            (void)read(told + 0x87, impact); (void)read(told + 0x8d, wipeout); (void)read(told + 0x9e, runout);
+        }
+        // The animation's own answer: rig +4638, bail at +50 and its request flags at +440.
+        if (const auto answer = pointer(owner.rig, 0x4638)) {
+            (void)read(answer + 0x50, bail); (void)read(answer + 0x440, asked);
+        }
+        logging::log(logging::Level::info, logging::Channel::skater,
+            "ARCADE TRANSFER CONTACT: sequence={} state={} contact={} withheld={} causes={} told={}/{}/{} answer={}/{:08x} requests={:08x}/{:08x}.",
+            sequence, state, contact, withheld, causes.empty() ? "none" : causes, impact, wipeout, runout, bail, asked, requests, dismount);
+    } catch (...) {}
+}
 void filter_contact_animation(std::uintptr_t core) noexcept {
     LastError error;
     Owner owner;
     std::uint32_t state{};
+    const auto landing = transfer_guide::contact_shield().covers(core, GetTickCount64());
+    if (landing && local_owner(core, &Owner::core, &owner) && read(owner.context + 0x1414, state)) {
+        const auto contacts = pointer(pointer(core, 0x3b8), 0x30);
+        std::uint8_t contact{};
+        const bool known = contacts && read(contacts + body_contact_output_offset, contact) && contact <= 1;
+        const bool withheld = known && contact && state == 100 && clear_contact_output(contacts) &&
+            cancel_request(owner.context, body_contact_context_offset, body_contact_context_mask);
+        log_landing_contact(owner, landing, state, known ? contact : 255, withheld);
+        if (withheld) return;
+    }
     if (!protected_owner(core, &Owner::core, &owner) || !read(owner.context + 0x1414, state)) return;
     // Ground/air and grind state families. Offboard, mounting, handplants and
     // existing ragdolls retain their native contact reporting and recovery.

@@ -3849,6 +3849,8 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
             logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE TRANSFER LANDING END: sequence={} targets={} reason={}.",ticket.sequence,ticket.targets,reason);
         } catch(...) {}
+        // A finished landing keeps its shield until it lapses. A lost one does not.
+        if(std::string_view(reason)!="native_ready")transfer_guide::contact_shield().drop();
         guided_landing_rig.store(0,std::memory_order_release);ticket={};
     };
     try {
@@ -3882,6 +3884,7 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
             std::copy(lanes.begin(),lanes.end(),published.begin()+row*4);
         }
         source_require(game::orientation_target::same_basis(published,ticket.reference),"reference_changed");
+        transfer_guide::contact_shield().raise(owner.core,ticket.sequence,now);
         const auto physical=wallplant_orientation_snapshot({owner.base,owner.entity,owner.core,owner.context,owner.rig},reader);
         constexpr auto offset=spawn::rig_local_motion_target;
         landing_pitch::Targets before{},after{};
