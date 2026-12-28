@@ -322,9 +322,7 @@ bool reset_pending_causes(std::uintptr_t causes) noexcept {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-// +0x13d4 bit 8: the animation asks to leave the board. The chooser reads it before the
-// wipeout request (0x4746647), so a guided landing's cancelled wipeout still ended on foot.
-constexpr LONG landing_dismount_mask = 0x100;
+// The animation sends its step off with the wipeout. Refuse both during a guided landing.
 void cancel_landing_dismount(const Owner& owner) noexcept {
     auto& shield = transfer_guide::landing_shield();
     const auto landing = shield.covers(owner.core, GetTickCount64());
@@ -333,8 +331,8 @@ void cancel_landing_dismount(const Owner& owner) noexcept {
         !read(owner.context + animation_request_offset, animation)) return;
     const bool wipeout = (impact & static_cast<std::uint32_t>(impact_request_mask)) ||
         (animation & static_cast<std::uint32_t>(animation_request_mask));
-    if (shield.refuses_dismount(landing, wipeout, (animation & static_cast<std::uint32_t>(landing_dismount_mask)) != 0))
-        (void)cancel_request(owner.context, animation_request_offset, landing_dismount_mask);
+    if (shield.refuses_dismount(landing, wipeout, (animation & static_cast<std::uint32_t>(animation_dismount_mask)) != 0))
+        (void)cancel_request(owner.context, animation_request_offset, animation_dismount_mask);
 }
 // A wipeout asked for during a guided landing, before the filters below cancel it.
 void log_landing_request(const Owner& owner, const char* stage) noexcept {

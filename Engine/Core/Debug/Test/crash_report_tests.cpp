@@ -16,6 +16,7 @@
 #include <fstream>
 #include <format>
 #include <iostream>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -26,12 +27,35 @@ constexpr DWORD test_exception = 0xe0424242;
 void check(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 LONG WINAPI finish_child(EXCEPTION_POINTERS*) { ExitProcess(42); }
 std::filesystem::path native_fixture_directory;
+// What the fixture was doing, for the test to print when the fixture fails.
+std::filesystem::path fixture_stage_path;
+void fixture_stage(std::string_view value) {
+    std::ofstream(fixture_stage_path, std::ios::binary | std::ios::trunc) << value << '\n';
+}
 LONG WINAPI native_child_handler(EXCEPTION_POINTERS* pointers) {
     const auto path = native_fixture_directory / L"game-crash.mdmp";
     Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (file.value == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        fixture_stage(std::format("native dump create failed error=0x{:08x}", error));
+        ExitProcess(43);
+    }
     MINIDUMP_EXCEPTION_INFORMATION exception{GetCurrentThreadId(), pointers, FALSE};
-    if (file.value == INVALID_HANDLE_VALUE || !MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(),
-            file.value, MiniDumpNormal, &exception, nullptr, nullptr)) ExitProcess(43);
+    // The fixture dumps itself while its worker runs, so a read can come up short as it can for the
+    // helper. Retry only that, as the helper does; any other failure still fails the test.
+    const auto result = write_dump_retry([&]() -> std::uint32_t {
+        if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file.value, MiniDumpNormal,
+                &exception, nullptr, nullptr)) return ERROR_SUCCESS;
+        const auto error = GetLastError();
+        return error ? error : ERROR_GEN_FAILURE;
+    }, [&]() -> std::uint32_t {
+        if (!SetFilePointerEx(file.value, LARGE_INTEGER{}, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) return GetLastError();
+        return ERROR_SUCCESS;
+    }, static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_PARTIAL_COPY)));
+    if (result.error || result.attempts > 1)
+        fixture_stage(std::format("native dump {} error=0x{:08x} attempts={}",
+            !result.error ? "written after a retry" : result.reset_failed ? "reset failed" : "write failed", result.error, result.attempts));
+    if (result.error) ExitProcess(43);
     CloseHandle(file.release());
     CopyFileW(path.c_str(), (native_fixture_directory / L"duplicate.dmp").c_str(), TRUE);
     ExitProcess(42);
@@ -344,6 +368,9 @@ void crash_check(const std::filesystem::path& root, Mode mode) {
         file.read(stage.data(), static_cast<std::streamsize>(stage.size()));
         std::cerr.write(stage.data(), file.gcount());
     }
+    // A retried dump passes, but CI should show that it happened.
+    if (const auto stage = read(root / L"fixture-stage.txt"); code == 42 && stage.starts_with("native dump"))
+        std::cerr << std::format("Crash fixture mode={} {}", static_cast<unsigned>(mode), stage);
     check(code == 42, "Crash fixture did not reach its previous exception handler");
     const auto log = read(root / L"ReSkate.log");
     check(log.find("Crash reporting enabled") != std::string::npos, "Helper did not start");
@@ -555,11 +582,8 @@ int wmain(int argc, wchar_t** argv) {
                 std::wstring_view(argv[1]) == L"--fatal-crash")) {
             const bool fatal = std::wstring_view(argv[1]) == L"--fatal-crash";
             const bool native = fatal || std::wstring_view(argv[1]) == L"--native-crash";
-            const auto stage = [&](const char* value) {
-                std::ofstream(std::filesystem::path(argv[2]) / L"fixture-stage.txt",
-                    std::ios::binary | std::ios::trunc) << value << '\n';
-            };
-            stage("entered crash fixture");
+            fixture_stage_path = std::filesystem::path(argv[2]) / L"fixture-stage.txt";
+            fixture_stage("entered crash fixture");
             if (native) {
                 const auto local = std::filesystem::path(argv[2]) / L"local";
                 SetEnvironmentVariableW(L"LOCALAPPDATA", local.c_str());
@@ -570,9 +594,9 @@ int wmain(int argc, wchar_t** argv) {
             SetEnvironmentVariableW(L"RESKATE_CRASH_REPORT_URL", L"https://127.0.0.1:1/test/minidump");
             SetUnhandledExceptionFilter(finish_child);
             logging::Options options; options.directory = argv[2]; options.truncate_file = true;
-            stage("initializing fixture logging");
+            fixture_stage("initializing fixture logging");
             check(logging::initialize(options), "Fixture logging failed");
-            stage("fixture logging initialized");
+            fixture_stage("fixture logging initialized");
             if (native) SetUnhandledExceptionFilter(fatal ? fatal_child_handler : native_child_handler); // Reproduce the game's later handler registration.
             set_destination(L"Levels/Game/DingoLevel_Root/DingoLevel_Root + levels/game/dingolevel_reskate_lsc_b2/dingolevel_reskate_lsc_b2 @ DefaultStartPoint");
             set_gpu(L"Fixture GPU", L"32.0.21025.1");
@@ -582,7 +606,7 @@ int wmain(int argc, wchar_t** argv) {
             // The exception handler blocks only this thread. Capture must retain
             // both its original exception context and the independent worker.
             std::jthread worker([](std::stop_token stop) { while (!stop.stop_requested()) Sleep(10); });
-            stage("raising the synthetic exception");
+            fixture_stage("raising the synthetic exception");
             RaiseException(test_exception, EXCEPTION_NONCONTINUABLE, 1, arguments);
             return 3;
         }

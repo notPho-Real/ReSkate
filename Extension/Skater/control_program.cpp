@@ -4494,12 +4494,16 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
 // between belongs to the step published before it, as in reread_rt. AC202
 // acidlink1 lost its Revert this way 32 ms after a published step. Only for the
 // touchdown itself and its first quarter second, with wheels on the ground.
+// The first ground step still carries the crouch mode of the air (AC203
+// acidlink2). It is no riding step yet, so the last step in the air stands for it.
 constexpr std::uint64_t touchdown_ms=250;
 skater_control::Frame touchdown_origin(const control_observer::ControlFrames& seen,std::uint64_t at) noexcept {
     using C=skater_control::Correlation;
     const auto& prior=seen.correlation.observed;
     const auto moved=seen.correlation.mismatches;
-    if(seen.action.valid || !(moved&C::contacts_changed) || (moved&~(C::contacts_changed|C::state_changed|C::mode_changed)) ||
+    const bool entering=prior.valid && !prior.airborne && prior.state==100 && prior.mode==2;
+    if((seen.action.valid && !entering) || (!entering && !(moved&C::contacts_changed)) ||
+       (moved&~(C::contacts_changed|C::state_changed|C::mode_changed)) ||
        !prior.valid || prior!=seen.binding || prior.rail_family || !prior.airborne_episode ||
        !prior.flip_known || prior.flip_id!=-1 || !prior.selection_generation || !prior.selection_object ||
        (prior.stance_and_push&0x40u) || prior.sampled_at>at || at-prior.sampled_at>rt_prior_ms ||
@@ -4507,10 +4511,19 @@ skater_control::Frame touchdown_origin(const control_observer::ControlFrames& se
     if(prior.airborne)
         return prior.state==201 && !prior.contacts && (seen.live.state==201 || seen.live.state==100)?prior:skater_control::Frame{};
     // Losing a truck again has its own stricter proof (rt_landing_race).
-    if(moved!=C::contacts_changed || prior.state!=100 || prior.mode!=1 ||
-       (prior.contacts!=0x4000u && prior.contacts!=0x8000u))return {};
     const auto rows=physics_history.events();
     if(rows.empty() || rows[rows.size()-1].frame!=prior)return {};
+    if(entering) {
+        if((moved&C::state_changed) || seen.live.state!=100 || rows.size()<2)return {};
+        const auto& before=rows[rows.size()-2].frame;
+        return before.valid && before.airborne && before.state==201 && !before.rail_family &&
+            before.flip_known && before.flip_id==-1 && before.physics_step+1==prior.physics_step &&
+            before.owner==prior.owner && before.owner_generation==prior.owner_generation &&
+            before.airborne_episode==prior.airborne_episode && before.air_departure+1==prior.air_departure &&
+            at-before.sampled_at<=2*rt_prior_ms?before:skater_control::Frame{};
+    }
+    if(moved!=C::contacts_changed || prior.state!=100 || prior.mode!=1 ||
+       (prior.contacts!=0x4000u && prior.contacts!=0x8000u))return {};
     for(auto i=rows.size();i-->1;) {
         const auto& ground=rows[i].frame;
         const auto& before=rows[i-1].frame;
@@ -4679,8 +4692,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const bool settling=!landing && !retry_rt && control>=16 && control<18 &&
             token.edge==input::ControlEdge::press && !episode && program->definition.observe_motion &&
             (program->definition.capture_triggers&(1u<<(control-16)));
-        const auto original_action=retry_rt?reread_rt(controller,now,observed):
-            settling && !observed.action.valid?touchdown_origin(observed,now):observed.action;
+        const auto touched=settling?touchdown_origin(observed,now):skater_control::Frame{};
+        const auto original_action=retry_rt?reread_rt(controller,now,observed):touched.valid?touched:observed.action;
         const auto prefix=token.source==input::ControlSource::direction && token.edge==input::ControlEdge::press &&
             !raw.buttons && !digital.triggers && !direction ? turn_throw(observed,now) : TurnThrow{};
         journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing,prefix,
@@ -5267,7 +5280,14 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool rail_tail=retired_air && gesture_playback.busy() && flip_identity(action) &&
         retired_rail_tail(*original,current,retired_pop,now,rule.pattern.window_ms) &&
         gesture_playback.can_handoff_delivered_pop(gesture_tick,now);
-    if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air)) ||
+    // A guided flight needs no jump: a spine transfer rides off its ramp, and a
+    // late press on an acid drop outlasts the jump's actor (AC203: 1 of 4 flips).
+    const bool guided_air=!rule.after_release && flip_identity(action) && origin.flip_known && origin.flip_id==-1 &&
+        current.flip_known && current.flip_id==-1 && pitch_rig.load(std::memory_order_relaxed) &&
+        pitch_request.face.guide.on && air_receipt.state==AirMotionReceipt::State::submitted &&
+        air_receipt.sequence==pitch_request.sequence && same_transfer(air_receipt.frame,origin) &&
+        same_transfer(origin,current);
+    if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air && !guided_air)) ||
        (gesture_playback.busy() && !rail_tail))return;
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
@@ -5278,9 +5298,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // By the time a guided flight starts the jump has left its launch, where an
     // actor request would wait unanswered until touchdown (AC202 acidcombo1 and
     // 2). The game's own airborne gesture still flips the board there.
-    if(!rule.after_release && !rail_tail && current.flip_id==-1 && pitch_rig.load(std::memory_order_relaxed) &&
-       pitch_request.face.guide.on && air_receipt.state==AirMotionReceipt::State::submitted &&
-       air_receipt.sequence==pitch_request.sequence && same_transfer(air_receipt.frame,current)) {
+    if(guided_air && !rail_tail) {
         (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         return;
     }

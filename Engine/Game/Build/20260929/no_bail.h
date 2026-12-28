@@ -132,6 +132,9 @@ inline constexpr std::uintptr_t body_contact_context_offset = 0x13c4;
 inline constexpr std::int32_t body_contact_context_mask = 0x400000;
 inline constexpr std::uintptr_t animation_request_offset = 0x13d4;
 inline constexpr std::int32_t animation_request_mask = 0x08000000;
+// Same word: the animation asks to leave the board. The state chooser tests this at
+// 0x4746647, before the wipeout request, so cancelling the wipeout alone still ends on foot.
+inline constexpr std::int32_t animation_dismount_mask = 0x100;
 // These collision producers set context+13c4 bit 15 immediately before
 // recording the cause. Animation reads that request independently of the cause
 // collector; cancel both at these verified call sites, leaving other flags alone.
