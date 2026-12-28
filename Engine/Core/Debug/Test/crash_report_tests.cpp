@@ -565,7 +565,7 @@ int wmain(int argc, wchar_t** argv) {
             check(bytes.size() >= sizeof(MINIDUMP_HEADER), "Not a minidump fixture");
             MINIDUMP_DIRECTORY* stream{}; void* data{}; ULONG size{};
             check(MiniDumpReadDumpStream(bytes.data(), ExceptionStream, &stream, &data, &size) != FALSE &&
-                size >= sizeof(MINIDUMP_EXCEPTION_STREAM) &&
+                data && size >= sizeof(MINIDUMP_EXCEPTION_STREAM) &&
                 static_cast<const MINIDUMP_EXCEPTION_STREAM*>(data)->ExceptionRecord.ExceptionCode == test_exception,
                 "Only synthetic regression-test crashes may be submitted by this command");
             auto attributes = Json::parse(read(dump.wstring() + L".json"));

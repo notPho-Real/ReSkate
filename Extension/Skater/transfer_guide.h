@@ -101,9 +101,9 @@ struct State {
     bool spun{};       // The rider has turned the board in this flight.
     int verdict{};     // Close to the wall: 1 straight enough, -1 not.
     // A trick or a long gap starts the path again, but the rider still spun.
-    void restart(std::uint64_t press) noexcept {
-        const bool kept=spun && sequence==press;
-        *this={};sequence=press;spun=kept;
+    void restart(std::uint64_t pressed) noexcept {
+        const bool kept=spun && sequence==pressed;
+        *this={};sequence=pressed;spun=kept;
     }
 };
 struct Step {
