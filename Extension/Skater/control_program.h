@@ -370,6 +370,8 @@ struct PitchTrace {
     std::uint32_t live_state{},published_state{};
     bool live_known{},published_known{};
     std::uint32_t mismatches{};
+    float spin{}; // The rider's own turn in a guided flight: 1 is full left.
+    bool spun{};  // It turned at some point of this flight, a flip included.
 };
 bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,

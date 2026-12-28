@@ -3354,6 +3354,7 @@ struct GuidedLanding {
     std::uint64_t sequence{},at{},landed{};
     landing_pitch::Matrix reference{};
     unsigned targets{};
+    bool bad{}; // The rider left the board across the ramp.
 };
 GuidedLanding& guided_landing() {static GuidedLanding value;return value;}
 std::atomic<std::uintptr_t> guided_landing_rig{};
@@ -3498,15 +3499,17 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 // A short publication gap keeps the path. A trick or a longer
                 // gap starts again from the live target and the live board.
                 const auto steps=guided_state.step?frame.physics_step-guided_state.step:1;
-                if(!steps || steps>transfer_guide::longest_gap)guided_state={input_sequence};
+                if(!steps || steps>transfer_guide::longest_gap)guided_state.restart(input_sequence);
                 guided_state.owned=guided_state.owned && continuing;
+                guided_state.spun=guided_state.spun || drive.trace->spun;
                 auto spin=physical.root_spin;
                 // Our fixed reference does not turn with the root body.
                 if(guided_state.owned)spin={};
                 if(!game::orientation_target::motion_budget(physical.limit,bodies.seconds,spin,
                        physical.reference_spin,drive.budget,travel) ||
                    !transfer_guide::advance(face,guided_state,native,velocity,physical.actual,
-                       bodies.seconds,guided_step,guided_state.step?static_cast<unsigned>(steps):1))return false;
+                       bodies.seconds,guided_step,guided_state.step?static_cast<unsigned>(steps):1,
+                       drive.trace->spin))return false;
                 guided_budget=drive.budget;
                 drive.reason="guide_reference";
                 if(!transfer_guide::prepare(guided_step,physical.local_root,physical.actual,before,
@@ -3517,14 +3520,15 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 landing_publication=publication;
                 guided_state={input_sequence,frame.physics_step,native,guided_step.target,
                     guided_step.across,guided_step.speed,guided_step.lever,guided_step.side,guided_step.slide,
-                    publication.reference,false};
+                    publication.reference,false,guided_step.turn,guided_step.spun,guided_step.verdict};
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={}",
+                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={} spin={} heading={} turn={} verdict={}",
                     input_sequence,frame.physics_step,guided_step.time,guided_step.angle,guided_step.across,
                     guided_step.speed,guided_step.lever,native[1]-face.point[1]-transfer_guide::rim,
                     native[0],native[1],native[2],guided_step.target[0],guided_step.target[1],guided_step.target[2],
                     physical.actual[12],physical.actual[13],physical.actual[14],
-                    physical.actual[4],physical.actual[5],physical.actual[6],drive.budget,guided_step.side);
+                    physical.actual[4],physical.actual[5],physical.actual[6],drive.budget,guided_step.side,
+                    drive.trace->spin,guided_step.heading,guided_step.turn,guided_step.verdict);
                 return true;
             }
             if(!landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
@@ -3551,7 +3555,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         previous={frame,input_sequence,face,retained};
         if(guided) {
             guided_state.owned=true;
-            guided_landing()={owner,client,entity,input_sequence,now,0,retained,0};
+            guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad};
             guided_landing_rig.store(key.rig,std::memory_order_release);
         }
         driven_sweep=preparing_sweep;
@@ -3879,6 +3883,12 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
         const auto bodies=debug_noclip_bodies(owner.base,ticket.client,ticket.entity);
         source_require(bodies.core==owner.core && bodies.rig_wrapper==rig && bodies.context==owner.context &&
             !bodies.offboard && !bodies.wipeout,"bodies");
+        // Across the ramp: the game's own wipeout, and none of our protection.
+        if(ticket.bad) {
+            no_bail_request_wipeout(1.5f);
+            finish("angle");
+            return;
+        }
         SourceReader reader;
         source_require(reader.pointer(rig)==owner.context &&
             !reader.value<std::uint8_t>(ticket.entity,addr::rigid_bodies::entity_teleport) &&

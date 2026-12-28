@@ -148,6 +148,7 @@ AirMotionReceipt air_receipt{};
 struct LipLT { AirMotionReceipt submitted{}; std::uint64_t y{}; };
 LipLT lip_lt{};
 std::atomic<std::uintptr_t> pitch_rig{};
+bool spin_used{};int spin_side{};std::uint64_t spin_since{}; // The held left stick of a guided flight.
 std::atomic_bool pitch_guided{}; // Set before pitch_rig, read only beside it.
 AirMotionRequest pitch_request{};
 std::uint64_t pitch_step{};
@@ -979,6 +980,7 @@ bool lip_lt_matches(std::uint64_t sequence,std::uint64_t at,const skater_control
         proof.frame.action_generation==current.action_generation &&
         proof.frame.mode_generation==current.mode_generation;
 }
+bool guided_flight(const skater_control::Frame& current) noexcept;
 bool flight_button_conflict(std::uint32_t mask,input::ControlToken token,
         std::uint64_t sequence,std::uint64_t at,const skater_control::Frame& current) noexcept {
     // Only the original trigger which submitted this flight's velocity
@@ -989,6 +991,12 @@ bool flight_button_conflict(std::uint32_t mask,input::ControlToken token,
         return grab_conflict(mask&~(1u<<16));
     constexpr unsigned channel_index=17;
     const auto& trigger=presses.get(channel_index);
+    // The same RT may still be down in its guided flight, which outlasts the
+    // short rollout window and the mode change of a grab.
+    if(token.source==input::ControlSource::buttons && token.code==13 && token.edge==input::ControlEdge::press &&
+       guided_flight(current) && trigger.owner==1 && !trigger.released &&
+       trigger.press.sequence==air_receipt.sequence && trigger.press.sequence<sequence && air_receipt.at<=at)
+        mask&=~(1u<<channel_index);
     if(token.source==input::ControlSource::buttons && (token.code==13 || token.code==15) &&
        token.edge==input::ControlEdge::press && rollout_available &&
        air_receipt.state==AirMotionReceipt::State::submitted &&
@@ -1073,7 +1081,8 @@ void collect_landing_grab(const skater_control::Frame& current,PhysicsStep& inte
 }
 void cancel_grab() noexcept {
     pending_landing={};
-    if(grab_input.active)pitch_rig.store(0,std::memory_order_release);
+    // A guided transfer goes on without the grab. Its own checks end it.
+    if(grab_input.active && !pitch_guided.load(std::memory_order_relaxed))pitch_rig.store(0,std::memory_order_release);
     grabs::cancel(grab_service);grab_input={};
 }
 skater_control::RailInput<skater_control::RailObservation> rail;
@@ -2934,6 +2943,18 @@ bool same_transfer(const skater_control::Frame& before,const skater_control::Fra
         before.airborne_episode==after.airborne_episode && before.air_departure==after.air_departure &&
         after.physics_step>=before.physics_step && after.sampled_at>=before.sampled_at;
 }
+// The submitted Spine Transfer or Acid Drop still steers this flight.
+bool guided_flight(const skater_control::Frame& current) noexcept {
+    return pitch_rig.load(std::memory_order_relaxed) && pitch_request.face.guide.on &&
+        air_receipt.state==AirMotionReceipt::State::submitted &&
+        air_receipt.sequence==pitch_request.sequence && same_transfer(air_receipt.frame,current);
+}
+// A grab leaves the board's path to the guide: a held one lasts past the lip,
+// and its input record lasts to the ground. Only our own grab in this flight.
+bool guided_grab(const skater_control::Frame& current) noexcept {
+    return grab_input.active && same_grab_flight(grab_input.origin,current) &&
+        grab_service && grabs::available(grab_service);
+}
 bool gesture_owns_motion() noexcept {
     return gesture_playback.busy() || pending_decision.active;
 }
@@ -3003,11 +3024,14 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
     if(check!=MotionCheck::guided_transfer && (repeat_input.live ||
        (check!=MotionCheck::pop_submission && gesture_owns_motion())))
         return "native gesture still owns motion";
-    if((rail_input.active && check!=MotionCheck::rail_approach) || (grab_input.active && check!=MotionCheck::post_grab_pitch))
+    const bool carried=check==MotionCheck::guided_transfer && guided_grab(transport);
+    if((rail_input.active && check!=MotionCheck::rail_approach) ||
+       (grab_input.active && check!=MotionCheck::post_grab_pitch && !carried))
         return "native grab or rail still owns motion";
     if(pending_balance.match || reserved_turn.sequence!=landing_reservation || (balance && balance->busy()))
         return "native balance or turn still owns motion";
-    if(!actor::permits_gesture(session,rider))return "native action service refused motion";
+    if(!(carried?actor::permits_air_steering(session,rider,0,true):actor::permits_gesture(session,rider)))
+        return "native action service refused motion";
     const auto controls=static_cast<std::uint32_t>(captured.pad.buttons)|
         (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
     return controls&cancel_controls?"conflicting original motion control is held":nullptr;
@@ -3507,8 +3531,25 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
             (!pending.request.redirect_clear && retained &&
             landing_rollout::stall_pitch(history,pending.frame,pending.request.face));
         pitch_guided.store(pitch_request.face.guide.on,std::memory_order_release);
+        spin_used=false;spin_side=0;
         pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
     }
+}
+namespace {
+// The same buttons and stick that spin an ordinary flight. The stick also picks
+// tricks, so it turns the board only once it has been held to one side.
+float guided_spin(std::uint64_t now) noexcept {
+    if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms) {
+        spin_side=0;return 0;
+    }
+    constexpr unsigned left=0x100,right=0x200;
+    const auto shoulder=captured.pad.buttons&(left|right);
+    const float stick=-static_cast<float>(captured.pad.left_x)/32767.f;
+    const int side=stick>transfer_guide::spin_dead?1:stick<-transfer_guide::spin_dead?-1:0;
+    if(side!=spin_side){spin_side=side;spin_since=now;}
+    if(shoulder)return shoulder==left?1.f:shoulder==right?-1.f:0.f;
+    return side && now-spin_since>=transfer_guide::spin_hold_ms?std::clamp(stick,-1.f,1.f):0.f;
+}
 }
 bool landing_pitch_armed(std::uintptr_t rig) noexcept {
     return rig && pitch_rig.load(std::memory_order_acquire)==rig;
@@ -3555,10 +3596,14 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     if(guided) {
         // The original press already launched this flight. Later buttons are
         // tricks or a Revert for the landing, so they never end the crossing.
-        // A flip or grab owns the board while it plays; resume afterwards.
+        // A flip owns the board while it plays; resume afterwards. A grab only
+        // holds it, so the board still has to turn for the landing.
         if(!same_transfer(air_receipt.frame,current))return retire();
         if(trace)trace->reason="trick";
-        if(current.flip_id!=-1 || grab_input.active)return false;
+        const float spin=guided_spin(now);
+        if(spin!=0)spin_used=true;
+        if(trace){trace->spin=spin;trace->spun=spin_used;}
+        if(current.flip_id!=-1)return false;
         if(const auto reason=motion_authority_refusal(pitch_request.binding,0,current,owner,now,
                MotionCheck::guided_transfer,reserved_turn.sequence)) {
             if(trace)trace->reason=reason;
@@ -5283,10 +5328,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // A guided flight needs no jump: a spine transfer rides off its ramp, and a
     // late press on an acid drop outlasts the jump's actor (AC203: 1 of 4 flips).
     const bool guided_air=!rule.after_release && flip_identity(action) && origin.flip_known && origin.flip_id==-1 &&
-        current.flip_known && current.flip_id==-1 && pitch_rig.load(std::memory_order_relaxed) &&
-        pitch_request.face.guide.on && air_receipt.state==AirMotionReceipt::State::submitted &&
-        air_receipt.sequence==pitch_request.sequence && same_transfer(air_receipt.frame,origin) &&
-        same_transfer(origin,current);
+        current.flip_known && current.flip_id==-1 && guided_flight(origin) && same_transfer(origin,current);
     if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air && !guided_air)) ||
        (gesture_playback.busy() && !rail_tail))return;
     // A ground-origin command retains its own pop identity after native

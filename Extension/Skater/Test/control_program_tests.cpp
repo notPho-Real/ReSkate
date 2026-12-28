@@ -3679,6 +3679,98 @@ void air_motion_cases() {
         }
         fixture::catalog=saved;fixture::actor_trick.reset();program::cancel_all();
     }
+    // A grab during a guided flight. Its record lasts to the ground, held or
+    // not, so waiting for it would leave the board unturned at the wall.
+    {
+        namespace grab=skater_actions::grabs;
+        for(unsigned fault=0;fault<8;++fault) {
+            auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+            auto def=definition();def.capture_buttons=0x7000;def.capture_triggers=3;def.observe_motion=true;
+            def.control_order={13,14,16,17};
+            auto& rule=def.rules[0];rule.action=program::Action::grab;rule.grab="melon";rule.cancel_controls=0x39030;
+            rule.pattern.steps[0].code=13;
+            program::cancel_all();fixture::reset_frame();fixture::observed.flip_id=-1;fixture::delivery={};
+            fixture::gesture_permitted=true;
+            check(program::configure("flight",def,100).empty(),"guided grab configures");
+            program::observe(0,neutral,100,true);fixture::step(110);program::observe(0,trigger,120,true);
+            const auto edge=program::press("flight",17,0,false,120);
+            check(edge && program::press("flight",17,edge->sequence,true,120)->claimed,"the grabbed transfer owns its press");
+            request.binding=*program::binding("flight",120);request.sequence=edge->sequence;request.step=fixture::observed.physics_step;
+            request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+            request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
+            request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+            check(program::queue_air_motion("flight",request,122).empty(),"grabbed transfer queues");
+            program::execute_air_motion(3,125,air_writer);
+            // 1: RT stays down, and the grab changes the native mode under it.
+            const auto rt=fault==1?trigger:neutral;
+            auto pad=rt;pad.buttons=0x2000;
+            fixture::step(160);
+            const auto before=grab::requests;
+            program::observe(0,pad,161,true);
+            check(grab::requests==before+1 && grab::holding,"B still grabs in a guided flight");
+            fixture::gesture_permitted=false;
+            if(fault==1){fixture::observed.mode=1;++fixture::observed.mode_generation;}
+            if(fault==2)++fixture::observed.airborne_episode;
+            if(fault==3)fixture::observed.contacts=0x4000;
+            if(fault==4)fixture::actor_permitted=false;
+            if(fault==5)fixture::observed.flip_id=2;
+            unsigned calls{};
+            const auto step=[&](std::uint64_t now) {
+                return pitch_pair(5,4,now,[](const skater_control::Frame&,const landing_pitch::Face&,void* n)noexcept {
+                    ++*static_cast<unsigned*>(n);return true;},&calls);
+            };
+            fixture::step(193);
+            if(fault!=4)program::observe(0,pad,194,true);
+            const bool steers=fault<2 || fault>5;
+            check(step(195)==steers,"the guide steers on through our own held grab only");
+            if(!steers){fixture::actor_permitted=true;fixture::gesture_permitted=true;continue;}
+            check(grab::holding,"the guide does not end the grab");
+            if(fault==6)pad.buttons=0x3000; // A cancels the grab, never the crossing.
+            else pad=rt;
+            fixture::step(226);program::observe(0,pad,227,true);
+            check(!grab::holding,"the grab lets go");
+            if(fault==6)fixture::gesture_permitted=true;
+            check(step(228),"the guide steers on after the grab");
+            fixture::gesture_permitted=true;
+            fixture::step(259);program::observe(0,rt,260,true);
+            check(step(261) && calls==3,"the guide lasts to the ground");
+        }
+        fixture::gesture_permitted=true;program::cancel_all();
+    }
+    // The rider's own spin reaches the guide. A flip owns the board, but the
+    // turn made during it still counts at the landing.
+    for(unsigned test=0;test<8;++test) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+        check(program::queue_air_motion("flight",request,120).empty(),"spun transfer queues");
+        program::execute_air_motion(3,125,air_writer);
+        auto pad=neutral;
+        if(test==1 || test==6)pad.buttons=0x100;
+        if(test==2)pad.buttons=0x200;
+        if(test==3)pad.buttons=0x300;
+        if(test==4)pad.left_x=-32767;
+        if(test==5)pad.left_x=9000;
+        if(test==7)pad.left_x=32767;
+        program::PitchTrace trace{};
+        const auto step=[&](std::uint64_t now) {
+            fixture::step(now);program::observe(0,pad,now+1,true);trace={};
+            (void)program::execute_landing_pitch(5,4,now+2,program::PitchPass::prepare,
+                [](const skater_control::Frame&,const landing_pitch::Face&,void*)noexcept{return true;},nullptr,&trace);
+        };
+        if(test==6)fixture::observed.flip_id=2;
+        step(150);
+        const float first=trace.spin;
+        check(first==(test==1 || test==6?1.f:test==2?-1.f:0.f),"a shoulder spins at once, a stick does not");
+        check(trace.spun==(first!=0),"the turn is remembered");
+        step(183);step(216);step(249);step(282);
+        check(trace.spin==(test==4?1.f:test==7?-1.f:first),"a held stick spins like a shoulder");
+        if(test==6)fixture::observed.flip_id=-1;
+        pad=neutral;step(315);
+        check(trace.spin==0 && trace.spun==(test!=0 && test!=3 && test!=5),"letting go stops the spin, not the memory of it");
+        program::cancel_all();
+    }
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
     for(unsigned fault=0;fault<14;++fault) {

@@ -86,6 +86,43 @@ static int run(){
         std::printf("sideways %.1f: ends %.2f from the verified point, clear %.2f\n",drift,f.side,f.clearance);
         check(f.ok && std::abs(f.side)<.20f,"returns to the verified wall");check(f.clearance>.06f,"sideways launch clears");
     }
+    // The rider spins. Half turns ride away, a board across the ramp does not.
+    for(float side:{1.f,-1.f})for(float stance:{1.f,-1.f})for(bool spine:{false,true})
+    for(float held:{0.f,.10f,.30f,.54f,.78f,1.1f,9.f})for(bool lost:{false,true}) {
+        const g::Vec n{0,0,-1};auto face=wall(3.15f);face.guide.gap=.24f;
+        g::Vec p=spine?g::Vec{145.8f,5.02f,-98.95f}:g::Vec{145.8f,4.35f,-101.2f};
+        g::Vec v=spine?g::Vec{0,4.2f,-4.2f}:g::Vec{0,3.0f,-3.0f};
+        auto actual=g::pose(n,spine?-1.57f:0,stance);
+        g::State s{};g::Step out{};const float dt=1.f/30;float t=0,most=0,turned=0,before=stance>0?0:3.14159265f;bool ok=true;
+        for(int i=0;i<90;++i) {
+            p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*dt;v[1]-=face.gravity*dt;
+            if(lost && i==9)s.restart(1);
+            if(!g::advance(face,s,p,v,actual,dt,out,1,t<held?side:0.f)){ok=false;break;}
+            most=std::max(most,game::orientation_target::error(actual,out.reference));
+            check(std::abs(g::pitch(out.reference,n)-out.angle)<.02f,"a spin leaves the pitch alone");
+            actual=out.reference;t+=dt;
+            for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-.7f*actual[4+k];
+            const float now=g::heading(actual,n,out.angle);
+            turned+=std::remainder(now-before,6.2831853f);before=now;
+            s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.side,out.slide,out.reference,true,
+                out.turn,out.spun,out.verdict};
+            if(out.target[1]-face.point[1]-.10f-.7f*std::cos(out.angle)<-.55f)break;
+        }
+        const float off=std::abs(g::crooked(g::heading(actual,n,out.angle)));
+        if(side>0 && stance>0 && !lost)std::printf("spin %s held %.2f: turned %.0f, off %.0f, bad=%d, most %.2f, t %.2f\n",
+            spine?"spine":"acid",held,turned*57.3f,off*57.3f,out.bad,most,t);
+        check(ok,"a spinning flight completes");check(most<.45f,"a spin stays inside the native limit");
+        check(std::abs(out.angle-1.5359f)<.06f,"a spinning board still rides down");
+        check(out.bad==(off>g::straight),"the verdict matches the board");
+        check(out.bad || off<.1f,"a good landing is straightened before the wheels touch");
+        if(held>.2f)check(turned*side>0,"left turns left");
+        if(held==0)check(!out.bad && std::abs(turned)<.05f && !out.spun,"no spin, no change");
+        if(held==.10f)check(!out.bad && std::abs(turned)<.1f,"a short tap is straightened");
+        if(held==.30f)check(out.bad,"a quarter turn wipes out");
+        if(held==.54f)check(!out.bad && std::abs(std::abs(turned)-3.14f)<.1f,"a half turn rides away backwards");
+        if(held==.78f && !lost)check(out.bad,"three quarters wipes out");
+        if(held==1.1f && spine)check(!out.bad && std::abs(std::abs(turned)-6.28f)<.1f,"a full turn fits a spine");
+    }
     // Refusals: off, bad options, a rolled board and a non-wall.
     g::Step out{};g::State s{};auto f=wall(3.25f);const auto up=g::pose({0,0,-1},0,1);
     f.guide.on=false;check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out),"off");
@@ -93,6 +130,7 @@ static int run(){
     f=wall(3.25f);check(!g::advance(f,s,{145,5,-100},{0,3,-3},g::pose({0,0,-1},3.0f,1),.033f,out),"inverted");
     f=wall(3.25f);f.normal={0,.7f,-.714f};check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out),"bank");
     f=wall(3.25f);check(!g::advance(f,s,{NAN,5,-100},{0,3,-3},up,.033f,out),"nan");
+    for(float spin:{NAN,1.5f})check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out,1,spin),"bad spin");
     // A launch yawed 25 degrees is brought square within the turn limit.
     {
         g::State held{};auto board=g::pose({std::sin(.44f),0,-std::cos(.44f)},-.2f,1);g::Vec p{145.8f,5.0f,-100.5f};

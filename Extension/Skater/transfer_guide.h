@@ -23,6 +23,15 @@ inline constexpr float ease=1.3f;    // Leave faster than average, arrive with l
 inline constexpr float early=.15f;   // Finish the travel this many seconds before arrival.
 inline constexpr float below=0;      // Board centre this far under the lip: its tail is nearly past, so close on the wall.
 inline constexpr float press=2.f;   // Closing speed. Late contact meets the curve with the nose still straight down.
+// The rider spins the board about its own up axis with a shoulder button or the
+// left stick, as in an ordinary flight. AC33 measured the native spin at 5.2 to
+// 5.6 radians per second. Slightly faster fits a full turn over a spine. Close to the wall the angle counts: nearly straight,
+// forwards or backwards, is straightened out. Anything else is a wipeout.
+inline constexpr float spin_rate=6.4f,spin_up=32.f,spin_down=45.f;
+inline constexpr float spin_dead=.35f;               // Left stick, of full travel.
+inline constexpr std::uint64_t spin_hold_ms=100;     // A shorter push only picks a trick.
+inline constexpr float straight=.70f;                // Forty degrees.
+inline constexpr float commit=.035f;                 // Seconds before arrival.
 struct Section {
     Vec axis{};     // Horizontal, away from the receiving wall.
     float across{}; // Rider's centre past the wall.
@@ -59,6 +68,27 @@ inline Matrix pose(const Vec& n,float angle,float stance) noexcept {
     m[15]=1;
     return m;
 }
+// The same pose with the board turned about its own up axis. Zero rides down
+// the wall forwards, half a turn backwards. Left is positive.
+inline Matrix pose_spun(const Vec& n,float angle,float heading) noexcept {
+    auto m=pose(n,angle,1);
+    const float s=std::sin(heading),c=std::cos(heading);
+    for(unsigned k=0;k<3;++k) {
+        const float side=m[k],along=m[8+k];
+        m[k]=side*c-along*s;m[8+k]=along*c+side*s;
+    }
+    return m;
+}
+inline float heading(const Matrix& m,const Vec& n,float angle) noexcept {
+    const auto flat=pose(n,angle,1);
+    float side=0,along=0;
+    for(unsigned k=0;k<3;++k){side+=m[8+k]*flat[k];along+=m[8+k]*flat[8+k];}
+    return std::atan2(side,along);
+}
+// How far a heading is from the nearest one that rides away.
+inline float crooked(float heading) noexcept {
+    return std::remainder(heading,3.14159265f);
+}
 struct State {
     std::uint64_t sequence{},step{};
     Vec native{};      // Last untouched native target.
@@ -67,11 +97,22 @@ struct State {
     float side{},slide{};
     Matrix reference{};
     bool owned{};      // The last step's reference was published and consumed.
+    float turn{};      // Spin speed, radians per second.
+    bool spun{};       // The rider has turned the board in this flight.
+    int verdict{};     // Close to the wall: 1 straight enough, -1 not.
+    // A trick or a long gap starts the path again, but the rider still spun.
+    void restart(std::uint64_t press) noexcept {
+        const bool kept=spun && sequence==press;
+        *this={};sequence=press;spun=kept;
+    }
 };
 struct Step {
     Vec target{};
     Matrix reference{};
     float time{},angle{},speed{},across{},lever{},side{},slide{};
+    float heading{},turn{};
+    bool spun{},bad{}; // `bad`: a touchdown now is a wipeout.
+    int verdict{};
 };
 // The rider crouches and extends, so the lever is measured in flight. On a short
 // hop the legs reach for the deck and hold the board .25 further away, just as
@@ -88,10 +129,10 @@ inline float measured(const Face& face,const State& state,const Matrix& actual) 
 // Advance one physics step. `launch` is only used before two native targets
 // have been seen. Nothing here writes memory or decides whether it may be used.
 inline bool advance(const Face& face,const State& state,const Vec& native,const Vec& launch,
-        const Matrix& actual,float dt,Step& out,unsigned steps=1) noexcept {
+        const Matrix& actual,float dt,Step& out,unsigned steps=1,float spin=0) noexcept {
     using namespace game::orientation_target;
     Section now{};
-    if(!section(face,native,now) || !(dt>=.005f && dt<=.04f) || !basis_valid(actual) ||
+    if(!std::isfinite(spin) || std::abs(spin)>1 || !section(face,native,now) || !(dt>=.005f && dt<=.04f) || !basis_valid(actual) ||
        !landing_pitch::known(launch) || !steps || steps>longest_gap)return false;
     const bool first=!state.step;
     const auto& n=now.axis;
@@ -127,8 +168,20 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     const float stance=facing<0?-1.f:1.f;
     const float turn=(end-angle)/std::max(time-face.guide.settle,2*dt);
     const float next=angle+std::clamp(turn,-face.guide.rate,face.guide.rate)*dt;
-    const auto wanted=pose(n,next,stance);
-    const float gap=error(from,wanted),most=face.guide.rate*dt;
+    out.heading=heading(from,n,angle);
+    out.turn=0;out.verdict=state.verdict;out.spun=state.spun || spin!=0;
+    if(out.spun) {
+        const float left=crooked(out.heading);
+        if(!out.verdict && time<=commit)out.verdict=std::abs(left)<=straight?1:-1;
+        if(!out.verdict) {
+            const float goal=spin*spin_rate,change=(spin!=0?spin_up:spin_down)*dt;
+            out.turn=state.turn+std::clamp(goal-state.turn,-change,change);
+        } else if(out.verdict>0)out.turn=std::clamp(-left/dt,-face.guide.rate,face.guide.rate);
+        out.heading+=out.turn*dt;
+        out.bad=std::abs(crooked(out.heading))>straight;
+    } else out.bad=false;
+    const auto wanted=out.spun?pose_spun(n,next,out.heading):pose(n,next,stance);
+    const float gap=error(from,wanted),most=(face.guide.rate+std::abs(out.turn))*dt;
     if(!std::isfinite(gap) || !interpolate(from,wanted,gap>most?most/gap:1.,out.reference))return false;
     out.time=time;out.angle=next;out.speed=speed;out.across=across;out.lever=lever;out.side=side;out.slide=slide;
     return true;
