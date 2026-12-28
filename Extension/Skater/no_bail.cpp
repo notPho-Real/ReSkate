@@ -322,6 +322,20 @@ bool reset_pending_causes(std::uintptr_t causes) noexcept {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// +0x13d4 bit 8: the animation asks to leave the board. The chooser reads it before the
+// wipeout request (0x4746647), so a guided landing's cancelled wipeout still ended on foot.
+constexpr LONG landing_dismount_mask = 0x100;
+void cancel_landing_dismount(const Owner& owner) noexcept {
+    auto& shield = transfer_guide::landing_shield();
+    const auto landing = shield.covers(owner.core, GetTickCount64());
+    std::uint32_t impact{}, animation{};
+    if (!landing || !read(owner.context + impact_request_offset, impact) ||
+        !read(owner.context + animation_request_offset, animation)) return;
+    const bool wipeout = (impact & static_cast<std::uint32_t>(impact_request_mask)) ||
+        (animation & static_cast<std::uint32_t>(animation_request_mask));
+    if (shield.refuses_dismount(landing, wipeout, (animation & static_cast<std::uint32_t>(landing_dismount_mask)) != 0))
+        (void)cancel_request(owner.context, animation_request_offset, landing_dismount_mask);
+}
 // A wipeout asked for during a guided landing, before the filters below cancel it.
 void log_landing_request(const Owner& owner, const char* stage) noexcept {
     const auto landing = transfer_guide::landing_shield().covers(owner.core, GetTickCount64());
@@ -344,6 +358,7 @@ bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noex
     // or recover/runout query. Filtering record_cause alone misses this path.
     if (!protected_owner(object, member, &owner)) return false;
     log_landing_request(owner, member == &Owner::selector ? "choose" : member == &Owner::rig ? "skeleton" : "publish");
+    cancel_landing_dismount(owner);
     return cancel_wipeout_requests(owner.context) && reset_pending_causes(owner.causes);
 }
 bool suppress_cause(std::uintptr_t causes, std::int32_t reason, std::uintptr_t caller) noexcept {

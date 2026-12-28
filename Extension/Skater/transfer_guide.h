@@ -206,10 +206,19 @@ public:
         if(!core || core_.load(std::memory_order_acquire)!=core || now>=until_.load(std::memory_order_relaxed))return 0;
         return sequence_.load(std::memory_order_relaxed);
     }
+    // The animation's wipeout comes with a request to step off the board, and the
+    // game's state choice reads that one first (AC202 acidlink2: the wipeout was
+    // cancelled, the rider left the board all the same). Refuse it as well, from
+    // the first step that carries both. A step off by itself stays the player's.
+    bool refuses_dismount(std::uint64_t sequence,bool wipeout,bool dismount) noexcept {
+        if(!sequence)return false;
+        if(wipeout && dismount)fall_.store(sequence,std::memory_order_relaxed);
+        return dismount && fall_.load(std::memory_order_relaxed)==sequence;
+    }
     void drop() noexcept {until_.store(0,std::memory_order_relaxed);core_.store(0,std::memory_order_release);}
 private:
     std::atomic<std::uintptr_t> core_{};
-    std::atomic<std::uint64_t> sequence_{},until_{},last_{};
+    std::atomic<std::uint64_t> sequence_{},until_{},last_{},fall_{};
 };
 inline LandingShield& landing_shield() noexcept {static LandingShield value;return value;}
 // A transfer may be asked for at any point in the air. One slow frame must

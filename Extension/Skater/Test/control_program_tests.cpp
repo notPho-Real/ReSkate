@@ -3618,6 +3618,65 @@ void air_motion_cases() {
             check(!program::queue_air_motion("flight",next,162).empty(),"a fourth is not");
         }
     }
+    // AC202 acidcombo1 and 2: X in a guided flight. The launch is over, so the
+    // game's own airborne gesture plays the flip, and the guide keeps steering
+    // until the game has selected it. Neither may wait on an actor request.
+    {
+        const auto saved=fixture::catalog;
+        for(unsigned fault=0;fault<6;++fault) {
+            auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+            fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+            fixture::catalog->prepared.emplace_back(std::uint8_t{2},false,skater_actions::NativeGestureContext::ground,
+                std::vector<skater_actions::StickStep>{{0,-20000,-24000},{18,23000,24000},{21,0,0},{55,0,0}});
+            fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+            if(fault==1) {
+                fixture::catalog->prepared.back().air_steps.clear();
+                fixture::catalog->prepared.back().ready_air_steps.clear();
+            }
+            auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+            def.rules[0].repeat_limit=2;def.rules[0].repeat_ms=200;
+            program::cancel_all();fixture::reset_frame();fixture::observed.flip_id=-1;fixture::delivery={};
+            const auto refused=program::configure("flight",def,100);
+            if(!refused.empty())std::cerr<<refused<<"\n";
+            check(refused.empty(),"guided flip configures");
+            program::observe(0,neutral,100,true);fixture::step(110);fixture::actor_trick=1;
+            program::observe(0,trigger,120,true);
+            const auto edge=program::press("flight",17,0,false,120);
+            check(edge && program::press("flight",17,edge->sequence,true,120)->claimed,"the transfer owns its press");
+            request.binding=*program::binding("flight",120);request.sequence=edge->sequence;request.step=fixture::observed.physics_step;
+            request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+            request.face.owner.value=8;request.face.lip=true;request.face.guide.on=fault!=2 && fault!=5;
+            request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+            auto pad=trigger;pad.buttons=0x4000;
+            if(fault>=4) {
+                // The flip came first and its double tap window is still open.
+                const auto before=fixture::requests;
+                program::observe(0,pad,121,true);
+                check(fixture::requests==before+1,"a flip before the transfer uses the actor");
+                check(program::queue_air_motion("flight",request,122).empty()==(fault==4),"its double tap window refuses only an unguided start");
+                continue;
+            }
+            const auto why=program::queue_air_motion("flight",request,122);
+            check(why.empty(),"transfer queues");if(!why.empty()){std::cerr<<why<<"\n";continue;}
+            program::execute_air_motion(3,125,air_writer);
+            const auto before=fixture::requests;
+            fixture::step(160);
+            if(fault==3)++fixture::observed.airborne_episode;
+            program::observe(0,pad,161,true);
+            const auto status=program::status("flight");
+            const bool gesture=fault==0;
+            check((status->gesture.phase==program::GestureDelivery::Phase::releasing && status->gesture.native_id==2)==gesture,
+                "only a guided flight plays the airborne gesture");
+            if(fault<2)check(fixture::requests==before,"no actor request is left waiting");
+            if(fault<2) {
+                unsigned calls{};
+                fixture::step(193);program::observe(0,pad,194,true);
+                check(pitch_pair(5,4,195,[](const skater_control::Frame&,const landing_pitch::Face&,void* n)noexcept {
+                    ++*static_cast<unsigned*>(n);return true;},&calls),"the guide steers on while the flip has not started");
+            }
+        }
+        fixture::catalog=saved;fixture::actor_trick.reset();program::cancel_all();
+    }
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
     for(unsigned fault=0;fault<14;++fault) {
@@ -6777,6 +6836,68 @@ static void restored_landing_cases(){
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
 }
+// AC202 acidlink1: the trucks keep changing contact for a few steps after
+// touchdown. RT pressed between a change and its publication keeps the step
+// published before it, only during that touchdown.
+static void settling_edge_cases(){
+    using namespace dingosdk;
+    namespace program=control_program;
+    for(unsigned hz:{30u,60u,120u})
+    for(unsigned control:{16u,17u})
+    for(unsigned mask:{0x4000u,0x8000u})
+    for(std::string_view fault:{"settle","first_wheel","flicker","no_change","late","no_air","gap","rail","flip","stance",
+            "state","stale","airborne_state","losing","other_rider"}) {
+        program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        const auto dt=1.f/static_cast<float>(hz);
+        const unsigned gap=1000u/hz;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;def.observe_contacts=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17u};
+        check(program::configure("rt",def,100).empty(),"settling config");
+        input::PadOutput pad{};program::observe(0,pad,100,true);
+        std::uint64_t now=400;
+        skater_control::State native;
+        const auto publish=[&](std::uint64_t at,skater_control::Sample sample,int flip=-1){
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,flip,6},false,dt);
+            if(fault=="gap" && sample.words[1])++fixture::observed.physics_step;
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,dt,false});
+        };
+        skater_control::Sample air{true,201,1},one{true,100,1},two{true,100,1};
+        one.words[1]=mask;two.words[1]=0xc000u;
+        if(fault=="rail")one.state=401;
+        if(fault=="stance")one.words[0]=0x40u;
+        publish(now,fault=="no_air"?two:air);now+=gap;
+        publish(now,fault=="no_air"?two:air);now+=gap;
+        if(fault!="first_wheel" && fault!="airborne_state") {
+            publish(now,one,fault=="flip"?2:-1);now+=gap;
+            if(fault=="flicker"){publish(now,two);now+=gap;publish(now,one);now+=gap;}
+            if(fault=="losing"){publish(now,two);now+=gap;}
+            if(fault=="late")for(const auto end=now+300;now<end;now+=gap)publish(now,one);
+        }
+        const auto before=fixture::observed;
+        auto live=fault=="first_wheel" || fault=="airborne_state"?one:two;
+        if(fault=="no_change" || fault=="losing")live=one;
+        if(fault=="airborne_state")live.state=300;
+        if(fault=="state")live.state=103;
+        const std::uint64_t at=before.sampled_at+(fault=="stale"?61:gap-2);
+        (control==17?pad.right_trigger:pad.left_trigger)=255;
+        fixture::diagnostic_active=true;fixture::diagnostic_clock=at;fixture::diagnostic_sample=live;
+        if(fault=="other_rider")fixture::rider.entity=9;
+        program::observe(0,pad,at,true);
+        const auto edge=program::press("rt",control,0,false,at);
+        const bool kept=edge && edge->origin.valid;
+        // RT on the very first truck already has its own witness (restored_landing_cases).
+        const bool expected=(fault=="settle" && control==16) || fault=="first_wheel" || fault=="flicker" || fault=="no_change";
+        if(kept!=expected)std::cerr<<hz<<" control "<<control<<" mask "<<mask<<" "<<fault<<" kept="<<kept<<"\n";
+        check(kept==expected,"only a settling touchdown keeps the trigger's published step");
+        if(kept)check(edge->origin==before,"the kept step is the one published before the press");
+        fixture::rider={1,2,3,4,5};
+    }
+    program::cancel_all();fixture::diagnostic_active=false;fixture::gesture_permitted=true;
+}
 static void restoring_edge_cases(){
     using namespace dingosdk;
     namespace program=control_program;
@@ -7348,6 +7469,7 @@ int main(){
     turn_throw_cases();
     landing_rt_cases();
     restored_landing_cases();
+    settling_edge_cases();
     restoring_edge_cases();
     rt_publication_cases();
 #if defined(DINGOSDK_DEV_TOOLS)

@@ -2957,7 +2957,7 @@ bool handoff_pop(const AirMotionRequest& request,const skater_control::Frame& cu
     pending_decision={};
     return true;
 }
-enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach };
+enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach,guided_transfer };
 // A rail rule already consumed this exact press. Only that same held
 // method may use a cleared horizontal approach, never an unrelated
 // motion or a second input claim. Repeat at the native writer.
@@ -2997,7 +2997,11 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
         return "motion program binding changed";
     if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms)
         return "original motion controller capture expired";
-    if(repeat_input.live || (check!=MotionCheck::pop_submission && gesture_owns_motion()))
+    // A guided transfer looks at the selected trick itself. A flip keeps its
+    // stick playback and its double tap window long after the board is free, so
+    // neither may end the guide (AC202 acidcombo1 and 2) or refuse its start.
+    if(check!=MotionCheck::guided_transfer && (repeat_input.live ||
+       (check!=MotionCheck::pop_submission && gesture_owns_motion())))
         return "native gesture still owns motion";
     if((rail_input.active && check!=MotionCheck::rail_approach) || (grab_input.active && check!=MotionCheck::post_grab_pitch))
         return "native grab or rail still owns motion";
@@ -3016,7 +3020,7 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
         const NoBailSkater& owner,std::uint64_t now,MotionCheck check=MotionCheck::exclusive) noexcept {
     if(request.control>=18)return "invalid original motion control";
     if(now>=request.valid_until)return "original motion input expired";
-    if(!velocity_air(current,request.control==17 && check==MotionCheck::exclusive))return "native motion requires unselected flight";
+    if(!velocity_air(current,request.control==17 && (check==MotionCheck::exclusive || check==MotionCheck::guided_transfer)))return "native motion requires unselected flight";
     const bool approach=program && program->definition.rail_entry &&
         request.control==program->definition.rail_entry->control;
     if(approach && (check!=MotionCheck::exclusive || !owns_rail_approach(request,current,owner,now)))
@@ -3045,7 +3049,8 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
 }
 bool air_motion_owner(const AirMotionRequest& request,const skater_control::Frame& current,
         const NoBailSkater& owner,std::uint64_t now) noexcept {
-    return !air_motion_refusal(request,current,owner,now);
+    return !air_motion_refusal(request,current,owner,now,
+        request.face.guide.on?MotionCheck::guided_transfer:MotionCheck::exclusive);
 }
 }
 std::optional<MotionAuthority> motion_authority(const Binding& expected,
@@ -3107,7 +3112,8 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() &&
         request.control==17 && request.face.lip && request.redirect_clear;
-    const auto check=(boundary==MotionBoundary::preparation || drop)?MotionCheck::pop_submission:MotionCheck::exclusive;
+    const auto check=(boundary==MotionBoundary::preparation || drop)?MotionCheck::pop_submission:
+        request.face.guide.on?MotionCheck::guided_transfer:MotionCheck::exclusive;
     if(const auto why=air_motion_refusal(request,observed.action,current_owner,now,check))return why;
     const PhysicsStep* source{};
     for(const auto& candidate:physics_history.events())
@@ -3554,7 +3560,7 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
         if(trace)trace->reason="trick";
         if(current.flip_id!=-1 || grab_input.active)return false;
         if(const auto reason=motion_authority_refusal(pitch_request.binding,0,current,owner,now,
-               MotionCheck::exclusive,reserved_turn.sequence)) {
+               MotionCheck::guided_transfer,reserved_turn.sequence)) {
             if(trace)trace->reason=reason;
             return false;
         }
@@ -4483,6 +4489,41 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
     if(ahead || next.sampled_at>at)return recent?prior:skater_control::Frame{};
     return next;
 }
+// The trucks change contact several times as a board settles on a ramp, each
+// time up to one step before the new contact is published. A trigger pressed in
+// between belongs to the step published before it, as in reread_rt. AC202
+// acidlink1 lost its Revert this way 32 ms after a published step. Only for the
+// touchdown itself and its first quarter second, with wheels on the ground.
+constexpr std::uint64_t touchdown_ms=250;
+skater_control::Frame touchdown_origin(const control_observer::ControlFrames& seen,std::uint64_t at) noexcept {
+    using C=skater_control::Correlation;
+    const auto& prior=seen.correlation.observed;
+    const auto moved=seen.correlation.mismatches;
+    if(seen.action.valid || !(moved&C::contacts_changed) || (moved&~(C::contacts_changed|C::state_changed|C::mode_changed)) ||
+       !prior.valid || prior!=seen.binding || prior.rail_family || !prior.airborne_episode ||
+       !prior.flip_known || prior.flip_id!=-1 || !prior.selection_generation || !prior.selection_object ||
+       (prior.stance_and_push&0x40u) || prior.sampled_at>at || at-prior.sampled_at>rt_prior_ms ||
+       !seen.live.valid || !(seen.live.words[1]&0xc000u) || !balance || balance->busy())return {};
+    if(prior.airborne)
+        return prior.state==201 && !prior.contacts && (seen.live.state==201 || seen.live.state==100)?prior:skater_control::Frame{};
+    // Losing a truck again has its own stricter proof (rt_landing_race).
+    if(moved!=C::contacts_changed || prior.state!=100 || prior.mode!=1 ||
+       (prior.contacts!=0x4000u && prior.contacts!=0x8000u))return {};
+    const auto rows=physics_history.events();
+    if(rows.empty() || rows[rows.size()-1].frame!=prior)return {};
+    for(auto i=rows.size();i-->1;) {
+        const auto& ground=rows[i].frame;
+        const auto& before=rows[i-1].frame;
+        if(!ground.valid || ground.airborne || ground.sampled_at>at || at-ground.sampled_at>touchdown_ms ||
+           ground.owner!=prior.owner || ground.owner_generation!=prior.owner_generation ||
+           ground.airborne_episode!=prior.airborne_episode || ground.air_departure!=prior.air_departure ||
+           before.physics_step+1!=ground.physics_step)return {};
+        if(before.valid && before.airborne)
+            return before.owner_generation==ground.owner_generation && before.airborne_episode==ground.airborne_episode &&
+                before.air_departure+1==ground.air_departure?prior:skater_control::Frame{};
+    }
+    return {};
+}
 }
 void note_ground_edge(const NoBailSkater& owner,const RailEntrySnapshot& offer,std::uint64_t now,
                       std::array<float,3> a,std::array<float,3> b) noexcept {
@@ -4632,10 +4673,14 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         const bool retry_rt=control==17 && token.edge==input::ControlEdge::press && !episode &&
             program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
             rt_publication_race(observed);
-        const auto& original_action=retry_rt?reread_rt(controller,now,observed):observed.action;
         const auto landing=control==17 && token.edge==input::ControlEdge::press && !episode &&
             program->definition.observe_motion && (program->definition.capture_triggers&2u) &&
             !raw.buttons && digital.triggers==2 ? rt_landing_race(observed,now) : 0;
+        const bool settling=!landing && !retry_rt && control>=16 && control<18 &&
+            token.edge==input::ControlEdge::press && !episode && program->definition.observe_motion &&
+            (program->definition.capture_triggers&(1u<<(control-16)));
+        const auto original_action=retry_rt?reread_rt(controller,now,observed):
+            settling && !observed.action.valid?touchdown_origin(observed,now):observed.action;
         const auto prefix=token.source==input::ControlSource::direction && token.edge==input::ControlEdge::press &&
             !raw.buttons && !digital.triggers && !direction ? turn_throw(observed,now) : TurnThrow{};
         journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing,prefix,
@@ -4652,7 +4697,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
 #if defined(DINGOSDK_DEV_TOOLS)
         if(token.edge==input::ControlEdge::press)report_rejected_edge(control,sequence,now,observed,
-            !retry_rt?"ARCADE RT EDGE skipped":original_action.valid?"ARCADE RT EDGE correlated":"ARCADE RT EDGE refused",
+            original_action.valid?"ARCADE RT EDGE correlated":!retry_rt?"ARCADE RT EDGE skipped":"ARCADE RT EDGE refused",
             token.source==input::ControlSource::direction && balance && balance->support_turn_active());
 #endif
         if(control<18)control_versions[control]=sequence;
@@ -5230,6 +5275,15 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const auto* identity=flip_identity(action);
     if(!identity)return;
     const auto id=pop_id==16?identity->nollie:identity->ordinary;
+    // By the time a guided flight starts the jump has left its launch, where an
+    // actor request would wait unanswered until touchdown (AC202 acidcombo1 and
+    // 2). The game's own airborne gesture still flips the board there.
+    if(!rule.after_release && !rail_tail && current.flip_id==-1 && pitch_rig.load(std::memory_order_relaxed) &&
+       pitch_request.face.guide.on && air_receipt.state==AirMotionReceipt::State::submitted &&
+       air_receipt.sequence==pitch_request.sequence && same_transfer(air_receipt.frame,current)) {
+        (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
+        return;
+    }
     if(!rule.after_release && motion_boundary==MotionBoundary::preparation &&
        air_receipt.state==AirMotionReceipt::State::submitted &&
        same_grab_flight(air_receipt.frame,origin) && same_grab_flight(origin,current)) {

@@ -198,6 +198,15 @@ static int run(){
         shield.drop();check(!shield.covers(7,3000),"a lost landing drops its shield");
         shield.raise(7,4,3010);check(shield.covers(7,3010)==4,"a later step of it can raise it again");
     }
+    {
+        // The wipeout's own step off is refused with it, on that landing only.
+        g::LandingShield shield;
+        check(!shield.refuses_dismount(0,true,true),"no landing, no refusal");
+        check(!shield.refuses_dismount(5,false,true),"stepping off by choice stays");
+        check(!shield.refuses_dismount(5,true,false) && !shield.refuses_dismount(5,false,true),"a wipeout alone arms nothing");
+        check(shield.refuses_dismount(5,true,true) && shield.refuses_dismount(5,false,true),"both together are refused, and so is the step off left behind");
+        check(!shield.refuses_dismount(6,false,true),"the next landing starts clean");
+    }
     check(g::retryable("deadline") && g::retryable("velocity_changed") && !g::retryable("ownership") &&
         !g::retryable("flight_changed") && !g::retryable("invalid_output") && !g::retryable("cancelled") && !g::retryable("none"),
         "only a refusal from before the write is tried again");
