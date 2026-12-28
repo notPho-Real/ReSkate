@@ -242,7 +242,9 @@ bool protected_owner(std::uintptr_t object, std::uintptr_t Owner::* member, Owne
     const auto lease = p.lease;
     ReleaseSRWLockShared(&p.lock);
     const auto now = GetTickCount64();
-    if (!(lease.active(now) || dark_pop_protecting(now)) || object != lease.owner.*member) return false;
+    // A guided landing borrows it too, for its first moments (transfer_guide.h).
+    if (!(lease.active(now) || dark_pop_protecting(now) || transfer_guide::landing_shield().covers(lease.owner.core, now)) ||
+        object != lease.owner.*member) return false;
     Owner current;
     if (!resolve(lease.owner.client, lease.owner.entity, current) || current != lease.owner) return false;
     if (owner) *owner = current;
@@ -320,14 +322,29 @@ bool reset_pending_causes(std::uintptr_t causes) noexcept {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// A wipeout asked for during a guided landing, before the filters below cancel it.
+void log_landing_request(const Owner& owner, const char* stage) noexcept {
+    const auto landing = transfer_guide::landing_shield().covers(owner.core, GetTickCount64());
+    std::uint32_t impact{}, animation{}, state{};
+    if (!landing || !read(owner.context + impact_request_offset, impact) ||
+        !read(owner.context + animation_request_offset, animation) ||
+        !((impact & static_cast<std::uint32_t>(impact_request_mask)) ||
+          (animation & static_cast<std::uint32_t>(animation_request_mask)))) return;
+    (void)read(owner.context + 0x1414, state);
+    try {
+        logging::log(logging::Level::info, logging::Channel::skater,
+            "ARCADE TRANSFER GUARD: sequence={} stage={} state={} requests={:08x}/{:08x}.", landing, stage, state, impact, animation);
+    } catch (...) {}
+}
 bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noexcept {
     LastError error;
     Owner owner;
     // Native collision/landing checks also write the collector inline. Reset
     // it at each consumer, after those writes, before either animation's bail
     // or recover/runout query. Filtering record_cause alone misses this path.
-    return protected_owner(object, member, &owner) && cancel_wipeout_requests(owner.context) &&
-        reset_pending_causes(owner.causes);
+    if (!protected_owner(object, member, &owner)) return false;
+    log_landing_request(owner, member == &Owner::selector ? "choose" : member == &Owner::rig ? "skeleton" : "publish");
+    return cancel_wipeout_requests(owner.context) && reset_pending_causes(owner.causes);
 }
 bool suppress_cause(std::uintptr_t causes, std::int32_t reason, std::uintptr_t caller) noexcept {
     LastError error;
@@ -2670,7 +2687,7 @@ void filter_contact_animation(std::uintptr_t core) noexcept {
     LastError error;
     Owner owner;
     std::uint32_t state{};
-    const auto landing = transfer_guide::contact_shield().covers(core, GetTickCount64());
+    const auto landing = transfer_guide::landing_shield().covers(core, GetTickCount64());
     if (landing && local_owner(core, &Owner::core, &owner) && read(owner.context + 0x1414, state)) {
         const auto contacts = pointer(pointer(core, 0x3b8), 0x30);
         std::uint8_t contact{};

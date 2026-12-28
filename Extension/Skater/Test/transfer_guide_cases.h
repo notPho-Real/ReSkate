@@ -185,15 +185,15 @@ static int run(){
     }
     {
         // Only the landing skater, only while its first ground steps last.
-        g::ContactShield shield;
+        g::LandingShield shield;
         check(!shield.covers(7,100),"no landing, no shield");
         shield.raise(0,3,100);check(!shield.covers(0,100),"no skater, no shield");
         shield.raise(7,3,1000);
         check(shield.covers(7,1000)==3 && !shield.covers(8,1000),"only the landing skater is shielded");
-        check(shield.covers(7,1000+g::settle_gap_ms-1)==3 && !shield.covers(7,1000+g::settle_gap_ms),"it lapses after the last held step");
+        check(shield.covers(7,1000+g::shield_gap_ms-1)==3 && !shield.covers(7,1000+g::shield_gap_ms),"it lapses after the last held step");
         std::uint64_t last=0;
         for(std::uint64_t now=1000;now<3000;now+=33){shield.raise(7,3,now);if(shield.covers(7,now))last=now;}
-        check(last>=1000+g::longest_settle_ms-33 && last<1000+g::longest_settle_ms,"holding on cannot stretch one landing");
+        check(last>=1000+g::longest_shield_ms-33 && last<1000+g::longest_shield_ms,"holding on cannot stretch one landing");
         shield.raise(7,4,3000);check(shield.covers(7,3000)==4,"the next landing starts its own time");
         shield.drop();check(!shield.covers(7,3000),"a lost landing drops its shield");
         shield.raise(7,4,3010);check(shield.covers(7,3010)==4,"a later step of it can raise it again");

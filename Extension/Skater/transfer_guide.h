@@ -182,21 +182,23 @@ inline constexpr unsigned longest_settle=8;          // Ground steps.
 inline constexpr std::uint64_t longest_settle_ms=350;
 inline constexpr std::uint64_t settle_gap_ms=120;    // Between two of our targets.
 inline constexpr float native_ready=.45f;            // Ordinary riding stays under .2 radians.
-// The rider's body brushes the ramp in the first steps of a drop down a wall.
-// The game reports that to its animation apart from impacts and bail causes,
-// and four of four touchdown wipeouts in AC198-AC200 followed the report. Name
-// the landing whose report is withheld: one skater, from its first ground step
-// for a bounded time. Impacts, causes and every other landing stay native.
-class ContactShield {
+// The game's animation can ask for a wipeout by itself. In AC198-AC201 it did
+// so in 6 of 25 guided drops, one or two steps after touchdowns that matched the
+// good ones in speed, place and angle, with no bail cause on record. Keeping
+// the ramp contact from it did not help (AC201). Name the landing that No Bail's
+// filters protect: one skater, from its first ground step, for a bounded time.
+inline constexpr std::uint64_t shield_gap_ms=300;    // After our last target.
+inline constexpr std::uint64_t longest_shield_ms=600;
+class LandingShield {
 public:
     void raise(std::uintptr_t core,std::uint64_t sequence,std::uint64_t now) noexcept {
         if(!core || !sequence)return;
         if(sequence!=sequence_.load(std::memory_order_relaxed) || core!=core_.load(std::memory_order_relaxed)) {
             core_.store(0,std::memory_order_release);
-            last_.store(now+longest_settle_ms,std::memory_order_relaxed);
+            last_.store(now+longest_shield_ms,std::memory_order_relaxed);
             sequence_.store(sequence,std::memory_order_relaxed);
         }
-        until_.store(std::min(now+settle_gap_ms,last_.load(std::memory_order_relaxed)),std::memory_order_relaxed);
+        until_.store(std::min(now+shield_gap_ms,last_.load(std::memory_order_relaxed)),std::memory_order_relaxed);
         core_.store(core,std::memory_order_release);
     }
     // The guided landing's sequence, or zero when this skater has none.
@@ -209,7 +211,7 @@ private:
     std::atomic<std::uintptr_t> core_{};
     std::atomic<std::uint64_t> sequence_{},until_{},last_{};
 };
-inline ContactShield& contact_shield() noexcept {static ContactShield value;return value;}
+inline LandingShield& landing_shield() noexcept {static LandingShield value;return value;}
 // A transfer may be asked for at any point in the air. One slow frame must
 // not spend the press: a guided start may use a later step of the same flight.
 inline constexpr std::uint64_t press_window_ms=400;

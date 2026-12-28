@@ -2561,9 +2561,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             source_require(matched,"Ollie handoff left the checked sweep.");
         }
         const bool guided=execution.request.face.guide.on;
-        // The swept lane was planned from the published step. A truck can swing
-        // half a metre per second between steps; do not carry that sideways.
-        if(guided)for(unsigned k:{0u,2u})rebased.velocity[k]=execution.request.velocity[k];
+        // The swept path was planned from the published step. On a short hop the
+        // trucks swing 1.5 to 1.9 m/s between two steps as the board turns
+        // (AC201); launch on the swept path and carry none of that.
+        if(guided) {
+            rebased.velocity=execution.request.velocity;
+            rebased.velocity[1]-=execution.request.gravity*execution.source.seconds*
+                static_cast<float>(execution.frame.physics_step-execution.source.step);
+        }
         execution.refusal="swept_lane";
         if(!guided && (!execution.released_ollie || execution.request.limits.elapsed!=0))
             rebased.velocity=control_program::landing_axle::early(execution,position,rebased.velocity);
@@ -3850,7 +3855,7 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
                 "ARCADE TRANSFER LANDING END: sequence={} targets={} reason={}.",ticket.sequence,ticket.targets,reason);
         } catch(...) {}
         // A finished landing keeps its shield until it lapses. A lost one does not.
-        if(std::string_view(reason)!="native_ready")transfer_guide::contact_shield().drop();
+        if(std::string_view(reason)!="native_ready")transfer_guide::landing_shield().drop();
         guided_landing_rig.store(0,std::memory_order_release);ticket={};
     };
     try {
@@ -3884,7 +3889,7 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
             std::copy(lanes.begin(),lanes.end(),published.begin()+row*4);
         }
         source_require(game::orientation_target::same_basis(published,ticket.reference),"reference_changed");
-        transfer_guide::contact_shield().raise(owner.core,ticket.sequence,now);
+        transfer_guide::landing_shield().raise(owner.core,ticket.sequence,now);
         const auto physical=wallplant_orientation_snapshot({owner.base,owner.entity,owner.core,owner.context,owner.rig},reader);
         constexpr auto offset=spawn::rig_local_motion_target;
         landing_pitch::Targets before{},after{};
