@@ -3505,6 +3505,10 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 landing_pitch::Matrix under{};
                 std::copy_n(before.begin()+16,16,under.begin());
                 if(guided_state.flip || (flipping && guided_state.owned))under=guided_state.reference;
+                // The game's own target is level again as soon as a flip ends, a
+                // quarter turn from the board. Ours is the pose before this one
+                // (AC211: all four flips lost two steps here and snapped upright).
+                const bool after_flip=guided_state.flip && !flipping && continuing;
                 guided_state.owned=guided_state.owned && !guided_state.flip && continuing;
                 if(flipping) {guided_state.reference=under;guided_state.owned=true;}
                 guided_state.spun=guided_state.spun || drive.trace->spun;
@@ -3523,7 +3527,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 if(flipping?!transfer_guide::prepare_flip(guided_step,under,physical.local_root,physical.actual,
                         before,drive.budget,valid_flight_transform,after,publication):
                     !transfer_guide::prepare(guided_step,physical.local_root,physical.actual,before,
-                        physical.limit,drive.budget,guided_state.owned?&previous.reference:nullptr,
+                        physical.limit,drive.budget,guided_state.owned || after_flip?&previous.reference:nullptr,
                         valid_flight_transform,after,publication))return false;
                 drive.requested=publication.reference[9];
                 if(!publish(address,before,after))return false;
@@ -3570,11 +3574,11 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         }
         drive.requested=after[9];
         if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
+        previous={frame,input_sequence,face,retained};
         if(flipping) {
             guided_landing_rig.store(0,std::memory_order_release);
             return true;
         }
-        previous={frame,input_sequence,face,retained};
         if(guided) {
             guided_state.owned=true;
             guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad};

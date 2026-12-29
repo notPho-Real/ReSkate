@@ -41,20 +41,27 @@ LONG WINAPI native_child_handler(EXCEPTION_POINTERS* pointers) {
         ExitProcess(43);
     }
     MINIDUMP_EXCEPTION_INFORMATION exception{GetCurrentThreadId(), pointers, FALSE};
-    // The fixture dumps itself while its worker runs, so a read can come up short as it can for the
-    // helper. Retry only that, as the helper does; any other failure still fails the test.
+    // The fixture dumps itself while its other threads run, so memory can go away under the read or
+    // the write. A short read is one form of that. The other is an invalid user buffer (0x800706f8,
+    // CI run 894). Retry only those two, as the helper does; any other failure still fails the test.
+    constexpr auto partial = static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_PARTIAL_COPY));
+    constexpr auto invalid_buffer = static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_INVALID_USER_BUFFER));
+    std::uint32_t last_error{};
     const auto result = write_dump_retry([&]() -> std::uint32_t {
         if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file.value, MiniDumpNormal,
                 &exception, nullptr, nullptr)) return ERROR_SUCCESS;
-        const auto error = GetLastError();
-        return error ? error : ERROR_GEN_FAILURE;
+        last_error = GetLastError();
+        if (!last_error) last_error = ERROR_GEN_FAILURE;
+        return last_error == invalid_buffer ? partial : last_error;
     }, [&]() -> std::uint32_t {
+        Sleep(50);
         if (!SetFilePointerEx(file.value, LARGE_INTEGER{}, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) return GetLastError();
         return ERROR_SUCCESS;
-    }, static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_PARTIAL_COPY)));
+    }, partial);
     if (result.error || result.attempts > 1)
         fixture_stage(std::format("native dump {} error=0x{:08x} attempts={}",
-            !result.error ? "written after a retry" : result.reset_failed ? "reset failed" : "write failed", result.error, result.attempts));
+            !result.error ? "written after a retry" : result.reset_failed ? "reset failed" : "write failed",
+            result.reset_failed ? result.error : last_error, result.attempts));
     if (result.error) ExitProcess(43);
     CloseHandle(file.release());
     CopyFileW(path.c_str(), (native_fixture_directory / L"duplicate.dmp").c_str(), TRUE);

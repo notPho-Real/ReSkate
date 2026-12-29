@@ -111,7 +111,7 @@ static int run(){
             g::Vec p=spine?g::Vec{145.8f,5.02f,-98.95f}:g::Vec{145.8f,4.35f,-101.2f};
             g::Vec v=spine?g::Vec{0,4.2f,-4.2f}:g::Vec{0,3.0f,-3.0f};
             auto actual=g::pose(n,spine?-1.57f:0,1);
-            g::State s{};g::Step out{};const float dt=1.f/30;float most=0;bool ok=true;
+            g::State s{};g::Step out{};const float dt=1.f/30;float most=0;bool ok=true;landing_pitch::Matrix published{};
             for(int i=0;i<90;++i) {
                 p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*dt;v[1]-=face.gravity*dt;
                 const bool playing=flips && i>=start && i<start+13;
@@ -123,21 +123,32 @@ static int run(){
                 if(playing){s.reference=under;s.owned=true;}else if(s.flip)s.owned=false;
                 if(!g::advance(face,s,p,v,playing?under:actual,dt,out,1,i<12?hand:0.f,playing)){ok=false;break;}
                 landing_pitch::Matrix reference=out.reference,world=out.reference;
-                if(playing) {
+                const bool ended=s.flip && !playing;
+                if(playing || ended) {
                     landing_pitch::Targets supplied{},moved{};landing_pitch::Publication pub{};
-                    auto place=native;for(unsigned k=0;k<3;++k)place[12+k]=p[k];
+                    auto place=native;if(ended)place=g::pose(n,0,1);for(unsigned k=0;k<3;++k)place[12+k]=p[k];
                     std::copy(place.begin(),place.end(),supplied.begin());std::copy(place.begin(),place.end(),supplied.begin()+16);
                     for(unsigned a=0;a<3;++a){for(unsigned b=0;b<3;++b)supplied[32+4*a+b]=place[4*b+a];
                         for(unsigned b=0;b<3;++b)supplied[44+a]-=place[4*a+b]*place[12+b];}
                     supplied[47]=1;
+                    if(ended) {
+                        // The game's target is level again. Only our own last pose
+                        // shows that the tilted board is where it should be.
+                        const float left=1.09f-6.2831853f/13;
+                        if(g::pitch(actual,n)>1.2f)check(!g::prepare(out,root,actual,supplied,1.1f,left,nullptr,valid,moved,pub),
+                            "the level target refuses a tilted board");
+                        ok=g::prepare(out,root,actual,supplied,1.1f,left,&published,valid,moved,pub);
+                        check(ok,"the step after a flip publishes");if(!ok)break;
+                    } else {
                     ok=g::prepare_flip(out,under,root,actual,supplied,1.07f,valid,moved,pub);
                     check(ok,"a flip step publishes");if(!ok)break;
+                    }
                     check(moved[28]==out.target[0] && moved[29]==out.target[1] && moved[30]==out.target[2],"a flip keeps the guided path");
-                    check(error(pub.reference,compose_basis(root,out.reference))<.002f,"a flip plays on top of the guide");
-                    reference=pub.reference;world=pub.world;
+                    check(ended || error(pub.reference,compose_basis(root,out.reference))<.002f,"a flip plays on top of the guide");
+                    reference=pub.reference;world=playing?pub.world:pub.reference;
                 }
                 most=std::max(most,error(actual,reference));
-                actual=reference;
+                actual=published=reference;
                 // The next step reads the board where the flip put it.
                 for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-.7f*(playing?world:reference)[4+k];
                 s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.side,out.slide,world,!playing,
