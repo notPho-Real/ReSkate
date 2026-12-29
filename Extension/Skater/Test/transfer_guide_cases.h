@@ -202,6 +202,35 @@ static int run(){
         if(held==.59f && !lost)check(out.bad,"three quarters wipes out");
         if(held==.79f && spine)check(!out.bad && std::abs(std::abs(turned)-6.28f)<.1f,"a full turn fits a spine");
     }
+    // A spin still held near the wall finishes if the wheels leave it the time.
+    for(float side:{1.f,-1.f})for(float stance:{1.f,-1.f})for(int hz:{30,60}) {
+        int finished=0,fell=0,late=0;
+        for(int begin=0;begin<24;++begin)for(bool release:{false,true}) {
+            const g::Vec n{0,0,-1};auto face=wall(3.15f);face.guide.gap=.24f;
+            g::Vec p{145.8f,5.02f,-98.95f},v{0,4.2f,-4.2f};
+            auto actual=g::pose(n,-1.57f,stance);
+            g::State s{};g::Step out{};const float dt=1.f/hz;float t=0,asked=0;bool ok=true,judged=false;
+            for(int i=0;i<3*hz;++i) {
+                p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*dt;v[1]-=face.gravity*dt;
+                const bool hold=t>=begin/60.f && !(release && judged);
+                if(!g::advance(face,s,p,v,actual,dt,out,1,hold?side:0.f)){ok=false;break;}
+                if(!judged && out.verdict){judged=true;asked=std::abs(g::crooked(out.heading-out.turn*dt));}
+                actual=out.reference;t+=dt;
+                for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-.7f*actual[4+k];
+                s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.side,out.slide,out.reference,true,
+                    out.turn,out.spun,out.verdict};
+                if(out.target[1]-face.point[1]-.10f-.7f*std::cos(out.angle)<-.55f)break;
+            }
+            const float off=std::abs(g::crooked(g::heading(actual,n,out.angle)));
+            check(ok && judged,"a held spin is judged");
+            check(out.bad==(out.verdict<0),"the first judgement stands");
+            check(out.bad || off<.1f,"a finished turn is straight when the wheels touch");
+            check(!out.bad || asked>g::straight-.3f,"a nearly straight board is no fall");
+            (out.bad?fell:finished)++;late+=!out.bad && asked>g::straight+.1f;
+        }
+        check(finished && fell && late,"late turns finish and crossed boards still fall");
+        if(side>0 && stance>0)std::printf("held spin at %d Hz: %d finished, %d of them late, %d fell\n",hz,finished,late,fell);
+    }
     // Refusals: off, bad options, a rolled board and a non-wall.
     g::Step out{};g::State s{};auto f=wall(3.25f);const auto up=g::pose({0,0,-1},0,1);
     f.guide.on=false;check(!g::advance(f,s,{145,5,-100},{0,3,-3},up,.033f,out),"off");
@@ -314,6 +343,24 @@ static int run(){
         shield.raise(7,4,3000);check(shield.covers(7,3000)==4,"the next landing starts its own time");
         shield.drop();check(!shield.covers(7,3000),"a lost landing drops its shield");
         shield.raise(7,4,3010);check(shield.covers(7,3010)==4,"a later step of it can raise it again");
+    }
+    {
+        // A Revert's brushed arm or leg is no fall; anything more is.
+        g::LandingShield shield;shield.raise(7,3,1000);
+        check(shield.covers_limbs(7,1000)==3 && !shield.covers_limbs(8,1000),"only the landing skater's limbs");
+        check(shield.covers_limbs(7,999+g::longest_limb_ms)==3 && !shield.covers_limbs(7,1000+g::longest_limb_ms),"limbs lapse too");
+        for(std::uint64_t now=1033;now<1300;now+=33)shield.raise(7,3,now);
+        check(!shield.covers_limbs(7,1000+g::longest_limb_ms),"holding on cannot stretch it");
+        shield.drop();check(!shield.covers_limbs(7,1100),"a lost landing keeps nothing");
+        std::array<std::uint8_t,35> causes{};causes[0]=1;
+        std::array<float,8> hits{0,0,0,7.93f,0,8.24f,0,0}; // AC246 spinefull1.
+        const auto brush=[&]{return g::limb_brush(causes,0,hits,2);};
+        check(brush(),"a hand on a shin");
+        for(std::size_t i=1;i<causes.size();++i){causes[i]=1;check(!brush(),"any other cause is a fall");causes[i]=0;}
+        for(std::size_t i:{0u,1u}){hits[i]=.5f;check(!brush(),"pelvis, spine or head");hits[i]=0;}
+        hits[4]=std::nanf("");check(!brush(),"an unreadable hit");hits[4]=0;
+        causes[0]=0;check(!brush(),"no cause, nothing to forgive");causes[0]=1;
+        hits={};check(!brush(),"a cause without a limb's hit is not ours");
     }
     // Arcade drops: off a building onto a ramp down the street, both stances.
     for(float stance:{1.f,-1.f})for(float high:{5.f,10.f,20.f,30.f,45.f})for(float travel:{1.f,4.f,10.f,20.f})for(float late:{0.f,.5f})for(float dt:{1.f/30,1.f/60}){

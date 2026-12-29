@@ -125,6 +125,7 @@ void ragdoll_on_foot(std::uintptr_t selector){event("foot_ragdoll",selector);}
 constexpr unsigned wanted_wipeout_reason=1;
 std::uint64_t GetTickCount64(){return 100;}
 bool protected_owner(std::uintptr_t,std::uintptr_t Owner::*){return false;}
+bool forgive_limb_brush(std::uintptr_t,std::uintptr_t Owner::*){return false;}
 void record_cause(std::uintptr_t,unsigned,float){}
 void hold_off_board(std::uintptr_t,std::uint32_t){}
 std::pair<std::uint64_t,bool> take_balance_bail(std::uintptr_t,std::uint32_t){return {};}

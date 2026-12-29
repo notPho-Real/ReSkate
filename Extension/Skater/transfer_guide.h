@@ -2,6 +2,8 @@
 #include "landing_pitch.h"
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <span>
 #include <string_view>
 #include <thread>
 
@@ -34,6 +36,10 @@ inline constexpr float spin_dead=.35f;               // Left stick, of full trav
 inline constexpr std::uint64_t spin_hold_ms=100;     // A shorter push only picks a trick.
 inline constexpr float straight=.70f;                // Forty degrees.
 inline constexpr float commit=.035f;                 // Seconds before arrival.
+// The wheels meet the wall about .17 s after that. A rider still holding the spin
+// keeps turning until then: AC247 stopped two full turns 47 and 77 degrees short
+// and called them falls, with the time left to finish them.
+inline constexpr float finish=.09f;                  // Seconds of that turn to count on.
 inline constexpr float catch_up=.60f;                // Radians in the first step after a flip.
 struct Section {
     Vec axis{};     // Horizontal, away from the receiving wall.
@@ -200,11 +206,19 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     out.turn=0;out.verdict=state.verdict;out.spun=state.spun || spin!=0;
     if(out.spun) {
         const float left=crooked(out.heading);
-        if(!out.verdict && time<=commit)out.verdict=std::abs(left)<=straight?1:-1;
+        if(!out.verdict && time<=commit) {
+            // Towards straight only. A turn that has gone past it is not turned back.
+            const bool closing=spin!=0 && spin*state.turn>0 && left*state.turn<0;
+            const float at_wheels=std::abs(left)-(closing?std::min(std::abs(state.turn),spin_rate)*finish:0);
+            out.verdict=at_wheels<=straight?1:-1;
+        }
         if(!out.verdict) {
             const float goal=spin*spin_rate,change=(spin!=0?spin_up:spin_down)*dt;
             out.turn=state.turn+std::clamp(goal-state.turn,-change,change);
-        } else if(out.verdict>0)out.turn=std::clamp(-left/dt,-face.guide.rate,face.guide.rate);
+        } else if(out.verdict>0) {
+            const float most=std::max(face.guide.rate,std::min(std::abs(state.turn),spin_rate));
+            out.turn=std::clamp(-left/dt,-most,most);
+        }
         out.heading+=out.turn*dt;
         out.bad=std::abs(crooked(out.heading))>straight;
     } else out.bad=false;
@@ -290,7 +304,7 @@ bool take_turn(Attempt attempt,std::chrono::milliseconds longest=longest_wait) n
 }
 inline constexpr unsigned longest_settle=8;          // Ground steps.
 inline constexpr std::uint64_t longest_settle_ms=350;
-inline constexpr std::uint64_t settle_gap_ms=120;    // Between two of our targets.
+inline constexpr std::uint64_t settle_gap_ms=150;    // Between two of our targets, as State::observe allows between steps.
 inline constexpr float native_ready=.45f;            // Ordinary riding stays under .2 radians.
 // The game's animation can ask for a wipeout by itself. In AC198-AC201 it did
 // so in 6 of 25 guided drops, one or two steps after touchdowns that matched the
@@ -299,6 +313,24 @@ inline constexpr float native_ready=.45f;            // Ordinary riding stays un
 // filters protect: one skater, from its first ground step, for a bounded time.
 inline constexpr std::uint64_t shield_gap_ms=300;    // After our last target.
 inline constexpr std::uint64_t longest_shield_ms=750;
+// A Revert swings the rider's arms and legs close to the ramp and to each other for
+// about 0.6 s, after the shield has lapsed. In AC246 spinefull1 the right arm brushed a
+// shin half a second after touchdown and the game called it a fall, with the wheels
+// down and the turn two thirds done. A brushed limb ends no Revert in the games this
+// mechanic comes from. A hit to the pelvis, spine or head still does, and so does
+// every other cause.
+inline constexpr std::uint64_t longest_limb_ms=1300; // From touchdown: a late press and its turn.
+inline bool limb_brush(std::span<const std::uint8_t> causes,std::size_t body_impact,
+        std::span<const float> impacts,std::size_t trunk) noexcept {
+    if(body_impact>=causes.size() || causes[body_impact]!=1 || trunk>=impacts.size())return false;
+    for(std::size_t i=0;i<causes.size();++i)if(i!=body_impact && causes[i])return false;
+    bool limb=false;
+    for(std::size_t i=0;i<impacts.size();++i) {
+        if(!std::isfinite(impacts[i]) || impacts[i]<0 || (i<trunk && impacts[i]>0))return false;
+        limb=limb || impacts[i]>0;
+    }
+    return limb;
+}
 // A hard touchdown asks for its wipeout on the last step in the air, before the
 // first ground step can raise the shield (AC220 and AC221: 15.5 and 23.8 m/s).
 // A drop from a building onto a ramp is no fall, so cover the last steps too.
@@ -314,6 +346,7 @@ public:
         if(sequence!=sequence_.load(std::memory_order_relaxed) || core!=core_.load(std::memory_order_relaxed)) {
             core_.store(0,std::memory_order_release);
             last_.store(now+longest_shield_ms,std::memory_order_relaxed);
+            limbs_.store(now+longest_limb_ms,std::memory_order_relaxed);
             sequence_.store(sequence,std::memory_order_relaxed);
         }
         until_.store(std::min(now+shield_gap_ms,last_.load(std::memory_order_relaxed)),std::memory_order_relaxed);
@@ -322,6 +355,11 @@ public:
     // The guided landing's sequence, or zero when this skater has none.
     std::uint64_t covers(std::uintptr_t core,std::uint64_t now) const noexcept {
         if(!core || core_.load(std::memory_order_acquire)!=core || now>=until_.load(std::memory_order_relaxed))return 0;
+        return sequence_.load(std::memory_order_relaxed);
+    }
+    // The same landing, for as long as its Revert may take: only limb_brush counts here.
+    std::uint64_t covers_limbs(std::uintptr_t core,std::uint64_t now) const noexcept {
+        if(!core || core_.load(std::memory_order_acquire)!=core || now>=limbs_.load(std::memory_order_relaxed))return 0;
         return sequence_.load(std::memory_order_relaxed);
     }
     // The animation's wipeout comes with a request to step off the board, and the
@@ -333,15 +371,18 @@ public:
         if(wipeout && dismount)fall_.store(sequence,std::memory_order_relaxed);
         return dismount && fall_.load(std::memory_order_relaxed)==sequence;
     }
-    void drop() noexcept {until_.store(0,std::memory_order_relaxed);core_.store(0,std::memory_order_release);}
+    void drop() noexcept {until_.store(0,std::memory_order_relaxed);limbs_.store(0,std::memory_order_relaxed);core_.store(0,std::memory_order_release);}
 private:
     std::atomic<std::uintptr_t> core_{};
-    std::atomic<std::uint64_t> sequence_{},until_{},last_{},fall_{};
+    std::atomic<std::uint64_t> sequence_{},until_{},last_{},limbs_{},fall_{};
 };
 inline LandingShield& landing_shield() noexcept {static LandingShield value;return value;}
 // A transfer may be asked for at any point in the air. One slow frame must
 // not spend the press: a guided start may use a later step of the same flight.
 inline constexpr std::uint64_t press_window_ms=400;
+// A press at the edge of a roof finds the ramp below, but the way down still
+// meets that edge. It may wait this long for the rider to be clear of it.
+inline constexpr std::uint64_t blocked_press_ms=1500;
 // Players press on the way up the ramp as well. Such a press keeps its place
 // until the wheels leave, inside the same window.
 inline constexpr std::uint64_t early_press_ms=250;

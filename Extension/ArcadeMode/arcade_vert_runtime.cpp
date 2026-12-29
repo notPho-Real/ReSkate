@@ -166,7 +166,7 @@ Motion step(VertObservation observation,std::uint64_t now,const NativeInputOwner
     }
     if(support.valid && frame.valid && frame.owner==support_frame.owner &&
        frame.owner_generation==support_frame.owner_generation && !frame.airborne && !support_frame.airborne &&
-       frame.sampled_at>=support_frame.sampled_at && frame.sampled_at-support_frame.sampled_at<=100 &&
+       frame.sampled_at>=support_frame.sampled_at && frame.sampled_at-support_frame.sampled_at<=150 &&
        vert_math::length(vert_math::sub(observation.position,support.center().point))<2)
         if(std::any_of(support.samples.begin(),support.samples.end(),[&](const auto& sample) {
             return sample.body==observation.contacted_shape;

@@ -130,7 +130,7 @@ struct PreviousDrive {
             frame.airborne_episode && current.airborne_episode==frame.airborne_episode &&
             current.air_departure==frame.air_departure && frame.physics_step &&
             current.physics_step>frame.physics_step && current.physics_step-frame.physics_step==1 &&
-            current.sampled_at>=frame.sampled_at && current.sampled_at-frame.sampled_at<=100 &&
+            current.sampled_at>=frame.sampled_at && current.sampled_at-frame.sampled_at<=150 &&
             same_basis(reference,published) && basis_valid(measured) && error(measured,reference)<.08f;
     }
 };

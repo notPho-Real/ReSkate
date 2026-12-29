@@ -763,7 +763,7 @@ bool confirmed_throw(const Event& first,const Event& last,const skater_control::
             if(f.physics_step!=gap.step || f.sampled_at>first.at)return false;
         } else {
             if(!(f.contacts&prev->contacts) || f.physics_step!=prev->physics_step+1 || f.sampled_at<prev->sampled_at ||
-               f.sampled_at-prev->sampled_at>100)return false;
+               f.sampled_at-prev->sampled_at>150)return false;
             const auto& pad=row.input;
             if(!pad.known || pad.pad.buttons || pad.controls.triggers)return false;
             if(prev->physics_step==gap.step && (f.contacts!=gap.contacts || f.sampled_at<first.at ||
@@ -798,7 +798,7 @@ std::uint64_t rt_landing_race(const control_observer::ControlFrames& seen,std::u
        !seen.live.valid || seen.live.state!=100 || seen.live.crouch_mode!=1)return 0;
     const auto rows=physics_history.events();
     if(rows.empty() || rows[rows.size()-1].frame!=prior)return 0;
-    if(rows.size()<2 || prior.sampled_at>at || at-prior.sampled_at>100)return 0;
+    if(rows.size()<2 || prior.sampled_at>at || at-prior.sampled_at>150)return 0;
     auto start=rows.size()-1;
     if(single(prior.contacts) && rows[start-1].frame.contacts==0xc000u) {
         if(start<2)return 0;
@@ -812,7 +812,7 @@ std::uint64_t rt_landing_race(const control_observer::ControlFrames& seen,std::u
        air.owner!=first.owner || air.owner_generation!=first.owner_generation ||
        air.airborne_episode!=first.airborne_episode || air.air_departure+1!=first.air_departure ||
        air.physics_step+1!=first.physics_step || air.sampled_at>first.sampled_at ||
-       first.sampled_at-air.sampled_at>100 || air.stance_and_push!=first.stance_and_push)return 0;
+       first.sampled_at-air.sampled_at>150 || air.stance_and_push!=first.stance_and_push)return 0;
     return first.physics_step;
 }
 
@@ -847,7 +847,7 @@ skater_control::Frame landing_truck(const Event& edge,const skater_control::Fram
         const auto& f=rows[i].frame;
         const auto& pad=rows[i].input;
         if(!f.valid || f.physics_step!=prev.physics_step+1 || f.sampled_at<prev.sampled_at ||
-           f.sampled_at-prev.sampled_at>100 ||
+           f.sampled_at-prev.sampled_at>150 ||
            f.owner!=first.owner || f.owner_generation!=first.owner_generation ||
            f.airborne || f.rail_family || f.state!=100 || f.mode!=1 ||
            f.stance_and_push!=first.stance_and_push || f.airborne_episode!=first.airborne_episode ||
@@ -3146,7 +3146,7 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
        original.press.at-original.press.origin.sampled_at>150 ||
        now<original.press.at || request.valid_until<original.press.at ||
        request.valid_until-original.press.at>
-           (request.face.guide.on?transfer_guide::press_window_ms:std::uint64_t{150}))
+           (request.face.guide.on?transfer_guide::blocked_press_ms:std::uint64_t{150}))
         return "original motion input has invalid observation timing";
     return nullptr;
 }

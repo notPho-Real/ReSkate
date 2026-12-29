@@ -159,6 +159,23 @@ inline constexpr std::int32_t impact_request_mask = 0x8000;
 // uint32(selector, current): core+0x440 owns the selector, selector+8 is
 // core+0x3c0's context. The caller remaps WipeoutGround (300) to Offboard (504).
 // Filter 300 before that remap; 504 also means ordinary walking, so allow it.
+// Cause 0: one part of the body hit something too hard. The contact processor sorts the
+// body's 24 bones into eight groups (table at 0x65dab10) and keeps each group's hardest hit of
+// the step here, in the contact struct (skater_body.h); 0x47687c0 compares them with its limits.
+// Group 0 is the pelvis, 1 the spine, head and collarbones, 2 and 3 the arms, 4 to 7 the legs.
+inline constexpr std::int32_t body_impact_reason = 0;
+inline constexpr std::uintptr_t cause_flags_offset = 0x28;
+inline constexpr std::size_t cause_count = 35;
+inline constexpr std::uintptr_t body_group_impacts_offset = 0x370;
+inline constexpr std::size_t body_group_count = 8, trunk_group_count = 2;
+inline constexpr std::array<Fingerprint, 2> body_impact_contracts{{
+    {0x47739f6, {
+        0xc5,0xfa,0x11,0xa4,0x97,0x70,0x03,0x00,0x00,0xc5,0xd0,0x59,0xdd,0xc5,0xf9,0x70,
+        0xcb,0x55,0xc5,0xf9,0x70,0xc3,0x00,0xc5,0xf0,0x58,0xd0,0xc5,0xf9,0x70,0xcb,0xaa}},
+    {0x474b380, {
+        0x48,0x8b,0x0e,0x48,0x8d,0x54,0x24,0x38,0x45,0x33,0xc0,0xe8,0x30,0xd4,0x01,0x00,
+        0x84,0xc0,0x74,0x0e,0xc6,0x47,0x28,0x01,0x44,0x89,0x77,0x4c,0xff,0x87,0xe0,0x00}},
+}};
 inline constexpr std::uint32_t wipeout_physics_state = 300;
 // Offboard (walking), and the selector's test of the animation's mount request: context
 // +13d4 bit 7 (bit 8 is the dismount request). While a S.K.A.T.E. player waits for their

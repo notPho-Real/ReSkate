@@ -537,7 +537,7 @@ Snapshot riding_support(const NoBailSkater& owner,std::uint64_t now) noexcept {
         value=latest_board;
     }
     if(!value.valid || !value.after_valid || !value.serial || !value.physics_thread || value.owner!=owner ||
-       now<value.sampled_at || now-value.sampled_at>100 || value.state!=value.state_after ||
+       now<value.sampled_at || now-value.sampled_at>150 || value.state!=value.state_after ||
        (value.state!=100 && value.state!=103))return {};
     if(value.physics_thread!=GetCurrentThreadId()) {
         // P15 publishes valid lip contacts on worker960, then observes the
@@ -558,7 +558,7 @@ Snapshot riding_support(const NoBailSkater& owner,std::uint64_t now) noexcept {
         std::lock_guard lock(mutex);
         if((!material_permitted.load(std::memory_order_acquire) && !permitted.load(std::memory_order_acquire)) ||
            !latest_board.valid || latest_board.serial!=value.serial ||
-           checked_at<value.sampled_at || checked_at-value.sampled_at>100)return {};
+           checked_at<value.sampled_at || checked_at-value.sampled_at>150)return {};
 #if defined(DINGOSDK_DEV_TOOLS)
         static std::atomic<std::uint64_t> reported_at{};
         auto prior=reported_at.load(std::memory_order_relaxed);

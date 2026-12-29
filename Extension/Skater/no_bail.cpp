@@ -19,6 +19,7 @@
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
 #include "Engine/Game/Build/20260929/offboard_flight.h"
+#include "Engine/Game/Build/20260929/skater_body.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include <array>
 #include <algorithm>
@@ -74,6 +75,7 @@ struct BoardLock {
 };
 struct Protection {
     std::uintptr_t base{};
+    bool body_impacts{}; // the contact processor's group impacts are the known ones
     bool mount_test{}; // the selector's mount request test is the known one
     BoardLock board;
     NativeBailRequest<Owner> balance_bail;
@@ -348,13 +350,35 @@ void log_landing_request(const Owner& owner, const char* stage) noexcept {
             "ARCADE TRANSFER GUARD: sequence={} stage={} state={} requests={:08x}/{:08x}.", landing, stage, state, impact, animation);
     } catch (...) {}
 }
+// The Revert after a guided landing: an arm or a leg that brushes something is no fall
+// (transfer_guide.h). Only while the wheels carry the rider, and only for that one cause.
+bool forgive_limb_brush(std::uintptr_t object, std::uintptr_t Owner::* member) noexcept {
+    auto& shield = transfer_guide::landing_shield();
+    Owner owner;
+    std::uint32_t state{};
+    if (!protection().body_impacts || !local_owner(object, member, &owner)) return false;
+    const auto landing = shield.covers_limbs(owner.core, GetTickCount64());
+    if (!landing || !read(owner.context + 0x1414, state) || (state != 100 && state != 101)) return false;
+    std::array<std::uint8_t, cause_count> causes{};
+    std::array<float, body_group_count> impacts{};
+    const auto contacts = pointer(pointer(owner.rig, addr::skater_body::contact_holder_offset), addr::skater_body::contact_struct_offset);
+    if (!contacts || !read(owner.causes + cause_flags_offset, causes) || !read(contacts + body_group_impacts_offset, impacts) ||
+        !transfer_guide::limb_brush(causes, static_cast<std::size_t>(body_impact_reason), impacts, trunk_group_count) ||
+        !cancel_wipeout_requests(owner.context) || !reset_pending_causes(owner.causes)) return false;
+    try {
+        logging::log(logging::Level::info, logging::Channel::skater,
+            "ARCADE TRANSFER LIMB: sequence={} state={} arms={:.2f}/{:.2f} legs={:.2f}/{:.2f}/{:.2f}/{:.2f}.",
+            landing, state, impacts[2], impacts[3], impacts[4], impacts[5], impacts[6], impacts[7]);
+    } catch (...) {}
+    return true;
+}
 bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noexcept {
     LastError error;
     Owner owner;
     // Native collision/landing checks also write the collector inline. Reset
     // it at each consumer, after those writes, before either animation's bail
     // or recover/runout query. Filtering record_cause alone misses this path.
-    if (!protected_owner(object, member, &owner)) return false;
+    if (!protected_owner(object, member, &owner)) return forgive_limb_brush(object, member);
     log_landing_request(owner, member == &Owner::selector ? "choose" : member == &Owner::rig ? "skeleton" : "publish");
     cancel_landing_dismount(owner);
     return cancel_wipeout_requests(owner.context) && reset_pending_causes(owner.causes);
@@ -2590,7 +2614,10 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     }
     // (On foot that pick changes nothing: the animation is told to bail, as a collision tells it.)
     if (force_wipeout && current == offboard_physics_state) ragdoll_on_foot(selector);
+    // (The forgiven brush is judged again here: the pick may have come from causes written since.)
     auto chosen = filtered && next == wipeout_physics_state && protected_owner(selector, &Owner::selector) ? current : next;
+    if (chosen == wipeout_physics_state && !force_wipeout && !balance_request.first &&
+        forgive_limb_brush(selector, &Owner::selector)) chosen = current;
     chosen = dark_pop_after(selector, current, chosen);
     fast_probe_record(selector, current, next, chosen);
     if (balance_request.first) {
@@ -2902,6 +2929,15 @@ bool start_no_bail(std::uintptr_t base) noexcept {
         }
         p.base = base;
         p.reset_causes = reinterpret_cast<ResetCauses>(base + reset_bail_causes_rva);
+        p.body_impacts = true;
+        for (const auto& contract : body_impact_contracts) {
+            std::array<unsigned char, 32> actual{};
+            p.body_impacts = p.body_impacts && read(base + contract.rva, actual) && actual == contract.bytes;
+        }
+        for (const auto& contract : {addr::skater_body::contact_holder_contract, addr::skater_body::contact_struct_contract}) {
+            std::array<unsigned char, 32> actual{};
+            p.body_impacts = p.body_impacts && read(base + contract.rva, actual) && actual == contract.bytes;
+        }
         std::array<unsigned char, 32> mount_test{};
         p.mount_test = read(base + mount_request_test_contract.rva, mount_test) &&
                        mount_test == mount_request_test_contract.bytes;

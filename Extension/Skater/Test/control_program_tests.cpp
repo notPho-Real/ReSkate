@@ -1432,7 +1432,7 @@ void landing_continuation_cases() {
         if(fault==5)++next.owner.rig;
         if(fault==6)next.contacts=0x4000;
         if(fault==7)next.rail_family=true;
-        if(fault==8)next.sampled_at+=100;
+        if(fault==8)next.sampled_at+=150;
         if(fault==9)destination.shape.index++;
         if(fault==10)destination.owner.value++;
         if(fault==11)observed=basis(.329f);
@@ -3633,7 +3633,7 @@ void air_motion_cases() {
         check(first && (fault==2?first->state==program::AirMotionReceipt::State::submitted:
             first->state==program::AirMotionReceipt::State::refused && std::string_view(first->reason)=="deadline"),"the first start is settled");
         fixture::step(160);
-        auto next=request;next.step=fixture::observed.physics_step;next.valid_until=press->at+(fault==3?transfer_guide::press_window_ms+1:180);
+        auto next=request;next.step=fixture::observed.physics_step;next.valid_until=press->at+(fault==3?transfer_guide::blocked_press_ms+1:180);
         if(fault==4)--next.sequence;
         if(fault==5)++fixture::observed.airborne_episode;
         const auto why=program::queue_air_motion("flight",next,162);
