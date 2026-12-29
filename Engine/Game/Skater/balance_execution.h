@@ -167,6 +167,12 @@ public:
     }
     bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}
+    // Recognized in the air and still waiting for the ground. It has no wheel
+    // to balance on yet, so a flight that turns the board may carry on.
+    bool prepares_landing() const noexcept {
+        return busy() && origin_.airborne && !support_sequence_ && !switching() &&
+            (pending_ || input_.from_air()) && !input_.confirmed();
+    }
     bool established() const noexcept {return episode_.established();}
     bool supported(std::uint64_t now) const noexcept {return !change_.started && episode_.actuatable(now);}
     bool retains_pressure(const Frame& frame,std::uint64_t now) const noexcept {

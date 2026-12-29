@@ -3101,7 +3101,13 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
     if((rail_input.active && check!=MotionCheck::rail_approach) ||
        (grab_input.active && check!=MotionCheck::post_grab_pitch && !carried))
         return "native grab or rail still owns motion";
-    if(pending_balance.match || reserved_turn.sequence!=landing_reservation || (balance && balance->busy()))
+    // A Manual thrown in a guided flight waits for the ground. Ending the
+    // guide for it dropped the board half way through its turn (AC259
+    // spineearlycombo4).
+    const bool landing=check==MotionCheck::guided_transfer;
+    if((pending_balance.match && !(landing && pending_balance.origin.airborne)) ||
+       reserved_turn.sequence!=landing_reservation ||
+       (balance && balance->busy() && !(landing && balance->prepares_landing())))
         return "native balance or turn still owns motion";
     // A guide turns the rider, and the game plays our own flip on top of it.
     if(!(check==MotionCheck::guided_transfer?actor::permits_air_steering(session,rider,ticket,carried):
@@ -3670,7 +3676,7 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     const auto retire=[] {pitch_rig.store(0,std::memory_order_release);return false;};
     const bool guided=pitch_request.face.guide.on;
     if(air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
-       now<air_receipt.at || now-air_receipt.at>(guided?2400u:1500u) || air_motion_pending.load(std::memory_order_relaxed))
+       now<air_receipt.at || now-air_receipt.at>(guided?transfer_guide::longest_flight_ms:std::uint64_t{1500}) || air_motion_pending.load(std::memory_order_relaxed))
         return retire();
     NoBailSkater owner{};
     const auto observation=frame(now,owner);
@@ -4592,13 +4598,16 @@ bool rt_publication_race(const control_observer::ControlFrames& seen) noexcept {
     const auto& prior=seen.correlation.observed;
     // Rising and neutral traces both sampled 200/1 -> 201/1 -> 201/2.
     // The state and mode can therefore have separate publication edges.
-    const auto forward=(prior.state==200?C::state_changed:0u)|(seen.live.crouch_mode==2?C::mode_changed:0u);
+    // The selector also reads zero for a moment while the game changes it
+    // (AC259 spinefull2: 201/1, then 0/2 at the press). It names no other state.
+    const bool unset=!seen.live.state;
+    const auto forward=(prior.state==200 || unset?C::state_changed:0u)|(seen.live.crouch_mode==2?C::mode_changed:0u);
     return !seen.action.valid && forward && seen.correlation.mismatches==forward &&
         prior.valid && prior==seen.binding && prior.airborne && prior.airborne_episode &&
         prior.airborne_started_known && !prior.rail_family && !prior.contacts &&
         (prior.state==200 || prior.state==201) && prior.mode==1 &&
         prior.flip_known && prior.flip_id==-1 && prior.selection_generation && prior.selection_object &&
-        !(prior.stance_and_push&0x40u) && seen.live.valid && seen.live.state==201 &&
+        !(prior.stance_and_push&0x40u) && seen.live.valid && (seen.live.state==201 || unset) &&
         (seen.live.crouch_mode==1 || seen.live.crouch_mode==2);
 }
 constexpr std::uint64_t rt_prior_ms=60;
@@ -4617,6 +4626,11 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
     // is older than the press, so nothing later repairs the edge, and every
     // consumer still needs a current correlated frame of the same flight.
     const bool recent=prior.sampled_at<=at && at-prior.sampled_at<=rt_prior_ms;
+    // Nothing read after a zero selector can be the step of this press.
+    if(!seen.live.state)
+        return recent && same_rider(prior,verified_owner) && verified.binding.valid &&
+            verified.binding.airborne_episode==prior.airborne_episode &&
+            verified.binding.air_departure==prior.air_departure?prior:skater_control::Frame{};
     if(!ahead && !next.valid && verified.binding==seen.binding && verified.live==seen.live &&
        verified.correlation.mismatches==seen.correlation.mismatches && same_rider(prior,verified_owner))
         return recent?prior:skater_control::Frame{};
@@ -5202,7 +5216,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         // Retain the original bounded journal footprint while our own prior
         // actor catches/initializes. No gesture time is renewed, no landing is
         // retagged and no balance output competes with that native owner.
-        if(repeat_input.playback.busy() ||
+        // A flip in a guided flight is the game's own gesture, with no request
+        // to wait for. The stick must stay free until the board is caught.
+        const bool guided_flip=current.flip_known && current.flip_id!=-1 && guided_flight(current);
+        if(repeat_input.playback.busy() || guided_flip ||
            (!actor::permits_gesture(session,rider) && (own_pending_flip || own_released_grab))) {
             if(!balance_retry && journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))
                 pending_balance={match,origin,original->at};

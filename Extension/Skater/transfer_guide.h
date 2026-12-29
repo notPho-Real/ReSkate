@@ -383,6 +383,10 @@ inline constexpr std::uint64_t press_window_ms=400;
 // A press at the edge of a roof finds the ramp below, but the way down still
 // meets that edge. It may wait this long for the rider to be clear of it.
 inline constexpr std::uint64_t blocked_press_ms=1500;
+// The longest crossing the guide stays with. A fall of greatest_drop after a high
+// jump takes 4 s. AC255 fell 26 m in 2.44 s, and the guide, which then stopped at
+// 2.4, let go one step before the wheels met the ramp.
+inline constexpr std::uint64_t longest_flight_ms=4500;
 // Players press on the way up the ramp as well. Such a press keeps its place
 // until the wheels leave, inside the same window.
 inline constexpr std::uint64_t early_press_ms=250;

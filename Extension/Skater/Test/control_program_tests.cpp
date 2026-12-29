@@ -3811,6 +3811,69 @@ void air_motion_cases() {
         }
         fixture::gesture_permitted=true;program::cancel_all();
     }
+    // AC259 spineearlycombo4: a Manual thrown while the board still flips in a
+    // guided flight. It waits for the ground, and the guide turns the board on.
+    for(unsigned test=0;test<5;++test) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        auto def=definition();def.capture_buttons=0x7000;def.capture_triggers=3;def.observe_motion=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& rule=def.rules[0];rule.action=program::Action::balance_rear;
+        auto& pair=rule.pattern;pair.count=2;pair.opposed_axis=true;pair.window_ms=450;
+        pair.inclusive_boundary=true;pair.required_tags=1;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+            input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        def.balance=skater_control::BalancePolicy{1200,1500,500,0xf030,0x9030,3,0};
+        program::cancel_all();fixture::reset_frame();fixture::observed.flip_id=-1;fixture::delivery={};
+        fixture::gesture_permitted=true;
+        const auto refused=program::configure("flight",def,100);
+        if(!refused.empty())std::cerr<<refused<<"\n";
+        check(refused.empty(),"guided Manual configures");
+        program::observe(0,neutral,100,true);fixture::step(110);program::observe(0,trigger,120,true);
+        const auto edge=program::press("flight",17,0,false,120);
+        check(edge && program::press("flight",17,edge->sequence,true,120)->claimed,"the transfer owns its press before a Manual");
+        request.binding=*program::binding("flight",120);request.sequence=edge->sequence;request.step=fixture::observed.physics_step;
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=test!=2;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+        check(program::queue_air_motion("flight",request,122).empty(),"transfer before a Manual queues");
+        program::execute_air_motion(3,125,air_writer);
+        unsigned calls{};
+        const auto step=[&](std::uint64_t now) {
+            return pitch_pair(5,4,now,[](const skater_control::Frame&,const landing_pitch::Face&,void* n)noexcept {
+                ++*static_cast<unsigned*>(n);return true;},&calls);
+        };
+        // 0: under a flip. 1: with the board already caught. 2: an ordinary
+        // flight. 3: on the ground. 4: another flight.
+        auto pad=neutral;
+        fixture::step(160);if(test!=1)fixture::observed.flip_id=2;
+        pad.left_y=20000;program::observe(0,pad,161,true);
+        fixture::step(193);
+        pad.left_y=-20000;program::observe(0,pad,194,true);
+        const bool waits=test!=1 && test!=2;
+        const auto held=[&] {auto out=pad;program::mask(0,out);return out.right_y;};
+        const auto first=program::status("flight");
+        check(first && first->balance.pending==(!waits),"a Manual waits for the flip in a guided flight only");
+        if(waits)check(!held(),"the flip keeps the stick to itself");
+        if(test!=2)check(step(195),"the guide steers on through a waiting Manual");
+        if(test==2){program::cancel_all();continue;}
+        fixture::step(226);
+        if(waits)fixture::observed.flip_id=-1;
+        if(test==3){fixture::observed.state=100;fixture::observed.mode=1;fixture::observed.airborne=false;fixture::observed.contacts=0xc000;}
+        if(test==4)++fixture::observed.airborne_episode;
+        program::observe(0,pad,227,true);
+        const auto next=program::status("flight");
+        if(test==3 || test==4) {
+            check(!step(228),"a Manual cannot carry the guide past its flight");
+            if(test==4)check(next && !next->requests,"nor wait into another flight");
+            program::cancel_all();continue;
+        }
+        check(next && next->requests,"the caught board takes the Manual");
+        check(held()!=0,"and leans for the landing");
+        check(step(228) && calls==2,"the guide lasts to the ground under a Manual");
+        fixture::step(259);program::observe(0,pad,260,true);
+        check(step(261) && calls==3,"and on every step after");
+        program::cancel_all();
+    }
     // The rider's own spin reaches the guide, under a flip as well.
     for(unsigned test=0;test<8;++test) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
@@ -3856,7 +3919,7 @@ void air_motion_cases() {
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
     // A flip turns the board on top; only the launch's own pop is waited for.
-    for(const float leaned:{0.f,.1305f,.25f})for(unsigned fault=0;fault<15;++fault) {
+    for(const float leaned:{0.f,.1305f,.25f})for(unsigned fault=0;fault<17;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
         request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
@@ -3892,9 +3955,11 @@ void air_motion_cases() {
         if(fault==10)fixture::observed.rail_family=true;
         if(fault==11)fixture::gesture_permitted=false;
         if(fault==12)program::release("flight");
-        if(fault==13){now=2600;fixture::step(now);program::observe(0,trigger,now,true);}
+        // A drop from a high roof can take several seconds.
+        if(fault==13 || fault==15 || fault==16){
+            now=fault==13?125+dingosdk::transfer_guide::longest_flight_ms:fault==15?2600:4000;fixture::step(now);program::observe(0,trigger,now,true);}
         const bool drove=step(now+2);
-        const bool continues=fault==0 || fault==4 || fault==5 || fault==14;
+        const bool continues=fault==0 || fault==4 || fault==5 || fault==14 || fault==15 || fault==16;
         const bool suspended=fault==6 || fault==11;
         check(drove==continues,"only an uninterrupted flight keeps its guide");
         check(program::landing_pitch_armed(5)==(continues || suspended),"a trick suspends, a landing ends");
@@ -6825,11 +6890,14 @@ static void rt_publication_cases() {
     using namespace dingosdk;
     namespace program=control_program;
     enum class Race {state_only,mode_only,both,late,missing,owner,flight,departure,step,selection,contact,
-        other_trigger,wrong_slot,focus,disabled,simultaneous,stale,late_flight,landed};
+        other_trigger,wrong_slot,focus,disabled,simultaneous,stale,late_flight,landed,
+        unset,unset_step,unset_stale,unset_flight,unset_contact};
     for(const auto fault:{Race::state_only,Race::mode_only,Race::both,Race::late,Race::missing,
             Race::owner,Race::flight,Race::departure,Race::step,Race::selection,Race::contact,
             Race::other_trigger,Race::wrong_slot,Race::focus,Race::disabled,Race::simultaneous,
-            Race::stale,Race::late_flight,Race::landed}) {
+            Race::stale,Race::late_flight,Race::landed,
+            // AC259 spinefull2: the selector read zero as the mode changed.
+            Race::unset,Race::unset_step,Race::unset_stale,Race::unset_flight,Race::unset_contact}) {
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
         fixture::diagnostic_active=false;
@@ -6839,26 +6907,29 @@ static void rt_publication_cases() {
         program::observe(0,pad,100,true);
         skater_control::State native;
         const skater_control::Owner owner_key{1,2,3,4,5};
-        const skater_control::Sample before{true,fault==Race::mode_only?201u:200u,1};
+        const bool unset=fault>=Race::unset;
+        const skater_control::Sample before{true,fault==Race::mode_only || unset?201u:200u,1};
         const skater_control::Sample live{true,201,fault==Race::state_only?1u:2u};
-        const auto prior_frame=native.observe(fault==Race::stale?89:120,owner_key,before,{true,-1,6});
+        const auto prior_frame=native.observe(fault==Race::stale || fault==Race::unset_stale?89:120,owner_key,before,{true,-1,6});
         fixture::observed=prior_frame;
         const auto next_frame=native.observe(fault==Race::late || fault==Race::late_flight?151:150,owner_key,live,{true,-1,6});
         auto arriving=next_frame;
         if(fault==Race::owner)++arriving.owner_generation;
-        if(fault==Race::flight || fault==Race::late_flight)++arriving.airborne_episode;
+        if(fault==Race::flight || fault==Race::late_flight || fault==Race::unset_flight)++arriving.airborne_episode;
         if(fault==Race::departure)++arriving.air_departure;
         if(fault==Race::step)++arriving.physics_step;
         if(fault==Race::selection)++arriving.selection_generation;
         if(fault==Race::contact)arriving.contacts=0x4000;
-        if(fault!=Race::missing && fault!=Race::stale && fault!=Race::landed)fixture::rt_publication=arriving;
-        fixture::diagnostic_sample=live;if(fault==Race::landed)fixture::diagnostic_sample.words[1]=0x4000;fixture::diagnostic_clock=151;fixture::diagnostic_active=true;
+        if(fault!=Race::missing && fault!=Race::stale && fault!=Race::landed &&
+           (!unset || fault==Race::unset_step || fault==Race::unset_flight))fixture::rt_publication=arriving;
+        fixture::diagnostic_sample=live;if(unset)fixture::diagnostic_sample.state=0;
+        if(fault==Race::landed || fault==Race::unset_contact)fixture::diagnostic_sample.words[1]=0x4000;fixture::diagnostic_clock=151;fixture::diagnostic_active=true;
         if(fault==Race::other_trigger)pad.left_trigger=255;else pad.right_trigger=255;
         if(fault==Race::simultaneous)pad.buttons=0x4000;
         program::observe(fault==Race::wrong_slot?1u:0u,pad,150,fault!=Race::focus);
         fixture::rt_publication.reset();
         fixture::observed=next_frame;fixture::diagnostic_sample=live;fixture::diagnostic_clock=177;
-        if(fault==Race::missing)program::observe(0,pad,177,true);
+        if(fault==Race::missing || fault==Race::unset)program::observe(0,pad,177,true);
         const auto control=fault==Race::other_trigger?16u:17u;
         const auto edge=program::press("rt",control,0,false,177);
         if(fault==Race::wrong_slot || fault==Race::focus) {
@@ -6868,7 +6939,8 @@ static void rt_publication_cases() {
         check(edge && edge->sequence && edge->at==150,"retained single physical RT timestamp");
         const bool allowed=fault==Race::state_only || fault==Race::mode_only ||
             fault==Race::both || fault==Race::simultaneous;
-        const bool preceding=fault==Race::late || fault==Race::missing;
+        const bool preceding=fault==Race::late || fault==Race::missing ||
+            fault==Race::unset || fault==Race::unset_step;
         const auto claim=program::press("rt",control,edge->sequence,true,177);
         if(allowed)check(edge->origin==next_frame && claim && claim->claimed,
             "RT admits only the exact authenticated on-time step");
