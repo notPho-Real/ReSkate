@@ -25,13 +25,16 @@ inline constexpr float below=0;      // Board centre this far under the lip: its
 inline constexpr float press=2.f;   // Closing speed. Late contact meets the curve with the nose still straight down.
 // The rider spins the board about its own up axis with a shoulder button or the
 // left stick, as in an ordinary flight. AC33 measured the native spin at 5.2 to
-// 5.6 radians per second. Slightly faster fits a full turn over a spine. Close to the wall the angle counts: nearly straight,
-// forwards or backwards, is straightened out. Anything else is a wipeout.
-inline constexpr float spin_rate=6.4f,spin_up=32.f,spin_down=45.f;
+// 5.6 radians per second. That is too slow here: at 6.4 a full turn asked for a
+// third of a second into a spine ended at 263 degrees (AC209). Close to the wall
+// the angle counts: nearly straight, forwards or backwards, is straightened
+// out. Anything else is a wipeout.
+inline constexpr float spin_rate=8.f,spin_up=60.f,spin_down=60.f;
 inline constexpr float spin_dead=.35f;               // Left stick, of full travel.
 inline constexpr std::uint64_t spin_hold_ms=100;     // A shorter push only picks a trick.
 inline constexpr float straight=.70f;                // Forty degrees.
 inline constexpr float commit=.035f;                 // Seconds before arrival.
+inline constexpr float catch_up=.60f;                // Radians in the first step after a flip.
 struct Section {
     Vec axis{};     // Horizontal, away from the receiving wall.
     float across{}; // Rider's centre past the wall.
@@ -100,6 +103,7 @@ struct State {
     float turn{};      // Spin speed, radians per second.
     bool spun{};       // The rider has turned the board in this flight.
     int verdict{};     // Close to the wall: 1 straight enough, -1 not.
+    bool flip{};       // A flip played on the last step: `reference` is the target under it.
     // A trick or a long gap starts the path again, but the rider still spun.
     void restart(std::uint64_t pressed) noexcept {
         const bool kept=spun && sequence==pressed;
@@ -129,7 +133,7 @@ inline float measured(const Face& face,const State& state,const Matrix& actual) 
 // Advance one physics step. `launch` is only used before two native targets
 // have been seen. Nothing here writes memory or decides whether it may be used.
 inline bool advance(const Face& face,const State& state,const Vec& native,const Vec& launch,
-        const Matrix& actual,float dt,Step& out,unsigned steps=1,float spin=0) noexcept {
+        const Matrix& actual,float dt,Step& out,unsigned steps=1,float spin=0,bool flipping=false) noexcept {
     using namespace game::orientation_target;
     Section now{};
     if(!std::isfinite(spin) || std::abs(spin)>1 || !section(face,native,now) || !(dt>=.005f && dt<=.04f) || !basis_valid(actual) ||
@@ -140,9 +144,10 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     if(!(std::abs(rise)<20))return false;
     const float time=remaining(face,now.height,rise);
     const float along=launch[0]*n[0]+launch[2]*n[2];
-    const float lever=measured(face,state,actual);
+    // A flip turns the board under the rider, so its up axis shows no lever.
+    const float lever=flipping?(state.lever>0?state.lever:face.guide.lever):measured(face,state,actual);
     const Matrix& from=state.owned?state.reference:actual;
-    const float angle=pitch(from,n);
+    const float angle=pitch(state.flip?state.reference:from,n);
     // Sideways speed from an angled launch would carry on to the ramp's end.
     // Only the verified point is known to have a wall below it.
     float across=now.across,speed=along,side=now.side,slide=launch[2]*n[0]-launch[0]*n[2];
@@ -181,7 +186,7 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
         out.bad=std::abs(crooked(out.heading))>straight;
     } else out.bad=false;
     const auto wanted=out.spun?pose_spun(n,next,out.heading):pose(n,next,stance);
-    const float gap=error(from,wanted),most=(face.guide.rate+std::abs(out.turn))*dt;
+    const float gap=error(from,wanted),most=state.flip && !flipping?catch_up:(face.guide.rate+std::abs(out.turn))*dt;
     if(!std::isfinite(gap) || !interpolate(from,wanted,gap>most?most/gap:1.,out.reference))return false;
     out.time=time;out.angle=next;out.speed=speed;out.across=across;out.lever=lever;out.side=side;out.slide=slide;
     return true;
@@ -212,6 +217,35 @@ bool prepare(const Step& step,const Matrix& root,const Matrix& actual,const Targ
     replacement=result;
     publication={target,published};
     return true;
+}
+// A flip lives in the board's place under the rider (`root`), and the game keeps
+// turning it on top of whatever this target says. Leaving the target alone for
+// its fourteen steps dropped the rider onto the lip (AC208, eight runs), so own
+// the travel and the pitch under the flip. The game's own limit on one step
+// still counts for both together: hold the last pitch if they pass it.
+template<class Validate>
+bool prepare_flip(const Step& step,const Matrix& held,const Matrix& root,const Matrix& actual,
+        const Targets& supplied,float limit,Validate valid,
+        Targets& replacement,landing_pitch::Publication& publication) noexcept {
+    using namespace game::orientation_target;
+    Matrix world{};
+    std::copy_n(supplied.begin()+16,16,world.begin());
+    if(!basis_valid(root) || !basis_valid(world) || !basis_valid(actual) || !valid(root) || !valid(world))return false;
+    for(const auto* pose:{&step.reference,&held}) {
+        if(!basis_valid(*pose))continue;
+        auto target=*pose;
+        for(unsigned k=0;k<3;++k)target[12+k]=step.target[k];
+        target[3]=target[7]=target[11]=0;target[15]=world[15];
+        const auto published=compose_basis(root,target);
+        if(!basis_valid(published) || !(error(actual,published)<limit))continue;
+        Targets result{};
+        if(!rebase_articulated_targets(supplied,{},target,result,valid))return false;
+        std::copy_n(supplied.begin(),16,result.begin());
+        replacement=result;
+        publication={target,published};
+        return true;
+    }
+    return false;
 }
 // While riding, the rider's heading copies the board reference of the step
 // before. In the air it does not, so after riding down a wall it is still level

@@ -3683,7 +3683,7 @@ void air_motion_cases() {
     // not, so waiting for it would leave the board unturned at the wall.
     {
         namespace grab=skater_actions::grabs;
-        for(unsigned fault=0;fault<8;++fault) {
+        for(unsigned fault=0;fault<9;++fault) {
             auto request=prepare();air_writer_calls=0;air_writer_fault=0;
             auto def=definition();def.capture_buttons=0x7000;def.capture_triggers=3;def.observe_motion=true;
             def.control_order={13,14,16,17};
@@ -3713,7 +3713,8 @@ void air_motion_cases() {
             if(fault==2)++fixture::observed.airborne_episode;
             if(fault==3)fixture::observed.contacts=0x4000;
             if(fault==4)fixture::actor_permitted=false;
-            if(fault==5)fixture::observed.flip_id=2;
+            if(fault==5)fixture::observed.flip_id=1;
+            if(fault==8)fixture::observed.flip_id=2;
             unsigned calls{};
             const auto step=[&](std::uint64_t now) {
                 return pitch_pair(5,4,now,[](const skater_control::Frame&,const landing_pitch::Face&,void* n)noexcept {
@@ -3737,8 +3738,7 @@ void air_motion_cases() {
         }
         fixture::gesture_permitted=true;program::cancel_all();
     }
-    // The rider's own spin reaches the guide. A flip owns the board, but the
-    // turn made during it still counts at the landing.
+    // The rider's own spin reaches the guide, under a flip as well.
     for(unsigned test=0;test<8;++test) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
@@ -3763,6 +3763,7 @@ void air_motion_cases() {
         step(150);
         const float first=trace.spin;
         check(first==(test==1 || test==6?1.f:test==2?-1.f:0.f),"a shoulder spins at once, a stick does not");
+        check(trace.flip==(test==6),"the guide is told of a flip");
         check(trace.spun==(first!=0),"the turn is remembered");
         step(183);step(216);step(249);step(282);
         check(trace.spin==(test==4?1.f:test==7?-1.f:first),"a held stick spins like a shoulder");
@@ -3773,7 +3774,8 @@ void air_motion_cases() {
     }
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
-    for(unsigned fault=0;fault<14;++fault) {
+    // A flip turns the board on top; only the launch's own pop is waited for.
+    for(unsigned fault=0;fault<15;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
         request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
@@ -3800,7 +3802,8 @@ void air_motion_cases() {
         std::uint64_t now=160;fixture::step(now);
         if(fault==4){auto pad=trigger;pad.buttons=0x4000;program::observe(0,pad,now,true);}
         if(fault==5){program::observe(0,neutral,now,true);program::observe(0,trigger,now+1,true);}
-        if(fault==6)fixture::observed.flip_id=2;
+        if(fault==6)fixture::observed.flip_id=1;
+        if(fault==14)fixture::observed.flip_id=2;
         if(fault==7){fixture::observed.contacts=0x4000;}
         if(fault==8)++fixture::observed.owner_generation;
         if(fault==9)++fixture::observed.airborne_episode;
@@ -3809,7 +3812,7 @@ void air_motion_cases() {
         if(fault==12)program::release("flight");
         if(fault==13){now=2600;fixture::step(now);program::observe(0,trigger,now,true);}
         const bool drove=step(now+2);
-        const bool continues=fault==0 || fault==4 || fault==5;
+        const bool continues=fault==0 || fault==4 || fault==5 || fault==14;
         const bool suspended=fault==6 || fault==11;
         check(drove==continues,"only an uninterrupted flight keeps its guide");
         check(program::landing_pitch_armed(5)==(continues || suspended),"a trick suspends, a landing ends");

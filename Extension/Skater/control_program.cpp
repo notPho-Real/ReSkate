@@ -3030,7 +3030,9 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
         return "native grab or rail still owns motion";
     if(pending_balance.match || reserved_turn.sequence!=landing_reservation || (balance && balance->busy()))
         return "native balance or turn still owns motion";
-    if(!(carried?actor::permits_air_steering(session,rider,0,true):actor::permits_gesture(session,rider)))
+    // A guide turns the rider, and the game plays our own flip on top of it.
+    if(!(check==MotionCheck::guided_transfer?actor::permits_air_steering(session,rider,ticket,carried):
+         actor::permits_gesture(session,rider)))
         return "native action service refused motion";
     const auto controls=static_cast<std::uint32_t>(captured.pad.buttons)|
         (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
@@ -3596,14 +3598,17 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     if(guided) {
         // The original press already launched this flight. Later buttons are
         // tricks or a Revert for the landing, so they never end the crossing.
-        // A flip owns the board while it plays; resume afterwards. A grab only
-        // holds it, so the board still has to turn for the landing.
+        // A flip turns the board under the rider and a grab holds it: under both
+        // the rider still has to cross the lip and turn for the landing. Only
+        // the launch's own pop is left to finish by itself.
         if(!same_transfer(air_receipt.frame,current))return retire();
         if(trace)trace->reason="trick";
         const float spin=guided_spin(now);
         if(spin!=0)spin_used=true;
         if(trace){trace->spin=spin;trace->spun=spin_used;}
-        if(current.flip_id!=-1)return false;
+        const bool flipping=current.flip_id!=-1;
+        if(flipping && skater_control::rail_pop_jump(current.flip_id))return false;
+        if(trace)trace->flip=flipping;
         if(const auto reason=motion_authority_refusal(pitch_request.binding,0,current,owner,now,
                MotionCheck::guided_transfer,reserved_turn.sequence)) {
             if(trace)trace->reason=reason;

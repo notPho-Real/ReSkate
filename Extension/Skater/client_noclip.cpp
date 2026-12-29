@@ -3432,6 +3432,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         static transfer_guide::Step guided_step{};
         static float guided_budget{};
         const bool guided=face.guide.on;
+        const bool flipping=guided && drive.trace->flip;
         if(guided && (guided_state.sequence!=input_sequence || guided_state.step>frame.physics_step))
             guided_state={input_sequence};
         const bool continuing=previous.follows(frame,input_sequence,face,retained,physical.actual);
@@ -3500,35 +3501,45 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 // gap starts again from the live target and the live board.
                 const auto steps=guided_state.step?frame.physics_step-guided_state.step:1;
                 if(!steps || steps>transfer_guide::longest_gap)guided_state.restart(input_sequence);
-                guided_state.owned=guided_state.owned && continuing;
+                // Under a flip the last commanded target counts, not the board.
+                landing_pitch::Matrix under{};
+                std::copy_n(before.begin()+16,16,under.begin());
+                if(guided_state.flip || (flipping && guided_state.owned))under=guided_state.reference;
+                guided_state.owned=guided_state.owned && !guided_state.flip && continuing;
+                if(flipping) {guided_state.reference=under;guided_state.owned=true;}
                 guided_state.spun=guided_state.spun || drive.trace->spun;
                 auto spin=physical.root_spin;
                 // Our fixed reference does not turn with the root body.
                 if(guided_state.owned)spin={};
-                if(!game::orientation_target::motion_budget(physical.limit,bodies.seconds,spin,
-                       physical.reference_spin,drive.budget,travel) ||
-                   !transfer_guide::advance(face,guided_state,native,velocity,physical.actual,
+                // The flip's own speed is not ours to subtract.
+                if(flipping)drive.budget=.98f*physical.limit;
+                else if(!game::orientation_target::motion_budget(physical.limit,bodies.seconds,spin,
+                       physical.reference_spin,drive.budget,travel))return false;
+                if(!transfer_guide::advance(face,guided_state,native,velocity,flipping?under:physical.actual,
                        bodies.seconds,guided_step,guided_state.step?static_cast<unsigned>(steps):1,
-                       drive.trace->spin))return false;
+                       drive.trace->spin,flipping))return false;
                 guided_budget=drive.budget;
                 drive.reason="guide_reference";
-                if(!transfer_guide::prepare(guided_step,physical.local_root,physical.actual,before,
-                       physical.limit,drive.budget,guided_state.owned?&previous.reference:nullptr,
-                       valid_flight_transform,after,publication))return false;
+                if(flipping?!transfer_guide::prepare_flip(guided_step,under,physical.local_root,physical.actual,
+                        before,drive.budget,valid_flight_transform,after,publication):
+                    !transfer_guide::prepare(guided_step,physical.local_root,physical.actual,before,
+                        physical.limit,drive.budget,guided_state.owned?&previous.reference:nullptr,
+                        valid_flight_transform,after,publication))return false;
                 drive.requested=publication.reference[9];
                 if(!publish(address,before,after))return false;
                 landing_publication=publication;
                 guided_state={input_sequence,frame.physics_step,native,guided_step.target,
                     guided_step.across,guided_step.speed,guided_step.lever,guided_step.side,guided_step.slide,
-                    publication.reference,false,guided_step.turn,guided_step.spun,guided_step.verdict};
+                    flipping?publication.world:publication.reference,false,guided_step.turn,guided_step.spun,
+                    guided_step.verdict,flipping};
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={} spin={} heading={} turn={} verdict={}",
+                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={} spin={} heading={} turn={} verdict={} flip={}",
                     input_sequence,frame.physics_step,guided_step.time,guided_step.angle,guided_step.across,
                     guided_step.speed,guided_step.lever,native[1]-face.point[1]-transfer_guide::rim,
                     native[0],native[1],native[2],guided_step.target[0],guided_step.target[1],guided_step.target[2],
                     physical.actual[12],physical.actual[13],physical.actual[14],
                     physical.actual[4],physical.actual[5],physical.actual[6],drive.budget,guided_step.side,
-                    drive.trace->spin,guided_step.heading,guided_step.turn,guided_step.verdict);
+                    drive.trace->spin,guided_step.heading,guided_step.turn,guided_step.verdict,flipping);
                 return true;
             }
             if(!landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
@@ -3549,9 +3560,20 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         if(!landing_pitch::board(landing_publication,physical.local_root,
             matrix(key.rig,spawn::rig_world_motion_target),physical.actual,
             matrix(key.rig,spawn::rig_prepared_board_pose),matrix(key.context,spawn::context_motion_reference),
-            retained,before,drive.budget,valid_flight_transform,after))return false;
+            retained,before,drive.budget,valid_flight_transform,after)) {
+            // The game drives a flipping board by itself. The next step still
+            // starts from our target, and a landing in the flip is not held.
+            if(!flipping)return false;
+            drive.reason="flip_native";
+            guided_landing_rig.store(0,std::memory_order_release);
+            return false;
+        }
         drive.requested=after[9];
         if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
+        if(flipping) {
+            guided_landing_rig.store(0,std::memory_order_release);
+            return true;
+        }
         previous={frame,input_sequence,face,retained};
         if(guided) {
             guided_state.owned=true;

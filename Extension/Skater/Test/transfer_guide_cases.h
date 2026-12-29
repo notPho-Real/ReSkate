@@ -86,9 +86,62 @@ static int run(){
         std::printf("sideways %.1f: ends %.2f from the verified point, clear %.2f\n",drift,f.side,f.clearance);
         check(f.ok && std::abs(f.side)<.20f,"returns to the verified wall");check(f.clearance>.06f,"sideways launch clears");
     }
+    // A flip turns the board under the rider for fourteen steps. The rider still
+    // crosses the lip and turns for the landing, as in a flight without one.
+    for(bool spine:{false,true})for(int start:{3,8,14})for(float side:{1.f,-1.f})for(float hand:{0.f,1.f}) {
+        const auto valid=[](const landing_pitch::Matrix& m)noexcept{for(float v:m)if(!std::isfinite(v))return false;return true;};
+        using namespace game::orientation_target;
+        const g::Vec n{0,0,-1};auto face=wall(3.15f);face.guide.gap=.24f;
+        float reach[2]{},end[2]{};
+        for(int kind=0;kind<2;++kind) {
+            const bool flips=kind==1;
+            g::Vec p=spine?g::Vec{145.8f,5.02f,-98.95f}:g::Vec{145.8f,4.35f,-101.2f};
+            g::Vec v=spine?g::Vec{0,4.2f,-4.2f}:g::Vec{0,3.0f,-3.0f};
+            auto actual=g::pose(n,spine?-1.57f:0,1);
+            g::State s{};g::Step out{};const float dt=1.f/30;float most=0;bool ok=true;
+            for(int i=0;i<90;++i) {
+                p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*dt;v[1]-=face.gravity*dt;
+                const bool playing=flips && i>=start && i<start+13;
+                const float roll=playing?side*6.2831853f*float(i-start+1)/13:0;
+                // The board's own place under the rider: a roll about its length.
+                landing_pitch::Matrix root{};root[0]=root[5]=std::cos(roll);root[1]=std::sin(roll);root[4]=-root[1];root[10]=root[15]=1;
+                const auto native=g::pose(n,.4f,1);
+                auto under=(s.flip || (playing && s.owned))?s.reference:native;
+                if(playing){s.reference=under;s.owned=true;}else if(s.flip)s.owned=false;
+                if(!g::advance(face,s,p,v,playing?under:actual,dt,out,1,i<12?hand:0.f,playing)){ok=false;break;}
+                landing_pitch::Matrix reference=out.reference,world=out.reference;
+                if(playing) {
+                    landing_pitch::Targets supplied{},moved{};landing_pitch::Publication pub{};
+                    auto place=native;for(unsigned k=0;k<3;++k)place[12+k]=p[k];
+                    std::copy(place.begin(),place.end(),supplied.begin());std::copy(place.begin(),place.end(),supplied.begin()+16);
+                    for(unsigned a=0;a<3;++a){for(unsigned b=0;b<3;++b)supplied[32+4*a+b]=place[4*b+a];
+                        for(unsigned b=0;b<3;++b)supplied[44+a]-=place[4*a+b]*place[12+b];}
+                    supplied[47]=1;
+                    ok=g::prepare_flip(out,under,root,actual,supplied,1.07f,valid,moved,pub);
+                    check(ok,"a flip step publishes");if(!ok)break;
+                    check(moved[28]==out.target[0] && moved[29]==out.target[1] && moved[30]==out.target[2],"a flip keeps the guided path");
+                    check(error(pub.reference,compose_basis(root,out.reference))<.002f,"a flip plays on top of the guide");
+                    reference=pub.reference;world=pub.world;
+                }
+                most=std::max(most,error(actual,reference));
+                actual=reference;
+                // The next step reads the board where the flip put it.
+                for(unsigned k=0;k<3;++k)actual[12+k]=out.target[k]-.7f*(playing?world:reference)[4+k];
+                s={1,std::uint64_t(i+1),p,out.target,out.across,out.speed,out.lever,out.side,out.slide,world,!playing,
+                    out.turn,out.spun,out.verdict,playing};
+                if(out.time<=0){reach[kind]=out.across;end[kind]=out.angle;break;}
+            }
+            check(ok,"a flight with a flip completes");
+            check(most<1.07f,"a flip stays inside the native limit");
+            check(g::pitch(actual,n)>1.35f,"the board faces down the wall after a flip");
+        }
+        if(side>0 && !hand)std::printf("flip %s at %d: across %.2f and %.2f, pitch %.2f and %.2f\n",
+            spine?"spine":"acid",start,reach[0],reach[1],end[0],end[1]);
+        if(start<14)check(std::abs(reach[1]-reach[0])<.06f && std::abs(end[1]-end[0])<.06f,"a flip does not move the landing");
+    }
     // The rider spins. Half turns ride away, a board across the ramp does not.
     for(float side:{1.f,-1.f})for(float stance:{1.f,-1.f})for(bool spine:{false,true})
-    for(float held:{0.f,.10f,.30f,.54f,.78f,1.1f,9.f})for(bool lost:{false,true}) {
+    for(float held:{0.f,.06f,.19f,.39f,.59f,.79f,9.f})for(bool lost:{false,true}) {
         const g::Vec n{0,0,-1};auto face=wall(3.15f);face.guide.gap=.24f;
         g::Vec p=spine?g::Vec{145.8f,5.02f,-98.95f}:g::Vec{145.8f,4.35f,-101.2f};
         g::Vec v=spine?g::Vec{0,4.2f,-4.2f}:g::Vec{0,3.0f,-3.0f};
@@ -117,11 +170,11 @@ static int run(){
         check(out.bad || off<.1f,"a good landing is straightened before the wheels touch");
         if(held>.2f)check(turned*side>0,"left turns left");
         if(held==0)check(!out.bad && std::abs(turned)<.05f && !out.spun,"no spin, no change");
-        if(held==.10f)check(!out.bad && std::abs(turned)<.1f,"a short tap is straightened");
-        if(held==.30f)check(out.bad,"a quarter turn wipes out");
-        if(held==.54f)check(!out.bad && std::abs(std::abs(turned)-3.14f)<.1f,"a half turn rides away backwards");
-        if(held==.78f && !lost)check(out.bad,"three quarters wipes out");
-        if(held==1.1f && spine)check(!out.bad && std::abs(std::abs(turned)-6.28f)<.1f,"a full turn fits a spine");
+        if(held==.06f)check(!out.bad && std::abs(turned)<.1f,"a short tap is straightened");
+        if(held==.19f)check(out.bad,"a quarter turn wipes out");
+        if(held==.39f)check(!out.bad && std::abs(std::abs(turned)-3.14f)<.1f,"a half turn rides away backwards");
+        if(held==.59f && !lost)check(out.bad,"three quarters wipes out");
+        if(held==.79f && spine)check(!out.bad && std::abs(std::abs(turned)-6.28f)<.1f,"a full turn fits a spine");
     }
     // Refusals: off, bad options, a rolled board and a non-wall.
     g::Step out{};g::State s{};auto f=wall(3.25f);const auto up=g::pose({0,0,-1},0,1);
