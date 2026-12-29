@@ -63,7 +63,9 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     const bool tangent=steep && !launching && v[1]<-2.5f && height<1.4f &&
         distance<0 && distance>-.55f && across<.25f;
     if(!(speed>(tangent?.20f:.5f) && along(v,n)>.88f*speed*h && across<.8f))return false;
-    if(launching)return height>=.4f && height<12 && distance>.15f && distance<12;
+    // A guide owns the travel, so the press may come at the lip or just past it.
+    // Six Cavemans in AC210 were refused within .1 of it, a metre up.
+    if(launching)return height>=.4f && height<12 && distance>(face.guide.on?-.65f:.15f) && distance<12;
     // Start the transition on approach to the apex. A late, short crossing
     // leaves too little drive time to turn the front truck before coping.
     if(face.lip)return height>-.44f && height<4 && across<.40f &&

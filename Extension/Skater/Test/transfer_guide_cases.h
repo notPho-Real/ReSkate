@@ -63,6 +63,19 @@ static int run(){
         check(a.across>-.02f && a.across<.24f,"acid arrives against the wall");
         check(std::abs(a.angle-1.5359f)<.06f,"acid rides down");
     }
+    // AC210 Cavemans: RT at the lip or just past it, a metre up and falling.
+    for(float stance:{1.f,-1.f})for(float past:{-.20f,0.f,.10f,.35f,.60f})for(float rise:{-1.25f,-.85f})for(float reach:{0.f,.28f}){
+        auto face=wall(3.15f);face.guide.gap=.30f;
+        const g::Vec wheel{145.8f,4.20f,face.point[2]-past},moving{0,rise,-.81f};
+        check(landing_pitch::approaching([&]{auto f=face;f.owner.value=5;f.shape.world=1;f.shape.index=1;return f;}(),wheel,moving,true),"a late press may start");
+        check(!landing_pitch::approaching([&]{auto f=face;f.owner.value=5;f.shape.world=1;f.shape.index=1;f.guide.on=false;return f;}(),wheel,moving,true) || past<-.15f,
+            "a late press needs the guide");
+        auto f=fly(face,{145.8f,4.96f,face.point[2]-past},moving,0,stance,.70f,1,1.f/30,reach,-2.5f);
+        if(stance>0)std::printf("late press %.2f past, rise %.2f, reach %.2f: clear %.2f, contact %.2f below lip, angle %.1f, tail %.2f, t %.2f\n",
+            past,rise,reach,f.clearance,-f.height,f.angle*57.3f,f.tail,f.seconds);
+        check(f.ok,"a late press meets the wall");check(std::abs(f.angle-1.5359f)<.06f,"a late press rides down");
+        check(f.tail>.05f,"a late press keeps the tail outside");
+    }
     // Three Deck hops ended on the lip: a low rise, with the legs reaching down.
     for(float stance:{1.f,-1.f})for(float rise:{3.2f,3.6f,4.2f})for(float reach:{0.f,.15f,.28f}){
         auto face=wall(3.15f);face.guide.gap=.22f;
