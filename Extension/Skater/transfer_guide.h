@@ -92,6 +92,29 @@ inline float heading(const Matrix& m,const Vec& n,float angle) noexcept {
 inline float crooked(float heading) noexcept {
     return std::remainder(heading,3.14159265f);
 }
+// At takeoff the game plans where this flight ends, and its animation leans the
+// rider to that plan. For both moves it finds the deck: level ground, .13 to .23
+// seconds early. The rider stayed upright, the body met the ramp first, and the
+// animation gave up or bounced it off. With the ramp's lean and time in the plan
+// all 23 drops and spines corrected in AC215-AC217 rode away, also with the time
+// .15 late or .10 early, and with a slope from .03 to .74.
+inline constexpr float lean_up=.74f,lean_out=.6726f;
+inline constexpr float touch=1.2f;      // The wheels are loaded with the rider this far below the lip.
+inline constexpr float spare=.03f;      // The lean stops when the planned time runs out.
+struct Landing {
+    Vec normal{};
+    float duration{}; // Of the whole flight, on the game's own clock.
+};
+inline bool landing(const Face& face,float height,float rise,float elapsed,Landing& out) noexcept {
+    const float h=landing_pitch::horizontal(face.normal);
+    if(!(h>.5f && h<1.01f) || !std::isfinite(height) || !std::isfinite(rise) || !(std::abs(rise)<landing_pitch::greatest_fall) ||
+       !(elapsed>=0 && elapsed<12) || !(face.gravity>=3 && face.gravity<=60))return false;
+    const float drop=height+touch;
+    const float left=drop>0?(rise+std::sqrt(rise*rise+2*face.gravity*drop))/face.gravity:0;
+    if(!(left<8))return false;
+    out={{lean_out*face.normal[0]/h,lean_up,lean_out*face.normal[2]/h},elapsed+left+spare};
+    return true;
+}
 struct State {
     std::uint64_t sequence{},step{};
     Vec native{};      // Last untouched native target.
@@ -141,7 +164,7 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     const bool first=!state.step;
     const auto& n=now.axis;
     const float rise=first?launch[1]:(native[1]-state.native[1])/(dt*static_cast<float>(steps));
-    if(!(std::abs(rise)<20))return false;
+    if(!(std::abs(rise)<landing_pitch::greatest_fall))return false;
     const float time=remaining(face,now.height,rise);
     const float along=launch[0]*n[0]+launch[2]*n[2];
     // A flip turns the board under the rider, so its up axis shows no lever.
@@ -155,7 +178,7 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
         const float span=dt*static_cast<float>(steps);
         const bool landing=time<=0 && angle>1.40f && now.height-lever*std::cos(angle)<-below;
         const float wanted=landing?std::clamp((lever-state.across)/.10f,-press,0.f):
-            std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,7.f);
+            std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,landing_pitch::greatest_speed);
         speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
         across=state.across+speed*span;
         const float line=std::clamp(-ease*state.side/std::max(time,.15f),-2.f,2.f);
@@ -275,7 +298,15 @@ inline constexpr float native_ready=.45f;            // Ordinary riding stays un
 // the ramp contact from it did not help (AC201). Name the landing that No Bail's
 // filters protect: one skater, from its first ground step, for a bounded time.
 inline constexpr std::uint64_t shield_gap_ms=300;    // After our last target.
-inline constexpr std::uint64_t longest_shield_ms=600;
+inline constexpr std::uint64_t longest_shield_ms=750;
+// A hard touchdown asks for its wipeout on the last step in the air, before the
+// first ground step can raise the shield (AC220 and AC221: 15.5 and 23.8 m/s).
+// A drop from a building onto a ramp is no fall, so cover the last steps too.
+// Neither a crooked board nor an unfinished flip gets this.
+inline constexpr float brace=.10f;                   // Seconds before arrival.
+inline bool braced(const Step& step,bool flipping) noexcept {
+    return step.time<=brace && !step.bad && step.verdict>=0 && !flipping;
+}
 class LandingShield {
 public:
     void raise(std::uintptr_t core,std::uint64_t sequence,std::uint64_t now) noexcept {
@@ -311,6 +342,9 @@ inline LandingShield& landing_shield() noexcept {static LandingShield value;retu
 // A transfer may be asked for at any point in the air. One slow frame must
 // not spend the press: a guided start may use a later step of the same flight.
 inline constexpr std::uint64_t press_window_ms=400;
+// Players press on the way up the ramp as well. Such a press keeps its place
+// until the wheels leave, inside the same window.
+inline constexpr std::uint64_t early_press_ms=250;
 inline constexpr unsigned longest_tries=3;
 // Refusals that were decided before anything was written to the skater.
 inline bool retryable(std::string_view reason) noexcept {

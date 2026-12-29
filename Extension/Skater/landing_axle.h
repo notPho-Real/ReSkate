@@ -187,7 +187,7 @@ inline bool covers(const AirMotionExecution& e,const Vec& current,const Vec& app
     const auto n=rd::direction(r.face);
     if(!n || !r.face.lip || !(r.gravity>=3 && r.gravity<=60))return false;
     const float h=current[1]-r.face.point[1];
-    if(!(h>0 && applied[1]>=-4))return false;
+    if(!(h>0 && applied[1]>=(r.face.guide.on?-landing_pitch::greatest_fall:-4.f)))return false;
     const float t=(applied[1]+std::sqrt(applied[1]*applied[1]+2*r.gravity*h))/r.gravity;
     const float start=rd::lateral(rd::subtract(current,e.source.position),*n);
     const float slope=rd::lateral(rd::subtract(applied,r.velocity),*n);

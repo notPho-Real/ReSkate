@@ -3358,6 +3358,39 @@ struct GuidedLanding {
 };
 GuidedLanding& guided_landing() {static GuidedLanding value;return value;}
 std::atomic<std::uintptr_t> guided_landing_rig{};
+// Lean the rider to the ramp that a guided flight comes down on. The state object
+// is checked on every step; the game's next flight plans over what is left here.
+struct GuidedPlan {const char* status{"no_plan"};float elapsed{},duration{},prior_duration{},prior_up{};};
+GuidedPlan guided_landing_plan(const skater_control::Owner& key,const landing_pitch::Face& face,
+        const landing_pitch::Vec& rider,float rise) noexcept {
+    GuidedPlan out{};
+    try {
+        SourceReader reader;
+        const auto air=reader.pointer(key.core,spawn::core_air_plan);
+        out.status="not_air201";
+        if(!air || reader.pointer(air)!=key.base+spawn::air_plan_vtable ||
+           reader.pointer(air,spawn::air_plan_context)!=key.context)return out;
+        const auto normal=reader.value<std::array<float,4>>(air,spawn::air_plan_normals[0]);
+        out.elapsed=reader.value<float>(air,spawn::air_plan_elapsed);
+        out.prior_duration=reader.value<float>(air,spawn::air_plan_duration);
+        out.prior_up=normal[1];
+        transfer_guide::Landing plan{};
+        out.status="unknown_values";
+        if(!(std::abs(normal[0]*normal[0]+normal[1]*normal[1]+normal[2]*normal[2]-1)<.05f) ||
+           !(out.prior_duration>=0 && out.prior_duration<20) ||
+           !transfer_guide::landing(face,rider[1]-face.point[1]-transfer_guide::rim,rise,out.elapsed,plan))return out;
+        out.duration=plan.duration;
+        out.status="write";
+        for(const auto offset:spawn::air_plan_normals)
+            if(!source_writable(air+offset,sizeof(plan.normal)))return out;
+        if(!source_writable(air+spawn::air_plan_duration,sizeof(float)))return out;
+        reader.verify();
+        for(const auto offset:spawn::air_plan_normals)
+            if(!copy_to(air+offset,plan.normal.data(),sizeof(plan.normal)))return out;
+        if(copy_to(air+spawn::air_plan_duration,&plan.duration,sizeof(float)))out.status="ramp";
+    } catch(...) {}
+    return out;
+}
 bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face& face,void* opaque) noexcept {
     auto& drive=*static_cast<LandingDrive*>(opaque);
     // Physics workers can change between calls. execute_landing_pitch
@@ -3532,18 +3565,21 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 drive.requested=publication.reference[9];
                 if(!publish(address,before,after))return false;
                 landing_publication=publication;
+                const auto plan=guided_landing_plan(key,face,native,
+                    guided_state.step?(native[1]-guided_state.native[1])/(bodies.seconds*static_cast<float>(steps)):velocity[1]);
                 guided_state={input_sequence,frame.physics_step,native,guided_step.target,
                     guided_step.across,guided_step.speed,guided_step.lever,guided_step.side,guided_step.slide,
                     flipping?publication.world:publication.reference,false,guided_step.turn,guided_step.spun,
                     guided_step.verdict,flipping};
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={} spin={} heading={} turn={} verdict={} flip={}",
+                    "ARCADE TRANSFER sequence={} step={} time={} angle={} across={} speed={} lever={} height={} native={}/{}/{} target={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} side={} spin={} heading={} turn={} verdict={} flip={} plan={} elapsed={} planned={} game={} game_up={}",
                     input_sequence,frame.physics_step,guided_step.time,guided_step.angle,guided_step.across,
                     guided_step.speed,guided_step.lever,native[1]-face.point[1]-transfer_guide::rim,
                     native[0],native[1],native[2],guided_step.target[0],guided_step.target[1],guided_step.target[2],
                     physical.actual[12],physical.actual[13],physical.actual[14],
                     physical.actual[4],physical.actual[5],physical.actual[6],drive.budget,guided_step.side,
-                    drive.trace->spin,guided_step.heading,guided_step.turn,guided_step.verdict,flipping);
+                    drive.trace->spin,guided_step.heading,guided_step.turn,guided_step.verdict,flipping,
+                    plan.status,plan.elapsed,plan.duration,plan.prior_duration,plan.prior_up);
                 return true;
             }
             if(!landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
@@ -3582,6 +3618,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         if(guided) {
             guided_state.owned=true;
             guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad};
+            if(transfer_guide::braced(guided_step,flipping))transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
             guided_landing_rig.store(key.rig,std::memory_order_release);
         }
         driven_sweep=preparing_sweep;
@@ -3879,10 +3916,12 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
     }
     SourceBusyScope scope{state.busy};
     auto& ticket=guided_landing();
+    std::uint32_t landed_state{};
     const auto finish=[&](const char* reason) noexcept {
         try {
             logging::log(logging::Level::info,logging::Channel::skater,
-                "ARCADE TRANSFER LANDING END: sequence={} targets={} reason={}.",ticket.sequence,ticket.targets,reason);
+                "ARCADE TRANSFER LANDING END: sequence={} targets={} reason={} state={}.",
+                ticket.sequence,ticket.targets,reason,landed_state);
         } catch(...) {}
         // A finished landing keeps its shield until it lapses. A lost one does not.
         if(std::string_view(reason)!="native_ready")transfer_guide::landing_shield().drop();
@@ -3916,9 +3955,10 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
             return;
         }
         SourceReader reader;
-        source_require(reader.pointer(rig)==owner.context &&
-            !reader.value<std::uint8_t>(ticket.entity,addr::rigid_bodies::entity_teleport) &&
-            reader.value<std::uint32_t>(owner.context,game::build::v20260929::arcade_native_probe::selected_state)==100,"state");
+        source_require(reader.pointer(rig)==owner.context,"state");
+        landed_state=reader.value<std::uint32_t>(owner.context,game::build::v20260929::arcade_native_probe::selected_state);
+        source_require(!reader.value<std::uint8_t>(ticket.entity,addr::rigid_bodies::entity_teleport) &&
+            landed_state==100,"state");
         landing_pitch::Matrix published{};
         for(unsigned row=0;row<4;++row) {
             const auto lanes=reader.value<std::array<float,4>>(rig,spawn::rig_published_motion_reference+row*16);

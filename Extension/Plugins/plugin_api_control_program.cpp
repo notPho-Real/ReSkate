@@ -1106,6 +1106,9 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_transfers");
     // How long after its press a refused guided start may be tried again.
     lua_pushnumber(L,static_cast<double>(transfer_guide::press_window_ms));lua_setfield(L,-2,"guided_window_ms");
+    // This host starts a guided flight from a press on the ramp, and under a flip.
+    lua_pushnumber(L,static_cast<double>(transfer_guide::early_press_ms));lua_setfield(L,-2,"guided_early_ms");
+    lua_pushboolean(L,1);lua_setfield(L,-2,"guided_under_flip");
     lua_setreadonly(L,-1,true);
     lua_pop(L,1);
 }

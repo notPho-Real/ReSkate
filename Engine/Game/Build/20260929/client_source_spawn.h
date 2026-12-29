@@ -75,6 +75,15 @@ inline constexpr std::uintptr_t rig_local_motion_target = 0x46e0;
 inline constexpr std::uintptr_t rig_world_motion_target = 0x4720;
 inline constexpr std::uintptr_t rig_inverse_motion_target = 0x4760;
 inline constexpr std::uintptr_t rig_motion_origin = 0x5780;
+// AIR201 keeps the landing that its takeoff planned. 0x14481cf23 writes it, a few
+// times in the first third of a second, and 0x144818f2c copies it to the animation
+// on every step. The object's context pointer and elapsed clock are its own.
+inline constexpr std::uintptr_t core_air_plan = 0x308;
+inline constexpr std::uintptr_t air_plan_vtable = 0x65e8a18;
+inline constexpr std::uintptr_t air_plan_context = 0x8;
+inline constexpr std::array<std::uintptr_t,2> air_plan_normals{0x2e0,0x2f0};
+inline constexpr std::uintptr_t air_plan_elapsed = 0x404;
+inline constexpr std::uintptr_t air_plan_duration = 0x418;
 // The normal rig drive derives target velocity from consecutive world target
 // positions and the cached physics step, then advances its position history.
 // Read-only measurements; neither field is a body velocity or a launch receipt.

@@ -111,8 +111,10 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
        current.physics_step-source.physics_step>1 || request.step!=source.physics_step ||
        !landing_pitch::approaching(request.face,position,applied,true) ||
        !aligned(applied,*axis,.965f) || !request.sequence || !(request.gravity>=3 && request.gravity<=60))return Drop::none;
+    const bool guided=request.face.guide.on;
     const auto travel=subtract(request.face.point,position);
-    if(!(travel[1]<-.4f && travel[1]>-6 && along(travel,*axis)>.15f && along(travel,*axis)<5 &&
+    if(!(travel[1]<-.4f && travel[1]>(guided?-landing_pitch::greatest_drop:-6.f) && along(travel,*axis)>(guided?-.65f:.15f) &&
+         along(travel,*axis)<(guided?landing_pitch::greatest_travel:5.f) &&
          std::abs(lateral(travel,*axis))<.25f && std::abs(lateral(applied,*axis))<.25f))return Drop::none;
     const auto length=[](const Vec& v){return std::hypot(v[0],v[1],v[2]);};
     bool origin=false;
@@ -124,7 +126,7 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
         const auto& row=rows[j-1];const auto& f=row.frame;
         if(!f.valid || f.owner!=current.owner || f.owner_generation!=current.owner_generation ||
            !f.physics_step || f.air_departure!=current.air_departure || f.sampled_at!=row.at ||
-           row.at>current.sampled_at || current.sampled_at-row.at>900 ||
+           row.at>current.sampled_at || current.sampled_at-row.at>(guided?std::uint64_t{4000}:std::uint64_t{900}) ||
            (!step && f!=current) || (step && (step-f.physics_step!=1 || stamp<row.at || stamp-row.at>100)))
             return Drop::none;
         stamp=row.at;step=f.physics_step;
@@ -149,7 +151,7 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
         // hop some of the height the games give it (AC197 and AC198 acid3),
         // inside the same rise and travel caps as its planner.
         const bool energy=applied[1]<=3.2f && (request.face.guide.on?
-            applied[1]<=std::max(incoming[1],0.f)+2.801f && landing_pitch::horizontal(applied)<=4.61f:
+            applied[1]<=std::max(incoming[1],0.f)+2.801f && landing_pitch::horizontal(applied)<=landing_pitch::greatest_speed:
             length(applied)<=length(incoming) && length(subtract(applied,incoming))<=.65f*length(incoming) &&
                 applied[1]<=incoming[1]+.001f);
         // A flat Ollie unloads the front truck before air. Keep the same
@@ -172,8 +174,11 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
         if(!flat && unload && (!pop || f.mode!=unload->mode ||
            f.selection_generation!=unload->selection_generation ||
            unload->sampled_at-f.sampled_at>100))return Drop::none; // One late frame held this step for 72 ms.
+        // A guided drop may leave a roof above its ramp. The travel checks above
+        // bound the height (AC219: a roof 1.5 m over the lip was refused).
+        const float above=hit?hit->point[1]-request.face.point[1]:0;
         if(!hit || hit->normal[1]<.98f || row.contacts.publication==prior ||
-           !(std::abs(hit->point[1]-request.face.point[1])<1.2f))return Drop::none;
+           !(above>-1.2f && above<(guided?landing_pitch::greatest_drop:1.2f)))return Drop::none;
         surface=hit->surface_revision;prior=row.contacts.publication;
         if(++flat==2) {
             if(released)*released=unload && pop && f.selection_generation==unload->selection_generation;

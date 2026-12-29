@@ -1740,9 +1740,20 @@ void drop_authority_cases(){
                 request.face.guide={true,.70f,.24f,.12f,6.5f};
                 check(valid(),"a guided drop may restore a weak hop");
                 applied[1]=3.05f;check(!valid(),"guided rise is capped against the hop");
-                applied[1]=1;applied[2]=-4.7f;check(!valid(),"guided travel is capped");
+                applied[1]=1;applied[2]=-12;check(valid(),"a guided drop may travel fast");applied[2]=-15.1f;check(!valid(),"guided travel is capped");
                 applied={2,1,-3.3f};check(!valid(),"a guided drop still faces its lip");
                 request.face.guide={};hop=kept;applied=asked;
+            }
+            // AC219: the ground left behind may be a roof well above the ramp.
+            {
+                const auto kept=pop;const auto face=request.face;
+                for(const float roof:{.14f,1.1f,1.6f,2.5f,3.5f,4.3f}) {
+                    request.face=face;request.face.point[1]=7.54f-roof;
+                    check(valid()==(roof<1.2f),"an unguided drop stays near its deck");
+                    request.face.guide={true,.70f,.30f,.12f,6.5f};
+                    check(valid(),"a guided drop may leave a roof");
+                }
+                request.face=face;pop=kept;
             }
             pop[1].frame.selection_generation=6;
             check(pop_witness()==rd::Drop::static_deck && !released,"stale selector cannot grant release sweep");
@@ -3617,6 +3628,48 @@ void air_motion_cases() {
             check(program::queue_air_motion("flight",next,162).empty(),"a third start is allowed");late(600);
             check(!program::queue_air_motion("flight",next,162).empty(),"a fourth is not");
         }
+    }
+    // RT on the way up the ramp, and RT under a flip that is already playing.
+    for(unsigned fault=0;fault<14;++fault) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        program::cancel_all();fixture::reset_frame();fixture::observed.flip_id=-1;fixture::delivery={};
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        check(program::configure("flight",def,100).empty(),"early press configures");
+        const bool ground=fault<8;
+        auto& f=fixture::observed;
+        if(ground) {
+            f.airborne=false;f.state=fault==1?103:fault==2?504:100;f.mode=1;f.contacts=0xc000;--f.airborne_episode;
+        }
+        program::observe(0,neutral,100,true);fixture::step(110);
+        if(!ground && fault!=12)f.flip_id=fault==9?1:fault==10?16:5;
+        program::observe(0,trigger,120,true);
+        const auto edge=program::press("flight",17,0,false,120);
+        const auto held=edge?program::press("flight",17,edge->sequence,true,120):std::nullopt;
+        check(held && held->claimed,"an early or trick press is claimed");if(!held)continue;
+        std::uint64_t now=120;
+        if(ground) {
+            now=fault==3?120+transfer_guide::early_press_ms+60:200;
+            ++f.airborne_episode;if(fault==4)++f.airborne_episode;if(fault==5)++f.air_departure;
+            f.airborne=true;f.state=201;f.mode=2;f.contacts=0;f.airborne_started_known=fault!=6;
+            f.airborne_started_at=now;
+            fixture::step(now);program::observe(0,trigger,now,true);
+        }
+        request.binding=*program::binding("flight",now);request.sequence=edge->sequence;request.step=f.physics_step;
+        request.valid_until=std::min(edge->at+transfer_guide::press_window_ms,now+100);
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=fault!=7 && fault!=11;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+        const auto why=program::queue_air_motion("flight",request,now);
+        const bool good=fault<2 || fault==8 || fault==12 || fault==13;
+        check(why.empty()==good,"a guided start takes a press from the ramp or under a flip");
+        if(why.empty()!=good)std::cerr<<"fault "<<fault<<": "<<why<<"\n";
+        if(!good || !why.empty())continue;
+        if(fault==13)f.flip_id=-1; // It ends between the request and the write.
+        program::execute_air_motion(3,now+5,[](const program::AirMotionExecution& e,std::array<float,3>& applied)noexcept {
+            ++air_writer_calls;applied=e.request.velocity;return true;
+        });
+        check(program::air_motion_receipt("flight")->state==program::AirMotionReceipt::State::submitted && air_writer_calls==1 &&
+            program::landing_pitch_armed(5),"and flies it");
     }
     // AC202 acidcombo1 and 2: X in a guided flight. The launch is over, so the
     // game's own airborne gesture plays the flip, and the guide keeps steering
