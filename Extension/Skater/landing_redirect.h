@@ -21,7 +21,7 @@ inline std::optional<Vec> direction(const Face& face) noexcept {
     const auto& n=face.normal;
     if(!(face.gravity>=3 && face.gravity<=60) || !face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
        !landing_pitch::known(face.point) || !unit(n) ||
-       (face.lip?(n[1]<-.01f || n[1]>=.12f):(n[1]<.12f || n[1]>.35f)))return {};
+       (face.lip?(n[1]<-.01f || n[1]>=landing_pitch::lean(face)):(n[1]<.12f || n[1]>.35f)))return {};
     const float h=landing_pitch::horizontal(n);
     return Vec{n[0]/h,0,n[2]/h};
 }

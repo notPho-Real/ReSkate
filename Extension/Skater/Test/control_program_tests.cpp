@@ -3823,7 +3823,15 @@ void air_motion_cases() {
         if(test==6)fixture::observed.flip_id=-1;
         pad=neutral;step(315);
         check(trace.spin==0 && trace.spun==(test!=0 && test!=3 && test!=5),"letting go stops the spin, not the memory of it");
-        program::cancel_all();
+        // Only a real grab that is still held is one at touchdown.
+        namespace grab=skater_actions::grabs;
+        pad.buttons=0x2000;step(348);
+        check(!trace.grab,"a press that grabbed nothing is no grab");
+        grab::withdrawing=true;step(381);
+        check(trace.grab,"the guide is told of a held grab");
+        pad=neutral;step(414);
+        check(!trace.grab,"a grab let go in time is over, whatever the game's flag says");
+        grab::withdrawing=false;program::cancel_all();
     }
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.

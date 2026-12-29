@@ -38,12 +38,16 @@ inline float along(const Vec& v,const Vec& n) noexcept {return v[0]*n[0]+v[2]*n[
 inline bool known(const Vec& v) noexcept {
     return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
 }
+// The most a lip may lean back, as the height of its normal. The game's medium
+// quarterpipe has .1305 just under its lip and was refused (AC224), and other
+// maps bring their own. Only a guide turns to the wall's real slope: 75 degrees.
+inline float lean(const Face& face) noexcept {return face.guide.on?.26f:.12f;}
 inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launching) noexcept {
     const auto& n=face.normal;
     if(!(face.gravity>=3 && face.gravity<=60) || !face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||
        !known(p) || !known(v) ||
        !known(face.point) || !known(n) ||
-       (face.lip?(n[1]<-.01f || n[1]>=.12f):(n[1]<.12f || n[1]>.86f)) ||
+       (face.lip?(n[1]<-.01f || n[1]>=lean(face)):(n[1]<.12f || n[1]>.86f)) ||
        std::abs(along(n,n)+n[1]*n[1]-1)>.001f)return false;
     const Vec offset{face.point[0]-p[0],0,face.point[2]-p[2]};
     const float h=horizontal(n),speed=horizontal(v),height=p[1]-face.point[1];

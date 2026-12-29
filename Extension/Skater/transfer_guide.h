@@ -44,7 +44,7 @@ struct Section {
 inline bool section(const Face& face,const Vec& p,Section& out) noexcept {
     const float h=landing_pitch::horizontal(face.normal);
     if(!face.guide.on || !face.guide.valid() || !face.lip || !landing_pitch::known(face.point) ||
-       !landing_pitch::known(face.normal) || !landing_pitch::known(p) || !(h>.99f && h<1.01f) ||
+       !landing_pitch::known(face.normal) || !landing_pitch::known(p) || !(h>.96f && h<1.01f) ||
        !(face.gravity>=3 && face.gravity<=60))return false;
     out.axis={face.normal[0]/h,0,face.normal[2]/h};
     out.across=(p[0]-face.point[0])*out.axis[0]+(p[2]-face.point[2])*out.axis[2];
@@ -171,12 +171,13 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     const float lever=flipping?(state.lever>0?state.lever:face.guide.lever):measured(face,state,actual);
     const Matrix& from=state.owned?state.reference:actual;
     const float angle=pitch(state.flip?state.reference:from,n);
+    const float end=std::acos(std::max(face.normal[1],.0348995f));
     // Sideways speed from an angled launch would carry on to the ramp's end.
     // Only the verified point is known to have a wall below it.
     float across=now.across,speed=along,side=now.side,slide=launch[2]*n[0]-launch[0]*n[2];
     if(!first) {
         const float span=dt*static_cast<float>(steps);
-        const bool landing=time<=0 && angle>1.40f && now.height-lever*std::cos(angle)<-below;
+        const bool landing=time<=0 && angle>end-.136f && now.height-lever*std::cos(angle)<-below;
         const float wanted=landing?std::clamp((lever-state.across)/.10f,-press,0.f):
             std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,landing_pitch::greatest_speed);
         speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
@@ -190,7 +191,6 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     out.target[2]+=(across-now.across)*n[2]+(side-now.side)*n[0];
     // A board that has rolled past the launch wall has no safe way round.
     if(!(angle>-2.36f && angle<2.36f))return false;
-    const float end=std::acos(std::max(face.normal[1],.0348995f));
     const float s=std::sin(angle),c=std::cos(angle);
     const float facing=(from[8]*n[0]+from[10]*n[2])*c-from[9]*s;
     const float stance=facing<0?-1.f:1.f;
@@ -302,10 +302,10 @@ inline constexpr std::uint64_t longest_shield_ms=750;
 // A hard touchdown asks for its wipeout on the last step in the air, before the
 // first ground step can raise the shield (AC220 and AC221: 15.5 and 23.8 m/s).
 // A drop from a building onto a ramp is no fall, so cover the last steps too.
-// Neither a crooked board nor an unfinished flip gets this.
+// Neither a crooked board, an unfinished flip nor a held grab gets this.
 inline constexpr float brace=.10f;                   // Seconds before arrival.
-inline bool braced(const Step& step,bool flipping) noexcept {
-    return step.time<=brace && !step.bad && step.verdict>=0 && !flipping;
+inline bool braced(const Step& step,bool flipping,bool grabbing=false) noexcept {
+    return step.time<=brace && !step.bad && step.verdict>=0 && !flipping && !grabbing;
 }
 class LandingShield {
 public:

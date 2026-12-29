@@ -1640,7 +1640,7 @@ public:
         // Clearing the swept arc alone does not clear a requested wall.
         // Keep the cast accounting even when the last ray could not run.
         if(query.batch.state()==local_surface_scope::Clearance::State::clear &&
-           query.landing.outward && !query.landing.lip()) {
+           query.landing.outward && !query.landing.lip() && !query.landing.waiting()) {
             explain("wall",query.landing.refused,query.landing.met?query.landing.met->point:surface_probe::Vec{},
                 query.landing.met?query.landing.met->normal:surface_probe::Vec{});
             cancel_owned();return result;
@@ -1650,6 +1650,10 @@ public:
         result.ticket=query.ticket;result.count=query.count;
         result.completed=static_cast<unsigned>(query.batch.completed());
         result.state=query.batch.state()==local_surface_scope::Clearance::State::clear?State::clear:State::pending;
+        if(result.state==State::clear && query.landing.waiting()) {
+            // The wall counts as the last ray of the sweep until it is measured.
+            result.state=State::pending;result.completed=query.count-1;
+        }
         return result;
     }
     std::optional<control_program::AirMotionReceipt> input_air_motion(std::string_view plugin,
@@ -1678,7 +1682,8 @@ public:
         }
         if(request.operation!=Operation::submit || !clearance_ || clearance_->plugin!=plugin ||
            clearance_->ticket!=request.ticket || clearance_->binding!=*binding ||
-           now>=clearance_->deadline || clearance_->batch.state()!=local_surface_scope::Clearance::State::clear)
+           now>=clearance_->deadline || clearance_->batch.state()!=local_surface_scope::Clearance::State::clear ||
+           clearance_->landing.waiting())
             return std::nullopt;
         auto& query=*clearance_;
         // A completed batch still revalidates its world/exclusion lifetime and

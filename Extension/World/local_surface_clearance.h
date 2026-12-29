@@ -55,6 +55,8 @@ struct LandingProbe {
         }
         outward=surface_probe::Vec{x,0,z};
     }
+    // The sweep is clear, but no ray was left to measure the wall with.
+    bool waiting() const noexcept {return outward && hint;}
     // Intent comes from the caller even if the last strip was truncated
     // or reordered. A plain landing hint may still request the vertical ray.
     bool prepare(bool require_lip,unsigned count,const std::array<surface_probe::Segment,3>& tail) noexcept {
@@ -62,7 +64,8 @@ struct LandingProbe {
         if(count>=45)corridor(tail);
         return !require_lip || outward.has_value();
     }
-    bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<.12f;}
+    // The motion's own checks still hold an unguided move to a steeper wall.
+    bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<.26f;}
     void sample(const Api& api,const Context& context,body_query::Budget& budget,unsigned& rays) noexcept {
         if(!hint || !rays || !budget.remaining() || !api.static_world_owner)return;
         const auto p=*hint;
@@ -113,12 +116,13 @@ inline bool advance_clearance(const skater_control::Frame& original,Clearance& b
     Request request{batch,budget,rays_remaining,landing,trace};
     const bool accepted=visit(original,[](void* user,const Api& api,const Context& context) noexcept {
         auto& r=*static_cast<Request*>(user);
-        const bool pending=r.batch.state()==Clearance::State::pending;
         const auto state=r.batch.advance(api,context,r.budget,
             [](const Context& before,const Context& after,std::uint64_t now) noexcept {
                 return continues(before,after,now);
             },r.trace,&r.rays);
-        if(pending && state==Clearance::State::clear && r.landing)
+        // Once only: the probe forgets its hint when it runs. A sweep that used
+        // the last ray leaves the wall for the next step.
+        if(state==Clearance::State::clear && r.landing)
             r.landing->sample(api,context,r.budget,r.rays);
         return state==Clearance::State::pending || state==Clearance::State::clear;
     },&request);

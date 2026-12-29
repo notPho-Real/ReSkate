@@ -373,6 +373,7 @@ struct PitchTrace {
     float spin{}; // The rider's own turn in a guided flight: 1 is full left.
     bool spun{};  // It turned at some point of this flight, a flip included.
     bool flip{};  // A flip is playing: it turns the board on top of the guide.
+    bool grab{};  // The grab button is down and the hand is on the board.
 };
 bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,

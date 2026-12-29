@@ -18,7 +18,9 @@ struct Flight { float clearance{9},across{},angle{},drift{},rate{},height{},seco
 // reference, as in AC129. Corner is the receiving lip with its deck behind.
 // A 3.15 m quarterpipe leaves the vertical plane as it falls. Wheels sit .09 off the deck.
 // Recorded: .14 out met it .7 down and rode away; .20 out met it 1.3 down and fell.
-static float curve(float down){constexpr float r=3.15f;return down<r?r-std::sqrt(r*r-down*down):r;}
+// `leaned`: how far that wall already leans back at its lip.
+static float leaned=0;
+static float curve(float down){constexpr float r=3.15f;const float top=leaned*r,out=std::sqrt(r*r-top*top);down+=top;return down<r?out-std::sqrt(r*r-down*down):out;}
 static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30,float reach=0,float floor=-.10f){
     const g::Vec n{0,0,-1};g::State s{};auto actual=g::pose(n,angle,stance);Flight r{};
     for(int i=0;i<200;++i){
@@ -328,10 +330,28 @@ static int run(){
         check(flown.ok && flown.clearance>.03f,"a huge drop clears the lip");
         check(std::abs(flown.angle-1.5359f)<.06f && flown.across<.75f,"a huge drop rides down the wall");
     }
+    // The game's medium quarterpipe leans back .1305 at the lip. So do maps' own.
+    for(const float lean:{.1305f,.19f,.25f})for(float stance:{1.f,-1.f})for(const float high:{.9f,1.6f,3.f,9.f}) {
+        auto face=wall(2.25f);face.normal={0,lean,-std::sqrt(1-lean*lean)};face.guide.gap=.30f;
+        const float travel=.8f+.25f*high,seconds=std::sqrt(2*high/9.81f)+.2f,end=std::acos(lean);
+        leaned=lean;
+        const auto a=fly(face,{145.8f,2.25f+high+.7f,-102.28f+travel},{0,1.5f,-(travel+.7f)/seconds},0,stance,.70f,1,1.f/30,.2f,-2.5f);
+        leaned=0;
+        check(a.ok && a.clearance>.03f,"a leaning wall is cleared at the lip");
+        check(std::abs(a.angle-end)<.06f && a.across<1.1f,"a leaning wall is ridden at its own slope");
+        if(stance>0)std::printf("lean %.2f high %.1f: clear %.2f across %.2f contact %.2f below, angle %.1f\n",lean,high,a.clearance,a.across,-a.height,a.angle*57.3f);
+        auto known=face;known.owner.value=5;known.shape.world=1;known.shape.index=1;
+        const g::Vec wheel{145.8f,3.45f,-101.28f},moving{0,1,-2};
+        check(landing_pitch::approaching(known,wheel,moving,true),"a guided lip may lean");
+        known.guide.on=false;check(!landing_pitch::approaching(known,wheel,moving,true),"an unguided one may not");
+        known.guide.on=true;known.normal={0,.30f,-std::sqrt(1-.09f)};
+        check(!landing_pitch::approaching(known,wheel,moving,true),"a bank is no lip");
+    }
     {
         g::Step last{};last.time=.05f;
         check(g::braced(last,false),"a straight board is covered just before it lands");
         check(!g::braced(last,true),"an unfinished flip is not");
+        check(!g::braced(last,false,true),"a held grab is not");
         last.bad=true;check(!g::braced(last,false),"a crooked board is not");
         last.bad=false;last.verdict=-1;check(!g::braced(last,false),"a board judged crooked is not");
         last.verdict=0;last.time=.5f;check(!g::braced(last,false),"nor is the middle of a flight");

@@ -556,7 +556,7 @@ void generic_patch_checks() {
             return !fixture.no_context && scope.world_generation==fixture.live.world_generation;
         };
         const float x=fault==1?.6f:0.f,z=fault==1?-.8f:-1.f;
-        const float up=fault==1?.049f:fault==2?.147f:fault==11?-.05f:0.f;
+        const float up=fault==1?.049f:fault==2?.30f:fault==11?-.05f:0.f;
         const float h=std::sqrt(1-up*up);
         f.wall_normal={x*h,up,z*h};f.wall_point={5,3.1f,7};
         local_surface_scope::LandingProbe probe;
@@ -592,6 +592,16 @@ void generic_patch_checks() {
             "the measured horizontal face needs an aligned original static normal and current budget");
         if(fault<3)check(!rays && budget.used==64 && f.calls==1 &&
             std::abs(probe.face.point[1]-3.10f)<.001f,"a single final ray measures exactly the requested height");
+        check(probe.waiting()==(fault>12),"only a spent budget leaves the wall for the next step");
+        if(fault>12) {
+            // Long falls: the sweep used the step's last ray (AC224).
+            body_query::Budget next{63u};
+            unsigned more=1;
+            probe.sample(api,c,next,more);
+            check(probe.lip() && !probe.waiting() && !more && next.used==64,"the next step measures the wall it waited for");
+            more=1;probe.sample(api,c,next,more);
+            check(more==1,"a measured wall is not cast again");
+        }
         check(f.calls==f.pops && f.calls==f.frees,"horizontal measurement releases every native result");
     }
     for(float extent:{.2f,24.f*.0254f,1.1f})for(unsigned fault=0;fault<8;++fault) {

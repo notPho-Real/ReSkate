@@ -3356,6 +3356,7 @@ struct GuidedLanding {
     landing_pitch::Matrix reference{};
     unsigned targets{};
     bool bad{}; // The rider left the board across the ramp.
+    bool grab{}; // The rider still held a grab.
 };
 GuidedLanding& guided_landing() {static GuidedLanding value;return value;}
 std::atomic<std::uintptr_t> guided_landing_rig{};
@@ -3618,8 +3619,8 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         }
         if(guided) {
             guided_state.owned=true;
-            guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad};
-            if(transfer_guide::braced(guided_step,flipping))transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
+            guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad,drive.trace->grab};
+            if(transfer_guide::braced(guided_step,flipping,drive.trace->grab))transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
             guided_landing_rig.store(key.rig,std::memory_order_release);
         }
         driven_sweep=preparing_sweep;
@@ -3949,10 +3950,10 @@ void guided_ground_target(std::uintptr_t rig,float seconds) noexcept {
         const auto bodies=debug_noclip_bodies(owner.base,ticket.client,ticket.entity);
         source_require(bodies.core==owner.core && bodies.rig_wrapper==rig && bodies.context==owner.context &&
             !bodies.offboard && !bodies.wipeout,"bodies");
-        // Across the ramp: the game's own wipeout, and none of our protection.
-        if(ticket.bad) {
+        // Across the ramp, or a grab never let go: the game's own wipeout, and none of our protection.
+        if(ticket.bad || ticket.grab) {
             no_bail_request_wipeout(1.5f);
-            finish("angle");
+            finish(ticket.bad?"angle":"grab");
             return;
         }
         SourceReader reader;

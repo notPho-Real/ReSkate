@@ -3567,6 +3567,13 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
 namespace {
 // The same buttons and stick that spin an ordinary flight. The stick also picks
 // tricks, so it turns the board only once it has been held to one side.
+// Landing with the grab still held is a wipeout, by choice. The game
+// keeps its own grab flag up for a few steps after B is let go, so the button
+// decides, and the flag only tells a grab from a press that did nothing.
+bool guided_grab(std::uint64_t now) noexcept {
+    return captured.known && now>=captured.at && now-captured.at<input::PadOutputs::lifetime_ms &&
+        (captured.pad.buttons&0x2000u) && grabs::blocks_flip(rider);
+}
 float guided_spin(std::uint64_t now) noexcept {
     if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms) {
         spin_side=0;return 0;
@@ -3635,7 +3642,7 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
         if(trace){trace->spin=spin;trace->spun=spin_used;}
         const bool flipping=current.flip_id!=-1;
         if(flipping && skater_control::rail_pop_jump(current.flip_id))return false;
-        if(trace)trace->flip=flipping;
+        if(trace){trace->flip=flipping;trace->grab=guided_grab(now);}
         if(const auto reason=motion_authority_refusal(pitch_request.binding,0,current,owner,now,
                MotionCheck::guided_transfer,reserved_turn.sequence)) {
             if(trace)trace->reason=reason;
