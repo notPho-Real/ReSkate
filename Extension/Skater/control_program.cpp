@@ -3156,11 +3156,10 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
             !(definition.capture_triggers&(1u<<(request.control-16)))))
         return "motion input is not captured";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
-    // The guide steers under our own flip. Only the launch's pop has to be
-    // retired before a drop, by its own checks.
-    const bool under_flip=request.face.guide.on && guided_air(observed.action) &&
-        (air_gesture || observed.action.flip_id!=-1);
-    const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() && !under_flip &&
+    // A guide steers from the live pose, under a flip or while the launch's own
+    // pop still plays. It needs this flight and a checked wall, no launch profile.
+    const bool guided=request.face.guide.on && guided_air(observed.action);
+    const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() && !guided &&
         request.control==17 && request.face.lip && request.redirect_clear;
     const auto check=(boundary==MotionBoundary::preparation || drop)?MotionCheck::pop_submission:
         request.face.guide.on?MotionCheck::guided_transfer:MotionCheck::exclusive;
@@ -3169,7 +3168,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     for(const auto& candidate:physics_history.events())
         if(candidate.frame.physics_step==request.step) {source=&candidate;break;}
     if(!source || !source->motion.known || !source->motion.root_known ||
-       !(under_flip?guided_air(source->frame) && same_transfer(source->frame,observed.action):
+       !(guided?guided_air(source->frame) && same_transfer(source->frame,observed.action):
          same_air_motion(source->frame,observed.action,boundary==MotionBoundary::velocity && request.control==17)) || now<source->at ||
        request.valid_until<source->at || request.valid_until-source->at>150)
         return "original motion observation is unavailable";
@@ -3200,9 +3199,14 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     if(boundary==MotionBoundary::velocity && request.limits.elapsed==0 &&
        copied.step!=observed.action.physics_step)return "same-step motion source expired";
     // A claim, authority read or unchecked velocity request never retires a pop.
-    if(gesture_owns_motion() && !under_flip && (check!=MotionCheck::pop_submission ||
-       (drop && !checked_ollie_drop(request,*source,observed.action)) ||
-       !handoff_pop(request,observed.action,now,drop)))return "native gesture still owns motion";
+    // Retire a finished one for a guide as well, so that a flip may follow, but
+    // never refuse the guide for it (AC227 acid2: five steps, then a fall).
+    if(gesture_owns_motion()) {
+        const bool retired=(guided || (check==MotionCheck::pop_submission &&
+            (!drop || checked_ollie_drop(request,*source,observed.action)))) &&
+            handoff_pop(request,observed.action,now,guided || drop);
+        if(!retired && !guided)return "native gesture still owns motion";
+    }
     pitch_rig.store(0,std::memory_order_release);
     air_motion={source->frame,copied,request};motion_boundary=boundary;rollout_available=false;
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -5435,6 +5439,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     else {actor::cancel(ticket);ticket=0;}
 }
 namespace {
+// A read that never matched the live action and was then overtaken by a step
+// emits nothing. It still cannot end the turn that the newer step confirmed.
+bool uncorrelated_turn_poll() noexcept {
+    return balance && captured.known && !captured.origin.valid && balance->overtaken(captured_binding,physical_at);
+}
 // Observe and delivery take separate locks. Validate the actual packet
 // before remapping, then recheck current support and expiry at delivery.
 bool interrupted_push_delivery(bool same_packet) noexcept {
@@ -5513,7 +5522,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         if((!balance_until || physical_at>=balance_until) && !support_turn_until)balance->stop();
     }
     if(balance && !gesture_playback.busy() && !pending_decision.active &&
-       !(superseded_throw_poll() && !balance_conflict() && actor::permits_gesture(session,rider))) {
+       !((superseded_throw_poll() || uncorrelated_turn_poll()) && !balance_conflict() &&
+         actor::permits_gesture(session,rider))) {
         const auto receipt=balance->receipt(physical_at);
         const bool held=captured.controls.direction &&
             program->definition.axis_projection &&

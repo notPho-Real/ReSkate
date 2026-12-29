@@ -40,6 +40,15 @@ inline bool corridor(const Face& face,const std::array<surface_probe::Segment,3>
     }
     return true;
 }
+// The guide decides how far a wall may lean, so the request carries it before its
+// corridor is judged. The other way round refused every leaning ramp (AC229).
+template<class Request>
+void receive(Request& request,const Face& wall,const decltype(Face::guide)& guide,
+        const std::array<surface_probe::Segment,3>& tail) noexcept {
+    request.face=wall;
+    request.face.guide=guide;
+    request.redirect_clear=corridor(request.face,tail);
+}
 // Walk back from the submitted flight into its immediate launch. Require
 // two distinct static, rising wheel publications with changing incline
 // and a steep lip facing the receiver. A free jump or stall is ineligible.
@@ -160,8 +169,11 @@ Drop dropped(const Rows& rows,const skater_control::Frame& current,const skater_
         const bool pop=f.state==103 && f.mode<=2 && f.flip_known && f.flip_id==1 &&
             (f.contacts==0xc000 || f.contacts==0x4000 || f.contacts==0x8000) &&
             !(f.stance_and_push&0x40u);
+        // The guide drops any sideways speed, so a slanted exit counts up to 49
+        // degrees, past the planner's 45. AC227 acid2 left at 15 and was turned
+        // away at 36 for five steps while its Ollie was still finishing.
         if(initialized || !(landing_rollout::riding(f)||pop) || !row.motion.known || !row.motion.root_known ||
-           !aligned(incoming,*axis,.92f) || landing_pitch::horizontal(incoming)<1 ||
+           !aligned(incoming,*axis,guided?.65f:.92f) || landing_pitch::horizontal(incoming)<1 ||
            !energy)return Drop::none;
         const auto* hit=landing_rollout::wheel(row,*axis,true,false,surface);
         if(!hit && !flat && !unload && pop && f.selection_generation &&

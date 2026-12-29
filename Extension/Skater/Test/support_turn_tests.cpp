@@ -94,6 +94,45 @@ int main() {
         }
     }
 
+    // Reading a controller packet and delivering it take separate locks, so
+    // one physics step can fall between them (Deck AC231). The packet then
+    // carries the step before the last one published, or the publication is
+    // stamped before the packet. Neither one is a gap in the turn.
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})for(int order=0;order<5;++order)for(unsigned hit=1;hit<=hz/2;++hit) {
+        Native native;native.hz=hz;
+        BalanceExecution execution({1200,700,500},{1500,150});
+        const std::uint64_t start=1000,gap=1000/hz;
+        auto frame=native.step(start);
+        check(execution.start_support_turn(frame,RevertSide::backside,7,start,start),"supported turn starts");
+        check(execution.request(frame,direction,start+1,9,start+1,8),"Manual waits for the turn");
+        const auto deliver=[&](const Frame& f,std::uint64_t at) {
+            const auto output=execution.output(f,at,true,false,false);
+            const auto turn=execution.turn_output(f,at,true);
+            execution.delivered(f,at,output,0,turn.owns_sticks?turn.right_y:output.y);
+            return output.owns_stick || turn.owns_sticks;
+        };
+        const auto entry=hz/6,finish=hz/2;
+        bool lost=false;
+        for(unsigned i=1;i<=finish && !lost;++i) {
+            const auto at=start+i*gap,poll=at-3;
+            const auto prior=frame;
+            const auto next=native.step(at,i<entry || i==finish?100:101);
+            if(i!=hit || !order) {check(deliver(prior,poll),"turn is delivered");execution.observe(next);}
+            else if(order==1) {execution.observe(next);check(deliver(prior,poll),"late packet keeps the turn");}
+            else if(order==2) {check(deliver(prior,at+2),"packet after the stamp");execution.observe(next);}
+            else if(order==3) {
+                execution.observe(next);auto other=prior;++other.owner_generation;(void)deliver(other,poll);lost=true;
+            } else {
+                execution.observe(next);(void)deliver(prior,prior.sampled_at+151);lost=true;
+            }
+            frame=next;
+        }
+        const auto row=execution.receipt(frame.sampled_at);
+        check(lost?!row.pending && !execution.support_turn_active():
+            row.pending && row.input_sequence==9 && execution.support_turn_active(),
+            lost?"another rider or an old packet still ends the turn":"Manual survives the turn");
+    }
+
     // Change-only Deck observations: Nose landed through 196 ms of 101
     // (one truck, both, then one), Manual through 299 ms in switch. Fill the
     // intervals with consecutive physics samples, not one long stale read.

@@ -160,6 +160,11 @@ public:
     }
     bool balance_turn_active() const noexcept {return turn_link_.direction!=0;}
     bool support_turn_active() const noexcept {return support_sequence_!=0;}
+    // A step was published after this packet was read. The turn outlives it.
+    bool overtaken(const Frame& frame,std::uint64_t now) const noexcept {
+        return support_sequence_ && support_last_.valid && frame.physics_step<support_last_.physics_step &&
+            same_owner(frame) && fresh(frame,now);
+    }
     bool needs_motion() const noexcept {return busy() || episode_.grounded();}
     bool busy() const noexcept {return pending_ || input_.busy();}
     bool established() const noexcept {return episode_.established();}
@@ -380,6 +385,13 @@ private:
         // Only the identical already-consumed frame is idempotent here; this
         // cannot renew its timestamp or excuse a backward controller clock.
         if(publication && now<support_polled_at_ && frame==support_last_)return;
+        // Reading and delivering a controller packet take separate locks. A step
+        // published in between leaves the packet one frame behind, which adds
+        // nothing and breaks nothing. A new step can also be stamped before the
+        // packet that beat it here, so judge it by the later clock.
+        if(!publication && overtaken(frame,now))return;
+        if(publication && now<support_polled_at_ && frame.physics_step>support_last_.physics_step)
+            now=support_polled_at_;
         support_ready_=support_preparation_.observe(ControlObservation::from_frame(frame),now);
         if(!support_preparation_.started_at()) {if(pending_)stop();else cancel_support_turn();return;}
         support_last_=frame;support_polled_at_=now;

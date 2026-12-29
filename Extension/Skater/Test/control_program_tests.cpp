@@ -1212,6 +1212,15 @@ void lip_wheel_cases() {
         tail[i]={{x,4.65f,-.12f},{x,3.17f,-.12f}};
     }
     check(redirect::corridor(face,tail),"horizontal static lip witness with terminal clearance");
+    // AC229: every medium quarterpipe was refused, because its corridor was judged
+    // before the request carried the guide. Build the request as the host does.
+    for(const float leaned:{0.f,.1305f,.25f,.30f})for(const bool on:{false,true}) {
+        auto wall=face;wall.normal={0,leaned,-std::sqrt(1-leaned*leaned)};
+        control_program::AirMotionRequest made{};
+        redirect::receive(made,wall,{on,.70f,.30f,.12f,6.5f},tail);
+        check(made.face.lip && made.face.guide.on==on && made.face.normal==wall.normal &&
+            made.redirect_clear==(leaned<(on?.26f:.12f)),"a guided request may take a leaning wall");
+    }
     for(unsigned i=0;i<7;++i) {
         auto changed=face;auto rays=tail;
         switch(i) {
@@ -1742,7 +1751,18 @@ void drop_authority_cases(){
                 applied[1]=3.05f;check(!valid(),"guided rise is capped against the hop");
                 applied[1]=1;applied[2]=-12;check(valid(),"a guided drop may travel fast");applied[2]=-15.1f;check(!valid(),"guided travel is capped");
                 applied={2,1,-3.3f};check(!valid(),"a guided drop still faces its lip");
-                request.face.guide={};hop=kept;applied=asked;
+                // AC227 acid2, both ways: 40, 35 and 25 degrees off the ramp's line.
+                applied={0,1.0178f,-3.0357f};
+                for(const float way:{1.f,-1.f}) {
+                    for(const auto& slant:{std::array<float,3>{1.37f,1.02f,-1.63f},{1.36f,.9f,-1.9f},{1.14f,-.53f,-2.6f}}) {
+                        hop={way*slant[0],slant[1],slant[2]};
+                        check(valid(),"a guided drop may leave its deck at a slant");
+                    }
+                    hop={way*2.6f,1,-1.5f};check(!valid(),"a drop along the lip is not a drop onto it");
+                }
+                request.face.guide={};
+                hop={1.37f,1.02f,-1.63f};check(!valid(),"an unguided drop still leaves straight");
+                hop=kept;applied=asked;
             }
             // AC219: the ground left behind may be a roof well above the ramp.
             {
@@ -3836,13 +3856,14 @@ void air_motion_cases() {
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
     // A flip turns the board on top; only the launch's own pop is waited for.
-    for(unsigned fault=0;fault<15;++fault) {
+    for(const float leaned:{0.f,.1305f,.25f})for(unsigned fault=0;fault<15;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
         request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
         request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
         if(fault==1)request.redirect_clear=false;
         if(fault==2)request.face.lip=false;
+        request.face.normal={.6f*std::sqrt(1-leaned*leaned),leaned,.8f*std::sqrt(1-leaned*leaned)};
         if(fault==3)request.face.guide.lever=2;
         const auto refused=program::queue_air_motion("flight",request,120);
         if(fault>=1 && fault<=3) {
@@ -4284,13 +4305,17 @@ void rolling_ollie_drop_cases() {
     const auto saved=fixture::catalog;
     enum Fault {on_selector,on_idle,flick_live,duplicate_support,dynamic_surface,no_pop,selected,
         no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,new_press,conflict,left_trigger,release_step,release_late,release_skip,release_direct,stale_direct};
-    for(unsigned hz:{30u,60u,120u})for(auto fault:{on_selector,on_idle,flick_live,duplicate_support,
+    // Guided: the launch's record and the end of its flick no longer matter.
+    for(const bool steered:{false,true})for(unsigned hz:{30u,60u,120u})for(auto fault:{on_selector,on_idle,flick_live,duplicate_support,
         dynamic_surface,no_pop,selected,no_corridor,no_lip,boost,other_press,expired,nollie,kickflip,
         new_press,conflict,left_trigger,release_step,release_late,release_skip,release_direct,stale_direct}) {
         const bool direct=fault==release_direct || fault==stale_direct;
         const bool unloading=fault==release_step || fault==release_late || fault==release_skip || direct;
         if(unloading && hz!=30)continue;
-        const bool allowed=fault==on_selector || fault==on_idle || (unloading && !direct) || fault==release_direct;
+        if(steered && (unloading || fault==new_press || fault==boost || fault==kickflip))continue;
+        const bool launched=fault==on_selector || fault==on_idle || (unloading && !direct) || fault==release_direct;
+        const bool loose=steered && (fault==flick_live || fault==duplicate_support || fault==dynamic_surface || fault==no_pop || fault==nollie);
+        const bool allowed=launched || loose;
         program::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
         fixture::motion_available=true;fixture::publication_available=false;
@@ -4362,6 +4387,7 @@ void rolling_ollie_drop_cases() {
                 velocity.velocity[1]=3.53f-1.5f;
             } else velocity.velocity[1]=3.53f-velocity.limits.velocity;
         }
+        if(steered)velocity.face.guide={true,.70f,.30f,.12f,6.5f};
         if(fault==no_lip)velocity.face.lip=false;
         if(fault==boost)velocity.velocity[1]=5;
         if(fault==other_press)++velocity.sequence;
@@ -4379,7 +4405,10 @@ void rolling_ollie_drop_cases() {
                 "a stale direct plan cannot retire the Ollie or queue a writer");
             continue;
         }
-        check(error.empty()==allowed && program::status("drop")->gesture.phase==(allowed?Phase::delivered:prior),
+        // A flick that still plays goes on by itself under the guide.
+        const bool plays=!allowed || fault==flick_live;
+        if(error.empty()!=allowed)std::cerr<<"steered "<<steered<<" fault "<<fault<<": "<<error<<"\n";
+        check(error.empty()==allowed && program::status("drop")->gesture.phase==(plays?prior:Phase::delivered),
             "only a completed checked Ollie drop may retire neutral");
         air_writer_calls=0;
         const auto write=+[](const program::AirMotionExecution& e,std::array<float,3>& out)noexcept{
@@ -7433,6 +7462,9 @@ void turn_throw_cases(){
         const bool allowed=scenario=="interleave" || scenario=="interleave_tied" ||
             scenario=="interleave_batch_pre" || scenario=="interleave_batch_post" ||
             scenario=="interleave_batch_three" || scenario=="interleave_batch_many" ||
+            // The truck lifts in the second step. The turn is still live, and
+            // a later matched read proves the same throw.
+            scenario=="interleave_batch_truck" ||
             scenario=="coherent" || scenario=="race" || scenario=="published" ||
             scenario=="one_poll" || scenario=="held" || scenario=="duplicate" ||
             scenario=="duplicate_loss" || scenario=="duplicate_twice" || scenario=="duplicate_100";
@@ -7440,6 +7472,78 @@ void turn_throw_cases(){
         check(st->requests==(allowed?2:1) && st->balance.pending==allowed && (st->balance.input_sequence!=0)==allowed,
             "admission mismatch");
         cp::release("test");
+    }
+    fixture::gesture_permitted=true;
+}
+// The step that beats a packet to delivery must not take the turn and its
+// waiting Manual with it (Deck AC231), at whichever step of the turn it falls.
+static void overtaken_turn_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    for(unsigned hz:{30u,60u,120u})for(bool nose:{false,true})for(bool matched:{true,false})
+    for(std::string_view fault:{"none","one","every","actor","conflict"}) {
+        const unsigned gap=1000/hz,steps=hz*3/5;
+        for(unsigned hit=hz/5;hit<steps;hit+=fault=="one"?1:steps) {
+            cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+            fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+            fixture::diagnostic_active=false;
+            auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+            def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+            auto& pair=def.rules[0].pattern;
+            pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;pair.required_tags=2;
+            pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+                        input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+            if(nose)std::swap(pair.steps[0],pair.steps[1]);
+            def.rules[0].action=nose?cp::Action::balance_front:cp::Action::balance_rear;
+            def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+            def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+            skater_control::State native;input::PadOutput pad{};
+            unsigned state=100;
+            auto publish=[&](unsigned at) {
+                skater_control::Sample sample{true,state,1};sample.words[1]=0xc000;
+                fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/hz);
+                if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,1.f/hz,false});
+            };
+            auto poll=[&](unsigned at,bool split,unsigned step_at) {
+                if(split && !matched) {
+                    fixture::diagnostic_active=true;fixture::diagnostic_sample={true,state,1};
+                    fixture::diagnostic_sample.words[1]=0x8000;
+                }
+                fixture::diagnostic_clock=at;
+                cp::observe(0,pad,at,true);
+                fixture::diagnostic_active=false;
+                if(split)publish(step_at);
+                if(split && fault=="actor")fixture::gesture_permitted=false;
+                auto packet=pad;cp::mask(0,packet);
+                fixture::gesture_permitted=true;
+                return packet;
+            };
+            publish(100);check(cp::configure("test",def,100).empty(),"config");(void)poll(101,false,0);
+            pad.right_trigger=255;(void)poll(103,false,0);
+            const auto edge=cp::press("test",17,0,false,103);
+            check(edge && cp::support_turn("test",{17,edge->sequence,240,skater_control::RevertSide::frontside},103).empty(),
+                "turn starts");
+            unsigned at=100;bool ended=false;
+            for(unsigned i=1;i<=steps && !ended;++i) {
+                const auto read=at+gap-3;at+=gap;
+                if(i==2)pad.right_trigger=0;
+                const int throw_y=nose?-29201:29198;
+                pad.left_y=static_cast<std::int16_t>(at>150 && at<=200?throw_y:at>235 && at<=290?-throw_y:-1);
+                const auto now_state=at<300?100u:101u;
+                const bool split=fault!="none" && i>=hz/5 && (fault=="every" || i==hit);
+                if(split && fault=="conflict")pad.right_trigger=255;
+                if(split) {
+                    state=now_state;(void)poll(read,true,at);
+                    ended=fault=="actor" || fault=="conflict";
+                } else {(void)poll(read,false,0);state=now_state;publish(at);}
+                pad.right_trigger=i<2?255:0;
+            }
+            const auto st=cp::status("test");
+            check(bool(st),"status");
+            if(st->balance.pending==ended)std::cerr<<hz<<' '<<nose<<' '<<matched<<' '<<fault<<' '<<hit<<'\n';
+            check(st->balance.pending!=ended,"only a real conflict ends the turn and its Manual");
+            cp::release("test");
+        }
     }
     fixture::gesture_permitted=true;
 }
@@ -7630,6 +7734,7 @@ void retired_rail_exit_cases() {
     }
 }
 int main(){
+    overtaken_turn_cases();
     interrupted_landing_cases();
     turn_throw_cases();
     landing_rt_cases();

@@ -1701,13 +1701,18 @@ public:
             query.frame.physics_step,query.deadline,request.velocity,request.gravity,
             request.limits,request.cancel_controls};
         const auto& face=query.landing.face;
-        native.face={face.point,face.normal,face.body,face.world_owner,query.landing.lip()};
-        native.redirect_clear=control_program::landing_redirect::corridor(native.face,query.tail);
-        native.face.guide=request.guide;
+        control_program::landing_redirect::receive(native,
+            {face.point,face.normal,face.body,face.world_owner,query.landing.lip()},request.guide,query.tail);
         // The terminal strips are an explicit request for a checked lip.
         // A spent ray budget or missing/changed wall must not silently
         // downgrade this motion to a free outward launch.
-        if(query.landing.outward && !(native.face.lip && native.redirect_clear))return std::nullopt;
+        if(query.landing.outward && !(native.face.lip && native.redirect_clear)) {
+            if(request.guide.on)
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE TRANSFER REFUSED: sequence={} step={} reason=wall lip={} corridor={} lean={}.",
+                    query.sequence,query.frame.physics_step,native.face.lip,native.redirect_clear,native.face.normal[1]);
+            return std::nullopt;
+        }
         if(const auto why=control_program::queue_air_motion(plugin,native,GetTickCount64());!why.empty()) {
             if(request.guide.on)
                 logging::log(logging::Level::info,logging::Channel::skater,
