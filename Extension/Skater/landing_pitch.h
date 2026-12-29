@@ -9,6 +9,9 @@ using surface_probe::Vec;
 using game::orientation_target::Matrix;
 // A guided transfer owns the rider's path and the board's pitch until contact.
 // The caller tunes it within these bounds; it grants no geometry or ownership.
+// An arcade drop: from the top of a building to a ramp down the street. These
+// only keep the numbers sane. The planner decides what can be reached.
+inline constexpr float greatest_drop=60.f,greatest_travel=30.f,greatest_fall=45.f,greatest_speed=15.f;
 struct Guide {
     bool on{};
     float lever{.70f};  // Board centre to native flight target, along board up.
@@ -65,7 +68,8 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     if(!(speed>(tangent?.20f:.5f) && along(v,n)>.88f*speed*h && across<.8f))return false;
     // A guide owns the travel, so the press may come at the lip or just past it.
     // Six Cavemans in AC210 were refused within .1 of it, a metre up.
-    if(launching)return height>=.4f && height<12 && distance>(face.guide.on?-.65f:.15f) && distance<12;
+    if(launching)return height>=.4f && height<(face.guide.on?greatest_drop:12) &&
+        distance>(face.guide.on?-.65f:.15f) && distance<(face.guide.on?greatest_travel:12);
     // Start the transition on approach to the apex. A late, short crossing
     // leaves too little drive time to turn the front truck before coping.
     if(face.lip)return height>-.44f && height<4 && across<.40f &&

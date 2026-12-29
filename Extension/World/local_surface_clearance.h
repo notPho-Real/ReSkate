@@ -30,6 +30,9 @@ struct LandingProbe {
     std::uint64_t deadline{};
     surface_probe::Hit face{};
     std::optional<surface_probe::Vec> outward{};
+    // Diagnostics only: what the wall ray met, whether or not it was accepted.
+    std::optional<surface_probe::Hit> met{};
+    const char* refused="";
     // The three terminal strips select a measurement direction only. The
     // sweep must clear before sampling, and the resulting normal must
     // independently agree with these strips before a native submission.
@@ -76,6 +79,8 @@ struct LandingProbe {
         } else {segment.start[1]+=.20f;segment.end[1]-=.20f;}
         surface_probe::CastBudget casts{budget,false,false,deadline};
         surface_probe::Exclusions exclusions{};
+        surface_probe::Trace trace{};
+        met.reset();refused="api";
         --rays;
         try {
             // Placement normally requests positions only. Verify measured
@@ -87,7 +92,8 @@ struct LandingProbe {
                    measured.surface.ray!=api.surface.ray || measured.surface.release!=api.surface.release ||
                    measured.surface.scope_allocator!=api.surface.scope_allocator)return;
             }
-            const auto hit=surface_probe::cast(measured,context,segment,exclusions,nullptr,nullptr,true,nullptr,&casts);
+            const auto hit=surface_probe::cast(measured,context,segment,exclusions,&trace,nullptr,true,nullptr,&casts);
+            met=hit;refused=hit?"surface":trace.reason;
             if(!hit || casts.expired || casts.exhausted || !hit->world_owner.value)return;
             if(outward) {
                 const auto& n=hit->normal;
@@ -102,16 +108,16 @@ struct LandingProbe {
 };
 inline bool advance_clearance(const skater_control::Frame& original,Clearance& batch,
                               body_query::Budget& budget,unsigned& rays_remaining,
-                              LandingProbe* landing=nullptr) noexcept {
-    struct Request {Clearance& batch;body_query::Budget& budget;unsigned& rays;LandingProbe* landing;};
-    Request request{batch,budget,rays_remaining,landing};
+                              LandingProbe* landing=nullptr,surface_probe::Trace* trace=nullptr) noexcept {
+    struct Request {Clearance& batch;body_query::Budget& budget;unsigned& rays;LandingProbe* landing;surface_probe::Trace* trace;};
+    Request request{batch,budget,rays_remaining,landing,trace};
     const bool accepted=visit(original,[](void* user,const Api& api,const Context& context) noexcept {
         auto& r=*static_cast<Request*>(user);
         const bool pending=r.batch.state()==Clearance::State::pending;
         const auto state=r.batch.advance(api,context,r.budget,
             [](const Context& before,const Context& after,std::uint64_t now) noexcept {
                 return continues(before,after,now);
-            },nullptr,&r.rays);
+            },r.trace,&r.rays);
         if(pending && state==Clearance::State::clear && r.landing)
             r.landing->sample(api,context,r.budget,r.rays);
         return state==Clearance::State::pending || state==Clearance::State::clear;

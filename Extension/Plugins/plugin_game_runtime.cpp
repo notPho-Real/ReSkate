@@ -1614,7 +1614,21 @@ public:
         }
         body_query::Budget budget{body_query::native_cast_limit-native_allowance};
         unsigned rays_remaining=ray_allowance;
-        const bool accepted=local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays_remaining,&query.landing);
+        surface_probe::Trace trace{};
+        const bool accepted=local_surface_scope::advance_clearance(query.frame,query.batch,budget,rays_remaining,&query.landing,&trace);
+        // Once for each press: name what refused a guided path. The plugin's own
+        // rays skip categories that this sweep counts, so it cannot tell.
+        const auto explain=[&](const char* stage,const char* reason,const surface_probe::Vec& at,const surface_probe::Vec& normal) noexcept {
+            if(query.control!=17 || explained_clearance_==query.sequence)return;
+            explained_clearance_=query.sequence;
+            try {
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE TRANSFER PATH: sequence={} stage={} reason={} ray={}/{} at={}/{}/{} normal={}/{}/{} entity={:x} from={}/{}/{} to={}/{}/{}.",
+                    query.sequence,stage,reason?reason:"",trace.ray,query.count,at[0],at[1],at[2],normal[0],normal[1],normal[2],trace.entity,
+                    trace.start[0],trace.start[1],trace.start[2],trace.end[0],trace.end[1],trace.end[2]);
+            } catch(...) {}
+        };
+        if(!accepted)explain("sweep",trace.reason,trace.point,{});
         result.native_casts=budget.used-(body_query::native_cast_limit-native_allowance);
         result.rays=ray_allowance-rays_remaining;
         // Reconfiguration, focus loss or owner replacement during a read revokes
@@ -1627,6 +1641,8 @@ public:
         // Keep the cast accounting even when the last ray could not run.
         if(query.batch.state()==local_surface_scope::Clearance::State::clear &&
            query.landing.outward && !query.landing.lip()) {
+            explain("wall",query.landing.refused,query.landing.met?query.landing.met->point:surface_probe::Vec{},
+                query.landing.met?query.landing.met->normal:surface_probe::Vec{});
             cancel_owned();return result;
         }
         if(query.batch.state()==local_surface_scope::Clearance::State::clear && query.landing.lip())
@@ -3331,6 +3347,7 @@ private:
     };
     std::optional<MotionReceipt> motion_receipt_,contact_receipt_;
     std::optional<ClearanceState> clearance_;
+    std::uint64_t explained_clearance_{};
     std::uint64_t next_clearance_{};
     std::uintptr_t base_;
     tricks::NativeScoreViewReader native_score_reader_;

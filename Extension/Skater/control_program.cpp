@@ -2935,6 +2935,22 @@ bool same_air_motion(const skater_control::Frame& before,const skater_control::F
         before.selection_object==after.selection_object && after.physics_step>=before.physics_step &&
         after.sampled_at>=before.sampled_at;
 }
+// A guided transfer may also start under a flip of ours. The launch's own pop is
+// left to finish by itself.
+bool guided_air(const skater_control::Frame& value) noexcept {
+    return value.valid && value.airborne && value.state==201 && !value.contacts && value.mode<=2 &&
+        !value.rail_family && value.flip_known && !skater_control::rail_pop_jump(value.flip_id);
+}
+// The press began this flight, or came on the ground just before it.
+bool guided_press(const Event& edge,const skater_control::Frame& current) noexcept {
+    const auto& origin=edge.origin;
+    if(origin.air_departure!=current.air_departure)return false;
+    if(origin.airborne)return origin.airborne_episode==current.airborne_episode;
+    return origin.airborne_episode!=UINT64_MAX && current.airborne_episode==origin.airborne_episode+1 &&
+        origin.state>=100 && origin.state<=103 && current.airborne_started_known &&
+        edge.at<=current.airborne_started_at &&
+        current.airborne_started_at-edge.at<=transfer_guide::early_press_ms;
+}
 // One continuous flight, whatever trick is selected during it.
 bool same_transfer(const skater_control::Frame& before,const skater_control::Frame& after) noexcept {
     return before.valid && after.valid && before.owner==after.owner &&
@@ -3046,7 +3062,9 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
         const NoBailSkater& owner,std::uint64_t now,MotionCheck check=MotionCheck::exclusive) noexcept {
     if(request.control>=18)return "invalid original motion control";
     if(now>=request.valid_until)return "original motion input expired";
-    if(!velocity_air(current,request.control==17 && (check==MotionCheck::exclusive || check==MotionCheck::guided_transfer)))return "native motion requires unselected flight";
+    const bool guided=request.control==17 && request.face.guide.on;
+    if(!(guided && check==MotionCheck::guided_transfer?guided_air(current):
+         velocity_air(current,request.control==17 && check==MotionCheck::exclusive)))return "native motion requires unselected flight";
     const bool approach=program && program->definition.rail_entry &&
         request.control==program->definition.rail_entry->control;
     if(approach && (check!=MotionCheck::exclusive || !owns_rail_approach(request,current,owner,now)))
@@ -3059,11 +3077,13 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
     if((!approach && original.owner!=1) || original.press.sequence!=request.sequence)
         return "original motion input claim changed";
     if(original.press.balance_episode || !original.press.origin.valid ||
-       !original.press.origin.airborne || original.press.origin.rail_family ||
+       original.press.origin.rail_family ||
        original.press.origin.owner!=current.owner ||
        original.press.origin.owner_generation!=current.owner_generation ||
-       original.press.origin.airborne_episode!=current.airborne_episode ||
-       original.press.origin.air_departure!=current.air_departure)
+       !(guided?guided_press(original.press,current):
+            original.press.origin.airborne &&
+            original.press.origin.airborne_episode==current.airborne_episode &&
+            original.press.origin.air_departure==current.air_departure))
         return "original motion input belongs to another native episode";
     if(original.press.origin.sampled_at>original.press.at ||
        original.press.at-original.press.origin.sampled_at>150 ||
@@ -3136,7 +3156,11 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
             !(definition.capture_triggers&(1u<<(request.control-16)))))
         return "motion input is not captured";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
-    const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() &&
+    // The guide steers under our own flip. Only the launch's pop has to be
+    // retired before a drop, by its own checks.
+    const bool under_flip=request.face.guide.on && guided_air(observed.action) &&
+        (air_gesture || observed.action.flip_id!=-1);
+    const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() && !under_flip &&
         request.control==17 && request.face.lip && request.redirect_clear;
     const auto check=(boundary==MotionBoundary::preparation || drop)?MotionCheck::pop_submission:
         request.face.guide.on?MotionCheck::guided_transfer:MotionCheck::exclusive;
@@ -3145,7 +3169,8 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     for(const auto& candidate:physics_history.events())
         if(candidate.frame.physics_step==request.step) {source=&candidate;break;}
     if(!source || !source->motion.known || !source->motion.root_known ||
-       !same_air_motion(source->frame,observed.action,boundary==MotionBoundary::velocity && request.control==17) || now<source->at ||
+       !(under_flip?guided_air(source->frame) && same_transfer(source->frame,observed.action):
+         same_air_motion(source->frame,observed.action,boundary==MotionBoundary::velocity && request.control==17)) || now<source->at ||
        request.valid_until<source->at || request.valid_until-source->at>150)
         return "original motion observation is unavailable";
     const body_motion::Sample copied{source->motion.root_position,source->motion.velocity,
@@ -3175,7 +3200,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     if(boundary==MotionBoundary::velocity && request.limits.elapsed==0 &&
        copied.step!=observed.action.physics_step)return "same-step motion source expired";
     // A claim, authority read or unchecked velocity request never retires a pop.
-    if(gesture_owns_motion() && (check!=MotionCheck::pop_submission ||
+    if(gesture_owns_motion() && !under_flip && (check!=MotionCheck::pop_submission ||
        (drop && !checked_ollie_drop(request,*source,observed.action)) ||
        !handoff_pop(request,observed.action,now,drop)))return "native gesture still owns motion";
     pitch_rig.store(0,std::memory_order_release);
@@ -3207,7 +3232,7 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
     if(!program || plugin!=owner || !contact_subscription || !rollout_available ||
        air_motion_pending.load(std::memory_order_relaxed) || !sequence || air_receipt.sequence!=sequence ||
        air_receipt.state!=AirMotionReceipt::State::submitted || now<air_receipt.at ||
-       now-air_receipt.at>3000 || now>UINT64_MAX-landing_rollout::duration(normal))return "no submitted flight";
+       now-air_receipt.at>8000 || now>UINT64_MAX-landing_rollout::duration(normal))return "no submitted flight";
     NoBailSkater current_owner{};
     const auto observed=frame(now,current_owner);
     const auto rows=physics_history.events();
@@ -3463,7 +3488,9 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     if(!writer)rejected="no_writer";
     else if(now>=pending.request.valid_until)rejected="deadline";
     else if(!air_motion_owner(pending.request,observed.action,owner,now))rejected="ownership";
-    else if(!same_air_motion(pending.frame,observed.action,pending.request.control==17))rejected="flight_changed";
+    // A flip pressed with RT, or one that ends here, is no other flight.
+    else if(!(pending.request.face.guide.on?guided_air(observed.action) && same_transfer(pending.frame,observed.action):
+              same_air_motion(pending.frame,observed.action,pending.request.control==17)))rejected="flight_changed";
     // The first swept leg of a released deck Ollie is at incoming
     // velocity. The source-step callback precedes that leg, even when
     // stock animation has already reconstructed a different wheel rate.

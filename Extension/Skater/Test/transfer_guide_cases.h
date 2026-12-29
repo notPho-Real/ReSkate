@@ -21,7 +21,7 @@ struct Flight { float clearance{9},across{},angle{},drift{},rate{},height{},seco
 static float curve(float down){constexpr float r=3.15f;return down<r?r-std::sqrt(r*r-down*down):r;}
 static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float stance,float lever,float bend=1,float dt=1.f/30,float reach=0,float floor=-.10f){
     const g::Vec n{0,0,-1};g::State s{};auto actual=g::pose(n,angle,stance);Flight r{};
-    for(int i=0;i<90;++i){
+    for(int i=0;i<200;++i){
         p[0]+=v[0]*dt;p[1]+=(v[1]-.5f*face.gravity*dt)*dt;p[2]+=v[2]*bend*dt;v[1]-=face.gravity*dt;
         g::Step out{};
         if(!g::advance(face,s,p,v,actual,dt,out)){r.ok=false;return r;}
@@ -313,6 +313,29 @@ static int run(){
         shield.drop();check(!shield.covers(7,3000),"a lost landing drops its shield");
         shield.raise(7,4,3010);check(shield.covers(7,3010)==4,"a later step of it can raise it again");
     }
+    // Arcade drops: off a building onto a ramp down the street, both stances.
+    for(float stance:{1.f,-1.f})for(float high:{5.f,10.f,20.f,30.f,45.f})for(float travel:{1.f,4.f,10.f,20.f})for(float late:{0.f,.5f})for(float dt:{1.f/30,1.f/60}){
+        auto face=wall(3.15f);face.guide.gap=.30f;
+        const float rise=2.2f-9.81f*late,start=high-(late>0?.12f:0.f);
+        const float seconds=(rise+std::sqrt(rise*rise+2*9.81f*start))/9.81f;
+        if((travel+.7f)/seconds>12)continue;
+        const g::Vec wheel{145.8f,3.05f+start,face.point[2]+travel},moving{0,rise,-(travel+.7f)/seconds};
+        auto known=face;known.owner.value=5;known.shape.world=1;known.shape.index=1;
+        check(landing_pitch::approaching(known,wheel,moving,true)==(moving[2]<-.5f),"a huge drop may start");
+        auto flown=fly(face,{wheel[0],wheel[1]+.7f,wheel[2]},moving,0,stance,.70f,1,dt,.2f,-2.5f);
+        if(stance>0 && late==0 && dt>.02f)std::printf("huge drop %.0f down %.0f out: clear %.2f, across %.2f, contact %.2f below lip, angle %.1f, tail %.2f, t %.2f\n",
+            high,travel,flown.clearance,flown.across,-flown.height,flown.angle*57.3f,flown.tail,flown.seconds);
+        check(flown.ok && flown.clearance>.03f,"a huge drop clears the lip");
+        check(std::abs(flown.angle-1.5359f)<.06f && flown.across<.75f,"a huge drop rides down the wall");
+    }
+    {
+        g::Step last{};last.time=.05f;
+        check(g::braced(last,false),"a straight board is covered just before it lands");
+        check(!g::braced(last,true),"an unfinished flip is not");
+        last.bad=true;check(!g::braced(last,false),"a crooked board is not");
+        last.bad=false;last.verdict=-1;check(!g::braced(last,false),"a board judged crooked is not");
+        last.verdict=0;last.time=.5f;check(!g::braced(last,false),"nor is the middle of a flight");
+    }
     {
         // The wipeout's own step off is refused with it, on that landing only.
         g::LandingShield shield;
@@ -321,6 +344,30 @@ static int run(){
         check(!shield.refuses_dismount(5,true,false) && !shield.refuses_dismount(5,false,true),"a wipeout alone arms nothing");
         check(shield.refuses_dismount(5,true,true) && shield.refuses_dismount(5,false,true),"both together are refused, and so is the step off left behind");
         check(!shield.refuses_dismount(6,false,true),"the next landing starts clean");
+    }
+    {
+        // The planned touchdown leans to the ramp, whatever the height, the climb
+        // and the step it is asked on. AC217 landed with the time .10 early to .15 late.
+        auto face=landing_pitch::Face{{146.2f,3.15f,-100},{0,.035f,.99939f}};
+        face.lip=true;face.gravity=9.81f;
+        for(const float turned:{0.f,.7f,2.1f,-1.4f}) {
+            face.normal={std::sin(turned)*.99939f,.035f,std::cos(turned)*.99939f};
+            for(const float high:{.4f,1.f,2.f,4.f,8.f})for(const float climb:{-3.f,0.f,2.f,6.f}) {
+                float h=high,v=climb,clock=.1f;g::Landing plan{};
+                const float dt=1/30.f;bool sane=true;
+                while(h>-g::touch) {
+                    sane=sane && g::landing(face,h,v,clock,plan) && plan.duration>clock+.02f;
+                    h+=v*dt-.5f*face.gravity*dt*dt;v-=face.gravity*dt;clock+=dt;
+                }
+                check(sane && std::abs(plan.duration-clock)<.07f,"the planned time ends with the flight");
+                check(std::abs(landing_pitch::along(plan.normal,plan.normal)+plan.normal[1]*plan.normal[1]-1)<.001f &&
+                    landing_pitch::along(plan.normal,face.normal)>.67f,"the planned ground leans out of the wall");
+            }
+        }
+        g::Landing plan{};
+        check(!g::landing(face,NAN,0,.1f,plan) && !g::landing(face,1,50,.1f,plan) && !g::landing(face,1,0,-1,plan) &&
+            !g::landing(face,1,0,NAN,plan),"unreadable numbers plan nothing");
+        face.normal={0,1,0};check(!g::landing(face,1,0,.1f,plan),"flat ground plans nothing");
     }
     check(g::retryable("deadline") && g::retryable("velocity_changed") && !g::retryable("ownership") &&
         !g::retryable("flight_changed") && !g::retryable("invalid_output") && !g::retryable("cancelled") && !g::retryable("none"),
