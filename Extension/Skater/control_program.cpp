@@ -902,6 +902,19 @@ bool follows_turn_origin(const skater_control::Frame& from,const skater_control:
         from.selection_generation==to.selection_generation && to.state==100 && to.mode==1;
 }
 
+// What a throw behind a reserved turn may see between its press and the turn.
+// The step that lands still reads the air's mode, and the second truck can
+// touch down later than the first. Neither is a new landing or a new action.
+bool waits_through_landing(const skater_control::Frame& from,const skater_control::Frame& to) noexcept {
+    if(!from.valid || !to.valid || to.airborne)return false;
+    auto next=to;
+    if(from.airborne) {
+        if(from.mode==2 && to.mode==2)next.mode=1;
+    } else if(from.state==100 && from.mode==1 && from.contacts && to.contacts)
+        next.contact_generation=from.contact_generation;
+    return follows_turn_origin(from,next);
+}
+
 struct BalanceInputReservation {
     std::uint64_t until{},sequence{},prefix{},episode{},at{},retired{};
     skater_control::Frame origin{};
@@ -2195,7 +2208,8 @@ void check_turn_wait(const skater_control::Frame& current,std::uint64_t now) noe
         declined_turn[turn_wait.control]=turn_wait.parent;
     }
     if(held&conflicts&~(1u<<turn_wait.control))return note_turn("input_conflict",now);
-    if(current.valid && !follows_turn_origin(turn_wait.origin,current))
+    if(current.valid && !follows_turn_origin(turn_wait.origin,current) &&
+       !(turn_wait.reserved && waits_through_landing(turn_wait.origin,current)))
         return note_turn("phase_changed",now);
     const auto events=journal.events();
     for(auto id:{turn_wait.first,turn_wait.terminal}) {
@@ -2206,7 +2220,8 @@ void check_turn_wait(const skater_control::Frame& current,std::uint64_t now) noe
 }
 void deliver_turn_wait(const skater_control::Frame& current,std::uint64_t now,bool standalone) noexcept {
     if(!turn_wait.parent)return;
-    if(!current.valid || !follows_turn_origin(turn_wait.origin,current) ||
+    if(!current.valid || (!follows_turn_origin(turn_wait.origin,current) &&
+           !(turn_wait.reserved && current.mode==1 && waits_through_landing(turn_wait.origin,current))) ||
        !captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
        balance_conflict() || !actor::permits_gesture(session,rider) || repeat_input.live ||
        gesture_playback.busy() || pending_decision.active || pending_balance.match ||
@@ -2340,7 +2355,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(current.physics_step==gesture_step)return;
     const auto rate=simulation_time::rate_of(observation.seconds);
     if(rate<10 || rate>1000) {clear_locked("native physics cadence is unavailable");return;}
-    if(turn_wait.parent && current.valid && !follows_turn_origin(turn_wait.origin,current))
+    if(turn_wait.parent && current.valid && !follows_turn_origin(turn_wait.origin,current) &&
+       !(turn_wait.reserved && waits_through_landing(turn_wait.origin,current)))
         note_turn("physics_changed",current.sampled_at);
     if(pending_balance.match && !same_grab_flight(pending_balance.origin,current))pending_balance={};
     if(grab_input.pending && (journal.events().empty() ||
@@ -5094,9 +5110,12 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
                 action==Action::balance_rear?-1:1,rule.pattern.priority,reserved_turn.sequence!=0,origin};
             if(turn_wait.parent)return record_turn(incoming,"lower_priority",now);
             turn_wait=incoming;
+            const auto follows=[&](const skater_control::Frame& from,const skater_control::Frame& to) {
+                return follows_turn_origin(from,to) || (turn_wait.reserved && waits_through_landing(from,to));
+            };
             if(!begin || first<=parent.sequence || begin->at<parent.at ||
-               !follows_turn_origin(reserved_turn.landing_step?current:parent.origin,begin->origin) ||
-               !follows_turn_origin(begin->origin,origin))
+               !follows(reserved_turn.landing_step?current:parent.origin,begin->origin) ||
+               !follows(begin->origin,origin))
                 return note_turn("invalid_order_or_phase",now);
             note_turn(turn_wait.reserved?"reserved":"awaiting_policy",now,false);
             check_turn_wait(current,now);
@@ -5538,6 +5557,10 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         return true;
     }
     apply_air_sticks(output);
+    // A throw held behind a waiting turn is for the Manual. Its pull would
+    // start a native turn as the board lands, before the waiting one can.
+    if(turn_wait.parent || (reserved_turn.sequence && reserved_turn.control==17 &&
+       physical_at<reserved_turn.valid_until))output.left_y=0;
     check_pending_rail_launch(captured.origin,physical_at);
     if(verify_interruption && !interrupted_push_delivery(same_packet)) {
         push_until=0;push_transition={};

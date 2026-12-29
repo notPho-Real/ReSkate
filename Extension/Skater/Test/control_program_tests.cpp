@@ -7558,7 +7558,7 @@ static void unread_throw_cases() {
     using namespace dingosdk;
     namespace cp=control_program;
     for(unsigned hz:{30u,60u})for(bool nose:{false,true})for(unsigned press:{100u,40u})for(unsigned second:{0u,1u})
-    for(std::string_view fault:{"none","one","two","forever","button","actor","owner","let_go"}) {
+    for(std::string_view fault:{"none","one","two","landing","forever","button","actor","owner","let_go"}) {
         const unsigned gap=1000/hz;
         cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
         fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
@@ -7577,7 +7577,7 @@ static void unread_throw_cases() {
         constexpr unsigned land=1000;
         const auto state=[&](unsigned at){return at<land?201u:at<land+230?100u:101u;};
         const auto publish=[&](unsigned at) {
-            skater_control::Sample sample{true,state(at),at<land?2u:1u};sample.words[1]=at<land?0:0xc000;
+            skater_control::Sample sample{true,state(at),at<land+(fault=="landing"?gap/2:0)?2u:1u};sample.words[1]=at<land?0:0xc000;
             fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/hz);
             if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,1.f/hz,false});
         };
@@ -7585,7 +7585,7 @@ static void unread_throw_cases() {
         check(cp::configure("test",def,land-8*gap).empty(),"config");
         // One throw as the board lands, before the turn starts. The other
         // during the native turn.
-        const unsigned first=land+16,last=second?land+260:land+140;
+        const unsigned first=land+(fault=="landing"?2:16),last=second?land+260:land+140;
         const int up=nose?-29201:29198;
         std::uint64_t sequence{};bool turned=false;unsigned torn=0;
         for(unsigned step=land-7*gap;step<land+400;step+=gap) {
@@ -7598,7 +7598,13 @@ static void unread_throw_cases() {
                 const unsigned limit=fault=="none"?0:fault=="two"?2:fault=="forever"?99:1;
                 const bool tear=hit && torn<limit;
                 torn+=tear;
-                if(tear) {
+                // The Deck's own landing step still reads as air mode, and the
+                // live mode is blank until the next one.
+                if(fault=="landing" && step<=land && step+gap>land) {
+                    fixture::diagnostic_active=true;fixture::diagnostic_sample={true,state(step),0};
+                    fixture::diagnostic_sample.words[1]=state(step)==100?0xc000:0;
+                }
+                if(tear && fault!="landing") {
                     fixture::diagnostic_active=true;fixture::diagnostic_sample={true,state(step),1};
                     fixture::diagnostic_sample.words[1]=0x8000;
                     if(fault=="button")pad.buttons=0x1000;
@@ -7619,7 +7625,7 @@ static void unread_throw_cases() {
         }
         const auto st=cp::status("test");
         check(bool(st),"status");
-        const bool linked=fault=="none" || fault=="one" || fault=="two";
+        const bool linked=fault=="none" || fault=="one" || fault=="two" || fault=="landing";
         if(!turned || st->balance.input_sequence==0?linked:!linked)
             std::cerr<<hz<<' '<<nose<<' '<<press<<' '<<second<<' '<<fault<<" turned="<<turned<<" matches="<<st->matches<<'\n';
         if(linked)check(turned && st->balance.input_sequence!=0,"a torn read cannot lose the Revert's Manual");
@@ -7627,6 +7633,160 @@ static void unread_throw_cases() {
         cp::release("test");
     }
     fixture::gesture_permitted=true;
+}
+// AC239 acidcombo1. One truck landed first, so the Revert turned late and ended
+// 738 ms after the Manual's throw. The plugin's limit decides if it still holds.
+static void slow_revert_manual_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    for(unsigned hz:{30u,60u})for(bool nose:{false,true})for(unsigned limit:{700u,1000u}) {
+        const unsigned gap=1000/hz;
+        cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;pair.required_tags=2;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+                    input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        if(nose)std::swap(pair.steps[0],pair.steps[1]);
+        def.rules[0].action=nose?cp::Action::balance_front:cp::Action::balance_rear;
+        def.balance=skater_control::BalancePolicy{1200,limit,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        skater_control::State native;input::PadOutput pad{};
+        constexpr unsigned land=1000;
+        const auto state=[&](unsigned at){return at<land?201u:at<land+330?100u:at<land+920?101u:100u;};
+        const unsigned truck=nose?0x8000:0x4000;
+        const auto publish=[&](unsigned at) {
+            skater_control::Sample sample{true,state(at),at<land?2u:1u};
+            sample.words[1]=at<land?0:at<land+128?0x8000:at<land+990?0xc000:truck;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/hz);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,1.f/hz,false});
+        };
+        publish(land-9*gap);publish(land-8*gap);
+        check(cp::configure("test",def,land-8*gap).empty(),"config");
+        const int up=nose?-29201:29198;
+        std::uint64_t sequence{};bool turned=false;
+        for(unsigned step=land-7*gap;step<land+1200;step+=gap) {
+            publish(step);
+            for(unsigned at=step+1;at<step+gap;at+=gap/2) {
+                pad.right_trigger=at+72>=land && at<land+8?255:0;
+                pad.left_y=static_cast<std::int16_t>(at>=land+60 && at<land+120?up:at>=land+182 && at<land+282?-up:-1);
+                fixture::diagnostic_clock=at;
+                cp::observe(0,pad,at,true);
+                auto packet=pad;cp::mask(0,packet);
+                if(!sequence)if(const auto edge=cp::press("test",17,0,false,at)) {
+                    cp::SupportTurnRequest turn{17,edge->sequence,edge->at+400,skater_control::RevertSide::frontside,true};
+                    if(cp::support_turn("test",turn,at).empty())sequence=edge->sequence;
+                }
+                if(sequence && !turned && at>=land+128)
+                    turned=cp::support_turn("test",{17,sequence,at+100,skater_control::RevertSide::frontside},at).empty();
+                const auto st=cp::status("test");
+                if(st && (st->balance.pending || st->balance.holding))
+                    (void)cp::hold("test",cp::Hold::balance,true,at,st->balance.input_sequence);
+            }
+        }
+        const auto st=cp::status("test");
+        check(bool(st),"status");
+        const bool held=st->balance.holding && st->balance.supported;
+        if(!turned || held!=(limit==1000))std::cerr<<hz<<' '<<nose<<' '<<limit<<" turned="<<turned<<" pending="<<st->balance.pending
+            <<" holding="<<st->balance.holding<<" supported="<<st->balance.supported<<'\n';
+        check(turned && held==(limit==1000),"the plugin's limit decides if a slow Revert keeps its Manual");
+        cp::release("test");
+    }
+}
+// AC241 acidgrab1. The Manual's throw came early and was still held as the board
+// landed. Its pull reached the native game, which began its own turn one step
+// after touchdown, before the waiting Revert could start.
+static void early_throw_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    for(unsigned hz:{30u,60u})for(bool nose:{false,true})for(int rt:{280,170,60,-40})for(bool fast:{false,true})
+    for(bool one_truck:{false,true})for(std::string_view input:{"throw","no reserve","side"}) {
+        const unsigned gap=1000/hz;
+        cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;pair.required_tags=2;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+                    input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        if(nose)std::swap(pair.steps[0],pair.steps[1]);
+        def.rules[0].action=nose?cp::Action::balance_front:cp::Action::balance_rear;
+        def.rules.push_back(def.rules[0]);def.rules[1].pattern.required_tags=1;
+        def.balance=skater_control::BalancePolicy{1200,1000,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        skater_control::State native;input::PadOutput pad{};
+        constexpr unsigned land=1000;
+        const unsigned both=one_truck?land+100:land;
+        unsigned began=0,pulled=0;bool turned=false;
+        std::uint64_t sequence{},until{};
+        const auto state=[&](unsigned at){
+            return at<land?201u:began && at>=began && at<began+590?101u:100u;
+        };
+        const unsigned truck=nose?0x8000:0x4000;
+        const auto publish=[&](unsigned at) {
+            skater_control::Sample sample{true,state(at),at<land+gap/2?2u:1u};
+            sample.words[1]=at<land?0:at<both?0x8000:began && at>=began+660?truck:0xc000;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/hz);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,1.f/hz,false});
+        };
+        publish(land-450-2*gap);publish(land-450-gap);
+        check(cp::configure("test",def,land-450-gap).empty(),"config");
+        const int up=nose?-29201:29198;
+        const unsigned press=land-rt,one=press+(fast?40:120),two=press+(fast?100:240);
+        bool leaked=false,kept=false;
+        for(unsigned step=land-450+((land-(land-450))%gap);step<land+1000;step+=gap) {
+            // Two steps of a full pull on both trucks start a native turn.
+            if(!began && pulled>1)began=step;
+            publish(step);
+            bool pull=false;
+            for(unsigned at=step+1;at<step+gap;at+=gap/2) {
+                pad.right_trigger=at>=press && at<press+80?255:0;
+                pad.left_y=static_cast<std::int16_t>(at>=one && at<one+(fast?50:60)?up:at>=two && at<two+100?-up:-1);
+                pad.left_x=input=="side" && at>=land-100 && at<land?-32000:0;
+                if(input=="side")pad.left_y=0;
+                if(step<=land && step+gap>land) {
+                    fixture::diagnostic_active=true;fixture::diagnostic_sample={true,state(step),0};
+                    fixture::diagnostic_sample.words[1]=state(step)==100?(one_truck?0x8000:0xc000):0;
+                }
+                fixture::diagnostic_clock=at;
+                cp::observe(0,pad,at,true);
+                fixture::diagnostic_active=false;
+                auto packet=pad;cp::mask(0,packet);
+                const bool vertical=std::abs(packet.left_y)>20000;
+                pull=pull || (at>=both && !turned && vertical);
+                if(sequence && !turned && at>press+gap && at<until && vertical)leaked=true;
+                if(input=="no reserve" && at>=two && at<two+100 && vertical)kept=true;
+                if(input=="side" && at>=land-100 && at<land && packet.left_x==-32000)kept=true;
+                if(!sequence && input!="no reserve")if(const auto edge=cp::press("test",17,0,false,at)) {
+                    cp::SupportTurnRequest turn{17,edge->sequence,edge->at+430,skater_control::RevertSide::frontside,true};
+                    if(cp::support_turn("test",turn,at).empty()) {sequence=edge->sequence;until=edge->at+430;}
+                }
+                if(sequence && !turned && step>land && step>=both) {
+                    turned=cp::support_turn("test",{17,sequence,until,skater_control::RevertSide::frontside},at).empty();
+                    if(turned && !began)began=step+3*gap;
+                }
+                const auto st=cp::status("test");
+                if(st && (st->balance.pending || st->balance.holding))
+                    (void)cp::hold("test",cp::Hold::balance,true,at,st->balance.input_sequence);
+            }
+            pulled=pull?pulled+1:0;
+        }
+        const auto st=cp::status("test");
+        check(bool(st),"status");
+        const bool held=st->balance.holding && st->balance.supported;
+        if(input=="throw") {
+            if(!turned || !held || leaked)std::cerr<<hz<<' '<<nose<<' '<<rt<<' '<<fast<<' '<<one_truck<<" turned="<<turned
+                <<" held="<<held<<" leaked="<<leaked<<" successor="<<(st->successor.reason?st->successor.reason:"-")<<'\n';
+            check(turned && held && !leaked,"a throw held through touchdown keeps the waiting Revert and its Manual");
+        }
+        if(input=="side")check(kept,"a waiting Revert leaves sideways steering alone");
+        cp::release("test");
+    }
 }
 // Start and Back are deliberately outside the capture mask. A physically
 // conflicting poll can cancel a reserved RT without leaving a usable edge.
@@ -7819,6 +7979,8 @@ int main(){
     interrupted_landing_cases();
     turn_throw_cases();
     unread_throw_cases();
+    slow_revert_manual_cases();
+    early_throw_cases();
     landing_rt_cases();
     restored_landing_cases();
     settling_edge_cases();
