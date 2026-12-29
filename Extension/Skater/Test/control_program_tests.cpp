@@ -7327,7 +7327,7 @@ static void landing_rt_cases(){
 void turn_throw_cases(){
     using namespace dingosdk;
     namespace cp=control_program;
-    for(bool nose:{false,true})for(std::string_view scenario:{"turn_y","coherent","race","published","terminal","one_poll",
+    for(bool nose:{false,true})for(std::string_view scenario:{"turn_y","coherent","race","published","terminal","terminal_unread","one_poll",
                  "missing_first","missing_second","mode","stance","revoked","no_hold","held","swap","held_mode","brief_mode",
                  "duplicate","duplicate_loss","duplicate_twice","duplicate_only","duplicate_mode",
                  "interleave","interleave_tied","interleave_no_hold","interleave_actor","interleave_swap",
@@ -7440,7 +7440,7 @@ void turn_throw_cases(){
         } else {
             // Swap order at identical ms with a c000 -> 4000 contact publication.
             if(scenario=="published")publish(634,101,0x4000);
-            const bool coherent=scenario=="coherent" || scenario=="terminal" ||
+            const bool coherent=scenario=="coherent" || scenario.starts_with("terminal") ||
                 scenario=="missing_first" || scenario=="missing_second";
             observe(634,coherent?0xc000:0x4000);
             if(scenario!="published")publish(634,101,0x4000);
@@ -7452,23 +7452,28 @@ void turn_throw_cases(){
         publish(767,101);observe(769);publish(801,101);observe(805);
         pad.left_y=scenario=="missing_second"?-1:nose?29198:-29201;
         fixture::gesture_permitted=scenario!="revoked";
-        observe(822,(scenario=="terminal" || scenario=="duplicate_terminal")?0x4000:0xc000);
-        if(scenario!="one_poll")observe(826);
+        observe(822,(scenario.starts_with("terminal") || scenario=="duplicate_terminal")?0x4000:0xc000);
+        if(scenario!="one_poll" && scenario!="terminal_unread")observe(826);
         publish(835,101);
         auto st=cp::status("test");
         check(bool(st),"status");
 
-        const bool match=scenario!="terminal" && scenario!="duplicate_terminal" && scenario!="missing_first" && scenario!="missing_second";
+        // A throw the next matched poll still holds is recorded there.
+        const bool match=scenario!="terminal_unread" && scenario!="missing_first" && scenario!="missing_second";
         const bool allowed=scenario=="interleave" || scenario=="interleave_tied" ||
             scenario=="interleave_batch_pre" || scenario=="interleave_batch_post" ||
             scenario=="interleave_batch_three" || scenario=="interleave_batch_many" ||
             // The truck lifts in the second step. The turn is still live, and
             // a later matched read proves the same throw.
             scenario=="interleave_batch_truck" ||
+            // Not provable from that read, but the next one matches.
+            scenario=="mode" || scenario=="stance" ||
+            scenario=="terminal" || scenario=="duplicate_terminal" ||
             scenario=="coherent" || scenario=="race" || scenario=="published" ||
             scenario=="one_poll" || scenario=="held" || scenario=="duplicate" ||
             scenario=="duplicate_loss" || scenario=="duplicate_twice" || scenario=="duplicate_100";
         check(st->matches==static_cast<unsigned>(match),"terminal recognition mismatch");
+        if(st->balance.pending!=allowed)std::cerr<<scenario<<" requests="<<st->requests<<" pending="<<st->balance.pending<<'\n';
         check(st->requests==(allowed?2:1) && st->balance.pending==allowed && (st->balance.input_sequence!=0)==allowed,
             "admission mismatch");
         cp::release("test");
@@ -7544,6 +7549,82 @@ static void overtaken_turn_cases() {
             check(st->balance.pending!=ended,"only a real conflict ends the turn and its Manual");
             cp::release("test");
         }
+    }
+    fixture::gesture_permitted=true;
+}
+// AC237. A Revert's Manual was lost when either throw was first read while a
+// truck changed ahead of its step: as the board landed, or during the turn.
+static void unread_throw_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    for(unsigned hz:{30u,60u})for(bool nose:{false,true})for(unsigned press:{100u,40u})for(unsigned second:{0u,1u})
+    for(std::string_view fault:{"none","one","two","forever","button","actor","owner","let_go"}) {
+        const unsigned gap=1000/hz;
+        cp::cancel_all();fixture::rider={1,2,3,4,5};fixture::reset_frame();
+        fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+        fixture::diagnostic_active=false;
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+        auto& pair=def.rules[0].pattern;
+        pair.count=2;pair.opposed_axis=true;pair.window_ms=450;pair.inclusive_boundary=true;pair.required_tags=2;
+        pair.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+                    input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+        if(nose)std::swap(pair.steps[0],pair.steps[1]);
+        def.rules[0].action=nose?cp::Action::balance_front:cp::Action::balance_rear;
+        def.balance=skater_control::BalancePolicy{1200,700,500,0xf030,0x9030,3,0};
+        def.support_turn=skater_control::SupportTurnPolicy{1500,150,17};
+        skater_control::State native;input::PadOutput pad{};
+        constexpr unsigned land=1000;
+        const auto state=[&](unsigned at){return at<land?201u:at<land+230?100u:101u;};
+        const auto publish=[&](unsigned at) {
+            skater_control::Sample sample{true,state(at),at<land?2u:1u};sample.words[1]=at<land?0:0xc000;
+            fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,1.f/hz);
+            if(fixture::listener)fixture::listener({fixture::rider,sample,{},fixture::observed,at,1.f/hz,false});
+        };
+        publish(land-9*gap);publish(land-8*gap);
+        check(cp::configure("test",def,land-8*gap).empty(),"config");
+        // One throw as the board lands, before the turn starts. The other
+        // during the native turn.
+        const unsigned first=land+16,last=second?land+260:land+140;
+        const int up=nose?-29201:29198;
+        std::uint64_t sequence{};bool turned=false;unsigned torn=0;
+        for(unsigned step=land-7*gap;step<land+400;step+=gap) {
+            publish(step);
+            for(unsigned at=step+1;at<step+gap;at+=gap/2) {
+                pad.right_trigger=at+press>=land && at<land+20?255:0;
+                pad.left_y=static_cast<std::int16_t>(at>=first && at<first+60?up:at>=last && at<last+100?-up:-1);
+                if(fault=="let_go" && torn && at>=(second?last:first))pad.left_y=-1;
+                const bool hit=at>=(second?last:first) && at<land+400;
+                const unsigned limit=fault=="none"?0:fault=="two"?2:fault=="forever"?99:1;
+                const bool tear=hit && torn<limit;
+                torn+=tear;
+                if(tear) {
+                    fixture::diagnostic_active=true;fixture::diagnostic_sample={true,state(step),1};
+                    fixture::diagnostic_sample.words[1]=0x8000;
+                    if(fault=="button")pad.buttons=0x1000;
+                    if(fault=="actor")fixture::gesture_permitted=false;
+                }
+                fixture::diagnostic_clock=at;
+                cp::observe(0,pad,at,true);
+                fixture::diagnostic_active=false;fixture::gesture_permitted=true;pad.buttons=0;
+                auto packet=pad;cp::mask(0,packet);
+                fixture::diagnostic_clock=at;
+                if(!sequence)if(const auto edge=cp::press("test",17,0,false,at)) {
+                    cp::SupportTurnRequest turn{17,edge->sequence,edge->at+400,skater_control::RevertSide::frontside,true};
+                    if(cp::support_turn("test",turn,at).empty())sequence=edge->sequence;
+                }
+                if(sequence && !turned && at>=land+30)
+                    turned=cp::support_turn("test",{17,sequence,at+100,skater_control::RevertSide::frontside},at).empty();
+            }
+        }
+        const auto st=cp::status("test");
+        check(bool(st),"status");
+        const bool linked=fault=="none" || fault=="one" || fault=="two";
+        if(!turned || st->balance.input_sequence==0?linked:!linked)
+            std::cerr<<hz<<' '<<nose<<' '<<press<<' '<<second<<' '<<fault<<" turned="<<turned<<" matches="<<st->matches<<'\n';
+        if(linked)check(turned && st->balance.input_sequence!=0,"a torn read cannot lose the Revert's Manual");
+        if(fault=="forever" || fault=="let_go")check(st->balance.input_sequence==0,"a throw needs a matched read of the same stick");
+        cp::release("test");
     }
     fixture::gesture_permitted=true;
 }
@@ -7737,6 +7818,7 @@ int main(){
     overtaken_turn_cases();
     interrupted_landing_cases();
     turn_throw_cases();
+    unread_throw_cases();
     landing_rt_cases();
     restored_landing_cases();
     settling_edge_cases();
