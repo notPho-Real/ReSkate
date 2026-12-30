@@ -6147,6 +6147,114 @@ void takeoff_hold_sweep_cases() {
     check(!missed,"a held Y survives every takeoff timing");
     cp::cancel_all();
 }
+// The same sweep for a flip or grab pressed around takeoff. It must be asked
+// for once, whichever takeoff step the press lands beside.
+void takeoff_press_sweep_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    input::PadOutput up{};
+    const auto prior_catalog=fixture::catalog;
+    const auto prior_requests=fixture::requests;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    for(const std::uint8_t id:{std::uint8_t{1},std::uint8_t{2}}) {
+        fixture::catalog->prepared.emplace_back(id,false,skater_actions::NativeGestureContext::ground,
+            std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}});
+        fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+    }
+    fixture::rider={1,2,3,4,5};fixture::diagnostic_active=false;
+    fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+    struct Phase {unsigned state,mode,trucks;int flip;};
+    constexpr std::array phases{Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},
+        Phase{100,0,0xc000,1},Phase{100,0,0xc000,1},Phase{103,0,0xc000,1},Phase{103,0,0x4000,1},Phase{200,0,0,1},
+        Phase{201,0,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1}};
+    constexpr unsigned period=33;
+    for(const bool grab_rule:{false,true})for(const bool tap:{false,true}) {
+        const auto code=grab_rule?13u:14u;
+        auto def=definition();def.capture_buttons=0xf38f;def.capture_triggers=3;def.capture_axes=12;
+        def.control_order={13,14,15,12,8,16,6,9,17,7};
+        auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.priority=1;
+        pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
+        auto follow=definition().rules.front();follow.direction=std::int16_t{0};follow.pattern.window_ms=300;
+        if(grab_rule) {
+            follow.action=cp::Action::grab;follow.grab="basic_bs_grab";follow.pattern.priority=3;
+            follow.pattern.steps[0].code=13;follow.cancel_controls=0x39030;
+        }
+        def.rules.push_back(follow);
+        follow.pattern.required_tags=2;follow.after_release=true;def.rules.push_back(follow);
+        unsigned total=0,missed=0;std::string where;
+        for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
+        for(unsigned press=period*4;press<period*12;press+=3) {
+            cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
+            skater_control::State native;
+            auto& frame=fixture::observed;
+            const auto publish=[&](unsigned at,const Phase& v,bool initial=false) {
+                skater_control::Sample sample{true,v.state,v.mode};sample.words[1]=v.trucks;
+                frame=native.observe(at,{1,2,3,4,5},sample,{true,v.flip,6},false,static_cast<float>(period)/1000.f);
+                if(!initial)fixture::listener({fixture::rider,{},{},frame,at,frame.physics_seconds,false});
+            };
+            publish(1000-period,{201,2,0,-1},true);publish(1000,phases[0],true);
+            const auto error=cp::configure("sweep",def,1000);
+            check(error.empty(),("takeoff press configures "+error).c_str());
+            const auto flips=fixture::requests;const auto grabs=skater_actions::grabs::requests;
+            std::size_t row=0;
+            for(unsigned now=1001;now<=1000+period*14;++now) {
+                if(now==1000+period*(row+1) && row+1<phases.size())publish(now,phases[++row]);
+                if((now+offset)%4)continue;
+                auto pad=up;
+                if(now>=1010 && now<1000+period*3)pad.buttons|=0x1000;
+                if(now>=1000+press && (!tap || now<1000+press+60))pad.buttons|=static_cast<std::uint16_t>(1u<<code);
+                const auto& live=phases[now+lead>=1000+period*(row+1) && row+1<phases.size()?row+1:row];
+                fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+                fixture::diagnostic_sample={true,live.state,live.mode};
+                fixture::diagnostic_sample.words[1]=live.trucks;
+                cp::observe(0,pad,now,true);cp::mask(0,pad);
+            }
+            fixture::diagnostic_active=false;
+            const auto sent=grab_rule?skater_actions::grabs::requests-grabs:fixture::requests-flips;
+            ++total;
+            if(sent!=1){++missed;if(where.size()<600)where+=" "+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(press)+"="+std::to_string(sent);}
+        }
+        if(missed)std::cerr<<(grab_rule?"grab":"flip")<<(tap?" tap":" hold")<<" lost in "<<missed<<" of "<<total<<where<<'\n';
+        check(!missed,"a flip or grab survives every takeoff timing");
+    }
+    // A jump pressed as both trucks come down, on any read from the landing on.
+    constexpr std::array landing{Phase{201,2,0,-1},Phase{201,2,0,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},
+        Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1}};
+    auto jump=definition();jump.control_order={14,12};jump.capture_buttons=0x5000;
+    auto& pop=jump.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
+    unsigned total=0,missed=0;
+    for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
+    for(unsigned press=period*2-lead+4;press<period*5;++press) {
+        cp::cancel_all();fixture::reset_frame();
+        skater_control::State native;
+        auto& frame=fixture::observed;
+        const auto publish=[&](unsigned at,const Phase& v,bool initial=false) {
+            skater_control::Sample sample{true,v.state,v.mode};sample.words[1]=v.trucks;
+            frame=native.observe(at,{1,2,3,4,5},sample,{true,v.flip,6},false,static_cast<float>(period)/1000.f);
+            if(!initial)fixture::listener({fixture::rider,{},{},frame,at,frame.physics_seconds,false});
+        };
+        publish(1000-period,{100,1,0xc000,-1},true);publish(1000,landing[0],true);
+        check(cp::configure("sweep",jump,1000).empty(),"landing jump configures");
+        std::size_t row=0;
+        for(unsigned now=1001;now<=1000+period*6;++now) {
+            if(now==1000+period*(row+1))publish(now,landing[++row]);
+            if((now+offset)%4)continue;
+            auto pad=up;
+            if(now>=1000+press)pad.buttons=0x1000;
+            const auto& live=landing[now+lead>=1000+period*(row+1)?row+1:row];
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+            fixture::diagnostic_sample={true,live.state,live.mode};
+            fixture::diagnostic_sample.words[1]=live.trucks;
+            cp::observe(0,pad,now,true);cp::mask(0,pad);
+        }
+        fixture::diagnostic_active=false;
+        const auto got=cp::status("sweep");
+        ++total;missed+=!got || !got->gesture.press_sequence;
+    }
+    if(missed)std::cerr<<"landing jump lost in "<<missed<<" of "<<total<<'\n';
+    check(!missed,"a jump survives every landing timing");
+    cp::cancel_all();fixture::catalog=prior_catalog;fixture::requests=prior_requests;
+}
 void rail_entry_cases() {
     using namespace dingosdk;
     namespace cp=control_program;
@@ -6334,6 +6442,7 @@ void rail_entry_cases() {
               "release and new correlated press can start another approach");
     }
     takeoff_hold_sweep_cases();
+    takeoff_press_sweep_cases();
     prelaunch_rail_entry_cases();
     // AC140 stally5: Y is still physically down across AIR201 -> rolling 100.
     // Put a pad poll between live wheel import and the next published step.
@@ -7022,8 +7131,10 @@ static void rt_publication_cases() {
             "RT ahead of its publication keeps the flight step before it");
         else check(!edge->origin.valid && !claim,"RT cannot claim an invalid origin");
         if(fault==Race::simultaneous) {
+            check(!program::press("rt",14,0,false,177)->sequence,"RT reread cannot requalify X");
+            program::observe(0,pad,177,true);
             const auto button=program::press("rt",14,0,false,177);
-            check(button && button->sequence && !button->origin.valid,"RT reread cannot requalify X");
+            check(button && button->at==177 && button->origin==next_frame,"X waits for its own matched poll");
         }
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;

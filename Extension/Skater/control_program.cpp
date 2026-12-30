@@ -693,6 +693,47 @@ bool wait_for_origin(const control_observer::ControlFrames& seen,int prior,int n
     return true;
 }
 
+// The same gap swallowed a flip or grab. A poll beside a takeoff step often
+// reads the next phase before its step is published, and a press first seen
+// there had no origin, so no rule could match it. Leave the button unread and
+// let the next matched poll of the same hold record it. Nothing is admitted
+// here. Rail pops keep their own proofs.
+struct UnreadPress {
+    std::uint64_t since{};
+    std::uint16_t buttons{};
+} unread_press;
+std::uint16_t wait_for_press(const control_observer::ControlFrames& seen,unsigned prior,unsigned buttons,
+        std::uint64_t now) noexcept {
+    using C=skater_control::Correlation;
+    constexpr std::uint64_t limit_ms=100;
+    constexpr auto moving=C::state_changed|C::mode_changed|C::contacts_changed;
+    const auto known=[](unsigned state) {
+        return state==100 || state==101 || state==103 || state==200 || state==201;
+    };
+    const auto& f=seen.correlation.observed;
+    const auto changed=seen.correlation.mismatches;
+    unsigned waiting{};
+    if(!seen.action.valid && changed && !(changed&~moving) && f.valid && f==seen.binding && !f.rail_family &&
+       seen.live.valid && known(f.state) && (!seen.live.state || known(seen.live.state)) &&
+       actor::permits_gesture(session,rider)) {
+        for(const auto& rule:program->definition.rules) {
+            const auto& step=rule.pattern.steps[0];
+            if((rule.action==Action::grab || flip_identity(rule.action) || rule.action==Action::select_held || rule.action==Action::ollie || rule.action==Action::nollie) && rule.pattern.count==1 &&
+               step.source==input::ControlSource::buttons && step.edge==input::ControlEdge::press &&
+               step.code>=0 && step.code<16)waiting|=1u<<step.code;
+        }
+        waiting&=buttons&~prior;
+        // A free flight's mode change already has its own proof for a grab.
+        if(f.state==201 && f.mode==1 && f.flip_id==-1)waiting&=~(1u<<13);
+    }
+    if(!waiting) {unread_press={};return 0;}
+    if(!unread_press.buttons)unread_press={now,static_cast<std::uint16_t>(waiting)};
+    // Spent. Record the edge as it is, once, instead of waiting again.
+    if(now<unread_press.since || now-unread_press.since>limit_ms) {unread_press={};return 0;}
+    unread_press.buttons=static_cast<std::uint16_t>(waiting);
+    return unread_press.buttons;
+}
+
 // Physics can consume a returning-truck poll before mask() runs. Once
 // consumed, this packet cannot rewind preparation or emit stick authority.
 // Require the original binding and every intervening publication in the
@@ -2078,7 +2119,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_tick=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -2732,7 +2773,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -4870,7 +4911,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     }
     const auto prior_buttons=previous.buttons;
     const bool from_neutral=!prior_buttons;
-    program->edges.buttons(previous,raw,emit);
+    auto read=raw;
+    read.buttons&=static_cast<std::uint16_t>(~wait_for_press(observed,prior_buttons,raw.buttons,now));
+    program->edges.buttons(previous,read,emit);
     // Sample the original mask after both emitters and before matching.
     // Start/Back need not emit an edge, and a trigger can be down before
     // the first directional throw. Never translate either into a command.
@@ -4879,7 +4922,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         (raw.buttons&policy->entry_cancel_buttons) || (digital.triggers&policy->entry_cancel_triggers)))
         journal.rail_balance_barrier=journal.tail_cursor().after;
     retired_rail_controls&=raw.buttons&previous.buttons;
-    previous=raw;physical_at=now;
+    previous=read;physical_at=now;
     if(!unread)direction=digital.direction;
     if(grab_input.active) {
         for(const auto& event:journal.events()) {
