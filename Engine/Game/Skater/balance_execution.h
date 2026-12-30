@@ -16,9 +16,18 @@ struct BalancePolicy {
     std::uint64_t acquisition_ms{},air_request_ms{},airborne_retention_ms{};
     std::uint16_t entry_cancel_buttons{},cancel_buttons{};
     std::uint8_t entry_cancel_triggers{},cancel_triggers{};
+    // How long a request made in the air may wait for its own landing. Without
+    // it the air request limit applies. A long drop outlasts that limit.
+    static constexpr std::uint64_t maximum_flight_ms=60000;
+    std::uint64_t flight_ms{};
+    // How long the board may take to level out after that landing. Zero wants
+    // its first step on the ground to be level already.
+    std::uint64_t level_ms{};
+    std::uint64_t in_flight() const noexcept {return flight_ms?flight_ms:air_request_ms;}
     bool valid() const noexcept {
         return acquisition_ms>0 && acquisition_ms<=2000 && air_request_ms>0 && air_request_ms<=2000 &&
             airborne_retention_ms>0 && airborne_retention_ms<=2000 &&
+            level_ms<=1000 && (!flight_ms || (flight_ms>=air_request_ms && flight_ms<=maximum_flight_ms)) &&
             entry_cancel_triggers<=3 && cancel_triggers<=3;
     }
 };
@@ -39,8 +48,8 @@ struct BalanceReceipt {
 class BalanceExecution {
 public:
     explicit BalanceExecution(BalancePolicy policy,SupportTurnPolicy support={}) noexcept : policy_(policy),
-        input_(policy.acquisition_ms,policy.air_request_ms),
-        admission_(policy.acquisition_ms,policy.air_request_ms),
+        input_(policy.acquisition_ms,policy.in_flight()),
+        admission_(policy.acquisition_ms,policy.in_flight(),policy.level_ms),
         episode_(policy.airborne_retention_ms),
         support_preparation_(support.waiting_ms,support.publication_ms) {}
     bool request(const Frame& frame,int direction,std::uint64_t at,std::uint64_t sequence,
@@ -193,6 +202,7 @@ public:
         pending_=false;input_.cancel();turn_.cancel();turn_link_={};cancel_support_turn();
         episode_.observe_pivot({}, {}, 0);
     }
+    void depart() noexcept {if(!busy())episode_.depart();}
     void putdown(const Frame& frame,std::uint64_t now) noexcept {
         stop();
         (void)release_.step(now,frame.owner_generation,fresh(frame,now),contact(frame),true,frame.physics_step);
@@ -206,7 +216,7 @@ public:
             if(frame==change_.last)return;
             if(!advance_switch(frame))stop();
         }
-        (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300);
+        (void)episode_.observe(frame,pending_turn(frame,frame.sampled_at),frame.state==300,admission_.levelling(frame));
         const float prior_angle=episode_.pivot_evidence().board_radians;
         episode_.observe_pivot(frame,motion,pending_turn(frame,frame.sampled_at));
         // Stop holding the lateral endpoint when the last measured step
@@ -250,7 +260,7 @@ public:
             }
         }
         if(pending_) {
-            if(now<at_ || now-at_>policy_.air_request_ms ||
+            if(now<at_ || now-at_>(origin_.airborne?policy_.in_flight():policy_.air_request_ms) ||
                (frame.valid && !eligible(frame)))stop();
             else if(fresh(frame,now) && frame.state!=101 && !(frame.stance_and_push&0x40u) &&
                     (!support_sequence_ || support_preparation_.returned())) {
@@ -283,6 +293,8 @@ public:
         if(!episode_.established() && native_push_contact &&
            (support==BalanceInput::Support::rear_truck || support==BalanceInput::Support::front_truck))
             support=BalanceInput::Support::riding;
+        // Neither truck counts for or against the Manual while it levels out.
+        if(admission_.levelling(frame))support=BalanceInput::Support::unknown;
         // Original episode ownership retains pressure through native contact
         // rebound. Only its independent support predicate permits integration.
         if(episode_.established() && episode_.owned() && frame.valid &&

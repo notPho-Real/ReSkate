@@ -20,9 +20,16 @@ public:
         std::uint64_t request_at{},recognized_at{};
         Transition transition{};
     };
-    BalanceAdmission(std::uint64_t acquisition_ms,std::uint64_t air_request_ms) noexcept
-        : acquisition_ms_(acquisition_ms),air_request_ms_(air_request_ms) {}
-    void reset() noexcept { retire_air(); pending_ = confirmed_ = clocked_ = air_origin_ = held_air_ = landed_ = flight_owned_ = false; }
+    BalanceAdmission(std::uint64_t acquisition_ms,std::uint64_t air_request_ms,std::uint64_t level_ms=0) noexcept
+        : acquisition_ms_(acquisition_ms),air_request_ms_(air_request_ms),level_ms_(level_ms) {}
+    void reset() noexcept { retire_air(); pending_ = confirmed_ = clocked_ = air_origin_ = held_air_ = landed_ = flight_owned_ = false; uneven_ = {}; }
+    // The board is down from this request's flight but not level yet: on the
+    // other truck, or still crouched. It can also touch down level and rock
+    // onto the other truck, even after it had touched the wanted one first. It
+    // has no support to judge until it settles.
+    bool levelling(const Frame& frame) const noexcept {
+        return level_ms_ && (pending_ || confirmed_) && air_origin_ && flight_owned_ && same_owner(frame) && (landed_?rocking(frame):uneven(frame));
+    }
     void observe(std::uint64_t now, const Frame& frame,
                  const Delivery& command, bool eligible) noexcept {
         // Once acquired, physical contact owns continuation and terminal display.
@@ -39,6 +46,11 @@ public:
                 !command.from_air || command.recognized_at!=began_ || command.request!=direction_ ||
                 command.request_at!=began_ || now<delivered_at_ || now-delivered_at_>150 ||
                 !settling(frame)) {reset();return;}
+            delivered_at_=now;
+            return;
+        }
+        if (levelling(frame) && eligible && fresh(now,frame) && command.owns && command.safe && command.from_air &&
+            command.recognized_at==began_ && command.request==direction_ && now>=delivered_at_ && now-delivered_at_<=150) {
             delivered_at_=now;
             return;
         }
@@ -83,6 +95,7 @@ public:
         if (!air_origin_ || !flight_owned_ || (!pending_ && !confirmed_) ||
             !fresh(now,frame) || !same_owner(frame) || now<delivered_at_ || now-delivered_at_>150)
             return false;
+        if (levelling(frame))return true;
         if (frame.state==101)return settling(frame);
         return frame.state==100 && (landed_ ? frame==air_frame_ : matching_landing(frame));
     }
@@ -93,6 +106,14 @@ public:
             const bool live = valid && fresh(now,frame) && same_owner(frame) &&
                 now >= began_ && (landed_ || now-began_ <= air_request_ms_ || held_air_ || flight_owned_) &&
                 now >= delivered_at_ && now-delivered_at_ <= 150;
+            if (live && may_begin && levelling(frame)) {
+                if (landed_) air_frame_=frame;
+                else {
+                    if (!uneven_.valid) uneven_at_=frame.sampled_at;
+                    uneven_=frame;
+                }
+                return {};
+            }
             if (live && may_begin && frame.state==101 && settling(frame)) {
                 if (air_frame_.state!=101) acquisition_at_=frame.sampled_at;
                 air_frame_=frame;
@@ -107,9 +128,10 @@ public:
             if (!landed_) {
                 via_settling_=air_frame_.state==101;
                 if (!via_settling_) acquisition_at_=frame.sampled_at;
+                if (!uneven_.valid) uneven_at_=frame.sampled_at;
                 landed_=true;
             }
-            air_frame_=frame;
+            air_frame_=frame;uneven_={};
         }
         if (!valid || !fresh(now,frame) || !same_owner(frame) ||
             frame.state != 100 || frame.mode != 1 || (frame.stance_and_push & 0x40u) ||
@@ -120,7 +142,9 @@ public:
         const auto wanted = direction_ < 0 ? Support::rear_truck : Support::front_truck;
         const auto contacts = direction_ < 0 ? 0x4000u : 0x8000u;
         if (confirmed_) {
-            if (frame.contacts == contacts) contact_at_ = frame.sampled_at;
+            const bool rocks = may_begin && levelling(frame);
+            if (air_origin_) air_frame_ = frame;
+            if (frame.contacts == contacts || rocks) contact_at_ = frame.sampled_at;
             else if (!may_begin || frame.contacts != 0xc000u || now < contact_at_ || now-contact_at_ >= 100) {
                 reset(); return {};
             }
@@ -141,7 +165,35 @@ public:
         return {wanted,true,true};
     }
 private:
-    std::uint64_t acquisition_ms_{},air_request_ms_{};
+    std::uint64_t acquisition_ms_{},air_request_ms_{},level_ms_{},uneven_at_{};
+    Frame uneven_{};
+    static bool level(const Frame& frame,int direction) noexcept {
+        return frame.state==100 && frame.mode==1 &&
+            (frame.contacts==0xc000u || frame.contacts==(direction<0?0x4000u:0x8000u));
+    }
+    bool same_touchdown(const Frame& frame) const noexcept {
+        if (frame.airborne || frame.rail_family || !frame.contacts || (frame.state!=100 && frame.state!=101) ||
+            (frame.mode!=1 && frame.mode!=2) || (frame.stance_and_push & 0x40u) ||
+            frame.airborne_episode!=air_frame_.airborne_episode || air_frame_.air_departure==UINT64_MAX ||
+            frame.air_departure!=air_frame_.air_departure+1 || !same_selection(frame))return false;
+        const auto& prior=uneven_.valid?uneven_:air_frame_;
+        return frame.physics_step>=prior.physics_step && frame.physics_step-prior.physics_step<=1 &&
+            frame.sampled_at>=prior.sampled_at && frame.sampled_at-prior.sampled_at<=150 &&
+            (!uneven_.valid || frame.sampled_at-uneven_at_<=level_ms_);
+    }
+    bool uneven(const Frame& frame) const noexcept {
+        // An ordinary landing through a turn keeps its own, exact rule.
+        return air_frame_.airborne && !level(frame,direction_) && (uneven_.valid || !settling(frame)) && same_touchdown(frame);
+    }
+    bool rocking(const Frame& frame) const noexcept {
+        if (frame.airborne || frame.rail_family || frame.state!=100 || frame.mode!=1 || (frame.stance_and_push & 0x40u) ||
+            frame.contacts!=(direction_<0?0x8000u:0x4000u) || frame.sampled_at<uneven_at_ ||
+            frame.sampled_at-uneven_at_>level_ms_)return false;
+        return frame==air_frame_ || (frame.airborne_episode==air_frame_.airborne_episode &&
+            frame.air_departure==air_frame_.air_departure && frame.mode_generation==air_frame_.mode_generation &&
+            same_selection(frame) && frame.physics_step==air_frame_.physics_step+1 &&
+            frame.sampled_at>=air_frame_.sampled_at && frame.sampled_at-air_frame_.sampled_at<=150);
+    }
     bool same_air(const Frame& frame) const noexcept {
         // After a flip retires, the same airborne skater can return from
         // 201 to 200 and alternate crouch modes while approaching the ground.
@@ -196,6 +248,8 @@ private:
             frame.contact_generation==air_frame_.contact_generation+(frame.contacts!=air_frame_.contacts);
     }
     bool matching_landing(const Frame& frame) const noexcept {
+        // It came down unevenly and has levelled out since, step after step.
+        if (!landed_ && uneven_.valid)return level(frame,direction_) && same_touchdown(frame);
         if (frame.airborne || frame.rail_family || frame.state!=100 || frame.mode!=1 ||
             frame.airborne_episode!=air_frame_.airborne_episode || !same_selection(frame) ||
             (frame.contacts!=0xc000u && frame.contacts!=(direction_<0?0x4000u:0x8000u)))return false;
@@ -255,7 +309,7 @@ private:
         owner_ = frame.owner; generation_ = frame.owner_generation;
         step_ = frame.physics_step; contact_generation_ = frame.contact_generation;
         began_ = command.recognized_at; first_delivery_at_ = delivered_at_ = now;
-        direction_ = command.request; air_frame_ = frame;
+        direction_ = command.request; air_frame_ = frame; uneven_ = {};
         pending_ = air_origin_ = true; held_air_ = command.held_air; flight_owned_ = command.air_episode_owned; clocked_ = landed_ = false;
     }
     static bool fresh(std::uint64_t now, const Frame& frame) noexcept {

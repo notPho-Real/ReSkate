@@ -17,6 +17,12 @@
 #include "Extension/Skater/native_contacts.h"
 #include "transfer_guide_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <array>
 #include <set>
 #include <type_traits>
 #include <cstdlib>
@@ -245,6 +251,7 @@ std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool from_rail) noexce
     if(!available(token))return 0;
     const auto ticket=++fixture::next_ticket;fixture::delivery.begin(ticket,100);return ticket;
 }
+bool launching(const NoBailSkater&) noexcept {return fixture::request_allowed;}
 bool request(const NoBailSkater&,std::uint64_t ticket,std::int32_t id) noexcept {
     if(!fixture::request_allowed)return false;
     ++fixture::requests;fixture::selection=id;
@@ -6197,6 +6204,7 @@ void takeoff_press_sweep_cases() {
     for(const bool grab_rule:{false,true})for(const bool tap:{false,true}) {
         const auto code=grab_rule?13u:14u;
         auto def=definition();def.capture_buttons=0xf38f;def.capture_triggers=3;def.capture_axes=12;
+        def.press_wait=cp::PressWaitPolicy{250,300,250};
         def.control_order={13,14,15,12,8,16,6,9,17,7};
         auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.priority=1;
         pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
@@ -6248,7 +6256,7 @@ void takeoff_press_sweep_cases() {
     // A jump pressed as both trucks come down, on any read from the landing on.
     constexpr std::array landing{Phase{201,2,0,-1},Phase{201,2,0,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},
         Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1}};
-    auto jump=definition();jump.control_order={14,12};jump.capture_buttons=0x5000;
+    auto jump=definition();jump.control_order={14,12};jump.capture_buttons=0x5000;jump.press_wait=cp::PressWaitPolicy{250,300,250};
     auto& pop=jump.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
     unsigned total=0,missed=0;
     for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
@@ -6295,7 +6303,8 @@ void takeoff_press_sweep_cases() {
         for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
         for(const bool lifts:{false,true})for(const unsigned gap:{8u,40u,90u})for(unsigned press=period*(first?8u:2u)+8;press<period*(again?4u:first?29u:9u);press+=first?3u:1u) {
             if(first && gap!=8u)break;
-            if(foreign && press>=period*5-lead)break;
+            // First read before the push. A press read during it waits for its end.
+            if(foreign && press+3>=period*5-lead)break;
             cp::cancel_all();fixture::reset_frame();
             skater_control::State native;
             auto& frame=fixture::observed;
@@ -6312,7 +6321,7 @@ void takeoff_press_sweep_cases() {
             check(cp::configure("sweep",jump,1000).empty(),"push jump configures");
             unsigned row=0;
             const unsigned release=1000+press+(tap?30u:1000u);
-            bool sent=false,ended=false;unsigned setup=0,flick=0;
+            bool sent=false,ended=false;unsigned setup=0,flick=0,rest=0,second=0;
             for(unsigned now=1001;now<=1000+period*(first?36u:17u);++now) {
                 if(now==1000+period*(row+1))publish(++row);
                 if((now+offset)%4)continue;
@@ -6331,6 +6340,8 @@ void takeoff_press_sweep_cases() {
                 const auto got=cp::status("sweep");
                 if(!setup && got && got->gesture.press_sequence)setup=row;
                 if(!flick && out.right_x)flick=row;
+                if(flick && !out.right_x)rest=row;
+                if(!second && rest && out.right_x)second=row;
                 ended=ended || (got && got->gesture.press_sequence && got->gesture.phase==cp::GestureDelivery::Phase::cancelled);
             }
             fixture::diagnostic_active=false;
@@ -6338,8 +6349,12 @@ void takeoff_press_sweep_cases() {
             const auto got=cp::status("sweep");
             // Two steps of setup, none of them during the push, and no longer wait than that.
             const bool clear=flick<=from?flick<=setup+4:flick>=until+2 && flick<=std::max(setup,until)+4;
-            const bool timely=!tap || (flick>=setup+2 && (first?clear:flick<=setup+9));
-            const bool kept=got && got->gesture.press_sequence && !ended && timely;
+            const bool timely=!tap || (flick>=setup+2 && (first?clear:flick<=std::max(setup+9,until+3)));
+            // A push that starts with the release takes it. The same press then
+            // asks once more after the push, and only then.
+            const bool swallowed=tap && !again && flick+3>=from && flick<=from;
+            const bool kept=got && got->gesture.press_sequence && timely &&
+                (swallowed?second>=until+2 && second<=until+5:!ended && !second);
             ++runs;
             if(kept==(foreign || again)){++lost;if(where.size()<300)where+=(lifts?" lift ":" ")+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(gap)+"/"+std::to_string(press);}
         }
@@ -6363,6 +6378,7 @@ void pop_manual_sweep_cases() {
     auto def=definition();def.control_order={14,12};def.capture_buttons=0x5000;
     def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
     def.balance=skater_control::BalancePolicy{1200,1500,500,0xf030,0x9030,3,0};
+    def.press_wait=cp::PressWaitPolicy{250,300,250};
     auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
     auto grind=pop,pair=pop;grind.pattern.required_tags=4;def.rules.push_back(grind);
     pair.action=cp::Action::balance_rear;pair.pattern.priority=5;
@@ -7365,10 +7381,11 @@ static void rt_publication_cases() {
             "RT ahead of its publication keeps the flight step before it");
         else check(!edge->origin.valid && !claim,"RT cannot claim an invalid origin");
         if(fault==Race::simultaneous) {
-            check(!program::press("rt",14,0,false,177)->sequence,"RT reread cannot requalify X");
-            program::observe(0,pad,177,true);
             const auto button=program::press("rt",14,0,false,177);
-            check(button && button->at==177 && button->origin==next_frame,"X waits for its own matched poll");
+            check(button && button->at==150 && !button->origin.valid,"RT reread cannot requalify X");
+            program::observe(0,pad,177,true);
+            const auto later=program::press("rt",14,0,false,177);
+            check(later && later->sequence==button->sequence && later->at==150,"one X press is never read as two");
         }
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
@@ -8467,6 +8484,8 @@ void retired_rail_exit_cases() {
         fixture::actor_trick.reset();program::release("retired-rail");
     }
 }
+// Included here, since it stands in for the game through this file's fixture.
+#include "lost_press_cases.h"
 int main(){
     overtaken_turn_cases();
     interrupted_landing_cases();
@@ -12478,5 +12497,6 @@ int main(){
     }
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
+    survey::cases();
     std::cout<<checks<<" production control program checks passed\n";
 }

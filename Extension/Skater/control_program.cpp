@@ -96,8 +96,6 @@ public:
     // Journal sequence IDs survive clear/reset. Only a later first throw
     // can start another rail Manual after an untrusted poll or raw conflict.
     std::uint64_t rail_balance_barrier{};
-    // The same for a pair which the launch proof carries over an untrusted poll.
-    std::uint64_t pop_balance_barrier{};
     // A poll between publications can be overwritten before the physics
     // recorder sees it. Invalidate an outstanding witness on such conflicts.
     TurnThrow* pending_throw() noexcept {
@@ -121,7 +119,6 @@ struct PendingBalance {
     input::SequenceProgram::Match<100> match{};
     skater_control::Frame origin{};
     std::uint64_t at{},rail_release_sequence{};
-    bool after_pop{};
 } pending_balance;
 struct PendingRailLaunch {
     input::SequenceProgram::Match<100> match{};
@@ -676,7 +673,8 @@ bool wait_for_origin(const control_observer::ControlFrames& seen,int prior,int n
         support_turn_control==17 && !balance->busy():
         reserved_turn.sequence && reserved_turn.control==17 && now<reserved_turn.valid_until);
     // The first throw of a Manual can fall beside the takeoff of our own jump.
-    const bool popped=balance && followed_pop() && (f.airborne || seen.live.state==200 || seen.live.state==201);
+    // A program that lets presses wait judges it later, from the edge itself.
+    const bool popped=balance && !program->definition.press_wait && followed_pop() && (f.airborne || seen.live.state==200 || seen.live.state==201);
     if(!next || next==prior || buttons || (triggers&~2u) || (!turning && !popped) || seen.action.valid ||
        !changed || (changed&~moving) || !f.valid || f!=seen.binding || !seen.live.valid || f.rail_family ||
        (seen.live.state!=0 && seen.live.state!=100 && seen.live.state!=101 && seen.live.state!=201 && (!popped || seen.live.state!=200)) ||
@@ -697,49 +695,6 @@ bool wait_for_origin(const control_observer::ControlFrames& seen,int prior,int n
         unread_throw={};return false;
     }
     return true;
-}
-
-// The same gap swallowed a flip or grab. A poll beside a takeoff step often
-// reads the next phase before its step is published, and a press first seen
-// there had no origin, so no rule could match it. Leave the button unread and
-// let the next matched poll of the same hold record it. Nothing is admitted
-// here. Rail pops keep their own proofs.
-struct UnreadPress {
-    std::uint64_t since{};
-    std::uint16_t buttons{};
-} unread_press;
-std::uint16_t wait_for_press(const control_observer::ControlFrames& seen,unsigned prior,unsigned buttons,
-        std::uint64_t now) noexcept {
-    using C=skater_control::Correlation;
-    constexpr std::uint64_t limit_ms=100;
-    auto moving=C::state_changed|C::mode_changed|C::contacts_changed;
-    const auto known=[](unsigned state) {
-        return state==100 || state==101 || state==103 || state==200 || state==201;
-    };
-    const auto& f=seen.correlation.observed;
-    const auto changed=seen.correlation.mismatches;
-    // A push starts or ends in the same way under a rider on the ground.
-    if(!f.airborne && ((seen.live.words[0]&0x60u)^f.stance_and_push)==0x40u)moving|=C::stance_changed;
-    unsigned waiting{};
-    if(!seen.action.valid && changed && !(changed&~moving) && f.valid && f==seen.binding && !f.rail_family &&
-       seen.live.valid && known(f.state) && (!seen.live.state || known(seen.live.state)) &&
-       actor::permits_gesture(session,rider)) {
-        for(const auto& rule:program->definition.rules) {
-            const auto& step=rule.pattern.steps[0];
-            if((rule.action==Action::grab || flip_identity(rule.action) || rule.action==Action::select_held || rule.action==Action::ollie || rule.action==Action::nollie) && rule.pattern.count==1 &&
-               step.source==input::ControlSource::buttons && step.edge==input::ControlEdge::press &&
-               step.code>=0 && step.code<16)waiting|=1u<<step.code;
-        }
-        waiting&=buttons&~prior;
-        // A free flight's mode change already has its own proof for a grab.
-        if(f.state==201 && f.mode==1 && f.flip_id==-1)waiting&=~(1u<<13);
-    }
-    if(!waiting) {unread_press={};return 0;}
-    if(!unread_press.buttons)unread_press={now,static_cast<std::uint16_t>(waiting)};
-    // Spent. Record the edge as it is, once, instead of waiting again.
-    if(now<unread_press.since || now-unread_press.since>limit_ms) {unread_press={};return 0;}
-    unread_press.buttons=static_cast<std::uint16_t>(waiting);
-    return unread_press.buttons;
 }
 
 // Physics can consume a returning-truck poll before mask() runs. Once
@@ -1444,6 +1399,21 @@ bool ground_transfer_now(std::uint64_t poll_at) noexcept {
     return transfer_trial.pulse(rail_entry(rider,poll_at),poll_at,before.sampled_at,
         f.sampled_at,row.contacts,row.motion.velocity);
 }
+bool held_action(Action action) noexcept;
+// The jump buttons which went down after the Manual that is waiting or held.
+// They are its way out, so they do not end it before they are let go.
+std::uint16_t jumps_after_balance() noexcept {
+    if(!balance || !balance->busy() || !program->definition.press_wait || !program->definition.press_wait->keep_balance)return 0;
+    const auto entered=balance->receipt(captured.at).input_sequence;
+    std::uint16_t mask=0;
+    for(const auto& rule:program->definition.rules) {
+        const auto& token=rule.pattern.steps[0];
+        if(!held_action(rule.action) || rule.pattern.count!=1 || token.source!=input::ControlSource::buttons || token.code<0 || token.code>15)continue;
+        const auto& record=presses.get(static_cast<unsigned>(token.code));
+        if(entered && record.press.sequence>entered && !record.released)mask=static_cast<std::uint16_t>(mask|(1u<<token.code));
+    }
+    return mask;
+}
 bool balance_conflict(std::uint64_t deliver=0) noexcept {
     if(!balance || !program->definition.balance)return false;
     const auto& policy=*program->definition.balance;
@@ -1453,6 +1423,7 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
     // available to the camera consumer. It is not a competing native actor.
     auto held_buttons=captured.pad.buttons;
     auto held_triggers=captured.controls.triggers;
+    held_buttons=static_cast<std::uint16_t>(held_buttons&~jumps_after_balance());
     const auto& original=presses.get(support_turn_control);
     // Only this exact consumed press may remain held through its successor.
     // Release/repress is a fresh conflict, even on the same physical channel.
@@ -1661,8 +1632,52 @@ struct PendingDecision {
     bool active{},acknowledged{},release_delivered{};
     std::uint32_t controls{};
     std::uint64_t dependency{},through{},valid_until{};
+    std::uint64_t asked_at{}; // A press that waited is asked about later than it was made.
 } pending_decision;
 std::array<std::uint64_t,18> control_versions{};
+// A press is one request. The read which first sees it can fall between two
+// published steps, or a moment before the game can take the trick. It used to
+// be judged once, there, and was gone. Keep the newest press of each kind and
+// judge it again on every matched read, by the same checks as a new press,
+// until it is accepted, too old, or something newer has replaced it. The
+// program says how long; see PressWaitPolicy.
+struct WaitingPress {
+    enum Kind : unsigned { jump, flip, grab, manual, kinds };
+    Event press{};
+    Event first{}; // The throw before it, for a Manual.
+    std::uint64_t flight{},owner_generation{}; // The flight a flip or grab is for.
+    std::uint64_t ground_ms{}; // How long it may wait for that flight to begin.
+    bool balanced{}; // A jump held in a Manual. It counts from its release.
+};
+std::array<WaitingPress,WaitingPress::kinds> waiting_presses{};
+std::uint64_t waiting_cursor{},accepted_press{};
+// The last published step when an unmatched press was read. It becomes the
+// origin of that press once a later read matches the same rider and flight.
+struct LateOrigin {
+    static constexpr std::uint64_t limit_ms=150;
+    std::uint64_t sequence{};
+    skater_control::Frame frame{};
+};
+std::array<LateOrigin,18> late_origins{};
+// A kick of the push can start in the very step that a jump is let go. The
+// game drops the jump then, so the same press asks once more after the kick.
+struct PushedJump {
+    static constexpr std::uint64_t limit_ms=700; // From the release. A kick takes about 300.
+    // The kick has to start with the release. A later one is a push of its own.
+    static constexpr std::uint64_t onset_steps=3;
+    Event press{};
+    std::uint64_t release_step{};
+    bool pushed{},again{};
+} pushed_jump;
+// A flip asked of the jump's launch. The launch can end before it takes it.
+struct LaunchFlip {
+    static constexpr std::uint64_t answer_ms=100; // Three steps. It answers in one or two.
+    Event press{};
+    int id{};
+    bool nollie{};
+    std::uint32_t conflicts{};
+    std::uint64_t asked_at{};
+} launch_flip;
 bool selected_launch(Action action) noexcept {return action==Action::select_held;}
 bool held_action(Action action) noexcept {return selected_launch(action) || action==Action::ollie || action==Action::nollie;}
 unsigned channel(input::ControlToken token) noexcept {
@@ -1726,6 +1741,23 @@ bool held_ground(const skater_control::Frame& value) noexcept {
         value.sampled_at>=push_handoff_at && value.sampled_at-push_handoff_at<=skater_control::NativePushContact::recovery_ms &&
         (value.contacts==0xc000u || value.contacts==0x4000u || value.contacts==0x8000u);
 }
+// A bump lifts a truck for a step or two. The jump being held is still set up.
+bool held_truck(const skater_control::Frame& value) noexcept {
+    return program->definition.press_wait && !gesture_origin.rail_family && value.valid && !value.airborne && !value.rail_family &&
+        (value.state==100 || value.state==101 || value.state==103) && value.mode<=1 && !(value.stance_and_push&0x40u) &&
+        (value.contacts==0x4000u || value.contacts==0x8000u) && value.airborne_episode==gesture_origin.airborne_episode;
+}
+// The rail has run out from under a jump set up on it. The game still pops
+// while the board rolls off its end, for about 100 ms: AC282 let the stick go
+// up to 48 ms in and rose as high as from the rail. Once the board is in the
+// air it plays the trick without leaving the ground.
+bool ended_rail(const skater_control::Frame& value) noexcept {
+    return program->definition.press_wait && gesture_origin.rail_family && gesture_setup_delivered &&
+        value.valid && value.state==701 && !value.rail_family && !value.airborne && value.mode<=1 &&
+        value.flip_known && value.flip_id==-1 && value.owner==gesture_origin.owner &&
+        value.owner_generation==gesture_origin.owner_generation &&
+        value.airborne_episode==gesture_origin.airborne_episode;
+}
 bool same_air_action(const skater_control::Frame& origin,const skater_control::Frame& current,
         bool retired_selection=false) noexcept {
     return origin.valid && current.valid && origin.airborne && current.airborne && origin.owner==current.owner &&
@@ -1743,6 +1775,20 @@ std::uint64_t rail_launch_until() noexcept {
     for(const auto& rule:program->definition.rules)
         if(!rule.after_release && flip_identity(rule.action))window=std::max<std::uint64_t>(window,rule.pattern.window_ms);
     return window?progress.gesture.released_at+std::min<std::uint64_t>(window,500)+50:0;
+}
+// The ground or rail went away under a held jump button before it was let go.
+// The skater stays ready, so the same press sets up again on the next ground.
+void carry_jump(const skater_control::Frame& current) noexcept {
+    if(!program->definition.press_wait || !program->definition.press_wait->jump_ms || !current.valid ||
+       !current.airborne || air_gesture || progress.gesture.release_sequence || !progress.gesture.press_sequence ||
+       (current.flip_known && current.flip_id!=-1))return;
+    const auto control=channel(gesture_control);
+    if(control>=16)return;
+    const auto& held=presses.get(control);
+    if(held.press.sequence!=progress.gesture.press_sequence || held.released)return;
+    waiting_presses[WaitingPress::jump]={held.press,{},current.airborne_episode,current.owner_generation,
+        program->definition.press_wait->jump_ms};
+    accepted_press=0; // It is to be accepted once more.
 }
 void cancel_gesture() noexcept {
     actor::release_launch(session);
@@ -1845,6 +1891,7 @@ struct RailEntryIntent {
     skater_control::Frame departing{};
     std::uint64_t departing_step{}; // Step of the last early read, zero while permitted.
     skater_control::Frame pressed{}; // Published step of a press made on an early read.
+    std::uint64_t spent{}; // The press that already caught a rail or was used on a Manual.
     static bool riding(unsigned state) noexcept {return state==100 || state==101;}
     // Most takeoffs pass through 200 before 201. Both are off the ground.
     static bool rising(unsigned state) noexcept {return state==200 || state==201;}
@@ -1992,6 +2039,7 @@ struct RailEntryIntent {
         // Once attached, this held press is spent. Its release cannot
         // detach a grind, and a later pop out cannot recycle it.
         const bool departed=departing.valid && next_departure(departing,f);
+        if(f.valid && f.rail_family && value.sequence)spent=value.sequence;
         if(!approach(f) || (departing_step && f!=departing && !departed) ||
            (suspended_manual.valid && f!=suspended_manual && !next_manual(f)) ||
            ((landing_from.valid || suspended_air.valid) &&
@@ -2041,6 +2089,11 @@ struct RailEntryIntent {
              seen.checked_at>=now && fresh_authorization(trusted_at,seen.checked_at)) ||
             landed(f) || adjacent_air(suspended_air,f) || same_air(paused_air,f) ||
             (manual && next_manual(f)));
+        // The button is a hold. While it stays down it may count again once
+        // nothing else is held and the reads match, unless it was already used.
+        const bool regained=definition.press_wait && !first && correlated && !confirmed && !continuing &&
+            edge.sequence && edge.sequence!=spent && !edge.balance_episode && !press.owner && !press.released &&
+            now>=edge.at && f.sampled_at<=now;
         // A second poll on the ambiguous step cannot grant permission or
         // advance the clock. An exact launch import still needs a live confirmation.
         const bool pending_air=held && suspended_air.valid && suspended_air==f;
@@ -2087,8 +2140,9 @@ struct RailEntryIntent {
         else if(!correlated && !contact_only && !importing_now && !suspend && !pause_manual && !pause_launch && !early_press) {
             value.decision=RailEntryDecision::unknown;
             if(pause_air)paused_air=air_before;
-        } else if((first || continuing || confirmed || importing_now || suspend || pause_manual || pause_launch) && !reserved && edge.sequence && !press.released && approach(f) &&
-           origin.valid && origin.owner==f.owner && origin.owner_generation==f.owner_generation &&
+        } else if((first || continuing || confirmed || regained || importing_now || suspend || pause_manual || pause_launch) && !reserved && edge.sequence && !press.released && approach(f) &&
+           ((origin.valid && origin.owner==f.owner && origin.owner_generation==f.owner_generation) ||
+            (regained && !origin.valid)) &&
            (!first || (edge.at==now && origin==f && !press.owner)) &&
            !walk.dismounting() && !walk.output() && !grab_input.active &&
            !flight_button_conflict(policy.cancel_controls,edge.token,edge.sequence,edge.at,f) &&
@@ -2135,6 +2189,7 @@ bool pending_manual_hold(std::uint64_t now) noexcept {
 }
 
 void clear_locked(const char* why="native input was released") noexcept {
+    waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -2160,7 +2215,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_step=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -2309,8 +2364,8 @@ bool start_recipe(Action action,const skater_control::Frame& current) noexcept {
 bool start_air_recipe(int id,bool nollie,const Event& original,
         const skater_control::Frame& current,std::uint32_t conflicts) noexcept {
     if(!program->gestures || !actor::permits_gesture(session,rider) ||
-       pending_decision.active || grab_input.active || repeat_input.live ||
-       (balance && balance->busy()) || grab_conflict(conflicts))return false;
+       pending_decision.active || (grab_input.active && !(grab_input.released && program->definition.press_wait)) ||
+       repeat_input.live || (balance && balance->busy()) || grab_conflict(conflicts))return false;
     for(const auto& recipe:program->gestures->prepared) {
         if(recipe.native_id!=id || recipe.nollie!=nollie ||
            recipe.context!=skater_actions::NativeGestureContext::ground)continue;
@@ -2324,6 +2379,7 @@ bool start_air_recipe(int id,bool nollie,const Event& original,
         // Releasing denotes automatic input playback, not physical release or
         // native actor acceptance. Keep the original edge and actual release.
         progress.gesture={GestureDelivery::Phase::releasing,original.sequence,0,original.at,0,id};
+        accepted_press=original.sequence;
         ++progress.requests;return true;
     }
     return false;
@@ -2535,10 +2591,11 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         if(!same_grab_flight(gesture_origin,current) || grab_conflict(air_gesture_conflicts))cancel_gesture();
         return;
     }
-    if(gesture_origin.rail_family && !progress.gesture.release_sequence && !current.rail_family) {
+    if(gesture_origin.rail_family && !progress.gesture.release_sequence && !current.rail_family && !ended_rail(current)) {
         // Native Nollie/Quick Ollie can depart before the physical release.
         // End the stick owner now. Retain only the bounded read-only proof;
         // it cannot issue another pop or let a held button create a new edge.
+        carry_jump(current);
         gesture_playback.cancel();pending_decision={};launch_live=false;
         progress.gesture.phase=GestureDelivery::Phase::delivered;
         if(!rail_release.pressed_at)cancel_gesture();
@@ -2565,7 +2622,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         (gesture_origin.rail_family?(current.rail_family || current.state==701):
             (current.state==100 || current.state==103));
     if(!held_stance(current) ||
-       (!held_ground(current) && !own_air && !own_ground_pop)) {cancel_gesture();return;}
+       (!held_ground(current) && !held_truck(current) && !ended_rail(current) && !own_air && !own_ground_pop)) {carry_jump(current);cancel_gesture();return;}
     if(own_air && launch_live && launch_jump_observed && gesture_origin.rail_family &&
        skater_control::rail_pop_jump(progress.gesture.native_id)) {
         const auto until=rail_launch_until();
@@ -2583,6 +2640,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         }
     }
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
+    if(definition.press_wait && !definition.press_wait->valid())return "invalid press wait policy";
     if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
         return "supported turns require bounded turn and balance policies";
     if(definition.rail_entry) {
@@ -2832,7 +2890,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -3014,7 +3072,7 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
        decision.through<pending.dependency || decision.through<pending.through ||
        decision.through>journal.tail_cursor().after)return "physical selection evidence changed";
     if(pending.release_delivered)return "native release is already delivered";
-    if(now<gesture.pressed_at || (!pending.acknowledged && now-gesture.pressed_at>150)) {
+    if(now<gesture.pressed_at || (!pending.acknowledged && now-pending.asked_at>150)) {
         cancel_gesture();return "initial action selection expired";
     }
     const auto at=gesture.release_sequence?gesture.released_at:now;
@@ -3024,7 +3082,7 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     if(same_rider(observed.binding,current_owner) && !observed.action.valid && actor::permits_gesture(session,rider))
         return "native action publication pending";
-    if(!same_rider(observed.binding,current_owner) || !held_ground(observed.action) ||
+    if(!same_rider(observed.binding,current_owner) || (!held_ground(observed.action) && !held_truck(observed.action)) ||
        !held_stance(observed.action) ||
        !actor::permits_gesture(session,rider)){cancel_gesture();return "native held action ownership changed";}
     if(decision.action && !launch_action(*decision.action))return "unsupported held action selection";
@@ -4367,32 +4425,6 @@ bool rail_balance_tail(const Event& first,const Event& last,const skater_control
 bool followed_pop() noexcept {
     return launch_live && launch_release_sent && progress.gesture.release_sequence && !air_gesture;
 }
-// The pair after any jump of ours, from the ground or a rail, in that jump's
-// own flight. The launch proof has followed the jump into this very step.
-bool pop_balance_tail(const Event& first,const Event& last,const skater_control::Frame& current,
-                      std::uint64_t now) noexcept {
-    const auto& g=progress.gesture;
-    if(!launch_live || !launch_release_sent || !launch_jump_observed || air_gesture || !program->definition.balance ||
-       !gesture_origin.valid || gesture_origin.airborne || !g.press_sequence || g.release_sequence<=g.press_sequence ||
-       first.sequence<=g.release_sequence || first.sequence>=last.sequence || first.at>=last.at || last.at>now ||
-       now-last.at>program->definition.balance->air_request_ms ||
-       !current.valid || !current.airborne || current.contacts || current.sampled_at>now || now-current.sampled_at>150 ||
-       !launch_frame.valid || current.physics_step!=launch_frame.physics_step ||
-       !current.flip_known || (current.flip_id!=-1 && current.flip_id!=g.native_id) ||
-       current.owner!=gesture_origin.owner || current.owner_generation!=gesture_origin.owner_generation ||
-       gesture_origin.airborne_episode==UINT64_MAX || current.airborne_episode!=gesture_origin.airborne_episode+1 ||
-       current.air_departure!=gesture_origin.air_departure || !held_stance(current) ||
-       !same_grab_flight(last.origin,current) || first.sequence<=journal.pop_balance_barrier ||
-       // The first throw may fall beside the takeoff step, before it has a
-       // frame of its own. It came after the release of the jump followed here.
-       (first.origin.valid && (first.origin.owner!=current.owner || first.origin.owner_generation!=current.owner_generation)))return false;
-    const auto& policy=*program->definition.balance;
-    if((first.buttons|last.buttons)&policy.entry_cancel_buttons)return false;
-    const auto cancel=policy.entry_cancel_buttons|(std::uint32_t{policy.entry_cancel_triggers}<<16);
-    for(unsigned id=0;id<18;++id)
-        if((cancel&(1u<<id)) && control_versions[id]>=first.sequence)return false;
-    return true;
-}
 bool owned_released_pop(const skater_control::Frame& proof) noexcept {
     if(!launch_live || !launch_release_sent || air_gesture || gesture_origin.rail_family ||
        !gesture_origin.valid || gesture_origin.airborne ||
@@ -4841,6 +4873,29 @@ RailEntrySnapshot rail_entry(const NoBailSkater& owner,std::uint64_t now) noexce
     return entry_publication.read(owner,now);
 }
 
+namespace {
+// One controller read, as the recognizer and the action checks see it.
+struct Poll {
+    const control_observer::ControlFrames& observed;
+    const NoBailSkater& owner;
+    const input::PhysicalControls& raw;
+    const decltype(Capture{}.controls)& digital;
+    std::uint64_t now{};
+    bool supported{};
+    const RailInputOwner& rail_input;
+    bool rail_active{};
+};
+struct Attempt {
+    input::SequenceProgram::Match<100> match{};
+    bool rail_retry{},balance_retry{},grab_retry{},mode_grab{};
+    const Event* waiting{}; // A press judged again, with this read as its origin.
+};
+void act(const Poll& poll,const Attempt& attempt) noexcept;
+void remember_presses(const Poll& poll) noexcept;
+bool pressed_under_jump(const Event& event) noexcept;
+void remember_pushed_jump(const Event& press) noexcept;
+void retry_presses(const Poll& poll) noexcept;
+}
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
     if(controller!=selected.load())return;
@@ -5025,22 +5080,17 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     }
     const auto prior_buttons=previous.buttons;
     const bool from_neutral=!prior_buttons;
-    auto read=raw;
-    read.buttons&=static_cast<std::uint16_t>(~wait_for_press(observed,prior_buttons,raw.buttons,now));
-    program->edges.buttons(previous,read,emit);
+    program->edges.buttons(previous,raw,emit);
     // Sample the original mask after both emitters and before matching.
     // Start/Back need not emit an edge, and a trigger can be down before
     // the first directional throw. Never translate either into a command.
     if(const auto& policy=program->definition.balance) {
         const bool conflicted=!digital.available ||
             (raw.buttons&policy->entry_cancel_buttons) || (digital.triggers&policy->entry_cancel_triggers);
-        // Around takeoff the live state runs one step ahead of its publication.
-        const bool takeoff=followed_pop() && launch_frame.valid && launch_frame.state!=201;
-        if(conflicted || (!observed.action.valid && !takeoff))journal.pop_balance_barrier=journal.tail_cursor().after;
         if(conflicted || !observed.action.valid)journal.rail_balance_barrier=journal.tail_cursor().after;
     }
     retired_rail_controls&=raw.buttons&previous.buttons;
-    previous=read;physical_at=now;
+    previous=raw;physical_at=now;
     if(!unread)direction=digital.direction;
     if(grab_input.active) {
         for(const auto& event:journal.events()) {
@@ -5079,7 +5129,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
     }
     if(pending_decision.active && !pending_decision.acknowledged &&
-       now-progress.gesture.pressed_at>150)cancel_gesture();
+       now-pending_decision.asked_at>150)cancel_gesture();
     if(gesture_playback.busy() || pending_decision.active || rail_release.pressed_at) {
         // A valid transport owner may outlive a phase-publication gap. Keep
         // its already admitted hold, but neither select nor release a new
@@ -5130,6 +5180,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // Use the original physical journal, including direction, before
     // mask(). An ordinary Manual owns pressure but need not own Y.
     entry_intent.capture(observed,now,entry_press,walking || reserved_input);
+    const Poll poll{observed,owner_now,raw,digital,now,supported,preceding_rail_input,preceding_rail_active};
+    remember_presses(poll);
     if(reserved_input)return;
     refresh_turn_reservation(observed,now);
     observe_air_sticks(observed,now);
@@ -5212,17 +5264,27 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         match=held_grab;
         grab_retry=true;
     }
-    if(!match)return;
-    if(!balance_retry && !grab_retry)++progress.matches;
+    if(match)act(poll,{match,rail_retry,balance_retry,grab_retry,mode_grab,nullptr});
+    retry_presses(poll);
+}
+namespace {
+void act(const Poll& poll,const Attempt& attempt) noexcept {
+    const auto& [observed,owner_now,raw,digital,now,supported,preceding_rail_input,preceding_rail_active]=poll;
+    const auto& [match,rail_retry,balance_retry,grab_retry,mode_grab,waiting]=attempt;
+    if(!balance_retry && !grab_retry && !waiting)++progress.matches;
     const auto terminal=match.footprint.events[match.footprint.count-1];
-    const Event* original{};
-    for(const auto& event:journal.events())if(event.sequence==terminal)original=&event;
+    const Event* original=waiting;
+    if(!original)for(const auto& event:journal.events())if(event.sequence==terminal)original=&event;
     if(!original)return;
     progress.last_sequence=terminal;progress.last_input_at=original->at;
     const auto& origin=original->origin;
     const auto& current=observed.action;
     const auto& rule=program->definition.rules[match.rule];
     const auto action=rule.action;
+    if((action==Action::grab || flip_identity(action)) && pressed_under_jump(*original)) {
+        (void)journal.consume(std::span(match.footprint.events).first(match.footprint.count),2);
+        return;
+    }
     // A direction begun on a live truck belongs to that episode. It must
     // not be recycled as standalone entry or deferred behind another turn.
     if(balance_action(action) && match.footprint.count==2 && rule.pattern.opposed_axis) {
@@ -5320,24 +5382,6 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             return;
         }
     }
-    // The same pair can come while the jump is still selected, or after a jump
-    // from the ground. It asks for nothing until the landing, so keep it, with
-    // its own time, until our own stick movement has returned to neutral.
-    bool after_pop=balance_retry && pending_balance.after_pop;
-    if(!rail_wait && balance_action(action) && gesture_playback.busy() && rule.pattern.opposed_axis &&
-       match.footprint.count==2 && balance && !balance_conflict() && !repeat_input.playback.busy() &&
-       !rail.active() && !grab_input.active && actor::permits_gesture(session,rider)) {
-        const Event* first{};
-        for(const auto& event:journal.events())if(event.sequence==match.footprint.events[0])first=&event;
-        if(first && pop_balance_tail(*first,*original,current,now)) {
-            if(!gesture_playback.finish_neutral_tail()) {
-                if(!balance_retry && journal.consume(std::span(match.footprint.events).first(2),2))
-                    pending_balance={match,origin,original->at,0,true};
-                return;
-            }
-            after_pop=true;progress.gesture.phase=GestureDelivery::Phase::delivered;pending_decision={};
-        }
-    }
     if(!held_action(action) && gesture_playback.busy() && (same_air_action(origin,current) || release_air ||
         (!gesture_origin.rail_family && flip_identity(action) && same_air_action(origin,current,true)) ||
         (gesture_origin.rail_family && launch_live && launch_release_sent && launch_jump_observed &&
@@ -5346,8 +5390,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         // The game can retire the jump while its stick tail still plays. The launch
         // proof has followed that same jump into this step, so a press here still
         // follows our own pop. AC277 ollie3 lost its grab in that gap. A rail pop
-        // keeps its tail, which has its own hand-off.
-        const bool retired=!gesture_origin.rail_family && current.flip_known && current.flip_id==-1 && launch_live && launch_jump_observed &&
+        // keeps its tail, which has its own hand-off. A press that hand-off could
+        // not take is still waiting, and may have it once the pop is retired.
+        const bool retired=(!gesture_origin.rail_family || waiting) && current.flip_known && current.flip_id==-1 && launch_live && launch_jump_observed &&
             launch_frame.valid && current.physics_step==launch_frame.physics_step;
         const bool own_pop=launch_release_sent && progress.gesture.release_sequence &&
             (current.flip_id==progress.gesture.native_id || (release_air && current.flip_id==-1) || retired) &&
@@ -5384,15 +5429,20 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         if(repeat_input.playback.busy() || guided_flip ||
            (!actor::permits_gesture(session,rider) && (own_pending_flip || own_released_grab))) {
             if(!balance_retry && journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))
-                pending_balance={match,origin,original->at,0,after_pop};
+                pending_balance={match,origin,original->at,0};
             return;
         }
     }
+    // Out of a Manual the jump is set up once its button is let go.
+    if(held_action(action) && (jumps_after_balance()&(1u<<channel(original->token))))return;
     // Claim once even if native execution refuses. The same physical command
     // must not replay after landing or after a conflicting action ends.
     if(rail_retry)pending_rail_launch={};
     else if(balance_retry)pending_balance={};
-    else if(!grab_retry && !journal.consume(std::span(match.footprint.events).first(match.footprint.count),2))return;
+    // A press that waited through a busy flight can be older than the journal.
+    else if(!grab_retry && !(waiting && (journal.events().empty() || match.footprint.events[0]<journal.events()[0].sequence)) &&
+            !journal.consume(std::span(match.footprint.events).first(match.footprint.count),2,
+            waiting?~std::uint32_t{2}:~std::uint32_t{0}))return;
     // Rail switch buttons can also bind a flip or grab. Without a pop there
     // is no flight to follow. Keep the normal journal retirement, but do
     // not mistake it for a playable claim in read-only switch evidence.
@@ -5451,7 +5501,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
         const auto episode=current.airborne_episode;
         grabs::Request request{{current.owner_generation,current.contact_generation,current.action_generation},
-            {episode,current.air_departure},original->at,released_at,mode_grab?now:original->at,terminal,original->direction,1};
+            {episode,current.air_departure},original->at,released_at,mode_grab || waiting?now:original->at,terminal,original->direction,1};
         const auto* profile=grabs::find(rule.grab);
         // A verified release can outlive native END. A repeated basic B on
         // the same action must let the previous chooser exit first. A fresh
@@ -5499,6 +5549,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         redirect_pitch_ready=false;
         pending_landing={};
         grab_input={current,original->token,terminal,original->at,released_at,rule.cancel_controls,true,released,false,request.released_sequence!=0};
+        accepted_press=terminal;
         ++progress.requests;return;
     }
     if(balance_turn(action)) {
@@ -5526,9 +5577,9 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             const Event* source{};
             for(const auto& event:journal.events())if(event.sequence==match.footprint.events[i])source=&event;
             if(i==0)first_throw=source;
+            if(waiting)continue; // Both throws were matched to this rider as they were remembered.
             if(i==0 && match.footprint.count==2 && rule.pattern.opposed_axis && source &&
-               ((after_pop && same_grab_flight(origin,current)) ||
-                (!source->origin.valid && confirmed_throw(*source,*original,current))))continue;
+               !source->origin.valid && confirmed_throw(*source,*original,current))continue;
             if(!source || !source->origin.valid || source->origin.owner!=current.owner ||
                source->origin.owner_generation!=current.owner_generation)return;
         }
@@ -5557,6 +5608,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             same_support(*original) && origin.physics_step==current.physics_step &&
             balance->switch_after_pivot(current,target,first_throw->at,original->at,now);
         if(change || balance->request(current,target,original->at,terminal,now,match.footprint.events[0])) {
+            accepted_press=terminal;
             cancel_repeat();push_until=0;push_delivered=false;balance_until=now+input::PadOutputs::lifetime_ms;
             balance_entry_direction=captured.controls.direction;++progress.requests;
         }
@@ -5581,8 +5633,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         push_delivered=false;
         gesture_control=original->token;gesture_origin=current;gesture_setup_delivered=false;
         progress.gesture={GestureDelivery::Phase::awaiting,terminal,0,original->at,0,0};
+        accepted_press=terminal;
+        remember_pushed_jump(*original);
         if(selected_launch(action)) {
-            pending_decision={};pending_decision.active=true;
+            pending_decision={};pending_decision.active=true;pending_decision.asked_at=now;
             pending_decision.controls=program->definition.rules[match.rule].decision_controls&~(1u<<channel(original->token));
             pending_decision.dependency=terminal;
             for(unsigned control=0;control<18;++control)if(pending_decision.controls&(1u<<control))
@@ -5618,7 +5672,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // late press on an acid drop outlasts the jump's actor (AC203: 1 of 4 flips).
     const bool guided_air=!rule.after_release && flip_identity(action) && origin.flip_known && origin.flip_id==-1 &&
         current.flip_known && current.flip_id==-1 && guided_flight(origin) && same_transfer(origin,current);
-    if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air && !guided_air)) ||
+    // The same once a jump's launch is over, or has already given its flip.
+    const bool free_air=program->definition.press_wait && !rule.after_release && origin.flip_known && origin.flip_id==-1 &&
+        current.flip_known && current.flip_id==-1 && current.state==201 && same_transfer(origin,current);
+    if((rule.after_release?!release_air:(!same_air_action(origin,current) && !rail_air && !retired_air && !guided_air && !free_air)) ||
        (gesture_playback.busy() && !rail_tail))return;
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
@@ -5629,7 +5686,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     // By the time a guided flight starts the jump has left its launch, where an
     // actor request would wait unanswered until touchdown (AC202 acidcombo1 and
     // 2). The game's own airborne gesture still flips the board there.
-    if(guided_air && !rail_tail) {
+    const bool launch_over=free_air && (!retired_air || !actor::launching(rider));
+    if((guided_air || launch_over) && !rail_tail) {
         (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         return;
     }
@@ -5673,6 +5731,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
         if(rail_followup)rail_exit={current,ticket,id};
         else air_flip={current,ticket,id};
+        accepted_press=terminal;
+        if(program->definition.press_wait)launch_flip={*original,id,pop_id==16,rule.cancel_controls,now};
         ++progress.requests;cancel_repeat();
         if(rule.repeat_limit>1 && pop_id==1 && (id==2 || id==3)) {
             repeat_input.lineage=current;repeat_input.origin=origin;repeat_input.control=original->token;
@@ -5683,6 +5743,232 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
     }
     else {actor::cancel(ticket);ticket=0;}
+}
+WaitingPress::Kind waiting_kind(Action action) noexcept {
+    return held_action(action)?WaitingPress::jump:flip_identity(action)?WaitingPress::flip:
+        action==Action::grab?WaitingPress::grab:balance_action(action)?WaitingPress::manual:WaitingPress::kinds;
+}
+// A jump of ours from the ground or a rail which has not left it yet.
+bool jump_under_way() noexcept {
+    return !air_gesture && (pending_decision.active || gesture_playback.busy() || launch_live || rail_release.pressed_at);
+}
+// Whether the player held the jump button as they pressed this flip or grab.
+// Holding it sets up a jump, so by default the press is not a trick at all.
+bool pressed_under_jump(const Event& event) noexcept {
+    if(!program->definition.press_wait || program->definition.press_wait->during_hold)return false;
+    for(const auto& rule:program->definition.rules) {
+        const auto& token=rule.pattern.steps[0];
+        if(waiting_kind(rule.action)==WaitingPress::jump && rule.pattern.count==1 &&
+           token.source==input::ControlSource::buttons && token.code>=0 && token.code<16 &&
+           token.code!=event.token.code && (event.buttons&(1u<<token.code)))return true;
+    }
+    return false;
+}
+std::uint32_t press_tags(const Event& press,const skater_control::Frame& current) noexcept {
+    return (current.rail_family?4u:current.airborne?1u:2u) | (1u<<(8+press.direction)) |
+        ((static_cast<std::uint32_t>(press.buttons)>>4)<<18);
+}
+// Two opposed throws make a Manual, whichever of them a read failed to match.
+void remember_manual(const Event& event,const skater_control::Frame& f) noexcept {
+    const auto throws=[&](std::uint32_t phase) {
+        return program->rules.recognize(journal.events(),event.at,[&](std::uint64_t sequence)->std::optional<std::uint32_t> {
+            if(sequence!=event.sequence)return std::nullopt;
+            return phase | (1u<<(8+event.direction)) | ((static_cast<std::uint32_t>(event.buttons)>>4)<<18);
+        },[](const Event& edge){return edge.projection;});
+    };
+    for(const auto phase:{1u,2u}) {
+        const auto match=throws(phase);
+        if(!match)continue;
+        const auto& rule=program->definition.rules[match.rule];
+        if(!balance_action(rule.action) || !rule.pattern.opposed_axis || match.footprint.count!=2)continue;
+        const auto& policy=*program->definition.balance;
+        bool clean=!(event.buttons&policy.entry_cancel_buttons) && !(captured.controls.triggers&policy.entry_cancel_triggers);
+        for(const auto& edge:journal.events())
+            if(edge.sequence>=match.footprint.events[0] && edge.sequence<=event.sequence &&
+               (edge.buttons&policy.entry_cancel_buttons || edge.token.source==input::ControlSource::triggers))clean=false;
+        // A Manual flicked with a button down belongs to that button.
+        if(!clean) {waiting_presses[WaitingPress::manual]={};return;}
+        for(const auto& edge:journal.events())if(edge.sequence==match.footprint.events[0] && !edge.balance_episode)
+            waiting_presses[WaitingPress::manual]={event,edge,f.airborne_episode,f.owner_generation,LateOrigin::limit_ms};
+        return;
+    }
+}
+void remember_presses(const Poll& poll) noexcept {
+    if(!program->definition.press_wait)return;
+    const auto& policy=*program->definition.press_wait;
+    const auto& f=poll.observed.binding;
+    const auto& live=poll.observed.live;
+    for(const auto& event:journal.events()) {
+        if(event.sequence<=waiting_cursor)continue;
+        waiting_cursor=event.sequence;
+        if(const auto control=channel(event.token);event.token.edge==input::ControlEdge::press && control<late_origins.size())
+            late_origins[control]=!event.origin.valid && !event.landing_step && f.valid && f.sampled_at<=event.at &&
+                event.at-f.sampled_at<=LateOrigin::limit_ms?LateOrigin{event.sequence,f}:LateOrigin{};
+        if(event.token.source==input::ControlSource::direction && event.token.edge==input::ControlEdge::press && program->definition.balance &&
+           !event.owners && !event.balance_episode && f.valid && f.state!=offboard && !walk.dismounting() && !walk.output())
+            remember_manual(event,f);
+        if(event.token.source!=input::ControlSource::buttons || event.token.edge!=input::ControlEdge::press ||
+           event.owners || walk.dismounting() || walk.output() || !f.valid || f.state==offboard)continue;
+        auto kind=WaitingPress::kinds;
+        for(const auto& rule:program->definition.rules)
+            if(rule.pattern.count==1 && rule.pattern.steps[0]==event.token && waiting_kind(rule.action)!=WaitingPress::kinds)
+                kind=waiting_kind(rule.action);
+        if(kind==WaitingPress::kinds)continue;
+        // A Manual only counts when it is the last thing done before landing.
+        auto& manual=waiting_presses[WaitingPress::manual];
+        if(kind!=WaitingPress::jump)manual={};
+        if(kind!=WaitingPress::jump && pressed_under_jump(event)) {waiting_presses[kind]={};continue;}
+        const bool leaving=!f.airborne && (jump_under_way() ||
+            (live.valid && !event.origin.valid && (live.state==200 || live.state==201)));
+        const bool early=leaving && jump_under_way() && !progress.gesture.release_sequence;
+        // A flip or grab needs a flight. On the ground those buttons mean something else.
+        if(kind!=WaitingPress::jump && ((!f.airborne && !leaving) || event.balance_episode ||
+           !policy.air_ms || (early && !policy.before_takeoff_ms))) {waiting_presses[kind]={};continue;}
+        auto& slot=waiting_presses[kind];
+        slot={event,{},f.airborne_episode+(f.airborne?0u:1u),f.owner_generation,early?policy.before_takeoff_ms:policy.air_ms};
+    }
+}
+void complete_origins(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    for(unsigned control=0;control<late_origins.size();++control) {
+        auto& late=late_origins[control];
+        const auto& press=presses.get(control).press;
+        if(!late.sequence)continue;
+        if(press.sequence!=late.sequence || now<press.at || now-press.at>LateOrigin::limit_ms) {late={};continue;}
+        const auto& from=late.frame;
+        if(!current.valid)continue;
+        if(from.owner==current.owner && from.owner_generation==current.owner_generation &&
+           current.physics_step>=from.physics_step && current.airborne_episode>=from.airborne_episode &&
+           current.airborne_episode-from.airborne_episode<=1)
+            (void)presses.complete(control,late.sequence,[&](PressRecord& record){record.press.origin=from;});
+        late={};
+    }
+}
+bool still_waiting(WaitingPress::Kind kind,const WaitingPress& slot,const skater_control::Frame& current,
+        std::uint64_t now) noexcept {
+    const auto& policy=*program->definition.press_wait;
+    const auto& press=slot.press;
+    if(!press.sequence || slot.owner_generation!=current.owner_generation || now<press.at ||
+       (current.state>=300 && current.state<400) || current.state==offboard)return false;
+    if(kind==WaitingPress::manual) {
+        // A turn or a trick has its own say over a throw made around it.
+        if(!balance || balance->established() || balance->support_turn_active() || reserved_turn.sequence ||
+           turn_wait.parent || current.rail_family || current.airborne_episode<slot.flight ||
+           balance->busy())return false;
+        if( balance_conflict() || pending_balance.match)return false;
+        const auto limit=current.airborne?program->definition.balance->in_flight():slot.ground_ms;
+        return current.airborne_episode-slot.flight<=1 && now-press.at<=limit &&
+            (current.airborne_episode==slot.flight || now-press.at<=slot.ground_ms || followed_pop());
+    }
+    const auto& record=presses.get(channel(press.token));
+    if(record.press.sequence!=press.sequence || record.owner==1 || record.owner==3)return false;
+    if(kind==WaitingPress::jump) {
+        // A newer Manual, or a turn on the ground, is what this landing is for.
+        const auto later=[&](std::uint64_t sequence){return sequence>press.sequence;};
+        if(later(support_turn_sequence) || later(reserved_turn.sequence) || later(turn_wait.parent) ||
+           (balance && balance->busy() && later(balance->receipt(now).input_sequence)))return false;
+        if(policy.keep_balance && balance && balance->busy() && !record.released)waiting_presses[kind].balanced=true;
+        const auto since=slot.balanced && record.released?std::max(press.at,record.release.at):press.at;
+        return policy.jump_ms && (!record.released || now<since || now-since<=policy.jump_ms);
+    }
+    if(current.rail_family || current.airborne_episode>slot.flight)return false;
+    if(!current.airborne)
+        return current.airborne_episode<slot.flight && now-press.at<=slot.ground_ms;
+    const auto since=current.airborne_started_known?std::max(press.at,current.airborne_started_at):press.at;
+    return current.airborne_episode==slot.flight && now-std::min(since,now)<=policy.air_ms;
+}
+void remember_pushed_jump(const Event& press) noexcept {
+    if(!program->definition.press_wait || !program->definition.press_wait->jump_ms)return;
+    if(pushed_jump.press.sequence!=press.sequence)pushed_jump={press};
+}
+void answer_pushed_jump(const Poll& poll) noexcept {
+    const auto& current=poll.observed.action;
+    const auto now=poll.now;
+    auto& jump=pushed_jump;
+    const auto& g=progress.gesture;
+    if(!jump.press.sequence)return;
+    if(g.press_sequence!=jump.press.sequence || launch_jump_observed || jump.again ||
+       (current.valid && (current.airborne || current.rail_family || current.state==103))) {jump={};return;}
+    if(!g.release_sequence)return;
+    if(now-g.released_at>PushedJump::limit_ms || presses.get(channel(jump.press.token)).press.sequence!=jump.press.sequence) {jump={};return;}
+    if(!current.valid)return;
+    // Until the release is sent the jump itself waits for a push to end.
+    if(!launch_release_sent && g.phase!=GestureDelivery::Phase::cancelled)return;
+    if(!jump.release_step)jump.release_step=current.physics_step;
+    if(!jump.pushed && current.physics_step>jump.release_step+PushedJump::onset_steps) {jump={};return;}
+    if(current.stance_and_push&0x40u) {jump.pushed=true;return;}
+    if(!jump.pushed || !ground_setup(current) || (balance && balance->busy()))return;
+    jump.again=true;
+    const auto release=g.release_sequence,released_at=g.released_at;
+    cancel_gesture();
+    auto press=jump.press;
+    press.origin=current;press.owners=0;press.balance_episode=0;press.retired_pop=-1;
+    const std::array one{press};
+    const auto match=program->rules.recognize(one,press.at,
+        [&](std::uint64_t)->std::optional<std::uint32_t>{return press_tags(press,current);});
+    if(!match || !held_action(program->definition.rules[match.rule].action))return;
+    act(poll,{match,false,false,false,false,&press});
+    if(progress.gesture.press_sequence!=press.sequence || (progress.gesture.phase!=GestureDelivery::Phase::awaiting &&
+       progress.gesture.phase!=GestureDelivery::Phase::holding))return;
+    progress.gesture.release_sequence=release;progress.gesture.released_at=released_at;
+    progress.gesture.phase=GestureDelivery::Phase::releasing;
+}
+void answer_launch_flip(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    if(!launch_flip.asked_at)return;
+    const auto receipt=actor::delivery(rider,ticket);
+    if(!ticket || receipt.ticket!=ticket || receipt.phase!=skater_control::ActionDelivery::Phase::requested ||
+       (current.valid && !current.airborne)) {launch_flip={};return;}
+    if(!current.valid || now-launch_flip.asked_at<LaunchFlip::answer_ms)return;
+    const auto flip=std::exchange(launch_flip,{});
+    actor::cancel(ticket);ticket=0;air_flip=rail_exit={};cancel_repeat();
+    (void)start_air_recipe(flip.id,flip.nollie,flip.press,current,flip.conflicts);
+}
+void retry_presses(const Poll& poll) noexcept {
+    if(!program->definition.press_wait)return;
+    const auto& current=poll.observed.action;
+    answer_launch_flip(current,poll.now);
+    if(balance && balance_handoff && launch_jump_observed && current.valid && current.airborne)balance->depart();
+    complete_origins(current,poll.now);
+    answer_pushed_jump(poll);
+    // One trick per read. What was accepted settles the older presses it replaces.
+    const auto settle=[&]() noexcept {
+        for(unsigned kind=0;kind<WaitingPress::kinds;++kind) {
+            auto& slot=waiting_presses[kind];
+            if(slot.press.sequence==accepted_press || ((kind==WaitingPress::flip || kind==WaitingPress::grab) && slot.press.sequence<accepted_press &&
+               waiting_presses[kind==WaitingPress::flip?WaitingPress::grab:WaitingPress::flip].press.sequence==accepted_press))slot={};
+        }
+    };
+    settle();
+    if(!current.valid)return;
+    for(unsigned kind=0;kind<WaitingPress::kinds;++kind)
+        if(!still_waiting(static_cast<WaitingPress::Kind>(kind),waiting_presses[kind],current,poll.now))waiting_presses[kind]={};
+    std::uint64_t after{};
+    for(unsigned turn=0;turn<WaitingPress::kinds;++turn) {
+        // The oldest first, so that tricks come out in the order they were pressed.
+        const WaitingPress* next{};
+        for(const auto& slot:waiting_presses)
+            if(slot.press.sequence>after && (!next || slot.press.sequence<next->press.sequence))next=&slot;
+        if(!next)return;
+        auto press=next->press;
+        after=press.sequence;
+        if(press.at==poll.now && press.origin==current)continue; // Judged by this very read.
+        const bool is_jump=next==&waiting_presses[WaitingPress::jump];
+        if(is_jump && (current.airborne || (balance && (balance->busy() && !balance->established())) || reserved_turn.sequence))continue;
+        if(next==&waiting_presses[WaitingPress::manual] &&
+           (balance->busy() || balance_conflict() || pending_balance.match || (grab_input.active && !grab_input.released)))continue;
+        press.origin=current;press.owners=0;press.balance_episode=0;press.retired_pop=-1;
+        if(!is_jump)press.retired_pop=retired_native_pop(current,poll.owner,poll.now);
+        auto first=next->first;
+        first.owners=0;
+        const std::array both{first,press};
+        // Its age is judged above. The rule's own window is for the first look.
+        const auto match=program->rules.recognize(std::span(both).subspan(first.sequence?0:1),press.at,
+            [&](std::uint64_t)->std::optional<std::uint32_t>{return press_tags(press,current);},
+            [](const Event& edge){return edge.projection;});
+        if(!match || program->definition.rules[match.rule].after_release)continue;
+        act(poll,{match,false,false,false,false,&press});
+        if(accepted_press==press.sequence){settle();return;}
+    }
+}
 }
 namespace {
 // A read that never matched the live action and was then overtaken by a step
@@ -5814,10 +6100,16 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         // a prior physics step. Input polls cannot advance the native clock.
         // The game needs the setup for two of its steps, and takes none of it
         // during a push. AC279 lost quick taps which gave it a single step.
+        // A truck off the ground for a moment is the same, unless it is a Manual.
+        const bool lifted=program->definition.press_wait && !balance_handoff && captured_binding.contacts!=0xc000u &&
+            captured_binding.contacts && physical_at-(progress.gesture.release_sequence?progress.gesture.released_at:physical_at)<=150;
         const bool in_push=!gesture_origin.rail_family && captured_binding.valid && !captured_binding.airborne &&
-            (captured_binding.stance_and_push&0x40u);
+            ((captured_binding.stance_and_push&0x40u) || lifted);
         if(!air_gesture && gesture_setup_delivered && !launch_release_sent && in_push)gesture_setup_step=gesture_step+1;
-        const unsigned setup_steps=gesture_origin.rail_family?1u:2u;
+        // The game can read the stick just before or just after a step is seen
+        // here, so the first and last of these may not count. AC281 lost a tap
+        // which gave the game one crouched step.
+        const unsigned setup_steps=(gesture_origin.rail_family?1u:2u)+(program->definition.press_wait?1u:0u);
         if(!air_gesture && gesture_observation_current && progress.gesture.release_sequence && gesture_setup_delivered &&
            gesture_step>=gesture_setup_step+setup_steps &&
            decision_current(physical_at)) {

@@ -497,6 +497,11 @@ void release_launch(std::uint64_t session) noexcept {
     std::lock_guard lock(mutex);
     if (session && session==active_session.load()) launch_hold={};
 }
+bool launching(const NoBailSkater& owner) noexcept {
+    if (!available()) return false;
+    const Lease seen{owner,state_block(owner)};
+    return seen.block && in_air(seen) && rising(seen);
+}
 bool request(const NoBailSkater& owner,std::uint64_t ticket,std::int32_t id) noexcept {
     if (!ticket || !available() || !ordinary_flip(id)) return false;
     if (interlock.blocks_flip(owner)) return false;
