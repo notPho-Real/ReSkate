@@ -5254,11 +5254,18 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         }
     }
     if(!held_action(action) && gesture_playback.busy() && (same_air_action(origin,current) || release_air ||
+        (!gesture_origin.rail_family && flip_identity(action) && same_air_action(origin,current,true)) ||
         (gesture_origin.rail_family && launch_live && launch_release_sent && launch_jump_observed &&
             current.physics_step==launch_frame.physics_step && same_grab_flight(origin,current)) ||
         ((action==Action::grab || rail_action(action)) && same_grab_flight(origin,current)))) {
+        // The game can retire the jump while its stick tail still plays. The launch
+        // proof has followed that same jump into this step, so a press here still
+        // follows our own pop. AC277 ollie3 lost its grab in that gap. A rail pop
+        // keeps its tail, which has its own hand-off.
+        const bool retired=!gesture_origin.rail_family && current.flip_known && current.flip_id==-1 && launch_live && launch_jump_observed &&
+            launch_frame.valid && current.physics_step==launch_frame.physics_step;
         const bool own_pop=launch_release_sent && progress.gesture.release_sequence &&
-            (current.flip_id==progress.gesture.native_id || (release_air && current.flip_id==-1)) &&
+            (current.flip_id==progress.gesture.native_id || (release_air && current.flip_id==-1) || retired) &&
             current.owner==gesture_origin.owner && current.owner_generation==gesture_origin.owner_generation &&
             current.airborne_episode==gesture_origin.airborne_episode+1 &&
             current.air_departure==gesture_origin.air_departure;

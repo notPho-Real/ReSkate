@@ -6177,16 +6177,18 @@ void takeoff_press_sweep_cases() {
     fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
     for(const std::uint8_t id:{std::uint8_t{1},std::uint8_t{2}}) {
         fixture::catalog->prepared.emplace_back(id,false,skater_actions::NativeGestureContext::ground,
-            std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}});
-        fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{8,0,0}};
+            std::vector<skater_actions::StickStep>{{0,0,0},{2,-24000,-24000},{5,24000,24000},{18,0,0}});
+        fixture::catalog->prepared.back().held_air_steps={{0,0,0},{2,-24000,-24000},{5,24000,24000},{18,0,0}};
     }
     fixture::rider={1,2,3,4,5};fixture::diagnostic_active=false;
     fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
     struct Phase {unsigned state,mode,trucks;int flip;};
     using Route=std::array<Phase,15>;
     constexpr Phase ride{100,1,0xc000,-1},crouch{100,0,0xc000,1},both{103,0,0xc000,1},one{103,0,0x4000,1},
-        rise{200,0,0,1},lift{201,0,0,1},air{201,2,0,1};
+        rise{200,0,0,1},lift{201,0,0,1},air{201,2,0,1},spent{201,2,0,-1},other{201,2,0,0};
     constexpr std::array routes{
+        Route{ride,ride,ride,ride,crouch,crouch,both,one,rise,air,air,spent,other,spent,spent},
+        Route{ride,ride,ride,ride,crouch,crouch,both,one,rise,air,air,spent,spent,spent,spent},
         Route{ride,ride,ride,ride,crouch,crouch,both,one,rise,lift,air,air,air,air,air},
         Route{ride,ride,ride,ride,crouch,crouch,both,one,rise,air,air,air,air,air,air},
         Route{ride,ride,ride,ride,crouch,crouch,both,one,lift,air,air,air,air,air,air},
@@ -6206,9 +6208,9 @@ void takeoff_press_sweep_cases() {
         def.rules.push_back(follow);
         follow.pattern.required_tags=2;follow.after_release=true;def.rules.push_back(follow);
         unsigned total=0,missed=0;std::string where;
-        for(const auto& phases:routes)
+        for(const auto& phases:routes)for(const unsigned let_go:{3u,5u})
         for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
-        for(unsigned press=period*4;press<period*12;press+=3) {
+        for(unsigned press=period*std::max(4u,let_go);press<period*12-4;press+=3) {
             cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
             skater_control::State native;
             auto& frame=fixture::observed;
@@ -6226,9 +6228,10 @@ void takeoff_press_sweep_cases() {
                 if(now==1000+period*(row+1) && row+1<phases.size())publish(now,phases[++row]);
                 if((now+offset)%4)continue;
                 auto pad=up;
-                if(now>=1010 && now<1000+period*3)pad.buttons|=0x1000;
+                if(now>=1010 && now<1000+period*let_go)pad.buttons|=0x1000;
                 if(now>=1000+press && (!tap || now<1000+press+60))pad.buttons|=static_cast<std::uint16_t>(1u<<code);
                 const auto& live=phases[now+lead>=1000+period*(row+1) && row+1<phases.size()?row+1:row];
+                fixture::actor_trick=phases[row].flip==-1 && row>8?1:-1;
                 fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
                 fixture::diagnostic_sample={true,live.state,live.mode};
                 fixture::diagnostic_sample.words[1]=live.trucks;
@@ -6237,7 +6240,7 @@ void takeoff_press_sweep_cases() {
             fixture::diagnostic_active=false;
             const auto sent=grab_rule?skater_actions::grabs::requests-grabs:fixture::requests-flips;
             ++total;
-            if(sent!=1){++missed;if(where.size()<600)where+=" "+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(press)+"="+std::to_string(sent);}
+            if(sent!=1){++missed;if(where.size()<300 && lead==0 && offset==0)where+=" r"+std::to_string(&phases-&routes[0])+"/"+std::to_string(offset)+"/"+std::to_string(press)+"="+std::to_string(sent);}
         }
         if(missed)std::cerr<<(grab_rule?"grab":"flip")<<(tap?" tap":" hold")<<" lost in "<<missed<<" of "<<total<<where<<'\n';
         check(!missed,"a flip or grab survives every takeoff timing");
