@@ -31,6 +31,7 @@ bool diagnostic_active{};
 std::optional<dingosdk::skater_control::Frame> rt_publication;
 dingosdk::skater_control::Sample diagnostic_sample{};
 std::uint64_t diagnostic_clock{};
+bool clock_missing{};
 #if defined(DINGOSDK_DEV_TOOLS)
 std::vector<std::string> shoulder_diagnostics;
 #endif
@@ -196,6 +197,7 @@ ControlFrames control_frames(std::uint64_t at,const NoBailSkater& owner,skater_c
     }
     ControlFrames result{fixture::observed,fixture::action_published?fixture::observed:skater_control::Frame{},fixture::binding_refusal};
     if(fixture::live_known)result.live={true,fixture::observed.state};
+    if(!fixture::clock_missing)result.checked_at=at;
     return result;
 }
 skater_control::Frame binding_owner(std::uint64_t,const NoBailSkater&,skater_control::Sample) noexcept {
@@ -5802,7 +5804,11 @@ void prelaunch_rail_entry_cases() {
             const auto restored=read(next);
             if(inject && fault!="clean" && fault!="stale" && fault!="repeat") {
                 if(fault=="release") {check(restored.sequence!=sequence,"repress is a different Y");return false;}
-                check((restored.decision==Decision::allow)==(fault=="boundary"),"invalid approach cannot revive Y");
+                // A plain hold survives steering, a pop without A and any
+                // number of published takeoff steps before the next match.
+                const bool same=fault=="boundary" || fault=="direction" || fault=="late" || fault=="no_pop" ||
+                    fault=="unrelated_release" || fault=="wrong_step" || fault=="step+";
+                check((restored.decision==Decision::allow)==same,("invalid approach cannot revive Y "+std::string(fault)).c_str());
                 return false;
             }
             tested=tested || inject;
@@ -5911,7 +5917,7 @@ void prelaunch_rail_entry_cases() {
         if(fault.starts_with("lock") || fault=="missing_clock") {
             const unsigned locked=fault=="lock99"?297u:fault=="lock_before_packet"?205u:298u;
             const unsigned physical=fault=="lock_boundary"?297u:206u;
-            fixture::diagnostic_active=fault!="missing_clock";
+            fixture::diagnostic_active=fault!="missing_clock";fixture::clock_missing=fault=="missing_clock";
             fixture::diagnostic_clock=locked;
             fixture::diagnostic_sample={true,103,0};fixture::diagnostic_sample.words[1]=0xc000;
             poll(physical,packet);
@@ -5923,6 +5929,7 @@ void prelaunch_rail_entry_cases() {
                 check(read(306).decision!=Decision::allow,"lock time cannot extend a physical packet");
             } else {
                 check(result.decision!=Decision::allow,"expired or misordered lock cannot restore ground Y");
+                fixture::clock_missing=false;
                 poll(299,packet);
                 check(read(299).decision!=Decision::allow,"next correlated packet cannot recycle refused Y");
             }
@@ -5942,8 +5949,13 @@ void prelaunch_rail_entry_cases() {
             check(after.sequence!=before.sequence,"repress cannot reuse held Y");
             continue;
         }
-        if(fault!="correlated" && fault!="advance") {
-            check(after.decision!=Decision::allow,"invalid ground import cannot restore Y");
+        // The jump and the hold are separate inputs. Pressing Y after A came
+        // up, steering, or an extra poll or step leaves the same held press.
+        bool same=false;
+        for(std::string_view plain:{"correlated","advance","repeat","clock","same_ms","extra","wrong_contact",
+                "movement","prior_axis","late","step","no_jump","separate_y"})same=same || fault==plain;
+        if(!same) {
+            check(after.decision!=Decision::allow,("invalid ground import cannot restore Y "+std::string(fault)).c_str());
             continue;
         }
         const auto preserved=[&](unsigned at) {
@@ -6067,12 +6079,69 @@ void prelaunch_rail_entry_cases() {
         poll(at,fault=="released"?up:held);
         const auto got=read(at);
         const auto expected=fault=="clean" || fault=="unload" || fault=="ordinary" ||
-            fault=="limit" || fault=="same_frame";
-        check((got.decision==Decision::allow)==expected,"only an adjacent proved entry restores held Y");
-        if(expected)check(got.sequence==original.sequence,"no replacement Y on airborne revalidation");
+            fault=="limit" || fault=="same_frame" || fault=="direction" || fault=="late" || fault=="extra" ||
+            fault=="bad_clock" || fault=="contact_only" || fault=="same_ms" || fault=="no_jump" || fault=="separate_y" || fault=="press_again";
+        check((got.decision==Decision::allow)==expected,("only an adjacent proved entry restores held Y "+std::string(fault)).c_str());
+        if(expected)check((got.sequence==original.sequence)==(fault!="press_again"),"only a new press replaces the held Y");
         poll(at+1,up);check(read(at+1).decision!=Decision::allow,"release removes restored permission");
     }
     cp::cancel_all();fixture::catalog=prior_catalog;
+}
+// Sweep when Y goes down against the native takeoff, with polls every 4 ms
+// and a live read that leads each published step. A held Y must be permitted
+// once the board is in the air, whatever the gap after A or the steering.
+void takeoff_hold_sweep_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    using Decision=cp::RailEntryDecision;
+    input::PadOutput up{};
+    fixture::rider={1,2,3,4,5};fixture::diagnostic_active=false;
+    fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+    auto def=definition();def.capture_buttons=0xf38f;def.capture_triggers=3;def.capture_axes=12;
+    def.rail_entry=cp::RailEntryPolicy{15,0x37030,true};
+    def.control_order={13,14,15,12,8,16,6,9,17,7};
+    struct Phase {unsigned state,mode,trucks;int flip;};
+    constexpr std::array phases{Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,0,0xc000,1},
+        Phase{100,0,0xc000,1},Phase{103,0,0xc000,1},Phase{103,0,0x4000,1},Phase{201,0,0,1},
+        Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1}};
+    unsigned total=0,missed=0;
+    for(const unsigned period:{17u,33u,50u})for(const unsigned lead:{0u,1u,4u,9u,15u})
+    for(const unsigned offset:{0u,1u,2u,3u})for(const bool steer:{false,true})
+    for(unsigned press=4;press<period*7;press+=3)for(const bool release:{false,true}) {
+        cp::cancel_all();fixture::reset_frame();
+        skater_control::State native;
+        auto& frame=fixture::observed;
+        const auto publish=[&](unsigned at,const Phase& v,bool initial=false) {
+            skater_control::Sample sample{true,v.state,v.mode};sample.words[1]=v.trucks;
+            frame=native.observe(at,{1,2,3,4,5},sample,{true,v.flip,6},false,static_cast<float>(period)/1000.f);
+            if(!initial)fixture::listener({fixture::rider,{},{},frame,at,frame.physics_seconds,false});
+        };
+        publish(1000-period,{201,2,0,-1},true);publish(1000,phases[0],true);
+        check(cp::configure("hold",def,1000).empty(),"takeoff hold configures");
+        std::size_t row=0;bool denied=true;
+        const unsigned end=1000+period*10+period/2;
+        for(unsigned now=1001;now<=end;++now) {
+            if(now==1000+period*(row+1))publish(now,phases[++row]);
+            if((now+offset)%4)continue;
+            auto pad=up;
+            if(steer)pad.left_x=20000;
+            if(now>=1004+press && (!release || now+8<end))pad.buttons=0x8000;
+            const auto& live=phases[now+lead>=1000+period*(row+1) && row+1<phases.size()?row+1:row];
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+            fixture::diagnostic_sample={true,live.state,live.mode};
+            fixture::diagnostic_sample.words[1]=live.trucks;
+            cp::observe(0,pad,now,true);cp::mask(0,pad);
+            const auto got=cp::rail_entry(fixture::rider,now);
+            denied=got.decision!=Decision::allow;
+            if(live.state!=frame.state || live.mode!=frame.mode)check(denied,"an early read never grants a rail");
+        }
+        fixture::diagnostic_active=false;
+        if(release)check(denied,"a released Y never keeps a rail");
+        else {++total;missed+=denied;}
+    }
+    if(missed)std::cerr<<"held Y lost in "<<missed<<" of "<<total<<" takeoffs\n";
+    check(!missed,"a held Y survives every takeoff timing");
+    cp::cancel_all();
 }
 void rail_entry_cases() {
     using namespace dingosdk;
@@ -6260,6 +6329,7 @@ void rail_entry_cases() {
         check(read(204).decision==Decision::allow && read(204).sequence!=original.sequence,
               "release and new correlated press can start another approach");
     }
+    takeoff_hold_sweep_cases();
     prelaunch_rail_entry_cases();
     // AC140 stally5: Y is still physically down across AIR201 -> rolling 100.
     // Put a pad poll between live wheel import and the next published step.
