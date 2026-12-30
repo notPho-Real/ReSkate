@@ -6105,13 +6105,31 @@ void takeoff_hold_sweep_cases() {
     def.rail_entry=cp::RailEntryPolicy{15,0x37030,true};
     def.control_order={13,14,15,12,8,16,6,9,17,7};
     struct Phase {unsigned state,mode,trucks;int flip;};
-    constexpr std::array phases{Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,0,0xc000,1},
-        Phase{100,0,0xc000,1},Phase{103,0,0xc000,1},Phase{103,0,0x4000,1},Phase{201,0,0,1},
-        Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1}};
+    // Every takeoff recorded on the Deck. Most of them pass through 200.
+    using Route=std::array<Phase,11>;
+    constexpr Phase ride{100,1,0xc000,-1},crouch{100,0,0xc000,1},both{103,0,0xc000,1},one{103,0,0x4000,1},
+        rise{200,0,0,1},lift{201,0,0,1},air{201,2,0,1};
+    constexpr std::array routes{
+        Route{ride,ride,crouch,crouch,both,one,lift,air,air,air,air},
+        Route{ride,ride,crouch,crouch,both,one,rise,air,air,air,air},
+        Route{ride,ride,ride,ride,both,one,rise,air,air,air,air},
+        Route{ride,ride,ride,Phase{100,1,0x4000,-1},one,one,rise,air,air,air,air},
+        Route{ride,ride,crouch,both,one,both,rise,air,air,air,air},
+        Route{ride,ride,crouch,crouch,both,one,rise,rise,lift,air,air},
+        // A pop from one rail toward the next. The new press starts in the air.
+        Route{Phase{401,0,0,1},Phase{401,0,0,1},rise,Phase{200,2,0,1},Phase{200,2,0,1},air,air,air,air,air,air},
+        Route{Phase{403,1,0,-1},Phase{701,1,0,-1},Phase{200,1,0,-1},Phase{201,1,0,-1},Phase{201,2,0,-1},Phase{201,2,0,-1},
+            Phase{201,2,0,-1},Phase{201,2,0,-1},Phase{201,2,0,-1},Phase{201,2,0,-1},Phase{201,2,0,-1}},
+        // A flip thrown with the jump, still turning as the board leaves.
+        Route{ride,ride,crouch,Phase{100,0,0xc000,31},Phase{103,0,0xc000,31},Phase{103,0,0x4000,31},Phase{200,0,0,31},
+            Phase{201,2,0,31},Phase{201,2,0,31},Phase{201,2,0,31},Phase{201,2,0,31}},
+        Route{ride,ride,crouch,crouch,both,one,Phase{200,0,0,31},Phase{201,2,0,31},Phase{201,2,0,31},Phase{201,2,0,31},Phase{201,2,0,-1}}};
     unsigned total=0,missed=0;
+    std::array<unsigned,routes.size()> lost{};
+    for(const auto& phases:routes)
     for(const unsigned period:{17u,33u,50u})for(const unsigned lead:{0u,1u,4u,9u,15u})
     for(const unsigned offset:{0u,1u,2u,3u})for(const bool steer:{false,true})
-    for(unsigned press=4;press<period*7;press+=3)for(const bool release:{false,true}) {
+    for(unsigned press=phases[0].state>=400?period*2:4;press<period*7;press+=3)for(const bool release:{false,true}) {
         cp::cancel_all();fixture::reset_frame();
         skater_control::State native;
         auto& frame=fixture::observed;
@@ -6141,9 +6159,10 @@ void takeoff_hold_sweep_cases() {
         }
         fixture::diagnostic_active=false;
         if(release)check(denied,"a released Y never keeps a rail");
-        else {++total;missed+=denied;}
+        else {++total;missed+=denied;if(denied)++lost[&phases-routes.data()];}
     }
     if(missed)std::cerr<<"held Y lost in "<<missed<<" of "<<total<<" takeoffs\n";
+    if(missed)for(const auto n:lost)std::cerr<<n<<' ';
     check(!missed,"a held Y survives every takeoff timing");
     cp::cancel_all();
 }
@@ -6164,9 +6183,14 @@ void takeoff_press_sweep_cases() {
     fixture::rider={1,2,3,4,5};fixture::diagnostic_active=false;
     fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
     struct Phase {unsigned state,mode,trucks;int flip;};
-    constexpr std::array phases{Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},
-        Phase{100,0,0xc000,1},Phase{100,0,0xc000,1},Phase{103,0,0xc000,1},Phase{103,0,0x4000,1},Phase{200,0,0,1},
-        Phase{201,0,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1},Phase{201,2,0,1}};
+    using Route=std::array<Phase,15>;
+    constexpr Phase ride{100,1,0xc000,-1},crouch{100,0,0xc000,1},both{103,0,0xc000,1},one{103,0,0x4000,1},
+        rise{200,0,0,1},lift{201,0,0,1},air{201,2,0,1};
+    constexpr std::array routes{
+        Route{ride,ride,ride,ride,crouch,crouch,both,one,rise,lift,air,air,air,air,air},
+        Route{ride,ride,ride,ride,crouch,crouch,both,one,rise,air,air,air,air,air,air},
+        Route{ride,ride,ride,ride,crouch,crouch,both,one,lift,air,air,air,air,air,air},
+        Route{ride,ride,ride,ride,ride,ride,both,one,rise,air,air,air,air,air,air}};
     constexpr unsigned period=33;
     for(const bool grab_rule:{false,true})for(const bool tap:{false,true}) {
         const auto code=grab_rule?13u:14u;
@@ -6182,6 +6206,7 @@ void takeoff_press_sweep_cases() {
         def.rules.push_back(follow);
         follow.pattern.required_tags=2;follow.after_release=true;def.rules.push_back(follow);
         unsigned total=0,missed=0;std::string where;
+        for(const auto& phases:routes)
         for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
         for(unsigned press=period*4;press<period*12;press+=3) {
             cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
@@ -7069,6 +7094,74 @@ static void board_rate_cases() {
 // Simulate a publication completing between two synchronous locked reads.
 // Neither a later physics timestamp nor a later poll may repair the edge. A
 // press that beats its publication belongs to the flight step before it.
+// RT at any moment of a takeoff keeps an origin a guided flight accepts.
+static void rt_takeoff_sweep_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    struct Phase {unsigned state,mode,trucks;int flip;};
+    using Route=std::array<Phase,10>;
+    constexpr Phase ride{100,1,0xc000,-1},crouch{100,0,0xc000,1},both{103,0,0xc000,1},one{103,0,0x4000,1},
+        rise{200,0,0,1},lift{201,0,0,1},air{201,2,0,1},glide{201,2,0,-1};
+    constexpr std::array routes{
+        Route{ride,crouch,crouch,both,one,rise,air,air,air,glide},
+        Route{ride,crouch,crouch,both,one,lift,air,air,air,glide},
+        Route{ride,ride,ride,both,one,rise,air,air,air,glide},
+        Route{ride,crouch,crouch,both,one,rise,rise,lift,air,air},
+        Route{ride,crouch,crouch,both,one,Phase{200,0,0,31},Phase{201,2,0,31},Phase{201,2,0,31},Phase{201,2,0,31},Phase{201,2,0,31}},
+        // Off a ramp without a jump.
+        Route{ride,ride,ride,Phase{103,1,0xc000,-1},Phase{200,1,0,-1},Phase{201,1,0,-1},Phase{201,2,0,-1},glide,glide,glide}};
+    fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::gesture_permitted=fixture::motion_available=true;
+    unsigned total=0,missed=0,landings=0;
+    std::array<unsigned,routes.size()> lost{};
+    for(std::size_t route=0;route<routes.size();++route)
+    for(const unsigned period:{17u,33u})for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
+    for(unsigned press=period*2+4;press<period*9;press+=3) {
+        const auto& phases=routes[route];
+        cp::cancel_all();fixture::reset_frame();fixture::diagnostic_active=false;
+        skater_control::State native;
+        auto& frame=fixture::observed;
+        const auto publish=[&](unsigned at,const Phase& v) {
+            skater_control::Sample sample{true,v.state,v.mode};sample.words[1]=v.trucks;
+            frame=native.observe(at,{1,2,3,4,5},sample,{true,v.flip,6},false,static_cast<float>(period)/1000.f);
+            if(fixture::listener)fixture::listener({fixture::rider,{},{},frame,at,frame.physics_seconds,false});
+        };
+        publish(1000-period,{201,2,0,-1});publish(1000,phases[0]);
+        auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        check(cp::configure("rt",def,1000).empty(),"RT takeoff configures");
+        std::size_t row=0;
+        for(unsigned now=1001;now<=1000+press+4;++now) {
+            if(now==1000+period*(row+1) && row+1<phases.size())publish(now,phases[++row]);
+            if((now+offset)%4)continue;
+            input::PadOutput pad{};if(now>=1000+press)pad.right_trigger=255;
+            const auto& live=phases[now+lead>=1000+period*(row+1) && row+1<phases.size()?row+1:row];
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+            fixture::diagnostic_sample={true,live.state,live.mode};fixture::diagnostic_sample.words[1]=live.trucks;
+            cp::observe(0,pad,now,true);
+        }
+        fixture::diagnostic_clock=1000+press+4;
+        const auto edge=cp::press("rt",17,0,false,1000+press+4);
+        ++total;
+        const bool kept=edge && edge->sequence && edge->origin.valid && edge->origin.sampled_at<=edge->at;
+        if(!kept){++missed;++lost[route];}
+        // The same race while landing is not a takeoff.
+        if(press<period*2+7) {
+            skater_control::State down;
+            cp::cancel_all();fixture::reset_frame();
+            frame=down.observe(1000-period,{1,2,3,4,5},{true,201,2},{true,-1,6});
+            frame=down.observe(1000,{1,2,3,4,5},{true,201,2},{true,-1,6});
+            check(cp::configure("rt",def,1000).empty(),"RT landing configures");
+            fixture::diagnostic_clock=1004;fixture::diagnostic_sample={true,100,1};fixture::diagnostic_sample.words[1]=0xc000;
+            input::PadOutput pad{};cp::observe(0,pad,1004,true);pad.right_trigger=255;
+            fixture::diagnostic_clock=1008;cp::observe(0,pad,1008,true);
+            const auto touch=cp::press("rt",17,0,false,1008);
+            landings+=touch && touch->origin.valid;
+        }
+    }
+    fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;cp::cancel_all();
+    if(missed){std::cerr<<"RT lost in "<<missed<<" of "<<total<<" takeoffs:";for(const auto n:lost)std::cerr<<' '<<n;std::cerr<<'\n';}
+    check(!missed,"RT keeps its origin through every takeoff");
+    check(!landings,"a landing never borrows a takeoff origin");
+}
 static void rt_publication_cases() {
     using namespace dingosdk;
     namespace program=control_program;
@@ -7339,7 +7432,9 @@ static void settling_edge_cases(){
         const bool kept=edge && edge->origin.valid;
         // RT on the very first truck already has its own witness (restored_landing_cases).
         const bool expected=(fault=="settle" && control==16) || fault=="first_wheel" || fault=="flicker" || fault=="no_change" ||
-            fault=="entering" || fault=="entering_still";
+            fault=="entering" || fault=="entering_still" ||
+            // The next jump has begun. RT may belong to that one.
+            (fault=="state" && control==17);
         if(kept!=expected)std::cerr<<hz<<" control "<<control<<" mask "<<mask<<" "<<fault<<" kept="<<kept<<"\n";
         check(kept==expected,"only a settling touchdown keeps the trigger's published step");
         if(kept && entering)check(edge->origin.airborne && edge->origin.physics_step+1==before.physics_step,
@@ -8243,6 +8338,7 @@ int main(){
     settling_edge_cases();
     restoring_edge_cases();
     rt_publication_cases();
+    rt_takeoff_sweep_cases();
 #if defined(DINGOSDK_DEV_TOOLS)
     board_rate_cases();
 #endif

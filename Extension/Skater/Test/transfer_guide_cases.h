@@ -103,15 +103,17 @@ static int run(){
     }
     // A flip turns the board under the rider for fourteen steps. The rider still
     // crosses the lip and turns for the landing, as in a flight without one.
-    // By the end of a ramp the verified point is up to .40 further in, and the
+    // By the end of a ramp the verified point is up to 1.20 further in, and the
     // launch already heads there. The board needs .30 of wall to that side.
-    for(float shift:{.40f,-.40f})for(const float high:{.9f,1.6f,3.f,9.f})for(float dt:{1.f/30,1.f/60}) {
-        auto face=wall(2.25f);face.guide.gap=.30f;
+    for(float shift:{.40f,-.40f,.70f,-.70f,.90f,-.90f,1.20f,-1.20f})for(const float high:{.9f,1.6f,3.f,9.f})for(float dt:{1.f/30,1.f/60}) {
+        auto face=wall(2.25f);face.guide.gap=.30f;face.owner.value=1;face.shape={1,1};
         const float seconds=std::sqrt(2*high/9.81f)+.2f,speed=1.5f/seconds,drift=std::min(.45f*speed,std::abs(shift)/seconds);
         const auto a=fly(face,{face.point[0]-shift,2.25f+high+.7f,-101.48f},{shift>0?drift:-drift,1.5f,-speed},0,1,.70f,1,dt,.2f,-2.5f);
+        check(std::abs(shift)<landing_pitch::greatest_shift && landing_pitch::approaching(face,{face.point[0]-shift,2.25f+high+.7f,-101.48f},
+            {shift>0?drift:-drift,1.5f,-speed},true),"the start further out is allowed");
         check(a.ok && a.clearance>.03f,"a landing further in clears the lip");
         check(std::abs(a.side)<.10f,"a landing further in reaches its wall");
-        if(shift>0 && dt>.02f)std::printf("further in, high %.1f: ends %.2f away, clear %.2f\n",high,a.side,a.clearance);
+        if(shift>0 && dt>.02f)std::printf("%.2f further in, high %.1f: ends %.2f away, clear %.2f\n",shift,high,a.side,a.clearance);
     }
     for(bool spine:{false,true})for(int start:{3,8,14})for(float side:{1.f,-1.f})for(float hand:{0.f,1.f}) {
         const auto valid=[](const landing_pitch::Matrix& m)noexcept{for(float v:m)if(!std::isfinite(v))return false;return true;};

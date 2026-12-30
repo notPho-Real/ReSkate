@@ -43,6 +43,9 @@ inline bool known(const Vec& v) noexcept {
 // maps bring their own. Only a guide turns to the wall's real slope: 65 degrees.
 // A flatter lip is a bank, which has no transition to come down on.
 inline constexpr float greatest_lean=.43f;
+// A guide also owns the travel along the wall. A drop past a ramp's end lands
+// further in, so the wall reaches past both wheels (AC274 acidend2 needed .82).
+inline constexpr float greatest_shift=1.3f;
 inline float lean(const Face& face) noexcept {return face.guide.on?greatest_lean:.12f;}
 inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launching) noexcept {
     const auto& n=face.normal;
@@ -71,7 +74,7 @@ inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launchin
     const bool steep=n[1]<=.35f;
     const bool tangent=steep && !launching && v[1]<-2.5f && height<1.4f &&
         distance<0 && distance>-.55f && across<.25f;
-    if(!(speed>(tangent?.20f:.5f) && along(v,n)>.88f*speed*h && across<.8f))return false;
+    if(!(speed>(tangent?.20f:.5f) && along(v,n)>.88f*speed*h && across<(launching && face.guide.on?greatest_shift:.8f)))return false;
     // A guide owns the travel, so the press may come at the lip or just past it.
     // Six Cavemans in AC210 were refused within .1 of it, a metre up.
     if(launching)return height>=.4f && height<(face.guide.on?greatest_drop:12) &&

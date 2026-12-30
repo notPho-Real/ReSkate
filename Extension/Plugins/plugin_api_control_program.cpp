@@ -1112,6 +1112,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushnumber(L,static_cast<double>(transfer_guide::early_press_ms));lua_setfield(L,-2,"guided_early_ms");
     lua_pushnumber(L,static_cast<double>(transfer_guide::foot_press_ms));lua_setfield(L,-2,"guided_foot_ms");
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_under_flip");
+    // How far along the wall from its aim a guided flight may start, in metres.
+    lua_pushnumber(L,static_cast<double>(landing_pitch::greatest_shift));lua_setfield(L,-2,"guided_shift");
     lua_setreadonly(L,-1,true);
     lua_pop(L,1);
 }

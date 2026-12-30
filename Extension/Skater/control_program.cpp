@@ -1826,17 +1826,20 @@ struct RailEntryIntent {
     std::uint64_t departing_step{}; // Step of the last early read, zero while permitted.
     skater_control::Frame pressed{}; // Published step of a press made on an early read.
     static bool riding(unsigned state) noexcept {return state==100 || state==101;}
+    // Most takeoffs pass through 200 before 201. Both are off the ground.
+    static bool rising(unsigned state) noexcept {return state==200 || state==201;}
+    // A flip may start or be under way. It is part of the same takeoff.
     static bool departs(const skater_control::Frame& f) noexcept {
-        return f.valid && !f.rail_family && f.flip_known && (f.flip_id==-1 || f.flip_id==1) &&
+        return f.valid && !f.rail_family && f.flip_known &&
             f.selection_generation && f.selection_object && !(f.stance_and_push&0x40u) &&
             ((!f.airborne && (riding(f.state) || f.state==103) && f.mode<2) ||
-             (f.airborne && f.state==201 && !f.mode && !f.contacts));
+             (f.airborne && !f.contacts && (f.state==200?f.mode<3:f.state==201 && f.mode<2)));
     }
     static bool next_departure(const skater_control::Frame& a,const skater_control::Frame& f) noexcept {
-        const auto phase=[](const skater_control::Frame& v){return riding(v.state)?0:v.state==103?1:2;};
-        if(!a.valid || !a.flip_known || !f.valid || f.rail_family || f.airborne!=(f.state==201) || (f.airborne && f.contacts) ||
-           (!riding(f.state) && f.state!=103 && f.state!=201) || phase(f)<phase(a) || f.mode>2 ||
-           (f.mode==2 && !f.airborne) || !f.flip_known || (f.flip_id!=a.flip_id && f.flip_id!=1))return false;
+        const auto phase=[](const skater_control::Frame& v){return riding(v.state)?0:v.state==103?1:v.state==200?2:3;};
+        if(!a.valid || !a.flip_known || !f.valid || f.rail_family || f.airborne!=rising(f.state) || (f.airborne && f.contacts) ||
+           (!riding(f.state) && f.state!=103 && !rising(f.state)) || phase(f)<phase(a) || f.mode>2 ||
+           (f.mode==2 && !f.airborne) || !f.flip_known)return false;
         const bool state=f.state!=a.state,mode=f.mode!=a.mode,flip=f.flip_id!=a.flip_id;
         return f.owner==a.owner && f.owner_generation==a.owner_generation && f.stance_and_push==a.stance_and_push &&
             f.selection_generation==a.selection_generation && f.selection_object==a.selection_object &&
@@ -1844,7 +1847,8 @@ struct RailEntryIntent {
             f.action_generation==a.action_generation+(state || flip) &&
             f.mode_generation==a.mode_generation+mode &&
             f.contact_generation==a.contact_generation+(state || mode || f.contacts!=a.contacts) &&
-            f.flip_wait_generation==a.flip_wait_generation+(state || mode || flip) &&
+            // An idle flight keeps its wait from 200/2 into 201/2.
+            f.flip_wait_generation==a.flip_wait_generation+((state || mode || flip) && !(a.airborne && a.mode==2 && f.mode==2)) &&
             f.airborne_episode==a.airborne_episode+(f.airborne && !a.airborne) && f.air_departure==a.air_departure;
     }
     // The live read may only differ by takeoff phase. It never grants entry.
@@ -1854,7 +1858,7 @@ struct RailEntryIntent {
         constexpr unsigned permitted=C::state_changed|C::mode_changed|C::contacts_changed;
         return !seen.action.valid && live.valid && seen.correlation.observed==seen.binding &&
             seen.correlation.mismatches && !(seen.correlation.mismatches&~permitted) &&
-            (!live.state || riding(live.state) || live.state==103 || live.state==201) && live.crouch_mode<3 &&
+            (!live.state || riding(live.state) || live.state==103 || rising(live.state)) && live.crouch_mode<3 &&
             seen.checked_at>=now && fresh_authorization(trusted,seen.checked_at);
     }
     // An already supported Manual may keep its existing pressure when the
@@ -4662,6 +4666,28 @@ skater_control::Frame reread_rt(unsigned controller,std::uint64_t at,
     if(ahead || next.sampled_at>at)return recent?prior:skater_control::Frame{};
     return next;
 }
+// A jump changes its state, mode and trucks one after another as it leaves, each
+// up to a step before its own publication. AC274 acidslant2 pressed RT between
+// 200/0 and 200/2 and lost the press. It belongs to the step published before it.
+// Only a leaving board counts. A landing or a turn has its own witnesses.
+skater_control::Frame takeoff_origin(const control_observer::ControlFrames& seen,
+        const NoBailSkater& owner,std::uint64_t at) noexcept {
+    using C=skater_control::Correlation;
+    const auto& prior=seen.correlation.observed;
+    const auto& live=seen.live;
+    const auto changed=seen.correlation.mismatches;
+    if(seen.action.valid || !changed || (changed&~(C::state_changed|C::mode_changed|C::contacts_changed)) ||
+       !prior.valid || prior!=seen.binding || prior.rail_family || !prior.flip_known ||
+       !prior.selection_generation || !prior.selection_object || (prior.stance_and_push&0x40u) ||
+       prior.sampled_at>at || at-prior.sampled_at>rt_prior_ms || !live.valid || !same_rider(prior,owner))return {};
+    const bool up=live.state==200 || live.state==201;
+    if(prior.airborne) {
+        if(!prior.airborne_episode || !prior.airborne_started_known || prior.contacts || (live.words[1]&0xc000u) ||
+           !up || (prior.state!=200 && prior.state!=201) || (prior.state==201 && live.state==200) ||
+           live.crouch_mode>2)return {};
+    } else if(!(prior.state==103 && (live.state==103 || up)) && !(prior.state==100 && live.state==103))return {};
+    return prior;
+}
 // The trucks change contact several times as a board settles on a ramp, each
 // time up to one step before the new contact is published. A trigger pressed in
 // between belongs to the step published before it, as in reread_rt. AC202
@@ -4866,7 +4892,11 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             token.edge==input::ControlEdge::press && !episode && program->definition.observe_motion &&
             (program->definition.capture_triggers&(1u<<(control-16)));
         const auto touched=settling?touchdown_origin(observed,now):skater_control::Frame{};
-        const auto original_action=retry_rt?reread_rt(controller,now,observed):touched.valid?touched:observed.action;
+        const bool leaving=!landing && !retry_rt && !touched.valid && control==17 &&
+            token.edge==input::ControlEdge::press && !episode && program->definition.observe_motion &&
+            (program->definition.capture_triggers&2u);
+        const auto left=leaving?takeoff_origin(observed,owner_now,now):skater_control::Frame{};
+        const auto original_action=retry_rt?reread_rt(controller,now,observed):touched.valid?touched:left.valid?left:observed.action;
         const auto prefix=token.source==input::ControlSource::direction && token.edge==input::ControlEdge::press &&
             !raw.buttons && !digital.triggers && !direction ? turn_throw(observed,now) : TurnThrow{};
         journal.record({token,0,0,0,original_action,{qualified,qualified?now:0},digital.direction,episode,raw.buttons,pop,landing,prefix,
