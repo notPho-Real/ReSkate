@@ -93,6 +93,23 @@ struct RailEntryPolicy {
             !(cancel_controls&(1u<<control));
     }
 };
+// How long a press may wait for the game to be able to take it. Without this a
+// press is judged once, on the first read that matches a published step. A kind
+// left at zero is handled as if there were no such policy.
+struct PressWaitPolicy {
+    static constexpr unsigned maximum_ms=1000;
+    unsigned jump_ms{}; // Also for as long as the button stays down.
+    unsigned air_ms{}; // A flip or grab, counted from the takeoff at the earliest.
+    unsigned before_takeoff_ms{}; // A flip or grab pressed before its own jump has left the ground.
+    bool during_hold{}; // Also take a flip or grab pressed while the jump button is down.
+    // A jump button held in a Manual sets nothing up until it is let go, so the
+    // Manual goes on. A crouch there drags the tail and stops the board.
+    bool keep_balance{};
+    bool valid() const noexcept {
+        return jump_ms<=maximum_ms && air_ms<=maximum_ms && before_takeoff_ms<=maximum_ms &&
+            (jump_ms || air_ms) && (air_ms || !before_takeoff_ms);
+    }
+};
 struct Definition {
     unsigned controller{};
     input::AxisGates gates{};
@@ -111,6 +128,7 @@ struct Definition {
     std::vector<AirStickBinding> air_sticks; // At most eight; no overlapping source rules.
     bool walk_controls{}; // Captured A -> native jump, Y -> mount on foot, LB+RB -> dismount.
     std::optional<RailEntryPolicy> rail_entry;
+    std::optional<PressWaitPolicy> press_wait;
     bool stick_push{}; // Require original forward or steering intent for a push lease.
 };
 struct GestureDelivery {

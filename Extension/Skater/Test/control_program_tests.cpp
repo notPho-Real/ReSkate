@@ -17,6 +17,14 @@
 #include "Extension/Skater/native_contacts.h"
 #include "transfer_guide_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
+#include "Engine/Game/Skater/grab_lease.h"
+#include "Engine/Game/Skater/revert_input.h"
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <array>
 #include <set>
 #include <type_traits>
 #include <cstdlib>
@@ -245,6 +253,7 @@ std::uint64_t arm(std::uint64_t token,const NoBailSkater&,bool from_rail) noexce
     if(!available(token))return 0;
     const auto ticket=++fixture::next_ticket;fixture::delivery.begin(ticket,100);return ticket;
 }
+bool launching(const NoBailSkater&) noexcept {return fixture::request_allowed;}
 bool request(const NoBailSkater&,std::uint64_t ticket,std::int32_t id) noexcept {
     if(!fixture::request_allowed)return false;
     ++fixture::requests;fixture::selection=id;
@@ -3614,6 +3623,21 @@ void air_motion_cases() {
             calls==(fault==0?2u:1u),"contact, input, actor, frame or failed publication cannot reuse a drive");
         fixture::gesture_permitted=true;
     }
+    // The slowest start on the Deck was written 68 ms after it was asked for.
+    for(const std::uint64_t late:{34u,68u,102u}) {
+        auto request=prepare();air_writer_calls=0;air_writer_fault=0;
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};request.valid_until=255;
+        check(program::queue_air_motion("flight",request,120).empty(),"a start is asked for");
+        for(auto at=128u;at<120+late;at+=8) {
+            if(at%3==2)fixture::step(at);
+            program::observe(0,trigger,at,true);
+        }
+        program::execute_air_motion(3,120+late,air_writer);
+        const auto made=program::air_motion_receipt("flight");
+        check(made && made->state==program::AirMotionReceipt::State::submitted && air_writer_calls==1,"a late start still flies");
+    }
     // AC200: one slow frame or one odd step refused the only start of a drop.
     for(unsigned fault=0;fault<7;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
@@ -6168,7 +6192,10 @@ void takeoff_hold_sweep_cases() {
 }
 // The same sweep for a flip or grab pressed around takeoff. It must be asked
 // for once, whichever takeoff step the press lands beside.
-void takeoff_press_sweep_cases() {
+// Each sweep runs for a program that does not ask for waiting presses, which
+// keeps the handling it always had, and for one that does. A program can also
+// let only the other kind of press wait. That must not cost it this kind.
+void takeoff_press_sweep_cases(bool waits,bool one_kind=false) {
     using namespace dingosdk;
     namespace cp=control_program;
     input::PadOutput up{};
@@ -6197,6 +6224,8 @@ void takeoff_press_sweep_cases() {
     for(const bool grab_rule:{false,true})for(const bool tap:{false,true}) {
         const auto code=grab_rule?13u:14u;
         auto def=definition();def.capture_buttons=0xf38f;def.capture_triggers=3;def.capture_axes=12;
+        if(waits)def.press_wait=cp::PressWaitPolicy{250,300,250};
+        if(one_kind)def.press_wait=cp::PressWaitPolicy{250,0,0};
         def.control_order={13,14,15,12,8,16,6,9,17,7};
         auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.priority=1;
         pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
@@ -6248,7 +6277,8 @@ void takeoff_press_sweep_cases() {
     // A jump pressed as both trucks come down, on any read from the landing on.
     constexpr std::array landing{Phase{201,2,0,-1},Phase{201,2,0,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},
         Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1},Phase{100,1,0xc000,-1}};
-    auto jump=definition();jump.control_order={14,12};jump.capture_buttons=0x5000;
+    auto jump=definition();jump.control_order={14,12};jump.capture_buttons=0x5000;if(waits)jump.press_wait=cp::PressWaitPolicy{250,300,250};
+    if(one_kind)jump.press_wait=cp::PressWaitPolicy{0,300,250};
     auto& pop=jump.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
     unsigned total=0,missed=0;
     for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
@@ -6295,7 +6325,8 @@ void takeoff_press_sweep_cases() {
         for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
         for(const bool lifts:{false,true})for(const unsigned gap:{8u,40u,90u})for(unsigned press=period*(first?8u:2u)+8;press<period*(again?4u:first?29u:9u);press+=first?3u:1u) {
             if(first && gap!=8u)break;
-            if(foreign && press>=period*5-lead)break;
+            // First read before the push. A press read during it waits for its end.
+            if(foreign && press+(waits?3u:0u)>=period*5-lead)break;
             cp::cancel_all();fixture::reset_frame();
             skater_control::State native;
             auto& frame=fixture::observed;
@@ -6312,7 +6343,7 @@ void takeoff_press_sweep_cases() {
             check(cp::configure("sweep",jump,1000).empty(),"push jump configures");
             unsigned row=0;
             const unsigned release=1000+press+(tap?30u:1000u);
-            bool sent=false,ended=false;unsigned setup=0,flick=0;
+            bool sent=false,ended=false;unsigned setup=0,flick=0,rest=0,second=0;
             for(unsigned now=1001;now<=1000+period*(first?36u:17u);++now) {
                 if(now==1000+period*(row+1))publish(++row);
                 if((now+offset)%4)continue;
@@ -6331,6 +6362,8 @@ void takeoff_press_sweep_cases() {
                 const auto got=cp::status("sweep");
                 if(!setup && got && got->gesture.press_sequence)setup=row;
                 if(!flick && out.right_x)flick=row;
+                if(flick && !out.right_x)rest=row;
+                if(!second && rest && out.right_x)second=row;
                 ended=ended || (got && got->gesture.press_sequence && got->gesture.phase==cp::GestureDelivery::Phase::cancelled);
             }
             fixture::diagnostic_active=false;
@@ -6338,8 +6371,12 @@ void takeoff_press_sweep_cases() {
             const auto got=cp::status("sweep");
             // Two steps of setup, none of them during the push, and no longer wait than that.
             const bool clear=flick<=from?flick<=setup+4:flick>=until+2 && flick<=std::max(setup,until)+4;
-            const bool timely=!tap || (flick>=setup+2 && (first?clear:flick<=setup+9));
-            const bool kept=got && got->gesture.press_sequence && !ended && timely;
+            const bool timely=!tap || (flick>=setup+2 && (first?clear:flick<=(waits?std::max(setup+9,until+3):setup+9)));
+            // A push that starts with the release takes it. The same press then
+            // asks once more after the push, and only then.
+            const bool swallowed=waits && tap && !again && flick+3>=from && flick<=from;
+            const bool kept=got && got->gesture.press_sequence && timely &&
+                (!waits?!ended:swallowed?second>=until+2 && second<=until+5:!ended && !second);
             ++runs;
             if(kept==(foreign || again)){++lost;if(where.size()<300)where+=(lifts?" lift ":" ")+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(gap)+"/"+std::to_string(press);}
         }
@@ -6348,10 +6385,203 @@ void takeoff_press_sweep_cases() {
     }
     cp::cancel_all();fixture::catalog=prior_catalog;fixture::requests=prior_requests;
 }
+// The game can take the crouch several steps after the stick shows it, above
+// all in the half second after a landing. AC286 lost six quick taps of fifteen
+// that way: the flick came after one step of crouch. 495 of 495 recorded jumps
+// from all wheels showed the crouch first, 9 to 260 ms after the press, and the
+// shortest crouch that jumped lasted three steps.
+void late_crouch_sweep_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    const auto prior_catalog=fixture::catalog;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{53,0,0}});
+    fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+    auto def=definition();def.control_order={14,12};def.capture_buttons=0x5000;def.press_wait=cp::PressWaitPolicy{250,300,250};
+    auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
+    constexpr unsigned period=33;
+    // How the crouch shows: normally, never, or not readable at all.
+    enum Sign {shown,never,unread};
+    unsigned slowest=0,quickest=0;
+    for(const Sign sign:{shown,never,unread})for(unsigned late=0;late<=9;++late) {
+        if(sign!=shown && late)break;
+        unsigned runs=0,lost=0,worst=0;std::string where;
+        for(const unsigned held:{20u,60u,100u,140u,300u})for(const unsigned offset:{0u,2u,5u,7u})
+        for(unsigned press=period*2+1;press<period*3+1;press+=2) {
+            cp::cancel_all();fixture::reset_frame();
+            skater_control::State native;
+            unsigned down=0,crouch=0,popped=0;bool flicked=false;
+            std::int16_t stick=0;
+            const auto publish=[&](unsigned step,bool initial=false) {
+                // The game reads the stick once a step and acts on it in the next.
+                if(stick<0)++down;
+                else {if(stick>0 && !popped) {flicked=true;if(crouch>=3)popped=step;}down=crouch=0;}
+                const bool visible=down>late;
+                if(visible)++crouch;
+                skater_control::Sample v{true,popped?step-popped<2?103u:201u:100u,popped?step-popped<2?0u:2u:1u};
+                v.words[1]=popped?0u:0xc000u;v.words[3]=visible && sign==shown?0x2000u:0u;
+                const auto at=1000+period*step;
+                fixture::observed=native.observe(at,{1,2,3,4,5},v,{true,popped?1:-1,6},false,static_cast<float>(period)/1000.f);
+                if(sign==unread)v.valid=false;
+                if(!initial)fixture::listener({fixture::rider,v,{},fixture::observed,at,fixture::observed.physics_seconds,false});
+                fixture::diagnostic_sample=v;fixture::diagnostic_sample.valid=true;
+            };
+            publish(0,true);
+            check(cp::configure("sweep",def,1000).empty(),"late crouch jump configures");
+            unsigned row=0,flick=0;
+            for(unsigned now=1001;now<=1000+period*30;++now) {
+                if(now==1000+period*(row+1))publish(++row);
+                if((now+offset)%8)continue;
+                input::PadOutput pad{};
+                if(now>=1000+press && now<1000+press+held)pad.buttons=0x1000;
+                fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+                cp::observe(0,pad,now,true);
+                auto out=pad;cp::mask(0,out);stick=out.right_y;
+                if(!flick && stick>0)flick=now-1000-press-held;
+            }
+            fixture::diagnostic_active=false;
+            ++runs;
+            const bool good=sign==never?!flick:popped!=0;
+            if(!good) {++lost;if(where.size()<200)where+=" "+std::to_string(held)+"/"+std::to_string(offset)+"/"+std::to_string(press)+(flicked?"f":"");}
+            worst=std::max(worst,flick);
+        }
+        if(lost)std::cerr<<"late crouch sign "<<sign<<" late "<<late<<" lost "<<lost<<" of "<<runs<<where<<'\n';
+        check(!lost,"a tap jumps however late the game takes the crouch, and not at all if it never does");
+        if(sign==shown && !late)quickest=worst;
+        if(sign==shown)slowest=worst;
+        if(sign==unread)check(worst<=quickest,"an unreadable crouch keeps the counted time");
+    }
+    std::cout<<"late crouch: slowest flick after a release "<<quickest<<" ms on time, "<<slowest<<" ms at nine steps\n";
+    cp::cancel_all();fixture::catalog=prior_catalog;
+}
+// What a pop that still waits for its crouch gives way to, and what waits for it.
+void waiting_pop_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    const auto prior_catalog=fixture::catalog;const auto prior_requests=fixture::requests;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{53,0,0}});
+    fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+    auto def=definition();def.control_order={14,12};def.capture_buttons=0x5000;def.press_wait=cp::PressWaitPolicy{250,300,250};
+    def.rules.push_back(def.rules.front());
+    auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
+    constexpr unsigned period=33,late=7;
+    enum Event {bail,edge,rail,flip,again};
+    for(const Event event:{bail,edge,rail,flip,again}) {
+        unsigned runs=0,wrong=0;std::string where;
+        for(const unsigned offset:{0u,3u,5u})for(unsigned after=70;after<=230;after+=7) {
+            cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;fixture::delivery={};
+            skater_control::State native;
+            unsigned down=0,crouch=0,popped=0,pops=0,ended=0;std::int16_t stick=0;
+            constexpr unsigned press=70;
+            const auto asked=fixture::requests;
+            const auto publish=[&](unsigned step,bool initial=false) {
+                const auto at=1000+period*step;
+                if(event<=rail && !ended && at>=1000+press+after)ended=step;
+                if(stick<0)++down;
+                else {if(stick>0 && crouch>=3 && !popped) {popped=step;++pops;}down=crouch=0;}
+                if(down>late)++crouch;
+                skater_control::Sample v{true,100,1};v.words[1]=0xc000u;v.words[3]=down>late?0x2000u:0u;
+                const auto gone=popped?popped:ended;
+                if(ended && event==bail){v.state=300;v.words[1]=0;}
+                else if(ended && event==rail){v.state=401;v.words[1]=0;}
+                else if(gone) {
+                    v.state=popped && step-gone<2?103u:201u;v.crouch_mode=popped && step-gone<2?0u:2u;v.words[1]=0;v.words[3]=0;
+                }
+                fixture::observed=native.observe(at,{1,2,3,4,5},v,{true,popped?1:-1,6},ended && event==bail,static_cast<float>(period)/1000.f);
+                if(!initial)fixture::listener({fixture::rider,v,{},fixture::observed,at,fixture::observed.physics_seconds,ended && event==bail});
+                fixture::diagnostic_sample=v;
+            };
+            publish(0,true);
+            check(cp::configure("sweep",def,1000).empty(),"waiting pop configures");
+            unsigned row=0;bool stray=false;
+            for(unsigned now=1001;now<=1000+period*28;++now) {
+                if(now==1000+period*(row+1))publish(++row);
+                if((now+offset)%8)continue;
+                input::PadOutput pad{};
+                const auto t=now-1000;
+                if(t>=press && t<press+60)pad.buttons=0x1000;
+                if(event==flip && t>=press+after && t<press+after+60)pad.buttons|=0x4000;
+                if(event==again && t>=press+after && t<press+after+60)pad.buttons|=0x1000;
+                fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+                cp::observe(0,pad,now,true);
+                auto out=pad;cp::mask(0,out);stick=out.right_y;
+                stray=stray || (ended && stick>0);
+            }
+            fixture::diagnostic_active=false;
+            ++runs;
+            const bool good=event<=rail?!stray && (!pops || popped<ended):
+                pops==1 && fixture::requests==asked+(event==flip?1u:0u);
+            if(!good){++wrong;if(where.size()<200)where+=" "+std::to_string(offset)+"/"+std::to_string(after)+"="+std::to_string(pops)+"/"+std::to_string(fixture::requests-asked);}
+        }
+        if(wrong)std::cerr<<"waiting pop event "<<event<<" wrong in "<<wrong<<" of "<<runs<<where<<'\n';
+        check(!wrong,"a waiting pop ends with the ride it was for, and a flip waits for it");
+    }
+    cp::cancel_all();fixture::catalog=prior_catalog;fixture::requests=prior_requests;fixture::delivery={};
+}
+// The other inputs wait for the game's own answer already. These hold them to
+// answers half as late again as the slowest of the Deck recordings: a flip 251 ms
+// after the press, a grab 418, a Manual 834, a Revert 372 after the landing.
+void late_answer_cases() {
+    using namespace dingosdk;
+    using Input=skater_control::BalanceInput;
+    for(const bool air:{false,true})for(const unsigned late:{33u,600u,834u,1250u}) {
+        Input manual(1500,1500);
+        check(manual.request(1000,-1,air,true,air,1000,1,false,air),"a Manual is asked for");
+        unsigned now=1000;
+        if(air)for(;now<2000;now+=33)check(manual.sample(now,Input::Support::air,false,false,false,false,false,true).owns_stick,"it waits in the air");
+        const auto from=now;
+        for(;now<from+late;now+=33)check(manual.sample(now,Input::Support::riding,false,false).owns_stick,"it holds the stick until the game answers");
+        const auto taken=manual.sample(now,Input::Support::rear_truck,false,false,true);
+        check(taken.owns_stick && taken.confirmed,"a late Manual still counts");
+    }
+    skater_control::RevertPlayback turn;
+    check(turn.start(1000,skater_control::RevertSide::backside,{false,false,false,0,true},true),"a Revert starts");
+    for(unsigned now=1000;now<1000+560;now+=8) {
+        const auto out=turn.sample(now,true);
+        check(out.owns_sticks && (now<1008 || out.left_x || out.left_y),"a Revert keeps turning the stick until the game answers");
+    }
+    namespace grab=skater_actions::grabs;
+    for(const bool held:{false,true}) {
+        grab::Lease lease;const auto* profile=grab::find("basic_bs_grab");
+        check(lease.request(profile,1000,held),"a grab is asked for");
+        for(unsigned now=1033;now<=1640;now+=33) {lease.refresh(now,held,true);check(lease.intent(now),"a grab waits for the game to answer");}
+        check(lease.acknowledge(profile->detail,1,0,1,true,true,true),"a late grab still counts");
+    }
+    // A flip asks once, and one flip comes of it, whenever the game answers.
+    namespace cp=control_program;
+    const auto prior=fixture::catalog;const auto prior_requests=fixture::requests;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::catalog_ready=fixture::request_allowed=true;
+    for(unsigned late=8;late<=376;late+=8) {
+        cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;fixture::delivery={};fixture::observed.flip_id=1;
+        auto def=definition();def.press_wait=cp::PressWaitPolicy{250,300,250};
+        check(cp::configure("late",def,100).empty(),"late flip configures");
+        input::PadOutput pad{};cp::observe(0,pad,100,true);
+        const auto asked=fixture::requests;
+        const auto from=cp::steps("late",std::nullopt,100);
+        bool published=false;std::uint64_t serial=0;auto cursor=from->cursor;
+        for(unsigned now=104;now<=104+late+80;now+=4) {
+            pad.buttons=now<184?0x4000:0;cp::observe(0,pad,now,true);
+            if(!serial)serial=fixture::next_ticket;
+            // The selection answers in one or two steps, the actor whenever it likes.
+            if(now==104+std::min(late,64u))(void)fixture::delivery.intent(serial,now);
+            if(now==104+late) {
+                check(fixture::delivery.commit(serial,now) && fixture::delivery.initialize(serial,now),"nothing withdrew the flip while it waited");
+            }
+            if((now-104)%32==28)fixture::step(now);
+            if(const auto rows=cp::steps("late",cursor,now)) {for(unsigned i=0;i<rows->count;++i)published=published || rows->rows[i].air_flip==2;cursor=rows->cursor;}
+        }
+        check(fixture::requests==asked+1 && published,"a late flip is asked once and published");
+    }
+    cp::cancel_all();fixture::catalog=prior;fixture::requests=prior_requests;fixture::delivery={};
+}
 // Up, Down for a Manual can come at any point of the flight after an Ollie,
 // also while the program still plays that Ollie's own stick movement. AC279
 // banked two grinds because the pair was thrown away there.
-void pop_manual_sweep_cases() {
+void pop_manual_sweep_cases(bool waits) {
     using namespace dingosdk;
     namespace cp=control_program;
     const auto prior_catalog=fixture::catalog;
@@ -6363,6 +6593,7 @@ void pop_manual_sweep_cases() {
     auto def=definition();def.control_order={14,12};def.capture_buttons=0x5000;
     def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
     def.balance=skater_control::BalancePolicy{1200,1500,500,0xf030,0x9030,3,0};
+    if(waits)def.press_wait=cp::PressWaitPolicy{250,300,250};
     auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
     auto grind=pop,pair=pop;grind.pattern.required_tags=4;def.rules.push_back(grind);
     pair.action=cp::Action::balance_rear;pair.pattern.priority=5;
@@ -6605,7 +6836,9 @@ void rail_entry_cases() {
               "release and new correlated press can start another approach");
     }
     takeoff_hold_sweep_cases();
-    pop_manual_sweep_cases();takeoff_press_sweep_cases();
+    late_crouch_sweep_cases();waiting_pop_cases();late_answer_cases();
+    for(const bool waits:{false,true})pop_manual_sweep_cases(waits);for(const bool waits:{false,true})takeoff_press_sweep_cases(waits);
+    takeoff_press_sweep_cases(false,true);
     prelaunch_rail_entry_cases();
     // AC140 stally5: Y is still physically down across AIR201 -> rolling 100.
     // Put a pad poll between live wheel import and the next published step.
@@ -7365,10 +7598,11 @@ static void rt_publication_cases() {
             "RT ahead of its publication keeps the flight step before it");
         else check(!edge->origin.valid && !claim,"RT cannot claim an invalid origin");
         if(fault==Race::simultaneous) {
-            check(!program::press("rt",14,0,false,177)->sequence,"RT reread cannot requalify X");
-            program::observe(0,pad,177,true);
             const auto button=program::press("rt",14,0,false,177);
-            check(button && button->at==177 && button->origin==next_frame,"X waits for its own matched poll");
+            check(button && !button->sequence,"RT reread cannot requalify X");
+            program::observe(0,pad,177,true);
+            const auto later=program::press("rt",14,0,false,177);
+            check(later && later->at==177 && later->origin==next_frame,"X waits for its own matched poll");
         }
     }
     program::cancel_all();fixture::diagnostic_active=false;fixture::diagnostic_sample={};fixture::diagnostic_clock=0;
@@ -8467,6 +8701,8 @@ void retired_rail_exit_cases() {
         fixture::actor_trick.reset();program::release("retired-rail");
     }
 }
+// Included here, since it stands in for the game through this file's fixture.
+#include "lost_press_cases.h"
 int main(){
     overtaken_turn_cases();
     interrupted_landing_cases();
@@ -11144,6 +11380,31 @@ int main(){
         rule.pattern.steps[0].code=13;
         return value;
     };
+    // AC286: the game had taken a flip and a grab came before its next step.
+    // The step then said nothing of the flip and four of six were not scored.
+    for(const bool taken:{true,false}) {
+        program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;fixture::delivery={};
+        fixture::observed.flip_id=1;
+        auto both=grab_definition("basic_bs_grab");both.press_wait=program::PressWaitPolicy{250,300,250};
+        auto flip=definition().rules[0];flip.action=program::Action::kickflip;both.rules.push_back(flip);both.capture_buttons|=0x4000;
+        check(program::configure("test",both,100).empty(),"flip then grab configures");
+        program::observe(0,up,100,true);
+        auto pad=up;pad.buttons=0x4000;program::observe(0,pad,101,true);
+        const auto serial=fixture::next_ticket;const auto grabs_before=grab::requests;
+        const auto from=program::steps("test",std::nullopt,102);
+        check(from && fixture::delivery.intent(serial,103) && fixture::delivery.commit(serial,104),"the flip is on its way");
+        fixture::step(105);
+        if(taken)check(fixture::delivery.initialize(serial,107),"the game takes the flip");
+        else check(fixture::delivery.cancel(serial,107),"the game drops the flip");
+        program::observe(0,up,108,true);
+        pad.buttons=0x2000;program::observe(0,pad,109,true);
+        check(grab::requests==grabs_before+1,"the grab is accepted before the next step");
+        fixture::step(112);fixture::step(113);
+        const auto rows=program::steps("test",from->cursor,113);
+        check(rows && rows->count==3 && rows->rows[1].air_flip==(taken?2:-1),
+            taken?"a flip the game took is still published after a grab follows it":"a flip the game dropped is never published");
+        program::release("test");
+    }
     for(const auto name:{"basic_bs_grab","melon","nosegrab","indy","tailgrab","japan","benihana","airwalk"})
     for(bool mirror:{false,true})for(unsigned rate:{30u,60u,120u}) {
         program::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;
@@ -12478,5 +12739,6 @@ int main(){
     }
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
+    survey::cases();
     std::cout<<checks<<" production control program checks passed\n";
 }

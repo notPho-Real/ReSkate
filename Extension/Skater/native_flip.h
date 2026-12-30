@@ -38,6 +38,9 @@ std::uint64_t arm(std::uint64_t session, const NoBailSkater& owner, bool from_ra
 // nothing, holds no ticket and never blocks another action.
 void retain_launch(std::uint64_t session, const NoBailSkater& owner, std::uint64_t until) noexcept;
 void release_launch(std::uint64_t session) noexcept;
+// Whether the jump's launch could still take a request. It only does while the
+// board rises, and one made later would be refused.
+bool launching(const NoBailSkater& owner) noexcept;
 bool request(const NoBailSkater& owner, std::uint64_t ticket, std::int32_t selection) noexcept;
 std::optional<int> observed_trick(const NoBailSkater& owner) noexcept;
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& owner, std::uint64_t ticket) noexcept;

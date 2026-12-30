@@ -134,6 +134,9 @@ public:
         pivot_.status=PivotStatus::observed;pivot_.successor=pose_;
         pivot_.completed_at=frame.sampled_at;pivot_.completed_step=frame.physics_step;
     }
+    // The rider jumped out of it. A bump keeps its Manual for a while in the
+    // air, but after a jump the next one has to be asked for again.
+    void depart() noexcept { if(phase_==Phase::airborne_suspended)phase_=Phase::airborne_detached; }
     void reset() noexcept { phase_=Phase::inactive; exit_=Exit::none; pose_=Support::unknown; last_={}; two_at_=transition_id_=successor_contact_step_=release_step_=delivery_at_=0; successor_={}; owned_=transition_completed_=resume_pending_=uncertain_=reported_=physical_exit_=false;command_={};pivot_={}; }
     Phase phase() const noexcept { return phase_; }
     Exit exit() const noexcept { return exit_; }
@@ -222,7 +225,7 @@ public:
     }
     // Return true only for a positive terminal boundary, including boundaries
     // observed between client ticks. Never infer a putdown from time alone.
-    bool observe(const Frame& f,std::uint64_t transition,bool bail=false) noexcept {
+    bool observe(const Frame& f,std::uint64_t transition,bool bail=false,bool levelling=false) noexcept {
         if(!f.valid)return false;
         if(ended() && !physical_exit_){
             if(f.owner!=owner_ || f.owner_generation!=generation_ ||
@@ -305,7 +308,8 @@ public:
             // Unactuated native sections, or an explicitly released owned
             // section, still require consecutive original physical completion.
             if(f.sampled_at-two_at_>=100){end(Exit::putdown);return true;}
-        }else {two_at_=0;if(f.contacts==0x4000u || f.contacts==0x8000u){end(Exit::incompatible);return true;}}
+        }else {two_at_=0;if(levelling && owned_)return false; // Still settling from its landing.
+            if(f.contacts==0x4000u || f.contacts==0x8000u){end(Exit::incompatible);return true;}}
         return false;
     }
 private:
