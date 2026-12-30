@@ -38,6 +38,14 @@ public:
             }
         }
     }
+    // Complete the caller's own origin metadata of a press nobody has taken.
+    // The press itself, its time and its order never change.
+    template<class Complete>
+    bool complete(std::size_t channel,std::uint64_t sequence,Complete&& apply) noexcept {
+        if(channel>=Count || !sequence || records_[channel].press.sequence!=sequence || records_[channel].owner!=unclaimed_)return false;
+        apply(records_[channel]);
+        return true;
+    }
     const Record& get(std::size_t channel) const noexcept {
         static const Record empty{};
         return channel<Count?records_[channel]:empty;

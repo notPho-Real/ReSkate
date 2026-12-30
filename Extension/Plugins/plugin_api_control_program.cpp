@@ -128,8 +128,10 @@ int configure(lua_State* L) {
             static_cast<std::uint16_t>(number_field(L,balance,"entry_cancel_buttons",65535)),
             static_cast<std::uint16_t>(number_field(L,balance,"cancel_buttons",65535)),
             static_cast<std::uint8_t>(number_field(L,balance,"entry_cancel_triggers",3)),
-            static_cast<std::uint8_t>(number_field(L,balance,"cancel_triggers",3))};
-        if(!definition.balance->valid())luaL_error(L,"balance time bounds must be nonzero");
+            static_cast<std::uint8_t>(number_field(L,balance,"cancel_triggers",3)),
+            number_field(L,balance,"flight_ms",static_cast<unsigned>(skater_control::BalancePolicy::maximum_flight_ms)),
+            number_field(L,balance,"level_ms",1000)};
+        if(!definition.balance->valid())luaL_error(L,"balance time bounds must be nonzero, and flight_ms no shorter than air_request_ms");
     }
     lua_pop(L,1);
     lua_getfield(L,1,"support_turn");
@@ -210,6 +212,20 @@ int configure(lua_State* L) {
            std::find(definition.control_order.begin(),definition.control_order.end(),policy.control)==definition.control_order.end())
             luaL_error(L,"rail entry requires a declared captured button and separate conflicting controls");
         definition.rail_entry=policy;
+    }
+    lua_pop(L,1);
+    lua_getfield(L,1,"press_wait");
+    if(!lua_isnil(L,-1)) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+        luaL_checktype(L,-1,LUA_TTABLE);const int row=lua_gettop(L);
+        constexpr auto longest=control_program::PressWaitPolicy::maximum_ms;
+        const control_program::PressWaitPolicy policy{
+            number_field(L,row,"jump_ms",longest),number_field(L,row,"air_ms",longest),
+            number_field(L,row,"before_takeoff_ms",longest),
+            boolean_field(L,row,"during_hold"),boolean_field(L,row,"keep_balance")};
+        if(!policy.valid())luaL_error(L,"a waiting press needs a time for jumps or for tricks in the air");
+        definition.press_wait=policy;
     }
     lua_pop(L,1);
     lua_getfield(L,1,"air_sticks");
@@ -1104,6 +1120,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_getfield(L,-1,"input");
     lua_setreadonly(L,-1,false);
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_transfers");
+    // This host can keep a refused press waiting: press_wait, and a balance's flight_ms and level_ms.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"waiting_presses");
     // How long after its press a refused guided start may be tried again.
     lua_pushnumber(L,static_cast<double>(transfer_guide::press_window_ms));lua_setfield(L,-2,"guided_window_ms");
     // How long such a press may wait while something blocks the way down.

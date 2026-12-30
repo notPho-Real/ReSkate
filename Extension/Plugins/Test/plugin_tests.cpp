@@ -8586,6 +8586,62 @@ void plugins_compile_bounded_input_programs() {
         }
         check(entry_environment.fake.input_program_writes==1,"no rail entry without input and observation permissions");
     }
+    {
+        TestEnvironment wait_environment;
+        Host wait_host(wait_environment,Side::client);
+        const auto request=definition+R"(
+            local function waiting()
+                local d=definition()
+                d.press_wait={jump_ms=250,air_ms=300,before_takeoff_ms=200,keep_balance=true}
+                d.balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
+                    entry_cancel_buttons=0xf030,cancel_buttons=0x9030,entry_cancel_triggers=3,cancel_triggers=0,
+                    flight_ms=60000,level_ms=400}
+                return d
+            end
+        )";
+        wait_host.apply({script("wait_policy",request+R"(
+            assert(reskate.input.waiting_presses==true)
+            assert(reskate.input.program(waiting()))
+            for _,mutate in {
+                function(d) d.press_wait=true end,
+                function(d) d.press_wait={} end,
+                function(d) d.press_wait={before_takeoff_ms=200} end,
+                function(d) d.press_wait={jump_ms=250,before_takeoff_ms=200} end,
+                function(d) d.press_wait.jump_ms=1001 end,
+                function(d) d.press_wait.air_ms=-1 end,
+                function(d) d.press_wait.air_ms=1.5 end,
+                function(d) d.press_wait.before_takeoff_ms="soon" end,
+                function(d) d.press_wait.during_hold=1 end,
+                function(d) d.press_wait.keep_balance=1 end,
+                function(d) d.balance.flight_ms=60001 end,
+                function(d) d.balance.flight_ms=699 end,
+                function(d) d.balance.level_ms=1001 end,
+            } do
+                local d=waiting();mutate(d);assert(not pcall(reskate.input.program,d))
+            end
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(wait_host,"wait_policy",wait_environment);
+        const auto& wait=wait_environment.fake.input_program->press_wait;
+        const auto& balance=wait_environment.fake.input_program->balance;
+        check(wait_environment.fake.input_program_writes==1 && wait && wait->jump_ms==250 && wait->air_ms==300 &&
+            wait->before_takeoff_ms==200 && !wait->during_hold && wait->keep_balance,"waiting presses keep their exact bounds");
+        check(balance && balance->flight_ms==60000 && balance->level_ms==400,"a balance request keeps its flight and level bounds");
+        wait_host.apply({script("no_wait",definition+R"(
+            assert(reskate.input.program(definition()))
+        )",R"("input.write","skater.control","input","skater.read")")});
+        running(wait_host,"no_wait",wait_environment);
+        check(wait_environment.fake.input_program_writes==2 && !wait_environment.fake.input_program->press_wait,
+            "a program which does not ask for waiting presses has none");
+        for(const auto permissions:{R"("skater.control","input","skater.read")",
+                R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+                R"("input.write","skater.control","input")"}) {
+            wait_host.apply({script("denied_wait",request+R"(
+                local d=waiting();d.balance=nil;assert(not pcall(reskate.input.program,d))
+            )",permissions)});
+            running(wait_host,"denied_wait",wait_environment);
+        }
+        check(wait_environment.fake.input_program_writes==2,"no waiting press without input and observation permissions");
+    }
 
     {
     TestEnvironment balance_environment;
