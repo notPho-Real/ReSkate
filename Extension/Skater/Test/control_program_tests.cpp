@@ -6284,19 +6284,24 @@ void takeoff_press_sweep_cases() {
     // A push the program already sent reaches the stance bit up to 100 ms later
     // and lasts five steps. A jump pressed on either side of that keeps its hold.
     // Five Deck jumps out of nine were lost or popped early here. A push that the
-    // program never sent, or a second one, still ends the jump.
-    for(const unsigned kind:{0u,1u,2u,3u}) {
-        const bool tap=kind==1,foreign=kind==2,again=kind==3;
+    // program never sent, or a second one, still ends the jump. From a standstill
+    // the push starts 400 ms after the stick is let go and lasts nine steps.
+    // AC279 lost both jumps pressed there. A tap waits for that push to end, and
+    // the game always gets the setup for two steps of its own.
+    for(const unsigned kind:{0u,1u,2u,3u,4u,5u}) {
+        const bool tap=kind==1 || kind==5,foreign=kind==2,again=kind==3,first=kind>=4;
+        const unsigned from=first?18u:5u,until=first?27u:10u;
         unsigned runs=0,lost=0;std::string where;
         for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
-        for(const bool lifts:{false,true})for(const unsigned gap:{8u,40u,90u})for(unsigned press=period*2+8;press<period*(again?4u:9u);++press) {
+        for(const bool lifts:{false,true})for(const unsigned gap:{8u,40u,90u})for(unsigned press=period*(first?8u:2u)+8;press<period*(again?4u:first?29u:9u);press+=first?3u:1u) {
+            if(first && gap!=8u)break;
             if(foreign && press>=period*5-lead)break;
             cp::cancel_all();fixture::reset_frame();
             skater_control::State native;
             auto& frame=fixture::observed;
-            const auto pushing=[&](unsigned step){return (step>=5 && step<10) || (again && step>=12 && step<15);};
+            const auto pushing=[&](unsigned step){return (step>=from && step<until) || (again && step>=12 && step<15);};
             // The pushing foot can lift a truck for part of the push.
-            const auto trucks=[&](unsigned step){return lifts && step>=6 && step<9?0x8000u:0xc000u;};
+            const auto trucks=[&](unsigned step){return lifts && step>from && step+1<until?0x8000u:0xc000u;};
             const auto publish=[&](unsigned step,bool initial=false) {
                 skater_control::Sample sample{true,100,1};sample.words[0]=pushing(step)?0x40u:0u;sample.words[1]=trucks(step);
                 const auto at=1000+period*step;
@@ -6307,12 +6312,12 @@ void takeoff_press_sweep_cases() {
             check(cp::configure("sweep",jump,1000).empty(),"push jump configures");
             unsigned row=0;
             const unsigned release=1000+press+(tap?30u:1000u);
-            bool sent=false,ended=false;
-            for(unsigned now=1001;now<=1000+period*17;++now) {
+            bool sent=false,ended=false;unsigned setup=0,flick=0;
+            for(unsigned now=1001;now<=1000+period*(first?36u:17u);++now) {
                 if(now==1000+period*(row+1))publish(++row);
                 if((now+offset)%4)continue;
                 auto pad=up;
-                const bool stick=now+gap<1000+press && now<1000+period*5;
+                const bool stick=now+gap<1000+press && now<1000+(first?200u:period*5);
                 if(stick)pad.left_y=31998;
                 if(now>=1000+press && now<release)pad.buttons=0x1000;
                 fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
@@ -6324,12 +6329,17 @@ void takeoff_press_sweep_cases() {
                 if(stick && !foreign)(void)cp::hold("sweep",cp::Hold::push,true,now);
                 auto out=pad;cp::mask(0,out);sent=sent || (out.buttons&0x4000u);
                 const auto got=cp::status("sweep");
+                if(!setup && got && got->gesture.press_sequence)setup=row;
+                if(!flick && out.right_x)flick=row;
                 ended=ended || (got && got->gesture.press_sequence && got->gesture.phase==cp::GestureDelivery::Phase::cancelled);
             }
             fixture::diagnostic_active=false;
             if(!foreign && !sent)continue;
             const auto got=cp::status("sweep");
-            const bool kept=got && got->gesture.press_sequence && !ended;
+            // Two steps of setup, none of them during the push, and no longer wait than that.
+            const bool clear=flick<=from?flick<=setup+4:flick>=until+2 && flick<=std::max(setup,until)+4;
+            const bool timely=!tap || (flick>=setup+2 && (first?clear:flick<=setup+9));
+            const bool kept=got && got->gesture.press_sequence && !ended && timely;
             ++runs;
             if(kept==(foreign || again)){++lost;if(where.size()<300)where+=(lifts?" lift ":" ")+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(gap)+"/"+std::to_string(press);}
         }
@@ -6337,6 +6347,76 @@ void takeoff_press_sweep_cases() {
         check(runs>1000 && !lost,"a jump keeps its hold through the push sent before it, and through no other");
     }
     cp::cancel_all();fixture::catalog=prior_catalog;fixture::requests=prior_requests;
+}
+// Up, Down for a Manual can come at any point of the flight after an Ollie,
+// also while the program still plays that Ollie's own stick movement. AC279
+// banked two grinds because the pair was thrown away there.
+void pop_manual_sweep_cases() {
+    using namespace dingosdk;
+    namespace cp=control_program;
+    const auto prior_catalog=fixture::catalog;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    for(const auto context:{skater_actions::NativeGestureContext::ground,skater_actions::NativeGestureContext::from_grind})
+        fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,context,
+            std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{53,0,0}});
+    fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+    auto def=definition();def.control_order={14,12};def.capture_buttons=0x5000;
+    def.axis_projection=input::AxisProjection{12800,13057,3,2,false};
+    def.balance=skater_control::BalancePolicy{1200,1500,500,0xf030,0x9030,3,0};
+    auto& pop=def.rules.front();pop.action=cp::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
+    auto grind=pop,pair=pop;grind.pattern.required_tags=4;def.rules.push_back(grind);
+    pair.action=cp::Action::balance_rear;pair.pattern.priority=5;
+    pair.pattern.count=2;pair.pattern.opposed_axis=true;pair.pattern.window_ms=450;pair.pattern.inclusive_boundary=true;
+    pair.pattern.steps={input::ControlToken{input::ControlSource::direction,8,input::ControlEdge::press},
+        input::ControlToken{input::ControlSource::direction,2,input::ControlEdge::press}};
+    def.rules.push_back(pair);pair.pattern.required_tags=1;def.rules.push_back(pair);
+    constexpr unsigned period=33,takeoff=9,landing=30;
+    for(const bool rail:{false,true}) {
+        unsigned runs=0,lost=0;std::string where;
+        for(const unsigned retires:{2u,5u,9u,14u})for(const unsigned lead:{0u,4u,15u})for(const unsigned offset:{0u,1u,2u,3u})
+        for(const unsigned apart:{40u,100u})for(unsigned press=period*takeoff+(rail?20u:20u);press+apart+40<period*landing;press+=5) {
+            cp::cancel_all();fixture::reset_frame();
+            skater_control::State native;
+            const auto sample=[&](unsigned step) {
+                skater_control::Sample v{true,rail?401u:100u,1};v.words[1]=rail?0u:0xc000u;
+                if(step>=takeoff-2 && step<takeoff){v.state=rail?403:103;v.crouch_mode=0;}
+                if(step>=takeoff){v.state=step==takeoff?200:201;v.crouch_mode=step==takeoff?0:2;v.words[1]=0;}
+                if(step>=landing){v.state=100;v.crouch_mode=1;v.words[1]=0xc000u;}
+                return v;
+            };
+            const auto flip=[&](unsigned step){return step>=takeoff-2 && step<takeoff+retires?1:-1;};
+            const auto publish=[&](unsigned step,bool initial=false) {
+                const auto at=1000+period*step;
+                fixture::observed=native.observe(at,{1,2,3,4,5},sample(step),{true,flip(step),6},false,static_cast<float>(period)/1000.f);
+                fixture::actor_trick=step>=takeoff-2 && step<landing?1:-1;
+                if(!initial)fixture::listener({fixture::rider,{},{},fixture::observed,at,fixture::observed.physics_seconds,false});
+            };
+            publish(0,true);
+            const auto why=cp::configure("sweep",def,1000);
+            if(!why.empty())std::cerr<<why<<'\n';
+            check(why.empty(),"manual after a pop configures");
+            unsigned row=0;bool wanted=false;
+            for(unsigned now=1001;now<=1000+period*(landing+2);++now) {
+                if(now==1000+period*(row+1))publish(++row);
+                if((now+offset)%4)continue;
+                input::PadOutput pad{};
+                if(now>=1020 && now<1000+period*4)pad.buttons=0x1000;
+                if(now>=1000+press && now<1000+press+apart)pad.left_y=29200;
+                if(now>=1000+press+apart && now<1000+press+apart+80)pad.left_y=-29200;
+                const auto live=now+lead>=1000+period*(row+1)?row+1:row;
+                fixture::diagnostic_active=true;fixture::diagnostic_clock=now;fixture::diagnostic_sample=sample(live);
+                cp::observe(0,pad,now,true);cp::mask(0,pad);
+                const auto got=cp::status("sweep");
+                if(row==landing-1)wanted=got && got->requests==2;
+            }
+            fixture::diagnostic_active=false;
+            ++runs;
+            if(!wanted){++lost;if(where.size()<300)where+=" "+std::to_string(retires)+"/"+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(apart)+"/"+std::to_string(press);}
+        }
+        if(lost)std::cerr<<(rail?"rail":"flat")<<" pop lost the Manual in "<<lost<<" of "<<runs<<where<<'\n';
+        check(!lost,"a Manual pressed at any time after a pop still waits for the landing");
+    }
+    fixture::actor_trick.reset();cp::cancel_all();fixture::catalog=prior_catalog;
 }
 void rail_entry_cases() {
     using namespace dingosdk;
@@ -6525,7 +6605,7 @@ void rail_entry_cases() {
               "release and new correlated press can start another approach");
     }
     takeoff_hold_sweep_cases();
-    takeoff_press_sweep_cases();
+    pop_manual_sweep_cases();takeoff_press_sweep_cases();
     prelaunch_rail_entry_cases();
     // AC140 stally5: Y is still physically down across AIR201 -> rolling 100.
     // Put a pad poll between live wheel import and the next published step.
@@ -6619,6 +6699,7 @@ void rail_entry_cases() {
         if(variant=="repeated"){
             fixture::diagnostic_active=true;fixture::diagnostic_clock=220;
             cp::observe(0,y,220,true);fixture::diagnostic_active=false;
+            check(read(220).decision!=Decision::allow,"a second unmatched step still permits nothing");
         }
         const auto at=variant=="age100"?262u:variant=="age99"?261u:230u;
         auto next_y=variant=="release" || variant=="later_release" || variant=="no_y"?up:y;
@@ -6626,7 +6707,9 @@ void rail_entry_cases() {
         cp::observe(0,next_y,at,true);packet=next_y;cp::mask(0,packet);
         const auto recovered_y=read(at);
         const bool resume=direct || variant=="zero" || variant=="rolling" || variant=="mode" ||
-            variant=="mode_truck" || variant=="rolling_truck" || variant=="same_frame" || variant=="age99";
+            variant=="mode_truck" || variant=="rolling_truck" || variant=="same_frame" || variant=="age99" ||
+            // AC279 spinelink3. Y stayed down in one flight, so none of these ends it.
+            variant=="stance" || variant=="repeated" || variant=="late" || variant=="prior_gap";
         if((recovered_y.decision==Decision::allow)!=(resume || variant=="press_again"))std::cerr<<variant<<'\n';
         check((recovered_y.decision==Decision::allow)==(resume || variant=="press_again"),
               "held2 only corroborated Y resumes on the next uninterrupted AIR step");
@@ -8677,14 +8760,15 @@ int main(){
             program::status("test")->gesture.released_at==4002,"a quick tap retains physical release and delivers setup first");
         for(unsigned poll=0;poll<8;++poll) {output=up;program::mask(0,output);}
         check(output.right_y==setup_y,"extra native input reads cannot advance the gesture's physics clock");
-        const unsigned steps=rate==120?2:1;
+        // The game needs the setup for two of its steps (AC279 lost 3 of 13 quick taps with one).
+        const unsigned steps=2;
         for(unsigned i=1;i<=steps;++i) {
             const auto now=4002+1000*i/rate;
             fixture::step(now,rate);program::observe(0,up,now,true);
             output=up;program::mask(0,output);
             if(i<steps)check(output.right_y==setup_y,"subtick native observations cannot skip the delivered setup");
         }
-        check(output.right_y==-setup_y,"native clock releases the existing exact authored flick without an added timer");
+        check(output.right_y==-setup_y,"native clock releases the exact authored flick after two setup steps");
         for(unsigned i=steps+1;i<rate;++i) {
             const auto now=4002+1000*i/rate;
             fixture::step(now,rate);program::observe(0,up,now,true);
@@ -8740,17 +8824,18 @@ int main(){
     program::observe(0,up,9000,true);program::observe(0,a_down,9001,true);
     masked=a_down;program::mask(0,masked);
     program::observe(0,up,9002,true);fixture::step(9017);program::observe(0,up,9017,true);
+    masked=up;program::mask(0,masked);fixture::step(9034);program::observe(0,up,9034,true);
     masked=up;program::mask(0,masked);
     fixture::observed.airborne=true;fixture::observed.state=200;fixture::observed.mode=1;
     ++fixture::observed.airborne_episode;fixture::observed.contacts=0;
     const auto requests_before=fixture::requests;
-    program::observe(0,down,9018,true);
-    check(fixture::requests==requests_before,"AIR input does not truncate a pop endpoint on its delivery tick");
-    fixture::step(9034);program::observe(0,down,9034,true);
-    check(fixture::requests==requests_before+1 && fixture::selection==2 &&
-        program::status("test")->last_input_at==9018,
-        "original ascending flip waits only for its own delivered pop and keeps its physical timestamp");
     program::observe(0,down,9035,true);
+    check(fixture::requests==requests_before,"AIR input does not truncate a pop endpoint on its delivery tick");
+    fixture::step(9051);program::observe(0,down,9051,true);
+    check(fixture::requests==requests_before+1 && fixture::selection==2 &&
+        program::status("test")->last_input_at==9035,
+        "original ascending flip waits only for its own delivered pop and keeps its physical timestamp");
+    program::observe(0,down,9052,true);
     check(fixture::requests==requests_before+1,"held follow-up cannot replay the claimed physical command");
     program::cancel_all();
     const auto setup_ground=[] {
@@ -8777,12 +8862,13 @@ int main(){
     masked=a_down;program::mask(0,masked);check(masked.right_y==32767,"selected Nollie delivers its actual native setup recipe");
     // No new setup dependency: native release needs no later Lua callback.
     program::observe(0,up,10003,true);fixture::step(10017);program::observe(0,up,10017,true);
+    masked=up;program::mask(0,masked);fixture::step(10034);program::observe(0,up,10034,true);
     masked=up;program::mask(0,masked);
     check(masked.right_y==-32767 && program::status("test")->gesture.released_at==10003,
         "unchanged selection releases at native cadence with the original physical timestamp");
     choice.release=program::status("test")->gesture.release_sequence;
     choice.through=choice.release;choice.action=program::Action::ollie;
-    check(!program::decide("test",choice,10018).empty() && program::status("test")->gesture.native_id==16,
+    check(!program::decide("test",choice,10035).empty() && program::status("test")->gesture.native_id==16,
         "a late Lua response cannot change an already delivered launch release");
     program::cancel_all();setup_ground();
     check(program::configure("test",selected,11000).empty(),"dependent selection configures");
@@ -8803,6 +8889,7 @@ int main(){
     check(program::decide("test",choice,11018).empty(),"current dependency receipt can retarget the still-owned setup before release");
     masked=lt;program::mask(0,masked);check(masked.right_y==32767,"retargeting preserves genuine Nollie identity");
     fixture::step(11034);program::observe(0,lt,11034,true);masked=lt;program::mask(0,masked);
+    fixture::step(11051);program::observe(0,lt,11051,true);masked=lt;program::mask(0,masked);
     check(masked.right_y==-32767,"retargeted setup delivers before its original pending release");
     program::cancel_all();setup_ground();
     check(program::configure("test",selected,12000).empty(),"unsupported held selection configures");
@@ -8882,6 +8969,12 @@ int main(){
                 pending->gesture.release_sequence,0,pop_id==16?program::Action::nollie:program::Action::ollie},base+21).empty(),
                 "a quick released A/X retains intent while its exact Lua decision arrives");
             masked=down;program::mask(0,masked);
+            publish(base+28,103,pop_id);
+            program::observe(0,down,base+28,true);masked=down;program::mask(0,masked);
+            publish(base+34,103,pop_id);
+            program::observe(0,down,base+34,true);masked=down;program::mask(0,masked);
+        } else if(scenario<2 || scenario>=5) {
+            // The setup lasts two steps before its release is delivered.
             publish(base+34,103,pop_id);
             program::observe(0,down,base+34,true);masked=down;program::mask(0,masked);
         }
@@ -8908,7 +9001,7 @@ int main(){
     check(program::configure("test",launch,210000).empty(),"held publication-gap fixture configures");
     program::observe(0,up,210000,true);program::observe(0,a_down,210001,true);
     masked=a_down;program::mask(0,masked);
-    fixture::step(210017);fixture::action_published=false;
+    fixture::step(210009);fixture::step(210017);fixture::action_published=false;
     program::observe(0,a_down,210018,true);masked=a_down;program::mask(0,masked);
     check(masked.right_y==32767 && program::status("test")->gesture.phase==program::GestureDelivery::Phase::holding,
         "a publication gap retains an already admitted hold under the authenticated transport owner");
@@ -9600,11 +9693,13 @@ int main(){
     check(masked.right_y==32767,"ending the owned native push does not cancel its crouch");
     fixture::observed.contacts=0xc000;fixture::step(220051);
     program::observe(0,up,220052,true);masked=up;program::mask(0,masked);
+    check(masked.right_y==32767,"the setup keeps two steps of its own after the push");
+    fixture::step(220068);program::observe(0,up,220068,true);masked=up;program::mask(0,masked);
     check(masked.right_y==-32767,"normal two-truck recovery releases the original owned Nollie");
     // AC10 delivered A 192 ms after the last owned X packet while the native
     // push was still active. The output lease is not the native action lifetime.
     for(const unsigned rate:{30u,60u,120u})for(const auto pop:{program::Action::ollie,program::Action::nollie})
-    for(unsigned scenario=0;scenario<6;++scenario) {
+    for(unsigned scenario=0;scenario<7;++scenario) {
         program::cancel_all();setup_ground();
         const std::uint64_t base=224000;
         auto deferred=launch;deferred.rules[0].action=program::Action::select_held;
@@ -9616,8 +9711,9 @@ int main(){
             check(masked.buttons==0x4000,"the original push reached the native packet");
             check(program::hold("test",program::Hold::push,false,base+2).empty(),"release output without inventing native completion");
         }
-        const unsigned end=scenario==3?600u:scenario==2?240u:192u;
-        const unsigned native_push_begin=scenario==2?210u:120u;
+        // AC279: from a standstill the game starts the push up to 550 ms after X.
+        const unsigned end=scenario==3?600u:scenario==2?760u:scenario==6?580u:192u;
+        const unsigned native_push_begin=scenario==2?710u:scenario==6?540u:120u;
         for(unsigned offset=1000/rate;offset<end;offset+=1000/rate) {
             fixture::observed.stance_and_push=offset>=native_push_begin?0x40u:0u;
             fixture::observed.contacts=offset>=native_push_begin?0x4000u:0xc000u;
@@ -9636,7 +9732,7 @@ int main(){
         fixture::observed.stance_and_push=0x40;fixture::observed.contacts=0x4000;
         fixture::step(base+end,rate);program::observe(0,a_down,base+end,true);
         const auto pending=program::status("test");
-        if(scenario==0 || scenario==3) {
+        if(scenario==0 || scenario==3 || scenario==6) {
             check(pending->gesture.phase==program::GestureDelivery::Phase::awaiting,
                 "a continuous owned native push admits original A after the output lease ends");
             check(program::decide("test",{pending->gesture.press_sequence,0,pending->decision_dependency,0,pop},
@@ -9710,6 +9806,11 @@ int main(){
         const auto before=fixture::requests;
         program::observe(0,up,at,true);masked=up;program::mask(0,masked);
         program::observe(0,down,at+1,true);
+        // The crouch keeps two steps of its own before the flick.
+        for(const unsigned step:{5u,9u,13u}) {
+            publish(at+step,103,pop_id,scenario==2?0x20u:0u,scenario==4?0x4000u:0xc000u);
+            program::observe(0,down,at+step,true);masked=down;program::mask(0,masked);
+        }
         publish(at+17,200,pop_id,scenario==2?0x20u:0u,0);
         program::observe(0,down,at+17,true);
         check(fixture::requests==before+(scenario<2?1u:0u),
@@ -11142,6 +11243,11 @@ int main(){
         program::observe(0,input::PadOutput{0x2000},10020,true);
         if(tap_released)program::observe(0,up,10021,true);
         check(grab::requests==before,"ground-origin B cannot manufacture AIR admission");
+        // The crouch keeps two steps of its own before the flick.
+        for(const auto at:{10034u,10043u}) {
+            const input::PadOutput rest=tap_released?up:input::PadOutput{0x2000};
+            publish(at,103,pop_id);program::observe(0,rest,at,true);masked=rest;program::mask(0,masked);
+        }
         publish(10051,200,pop_id);publish(10068,201,-1);
         program::observe(0,tap_released?up:input::PadOutput{0x2000},10068,true);
         check(grab::requests==before+1 && grab::last_request.physical_pressed_at==10020 &&
