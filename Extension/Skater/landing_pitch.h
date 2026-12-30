@@ -40,8 +40,10 @@ inline bool known(const Vec& v) noexcept {
 }
 // The most a lip may lean back, as the height of its normal. The game's medium
 // quarterpipe has .1305 just under its lip and was refused (AC224), and other
-// maps bring their own. Only a guide turns to the wall's real slope: 75 degrees.
-inline float lean(const Face& face) noexcept {return face.guide.on?.26f:.12f;}
+// maps bring their own. Only a guide turns to the wall's real slope: 65 degrees.
+// A flatter lip is a bank, which has no transition to come down on.
+inline constexpr float greatest_lean=.43f;
+inline float lean(const Face& face) noexcept {return face.guide.on?greatest_lean:.12f;}
 inline bool approaching(const Face& face,const Vec& p,const Vec& v,bool launching) noexcept {
     const auto& n=face.normal;
     if(!(face.gravity>=3 && face.gravity<=60) || !face.owner.value || !face.shape.world || face.shape.index==UINT32_MAX ||

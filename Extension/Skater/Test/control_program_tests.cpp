@@ -1216,12 +1216,12 @@ void lip_wheel_cases() {
     check(redirect::corridor(face,tail),"horizontal static lip witness with terminal clearance");
     // AC229: every medium quarterpipe was refused, because its corridor was judged
     // before the request carried the guide. Build the request as the host does.
-    for(const float leaned:{0.f,.1305f,.25f,.30f})for(const bool on:{false,true}) {
+    for(const float leaned:{0.f,.1305f,.25f,.30f,.42f,.45f})for(const bool on:{false,true}) {
         auto wall=face;wall.normal={0,leaned,-std::sqrt(1-leaned*leaned)};
         control_program::AirMotionRequest made{};
         redirect::receive(made,wall,{on,.70f,.30f,.12f,6.5f},tail);
         check(made.face.lip && made.face.guide.on==on && made.face.normal==wall.normal &&
-            made.redirect_clear==(leaned<(on?.26f:.12f)),"a guided request may take a leaning wall");
+            made.redirect_clear==(leaned<(on?.43f:.12f)),"a guided request may take a leaning wall");
     }
     for(unsigned i=0;i<7;++i) {
         auto changed=face;auto rays=tail;
@@ -3652,15 +3652,18 @@ void air_motion_cases() {
         }
     }
     // RT on the way up the ramp, and RT under a flip that is already playing.
-    for(unsigned fault=0;fault<14;++fault) {
+    // Cases 2, 14 and 15 press on foot, where every other control is kept from the board.
+    for(unsigned fault=0;fault<16;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         program::cancel_all();fixture::reset_frame();fixture::observed.flip_id=-1;fixture::delivery={};
         auto def=definition();def.capture_triggers=3;def.observe_motion=true;
+        const bool foot=fault==2 || fault>=14;def.walk_controls=foot;
+        if(foot){def.capture_buttons|=0x9300;def.control_order={14,12,15,8,9,16,17};}
         check(program::configure("flight",def,100).empty(),"early press configures");
-        const bool ground=fault<8;
+        const bool ground=fault<8 || foot;
         auto& f=fixture::observed;
         if(ground) {
-            f.airborne=false;f.state=fault==1?103:fault==2?504:100;f.mode=1;f.contacts=0xc000;--f.airborne_episode;
+            f.airborne=false;f.state=fault==1?103:foot?504:100;f.mode=1;f.contacts=foot?0:0xc000;--f.airborne_episode;
         }
         program::observe(0,neutral,100,true);fixture::step(110);
         if(!ground && fault!=12)f.flip_id=fault==9?1:fault==10?16:5;
@@ -3670,19 +3673,20 @@ void air_motion_cases() {
         check(held && held->claimed,"an early or trick press is claimed");if(!held)continue;
         std::uint64_t now=120;
         if(ground) {
-            now=fault==3?120+transfer_guide::early_press_ms+60:200;
+            now=fault==3?120+transfer_guide::early_press_ms+60:fault==14?120+transfer_guide::foot_press_ms-20:
+                fault==15?120+transfer_guide::foot_press_ms+20:200;
             ++f.airborne_episode;if(fault==4)++f.airborne_episode;if(fault==5)++f.air_departure;
             f.airborne=true;f.state=201;f.mode=2;f.contacts=0;f.airborne_started_known=fault!=6;
             f.airborne_started_at=now;
             fixture::step(now);program::observe(0,trigger,now,true);
         }
         request.binding=*program::binding("flight",now);request.sequence=edge->sequence;request.step=f.physics_step;
-        request.valid_until=std::min(edge->at+transfer_guide::press_window_ms,now+100);
+        request.valid_until=std::min((foot?now:edge->at)+transfer_guide::press_window_ms,now+100);
         request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
         request.face.owner.value=8;request.face.lip=true;request.face.guide.on=fault!=7 && fault!=11;
         request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
         const auto why=program::queue_air_motion("flight",request,now);
-        const bool good=fault<2 || fault==8 || fault==12 || fault==13;
+        const bool good=fault<3 || fault==14 || fault==8 || fault==12 || fault==13;
         check(why.empty()==good,"a guided start takes a press from the ramp or under a flip");
         if(why.empty()!=good)std::cerr<<"fault "<<fault<<": "<<why<<"\n";
         if(!good || !why.empty())continue;

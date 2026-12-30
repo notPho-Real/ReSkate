@@ -1,6 +1,7 @@
 #pragma once
 #include "local_surface_scope.h"
 #include "surface_clearance.h"
+#include "Extension/Skater/landing_pitch.h"
 
 namespace dingosdk::local_surface_scope {
 using Clearance=surface_probe::ClearanceBatch<Context>;
@@ -65,7 +66,7 @@ struct LandingProbe {
         return !require_lip || outward.has_value();
     }
     // The motion's own checks still hold an unguided move to a steeper wall.
-    bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<.26f;}
+    bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<landing_pitch::greatest_lean;}
     void sample(const Api& api,const Context& context,body_query::Budget& budget,unsigned& rays) noexcept {
         if(!hint || !rays || !budget.remaining() || !api.static_world_owner)return;
         const auto p=*hint;
@@ -100,7 +101,7 @@ struct LandingProbe {
             if(!hit || casts.expired || casts.exhausted || !hit->world_owner.value)return;
             if(outward) {
                 const auto& n=hit->normal;
-                if(!(n[1]>=-.01f && n[1]<=.35f &&
+                if(!(n[1]>=-.01f && n[1]<=.50f &&
                      n[0]*(*outward)[0]+n[2]*(*outward)[2]>.998f*std::hypot(n[0],n[2]) &&
                      std::abs(hit->point[1]-p[1])<.005f))return;
             }

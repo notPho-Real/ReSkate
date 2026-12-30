@@ -50,7 +50,7 @@ struct Section {
 inline bool section(const Face& face,const Vec& p,Section& out) noexcept {
     const float h=landing_pitch::horizontal(face.normal);
     if(!face.guide.on || !face.guide.valid() || !face.lip || !landing_pitch::known(face.point) ||
-       !landing_pitch::known(face.normal) || !landing_pitch::known(p) || !(h>.96f && h<1.01f) ||
+       !landing_pitch::known(face.normal) || !landing_pitch::known(p) || !(h>.90f && h<1.01f) ||
        !(face.gravity>=3 && face.gravity<=60))return false;
     out.axis={face.normal[0]/h,0,face.normal[2]/h};
     out.across=(p[0]-face.point[0])*out.axis[0]+(p[2]-face.point[2])*out.axis[2];
@@ -390,6 +390,9 @@ inline constexpr std::uint64_t longest_flight_ms=4500;
 // Players press on the way up the ramp as well. Such a press keeps its place
 // until the wheels leave, inside the same window.
 inline constexpr std::uint64_t early_press_ms=250;
+// A rider who jumps off a roof on foot presses while the board is still in their
+// hands. Catching it takes about 0.3 s, and the flight begins with that catch.
+inline constexpr std::uint64_t foot_press_ms=500;
 inline constexpr unsigned longest_tries=3;
 // Refusals that were decided before anything was written to the skater.
 inline bool retryable(std::string_view reason) noexcept {

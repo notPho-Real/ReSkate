@@ -2969,15 +2969,17 @@ bool guided_air(const skater_control::Frame& value) noexcept {
     return value.valid && value.airborne && value.state==201 && !value.contacts && value.mode<=2 &&
         !value.rail_family && value.flip_known && !skater_control::rail_pop_jump(value.flip_id);
 }
-// The press began this flight, or came on the ground just before it.
+// The press began this flight, or came on the ground just before it. A board
+// caught in the air starts its flight from the walking state.
 bool guided_press(const Event& edge,const skater_control::Frame& current) noexcept {
     const auto& origin=edge.origin;
     if(origin.air_departure!=current.air_departure)return false;
     if(origin.airborne)return origin.airborne_episode==current.airborne_episode;
+    const bool foot=origin.state==offboard;
     return origin.airborne_episode!=UINT64_MAX && current.airborne_episode==origin.airborne_episode+1 &&
-        origin.state>=100 && origin.state<=103 && current.airborne_started_known &&
+        (foot || (origin.state>=100 && origin.state<=103)) && current.airborne_started_known &&
         edge.at<=current.airborne_started_at &&
-        current.airborne_started_at-edge.at<=transfer_guide::early_press_ms;
+        current.airborne_started_at-edge.at<=(foot?transfer_guide::foot_press_ms:transfer_guide::early_press_ms);
 }
 // One continuous flight, whatever trick is selected during it.
 bool same_transfer(const skater_control::Frame& before,const skater_control::Frame& after) noexcept {
@@ -4833,7 +4835,10 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             grab_mode_sequence=sequence;
         // Preserve raw edges for read-only observers, but never offer a foot
         // press to grounded rules (including Y rail alignment) or later claims.
-        if(program->definition.walk_controls && (observed.binding.state==offboard ||
+        // RT has no grounded rule. It stays free for the flight that begins when
+        // this rider catches the board, and only a guided start accepts it there.
+        const bool foot_rt=control==17 && program->definition.observe_motion;
+        if(program->definition.walk_controls && ((observed.binding.state==offboard && !foot_rt) ||
            (walk.held==WalkInput::shoulders && (control==8 || control==9)))) {
             const std::array footprint{sequence};
             (void)journal.consume(footprint,2);

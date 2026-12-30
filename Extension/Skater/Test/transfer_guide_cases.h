@@ -103,6 +103,16 @@ static int run(){
     }
     // A flip turns the board under the rider for fourteen steps. The rider still
     // crosses the lip and turns for the landing, as in a flight without one.
+    // By the end of a ramp the verified point is up to .40 further in, and the
+    // launch already heads there. The board needs .30 of wall to that side.
+    for(float shift:{.40f,-.40f})for(const float high:{.9f,1.6f,3.f,9.f})for(float dt:{1.f/30,1.f/60}) {
+        auto face=wall(2.25f);face.guide.gap=.30f;
+        const float seconds=std::sqrt(2*high/9.81f)+.2f,speed=1.5f/seconds,drift=std::min(.45f*speed,std::abs(shift)/seconds);
+        const auto a=fly(face,{face.point[0]-shift,2.25f+high+.7f,-101.48f},{shift>0?drift:-drift,1.5f,-speed},0,1,.70f,1,dt,.2f,-2.5f);
+        check(a.ok && a.clearance>.03f,"a landing further in clears the lip");
+        check(std::abs(a.side)<.10f,"a landing further in reaches its wall");
+        if(shift>0 && dt>.02f)std::printf("further in, high %.1f: ends %.2f away, clear %.2f\n",high,a.side,a.clearance);
+    }
     for(bool spine:{false,true})for(int start:{3,8,14})for(float side:{1.f,-1.f})for(float hand:{0.f,1.f}) {
         const auto valid=[](const landing_pitch::Matrix& m)noexcept{for(float v:m)if(!std::isfinite(v))return false;return true;};
         using namespace game::orientation_target;
@@ -378,7 +388,7 @@ static int run(){
         check(std::abs(flown.angle-1.5359f)<.06f && flown.across<.75f,"a huge drop rides down the wall");
     }
     // The game's medium quarterpipe leans back .1305 at the lip. So do maps' own.
-    for(const float lean:{.1305f,.19f,.25f})for(float stance:{1.f,-1.f})for(const float high:{.9f,1.6f,3.f,9.f}) {
+    for(const float lean:{.1305f,.19f,.25f,.34f,.42f})for(float stance:{1.f,-1.f})for(const float high:{.9f,1.6f,3.f,9.f}) {
         auto face=wall(2.25f);face.normal={0,lean,-std::sqrt(1-lean*lean)};face.guide.gap=.30f;
         const float travel=.8f+.25f*high,seconds=std::sqrt(2*high/9.81f)+.2f,end=std::acos(lean);
         leaned=lean;
@@ -391,7 +401,7 @@ static int run(){
         const g::Vec wheel{145.8f,3.45f,-101.28f},moving{0,1,-2};
         check(landing_pitch::approaching(known,wheel,moving,true),"a guided lip may lean");
         known.guide.on=false;check(!landing_pitch::approaching(known,wheel,moving,true),"an unguided one may not");
-        known.guide.on=true;known.normal={0,.30f,-std::sqrt(1-.09f)};
+        known.guide.on=true;known.normal={0,.45f,-std::sqrt(1-.2025f)};
         check(!landing_pitch::approaching(known,wheel,moving,true),"a bank is no lip");
     }
     {

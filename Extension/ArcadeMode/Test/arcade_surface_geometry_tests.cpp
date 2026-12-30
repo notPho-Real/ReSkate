@@ -556,7 +556,7 @@ void generic_patch_checks() {
             return !fixture.no_context && scope.world_generation==fixture.live.world_generation;
         };
         const float x=fault==1?.6f:0.f,z=fault==1?-.8f:-1.f;
-        const float up=fault==1?.049f:fault==2?.30f:fault==11?-.05f:0.f;
+        const float up=fault==1?.42f:fault==2?.46f:fault==11?-.05f:0.f;
         const float h=std::sqrt(1-up*up);
         f.wall_normal={x*h,up,z*h};f.wall_point={5,3.1f,7};
         local_surface_scope::LandingProbe probe;
