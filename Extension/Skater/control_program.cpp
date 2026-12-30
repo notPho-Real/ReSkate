@@ -706,12 +706,14 @@ std::uint16_t wait_for_press(const control_observer::ControlFrames& seen,unsigne
         std::uint64_t now) noexcept {
     using C=skater_control::Correlation;
     constexpr std::uint64_t limit_ms=100;
-    constexpr auto moving=C::state_changed|C::mode_changed|C::contacts_changed;
+    auto moving=C::state_changed|C::mode_changed|C::contacts_changed;
     const auto known=[](unsigned state) {
         return state==100 || state==101 || state==103 || state==200 || state==201;
     };
     const auto& f=seen.correlation.observed;
     const auto changed=seen.correlation.mismatches;
+    // A push starts or ends in the same way under a rider on the ground.
+    if(!f.airborne && ((seen.live.words[0]&0x60u)^f.stance_and_push)==0x40u)moving|=C::stance_changed;
     unsigned waiting{};
     if(!seen.action.valid && changed && !(changed&~moving) && f.valid && f==seen.binding && !f.rail_family &&
        seen.live.valid && known(f.state) && (!seen.live.state || known(seen.live.state)) &&
@@ -1461,7 +1463,7 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
 }
 skater_control::NativePushContact push_contact;
 std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{};
-bool push_delivered{},push_handoff{},push_cleared{};
+bool push_delivered{},push_handoff{},push_started{},push_cleared{};
 bool owned_push_recent(std::uint64_t now) noexcept {
     const auto at=std::max(push_delivered_at,push_native_at);
     return push_delivered && now>=at && now-at<=skater_control::NativePushContact::recovery_ms;
@@ -1636,7 +1638,7 @@ struct PushTransition {
 void reset_push() noexcept {
     push_transition={};
     push_contact.reset();push_until=push_delivered_at=push_native_at=push_handoff_at=0;
-    push_delivered=push_handoff=push_cleared=false;
+    push_delivered=push_handoff=push_started=push_cleared=false;
 }
 skater_actions::StickTickClock gesture_clock;
 skater_actions::StickPlayback gesture_playback;
@@ -1692,8 +1694,13 @@ bool ground_setup(const skater_control::Frame& value) noexcept {
 bool held_stance(const skater_control::Frame& value,bool historical=false) noexcept {
     if(value.stance_and_push==gesture_origin.stance_and_push)
         return historical || !push_handoff || !push_cleared || !(value.stance_and_push&0x40u);
-    return push_handoff && (gesture_origin.stance_and_push&0x40u) &&
-        value.stance_and_push==(gesture_origin.stance_and_push&~0x40u);
+    if(!push_handoff || (value.stance_and_push^gesture_origin.stance_and_push)!=0x40u)return false;
+    if(gesture_origin.stance_and_push&0x40u)return true;
+    // The push sent just before this press can start after it. It is still that
+    // one push: it starts on the ground, soon after the press, and ends once.
+    if(push_started)return historical || !push_cleared;
+    return !value.airborne && value.sampled_at>=push_handoff_at &&
+        value.sampled_at-push_handoff_at<=skater_control::NativePushContact::recovery_ms;
 }
 bool held_ground(const skater_control::Frame& value) noexcept {
     if(gesture_origin.rail_family && rail_ready(value))return true;
@@ -1726,7 +1733,7 @@ std::uint64_t rail_launch_until() noexcept {
 }
 void cancel_gesture() noexcept {
     actor::release_launch(session);
-    push_handoff=push_cleared=balance_handoff=false;
+    push_handoff=push_started=push_cleared=balance_handoff=false;
     rail_release.reset();
     gesture_playback.cancel();pending_decision={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;
     if(progress.gesture.phase==GestureDelivery::Phase::holding ||
@@ -2347,6 +2354,18 @@ PublicationSample read_publication(const control_observer::Observation& observat
     return {true,after.at,first.value.state,first.value.crouch_mode,
         first.value.words[1]&0xc000u,first.value.words[0]&0x60u,checked.mismatches,motion,{}};
 }
+// The push already sent may start here, when its button went out just before the
+// jump's press. Judge the jump as if that push were already down. Its start is an
+// action change of its own only when the state and the trick stay the same.
+bool jump_continues(const skater_control::Frame& from,const skater_control::Frame& to,bool push_starts) noexcept {
+    auto before=skater_control::jump_observation(from);
+    const auto after=skater_control::jump_observation(to);
+    if(push_starts && !before.airborne && !after.airborne && !(before.stance&0x40u) && after.stance==(before.stance|0x40u)) {
+        before.stance=after.stance;
+        if(after.state==before.state && after.id==before.id)++before.action;
+    }
+    return skater_control::released_jump_continues(before,after,push_handoff);
+}
 void physics_step(const control_observer::Observation& observation) noexcept {
     if(selected.load()==no_controller)return;
     // Sample on this original callback before waiting on a client reader.
@@ -2470,7 +2489,10 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // that delivered ownership through the existing contact-recovery bound.
     else if((current.stance_and_push&0x40u) && owned_push_recent(current.sampled_at))
         push_native_at=current.sampled_at;
-    if(push_handoff && !(current.stance_and_push&0x40u))push_cleared=true;
+    const bool push_starts=push_handoff && !push_started && (current.stance_and_push&0x40u) && held_stance(current);
+    // The game runs this push for as long as any other, counted from its start.
+    if(push_starts) {push_started=true;push_handoff_at=current.sampled_at;}
+    if(push_started && !(current.stance_and_push&0x40u))push_cleared=true;
     check_pending_sticks(current,current.sampled_at,true);
     check_pending_rail_launch(current,current.sampled_at,true);
     if(!gesture_playback.busy() && !pending_decision.active && !launch_live)return;
@@ -2492,8 +2514,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         if(launch_release_sent && (!launch_frame.valid || current.sampled_at<launch_frame.sampled_at ||
            current.sampled_at-launch_frame.sampled_at>150 ||
            !(gesture_origin.rail_family?rail_continues(launch_frame,current):
-               skater_control::released_jump_continues(skater_control::jump_observation(launch_frame),
-                   skater_control::jump_observation(current),push_handoff)))) {cancel_gesture();return;}
+               jump_continues(launch_frame,current,push_starts)))) {cancel_gesture();return;}
         launch_frame=current;
         launch_jump_observed=launch_jump_observed || (current.flip_known && (gesture_origin.rail_family?
             skater_control::rail_pop_jump(current.flip_id):current.flip_id==progress.gesture.native_id));
@@ -4837,7 +4858,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     if(std::abs(static_cast<int>(physical->right_x))>=9000 || std::abs(static_cast<int>(physical->right_y))>=9000) {
         push_contact.reset();push_delivered=false;push_native_at=0;
     }
-    if(push_handoff && observed.action.valid && !(observed.action.stance_and_push&0x40u))push_cleared=true;
+    if(push_started && observed.action.valid && !(observed.action.stance_and_push&0x40u))push_cleared=true;
     const input::PhysicalControls raw{physical->buttons,physical->left_x,physical->left_y,
         physical->left_trigger,physical->right_trigger};
     const auto digital=input::normalize_controls(raw,now,true,program->definition.gates);
@@ -5463,6 +5484,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         balance_handoff=from_balance;
         if(balance){balance->stop();balance_until=0;}
         push_until=0;push_handoff=from_push;push_cleared=false;push_handoff_at=current.sampled_at;
+        push_started=from_push && (current.stance_and_push&0x40u);
         push_delivered=false;
         gesture_control=original->token;gesture_origin=current;gesture_setup_delivered=false;
         progress.gesture={GestureDelivery::Phase::awaiting,terminal,0,original->at,0,0};

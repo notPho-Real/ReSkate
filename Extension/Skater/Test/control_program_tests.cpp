@@ -6278,6 +6278,61 @@ void takeoff_press_sweep_cases() {
     }
     if(missed)std::cerr<<"landing jump lost in "<<missed<<" of "<<total<<'\n';
     check(!missed,"a jump survives every landing timing");
+    // A push the program already sent reaches the stance bit up to 100 ms later
+    // and lasts five steps. A jump pressed on either side of that keeps its hold.
+    // Five Deck jumps out of nine were lost or popped early here. A push that the
+    // program never sent, or a second one, still ends the jump.
+    for(const unsigned kind:{0u,1u,2u,3u}) {
+        const bool tap=kind==1,foreign=kind==2,again=kind==3;
+        unsigned runs=0,lost=0;std::string where;
+        for(const unsigned lead:{0u,1u,4u,9u,15u})for(const unsigned offset:{0u,1u,2u,3u})
+        for(const bool lifts:{false,true})for(const unsigned gap:{8u,40u,90u})for(unsigned press=period*2+8;press<period*(again?4u:9u);++press) {
+            if(foreign && press>=period*5-lead)break;
+            cp::cancel_all();fixture::reset_frame();
+            skater_control::State native;
+            auto& frame=fixture::observed;
+            const auto pushing=[&](unsigned step){return (step>=5 && step<10) || (again && step>=12 && step<15);};
+            // The pushing foot can lift a truck for part of the push.
+            const auto trucks=[&](unsigned step){return lifts && step>=6 && step<9?0x8000u:0xc000u;};
+            const auto publish=[&](unsigned step,bool initial=false) {
+                skater_control::Sample sample{true,100,1};sample.words[0]=pushing(step)?0x40u:0u;sample.words[1]=trucks(step);
+                const auto at=1000+period*step;
+                frame=native.observe(at,{1,2,3,4,5},sample,{true,-1,6},false,static_cast<float>(period)/1000.f);
+                if(!initial)fixture::listener({fixture::rider,{},{},frame,at,frame.physics_seconds,false});
+            };
+            publish(0,true);
+            check(cp::configure("sweep",jump,1000).empty(),"push jump configures");
+            unsigned row=0;
+            const unsigned release=1000+press+(tap?30u:1000u);
+            bool sent=false,ended=false;
+            for(unsigned now=1001;now<=1000+period*17;++now) {
+                if(now==1000+period*(row+1))publish(++row);
+                if((now+offset)%4)continue;
+                auto pad=up;
+                const bool stick=now+gap<1000+press && now<1000+period*5;
+                if(stick)pad.left_y=31998;
+                if(now>=1000+press && now<release)pad.buttons=0x1000;
+                fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+                fixture::diagnostic_sample={true,100,1};
+                const auto live=now+lead>=1000+period*(row+1)?row+1:row;
+                fixture::diagnostic_sample.words[0]=pushing(live)?0x40u:0u;
+                fixture::diagnostic_sample.words[1]=trucks(live);
+                cp::observe(0,pad,now,true);
+                if(stick && !foreign)(void)cp::hold("sweep",cp::Hold::push,true,now);
+                auto out=pad;cp::mask(0,out);sent=sent || (out.buttons&0x4000u);
+                const auto got=cp::status("sweep");
+                ended=ended || (got && got->gesture.press_sequence && got->gesture.phase==cp::GestureDelivery::Phase::cancelled);
+            }
+            fixture::diagnostic_active=false;
+            if(!foreign && !sent)continue;
+            const auto got=cp::status("sweep");
+            const bool kept=got && got->gesture.press_sequence && !ended;
+            ++runs;
+            if(kept==(foreign || again)){++lost;if(where.size()<300)where+=(lifts?" lift ":" ")+std::to_string(lead)+"/"+std::to_string(offset)+"/"+std::to_string(gap)+"/"+std::to_string(press);}
+        }
+        if(lost)std::cerr<<"push jump kind "<<kind<<" wrong in "<<lost<<" of "<<runs<<where<<'\n';
+        check(runs>1000 && !lost,"a jump keeps its hold through the push sent before it, and through no other");
+    }
     cp::cancel_all();fixture::catalog=prior_catalog;fixture::requests=prior_requests;
 }
 void rail_entry_cases() {
