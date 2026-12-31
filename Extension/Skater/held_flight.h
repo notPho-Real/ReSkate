@@ -68,4 +68,42 @@ private:
     Vec from_{},speed_{};
     std::uint64_t at_{};
 };
+// The game drives a point near the rider's hips, and both the board and every new path
+// start from it. Left alone it sinks away from a held rider: in AC331 the board dropped
+// .60 to .75 m to it in the first step after the hold. While the hold lasts it is kept
+// over the board as it was when the hold began. Used on the physics thread only.
+class Anchor {
+public:
+    using Vec=std::array<float,3>;
+    static constexpr float reach=1.5f;
+    // Every step of the hold, after the game drove its point there at that speed. The
+    // board has not moved in this step yet, so the point is compared a step earlier.
+    void hold(std::uintptr_t rig,const Vec& driven,const Vec& speed,const Vec& board,float seconds,std::uint64_t now) noexcept {
+        const bool fresh=rig!=rig_ || now<at_ || now-at_>=StepOff::gap_ms;
+        rig_=rig;at_=now;
+        if(!fresh)return;
+        float square{};
+        for(std::size_t i=0;i<3;++i) {
+            over_[i]=driven[i]-speed[i]*seconds-board[i];
+            square+=over_[i]*over_[i];
+        }
+        known_=rig && std::isfinite(square) && square<reach*reach;
+    }
+    bool point(std::uintptr_t rig,const Vec& board,const Vec& flown,float seconds,std::uint64_t now,Vec& out) const noexcept {
+        if(!known_ || !rig || rig!=rig_ || now<at_ || now-at_>=StepOff::gap_ms)return false;
+        Vec next{};
+        for(std::size_t i=0;i<3;++i) {
+            next[i]=board[i]+over_[i]+flown[i]*seconds;
+            if(!std::isfinite(next[i]))return false;
+        }
+        out=next;
+        return true;
+    }
+    void end() noexcept {rig_=0;known_=false;}
+private:
+    std::uintptr_t rig_{};
+    Vec over_{};
+    std::uint64_t at_{};
+    bool known_{};
+};
 }

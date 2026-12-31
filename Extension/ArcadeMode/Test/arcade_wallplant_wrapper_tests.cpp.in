@@ -841,8 +841,13 @@ bool arcade_wallplant_hold_target(std::uintptr_t rig,std::uintptr_t context,cons
  return allow_target&&wallplant_hold_target_matrix(held_value,*supplied,target);
 }
 void original(std::uintptr_t,float seconds){++originals;passed_seconds=seconds;stored=prepared;}
+const std::array<float,4>* kept_position{};
+const std::array<float,4>* passed_position{};
+// A plugin's hold may hand the native preparation another point (held_flight.h).
+const std::array<float,4>* held_air_position(std::uintptr_t rig,std::uintptr_t,const std::array<float,4>* position,
+  std::array<float,4>&) noexcept {return rig==2&&kept_position?kept_position:position;}
 void original_position(std::uintptr_t rig,const std::array<float,4>* position){
- check(rig==2&&position,"position preparation forwards native arguments");++originals;stored=prepared;}
+ check(rig==2&&position,"position preparation forwards native arguments");passed_position=position;++originals;stored=prepared;}
 bool original_drive(std::uintptr_t rig){check(rig==2,"drive forwards same rig");++drives;consumed_target=board_target;return true;}
 auto wallplant_hold_context(const dingosdk::arcade_mode::NativeInputOwner& owner,std::uint64_t& now) {
  return arcade_mode::native_wallplant_hold_context(owner,now);
@@ -1229,7 +1234,10 @@ void run(){
         "unowned or mismatched AIR position routes cannot write targets");
  }
  reset();wallplant_hold_core=0;noclip_air_position(2,&position);
- check(originals==1&&copies==0,"unowned position hook forwards the original exactly once");
+ check(originals==1&&copies==0&&passed_position==&position,"unowned position hook forwards the original exactly once");
+ const std::array<float,4> kept{4,5,6,1};
+ reset();wallplant_hold_core=0;kept_position=&kept;noclip_air_position(2,&position);kept_position=nullptr;
+ check(originals==1&&copies==0&&passed_position==&kept,"a held rider's own point reaches the native preparation, once");
  for(const auto caller:{spawn::ground_drive_return,spawn::air_drive_return}){
   prepare_drive();state_id=201;const auto before=orientation_snapshot.actual;
   wallplant_prepare_board_drive(2,caller);

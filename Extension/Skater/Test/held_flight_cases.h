@@ -113,5 +113,91 @@ inline void follow() {
     const float bad=std::numeric_limits<float>::quiet_NaN();
     check(!guide.due(5,{bad,2,3},still,1033) && !guide.due(5,here,{0,bad,0},1033),"nor from an unknown place");
 }
-inline void run() {plan();step_off();follow();}
+// AC331: with the path planned again, three riders still dropped .60 to .75 m and went
+// .3 m ahead in the first step after the hold. Recorded flights (AC327, AC326) show why:
+// the game drives a point about .8 m over the board, a new path starts at that point, not
+// at the board, and an older path fades into it over five steps. That point fell away
+// from a held rider, a little with every path. The game's side of it:
+struct Driven {
+    static constexpr unsigned fade=5;
+    static constexpr float over=.85f;
+    Path path;
+    Vec point{},speed{},offset{},board{};
+    unsigned faded{fade};
+    explicit Driven(const Path& start) noexcept:path(start),point(start.at()) {board={point[0],point[1]-over,point[2]};}
+    Vec planned() const noexcept {
+        auto p=path.at();
+        const float part=static_cast<float>(fade-faded)/static_cast<float>(fade);
+        for(std::size_t a=0;a<3;++a)p[a]+=offset[a]*part;
+        return p;
+    }
+    void ask(const Vec& wanted) noexcept {
+        const auto old=planned();
+        path={point,wanted,0};faded=0;
+        for(std::size_t a=0;a<3;++a)offset[a]=old[a]-point[a];
+    }
+    void drive(const Vec& to,float dt) noexcept {
+        for(std::size_t a=0;a<3;++a)speed[a]=(to[a]-point[a])/dt;
+        point=to;
+    }
+    void tick(float dt) noexcept {path.age+=dt;if(faded<fade)++faded;}
+};
+// The step that follows the hold: how far the board goes beyond the jump it was on.
+inline Vec thrown(bool anchored,float held,unsigned off,unsigned hz) {
+    const float dt=1.f/static_cast<float>(hz);
+    Driven game{{{52.5f,.75f,-16.2f},{0,3.2f,4.5f},.25f}};
+    game.point=game.path.at();
+    held_flight::Follow guide;
+    held_flight::Anchor anchor;
+    Vec wanted{};
+    const auto steps=static_cast<unsigned>(held*static_cast<float>(hz));
+    for(unsigned i=0;i<=steps+off;++i) {
+        const auto now=1000+static_cast<std::uint64_t>(1000.f*dt*static_cast<float>(i));
+        // The game picks its point, then the hold writes the speed of every body.
+        game.tick(dt);
+        auto to=game.planned();
+        Vec kept{};
+        if(anchored && i && anchor.point(9,game.board,wanted,dt,now,kept))to=kept;
+        game.drive(to,dt);
+        wanted={};
+        if(i>steps)wanted={-3.f,4.2f-9.81f*dt*static_cast<float>(i-steps-1),2.7f};
+        if(anchored)anchor.hold(9,game.point,game.speed,game.board,dt,now);
+        if(guide.due(5,game.board,wanted,now)) {game.ask(wanted);guide.took(5,game.board,wanted,now);}
+        for(std::size_t a=0;a<3;++a)game.board[a]+=wanted[a]*dt;
+    }
+    game.tick(dt);
+    const auto free=game.planned();
+    return {free[0]-game.board[0]-wanted[0]*dt,free[1]-Driven::over-game.board[1]-wanted[1]*dt,free[2]-game.board[2]-wanted[2]*dt};
+}
+inline void anchored() {
+    const auto recorded=thrown(false,1.1f,5,30);
+    check(recorded[1]<-.4f && recorded[2]>.05f,"the recorded drop and the step ahead come back without the anchor");
+    for(const unsigned hz:{30u,60u})for(const float held:{.3f,1.1f,1.5f,6.f})for(const unsigned off:{hz/10,hz/6,hz/4}) {
+        const auto now=thrown(true,held,off,hz);
+        check(std::hypot(now[0],now[1],now[2])<.25f,"a held rider jumps off from where they are");
+    }
+}
+inline void anchor() {
+    held_flight::Anchor a;
+    const Vec board{1,2,3},still{};
+    Vec out{7,7,7};
+    check(!a.point(9,board,still,.03f,1000,out) && out[0]==7,"nobody is held");
+    // Driven .1 m ahead in the step that the hold begins in.
+    a.hold(9,{1.f,2.9f,3.1f},{0,1.5f,3.f},board,1.f/30,1000);
+    check(a.point(9,board,still,1.f/30,1033,out) && away(out,{1.f,2.85f,3.f})<.001f,"the point stays over the board as it was");
+    check(a.point(9,board,{3,0,0},1.f/30,1033,out) && std::abs(out[0]-1.1f)<.001f,"and goes where the rider is flown");
+    a.hold(9,{40,40,40},still,board,1.f/30,1033);
+    check(a.point(9,board,still,1.f/30,1066,out) && away(out,{1.f,2.85f,3.f})<.001f,"one hold keeps the place it began with");
+    check(!a.point(8,board,still,1.f/30,1066,out),"only that rider");
+    check(!a.point(9,board,still,1.f/30,1033+held_flight::StepOff::gap_ms,out),"it ends when the hold's steps stop");
+    a.hold(9,{40,40,40},still,board,1.f/30,2000);
+    check(!a.point(9,board,still,1.f/30,2010,out),"a point far from the board is not one to keep");
+    const float bad=std::numeric_limits<float>::quiet_NaN();
+    a.hold(9,{1,2.8f,3},still,board,1.f/30,3000);
+    check(a.point(9,board,still,1.f/30,3010,out) && !a.point(9,{bad,2,3},still,1.f/30,3010,out) &&
+        !a.point(9,board,{bad,0,0},1.f/30,3010,out),"an unknown board is not followed");
+    a.end();
+    check(!a.point(9,board,still,1.f/30,3011,out),"and it can be ended at once");
+}
+inline void run() {plan();step_off();follow();anchor();anchored();}
 }

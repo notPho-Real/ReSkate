@@ -172,6 +172,38 @@ std::array<float, 3> flown_velocity(const std::array<float, 3>& keys) noexcept;
 // A rider a plugin holds in the air: keep the game's own flight plan from running
 // out, and its animation from stepping off the board (held_flight.h). A plan that
 // is not the known object of this rider's flight is left alone; the hold goes on.
+// The point that the game drives is kept there too: a new path starts from it.
+held_flight::Anchor& held_anchor() noexcept {static held_flight::Anchor value;return value;}
+void keep_held_anchor(const NoclipBodies& bodies) noexcept {
+    try {
+        SourceReader reader;
+        held_anchor().hold(bodies.rig_wrapper,
+            reader.value<std::array<float,3>>(bodies.rig_wrapper,spawn::rig_previous_target_position),
+            reader.value<std::array<float,3>>(bodies.rig_wrapper,spawn::rig_target_velocity),
+            reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
+                addr::skater_body::body_transform_offset+12*sizeof(float)),bodies.seconds,GetTickCount64());
+    } catch(...) {held_anchor().end();}
+}
+// What a jump off a hold started from, measured once the game has taken its path. The
+// origin is the game's own point, so it is compared with that point, not the board.
+struct HeldJump {std::uintptr_t object{};std::array<float,3> point{};unsigned looks{};};
+HeldJump& held_jump() noexcept {static HeldJump value;return value;}
+void report_held_jump() noexcept {
+    auto& jump=held_jump();
+    if(!jump.object)return;
+    try {
+        SourceReader reader;
+        if(reader.value<std::uint8_t>(jump.object,addr::trajectory::query_pending)) {
+            if(++jump.looks>8)jump={};
+            return;
+        }
+        const auto from=reader.value<std::array<float,3>>(jump.object,addr::trajectory::curve_position);
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "HELD PATH: taken, it starts {}/{}/{} from the held point.",
+            from[0]-jump.point[0],from[1]-jump.point[1],from[2]-jump.point[2]);
+    } catch(...) {}
+    jump={};
+}
 // The path itself is kept at the rider, so that the board is not pulled away from
 // them when the hold ends. The caller holds state.busy, on the physics thread.
 void keep_held_path(std::uintptr_t base,const NoclipBodies& bodies,const std::array<float,3>& flown) noexcept {
@@ -190,9 +222,11 @@ void keep_held_path(std::uintptr_t base,const NoclipBodies& bodies,const std::ar
         // Refused while the game still looks at another path. The next step asks again.
         if(!trainer::submit_native_air_trajectory(base,path.object,path.parameters))return;
         follow.took(bodies.core,at,flown,now);
-        if(std::hypot(flown[0],flown[1],flown[2])>3)
-            logging::log(logging::Level::info,logging::Channel::skater,
-                "HELD PATH: planned again from {}/{}/{} at {}/{}/{}.",at[0],at[1],at[2],flown[0],flown[1],flown[2]);
+        if(std::hypot(flown[0],flown[1],flown[2])<=3)return;
+        SourceReader driven;
+        held_jump()={path.object,driven.value<std::array<float,3>>(bodies.rig_wrapper,spawn::rig_previous_target_position)};
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "HELD PATH: planned again from {}/{}/{} at {}/{}/{}.",at[0],at[1],at[2],flown[0],flown[1],flown[2]);
     } catch(...) {}
 }
 void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies,const std::array<float,3>& flown) noexcept {
@@ -204,6 +238,8 @@ void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies,const std::
         const auto air=reader.pointer(bodies.core,spawn::core_air_plan);
         if(!air || reader.pointer(air)!=base+spawn::air_plan_vtable ||
            reader.pointer(air,spawn::air_plan_context)!=bodies.context)return;
+        report_held_jump();
+        keep_held_anchor(bodies);
         keep_held_path(base,bodies,flown);
         float duration{};
         if(!held_flight::keep_open(reader.value<float>(air,spawn::air_plan_elapsed),
@@ -212,6 +248,33 @@ void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies,const std::
         reader.verify();
         (void)copy_to(air+spawn::air_plan_duration,&duration,sizeof duration);
     } catch(...) {}
+}
+// The point for this step while a plugin holds the rider, over the board. The native
+// preparation composes its whole target from it, as from the flight curve's own.
+const std::array<float,4>* held_air_position(std::uintptr_t rig,std::uintptr_t caller,
+        const std::array<float,4>* position,std::array<float,4>& kept) noexcept {
+    if(!position || !noclip_held())return position;
+    SourceLastError error;
+    NoBailSkater owner{};
+    if(!no_bail_skater(owner) || rig!=owner.rig || caller!=owner.base+spawn::air_position_return)return position;
+    auto& state=source_state();
+    if(!state.initialized.load(std::memory_order_acquire) || state.busy.test_and_set(std::memory_order_acquire))return position;
+    SourceBusyScope scope{state.busy};
+    try {
+        const auto& request=state.trial.debug.noclip_velocity;
+        if(!state.trial.debug.noclip || !request.valid || request.core!=owner.core || GetTickCount64()>=request.expires)return position;
+        const auto rider=debug_noclip_bodies(state.trial.base,request.client,request.entity);
+        if(rider.core!=owner.core || rider.rig_wrapper!=rig || rider.offboard || rider.wipeout)return position;
+        SourceReader reader;
+        const auto board=reader.value<std::array<float,3>>(rider.parts[addr::skater_state::board_root_body],
+            addr::skater_body::body_transform_offset+12*sizeof(float));
+        kept=reader.value<std::array<float,4>>(reinterpret_cast<std::uintptr_t>(position));
+        reader.verify();
+        std::array<float,3> point{};
+        if(!held_anchor().point(rig,board,flown_velocity(request.velocity),rider.seconds,GetTickCount64(),point))return position;
+        std::copy(point.begin(),point.end(),kept.begin());
+        return &kept;
+    } catch(...) {return position;}
 }
 void noclip_apply_velocity(std::uintptr_t core) noexcept {
     SourceLastError error;
@@ -4396,7 +4459,8 @@ void noclip_air_position(std::uintptr_t rig,const std::array<float,4>* position)
 #if defined(DINGOSDK_DEV_TOOLS) && defined(DINGOSDK_AIR_CURVE_OBSERVER)
     auto curve_input=curve_log::input(rig,caller,position);
 #endif
-    original(rig,position);
+    std::array<float,4> kept{};
+    original(rig,held_air_position(rig,caller,position,kept));
     wallplant_prepared_air_position(rig,caller);
     landing_air_target(rig,caller,true);
 #if defined(DINGOSDK_DEV_TOOLS) && defined(DINGOSDK_AIR_CURVE_OBSERVER)
