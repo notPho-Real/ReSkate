@@ -22,7 +22,7 @@ inline bool setup(program::WallBrace& brace,const std::array<float,3>& root) {
     auto s=surface_ride_program_cases::prepare_with(14,true);if(!s.ready)return false;
     pad(0,130);
     place(103,root,{-1.7f,0,4.7f});fixture::step(140);pad(0,140);
-    brace={s.request.binding,15,600,{48.40f,.9f,1.5f},{1,0,0}};
+    brace={s.request.binding,1u<<15,600,{48.40f,.9f,1.5f},{1,0,0}};
     return true;
 }
 // Held Y: the press is read at one step and the game picks its wipeout at the next.
@@ -72,12 +72,43 @@ inline void ends() {
         if(bad==1)b.out={.5f,0,0};
         if(bad==2)b.valid_until=141+wall_brace::longest_arm_ms+1;
         if(bad==3)++b.binding.epoch;
-        if(bad==4)b.control=4;
+        if(bad==4)b.controls=1u<<4;
         if(bad==5)b.point[1]=std::numeric_limits<float>::quiet_NaN();
         check(!program::brace_wall("ride",b,141).empty(),"a bad wall is refused");
     }
     check(!program::brace_wall("other",brace,141).empty(),"and so is another plugin's");
     transfer_guide::landing_shield().drop();
 }
-inline void run() {recorded();refused();ends();fixture::redirect_pose=false;surface_ride_program_cases::restore();}
+// AC327 pack20: A came after the touch, and the game chose its wipeout in the very step the board
+// stopped. A caller may ask for the touch itself to be forgiven, before any button.
+inline void touched() {
+    constexpr std::array rows{
+        Row{165,103,{48.54f,.19f,1.51f},{-1.24f,3.03f,3.81f},false},
+        Row{208,200,{48.49f,.32f,1.65f},{-1.30f,3.65f,4.08f},false},
+        Row{248,201,{48.48f,.44f,1.76f},{-3.35f,4.09f,2.95f},false},
+        Row{280,201,{48.43f,.55f,1.92f},{0,2.10f,.1f},false}};
+    for(const bool forgiven:{false,true}) {
+        program::WallBrace brace;if(!setup(brace,rows[0].root))return;
+        brace.controls=(1u<<12)|(1u<<15);brace.unpressed=forgiven;
+        check(program::brace_wall("ride",brace,141).empty(),"two buttons may name one wall");
+        for(const auto& row:rows){place(row.state,row.root,row.velocity);fixture::step(row.at);pad(0,row.at);}
+        check((covered(282)!=0)==forgiven,"a touch before the press is forgiven only when asked for");
+        const auto before=covered(282);
+        place(201,rows[3].root,{0,1.8f,0});fixture::step(313);pad(0x1000,313);
+        check(covered(314)!=0 && covered(314)!=before,"either button's own press starts its own time");
+        place(100,{48.6f,0,2.6f},{0,0,4});fixture::step(420);pad(0,420);
+        check(!covered(421),"the ground is judged as always");
+    }
+    // Leaning on a wall never makes a rider safe for good.
+    program::WallBrace brace;if(!setup(brace,rows[0].root))return;
+    brace.unpressed=true;bool ended=false;
+    for(std::uint64_t at=165;at<1400;at+=33) {
+        brace.valid_until=at+300;check(program::brace_wall("ride",brace,at).empty(),"the wall is measured again");
+        place(201,rows[3].root,{0,-1,0});fixture::step(at);pad(0,at);
+        if(at>165+transfer_guide::longest_shield_ms+40)ended=ended || !covered(at+1);
+        if(at>165+transfer_guide::longest_shield_ms+40)check(!covered(at+1),"one touch is forgiven for one shield's time");
+    }
+    check(ended,"and it ended");
+}
+inline void run() {recorded();touched();refused();ends();fixture::redirect_pose=false;surface_ride_program_cases::restore();}
 }

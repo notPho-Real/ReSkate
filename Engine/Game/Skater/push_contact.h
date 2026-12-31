@@ -18,9 +18,14 @@ constexpr bool native_push_allowed(bool valid, unsigned state, unsigned mode,
 class NativePushContact {
 public:
     static constexpr std::uint64_t recovery_ms = 200;
+    // The wheel came back after more than 200 ms in 23 of 173 recorded pushes,
+    // and after 274 ms at the latest. Room for one physics step that comes late
+    // on top. For a push that is kept until it ends.
+    static constexpr std::uint64_t longest_recovery_ms = 360;
     void reset() noexcept { *this = {}; }
     bool poll(std::uint64_t now, bool valid, unsigned state, unsigned mode,
-              unsigned contacts, bool pushing, bool balancing) noexcept {
+              unsigned contacts, bool pushing, bool balancing,
+              std::uint64_t recovery = recovery_ms) noexcept {
         if (!valid || state != 100 || mode != 1 || balancing ||
             (clocked_ && now < last_) ||
             (contacts != 0xc000u && contacts != 0x4000u && contacts != 0x8000u)) {
@@ -29,7 +34,7 @@ public:
         clocked_ = true; last_ = now;
         if (pushing) { seen_ = true; pushed_at_ = now; }
         return native_push_allowed(valid, state, mode, contacts,
-            pushing || (seen_ && now - pushed_at_ <= recovery_ms), balancing);
+            pushing || (seen_ && now - pushed_at_ <= recovery), balancing);
     }
 private:
     std::uint64_t last_{}, pushed_at_{};

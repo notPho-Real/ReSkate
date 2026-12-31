@@ -116,6 +116,9 @@ struct World {
     // Steps from the takeoff to the end of the launch, 0 for a launch without one.
     // On the Deck it ends about 110 ms after the takeoff, unless it is retained.
     unsigned launch_steps=0;
+    // The game ends this launch itself at that step, held or not, and shows trick 0
+    // for the one step. AC329 pack1 and pack5, and flips before them.
+    unsigned launch_drops=0;
     unsigned took_off=0; // When the first jump left the ground.
     // Steps published after the packet before them was read and before it was
     // delivered. Those two take separate locks, so a step can fall between.
@@ -165,6 +168,7 @@ struct World {
             auto p=at(k);
             p.fakie=stance_at && k>=stance_at;
             if(flip_live && air(p.state) && k>=flip_at+2 && k<flip_at+10)p.flip=2;
+            else if(launch_drops && leave && air(p.state) && k>=leave+launch_drops)p.flip=k==leave+launch_drops?0:-1;
             return p;
         };
         unsigned when=1000,due=1000+period;
@@ -200,6 +204,7 @@ struct World {
             if(!first)fixture::listener({fixture::rider,{},{},fixture::observed,now,.033f,false});
             // A launch that has ended never opens again in the same jump.
             if(launch_steps && air(p.state) && k>=leave+launch_steps && (now>=fixture::launch_until || !fixture::request_allowed))launch_over=true;
+            if(launch_drops && air(p.state) && k>=leave+launch_drops)launch_over=true;
         };
         publish(0,true);
         fixture::diagnostic_clock=1000;

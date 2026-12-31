@@ -565,7 +565,35 @@ void motion_diagnostic_checks() {
     check(motion_dropped==4 && fixture::log_calls==full && !motion_queued.load(),
           "process capacity also bounds log output after the single overflow notice");
 }
+// AC327 pack19: straight at a wall, and the game's own heading for the flight stayed that way.
+void prepared_plants_keep_the_riders_heading() {
+    constexpr SurfaceGeometryVector in{.117257f,-.063477f,-3.872593f},entity{-.0034422f,-.0001159f,-.999994f};
+    for(unsigned bad=0;bad<4;++bad) {
+        const auto c=setup();const auto& f=c.native;
+        in_flight={};last_used_contact=0;separated=true;
+        candidate.contact.native=f;candidate.contact.normal={0,0,1};candidate.contact.approach_velocity=in;
+        fixture::motion_geometry=true;auto& wall=fixture::wall;wall={};wall.valid=true;wall.body={7,1,9};
+        wall.world_owner={{7,70,50331648},77,69,50331648,0,1234};candidate.wall=wall;
+        candidate.contact.motion_query=true;candidate.contact.sampled_at=candidate.published_at=1000;
+        candidate.contact.identity=4;candidate.motion=11;candidate.wall.queried_at=candidate.ground.queried_at=1000;
+        candidate.anchor.target={38.70f,2,78.62f};candidate.anchor.valid=true;
+        motion_scope={11,1000,f};
+        external_response={.34202f,5.715f,5.08f,6.792889f,.27f,.000254f,.0000025f};
+        external_touched=false;external_hold_ms=160;external_owner.store(true);
+        pending={InputNativeContext::from_frame(f),7,995,true};
+        const SurfaceGeometryVector forward=bad==0?entity:bad==1?SurfaceGeometryVector{}:
+            bad==2?SurfaceGeometryVector{.05f,.99f,0}:SurfaceGeometryVector{std::numeric_limits<float>::quiet_NaN(),0,1};
+        const auto command=consume(1000,f,in,7,nullptr,nullptr,forward);
+        check(bool(command),"the prepared plant is ready");
+        const float along=command.hold_forward[0]*entity[0]+command.hold_forward[2]*entity[2];
+        check(command.after[2]>5 && command.after[1]>6,"and leaves the wall as planned");
+        check(command.hold_forward[1]==0 && (bad?along<-.99f:along>.9999f),
+            "the board is held on the heading the game will put it back to, or without one on the way out");
+        cancel_external();motion_scope={};fixture::motion_geometry=false;fixture::wall={};
+    }
+}
 int main(){
+    prepared_plants_keep_the_riders_heading();
     for(bool independent:{false,true})for(bool motion:{false,true})for(unsigned fault=0;fault<5;++fault) {
         auto command=setup();fixture::motion_geometry=true;fixture::wall={};
         fixture::rejected_shape=0;fixture::changed_adjacent_owner=false;

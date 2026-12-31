@@ -32,7 +32,7 @@ public:
     }
     void cancel(const char* reason="cancel") noexcept {
         command_={};last_={};started_=deadline_=grace_=last_now_=bridge_until_=0;
-        contact_=resumed_=false;reason_=reason;
+        contact_=resumed_=settled_=false;reason_=reason;
     }
     bool begin(const ContactHoldReceipt& command,std::uint64_t now,std::uint64_t duration_ms) noexcept {
         cancel();
@@ -69,10 +69,16 @@ public:
         const bool forward_state=!state_changed || (last_.state==201 && frame.state==100 && !resumed_) ||
             (last_.state==100 && (frame.state==200 || frame.state==201)) ||
             (last_.state==200 && frame.state==201);
+        // Two steps after an Ollie's own launch ends, the game shows flip 0 for one step and
+        // then none again. Nothing was selected, but AC328 pack2 lost its hold to it, 10 ms in.
+        const bool settling=origin.flip_id==-1 && !state_changed && frame.state==201 &&
+            frame.physics_step>last_.physics_step &&
+            ((last_.flip_id==-1 && frame.flip_id==0 && !settled_) || (last_.flip_id==0 && frame.flip_id==-1));
+        const bool action_changed=state_changed || settling;
         if(!forward_state || frame.stance_and_push!=last_.stance_and_push || frame.flip_known!=last_.flip_known ||
-           frame.flip_id!=last_.flip_id || frame.selection_object!=last_.selection_object ||
-           (state_changed && last_.action_generation==UINT64_MAX) ||
-           frame.action_generation!=last_.action_generation+static_cast<unsigned>(state_changed)) {
+           (frame.flip_id!=last_.flip_id && !settling) || frame.selection_object!=last_.selection_object ||
+           (action_changed && last_.action_generation==UINT64_MAX) ||
+           frame.action_generation!=last_.action_generation+static_cast<unsigned>(action_changed)) {
             cancel("action_changed");return false;
         }
         if(frame.physics_step==last_.physics_step &&
@@ -98,6 +104,7 @@ public:
                 cancel("flight_changed");return false;
             } else reason_="air_hold";
         } else {cancel("native_state");return false;}
+        settled_=settled_ || settling;
         last_=frame;last_now_=now;return true;
     }
     bool release_due(std::uint64_t now) const noexcept {
@@ -122,7 +129,7 @@ private:
     ContactHoldReceipt command_{};
     Frame last_{};
     std::uint64_t started_{},deadline_{},grace_{},last_now_{},bridge_until_{};
-    bool contact_{},resumed_{};
+    bool contact_{},resumed_{},settled_{};
     const char* reason_{"empty"};
 };
 // A release from the observed contact state may be followed by the

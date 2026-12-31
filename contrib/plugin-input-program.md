@@ -767,6 +767,13 @@ the game closes the launch about 0.11 s after the takeoff, and a flip asked for
 later only comes from the game's slower gesture in the air. Landing, a grab or a
 move that steers the flight ends it early.
 
+push_keep_ms (0 to 500, needs stick_push) keeps the push button down when a
+reading of the skater fails or runs ahead of its physics step, for at most this
+long after the last clean one. The stick, another button, a trick, the script's
+own program_hold("push",false), or the board leaving the ground end the push at
+once. With it a script leaves the hold alone when program_press has no valid
+context, and only lets go when it means to.
+
 ## A second press for another flip
 
 A flip rule may add upgrade="shove_it_360" and upgrade_ms, at most 500. A second

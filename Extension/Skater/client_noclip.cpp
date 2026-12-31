@@ -1224,7 +1224,8 @@ bool arcade_wallplant_enter_hold(const WallplantHandoff& handoff,std::uintptr_t 
         const arcade_mode::WallplantCollisionResponseProof collision{
             handoff.execution,live,handoff.probe.input,handoff.probe.contact,handoff.collision_serial,collision_source.sampled_at};
         command=arcade_mode::wallplant_runtime::consume(now,handoff.execution.native,velocities[0],handoff.probe.input,
-            (handoff.collision_serial||handoff.motion_serial)?nullptr:&reconstruction,handoff.collision_serial?&collision:nullptr);
+            (handoff.collision_serial||handoff.motion_serial)?nullptr:&reconstruction,handoff.collision_serial?&collision:nullptr,
+            {bodies.matrix[8],bodies.matrix[9],bodies.matrix[10]});
         note(17,command?"reconstruction_command_ready":"reconstruction_consume_empty",live.state);
         if(!command)return false;
         source_require(arcade_mode::wallplant_hold_anchor_current(command,bodies.root),

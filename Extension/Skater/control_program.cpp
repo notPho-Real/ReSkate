@@ -1547,6 +1547,10 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
 skater_control::NativePushContact push_contact;
 // A plugin's hold on steering, and whether the board still rides for it.
 std::uint64_t steer_until{};
+AirTurn air_turn{};
+int air_turn_side{};
+std::array<int,2> air_turn_sent{};
+std::uint64_t air_turn_step{};
 bool steer_support(const skater_control::Frame& f) noexcept {
     return f.valid && !f.airborne && !f.rail_family && f.state==100;
 }
@@ -1574,13 +1578,17 @@ bool push_conflict(const input::PadOutput& pad) noexcept {
     return pad.buttons || pad.left_trigger || pad.right_trigger ||
         std::abs(static_cast<int>(pad.right_x))>=9000 || std::abs(static_cast<int>(pad.right_y))>=9000;
 }
+std::uint64_t push_recovery() noexcept {
+    using Contact=skater_control::NativePushContact;
+    return program && program->definition.push_keep_ms?Contact::longest_recovery_ms:Contact::recovery_ms;
+}
 bool push_support(const skater_control::Frame& value) noexcept {
     // An unavailable live correlation is not a native push observation.
     // Original owner/physics failure still clears the program; a fresh phase
     // still resets or expires the existing bounded recovery proof below.
     if(!value.valid)return false;
     return push_contact.poll(value.sampled_at,value.valid && !value.airborne && !value.rail_family,
-        value.state,value.mode,value.contacts,(value.stance_and_push&0x40u)!=0,false);
+        value.state,value.mode,value.contacts,(value.stance_and_push&0x40u)!=0,false,push_recovery());
 }
 // Keep only an already delivered X when a live push transition arrives
 // before its publication. Never turn a mismatch into an action or a renewal.
@@ -1748,8 +1756,30 @@ struct PushTransition {
         return waiting && !captured.origin.valid && confirmed(seen.action);
     }
 } push_transition;
+// The exceptions above each know one way in which a reading can miss the push
+// it belongs to, and X went out through the next one: AC327 lost it to a state
+// that was cleared in part, and to a push bit that went out before its physics
+// step. With push_keep_ms a delivered X stays down until something real ends
+// the push: the player, the script, a trick of ours, a physics step off the
+// ground, or a live state that shows another phase. A part that reads zero
+// shows nothing. The next physics step settles it, 33 ms later at most.
+struct KeptPush {
+    std::uint64_t until{},owner_generation{};
+    bool shows_push(const control_observer::ControlFrames& seen) const noexcept {
+        const auto& f=seen.binding;
+        if(!f.valid || f.owner_generation!=owner_generation || f.airborne || f.rail_family)return false;
+        auto support=push_contact;
+        if(!support.poll(seen.checked_at,true,f.state,f.mode,f.contacts,(f.stance_and_push&0x40u)!=0,false,push_recovery()))return false;
+        const auto& live=seen.live;
+        const auto wheels=live.words[1]&0xc000u;
+        const bool pushes=((f.stance_and_push|live.words[0])&0x40u) || (push_native_at && seen.checked_at>=push_native_at &&
+            seen.checked_at-push_native_at<=push_recovery());
+        return live.valid && (!live.state || live.state==100) && live.crouch_mode==1 &&
+            (!wheels || wheels==0xc000u || wheels==f.contacts || pushes);
+    }
+} kept_push;
 void reset_push() noexcept {
-    push_transition={};
+    push_transition={};kept_push={};
     push_contact.reset();push_until=push_delivered_at=push_native_at=push_handoff_at=0;
     push_delivered=push_handoff=push_started=push_cleared=false;
 }
@@ -1822,6 +1852,12 @@ struct LaunchFlip {
     std::uint64_t asked_at{};
     bool written{};
 } launch_flip;
+// In some Ollies the game drops the launch itself, held or not. It shows trick 0
+// for one step then, before any flip was asked for. In six of six Deck flips
+// after that the launch never answered, and it was in none of the ten jumps whose
+// launch took one, so the flip goes to the gesture in the air at once.
+skater_control::Frame launch_dropped{};
+std::uint64_t launch_ticket{}; // The last request before this jump.
 bool selected_launch(Action action) noexcept {return action==Action::select_held;}
 bool held_action(Action action) noexcept {return selected_launch(action) || action==Action::ollie || action==Action::nollie;}
 unsigned channel(input::ControlToken token) noexcept {
@@ -2533,7 +2569,7 @@ struct DoubleTap {
 } double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
-    steer_until=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};late_origins={};pushed_jump={};
+    steer_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -2700,7 +2736,7 @@ bool start_recipe(Action action,const skater_control::Frame& current) noexcept {
         if(!replacement.start(recipe.steps,gesture_tick,true,
             !(current.stance_and_push&game::build::v20260929::launches::stance_switch_mask)))continue;
         gesture_playback=replacement;gesture_setup_delivered=false;crouch_taken={};air_gesture=false;air_gesture_conflicts=0;
-        launch_frame=current;launch_live=true;launch_release_sent=false;
+        launch_frame=current;launch_live=true;launch_release_sent=false;launch_dropped={};launch_ticket=ticket;
         launch_jump_observed=current.flip_known && current.flip_id==id;
         progress.gesture.native_id=id;
         progress.gesture.phase=progress.gesture.release_sequence?GestureDelivery::Phase::releasing:GestureDelivery::Phase::holding;
@@ -2957,6 +2993,8 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     }
     follow_stance(current);
     if(launch_live) {
+        if(launch_release_sent && launch_jump_observed && !gesture_origin.rail_family && current.airborne &&
+           current.flip_known && !current.flip_id && (!ticket || ticket==launch_ticket))launch_dropped=current;
         if(launch_release_sent && (!launch_frame.valid || current.sampled_at<launch_frame.sampled_at ||
            current.sampled_at-launch_frame.sampled_at>150 ||
            !(gesture_origin.rail_family?rail_continues(launch_frame,current):
@@ -2998,6 +3036,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
     if(definition.press_wait && !definition.press_wait->valid())return "invalid press wait policy";
     if(definition.double_press_ms>Definition::longest_double_press_ms)return "invalid time between two presses";
+    if(definition.push_keep_ms>Definition::longest_push_keep_ms || (definition.push_keep_ms && !definition.stick_push))
+        return "a kept push follows the stick and has a bounded time";
     if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
         return "supported turns require bounded turn and balance policies";
     if(definition.rail_entry) {
@@ -3880,13 +3920,15 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
 namespace {wall_brace::State wall_touch{};}
 std::string brace_wall(std::string_view owner,const WallBrace& request,std::uint64_t now) {
     std::lock_guard lock(mutex);
-    if(!program || plugin!=owner || request.control>=16)return "no available owned motion request";
-    if(!(program->definition.capture_buttons&(1u<<request.control)))return "motion input is not captured";
+    if(!program || plugin!=owner || !request.controls || request.controls>0xffffu)return "no available owned motion request";
+    if(request.controls&~static_cast<std::uint32_t>(program->definition.capture_buttons))return "motion input is not captured";
     if(request.binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
         program->definition.controller,key(rider)})return "the wall belongs to another program";
     if(now>=request.valid_until || request.valid_until-now>wall_brace::longest_arm_ms)return "the measured wall expired";
     if(!wall_brace::valid(request.point,request.out))return "a level direction away from the wall is needed";
-    if(wall_touch.request.binding.session!=session || wall_touch.request.control!=request.control)wall_touch={};
+    // A press from before another button meant this wall is not a press for it.
+    if(wall_touch.request.binding.session!=session)wall_touch={};
+    else if(wall_touch.request.controls!=request.controls)wall_touch.pressed_at=0;
     wall_touch.request=request;
     return {};
 }
@@ -3896,25 +3938,41 @@ void hold_wall_touch(const control_observer::ControlFrames& observed,std::uint16
         std::uint64_t now) noexcept {
     auto& touch=wall_touch;
     if(!touch.request.valid_until || touch.request.binding.session!=session)return;
-    const auto bit=static_cast<std::uint16_t>(1u<<touch.request.control);
-    if(buttons&~before&bit)touch.pressed_at=now;
+    const auto bits=static_cast<std::uint16_t>(touch.request.controls);
+    if(buttons&~before&bits)touch.pressed_at=now;
     const auto& current=observed.action.valid?observed.action:observed.binding;
     if(current.valid && !current.airborne && current.state!=103) {
         // How the landing goes is the game's business again.
         if(touch.raised && transfer_guide::landing_shield().covers(rider.core,now)==touch.raised)
             transfer_guide::landing_shield().drop();
-        touch.raised=0;
+        touch.raised=touch.beside_from=0;
         return;
     }
     // Once the ride has the board it looks after itself.
     if(pitch_rig.load(std::memory_order_relaxed) || !same_rider(current,rider))return;
     const auto rows=physics_history.events();
     if(rows.empty() || !rows.back().motion.known || !rows.back().motion.root_known)return;
-    const auto sequence=touch.covers(current,rows.back().motion.root_position,(buttons&bit)!=0,now);
+    const auto sequence=touch.covers(current,rows.back().motion.root_position,(buttons&bits)!=0,now);
     if(!sequence)return;
     touch.raised=sequence;
     transfer_guide::landing_shield().raise(rider.core,sequence,now);
 }
+}
+std::string turn_in_air(std::string_view owner,std::optional<AirTurn> request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner)return "no owned program";
+    if(!request) {air_turn={};air_turn_side=0;return {};}
+    if(request->binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
+        program->definition.controller,key(rider)})return "the turn belongs to another program";
+    if(now>=request->valid_until || request->valid_until-now>AirTurn::longest_ms)return "the turn's time is out of range";
+    if(!wall_brace::valid({},request->toward))return "a level direction is needed";
+    NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    const auto& current=observed.action;
+    if(!same_rider(current,current_owner) || !current.valid || !current.airborne || current.rail_family ||
+       (current.state!=200 && current.state!=201) || !request->episode || current.airborne_episode!=request->episode)
+        return "the turn needs its own flight";
+    air_turn=*request;air_turn_side=0;air_turn_sent={};air_turn_step=0;
+    return {};
 }
 std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now) {
     std::lock_guard lock(mutex);
@@ -4479,6 +4537,17 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
     NoBailSkater owner{};const auto observed=frame(now,owner);
     air_receipt.reason="native contact writer unavailable";
     if(!writer)return;
+    const auto wait=[&](const char* why) {
+        air_motion=pending;
+        air_receipt={AirMotionReceipt::State::pending,pending.request.sequence,now,pending.frame,{}};
+        air_receipt.reason=why;
+        air_motion_pending.store(true,std::memory_order_release);
+    };
+    // The game can show flip 0 for one step while it settles on no trick at all. AC327
+    // pack21 pressed A one step before that, and lost a plant that eight later steps had
+    // room for. It is the same flight, so the press keeps its place until its own deadline.
+    if(const auto& f=observed.action;f.flip_known && f.flip_id==0 && now<pending.request.valid_until &&
+       same_transfer(pending.frame,f)) {wait("the game's own selection is settling");return;}
     if(const auto why=air_motion_refusal(pending.request,observed.action,owner,now)) {
         air_receipt.reason=why;return;
     }
@@ -4498,10 +4567,7 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
     if(result==PreparedMotionResult::waiting) {
         // No physical operation was attempted. Preserve the original source,
         // input and deadline; a later preparation rechecks every owner again.
-        air_motion=pending;
-        air_receipt={AirMotionReceipt::State::pending,request.sequence,now,pending.frame,{}};
-        air_receipt.reason="native contact geometry is not ready";
-        air_motion_pending.store(true,std::memory_order_release);
+        wait("native contact geometry is not ready");
     } else if(result==PreparedMotionResult::submitted)
         air_receipt={AirMotionReceipt::State::submitted,request.sequence,now,observed.action,{}};
 }
@@ -4830,7 +4896,7 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
         balance->renew_switch();
         balance_until=now+input::PadOutputs::lifetime_ms;return {};
     }
-    if(!active) {if(program && plugin==owner) {push_until=0;push_transition={};}return {};}
+    if(!active) {if(program && plugin==owner) {push_until=0;push_transition={};kept_push={};}return {};}
     if(!program || plugin!=owner || !current_locked())return "no owned input program";
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     if(!same_rider(observed.binding,current_owner) || !captured.known ||
@@ -4852,7 +4918,10 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
     // It must not turn that undelivered packet into an ordinary mask.
     if(push_transition.pause!=PushTransition::Pause::resumed || push_transition.masked)
         push_transition.pause=PushTransition::Pause::none;
-    push_until=now+input::PadOutputs::lifetime_ms;return {};
+    push_until=now+input::PadOutputs::lifetime_ms;
+    // The next poll can miss its frame again. What the script just saw counts.
+    if(kept_push.until)kept_push={now+program->definition.push_keep_ms,observed.action.owner_generation};
+    return {};
 }
 namespace {
 bool stick_frame(const skater_control::Frame& current,std::uint64_t now) noexcept {
@@ -5246,6 +5315,55 @@ void observe_air_sticks(const control_observer::ControlFrames& observed,std::uin
         } else hold.active=false;
     }
 }
+// The turn a plugin asked for (AirTurn). AC33 measured the game's spin: 5.2 rad/s at full
+// stick, reached and lost over about .09 s, and the stick acts about two physics steps
+// later. So let go once the board will stop within the slack by itself, counting what was
+// already sent, and take the stick again only when it has clearly missed.
+constexpr float air_turn_speed=5.2f,air_turn_settle=.09f,air_turn_slack=.10f,air_turn_again=.20f;
+void apply_air_turn(input::PadOutput& output) noexcept {
+    if(!air_turn.valid_until)return;
+    const auto& current=captured.origin;
+    constexpr int dead=11468; // As transfer_guide::spin_dead, of the stick's full travel.
+    const bool player=(captured.pad.buttons&(0x000fu|0x0300u|0x2000u)) || grab_input.active ||
+        std::abs(int{captured.pad.left_x})>dead || std::abs(int{captured.pad.left_y})>dead;
+    const auto rows=physics_history.events();
+    if(player || physical_at>=air_turn.valid_until || !stick_frame(current,physical_at) || !stick_air(current) ||
+       current.airborne_episode!=air_turn.episode || rows.size()<2) {air_turn={};air_turn_side=0;return;}
+    if((balance && balance->busy()) || rail_input.active || reserved_turn.sequence ||
+       air_motion_pending.load() || !stick_owner(current))return;
+    const auto& last=rows[rows.size()-1];const auto& before=rows[rows.size()-2];
+    if(!last.motion.known || !before.motion.known || !(last.seconds>=.005f && last.seconds<=.1f) ||
+       last.frame.physics_step<=before.frame.physics_step)return;
+    constexpr float pi=3.14159265f;
+    const auto heading=[](const std::array<float,3>& v) {return std::atan2(v[0],v[2]);};
+    const float now_at=heading(last.motion.board_forward);
+    const float rate=std::remainder(now_at-heading(before.motion.board_forward),2*pi)/
+        (last.seconds*static_cast<float>(last.frame.physics_step-before.frame.physics_step));
+    // Let go of, a board can be put back on the game's own heading in one step. No spin does that.
+    if(std::abs(rate)>1.5f*air_turn_speed)return;
+    float left=std::remainder(heading(air_turn.toward)-now_at,2*pi);
+    if(air_turn.either)left=std::remainder(left,pi);
+    // Close to half way round, either side is as good: keep to the one already begun.
+    const float round=air_turn.either?pi:2*pi;
+    if(air_turn_side && left*static_cast<float>(air_turn_side)<0 && std::abs(left)>round*.35f)
+        left+=static_cast<float>(air_turn_side)*round;
+    if(air_turn_step!=last.frame.physics_step) {
+        air_turn_step=last.frame.physics_step;
+        air_turn_sent={air_turn_sent[1],air_turn_side};
+    }
+    float spin=rate,ends=left;
+    const float gain=1-std::exp(-last.seconds/air_turn_settle);
+    for(const int sent:air_turn_sent) {
+        spin+=(static_cast<float>(sent)*air_turn_speed-spin)*gain;ends-=spin*last.seconds;
+    }
+    ends-=spin*air_turn_settle;
+    const float slack=air_turn_side?air_turn_slack:air_turn_again;
+    if(std::abs(ends)<=slack || (air_turn_side && ends*static_cast<float>(air_turn_side)<0)) {
+        air_turn_side=0;output.left_x=0;return;
+    }
+    air_turn_side=ends>0?1:-1;
+    output.left_x=static_cast<std::int16_t>(ends>0?-31783:31783);output.left_y=0;
+}
 void apply_air_sticks(input::PadOutput& output) noexcept {
     check_pending_sticks(captured.origin,physical_at);
     if(!stick_frame(captured.origin,physical_at) ||
@@ -5561,6 +5679,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     const bool supported=push_support(observed.action);
     const bool conflict=push_conflict(*physical);
     if(push_until && push_stick_released(*physical)) {push_until=0;push_transition={};}
+    if(conflict || push_stick_released(*physical))kept_push={};
     const bool continuing_push=!supported && push_transition.continuous(observed,*physical,now);
 #if defined(DINGOSDK_DEV_TOOLS)
     if(!push_gap_probe.first.at && push_transition.masked && push_delivered && now<push_until &&
@@ -6400,7 +6519,9 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
        (gesture_playback.busy() && !rail_tail))return;
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
-    const auto pop_id=release_air?progress.gesture.native_id:retired_air?retired_pop:current.flip_id;
+    const bool dropped_air=tricks_wait() && !rule.after_release && launch_dropped.valid && current.state==201 &&
+        current.flip_known && current.flip_id<=0 && same_transfer(launch_dropped,current) && same_transfer(origin,current);
+    const auto pop_id=release_air || (dropped_air && !retired_air)?progress.gesture.native_id:retired_air?retired_pop:current.flip_id;
     const auto* identity=flip_identity(doubled?*rule.upgrade:action);
     if(!identity)return;
     const auto id=pop_id==16?identity->nollie:identity->ordinary;
@@ -6411,7 +6532,7 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
     const bool hold_over=launch_live && !gesture_origin.rail_family && same_transfer(launch_frame,current) &&
         program->definition.press_wait && program->definition.press_wait->launch_ms &&
         now>=progress.gesture.released_at+program->definition.press_wait->launch_ms;
-    const bool launch_over=free_air && (!retired_air || hold_over || !actor::launching(rider));
+    const bool launch_over=dropped_air || (free_air && (!retired_air || hold_over || !actor::launching(rider)));
     if((guided_air || launch_over) && !rail_tail) {
         (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         return;
@@ -6776,11 +6897,20 @@ bool interrupted_push_delivery(bool same_packet) noexcept {
     return exact || (!seen.action.valid && seen.correlation.mismatches==C::stance_changed &&
         !(live.words[0]&0x60u));
 }
+bool keep_push() noexcept {
+    if(!push_delivered || physical_at>=kept_push.until || !captured.known || physical_at!=captured.at ||
+       gesture_playback.busy() || pending_decision.active || move_input.active() || (balance && balance->reserve_vertical()) ||
+       (reserved_turn.sequence && physical_at<reserved_turn.valid_until) || !actor::permits_gesture(session,rider))return false;
+    NoBailSkater owner_now{};
+    const auto seen=frame(physical_at,owner_now);
+    return same_rider(seen.binding,owner_now) && owner_now==rider && kept_push.shows_push(seen);
+}
 }
 bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(controller!=selected.load())return false;
     std::lock_guard lock(mutex);
     if(!program || controller!=program->definition.controller || !current_locked())return false;
+    if(push_conflict(output) || push_stick_released(output))kept_push={};
     if(push_until && program->definition.stick_push &&
        (push_stick_released(output) || output!=captured.pad)) {push_until=0;push_transition={};}
     const bool verify_interruption=push_transition.pause==PushTransition::Pause::supported ||
@@ -6801,6 +6931,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         output.buttons=static_cast<std::uint16_t>(output.buttons|walk.output());
         return true;
     }
+    apply_air_turn(output);
     apply_air_sticks(output);
     // A throw held behind a waiting turn is for the Manual. Its pull would
     // start a native turn as the board lands, before the waiting one can.
@@ -6817,6 +6948,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         if(!push_transition.waiting) {
             if(!push_delivered)push_native_at=0;
             push_delivered=true;push_delivered_at=physical_at;
+            if(program->definition.push_keep_ms)
+                kept_push={physical_at+program->definition.push_keep_ms,captured_binding.owner_generation};
         }
     } else if((push_transition.pause==PushTransition::Pause::observed ||
                push_transition.pause==PushTransition::Pause::supported) && push_until &&
@@ -6829,6 +6962,10 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         push_transition.pause=PushTransition::Pause::blank;
     } else if(push_transition.waiting || push_transition.pause!=PushTransition::Pause::none) {
         push_until=0;push_transition={};
+    }
+    if(kept_push.until && !(output.buttons&0x4000u)) {
+        if(keep_push()) {output.buttons|=0x4000;push_delivered_at=physical_at;}
+        else kept_push={};
     }
     skater_control::BalanceInput::Output balance_delivery{};
     if(balance && !gesture_playback.busy() && !pending_decision.active) {

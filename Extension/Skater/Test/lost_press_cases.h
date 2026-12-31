@@ -1370,6 +1370,27 @@ inline void high_flip_cases() {
         t.add(at/33*33,w.flips.size()==1 && w.flips[0]<=1000+at+66,tag(ti,at));
     }
 }
+// AC329 pack5 fell: its launch had dropped 4 ms before X, the flip was asked of it
+// all the same, and the gesture in the air came 0.2 s late. In six of six such
+// flips the launch never answered.
+inline void dropped_launch_cases() {
+    Tally t{"flip after the game dropped the launch comes at once"};
+    for(auto ti:timings())for(unsigned drop:{3u,4u,5u})for(unsigned at=0;at<200;at+=11) {
+        World w;
+        w.time=ti;
+        w.launch_steps=4;
+        w.launch_drops=drop;
+        w.flight=20;
+        unsigned x=~0u/2;
+        w.pad=[&](unsigned n) {
+            if(w.took_off && x==~0u/2)x=w.took_off+drop*33+at;
+            return pads({{200,400,A},{x,x+80,X}},n);
+        };
+        w.run(60);
+        if(w.jumps.size()!=1)continue;
+        t.add(at/33*33,w.flips.size()==1 && w.flips[0]<=x+66,tag(ti,at));
+    }
+}
 inline void cases() {
     catalog();
     air_cases();
@@ -1383,6 +1404,7 @@ inline void cases() {
     rail_end_cases();
     launch_cases();
     deck_kickflip_cases();
+    dropped_launch_cases();
     high_flip_cases();
 }
 }

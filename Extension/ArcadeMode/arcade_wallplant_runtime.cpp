@@ -720,7 +720,7 @@ InputDisposition request(const InputRequest& request,std::uint64_t now,const Nat
 }
 WallplantCommand consume(std::uint64_t now,const NativeInputFrame& f,SurfaceGeometryVector velocity,
         std::uint64_t expected_input,const WallplantReconstructionProof* reconstruction,
-        const WallplantCollisionResponseProof* collision) noexcept {
+        const WallplantCollisionResponseProof* collision,SurfaceGeometryVector forward) noexcept {
     std::lock_guard lock(mutex);
     if(!pending.sequence)return {};
     // A selector handoff is valid only before another original physics
@@ -748,7 +748,7 @@ WallplantCommand consume(std::uint64_t now,const NativeInputFrame& f,SurfaceGeom
             in_flight.body=candidate.contact.body;in_flight.point=candidate.contact.point;
             in_flight.normal=response.normal;in_flight.contact_normal=candidate.contact.normal;
             in_flight.before=velocity;in_flight.after=response.velocity;in_flight.incoming=candidate.contact.approach_velocity;
-            in_flight.reflected=response.reflected;in_flight.hold_forward=response.direction;
+            in_flight.reflected=response.reflected;in_flight.hold_forward=planted_facing(forward,response.direction);
             in_flight.contact=candidate.contact.identity;in_flight.input_sequence=press.sequence;
             in_flight.issued_at=now;in_flight.hold_duration_ms=external_hold_ms;
             in_flight.motion.ready=in_flight.motion.vertical=in_flight.motion.horizontal=true;
@@ -967,7 +967,7 @@ InputDisposition request(const InputRequest&, std::uint64_t, const NativeInputFr
     return InputDisposition::unsupported;
 }
 WallplantCommand consume(std::uint64_t, const NativeInputFrame&, SurfaceGeometryVector,
-    std::uint64_t,const WallplantReconstructionProof*,const WallplantCollisionResponseProof*) noexcept { return {}; }
+    std::uint64_t,const WallplantReconstructionProof*,const WallplantCollisionResponseProof*,SurfaceGeometryVector) noexcept { return {}; }
 bool current(const WallplantCommand&, std::uint64_t, const NativeInputFrame&, SurfaceGeometryVector) noexcept { return false; }
 void completed(const WallplantCommand&, bool) noexcept {}
 WallplantCommand latest_completed() noexcept { return {}; }

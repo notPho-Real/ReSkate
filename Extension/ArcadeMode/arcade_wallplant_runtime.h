@@ -2,6 +2,7 @@
 #include "arcade_wallplant.h"
 #include "arcade_input_dispatch.h"
 #include "arcade_wallplant_geometry_admission.h"
+#include <cmath>
 
 namespace dingosdk::surface_probe { template<class Context> struct Api; }
 namespace dingosdk::control_program { struct PreparedMotionRequest; }
@@ -51,9 +52,18 @@ void publish_geometry(const SurfaceGeometryNativeApi&,const SurfaceGeometryConte
     std::span<const SurfaceGeometryVector> verified_support_offsets) noexcept;
 InputSurfaceState surface(std::uint64_t now,const NativeInputFrame&) noexcept;
 InputDisposition request(const InputRequest&,std::uint64_t now,const NativeInputFrame&) noexcept;
+// How the board stands on the wall for a prepared contact: upright, still facing the way the
+// skater flew in. The game keeps its own heading for the flight and puts the board back on it
+// once it is let go. A board turned to the way out was spun back half a turn in two steps, at
+// up to 50 rad/s: 27 recorded plants survived that, AC327 pack19 was thrown off the board.
+inline SurfaceGeometryVector planted_facing(SurfaceGeometryVector forward,SurfaceGeometryVector outgoing) noexcept {
+    const float level=std::hypot(forward[0],forward[2]);
+    return std::isfinite(level) && level>=.35f && level<1.1f?
+        SurfaceGeometryVector{forward[0]/level,0,forward[2]/level}:outgoing;
+}
 WallplantCommand consume(std::uint64_t now,const NativeInputFrame&,SurfaceGeometryVector velocity,
     std::uint64_t expected_input=0,const WallplantReconstructionProof* reconstruction=nullptr,
-    const WallplantCollisionResponseProof* collision=nullptr) noexcept;
+    const WallplantCollisionResponseProof* collision=nullptr,SurfaceGeometryVector forward={}) noexcept;
 bool current(const WallplantCommand&,std::uint64_t now,const NativeInputFrame&,SurfaceGeometryVector velocity) noexcept;
 void completed(const WallplantCommand&,bool applied) noexcept;
 WallplantCommand latest_completed() noexcept;

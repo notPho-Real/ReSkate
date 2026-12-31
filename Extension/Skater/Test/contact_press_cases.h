@@ -79,6 +79,24 @@ inline void yields() {
         check((state()==State::submitted)==(fault==4),"a dropped press cannot plant later");
     }
 }
+// The game can report flip 0 for a single step while nothing is selected (AC327: the step
+// after the press). That is no trick, so the press keeps its wait, and its deadline.
+inline void flickers() {
+    for(unsigned fault=0;fault<4;++fault) {
+        if(!ask(570))continue;
+        Wall wall{220};
+        for(std::uint64_t at=130;at<640 && state()==State::pending;at+=33) {
+            fixture::step(at);
+            fixture::observed.flip_id=fault==1?0:at<140?(fault==2?2:0):-1;
+            if(fault==3 && at<140)++fixture::observed.airborne_episode;
+            program::observe(0,input::PadOutput{at<200?button_a:std::uint16_t{0}},at,true);
+            program::execute_prepared_motion(3,5,77,at,wall_writer,&wall);
+            if(at<140)check(!wall.asked,"nothing is planted while the selection is unsettled");
+        }
+        check((state()==State::submitted)==(fault==0),"one unsettled step costs no plant; a trick, another flight or no end to it does");
+        check(state()!=State::pending,"and the press still ends in time");
+    }
+}
 struct Approach {body_motion::Sample seen{};std::uint64_t at{};};
 inline program::PreparedMotionResult approach_writer(const program::PreparedMotionExecution& e,
         std::uintptr_t,std::uintptr_t,void* user) noexcept {
@@ -106,5 +124,5 @@ inline void remembers() {
         check((known>1)==(fault==0),"the approach outlives the touch");
     }
 }
-inline void run() {arrives();yields();remembers();}
+inline void run() {arrives();flickers();yields();remembers();}
 }

@@ -42,6 +42,25 @@ int main() {
     check(hold.observe(resumed,1066),"single observed resumedAIR permitted");
     auto final_ground=next(c,1099,100);++final_ground.airborne_episode;++final_ground.air_departure;
     check(!hold.observe(final_ground,1099),"new landing cannot retain wall hold");
+    // AC328 pack2: an Ollie's selection goes none, none, 0, none, and that 0 came in the hold's first step.
+    for(unsigned fault=0;fault<8;++fault) {
+        auto o=c;o.native.flip_known=true;o.native.flip_id=-1;o.native.selection_object=9;
+        check(hold.begin(o,1000),"a plant early in the jump begins");
+        auto zero=next(o,1010,201);zero.flip_id=fault==1?2:0;++zero.action_generation;
+        if(fault==2)++zero.action_generation;
+        if(fault==3)++zero.selection_object;
+        if(fault==4)++zero.airborne_episode;
+        const bool kept=hold.observe(zero,1010);
+        check(kept==(fault==0 || fault>4),"only the game's own one unsettled step is let through");
+        if(!kept)continue;
+        auto none=zero;++none.physics_step;none.sampled_at=1043;none.flip_id=fault==5?2:-1;++none.action_generation;
+        check(hold.observe(none,1043)==(fault!=5),"and only back to nothing selected");
+        if(fault==5)continue;
+        auto again=none;++again.physics_step;again.sampled_at=1076;
+        if(fault>5){again.flip_id=fault==6?0:16;++again.action_generation;}
+        check(hold.observe(again,1076)==(fault==0),"once for each hold; a trick still ends it");
+        if(fault==0)check(hold.release_due(1160),"the hold runs its whole time");
+    }
     for(unsigned fault=0;fault<14;++fault) {
         check(hold.begin(c,1000),"negative starts from valid phase");
         auto bad=next(c,1033,100);std::uint64_t now=1033;

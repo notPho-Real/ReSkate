@@ -1768,6 +1768,17 @@ public:
         request.binding=*binding;
         return control_program::brace_wall(plugin,request,now);
     }
+    std::string input_air_turn(std::string_view plugin,std::optional<control_program::AirTurn> request) override {
+        const auto now=GetTickCount64();
+        if(!request)return control_program::turn_in_air(plugin,std::nullopt,now);
+        if(!input_allowed())return "gameplay input is unavailable";
+        if(auto why=boost_refusal();!why.empty())return why;
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding || request->binding.session!=binding->session || request->binding.epoch!=binding->epoch)
+            return "the turn belongs to another program";
+        request->binding=*binding;
+        return control_program::turn_in_air(plugin,request,now);
+    }
     void cancel_contact_motion(std::string_view plugin) noexcept {
         if(contact_clip_ && contact_clip_->plugin==plugin)
             end_contact_clip(plugin,contact_clip_->ticket);

@@ -8782,9 +8782,11 @@ void retired_rail_exit_cases() {
 #include "contact_press_cases.h"
 #include "ground_motion_cases.h"
 #include "wall_brace_cases.h"
+#include "air_turn_cases.h"
 #include "stance_turn_cases.h"
 #include "move_request_cases.h"
 #include "launch_hold_cases.h"
+#include "push_keep_cases.h"
 #include "steer_hold_cases.h"
 #include "held_flight_cases.h"
 #include "rail_bump_cases.h"
@@ -8796,6 +8798,7 @@ int main(){
     held_flight_cases::run();
     rail_bump_cases::run();
     wall_brace_cases::run();
+    air_turn_cases::run();
     stance_turn_cases::run();
     check(surface_ride_cases::run()==0,"a ride keeps every wheel off its wall and stands up before the ground");
     push_grace_cases::run([](bool ok,const char* what){check(ok,what);});
@@ -12892,5 +12895,6 @@ int main(){
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
     survey::move_cases();
     launch_hold_cases::run();
+    push_keep_cases::run();
     std::cout<<checks<<" production control program checks passed\n";
 }

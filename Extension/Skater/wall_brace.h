@@ -8,6 +8,9 @@
 // was never in time. Where the touch cost nothing (the tapped try of the same round)
 // the ride began .3 s later and landed. So withhold that wipeout, for a press that is
 // down or just let go, beside the wall that the caller measured, and only in a jump.
+// AC327 fell the same way with the button a moment later: the wipeout is chosen in the step
+// the board stops. A caller may ask for that touch to be forgiven too (unpressed), once for
+// each jump and for no longer than any other shield.
 namespace dingosdk::wall_brace {
 using Vector=std::array<float,3>;
 inline constexpr std::uint64_t longest_arm_ms=500; // The caller measures the wall again.
@@ -31,13 +34,16 @@ inline bool near_wall(const Vector& p,const Vector& point,const Vector& out) noe
 struct State {
     control_program::WallBrace request{};
     std::uint64_t pressed_at{},raised{};
+    std::uint64_t beside_from{}; // This jump's first time beside the wall.
     // The shield's sequence while a touch is forgiven, or zero.
-    std::uint64_t covers(const skater_control::Frame& frame,const Vector& p,bool down,std::uint64_t now) const noexcept {
+    std::uint64_t covers(const skater_control::Frame& frame,const Vector& p,bool down,std::uint64_t now) noexcept {
         const bool jump=frame.valid && !frame.rail_family && frame.mode<=2 &&
             (frame.state==103 || (frame.airborne && (frame.state==200 || frame.state==201)));
-        if(!jump || !pressed_at || now<pressed_at || now>=request.valid_until ||
-           (!down && now-pressed_at>tap_ms) || !near_wall(p,request.point,request.out))return 0;
-        return mark|pressed_at;
+        if(!jump || now>=request.valid_until || !near_wall(p,request.point,request.out))return 0;
+        if(pressed_at && now>=pressed_at && (down || now-pressed_at<=tap_ms))return mark|pressed_at;
+        if(!request.unpressed)return 0;
+        if(!beside_from)beside_from=now;
+        return mark|beside_from;
     }
 };
 }

@@ -159,6 +159,10 @@ struct Definition {
     static constexpr unsigned longest_double_press_ms=1000;
     unsigned double_press_ms{};
     bool stick_push{}; // Require original forward or steering intent for a push lease.
+    // How long a delivered push stays down while nothing readable says that it
+    // has ended. Zero lets go at the first reading that does not match.
+    static constexpr unsigned longest_push_keep_ms=500;
+    unsigned push_keep_ms{};
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };
@@ -506,11 +510,23 @@ std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest
 // jump or just before, is meant for the wall: touching it is no fall (wall_brace.h).
 struct WallBrace {
     Binding binding{};
-    unsigned control{};
+    std::uint32_t controls{}; // A bit for each button that means this wall.
     std::uint64_t valid_until{};
     std::array<float,3> point{},out{}; // On the wall, and level away from it.
+    bool unpressed{}; // Forgive a touch that comes before any press as well.
 };
 std::string brace_wall(std::string_view owner,const WallBrace& request,std::uint64_t now);
+// Turns the board toward a direction in the current flight, with the game's own air
+// steering: the left stick is held until the board will stop there. The player's own
+// direction ends it. Nothing is written to the skater.
+struct AirTurn {
+    static constexpr std::uint64_t longest_ms=1500;
+    Binding binding{};
+    std::uint64_t episode{},valid_until{};
+    std::array<float,3> toward{}; // Level and of length one.
+    bool either{}; // The nearer end of the board may point there.
+};
+std::string turn_in_air(std::string_view owner,std::optional<AirTurn> request,std::uint64_t now);
 struct AirMotionExecution {
     skater_control::Frame frame{};
     body_motion::Sample source{};

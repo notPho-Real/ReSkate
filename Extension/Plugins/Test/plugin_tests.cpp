@@ -1350,7 +1350,13 @@ struct FakeGame final : Game {
     dingosdk::control_program::WallBrace input_brace{};
     std::string input_wall_brace(std::string_view,dingosdk::control_program::WallBrace request) override {
         ++input_brace_calls;input_brace=request;
-        return request.control==14?"motion input is not captured":"";
+        return request.controls==(1u<<14)?"motion input is not captured":"";
+    }
+    unsigned input_air_turn_calls{};
+    std::optional<dingosdk::control_program::AirTurn> input_air_turn_request;
+    std::string input_air_turn(std::string_view,std::optional<dingosdk::control_program::AirTurn> request) override {
+        ++input_air_turn_calls;input_air_turn_request=request;
+        return request && request->episode==9?"the turn needs its own flight":"";
     }
     unsigned input_contact_calls{};
     std::string input_contact_owner,input_contact_refusal;
@@ -7991,7 +7997,8 @@ void wall_brace_api(Host& host,TestEnvironment& environment) {
         for _,change in {
             function(d) d.control=16 end,function(d) d.session=nil end,function(d) d.epoch="0" end,
             function(d) d.valid_until=1.5 end,function(d) d.point={1,2} end,function(d) d.point={0/0,0,1} end,
-            function(d) d.out={2,0,0} end,function(d) d.out=nil end,
+            function(d) d.out={2,0,0} end,function(d) d.out=nil end,function(d) d.controls={} end,
+            function(d) d.controls={12,16} end,function(d) d.controls={1.5} end,function(d) d.unpressed=1 end,
         } do
             local d=request();change(d);assert(not pcall(reskate.input.program_brace,d))
         end
@@ -7999,10 +8006,12 @@ void wall_brace_api(Host& host,TestEnvironment& environment) {
         local d=request();d.control=14
         local taken,why=reskate.input.program_brace(d)
         assert(not taken and why=="motion input is not captured")
+        d=request();d.control=nil;d.controls={12,15};d.unpressed=true
+        assert(reskate.input.program_brace(d)==true)
     )",R"("input.write","skater.control","input","skater.read")")});
     running(host,"wall_brace",environment);
     const auto& sent=environment.fake.input_brace;
-    check(environment.fake.input_brace_calls==2 && sent.binding.session==1 && sent.binding.epoch==2 &&
+    check(environment.fake.input_brace_calls==3 && sent.controls==0x9000u && sent.unpressed && sent.binding.session==1 && sent.binding.epoch==2 &&
         sent.point[0]==48.4f && sent.point[2]==1.5f && sent.out[0]==1,"a measured wall arrives whole; a bad one never does");
     for(const auto missing : {R"("skater.control","input","skater.read")",R"("input.write","input","skater.read")",
             R"("input.write","skater.control","skater.read")",R"("input.write","skater.control","input")"}) {
@@ -8011,7 +8020,41 @@ void wall_brace_api(Host& host,TestEnvironment& environment) {
         )",missing)});
         running(host,"denied_brace",environment);
     }
-    check(environment.fake.input_brace_calls==2,"no wall brace without its permissions");
+    check(environment.fake.input_brace_calls==3,"no wall brace without its permissions");
+}
+void air_turn_api(Host& host,TestEnvironment& environment) {
+    const std::string request=R"(
+        local function request()
+            return {session="1",epoch="2",flight="42",valid_until=9007199254740991,toward={.6,0,-.8},either=true}
+        end
+    )";
+    host.apply({script("air_turn",request+R"(
+        for _,change in {
+            function(d) d.session=nil end,function(d) d.epoch="0" end,function(d) d.flight=42 end,
+            function(d) d.valid_until=1.5 end,function(d) d.toward={1,0} end,function(d) d.toward={0/0,0,1} end,
+            function(d) d.toward={2,0,0} end,function(d) d.toward=nil end,function(d) d.either=1 end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_air_turn,d))
+        end
+        assert(reskate.input.program_air_turn(nil)==true)
+        local d=request();d.flight="9"
+        local taken,why=reskate.input.program_air_turn(d)
+        assert(not taken and why=="the turn needs its own flight")
+        assert(reskate.input.program_air_turn(request())==true)
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"air_turn",environment);
+    const auto& sent=environment.fake.input_air_turn_request;
+    check(environment.fake.input_air_turn_calls==3 && sent && sent->binding.session==1 && sent->binding.epoch==2 &&
+        sent->episode==42 && sent->toward[0]==.6f && sent->toward[2]==-.8f && sent->either,"an air turn arrives whole; a bad one never does");
+    for(const auto missing : {R"("skater.control","input","skater.read")",R"("input.write","input","skater.read")",
+            R"("input.write","skater.control","skater.read")",R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_turn",request+R"(
+            assert(not pcall(reskate.input.program_air_turn,request()))
+            assert(not pcall(reskate.input.program_air_turn,nil))
+        )",missing)});
+        running(host,"denied_turn",environment);
+    }
+    check(environment.fake.input_air_turn_calls==3,"no air turn without its permissions");
 }
 void plugins_request_owned_air_motion() {
     TestEnvironment environment;
@@ -8128,6 +8171,7 @@ void plugins_request_owned_air_motion() {
     check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
     ground_motion_api(host,environment);
     wall_brace_api(host,environment);
+    air_turn_api(host,environment);
     host.apply({script("landing_motion",R"(
         local function rollout()
             return {operation="rollout",ticket="9007199254740993",step="9007199254740995",normal={0,.8,-.6}}
@@ -8643,7 +8687,11 @@ void plugins_compile_bounded_input_programs() {
             d.walk_controls=true
             d.stick_push="true"
             assert(not pcall(reskate.input.program,d))
+            d.stick_push=nil;d.push_keep_ms=400
+            assert(not pcall(reskate.input.program,d),"a kept push follows the stick")
             d.stick_push=true
+            for _,wrong in {501,-1,true,.5} do d.push_keep_ms=wrong;assert(not pcall(reskate.input.program,d)) end
+            d.push_keep_ms=400
             assert(reskate.input.program(d))
             d.observe_contacts="true";assert(not pcall(reskate.input.program,d))
             d.observe_contacts=true;d.observe_motion="true";assert(not pcall(reskate.input.program,d))
@@ -8651,6 +8699,7 @@ void plugins_compile_bounded_input_programs() {
         running(motion_host,"motion_program",motion_environment);
         check(motion_environment.fake.input_program_writes==1 && motion_environment.fake.input_program &&
             motion_environment.fake.input_program->walk_controls && motion_environment.fake.input_program->stick_push &&
+            motion_environment.fake.input_program->push_keep_ms==400 &&
             motion_environment.fake.input_program->observe_motion && motion_environment.fake.input_program->observe_contacts,
             "motion and contact opt-ins reach the typed native definition");
     }
