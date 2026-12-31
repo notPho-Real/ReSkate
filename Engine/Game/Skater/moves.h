@@ -91,7 +91,7 @@ public:
     // within a few steps. The press is a jump after that, so this is kept short.
     static constexpr std::uint64_t wait_ms = 400, longest_wait_ms = 2000;
     // An ordinary push that has begun is finished before the feet change: 1.43 s measured.
-    static constexpr std::uint64_t push_ms = 1300;
+    static constexpr std::uint64_t push_ms = 1300, push_run_ms = 1450;
     // The end of a push that is worth waiting for, and what the feet take after it.
     static constexpr std::uint64_t push_tail_ms = 500, feet_ms = 250;
     bool start(const Move& move, std::uint64_t now, const PlantObservation& seen, std::uint64_t wait = wait_ms) noexcept {

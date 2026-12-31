@@ -52,5 +52,66 @@ inline void step_off() {
     guard.hold(6,1150);
     check(guard.refuses(6,1160) && !guard.refuses(5,1160),"a new rider takes it over");
 }
-inline void run() {plan();step_off();}
+// The game keeps the board on its flight path. It ran on below AC330's post while the
+// rider was held there, and in the first step after the hold the board was 3 to 4 m away.
+using Vec=std::array<float,3>;
+struct Path {
+    Vec from{},speed{};float age{};
+    Vec at() const noexcept {
+        return {from[0]+speed[0]*age,from[1]+speed[1]*age-4.905f*age*age,from[2]+speed[2]*age};
+    }
+};
+inline float away(const Vec& a,const Vec& b) noexcept {
+    return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+}
+struct Let {float gap{};unsigned asked{};Path path;Vec rider{};};
+// Takeoff, caught .25 s later, held, then flown off for `off` steps and let go.
+// busy: the game answers a new path only every so many steps.
+inline Let let_go(bool follow,float held,unsigned off,unsigned hz,unsigned busy=1) {
+    const float dt=1.f/static_cast<float>(hz);
+    Path path{{52.5f,-.1f,-16.2f},{0,3.2f,4.5f},.25f};
+    Vec rider=path.at();
+    held_flight::Follow guide;
+    Let out;
+    const auto steps=static_cast<unsigned>(held*static_cast<float>(hz));
+    for(unsigned i=0;i<steps+off;++i) {
+        Vec wanted{};
+        if(i>=steps)wanted={-3.8f,4.2f-9.81f*dt*static_cast<float>(i-steps),2.f};
+        path.age+=dt;
+        const auto now=1000+static_cast<std::uint64_t>(1000.f*dt*static_cast<float>(i));
+        if(follow && guide.due(5,rider,wanted,now) && i%busy==0) {
+            path={rider,wanted,0};guide.took(5,rider,wanted,now);++out.asked;
+        }
+        for(std::size_t a=0;a<3;++a)rider[a]+=wanted[a]*dt;
+    }
+    path.age+=dt;
+    out.gap=away(path.at(),rider);out.path=path;out.rider=rider;
+    return out;
+}
+inline void follow() {
+    for(const unsigned hz:{30u,60u}) {
+        const unsigned three=hz/10;
+        check(let_go(false,1.1f,1,hz).gap>3,"the recorded throw comes back when the path runs on");
+        for(const float held:{.3f,1.1f,6.f}) {
+            const auto off=let_go(true,held,three,hz);
+            check(off.gap<.35f,"a rider who jumps off a hold is on the game's path");
+            check(std::abs(off.path.speed[0]+3.8f)<.01f && off.path.speed[1]>3.5f,"and that path is the jump");
+            check(let_go(true,held,three,hz,2).gap<.45f,"also when the game is slow to take it");
+            check(let_go(true,held,0,hz).gap<.35f,"a hold that just ends drops from where it was");
+        }
+        check(let_go(true,6.f,three,hz).asked<60,"a still rider is not planned for on every step");
+    }
+    held_flight::Follow guide;
+    const Vec here{1,2,3},still{};
+    check(guide.due(5,here,still,1000),"a new hold asks at once");
+    guide.took(5,here,still,1000);
+    check(!guide.due(5,here,still,1033),"and not again while the path is here");
+    check(guide.due(6,here,still,1033),"another rider has a path of their own");
+    check(guide.due(5,here,still,1033+held_flight::StepOff::gap_ms+1000),"a later hold starts afresh");
+    check(guide.due(5,here,still,900),"so does a clock that went back");
+    check(!guide.due(0,here,still,1033),"no rider, no path");
+    const float bad=std::numeric_limits<float>::quiet_NaN();
+    check(!guide.due(5,{bad,2,3},still,1033) && !guide.due(5,here,{0,bad,0},1033),"nor from an unknown place");
+}
+inline void run() {plan();step_off();follow();}
 }

@@ -1,5 +1,8 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 // A rider who is held in the air (a plugin's freeze) has no landing to come to.
 // The game does not know that. At takeoff it plans how long the flight lasts, and
@@ -35,4 +38,34 @@ private:
     std::atomic<std::uint64_t> until_{};
 };
 inline StepOff& step_off() noexcept {static StepOff value;return value;}
+// The game flies the board along the path that its takeoff planned, and that path
+// runs on while the rider is held. In AC330 the board was 3 to 4 m further on in the
+// first step after the hold, at 12 and 80 m/s, and one of two riders fell. So the
+// path is planned again from where the rider is whenever it has left them, or when
+// the plugin flies them another way. A jump off a hold then is the game's own path.
+class Follow {
+public:
+    using Vec=std::array<float,3>;
+    static constexpr float gravity=9.81f;
+    static constexpr float place=.15f;  // metres the path may be from the rider
+    static constexpr float speed=1.5f;  // and m/s from the way they are flown
+    bool due(std::uintptr_t core,const Vec& at,const Vec& flown,std::uint64_t now) const noexcept {
+        const auto finite=[](const Vec& p){return std::all_of(p.begin(),p.end(),[](float f){return std::isfinite(f);});};
+        if(!core || !finite(at) || !finite(flown))return false;
+        if(core!=core_ || now<at_ || now-at_>StepOff::gap_ms*5)return true;
+        const float t=static_cast<float>(now-at_)*.001f;
+        const float dx=from_[0]+speed_[0]*t-at[0],dy=from_[1]+speed_[1]*t-.5f*gravity*t*t-at[1],
+            dz=from_[2]+speed_[2]*t-at[2];
+        const float vx=speed_[0]-flown[0],vy=speed_[1]-gravity*t-flown[1],vz=speed_[2]-flown[2];
+        return dx*dx+dy*dy+dz*dz>place*place || vx*vx+vy*vy+vz*vz>speed*speed;
+    }
+    // The game took a path from here.
+    void took(std::uintptr_t core,const Vec& at,const Vec& flown,std::uint64_t now) noexcept {
+        core_=core;from_=at;speed_=flown;at_=now;
+    }
+private:
+    std::uintptr_t core_{};
+    Vec from_{},speed_{};
+    std::uint64_t at_{};
+};
 }

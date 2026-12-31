@@ -321,18 +321,20 @@ bool continues(std::uint64_t value,const NoBailSkater& owner,std::uint64_t episo
 unsigned finger_requests{},finger_reads{};
 int finger_flip{};
 bool finger_waits{}; // Its first step was the stick at rest.
-bool finger_ready=true,finger_caught=true;
+bool finger_ready=true,finger_caught=true,finger_starts=true,finger_started=false;
+unsigned finger_length=12;
+bool fingerflip_started() noexcept {return finger_started;}
 // The game turns the board for some reads, then the hand has it again or not.
 bool fingerflip(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint8_t flip,
         std::span<const StickStep> steps,std::uint64_t,bool) noexcept {
     if(!available(value) || !holding || !selected || !finger_ready || steps.empty())return false;
-    ++finger_requests;finger_flip=flip;finger_waits=!steps.front().x && !steps.front().y;finger_reads=12;return true;
+    ++finger_requests;finger_flip=flip;finger_waits=!steps.front().x && !steps.front().y;finger_reads=finger_length;finger_started=false;return true;
 }
 Control controls(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept {
     if(!available(value) || !holding || !selected)return {};
     auto result=selected->control();
     if(finger_reads) {
-        result.transition=true;
+        result.transition=true;finger_started=finger_starts && finger_reads+4<=finger_length;
         if(!--finger_reads && !finger_caught)holding=false;
     }
     return result;

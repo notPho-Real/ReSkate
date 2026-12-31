@@ -46,6 +46,9 @@ FingerflipObservation sample_fingerflip_state(Read&& read) noexcept {
 constexpr bool finger_setting_ready(std::optional<bool> original,std::optional<bool> sampled) noexcept {
     return original.value_or(false) || sampled.value_or(false);
 }
+// True from the game starting the asked fingerflip until its grab service is done
+// with it, whether or not the hand takes the board again.
+bool fingerflip_started() noexcept;
 // Own only the original gesture and hand inputs. EAT owns its late-flip
 // buffer, the CDB owns the identity/destination, and StateFlow owns the actor.
 class FingerflipInput {

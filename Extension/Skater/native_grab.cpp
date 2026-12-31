@@ -1053,6 +1053,10 @@ static bool initializing_impl(std::uint64_t sequence) noexcept {
     }
     return false;
 }
+bool fingerflip_started() noexcept {
+    std::lock_guard lock(mutex);
+    return session.finger.active() && session.finger.acknowledged();
+}
 static Delivery delivery_impl(std::uint64_t service) noexcept {
     std::lock_guard lock(mutex);
     return evaluated_service==service && gameplay_allowed.load() && assets_ready.load()?evaluated_grab:Delivery{};

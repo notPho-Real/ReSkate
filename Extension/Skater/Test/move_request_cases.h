@@ -255,6 +255,21 @@ inline void push_then_plant_cases() {
         check(told.empty()?r.world.jumps.size()==1:told=="no_comply preparing, no_comply entered",("and never nothing at all: "+why+" "+told+" jumps "+std::to_string(r.world.jumps.size())).c_str());
     }
 }
+// AC325 and AC330: the stick was held up 0.82 s for the first push, which the game
+// began 0.5 s after it was asked. Up and A 0.4 s after the stick was let go were an
+// Ollie both times: the push was counted from its last X, not from its start.
+inline void held_push_then_plant_cases() {
+    for(auto ti:timings())for(const unsigned up_ms:{90u,400u,820u})for(unsigned after=1000;after<2300;after+=50) {
+        MoveRun r(ti);
+        r.world.drives=true;r.world.push_lag=500;r.world.tune=plant_rules;
+        r.world.pad=[after,up_ms](unsigned n){return pads({{200,200+up_ms,0,32000},{200+after-100,240+after-100,Up},{200+after,320+after,A}},n);};
+        r.world.run(150);
+        const auto told=r.told();
+        const auto why="stick up "+std::to_string(up_ms)+" ms, then Up, A at "+std::to_string(after);
+        if(after>=1500 && after>=up_ms+200)expect(why.c_str(),told,"no_comply preparing, no_comply entered",tag(ti,0));
+        check(told=="no_comply preparing, no_comply entered" || r.world.jumps.size()==1,("a No Comply or an Ollie, never nothing: "+why+" "+told).c_str());
+    }
+}
 inline void late_plant_cases() {
     for(auto ti:timings())for(unsigned at=0;at<66;at+=11) {
         MoveRun r(ti);
@@ -351,25 +366,41 @@ inline void double_tap_order_cases() {
         check(std::ranges::count(three.started,10)==1,"three quick taps give the second flip once");
     }
 }
+inline void finger_rules(cp::Definition& d) {
+    auto rule=move_rule("bs_fingerflip",{{input::ControlSource::buttons,14,input::ControlEdge::press}},300);
+    rule.pattern.required_tags=1;rule.pattern.forbidden_tags=0;rule.modifier=13;
+    for(auto& other:d.rules)++other.pattern.priority;
+    d.rules.push_back(rule);
+}
 inline void fingerflip_cases() {
     namespace grabs=skater_actions::grabs;
     for(auto ti:timings())for(const bool caught:{true,false}) {
         MoveRun r(ti);
         grabs::finger_requests=grabs::finger_reads=0;grabs::finger_caught=caught;
         r.world.flight=40;
-        r.world.tune=[](cp::Definition& d) {
-            auto rule=move_rule("bs_fingerflip",{{input::ControlSource::buttons,14,input::ControlEdge::press}},300);
-            rule.pattern.required_tags=1;rule.pattern.forbidden_tags=0;rule.modifier=13;
-            for(auto& other:d.rules)++other.pattern.priority;
-            d.rules.push_back(rule);
-        };
+        r.world.tune=finger_rules;
         r.world.pad=[](unsigned n){return pads({{200,320,A},{620,1500,B},{900,980,X}},n);};
         r.world.run(60);
         check(grabs::finger_requests==1 && grabs::finger_flip==4 && r.world.flips.empty(),"X under a held grab asks for one fingerflip and no flip");
         check(!grabs::finger_waits,"with the stick already at rest it starts at once: the game takes none under 0.25 s from the landing");
-        expect("fingerflip",r.told(),caught?"bs_fingerflip preparing, bs_fingerflip entered":"bs_fingerflip preparing, bs_fingerflip refused",tag(ti,0));
+        expect("fingerflip",r.told(),"bs_fingerflip preparing, bs_fingerflip entered",tag(ti,0));
     }
     grabs::finger_caught=true;
+    // AC330: the board flipped three times of three on a flat Ollie and landed
+    // under the feet, with no air left for the hand to take it again. It counted
+    // as an Ollie. One the game never starts is still no flip.
+    for(auto ti:timings())for(const bool starts:{true,false})for(unsigned let_go:{1000u,1500u,2200u}) {
+        MoveRun r(ti);
+        grabs::finger_requests=grabs::finger_reads=0;grabs::finger_starts=starts;grabs::finger_length=2000;
+        r.world.flight=22;
+        r.world.tune=finger_rules;
+        r.world.pad=[let_go](unsigned n){return pads({{200,320,A},{620,let_go,B},{700,760,X},{2600,2720,A}},n);};
+        r.world.run(110);
+        check(grabs::finger_requests==1,"the late fingerflip is asked for once");
+        expect("fingerflip without a catch",r.told(),starts?"bs_fingerflip preparing, bs_fingerflip entered":"bs_fingerflip preparing, bs_fingerflip refused",tag(ti,let_go));
+        check(r.world.jumps.size()==2,"and the next press jumps as always");
+    }
+    grabs::finger_starts=true;grabs::finger_length=12;
 }
 inline void game_turns(World& w,unsigned row,const input::PadOutput& out) {
     using namespace plant_fixture;
@@ -607,6 +638,7 @@ inline void move_cases() {
     unanswered_cases();
     pushed_plant_cases();
     push_then_plant_cases();
+    held_push_then_plant_cases();
     late_plant_cases();
     slide_cases();
     double_tap_catalog();

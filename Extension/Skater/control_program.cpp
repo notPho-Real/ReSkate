@@ -9,6 +9,7 @@
 #include "landing_lane.h"
 #include "control_observer.h"
 #include "contact_motion_receipt.h"
+#include "native_fingerflip.h"
 #include "native_flip.h"
 #include "native_grab.h"
 #include "native_held_flip.h"
@@ -1555,10 +1556,23 @@ bool steer_support(const skater_control::Frame& f) noexcept {
     return f.valid && !f.airborne && !f.rail_family && f.state==100;
 }
 std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{};
+// Which push has the feet: when its X was first delivered, and when the game began it.
+std::uint64_t push_asked_at{},push_began_at{};
+bool push_in_game{};
 bool push_delivered{},push_handoff{},push_started{},push_cleared{};
 // From a standstill the game starts the push 400 to 550 ms after its X (AC279,
 // five of five). Until then the delivered push is still due, once.
 constexpr std::uint64_t push_onset_ms=700;
+std::uint64_t push_feet_left(std::uint64_t now) noexcept {
+    const auto left=[now](std::uint64_t from,std::uint64_t length) {
+        const auto since=now-std::min(now,from);return length-std::min(since,length);
+    };
+    if(push_began_at && push_began_at>=push_asked_at)return left(push_began_at,moves::PlantInput::push_run_ms);
+    // Asked, and not begun: it is still to come, or the game wanted none.
+    const auto before=push_began_at?left(push_began_at,moves::PlantInput::push_run_ms):0;
+    const bool due=push_asked_at && now-std::min(now,push_asked_at)<=push_onset_ms;
+    return due?std::max(before,left(push_asked_at,moves::PlantInput::push_ms)):before;
+}
 bool push_due(std::uint64_t now) noexcept {
     return push_delivered_at && push_native_at<=push_delivered_at && now>=push_delivered_at &&
         now-push_delivered_at<=push_onset_ms;
@@ -1781,6 +1795,7 @@ struct KeptPush {
 void reset_push() noexcept {
     push_transition={};kept_push={};
     push_contact.reset();push_until=push_delivered_at=push_native_at=push_handoff_at=0;
+    push_asked_at=push_began_at=0;push_in_game=false;
     push_delivered=push_handoff=push_started=push_cleared=false;
 }
 skater_actions::StickTickClock gesture_clock;
@@ -2454,7 +2469,10 @@ void cancel_move(std::uint64_t now) noexcept {
     if(!move_input.active() && !move_input.finger_flight)return;
     if(move_input.plant.active())native_moves::release_options();
     const bool sliding=move_input.slide.active() && move_input.slide.phase()==moves::Phase::entered;
-    move_input={};note_move(sliding?moves::Phase::ended:moves::Phase::refused,now);
+    const bool flipped=move_input.finger_flight && progress.move.phase==moves::Phase::entered;
+    move_input={};
+    if(flipped)return;
+    note_move(sliding?moves::Phase::ended:moves::Phase::refused,now);
 }
 const skater_actions::PreparedNativeGesture* fingerflip_gesture(int flip) noexcept {
     if(program->gestures)for(const auto& recipe:program->gestures->prepared)
@@ -2491,11 +2509,10 @@ const char* start_move(const moves::Move& move,input::ControlToken control,std::
         } else {
             if(!native_moves::available())return "the game's state for this move is not loaded";
             if(!wait)wait=moves::PlantInput::wait_ms;
-            if(move.id==moves::Id::no_comply && push_delivered_at) {
+            if(move.id==moves::Id::no_comply) {
                 // Early in a push the press is a jump at once. Near its end the
                 // feet are free soon enough to wait for: AC325 lost one there.
-                const auto since=now-std::min(now,push_delivered_at);
-                const auto left=moves::PlantInput::push_ms-std::min(since,moves::PlantInput::push_ms);
+                const auto left=push_feet_left(now);
                 if(left>std::max(wait,moves::PlantInput::push_tail_ms))return "a push has the feet";
                 if(left)wait=std::max(wait,left+moves::PlantInput::feet_ms);
             }
@@ -2554,11 +2571,15 @@ void deliver_move(input::PadOutput& output) noexcept {
     output.left_x=out.left_x;output.left_y=out.left_y;
     output.right_x=0;output.right_y=out.right_y;
 }
-// The grab service answers for a fingerflip: it is done once the hand has the board again.
+// The grab service answers for a fingerflip. It counts once the game has started
+// it: off the flat the board lands before the hand can take it again (AC330).
 void follow_fingerflip(const grabs::Control& native) noexcept {
-    if(!move_input.finger_flight || native.transition)return;
+    if(!move_input.finger_flight)return;
+    if(grabs::fingerflip_started())note_move(moves::Phase::entered,physical_at);
+    if(native.transition)return;
     move_input={};
-    note_move(native.hands?moves::Phase::entered:moves::Phase::refused,physical_at);
+    if(progress.move.phase!=moves::Phase::entered)
+        note_move(native.hands?moves::Phase::entered:moves::Phase::refused,physical_at);
 }
 // Two presses of one button. The first flips at once. The second gives its own
 // flip instead while the game has not taken the first, and behind it after that.
@@ -2965,6 +2986,11 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     // that delivered ownership through the existing contact-recovery bound.
     else if((current.stance_and_push&0x40u) && owned_push_recent(current.sampled_at))
         push_native_at=current.sampled_at;
+    if(current.valid) {
+        const bool pushing=current.state==moves::riding_state && (current.stance_and_push&0x40u);
+        if(pushing && !push_in_game)push_began_at=current.sampled_at;
+        push_in_game=pushing;
+    }
     const bool push_starts=push_handoff && !push_started && (current.stance_and_push&0x40u) && held_stance(current);
     // The game runs this push for as long as any other, counted from its start.
     if(push_starts) {push_started=true;push_handoff_at=current.sampled_at;}
@@ -6947,6 +6973,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         push_transition.masked=true;
         if(!push_transition.waiting) {
             if(!push_delivered)push_native_at=0;
+            if(!push_delivered_at || physical_at-std::min(physical_at,push_delivered_at)>input::PadOutputs::lifetime_ms)push_asked_at=physical_at;
             push_delivered=true;push_delivered_at=physical_at;
             if(program->definition.push_keep_ms)
                 kept_push={physical_at+program->definition.push_keep_ms,captured_binding.owner_generation};

@@ -172,7 +172,30 @@ std::array<float, 3> flown_velocity(const std::array<float, 3>& keys) noexcept;
 // A rider a plugin holds in the air: keep the game's own flight plan from running
 // out, and its animation from stepping off the board (held_flight.h). A plan that
 // is not the known object of this rider's flight is left alone; the hold goes on.
-void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies) noexcept {
+// The path itself is kept at the rider, so that the board is not pulled away from
+// them when the hold ends. The caller holds state.busy, on the physics thread.
+void keep_held_path(std::uintptr_t base,const NoclipBodies& bodies,const std::array<float,3>& flown) noexcept {
+    static held_flight::Follow follow;
+    try {
+        SourceReader reader;
+        const auto at=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
+            addr::skater_body::body_transform_offset+12*sizeof(float));
+        const auto now=GetTickCount64();
+        if(!follow.due(bodies.core,at,flown,now))return;
+        NoBailSkater owner{};
+        if(!no_bail_skater(owner) || owner.base!=base || owner.core!=bodies.core ||
+           owner.context!=bodies.context || owner.rig!=bodies.rig_wrapper)return;
+        const auto path=native_trajectory::prepare(base,owner,flown,reader,0,true,
+            source_object,source_require,trainer::consume_ready_native_trajectory,trainer::prepare_native_trajectory);
+        // Refused while the game still looks at another path. The next step asks again.
+        if(!trainer::submit_native_air_trajectory(base,path.object,path.parameters))return;
+        follow.took(bodies.core,at,flown,now);
+        if(std::hypot(flown[0],flown[1],flown[2])>3)
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "HELD PATH: planned again from {}/{}/{} at {}/{}/{}.",at[0],at[1],at[2],flown[0],flown[1],flown[2]);
+    } catch(...) {}
+}
+void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies,const std::array<float,3>& flown) noexcept {
     if(bodies.offboard || !noclip_held())return;
     held_flight::step_off().hold(bodies.core,GetTickCount64());
     try {
@@ -181,6 +204,7 @@ void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies) noexcept {
         const auto air=reader.pointer(bodies.core,spawn::core_air_plan);
         if(!air || reader.pointer(air)!=base+spawn::air_plan_vtable ||
            reader.pointer(air,spawn::air_plan_context)!=bodies.context)return;
+        keep_held_path(base,bodies,flown);
         float duration{};
         if(!held_flight::keep_open(reader.value<float>(air,spawn::air_plan_elapsed),
                reader.value<float>(air,spawn::air_plan_duration),duration) ||
@@ -311,7 +335,7 @@ void noclip_apply_velocity(std::uintptr_t core) noexcept {
             body_write(body + 0x60, flags | 8u);
         }
         ++debug.noclip_velocity_updates;
-        keep_held_flight(state.trial.base,bodies);
+        keep_held_flight(state.trial.base,bodies,wanted);
     } catch (const SourceGuard& issue) { debug_stop_noclip(debug); debug.status = issue.message; }
       catch (...) { debug_stop_noclip(debug); debug.status = "Flight stopped after a physics error."; }
 }

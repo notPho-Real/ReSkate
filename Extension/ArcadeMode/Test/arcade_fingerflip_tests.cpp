@@ -160,6 +160,7 @@ void transitions() {
                 check(control.hands==p->hands && !control.feet,"source hand stays held throughout original gesture delivery");
             }
             check(delivered,"original authored gesture advances at every tested sampling cadence");
+            check(!input.acknowledged(),"a gesture sent is not yet a flip");
             observed.in_fingerflip=true;observed.identity=row.identity;
             check(!input.acknowledge(observed,true,true,0,0,1),"zero delta is not native animation acceptance");
             check(!input.acknowledge(observed,false,true,1,0,1),"uninitialized actor is not native acceptance");
@@ -171,6 +172,7 @@ void transitions() {
             observed.in_fingerflip=true;observed.identity=row.identity;observed.family=row.destination;
             auto now=1000+8*1000/hz;
             control=input.poll(now,now*60/1000,true,observed);
+            check(input.acknowledged() && !input.completed(),"the started flip is told before the hand has the board again");
             check(control.hands==native_grab::pilot(native_grab::grab_family_trick(row.destination))->hands &&
                 control.transition && !control.x && !control.y && !input.completed(),"native destination changes the hand without replaying a gesture");
             observed.in_fingerflip=false;observed.grabbing=false;now+=1000/hz;
