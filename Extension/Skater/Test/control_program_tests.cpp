@@ -8786,6 +8786,7 @@ void retired_rail_exit_cases() {
 #include "wall_brace_cases.h"
 #include "air_turn_cases.h"
 #include "stance_turn_cases.h"
+#include "weak_pop_cases.h"
 #include "move_request_cases.h"
 #include "launch_hold_cases.h"
 #include "push_keep_cases.h"
@@ -8802,6 +8803,7 @@ int main(){
     wall_brace_cases::run();
     air_turn_cases::run();
     stance_turn_cases::run();
+    weak_pop_cases::run();
     check(surface_ride_cases::run()==0,"a ride keeps every wheel off its wall and stands up before the ground");
     push_grace_cases::run([](bool ok,const char* what){check(ok,what);});
     overtaken_turn_cases();

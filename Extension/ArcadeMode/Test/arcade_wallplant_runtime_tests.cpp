@@ -723,7 +723,7 @@ int main(){
         check(!enter(c,1001),"entry cannot duplicate active phase");
         const auto f=ground(c,1033);observe_at(f);fixture::now=1035;tick(1,true);
         check(fixture::begins==1 && fixture::visual_normal==c.contact_normal,"visual begins during contact100 using actual wall plane");
-        check(fixture::visual_expiry==1194,"visual shares the original physical dispatch expiry without renewing its clock");
+        check(fixture::visual_expiry==1260,"visual shares the original physical dispatch expiry without renewing its clock");
         fixture::now=1040;tick(1,true);check(fixture::begins==1,"same hold does not queue another pose");
         finish_at(c,false,1040);fixture::now=1041;tick(1,true);
         check(fixture::releases==1 && fixture::released_identity==c.input_sequence,"cancellation retains stop identity for client");
@@ -799,9 +799,25 @@ int main(){
         check(latest_completed().input_sequence==7,"completion samples current clock rather than stale caller time");
     }
     {
+        // AC331 pack3: the bounce was written 194 ms in, and the clock moved on 1 ms before it was
+        // noted down. The skater bounced and landed, and the plant had no name and no points.
+        for(const std::uint64_t written:{1194u,1260u}) {
+            auto c=setup();check(enter(c,1000),"release at the last moment enters");
+            auto air=c.native;
+            for(std::uint64_t at=1050;at<=written-10;at+=(at+50>written-10 && at<written-10)?written-10-at:50) {
+                air.sampled_at=at;++air.physics_step;observe_at(air);
+            }
+            check(validate(c,written,air),"the release was allowed");
+            finish_at(c,true,written+1);
+            check(latest_completed().input_sequence==7,"a bounce that was written counts");
+        }
+        auto c=setup();check(enter(c,1000),"early finish enters");
+        finish_at(c,true,1100);check(!latest_completed(),"but none before the hold is over");
+    }
+    {
         auto c=setup();check(enter(c,1000),"late dispatch fixture enters");
-        check(!validate(c,1195,ground(c,1195)),"expired physical phase cannot release late");
-        finish_at(c,true,1195);check(!latest_completed(),"expired release cannot publish success");
+        check(!validate(c,1261,ground(c,1261)),"expired physical phase cannot release late");
+        finish_at(c,true,1261);check(!latest_completed(),"expired release cannot publish success");
     }
     {
         auto c=setup();check(enter(c,1000),"interleaved reader fixture enters");
@@ -814,7 +830,7 @@ int main(){
         check(!authorized && stale,"reader overtaken by original physics cannot authorize a target");
         check(hold_current(c,at,newer,&stale) && !stale,
             "fresh reader can use the independently published newer frame");
-        fixture::now=1195;
+        fixture::now=1261;
         check(!hold_current(c,at,reader_frame,&stale) && !stale && !held_command(),
             "expired hold cancels even when reader is stale");
     }

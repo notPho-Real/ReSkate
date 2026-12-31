@@ -1812,10 +1812,32 @@ struct CrouchTaken {
     // From the setup, the release or the last step that showed it. No jump came
     // without it, so the press then ends: a pop much later is not wanted.
     static constexpr std::uint64_t limit_ms=450;
-    bool readable{};
+    // Five steps of 33 ms give a weaker Ollie, whose launch the game itself ends
+    // 0.27 s after the takeoff; six give the full one (60 recorded jumps with A
+    // held about 0.2 s, half of them weak). A crouch let go just short of that
+    // gets the rest. A quick tap keeps its low hop.
+    static constexpr float full_seconds=.19f,near_seconds=.125f;
+    bool readable{},near_full{};
     unsigned steps{};
+    float seconds{};
     std::uint64_t since{},flicked_at{};
 } crouch_taken;
+// The board's own height, for the time an Ollie has left.
+struct OwnAir {
+    bool ground_known{},known{};
+    float ground{},height{},rise{};
+} own_air_height;
+// The game's flick in the air turns the board within about 0.65 s of the press.
+// AC329 pack5 and AC331 pack8 had 0.59 s left and fell. Below the ground it left
+// the board is on a longer way down, whose end is not known here.
+bool air_flick_lands() noexcept {
+    constexpr float needed=.7f,gravity=9.81f,below=-.3f;
+    const auto& air=own_air_height;
+    if(!air.ground_known || !air.known)return true;
+    const float above=air.height-air.ground;
+    if(above<below)return true;
+    return air.rise+std::sqrt(std::max(0.f,air.rise*air.rise+2*gravity*above))>=needed*gravity;
+}
 struct PendingDecision {
     bool active{},acknowledged{},release_delivered{};
     std::uint32_t controls{};
@@ -1979,7 +2001,12 @@ bool crouch_awaited(bool pushing) noexcept {
     if(!jumps_wait() || progress.gesture.native_id!=1 || gesture_origin.rail_family || balance_handoff || !crouch_taken.readable ||
        captured_binding.contacts!=0xc000u)return false;
     if(pushing)crouch_taken.since=physical_at;
-    return crouch_taken.steps<CrouchTaken::enough;
+    if(crouch_taken.steps<CrouchTaken::enough)return true;
+    // Only while the game still shows the crouch: at the end of a ramp it goes at once.
+    if(!program->definition.press_wait->launch_ms)return false;
+    if(progress.gesture.release_sequence && !crouch_taken.near_full)
+        crouch_taken.near_full=crouch_taken.seconds>=CrouchTaken::near_seconds;
+    return crouch_taken.near_full && crouch_taken.seconds<CrouchTaken::full_seconds;
 }
 // The rail has run out from under a jump set up on it. The game still pops
 // while the board rolls off its end, for about 100 ms: AC282 let the stick go
@@ -2590,7 +2617,7 @@ struct DoubleTap {
 } double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
-    steer_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};late_origins={};pushed_jump={};
+    steer_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -2905,6 +2932,11 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     if(physical && *physical->state!=current.state)physical.reset();
     if(balance)balance->observe(current,balance_motion(observation,physical));
     if(program->definition.observe_motion)interval.motion=board_motion(physical);
+    own_air_height.known=interval.motion.root_known;
+    if(interval.motion.root_known) {
+        own_air_height.height=interval.motion.root_position[1];own_air_height.rise=interval.motion.velocity[1];
+        if(!current.airborne) {own_air_height.ground=own_air_height.height;own_air_height.ground_known=true;}
+    }
 #if defined(DINGOSDK_DEV_TOOLS)
     if(physical && interval.motion.root_known)interval.rates=physical->rates;
     if(interval.motion.root_known && current.state==201)
@@ -2972,6 +3004,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         crouch_taken.readable=observation.sample.valid;
         const bool taken=observation.sample.valid && (observation.sample.words[native::crouch_taken_word]&native::crouch_taken);
         crouch_taken.steps=gesture_setup_delivered && taken?crouch_taken.steps+1:0;
+        crouch_taken.seconds=crouch_taken.steps?crouch_taken.seconds+observation.seconds:0;
         if(crouch_taken.steps)crouch_taken.since=std::max(crouch_taken.since,current.sampled_at);
     }
     if(push_transition.pending()) {
@@ -6559,6 +6592,8 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
         program->definition.press_wait && program->definition.press_wait->launch_ms &&
         now>=progress.gesture.released_at+program->definition.press_wait->launch_ms;
     const bool launch_over=dropped_air || (free_air && (!retired_air || hold_over || !actor::launching(rider)));
+    // A flip that would still be turning at the landing is left out: a plain Ollie.
+    if(dropped_air && !guided_air && !air_flick_lands())return;
     if((guided_air || launch_over) && !rail_tail) {
         (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         return;
@@ -6837,7 +6872,8 @@ void answer_launch_flip(const skater_control::Frame& current,std::uint64_t now) 
     if(!current.valid || now-launch_flip.asked_at<LaunchFlip::answer_ms)return;
     const auto flip=std::exchange(launch_flip,{});
     actor::cancel(ticket);ticket=0;air_flip=rail_exit={};cancel_repeat();
-    (void)start_air_recipe(flip.id,flip.nollie,flip.press,current,flip.conflicts);
+    if(guided_flight(current) || air_flick_lands())
+        (void)start_air_recipe(flip.id,flip.nollie,flip.press,current,flip.conflicts);
 }
 void retry_presses(const Poll& poll) noexcept {
     if(!program->definition.press_wait)return;

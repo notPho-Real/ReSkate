@@ -19,6 +19,47 @@ NativeInputFrame next(const WallplantCommand& c,std::uint64_t at,std::uint32_t s
     if(state!=c.native.state)++f.action_generation;
     return f;
 }
+void relaunch_steps() {
+    const auto c=command();WallplantHoldContinuity hold;auto tracked=c;NativeRequestSample sample{};sample.valid=true;
+    NativeInputState reverse_tracker;sample.state=201;sample.crouch_mode=2;
+    tracked.native=reverse_tracker.observe(1000,c.native.owner,sample,{true,-1,0x1234},false,1.f/30);
+    check(hold.begin(tracked,1000),"real tracker reverse-state setup");
+    sample.state=200;
+    // AC331 pack7: the board had just come through a one-sided wall from behind, and the game went back to
+    // its launch state for two steps in the same flight, 191 ms into the hold. The plant was dropped one step before its bounce.
+    const auto relaunch=reverse_tracker.observe(1033,c.native.owner,sample,{true,-1,0x1234},false,1.f/30);
+    check(hold.observe(relaunch,1033),"the game's own launch state in the same flight keeps the hold");
+    check(hold.observe(reverse_tracker.observe(1066,c.native.owner,sample,{true,-1,0x1234},false,1.f/30),1066),
+        "for as long as it lasts");
+    sample.state=201;
+    check(hold.observe(reverse_tracker.observe(1099,c.native.owner,sample,{true,-1,0x1234},false,1.f/30),1099),
+        "and back in the air");
+    sample.state=200;
+    check(!hold.observe(reverse_tracker.observe(1132,c.native.owner,sample,{true,-1,0x1234},false,1.f/30),1132),
+        "once for each hold");
+}
+void relaunch_faults() {
+    const auto c=command();WallplantHoldContinuity hold;
+    for(unsigned fault=0;fault<4;++fault) {
+        auto o=c;o.native.flip_known=true;o.native.flip_id=-1;
+        check(hold.begin(o,1000),"relaunch fault setup");
+        auto f=next(o,1033,200);
+        if(fault==0)++f.airborne_episode;
+        if(fault==1)++f.air_departure;
+        if(fault==2)++f.action_generation;
+        if(fault==3)f.flip_id=2;
+        check(!hold.observe(f,1033),"another flight or a trick is not that launch state");
+    }
+}
+void late_steps() {
+    const auto c=command();WallplantHoldContinuity hold;
+    // The steps of AC331 pack3 and pack7, and what a step 9 ms late did: nothing was let go at all.
+    for(const std::uint64_t due:{165u,179u,191u,194u,195u,203u,234u}) {
+        check(hold.begin(c,1000),"recorded cadence setup");
+        for(std::uint64_t at=1033;at<1160;at+=33)check(hold.observe(next(c,at,201),at),"held");
+        check(hold.observe(next(c,1000+due,201),1000+due) && hold.release_due(1000+due),"the first step after the hold lets go");
+    }
+}
 }
 int main() {
     const auto c=command();WallplantHoldContinuity hold;
@@ -32,10 +73,10 @@ int main() {
     auto later=next(c,1159,100);
     check(hold.observe(later,1159),"fresh native ground observation maintains contact hold");
     check(hold.release_due(1160)&&hold.target_active(1160),"due release retains target until the body callback consumes it");
-    check(hold.target_expiry()==1194 && hold.target_active(1185),"185ms release keeps the final original motion callback anchored");
-    check(hold.target_active(1194)&&!hold.target_active(1195),"target uses only the existing native dispatch grace");
-    check(hold.release_due(1194)&&!hold.release_due(1195),"only one original30Hz step of dispatch grace");
-    check(!hold.observe(next(c,1195,100),1195)&&!hold.active(),"late callback cancels instead of late release");
+    check(hold.target_expiry()==1260 && hold.target_active(1185),"185ms release keeps the final original motion callback anchored");
+    check(hold.target_active(1260)&&!hold.target_active(1261),"target lasts as long as a late release may take");
+    check(hold.release_due(1195)&&hold.release_due(1260)&&!hold.release_due(1261),"a step that comes late still lets go");
+    check(!hold.observe(next(c,1261,100),1261)&&!hold.active(),"a stall cancels instead of a late release");
     check(hold.begin(c,1000),"new phase independent of previous cancellation");
     check(hold.observe(ground,1033),"ground handoff re-established");
     auto resumed=next(c,1066,200);++resumed.airborne_episode;++resumed.air_departure;++resumed.action_generation;
@@ -103,7 +144,7 @@ int main() {
     check(!bridge.target_active(1190)&&!bridge.release_due(1190),"combo copy never grants physical target or repeated release");
     check(bridge.observe(next(c,1224,100),1224),"combo grace measured from actual release, not original deadline");
     check(!bridge.observe(next(c,1225,100),1225),"combo grace expires after one original step");
-    check(hold.release_due(1190)&&!hold.release_due(1195),"copy bridge cannot alter physical expiry");
+    check(hold.release_due(1190)&&hold.release_due(1260)&&!hold.release_due(1261),"copy bridge cannot alter physical expiry");
     check(hold.begin(c,1000)&&hold.observe(ground,1033)&&hold.observe(resumed,1066),"resumed phase setup");
     check(!hold.release_bridge(1160),"already resumed AIR cannot leave a later ground-preservation receipt");
     NativeInputState tracker;
@@ -132,12 +173,7 @@ int main() {
         check(!hold.observe(actual,1033),"real tracker simultaneous state and competing selection cannot hide in single generation increment");
         sample.words[0]=0;
     }
-    NativeInputState reverse_tracker;sample.state=201;sample.crouch_mode=2;
-    tracked.native=reverse_tracker.observe(1000,c.native.owner,sample,{true,-1,0x1234},false,1.f/30);
-    check(hold.begin(tracked,1000),"real tracker reverse-state setup");
-    sample.state=200;
-    check(!hold.observe(reverse_tracker.observe(1033,c.native.owner,sample,{true,-1,0x1234},false,1.f/30),1033),
-        "same-flight201 to200 is not the original contact reconstruction");
+    relaunch_steps();relaunch_faults();late_steps();
     auto anchored=c;anchored.anchor_verified=true;anchored.anchor={0,0,0};
     check(wallplant_hold_anchor_current(anchored,{.90f,0,0}),"entry root accepts the longest adjustment");
     check(!wallplant_hold_anchor_current(anchored,{.90001f,0,0}),"entry root rejects stale farther anchor before brake");
@@ -163,7 +199,7 @@ int main() {
         selected.hold_duration_ms=1001;
         check(!owned.begin(selected,1000),"unbounded command duration never starts physical hold");
         const auto grace=static_cast<std::uint64_t>(std::ceil(receipt.native.physics_seconds*1000.0));
-        check(generic.target_expiry()==1000+duration+grace,"original cadence determines dispatch grace");
+        check(generic.target_expiry()==1000+duration+generic.late_ms && generic.late_ms>=grace,"a late step is waited for at any cadence");
         // Renew observation, never the fixed deadline, throughout a longer hold.
         auto frame=receipt.native;
         for(std::uint64_t offset=25;offset<=duration;offset+=25) {

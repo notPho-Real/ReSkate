@@ -15,16 +15,20 @@ struct ContactHoldReceipt {
 class ContactHoldContinuity {
 public:
     static constexpr std::uint64_t observation_lease_ms=150;
+    // The hold ends at the first physics step after its deadline. Steps are 25 to 55 ms apart
+    // on the Deck, not 33: with one step's grace a late one found the hold expired, and nothing
+    // let the rider go (an estimated 1 in 10). This only bounds a stall, it never delays a release.
+    static constexpr std::uint64_t late_ms=100;
     bool active() const noexcept { return static_cast<bool>(command_); }
     const ContactHoldReceipt& command() const noexcept { return command_; }
     std::uint64_t started_at() const noexcept { return started_; }
     std::uint64_t deadline() const noexcept { return deadline_; }
-    std::uint64_t target_expiry() const noexcept { return active() && !bridge_until_ ? deadline_+grace_ : 0; }
+    std::uint64_t target_expiry() const noexcept { return active() && !bridge_until_ ? deadline_+late_ms : 0; }
     const char* reason() const noexcept { return reason_; }
     // A reader may lose a race with the original physics publisher. This is
     // not permission to write: leave the newer hold untouched and defer.
     bool stale_query(const Frame& frame,std::uint64_t now) const noexcept {
-        return active() && now>=last_now_ && now<=deadline_+grace_ &&
+        return active() && now>=last_now_ && now<=deadline_+late_ms &&
             frame.valid && frame.owner==last_.owner && frame.owner_generation==last_.owner_generation &&
             !frame.rail_family && (frame.state==100 || frame.state==200 || frame.state==201) &&
             now>=frame.sampled_at && now-frame.sampled_at<=observation_lease_ms &&
@@ -32,7 +36,7 @@ public:
     }
     void cancel(const char* reason="cancel") noexcept {
         command_={};last_={};started_=deadline_=grace_=last_now_=bridge_until_=0;
-        contact_=resumed_=settled_=false;reason_=reason;
+        contact_=resumed_=settled_=relaunched_=false;reason_=reason;
     }
     bool begin(const ContactHoldReceipt& command,std::uint64_t now,std::uint64_t duration_ms) noexcept {
         cancel();
@@ -51,7 +55,7 @@ public:
     }
     bool observe(const Frame& frame,std::uint64_t now) noexcept {
         if(!active())return false;
-        if(now<last_now_ || now>(bridge_until_?bridge_until_:deadline_+grace_) || now<frame.sampled_at ||
+        if(now<last_now_ || now>(bridge_until_?bridge_until_:deadline_+late_ms) || now<frame.sampled_at ||
            now-frame.sampled_at>observation_lease_ms) {
             cancel("clock_or_expiry");return false;
         }
@@ -66,7 +70,10 @@ public:
         // even for the original contact reconstruction. Preserve exactly
         // that increment; a new stance or selected trick is a different owner.
         const bool state_changed=frame.state!=last_.state;
-        const bool forward_state=!state_changed || (last_.state==201 && frame.state==100 && !resumed_) ||
+        // The game can go back to its launch state for
+        // two steps, still in the same flight (AC331 pack7). The joint holds the rider all the same.
+        const bool relaunch=last_.state==201 && frame.state==200 && !contact_ && !relaunched_;
+        const bool forward_state=!state_changed || relaunch || (last_.state==201 && frame.state==100 && !resumed_) ||
             (last_.state==100 && (frame.state==200 || frame.state==201)) ||
             (last_.state==200 && frame.state==201);
         // Two steps after an Ollie's own launch ends, the game shows flip 0 for one step and
@@ -104,18 +111,20 @@ public:
                 cancel("flight_changed");return false;
             } else reason_="air_hold";
         } else {cancel("native_state");return false;}
-        settled_=settled_ || settling;
+        settled_=settled_ || settling;relaunched_=relaunched_ || relaunch;
         last_=frame;last_now_=now;return true;
     }
-    bool release_due(std::uint64_t now) const noexcept {
-        return active() && !bridge_until_ && now>=last_now_ && now>=deadline_ && now<=deadline_+grace_;
+    // The hold has run its time and nothing has ended it.
+    bool elapsed(std::uint64_t now) const noexcept {
+        return active() && !bridge_until_ && now>=last_now_ && now>=deadline_;
     }
+    bool release_due(std::uint64_t now) const noexcept {return elapsed(now) && now<=deadline_+late_ms;}
     bool target_active(std::uint64_t now) const noexcept {
         // The release runs after the original motion callback. Keep its target
-        // through that callback, including the existing one-step dispatch
-        // grace, until the release consumes this receipt. Dropping it at the
+        // through that callback, however late its step is,
+        // until the release consumes this receipt. Dropping it at the
         // deadline lets ground motion return before the body launch.
-        return active() && !bridge_until_ && now>=last_now_ && now<=deadline_+grace_;
+        return active() && !bridge_until_ && now>=last_now_ && now<=deadline_+late_ms;
     }
     // Apply only to a copy after the actual release write. It grants one
     // original physics interval for an already observed contact100 to
@@ -129,7 +138,7 @@ private:
     ContactHoldReceipt command_{};
     Frame last_{};
     std::uint64_t started_{},deadline_{},grace_{},last_now_{},bridge_until_{};
-    bool contact_{},resumed_{},settled_{};
+    bool contact_{},resumed_{},settled_{},relaunched_{};
     const char* reason_{"empty"};
 };
 // A release from the observed contact state may be followed by the

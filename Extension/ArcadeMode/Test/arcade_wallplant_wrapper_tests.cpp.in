@@ -659,12 +659,12 @@ void reset(){
  arcade_mode::wallplant_runtime::held=fixture_hold.command;
 }
 void run(){
- reset();clock_ms=294;wallplant_cleanup_physical_drive();
- check(drive.stops==0&&fixture_hold.command,"qualified command retains joint through the existing one-step release grace");
+ reset();clock_ms=360;wallplant_cleanup_physical_drive();
+ check(drive.stops==0&&fixture_hold.command,"qualified command retains joint for as long as a late release may take");
  for(unsigned fault=0;fault<8;++fault){
   reset();
   switch(fault){
-   case 0:clock_ms=295;break;case 1:clock_ms=99;break;
+   case 0:clock_ms=361;break;case 1:clock_ms=99;break;
    case 2:arcade_mode::wallplant_runtime::held={};break;
    case 3:++arcade_mode::wallplant_runtime::held.contact;break;
    case 4:owner_present=false;break;case 5:++fixture_owner.core;break;
@@ -1254,6 +1254,7 @@ void run(){
   wallplant_prepare_board_drive(2,caller);
   check(copies==0&&board_target==untouched&&physical_drive_updates==0,"foreign, inactive, stale, torn or unsafe drive preparation cannot mutate either target");
   check(noclip_rig_drive(2)&&drives==1,"refused drive requests still call the original once");
+  if(fault==3)check(cancelled.empty(),"the launch state keeps its own drive target and the hold goes on");
  }
  prepare_drive();fail_physical_drive=true;
  const auto failed_drive_original=board_target;

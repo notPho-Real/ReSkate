@@ -952,10 +952,9 @@ void wallplant_cleanup_physical_drive() noexcept {
     if(hold.command) {
         const auto seconds=hold.command.native.physics_seconds;
         const bool step_valid=std::isfinite(seconds) && seconds>0 && seconds<=.1f;
-        const auto grace=step_valid?static_cast<std::uint64_t>(std::ceil(seconds*1000.0)):0;
         if(!held || held.input_sequence!=hold.command.input_sequence || held.contact!=hold.command.contact ||
            !step_valid || now<hold.started ||
-           now-hold.started>hold.command.hold_duration_ms+grace) {
+           now-hold.started>hold.command.hold_duration_ms+arcade_mode::WallplantHoldContinuity::late_ms) {
             wallplant_hold_cancel("drive_expired_or_withdrawn",now);return;
         }
         NoBailSkater owner{};
@@ -4427,6 +4426,9 @@ void wallplant_prepare_board_drive(std::uintptr_t rig,std::uintptr_t caller) noe
         source_require(reader.pointer(rig)==held.native.owner.context,"board_drive_context");
         const auto selected=reader.value<std::uint32_t>(held.native.owner.context,
             game::build::v20260929::arcade_native_probe::selected_state);
+        // The launch state publishes a drive of its own, as wallplant_prepared_target knows. The
+        // joint still holds the board, and the release handles that state.
+        if(selected==200)return;
         source_require(selected==100 || selected==201,"board_drive_state");
         const auto orientation=wallplant_orientation_snapshot(held.native.owner,reader);
         const auto matrix=[&](std::uintptr_t base,std::uintptr_t offset) {
@@ -4527,14 +4529,13 @@ void observe_arcade_wallplant_native_response(std::uintptr_t rig,bool wipeout,
     const auto& hold=released?observation.release:wallplant_physical_hold();
     if(!hold.command || hold.owner.rig!=rig)return;
     const auto now=GetTickCount64();
-    const auto grace=static_cast<std::uint64_t>(std::ceil(hold.command.native.physics_seconds*1000.0));
     if(released) {
         if(!observation.remaining || now<observation.at ||
            now-observation.at>arcade_mode::WallplantHoldContinuity::duration_ms) {
             observation={};wallplant_observed_release_core.store(0,std::memory_order_release);return;
         }
         if(stage==2)--observation.remaining;
-    } else if(now<hold.started || now-hold.started>hold.command.hold_duration_ms+grace)return;
+    } else if(now<hold.started || now-hold.started>hold.command.hold_duration_ms+arcade_mode::WallplantHoldContinuity::late_ms)return;
     try {
         NoBailSkater owner{};
         if(!no_bail_skater(owner) || owner!=hold.owner)return;

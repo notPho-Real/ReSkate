@@ -819,7 +819,9 @@ void finish_hold(const WallplantCommand& command,bool released,std::uint64_t now
     now=GetTickCount64();
     if(!hold.active() || !same_command(command,hold.command(),true))return;
     if(external_owner.load(std::memory_order_relaxed))external_finished=now;
-    released=released && hold.release_due(now);
+    // The caller's hold was current when it wrote the bounce. The clock has moved on since, and a
+    // bounce that happened keeps its name and points (AC331 pack3 lost them by 1 ms).
+    released=released && hold.elapsed(now);
     if(released){receipt=hold.command();combo_bridge=hold;(void)combo_bridge.release_bridge(now);}
     hold_stop=hold.command();hold.cancel(released?"released":"cancelled");hold_play={};held_hit={};
     if(!released)return;
