@@ -1576,13 +1576,31 @@ struct PushTransition {
             !push_conflict(pad) && pad==captured.pad && !pad.left_x && pad.left_y>=13000 &&
             captured.controls.available && (captured.controls.stick_buttons&1u) && actor::permits_gesture(session,rider);
     }
+    static bool blank(const control_observer::ControlFrames& seen) noexcept {
+        using C=skater_control::Correlation;
+        return !seen.live.state && !(seen.live.words[1]&0xc000u) && seen.live.crouch_mode==1 &&
+            !(seen.live.words[0]&0x60u) && seen.correlation.mismatches==
+                (C::state_changed|C::contacts_changed|(seen.binding.stance_and_push?C::stance_changed:0u));
+    }
+    // A script tick that lands on a blank reads nothing about the rider. It
+    // keeps the X that the last poll delivered, under its original deadline.
+    // The next poll still judges the live state before it delivers another.
+    bool unread(const control_observer::ControlFrames& seen) const noexcept {
+        const auto& f=seen.binding;
+        return masked && !waiting && pause==Pause::none && captured.push_permitted &&
+            push_delivered_at==captured.at && seen.checked_at-captured.at<input::PadOutputs::lifetime_ms &&
+            !push_conflict(captured.pad) && !push_stick_released(captured.pad) &&
+            seen.live.valid && blank(seen) && f.valid && f==captured.origin && f==captured_binding &&
+            f==seen.correlation.observed && f.state==100 && f.mode==1 && !f.airborne && !f.rail_family &&
+            f.sampled_at<=seen.checked_at && seen.checked_at-f.sampled_at<input::PadOutputs::lifetime_ms &&
+            actor::permits_gesture(session,rider);
+    }
     bool suspend(const control_observer::ControlFrames& seen,const input::PadOutput& pad,
                  std::uint64_t now) const noexcept {
         using C=skater_control::Correlation;
         const auto& f=seen.binding;
         const auto wheels=seen.live.words[1]&0xc000u;
-        const bool blank_read=!seen.live.state && !wheels &&
-            seen.correlation.mismatches==(C::state_changed|C::contacts_changed|(f.stance_and_push?C::stance_changed:0u));
+        const bool blank_read=blank(seen);
         // AC159 run2 8139. A single live push-bit loss can precede an
         // unchanged full-support push publication. Both observed contact
         // samples must independently qualify, with the same rearm proof as
@@ -1698,7 +1716,7 @@ struct PushTransition {
     bool retaining(const control_observer::ControlFrames& seen,std::uint64_t now) const noexcept {
         if(!push_until || !push_delivered || !captured.known || now<captured.at ||
            now>=push_until || seen.checked_at<now || seen.checked_at>=push_until)return false;
-        if(!seen.action.valid)return continuous(seen,captured.pad,now,true);
+        if(!seen.action.valid)return continuous(seen,captured.pad,now,true) || unread(seen);
         // The first matching physics step can precede the next pad poll.
         // Its publication does not make the earlier capture actionable.
         return waiting && !captured.origin.valid && confirmed(seen.action);
@@ -3241,11 +3259,14 @@ bool same_air_motion(const skater_control::Frame& before,const skater_control::F
         before.selection_object==after.selection_object && after.physics_step>=before.physics_step &&
         after.sampled_at>=before.sampled_at;
 }
-// A guided transfer may also start under a flip of ours. The launch's own pop is
-// left to finish by itself.
+// The launch's own pop is left to finish by itself before the guide steers: it
+// lasts 180 ms. The quick jump a tap gives on a rail (31) stays selected for 440
+// to 770 ms, most of a drop (AC322), so the guide works under it as under a flip.
+bool launch_pop(std::int32_t id) noexcept {return id==1 || id==16;}
+// A guided transfer may also start under a flip of ours.
 bool guided_air(const skater_control::Frame& value) noexcept {
     return value.valid && value.airborne && value.state==201 && !value.contacts && value.mode<=2 &&
-        !value.rail_family && value.flip_known && !skater_control::rail_pop_jump(value.flip_id);
+        !value.rail_family && value.flip_known && !launch_pop(value.flip_id);
 }
 // The press began this flight, or came on the ground just before it. A board
 // caught in the air starts its flight from the walking state.
@@ -3959,7 +3980,7 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
         if(spin!=0)spin_used=true;
         if(trace){trace->spin=spin;trace->spun=spin_used;}
         const bool flipping=current.flip_id!=-1;
-        if(flipping && skater_control::rail_pop_jump(current.flip_id))return false;
+        if(flipping && launch_pop(current.flip_id))return false;
         if(trace){trace->flip=flipping;trace->grab=guided_grab(now);}
         if(const auto reason=motion_authority_refusal(pitch_request.binding,0,current,owner,now,
                MotionCheck::guided_transfer,reserved_turn.sequence)) {

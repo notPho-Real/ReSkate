@@ -3675,6 +3675,29 @@ void air_motion_cases() {
             check(!program::queue_air_motion("flight",next,162).empty(),"a fourth is not");
         }
     }
+    // AC322: leaving a rail, the game's own jump stays selected in the air. Ollie (1)
+    // clears 180 ms after the rail, the quick one (31) only after 440 to 770 ms.
+    // RT in between must start the guide: five steps later the plugin gives up.
+    std::string late_start;
+    for(const int jump:{1,31}) {
+        auto request=prepare();
+        request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
+        request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
+        request.redirect_clear=true;request.limits={.05f,.00001f,1.5f,.25f};
+        const auto press=program::press("flight",17,request.sequence,false,120);
+        check(press.has_value(),"rail exit fixture has its press");if(!press)continue;
+        std::string why="not asked";unsigned steps=0;
+        for(std::uint64_t left=60;left<=230 && !why.empty();left+=34,++steps) {
+            fixture::observed.flip_id=left<(jump==1?180u:440u)?jump:-1;
+            fixture::step(120+left);program::observe(0,trigger,121+left,true);
+            request.step=fixture::observed.physics_step;request.valid_until=120+left+100;
+            why=program::queue_air_motion("flight",request,121+left);
+        }
+        std::cout<<"rail exit jump "<<jump<<": "<<(why.empty()?"started":why)<<" after "<<steps<<" steps\n";
+        if(!why.empty())late_start=why;
+        fixture::observed.flip_id=-1;
+    }
+    check(late_start.empty(),"RT after a rail starts the guide under the jump that left it");
     // RT on the way up the ramp, and RT under a flip that is already playing.
     // Cases 2, 14 and 15 press on foot, where every other control is kept from the board.
     for(unsigned fault=0;fault<16;++fault) {
@@ -3949,7 +3972,7 @@ void air_motion_cases() {
     // A guided transfer owns every step of its flight. Later presses are
     // tricks or the landing Revert. Contact or another rider always ends it.
     // A flip turns the board on top; only the launch's own pop is waited for.
-    for(const float leaned:{0.f,.1305f,.25f})for(unsigned fault=0;fault<17;++fault) {
+    for(const float leaned:{0.f,.1305f,.25f})for(unsigned fault=0;fault<19;++fault) {
         auto request=prepare();air_writer_calls=0;air_writer_fault=0;
         request.face={{45.8f,53,68.4f},{.6f,0,.8f},{1,2,3},{}};
         request.face.owner.value=8;request.face.lip=true;request.face.guide.on=true;
@@ -3979,6 +4002,8 @@ void air_motion_cases() {
         if(fault==5){program::observe(0,neutral,now,true);program::observe(0,trigger,now+1,true);}
         if(fault==6)fixture::observed.flip_id=1;
         if(fault==14)fixture::observed.flip_id=2;
+        if(fault==17)fixture::observed.flip_id=31;
+        if(fault==18)fixture::observed.flip_id=16;
         if(fault==7){fixture::observed.contacts=0x4000;}
         if(fault==8)++fixture::observed.owner_generation;
         if(fault==9)++fixture::observed.airborne_episode;
@@ -3989,8 +4014,8 @@ void air_motion_cases() {
         if(fault==13 || fault==15 || fault==16){
             now=fault==13?125+dingosdk::transfer_guide::longest_flight_ms:fault==15?2600:4000;fixture::step(now);program::observe(0,trigger,now,true);}
         const bool drove=step(now+2);
-        const bool continues=fault==0 || fault==4 || fault==5 || fault==14 || fault==15 || fault==16;
-        const bool suspended=fault==6 || fault==11;
+        const bool continues=fault==0 || fault==4 || fault==5 || fault==14 || fault==15 || fault==16 || fault==17;
+        const bool suspended=fault==6 || fault==11 || fault==18;
         check(drove==continues,"only an uninterrupted flight keeps its guide");
         check(program::landing_pitch_armed(5)==(continues || suspended),"a trick suspends, a landing ends");
         fixture::gesture_permitted=true;
@@ -9936,6 +9961,60 @@ int main(){
         }
         check(!emit_push(),"neither refusal nor hold witness extends the old deadline");
         fixture::gesture_permitted=true;program::cancel_all();fixture::diagnostic_active=false;
+    }
+    // AC321 to AC324. The live state reads as blank for under a millisecond
+    // several times a second. A script tick that landed on one let go of X until
+    // the next tick, 28 ms later, and the push that followed came out weak.
+    for(const unsigned pushing:{0u,0x40u})for(unsigned tick=0;tick<3;++tick)for(unsigned fault=0;fault<9;++fault) {
+        setup_ground();
+        auto& track=fixture::observed;
+        track.stance_and_push=pushing;fixture::step(219900);
+        fixture::diagnostic_active=true;
+        const auto rolling=decltype(fixture::diagnostic_sample){true,100,1,{pushing,0xc000}};
+        fixture::diagnostic_sample=rolling;fixture::diagnostic_clock=219900;
+        auto guarded=launch;guarded.stick_push=true;
+        check(program::configure("test",guarded,219900).empty(),"held push configures");
+        program::observe(0,up,219900,true);
+        auto pad=up;pad.left_y=31998;
+        const auto poll=[&](std::uint64_t at){fixture::diagnostic_clock=at;program::observe(0,pad,at,true);};
+        const auto emit=[&](){auto packet=pad;program::mask(0,packet);return (packet.buttons&0x4000u)!=0;};
+        const auto renew=[&](std::uint64_t at){fixture::diagnostic_clock=at;return program::hold("test",program::Hold::push,true,at).empty();};
+        poll(219901);
+        check(renew(219901) && emit(),"the held push is out");
+        poll(219905);check(emit(),"and still out a poll later");
+        // The blank: at the script's read, at its renewal, or at both.
+        fixture::diagnostic_clock=219906;
+        auto& live=fixture::diagnostic_sample;
+        live.state=0;live.words={0,0};
+        if(fault==1)live.words[1]=0x4000;              // one truck really is up
+        if(fault==2)live.state=201;                    // a real jump
+        if(fault==3)live.crouch_mode=2;                // a real crouch
+        if(fault==4)++track.owner_generation;          // another skater
+        if(fault==5)fixture::gesture_permitted=false;
+        bool kept=true;
+        if(tick!=1) {
+            const auto read=program::press("test",12,0,false,219906);
+            kept=read && read->push_lease_owner==track.owner_generation;
+            check(!read || (!read->current.valid),"a blank is never an action");
+            if(!kept)program::hold("test",program::Hold::push,false,219906); // What the script does then.
+        }
+        if(tick!=0)check(!renew(219906),"a blank renews nothing");
+        if(fault==6)program::hold("test",program::Hold::push,false,219906);
+        fixture::diagnostic_sample=rolling;fixture::gesture_permitted=true;
+        if(fault==7)pad.left_y=0;
+        if(fault==4) {program::cancel_all();fixture::diagnostic_active=false;continue;}
+        poll(219909);
+        const bool out=emit();
+        const bool holds=fault==0 || fault==8;
+        if(tick!=1 && fault<6)check(kept==holds,"only a blank keeps the read's lease");
+        check(out==holds,holds?"X stays down across a blank script tick":"anything real still lets go of X");
+        if(fault==8) {
+            // The lease was not made longer: the renewal at 219901 still ends it.
+            fixture::step(219999);poll(219999);emit();
+            fixture::step(220002);poll(220002);
+            check(!emit(),"a blank never extends the push");
+        }
+        program::cancel_all();fixture::diagnostic_active=false;
     }
     setup_ground();
     check(program::configure("test",launch,220000).empty(),"native push uses the same existing output reservation");
