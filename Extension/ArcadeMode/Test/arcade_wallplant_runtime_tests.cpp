@@ -326,7 +326,7 @@ void motion_admission_checks() {
 }
 void prepared_owner_checks() {
     using namespace dingosdk;
-    for(unsigned fault=0;fault<16;++fault) {
+    for(unsigned fault=0;fault<23;++fault) {
         setup();cancel();in_flight={};candidate={};pending={};raw={};
         fixture::geometry_mode=fixture::motion_geometry=true;fixture::clearance_policy=false;
         fixture::rejected_shape=0;fixture::changed_adjacent_owner=false;
@@ -363,6 +363,16 @@ void prepared_owner_checks() {
         prepared.geometry.anchor.target=prepared.measured.root;prepared.geometry.clearance=2;
         prepared.response=body_motion::horizontal_response(req.response,wall.query_normal,
             prepared.measured.velocity,prepared.measured.velocity,false);
+        prepared.approach=prepared.measured.velocity;
+        // The wall was touched a step ago: the recorded approach stands in for
+        // the speed it took. Only the exact recorded one may.
+        if(fault>=18) {
+            prepared.touched=true;prepared.input.approach={{},prepared.approach,1.f/30.f,f.physics_step};
+            prepared.measured.velocity={.8f,-2,0};
+            if(fault==19)prepared.touched=false;
+            if(fault==20)prepared.input.approach.velocity[0]=-11;
+            if(fault==21)prepared.input.approach.step=0;
+        }
         if(fault==1)++req.input.binding.epoch;
         if(fault==2)fixture::now=1035;
         if(fault==3)fixture::hit_current=false;
@@ -370,6 +380,12 @@ void prepared_owner_checks() {
         if(fault==5)prepared.input.frame.airborne_started_known=false;
         if(fault==6)prepared.started_at=1001;
         if(fault==7)prepared.input.pressed_at=989;
+        // Pressed as far ahead of the wall as the request allows, and one more.
+        if(fault==16 || fault==17) {
+            prepared.input.frame.airborne_started_at=400;prepared.context.native=skater_control::ControlObservation::from_frame(prepared.input.frame);
+            wall.context=floor.context=prepared.context;
+            prepared.input.pressed_at=fault==16?550:549;
+        }
         if(fault==8)++floor.world_owner.generation;
         if(fault==9)++wall.world_owner.generation;
         if(fault==10)permitted=true;
@@ -377,15 +393,15 @@ void prepared_owner_checks() {
         if(fault==12)prepared.geometry.anchor.valid=false;
         if(fault==13)floor.queried_at=1001;
         const auto token=adopt_prepared(prepared,req);
-        check(bool(token)==(fault==0 || fault>=14),"only authenticated unexpired preparation acquires the existing hold runtime");
+        check(bool(token)==(fault==0 || (fault>=14 && fault<17) || fault==18 || fault==22),"only authenticated unexpired preparation acquires the existing hold runtime");
         if(token) {
             const auto probe=writer_probe();
             check(probe.motion==token && probe.input==20 && !probe.raw,
                 "adoption retains original input and motion identity without inventing a collision");
             check(!adopt_prepared(prepared,req),"preparation cannot be replayed while its motion scope is active");
-            auto velocity=prepared.measured.velocity;if(fault==14)velocity={12,-2,0};
+            auto velocity=prepared.measured.velocity;if(fault==14 || fault==22)velocity={12,-2,0};
             const auto command=consume(fixture::now,f,velocity,20);
-            check(bool(command)==(fault!=14),"outward actual body velocity cannot reuse a prepared inward response");
+            check(bool(command)==(fault!=14 && fault!=22),"outward actual body velocity cannot reuse a prepared inward response");
             if(command) {
                 check(command.hold_duration_ms==160 && command.before==velocity &&
                     std::abs(command.after[0]-6.285f)<.0001f && std::abs(command.after[1]-12.7f)<.0001f,

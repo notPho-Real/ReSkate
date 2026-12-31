@@ -3975,6 +3975,9 @@ control_program::PreparedMotionResult apply_prepared_contact(
        arcade_mode::NativeInputOwner{owner.base,owner.entity,owner.core,owner.context,owner.rig}!=execution.frame.owner ||
        owner.rig!=rig ||
        !control_observer::add_listener(observe_prepared_contact))return Result::refused;
+    // A touch may still be with the game. Nothing has been written, so the same
+    // press looks again once it has been dealt with.
+    if(!native_contacts::motion_uncontested(owner))return Result::waiting;
     const auto token=arcade_mode::wallplant_runtime::adopt_prepared(prepared,request);
     if(!token)return Result::refused;
     struct End {

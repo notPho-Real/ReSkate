@@ -3624,7 +3624,8 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
        original.press.at-original.press.origin.sampled_at>150 ||
        now<original.press.at || request.valid_until<original.press.at ||
        request.valid_until-original.press.at>
-           (request.face.steered()?transfer_guide::blocked_press_ms:std::uint64_t{150}))
+           (request.face.steered()?transfer_guide::blocked_press_ms:
+            request.contact?PreparedMotionRequest::longest_press_ms:std::uint64_t{150}))
         return "original motion input has invalid observation timing";
     return nullptr;
 }
@@ -3706,7 +3707,10 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     if(!source || !source->motion.known || !source->motion.root_known ||
        !(guided?guided_air(source->frame) && same_transfer(source->frame,observed.action):
          same_air_motion(source->frame,observed.action,boundary==MotionBoundary::velocity && request.control==17)) || now<source->at ||
-       request.valid_until<source->at || request.valid_until-source->at>150)
+       request.valid_until<source->at ||
+       // A contact motion measures the skater again at every step, so only the
+       // age of this sample now matters. Its press limits the deadline.
+       (request.contact?now-source->at:request.valid_until-source->at)>150)
         return "original motion observation is unavailable";
     const body_motion::Sample copied{source->motion.root_position,source->motion.velocity,
         source->seconds,source->frame.physics_step};
@@ -3855,6 +3859,7 @@ std::string queue_prepared_motion(std::string_view owner,const PreparedMotionReq
     AirMotionRequest input{};
     input.binding=request.binding;input.control=request.control;input.sequence=request.sequence;
     input.step=request.step;input.valid_until=request.valid_until;input.cancel_controls=request.cancel_controls;
+    input.contact=true;
     if(!parameters.valid())return "invalid bounded contact parameters";
     auto error=queue_motion_locked(owner,input,MotionBoundary::preparation,now);
     if(error.empty())prepared_parameters=parameters;
@@ -4339,6 +4344,21 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
     redirect_pitch_ready=(captured.pad.buttons&redirect_yaw)==0;
     return true;
 }
+namespace {
+// The fastest recorded step of the same flight in the last approach_ms: before a
+// touch the present one, and after it the approach the touch ended.
+body_motion::Sample recorded_approach(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    body_motion::Sample result{};float fastest=-1;
+    for(const auto& step:physics_history.events()) {
+        const auto& v=step.motion.velocity;const float speed=v[0]*v[0]+v[2]*v[2];
+        if(!step.motion.known || !step.motion.root_known || now<step.at ||
+           now-step.at>PreparedMotionExecution::approach_ms || !same_transfer(step.frame,current) ||
+           !std::isfinite(speed) || speed<fastest)continue;
+        fastest=speed;result={step.motion.root_position,v,step.seconds,step.frame.physics_step};
+    }
+    return result;
+}
+}
 void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
         std::uint64_t now,PreparedMotionWriter writer,void* user) noexcept {
     if(!air_motion_pending.load(std::memory_order_acquire))return;
@@ -4355,13 +4375,15 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
         air_receipt.reason=why;return;
     }
     air_receipt.reason="original contact observation changed";
-    if(!same_air_motion(pending.frame,observed.action))return;
+    // The crouch and the selected action may change on the way to the wall.
+    // It must be the same flight, and nothing may be selected now.
+    if(!unselected_air(observed.action) || !same_transfer(pending.frame,observed.action))return;
     air_receipt.reason="native contact preparation refused";
     const auto& request=pending.request;
     const auto& original=presses.get(request.control).press;
     const PreparedMotionExecution execution{observed.action,pending.source,
         {request.binding,request.control,request.sequence,request.step,request.valid_until,request.cancel_controls},
-        original.origin,original.at,captured,prepared_parameters};
+        original.origin,original.at,captured,prepared_parameters,recorded_approach(observed.action,now)};
     // Keep the program reservation serialized through the fixed native
     // transaction. The writer must not call back into control_program.
     const auto result=writer(execution,rig,caller,user);
@@ -5387,6 +5409,21 @@ bool pressed_under_jump(const Event& event) noexcept;
 void remember_pushed_jump(const Event& press) noexcept;
 void retry_presses(const Poll& poll) noexcept;
 }
+namespace {
+// A waiting contact motion must not hold up what the player does next. Another
+// of its controls, or the end of its flight, drops it before that input is read.
+void yield_contact_motion(const skater_control::Frame& current,std::uint64_t now) noexcept {
+    if(!air_motion_pending.load(std::memory_order_relaxed) || motion_boundary!=MotionBoundary::preparation)return;
+    const auto& request=air_motion.request;
+    const auto controls=static_cast<std::uint32_t>(captured.pad.buttons)|
+        (static_cast<std::uint32_t>(captured.controls.triggers)<<16);
+    const bool other=(controls&request.cancel_controls&~(1u<<request.control))!=0;
+    if(!other && (!current.valid || same_transfer(air_motion.frame,current)))return;
+    air_motion_pending.store(false,std::memory_order_release);air_motion={};
+    air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;
+    air_receipt.reason=other?"conflicting original motion control is held":"original contact observation changed";
+}
+}
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
     if(controller!=selected.load())return;
@@ -5472,6 +5509,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         physical->left_trigger,physical->right_trigger};
     const auto digital=input::normalize_controls(raw,now,true,program->definition.gates);
     captured.controls=digital;
+    yield_contact_motion(observed.action,now);
     check_pending_observation(observed,now);
     expire_turn_reservation(now);
     ++progress.samples;

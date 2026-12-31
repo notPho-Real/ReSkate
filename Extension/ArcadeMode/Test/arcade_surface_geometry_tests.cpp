@@ -123,6 +123,7 @@ struct Fixture {
     bool nearby_obstruction{};
     bool anchor{}, malformed_empty{}, unreadable_fraction_lane{};
     unsigned anchor_block_at{};
+    float anchor_obstacle{}; // A sheet this far in front of the wall blocks what crosses it.
     std::array<SurfaceGeometrySegment,40> anchor_segments{};
     bool allow_world_owner{}, reject_world_owner{}, changing_world_owner{};
     unsigned world_owner_calls{};
@@ -211,7 +212,7 @@ struct Fixture {
             const SurfaceGeometryVector delta{ray_value->end[0]-ray_value->start[0],
                 ray_value->end[1]-ray_value->start[1],ray_value->end[2]-ray_value->start[2]};
             const bool floor=std::abs(delta[0])<.00001f && std::abs(delta[2])<.00001f && delta[1]<0;
-            f.anchor=!floor && surface_geometry_detail::dot(delta,f.wall_normal)>0;
+            f.anchor=!floor && surface_geometry_detail::dot(delta,f.wall_normal)>-.0001f; // Outward, or along the wall.
             f.wall=!floor && !f.anchor;
             f.first=f.anchor?0u:3u;
         }
@@ -342,7 +343,12 @@ struct Fixture {
                 std::copy_n(ray_value->start.begin(),3,segment.start.begin());
                 std::copy_n(ray_value->end.begin(),3,segment.end.begin());
             }
-            result->count=(f.calls==f.anchor_block_at || f.self_hit)?1u:0u;
+            const auto beside=[&](const std::array<float,4>& at) {
+                return surface_geometry_detail::dot({at[0]-f.wall_point[0],at[1]-f.wall_point[1],at[2]-f.wall_point[2]},
+                    f.wall_normal)-f.anchor_obstacle;
+            };
+            const bool crossed=f.anchor_obstacle>0 && beside(ray_value->start)*beside(ray_value->end)<=0;
+            result->count=(f.calls==f.anchor_block_at || crossed || f.self_hit)?1u:0u;
             result->first=f.malformed_empty?3u:0u;
             f.fractions[0]=f.bad_fraction?std::numeric_limits<float>::quiet_NaN():.5f;
             if(!result->count)f.data[1]=0; // Native empty-vector storage may be null.
@@ -466,6 +472,8 @@ bool surface_geometry_test_read(std::uintptr_t at,void* out,std::size_t size) no
 #include "Extension/Skater/prepared_contact_motion.h"
 namespace {
 unsigned prepared_scope_calls{};
+dingosdk::surface_probe::Vec prepared_scope_velocity{0,0,-10};
+float prepared_scope_away{.4f};
 bool prepared_scope_closes{true};
 }
 namespace dingosdk::local_surface_scope {
@@ -490,7 +498,7 @@ bool visit_prepared_motion(const skater_control::Frame& frame,std::uintptr_t rig
         auto& f=*static_cast<Fixture*>(value);
         return !f.changed_context && current.world_generation==f.live.world_generation;
     };
-    const PreparedMotion measured{{0,1.3f,.4f},{0,0,0},{0,1,0},{0,0,-10},fixture.time};
+    const PreparedMotion measured{{0,1.3f,prepared_scope_away},{0,0,0},{0,1,0},prepared_scope_velocity,fixture.time};
     return visitor(user,api,scope,measured) && prepared_scope_closes;
 }
 }
@@ -753,6 +761,69 @@ void prepared_motion_bridge_checks() {
     }
     prepared_scope_closes=true;
 }
+dingosdk::prepared_contact_motion::Request plant_request(dingosdk::control_program::PreparedMotionExecution& execution) {
+    auto& f=execution.frame;f.valid=f.airborne=true;f.owner={1,2,3,4,5};f.owner_generation=1;f.contact_generation=2;f.action_generation=3;
+    f.physics_step=1;f.sampled_at=1000;f.physics_seconds=1.f/30.f;f.airborne_episode=f.air_departure=1;f.state=201;
+    execution.request={{1,1,1,0,{1,2,3,4,5}},12,1,1,1150,0x3e030};
+    execution.press_frame=f;execution.pressed_at=1000;
+    dingosdk::prepared_contact_motion::Request request;request.input=execution.request;
+    request.geometry.motion={{.02f,.02f,.1f},.2f,.254f,.1f};
+    request.geometry.anchor={.70104f,.70104f,.1f};request.geometry.minimum_clearance=.6096f;
+    constexpr std::array<std::array<float,2>,5> offsets{{{0,0},{-.25f,0},{.25f,0},{0,-.25f},{0,.25f}}};
+    for(unsigned i=0;i<5;++i)request.geometry.floor[i]={{offsets[i][0],.75f,offsets[i][1]},{offsets[i][0],-5.f,offsets[i][1]}};
+    request.response={.34202015f,5.715f,5.08f,12.7f,.1f,.000254f,.00000254f};request.hold_ms=160;
+    return request;
+}
+// A nearer place serves when something stands where the skater would be put.
+void near_wall_checks() {
+    using namespace dingosdk;
+    // Obstacle and board distances from the wall, and the place expected.
+    const std::array<std::array<float,3>,5> cases{{{0,.4f,.70104f},{.5f,.4f,.4f},{.5f,.3f,.3f},{.2f,.4f,0},{.35f,.3f,.3f}}};
+    for(const auto& [obstacle,away,expected]:cases) {
+        Fixture fixture;fixture.contact_scene=true;fixture.allow_world_owner=true;fixture.unknown=true;fixture.anchor_obstacle=obstacle;
+        fixture.live.phase=surface_probe::Phase::motion_admission;fixture.live.native.airborne=true;
+        control_program::PreparedMotionExecution execution;const auto request=plant_request(execution);
+        prepared_scope_away=away;
+        prepared_contact_motion::Prepared output;
+        const auto result=prepared_contact_motion::prepare(execution,request,5,77,output);
+        check((result==prepared_contact_motion::Result::ready)==(expected>0),"a wall is taken from whichever place beside it is free, and only then");
+        if(expected>0)check(std::abs(output.geometry.anchor.target[2]-expected)<.0001f,"the nearer place is used only when the usual one is blocked");
+        check(fixture.calls==fixture.pops && fixture.calls==fixture.frees,"a second place releases every native result");
+    }
+    prepared_scope_away=.4f;
+}
+// The touch itself takes the speed. The press still belongs to that approach.
+void touched_wall_checks() {
+    using namespace dingosdk;
+    using Result=prepared_contact_motion::Result;
+    struct Case {surface_probe::Vec now,before;std::uint64_t step;Result expected;bool touched;};
+    const std::array<Case,8> cases{{
+        {{0,0,-10},{0,0,-10},1,Result::ready,false},
+        {{0,-2,0},{0,0,-10},1,Result::ready,true},
+        {{0,-1,.8f},{0,0,-10},1,Result::ready,true},
+        {{2,-1,.3f},{2,0,-9},1,Result::ready,true},
+        {{0,-2,0},{0,0,0},0,Result::waiting,false},     // Nothing recorded.
+        {{0,-2,.8f},{0,0,10},1,Result::waiting,false},  // Was leaving the wall.
+        {{0,-1,.8f},{10,0,-1},1,Result::waiting,false}, // Slid along it.
+        {{0,-1,6},{0,0,-10},1,Result::refused,false}}}; // Already thrown back harder than a plant would.
+    for(const auto& c:cases) {
+        Fixture fixture;fixture.contact_scene=true;fixture.allow_world_owner=true;fixture.unknown=true;
+        fixture.live.phase=surface_probe::Phase::motion_admission;fixture.live.native.airborne=true;
+        control_program::PreparedMotionExecution execution;const auto request=plant_request(execution);
+        execution.approach={{0,1.3f,.5f},c.before,1.f/30.f,c.step};
+        prepared_scope_velocity=c.now;
+        prepared_contact_motion::Prepared output;
+        const auto result=prepared_contact_motion::prepare(execution,request,5,77,output);
+        check(result==c.expected,"a wall just touched is taken from the recorded approach, and nothing else is");
+        if(result==Result::ready) {
+            check(output.touched==c.touched && output.approach==(c.touched?c.before:c.now) && output.measured.velocity==c.now,
+                "the approach is the live one while it still leads to the wall");
+            check(output.response.velocity[2]>0 && output.response.velocity[1]==12.7f,"the rebound leaves the wall");
+        }
+        check(fixture.calls==fixture.pops && fixture.calls==fixture.frees,"a second look releases every native result");
+    }
+    prepared_scope_velocity={0,0,-10};
+}
 void clearance_batch_checks() {
     using Batch=surface_probe::ClearanceBatch<SurfaceGeometryContext>;
     using State=Batch::State;
@@ -863,6 +934,8 @@ int main() {
     generic_patch_checks();
     prepared_contact_checks();
     prepared_motion_bridge_checks();
+    near_wall_checks();
+    touched_wall_checks();
     clearance_batch_checks();
     vert_runtime_scene_checks();
     { Fixture f;f.allow_world_owner=f.unknown=f.self=f.native_self=true;f.contact_ready=false;

@@ -120,9 +120,9 @@ int main() {
     check(!hold.observe(reverse_tracker.observe(1033,c.native.owner,sample,{true,-1,0x1234},false,1.f/30),1033),
         "same-flight201 to200 is not the original contact reconstruction");
     auto anchored=c;anchored.anchor_verified=true;anchored.anchor={0,0,0};
-    check(wallplant_hold_anchor_current(anchored,{.70104f,0,0}),"entry root accepts original maximum adjustment");
-    check(!wallplant_hold_anchor_current(anchored,{.70105f,0,0}),"entry root rejects stale farther anchor before brake");
-    check(!wallplant_hold_anchor_current(anchored,{.5f,.5f,0}),"entry bound is full three-dimensional displacement");
+    check(wallplant_hold_anchor_current(anchored,{.90f,0,0}),"entry root accepts the longest adjustment");
+    check(!wallplant_hold_anchor_current(anchored,{.90001f,0,0}),"entry root rejects stale farther anchor before brake");
+    check(!wallplant_hold_anchor_current(anchored,{.7f,.7f,0}),"entry bound is full three-dimensional displacement");
     check(!wallplant_hold_anchor_current(anchored,{std::numeric_limits<float>::quiet_NaN(),0,0}),"nonfinite root rejects");
     anchored.anchor_verified=false;
     check(!wallplant_hold_anchor_current(anchored,{0,0,0}),"unverified anchor rejects");

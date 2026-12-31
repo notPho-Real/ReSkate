@@ -29,6 +29,7 @@ std::mutex mutex;
 std::atomic<bool> external_owner{};
 body_motion::HorizontalResponse external_response{};
 std::uint64_t external_hold_ms{},external_last_input{},external_started{},external_finished{};
+bool external_touched{}; // The measured motion is already the wall's own answer.
 control_program::Binding external_binding{};
 control_program::PreparedMotionRequest external_request{};
 WallplantPolicy policy;
@@ -308,7 +309,7 @@ bool external_input(control_program::PreparedMotionRequest& output) noexcept {
 static void cancel_external_locked() noexcept {
     if(!external_owner.load(std::memory_order_relaxed))return;
     permitted=false;withdraw("external_cancel");observed={};last_handled_input=0;receipt={};
-    external_response={};external_hold_ms=external_last_input=external_started=external_finished=0;external_binding={};external_request={};external_owner.store(false,std::memory_order_release);
+    external_response={};external_touched=false;external_hold_ms=external_last_input=external_started=external_finished=0;external_binding={};external_request={};external_owner.store(false,std::memory_order_release);
 }
 void cancel_external() noexcept {
     std::lock_guard lock(mutex);cancel_external_locked();
@@ -467,10 +468,14 @@ std::uint64_t adopt_prepared(const prepared_contact_motion::Prepared& prepared,
        (external_owner.load(std::memory_order_relaxed) &&
         (external_binding!=request.input.binding || request.input.sequence<=external_last_input)) ||
        !prepared.input.pressed_at || prepared.input.pressed_at<f.airborne_started_at ||
-       now<prepared.input.pressed_at || now-prepared.input.pressed_at>150 ||
+       now<prepared.input.pressed_at ||
+       now-prepared.input.pressed_at>control_program::PreparedMotionRequest::longest_press_ms ||
        !prepared.context.fresh(now) || prepared.geometry.wall.context!=prepared.context ||
        prepared.geometry.floor.context!=prepared.context ||
        !wallplant_same_observation(f,prepared.context.native) ||
+       // The approach is the measured motion, or the recorded one before a touch.
+       prepared.approach!=(prepared.touched?prepared.input.approach.velocity:prepared.measured.velocity) ||
+       (prepared.touched && (!prepared.input.approach.step || prepared.input.approach.step>f.physics_step)) ||
        motion_scope.serial || hold.active() || pending.sequence || in_flight ||
        (permitted && !external_owner.load(std::memory_order_relaxed)) ||
        motion_serial==UINT64_MAX || contact_identity==UINT64_MAX)return 0;
@@ -492,11 +497,11 @@ std::uint64_t adopt_prepared(const prepared_contact_motion::Prepared& prepared,
        !query_current(next.wall) || !query_current(next.ground))return 0;
     next.root=prepared.measured.root;next.anchor=prepared.geometry.anchor;
     next.clearance=prepared.geometry.clearance;next.published_at=now;next.valid=true;
-    next.contact={f,ctx,next.wall.body,next.wall.point,next.wall.query_normal,prepared.measured.velocity,
+    next.contact={f,ctx,next.wall.body,next.wall.point,next.wall.query_normal,prepared.approach,
         contact_identity+1,next.wall.queried_at,false,true,false,false,true};
     next.motion=motion_serial+1;
     candidate=next;observed=f;permitted=takeoff=true;
-    external_response=request.response;external_hold_ms=request.hold_ms;
+    external_response=request.response;external_hold_ms=request.hold_ms;external_touched=prepared.touched;
     motion_scope={++motion_serial,prepared.started_at,f};++contact_identity;
     external_binding=request.input.binding;external_last_input=request.input.sequence;external_request=request.input;
     external_started=external_finished=0;receipt={};
@@ -737,7 +742,7 @@ WallplantCommand consume(std::uint64_t now,const NativeInputFrame& f,SurfaceGeom
         // Coefficients came from the owned request. Recompute from the actual
         // pre-write body velocity, never a client-supplied target or old solver response.
         const auto response=body_motion::horizontal_response(external_response,candidate.contact.normal,
-            candidate.contact.approach_velocity,velocity,false);
+            candidate.contact.approach_velocity,velocity,external_touched);
         if(response && !reconstruction && !collision) {
             in_flight={};in_flight.native=f;in_flight.geometry=candidate.contact.geometry;
             in_flight.body=candidate.contact.body;in_flight.point=candidate.contact.point;

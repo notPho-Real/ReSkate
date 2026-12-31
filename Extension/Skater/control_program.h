@@ -414,6 +414,7 @@ struct AirMotionRequest {
     std::uint32_t cancel_controls{};
     landing_pitch::Face face{}; // face.guide carries a guided transfer's bounded tuning.
     bool redirect_clear{}; // Extra terminal segments in the completed clearance batch.
+    bool contact{}; // Set for a prepared contact motion only, never from a plugin's request.
 };
 // Only the existing native physical target callback consumes this. No script
 // pose, raw shape or normal crosses the public request/receipt boundary.
@@ -452,6 +453,9 @@ struct AirMotionReceipt {
 // preparation. The fixed C++ consumer must validate its own geometry, measured
 // anchor and physical writer; this request supplies none of those authorities.
 struct PreparedMotionRequest {
+    // The wall is often met well after the press. The caller's deadline may
+    // reach this far past it, and a query still needs the wall itself in reach.
+    static constexpr std::uint64_t longest_press_ms=450;
     Binding binding{};
     unsigned control{};
     std::uint64_t sequence{},step{},valid_until{};
@@ -562,6 +566,10 @@ struct PreparedMotionExecution {
     std::uint64_t pressed_at{};
     Capture input{};
     PreparedMotionParameters parameters{};
+    // This flight's own recorded motion before it lost speed, no older than
+    // approach_ms. A touched wall takes the speed that led to it.
+    static constexpr std::uint64_t approach_ms=100;
+    body_motion::Sample approach{};
 };
 // The existing preparation hook supplies rig and its authenticated return
 // address. No plugin supplies a callback, pointer or native address. A query

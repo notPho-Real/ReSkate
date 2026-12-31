@@ -4220,10 +4220,13 @@ void air_motion_cases() {
     {
         auto motion=prepare();
         program::PreparedMotionRequest request{motion.binding,motion.control,motion.sequence,
-            motion.step,270,motion.cancel_controls}; // step110, physical press120
+            motion.step,571,motion.cancel_controls}; // step110, physical press120
         check(program::queue_prepared_motion("flight",request,prepared_parameters(),120)==
+            "original motion input has invalid observation timing","a contact motion ends 450 ms after its press");
+        auto velocity=motion;velocity.valid_until=270;
+        check(program::queue_air_motion("flight",velocity,120)==
             "original motion observation is unavailable","edge deadline cannot extend original motion age");
-        request.valid_until=260;
+        request.valid_until=570;
         check(program::queue_prepared_motion("flight",request,prepared_parameters(),120).empty(),
             "the same original input queues within both independent deadlines");
     }
@@ -8772,10 +8775,12 @@ void retired_rail_exit_cases() {
 #include "push_grace_cases.h"
 #include "second_press_cases.h"
 #include "surface_ride_program_cases.h"
+#include "contact_press_cases.h"
 #include "ground_motion_cases.h"
 #include "move_request_cases.h"
 int main(){
     surface_ride_program_cases::run();
+    contact_press_cases::run();
     ground_motion_cases::run();
     check(surface_ride_cases::run()==0,"a ride keeps every wheel off its wall and stands up before the ground");
     push_grace_cases::run([](bool ok,const char* what){check(ok,what);});

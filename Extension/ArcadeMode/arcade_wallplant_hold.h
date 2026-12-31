@@ -37,13 +37,16 @@ inline bool wallplant_release_velocity_current(const WallplantCommand& command,
     return velocity[1]>0 && velocity[1]<=command.after[1] && outward>0 &&
         std::hypot(velocity[0],velocity[2])<=std::hypot(command.after[0],command.after[2]);
 }
+// How far the held skater may be brought to its place beside the wall. At an
+// angle that place lies further along than the wall is away.
+inline constexpr float wallplant_longest_adjustment=.90f;
 inline bool wallplant_hold_anchor_current(const WallplantCommand& command,
         const std::array<float,3>& root) noexcept {
     if(!command.anchor_verified)return false;
     for(unsigned axis=0;axis<3;++axis)
         if(!std::isfinite(root[axis]) || !std::isfinite(command.anchor[axis]))return false;
     return std::hypot(root[0]-command.anchor[0],root[1]-command.anchor[1],
-        root[2]-command.anchor[2])<=.70104f;
+        root[2]-command.anchor[2])<=wallplant_longest_adjustment;
 }
 // Preserve the accepted gameplay duration while reusing the SDK's generic
 // native contact/return continuity. Qualification, geometry and physical writes
