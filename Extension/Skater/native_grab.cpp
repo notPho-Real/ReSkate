@@ -154,10 +154,11 @@ void refresh_finger_settings(std::uint64_t now) noexcept {
     } catch(...) { }
 }
 bool finger_settings_applied(std::uint64_t now) noexcept {
-    if(!session.finger_settings_since)return false;
     try {
-        const auto value=input::gameplay_options().sampled(finger_setting,session.finger_settings_since,now);
-        return value && *value;
+        auto& options=input::gameplay_options();
+        const auto original=options.get(finger_setting);
+        return finger_setting_ready(original,session.finger_settings_since?
+            options.sampled(finger_setting,session.finger_settings_since,now):std::nullopt);
     } catch(...) {return false;}
 }
 constexpr std::array foot_settings{"egf_invertxaonboard","egf_frontbackfoot"};
@@ -370,11 +371,13 @@ std::optional<bool> finger_setting_read(unsigned location,std::string_view name,
     // The settings reader also serves menus and other skaters. Only the two
     // original EAT conditions belonging to this airborne owner may see a hold.
     std::unique_lock lock(mutex,std::try_to_lock);
-    if(!lock.owns_lock() || !session.finger.active() || !same_owner() || !airborne())return {};
+    // A held grab reads it too, so that the first fingerflip already knows it.
+    const auto* grab=lock.owns_lock()?session.lease.selected():nullptr;
+    if(!grab || (!session.finger.active() && grab->one_footer) || !same_owner() || !airborne())return {};
     const bool scoped=finger_setting_scope([](auto at,auto& value){return read(at,value);},image,
         profile_runtime::executing_expression,session.owner.entity);
     const unsigned evidence=1u | (scoped?2u:0u) | (original?4u:0u);
-    if(evidence!=session.finger_native_setting_evidence && session.finger_native_setting_reports<4) {
+    if(session.finger.active() && evidence!=session.finger_native_setting_evidence && session.finger_native_setting_reports<4) {
         session.finger_native_setting_evidence=evidence;++session.finger_native_setting_reports;
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE FINGERFLIP PROFILE READ: serial={} scoped={} original={} animation_acknowledged=false.",
@@ -505,7 +508,9 @@ int family_entry_index(const Profile& parent,const RetargetObservation& observed
 }
 void acknowledge(std::uint64_t now) noexcept {
     if(session.reentry.waiting)return;
-    if(session.finger.active()) {
+    if(session.finger.active() && (session.reported || !session.finger.keeps_parent())) {
+        // A started fingerflip has taken the grab's place: this press has no grab to report.
+        if(!session.reported)session.input_sequence=0;
         const auto native=finger_observation();
         if(!native.valid || session.finger.acknowledged())return;
         for(unsigned i=0;i<finger_contract::actors.size();++i) {
@@ -882,7 +887,7 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
             logging::log(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE FINGERFLIP RETURN: serial={} identity={} destination={} native_grabbing=true scoring_acceptance=unverified.",
                 session.serial,session.finger.row()->identity,destination);
-            session.lease.request(family_profile(destination),now,true);session.reported=false;
+            session.lease.request(family_profile(destination),now,true);session.reported=false;session.input_sequence=0;
             for (auto& actor:session.actors) actor.reported=false;
             session.finger.cancel();session.finger_settings_since=0;
             session.finger_settings_evidence=session.finger_settings_reports=0;
@@ -940,7 +945,8 @@ static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std:
     if(!observed.valid || (observed.state_known && observed.in_fingerflip) || !session.finger.start(*session.lease.selected(),
         session.lease.acknowledged() || source_into>=0,source,id,steps,now,tick,mirror))return false;
     session.lease.begin_transition();
-    session.serial=++serial;session.input_sequence=0;
+    // A grab still coming in keeps its press and its serial: see keeps_parent().
+    if(session.reported) {session.serial=++serial;session.input_sequence=0;}
     for(std::size_t i=grab_actor_count;i<session.actors.size();++i)session.actors[i]={};
     restore();refresh_finger_settings(now);
     if(source_into>=0) {

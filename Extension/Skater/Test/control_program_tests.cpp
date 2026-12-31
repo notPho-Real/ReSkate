@@ -57,6 +57,7 @@ int selection{};bool armed_from_rail{};
 std::optional<int> actor_trick;
 unsigned launch_holds{};
 std::uint64_t launch_until{};
+float launch_slowest{};
 unsigned actor_reads{},actor_fault{};
 float body_angle{},board_angle{};
 bool motion_available=true,motion_missing=false,motion_state_mismatch=false,motion_owner_changed=false;
@@ -260,8 +261,8 @@ bool request(const NoBailSkater&,std::uint64_t ticket,std::int32_t id) noexcept 
     ++fixture::requests;fixture::selection=id;
     return fixture::delivery.request(ticket,id,101);
 }
-void retain_launch(std::uint64_t token,const NoBailSkater& owner,std::uint64_t until) noexcept {
-    if(available(token) && owner==fixture::rider) {++fixture::launch_holds;fixture::launch_until=until;}
+void retain_launch(std::uint64_t token,const NoBailSkater& owner,std::uint64_t until,float slowest) noexcept {
+    if(available(token) && owner==fixture::rider) {++fixture::launch_holds;fixture::launch_until=until;fixture::launch_slowest=slowest;}
 }
 void release_launch(std::uint64_t token) noexcept {if(token && token==fixture::session)fixture::launch_until=0;}
 void cancel(std::uint64_t ticket) noexcept {(void)fixture::delivery.cancel(ticket,102);}
@@ -319,12 +320,13 @@ bool continues(std::uint64_t value,const NoBailSkater& owner,std::uint64_t episo
 }
 unsigned finger_requests{},finger_reads{};
 int finger_flip{};
+bool finger_waits{}; // Its first step was the stick at rest.
 bool finger_ready=true,finger_caught=true;
 // The game turns the board for some reads, then the hand has it again or not.
 bool fingerflip(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint8_t flip,
         std::span<const StickStep> steps,std::uint64_t,bool) noexcept {
     if(!available(value) || !holding || !selected || !finger_ready || steps.empty())return false;
-    ++finger_requests;finger_flip=flip;finger_reads=12;return true;
+    ++finger_requests;finger_flip=flip;finger_waits=!steps.front().x && !steps.front().y;finger_reads=12;return true;
 }
 Control controls(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept {
     if(!available(value) || !holding || !selected)return {};
@@ -6592,7 +6594,7 @@ void waiting_pop_cases() {
 }
 // The other inputs wait for the game's own answer already. These hold them to
 // answers half as late again as the slowest of the Deck recordings: a flip 251 ms
-// after the press, a grab 418, a Manual 834, a Revert 372 after the landing.
+// after the press in the air, a grab 418, a Manual 834, a Revert 372 after the landing.
 void late_answer_cases() {
     using namespace dingosdk;
     using Input=skater_control::BalanceInput;
@@ -6624,7 +6626,9 @@ void late_answer_cases() {
     const auto prior=fixture::catalog;const auto prior_requests=fixture::requests;
     fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
     fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::catalog_ready=fixture::request_allowed=true;
-    for(unsigned late=8;late<=376;late+=8) {
+    // In 87 Deck flips the actor followed the selection within 64 ms. One that
+    // has not by half as late again belongs to a launch which has ended (AC325).
+    for(unsigned late=8;late<=160;late+=8) {
         cp::cancel_all();fixture::reset_frame();fixture::gesture_permitted=true;fixture::delivery={};fixture::observed.flip_id=1;
         auto def=definition();def.press_wait=cp::PressWaitPolicy{250,300,250};
         check(cp::configure("late",def,100).empty(),"late flip configures");
@@ -6635,7 +6639,7 @@ void late_answer_cases() {
         for(unsigned now=104;now<=104+late+80;now+=4) {
             pad.buttons=now<184?0x4000:0;cp::observe(0,pad,now,true);
             if(!serial)serial=fixture::next_ticket;
-            // The selection answers in one or two steps, the actor whenever it likes.
+            // The selection answers in one or two steps, the actor up to three later.
             if(now==104+std::min(late,64u))(void)fixture::delivery.intent(serial,now);
             if(now==104+late) {
                 check(fixture::delivery.commit(serial,now) && fixture::delivery.initialize(serial,now),"nothing withdrew the flip while it waited");
@@ -8777,11 +8781,22 @@ void retired_rail_exit_cases() {
 #include "surface_ride_program_cases.h"
 #include "contact_press_cases.h"
 #include "ground_motion_cases.h"
+#include "wall_brace_cases.h"
+#include "stance_turn_cases.h"
 #include "move_request_cases.h"
+#include "launch_hold_cases.h"
+#include "steer_hold_cases.h"
+#include "held_flight_cases.h"
+#include "rail_bump_cases.h"
 int main(){
     surface_ride_program_cases::run();
     contact_press_cases::run();
     ground_motion_cases::run();
+    steer_hold_cases::run();
+    held_flight_cases::run();
+    rail_bump_cases::run();
+    wall_brace_cases::run();
+    stance_turn_cases::run();
     check(surface_ride_cases::run()==0,"a ride keeps every wheel off its wall and stands up before the ground");
     push_grace_cases::run([](bool ok,const char* what){check(ok,what);});
     overtaken_turn_cases();
@@ -12876,5 +12891,6 @@ int main(){
     survey::cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
     survey::move_cases();
+    launch_hold_cases::run();
     std::cout<<checks<<" production control program checks passed\n";
 }

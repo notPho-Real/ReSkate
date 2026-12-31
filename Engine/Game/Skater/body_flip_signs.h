@@ -12,6 +12,7 @@ constexpr BodyObservation read_body(std::span<const std::uint32_t, 3> words) noe
     seen.asked = (words[native::asked_word] & (native::front_asked | native::back_asked)) != 0;
     seen.hands = (words[native::hands_word] & native::hands) != 0;
     seen.turning = (words[native::turning_word] & native::turning) != 0;
+    seen.assist = (words[native::hands_word] & native::landing_assist) != 0;
     return seen;
 }
 }

@@ -1435,6 +1435,8 @@ public:
     // Without a request: the state of the turn with that sequence.
     virtual std::optional<control_program::AirMotionReceipt> input_ground_motion(std::string_view,
         std::uint64_t /*sequence*/,std::optional<control_program::GroundMotionRequest>,std::string&) { return std::nullopt; }
+    // A measured wall whose touch is no wipeout while its button is down in a jump. Empty: taken.
+    virtual std::string input_wall_brace(std::string_view,control_program::WallBrace) { return "wall braces are unavailable"; }
     struct InputContactMotion {
         enum class Operation {submit,poll,cancel};
         Operation operation{Operation::cancel};

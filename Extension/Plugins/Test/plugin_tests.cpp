@@ -1346,6 +1346,12 @@ struct FakeGame final : Game {
         receipt.sequence=sequence;receipt.at=50;
         return receipt;
     }
+    unsigned input_brace_calls{};
+    dingosdk::control_program::WallBrace input_brace{};
+    std::string input_wall_brace(std::string_view,dingosdk::control_program::WallBrace request) override {
+        ++input_brace_calls;input_brace=request;
+        return request.control==14?"motion input is not captured":"";
+    }
     unsigned input_contact_calls{};
     std::string input_contact_owner,input_contact_refusal;
     InputContactMotion input_contact_request{};
@@ -7611,6 +7617,34 @@ void plugins_read_original_program_intervals() {
     running(host,"missing_steps",environment);
     check(!environment.fake.input_step_cursor,"missing cursor means an explicit new subscription");
 }
+void plugins_hold_steering() {
+    const auto owned=std::make_unique<TestEnvironment>();
+    auto& environment=*owned;
+    const auto running_host=std::make_unique<Host>(environment,Side::client);
+    auto& host=*running_host;
+    host.apply({script("steer_owner",R"(
+        assert(reskate.input.steer_holds==true)
+        for i=1,120 do assert(reskate.input.program_hold("steer",true)) end
+        assert(reskate.input.program_hold("steer",false))
+        for _,args in {{"steer",1},{"steer"},{"steer\0",true},{"steering",true}} do
+            assert(not pcall(reskate.input.program_hold,unpack(args)))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"steer_owner",environment);
+    check(environment.fake.input_hold_calls==121 && !environment.fake.input_hold_active &&
+        environment.fake.input_hold_action==dingosdk::control_program::Hold::steer &&
+        environment.fake.input_hold_owner=="steer_owner","a plugin holds and gives up steering under its own name");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_steer",R"(
+            assert(not pcall(reskate.input.program_hold,"steer",true))
+            assert(not pcall(reskate.input.program_hold,"steer",false))
+        )",permissions)});
+        running(host,"denied_steer",environment);
+    }
+    check(environment.fake.input_hold_calls==121,"a plugin without every permission cannot hold steering");
+}
 void plugins_renew_owned_native_holds() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -7947,6 +7981,38 @@ void ground_motion_api(Host& host,TestEnvironment& environment) {
     }
     check(environment.fake.input_ground_calls==3,"no ground turn without its permissions");
 }
+void wall_brace_api(Host& host,TestEnvironment& environment) {
+    const std::string request=R"(
+        local function request()
+            return {session="1",epoch="2",control=15,valid_until=9007199254740991,point={48.4,.9,1.5},out={1,0,0}}
+        end
+    )";
+    host.apply({script("wall_brace",request+R"(
+        for _,change in {
+            function(d) d.control=16 end,function(d) d.session=nil end,function(d) d.epoch="0" end,
+            function(d) d.valid_until=1.5 end,function(d) d.point={1,2} end,function(d) d.point={0/0,0,1} end,
+            function(d) d.out={2,0,0} end,function(d) d.out=nil end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_brace,d))
+        end
+        assert(reskate.input.program_brace(request())==true)
+        local d=request();d.control=14
+        local taken,why=reskate.input.program_brace(d)
+        assert(not taken and why=="motion input is not captured")
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"wall_brace",environment);
+    const auto& sent=environment.fake.input_brace;
+    check(environment.fake.input_brace_calls==2 && sent.binding.session==1 && sent.binding.epoch==2 &&
+        sent.point[0]==48.4f && sent.point[2]==1.5f && sent.out[0]==1,"a measured wall arrives whole; a bad one never does");
+    for(const auto missing : {R"("skater.control","input","skater.read")",R"("input.write","input","skater.read")",
+            R"("input.write","skater.control","skater.read")",R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_brace",request+R"(
+            assert(not pcall(reskate.input.program_brace,request()))
+        )",missing)});
+        running(host,"denied_brace",environment);
+    }
+    check(environment.fake.input_brace_calls==2,"no wall brace without its permissions");
+}
 void plugins_request_owned_air_motion() {
     TestEnvironment environment;
     Host host(environment,Side::client);
@@ -8061,6 +8127,7 @@ void plugins_request_owned_air_motion() {
     }
     check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
     ground_motion_api(host,environment);
+    wall_brace_api(host,environment);
     host.apply({script("landing_motion",R"(
         local function rollout()
             return {operation="rollout",ticket="9007199254740993",step="9007199254740995",normal={0,.8,-.6}}
@@ -8849,7 +8916,7 @@ void plugins_compile_bounded_input_programs() {
         const auto request=definition+R"(
             local function waiting()
                 local d=definition()
-                d.press_wait={jump_ms=250,air_ms=300,before_takeoff_ms=200,keep_balance=true}
+                d.press_wait={jump_ms=250,air_ms=300,before_takeoff_ms=200,keep_balance=true,launch_ms=650}
                 d.balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
                     entry_cancel_buttons=0xf030,cancel_buttons=0x9030,entry_cancel_triggers=3,cancel_triggers=0,
                     flight_ms=60000,level_ms=400}
@@ -8870,6 +8937,8 @@ void plugins_compile_bounded_input_programs() {
                 function(d) d.press_wait.before_takeoff_ms="soon" end,
                 function(d) d.press_wait.during_hold=1 end,
                 function(d) d.press_wait.keep_balance=1 end,
+                function(d) d.press_wait.launch_ms=1001 end,
+                function(d) d.press_wait.launch_ms=true end,
                 function(d) d.balance.flight_ms=60001 end,
                 function(d) d.balance.flight_ms=699 end,
                 function(d) d.balance.level_ms=1001 end,
@@ -8881,7 +8950,7 @@ void plugins_compile_bounded_input_programs() {
         const auto& wait=wait_environment.fake.input_program->press_wait;
         const auto& balance=wait_environment.fake.input_program->balance;
         check(wait_environment.fake.input_program_writes==1 && wait && wait->jump_ms==250 && wait->air_ms==300 &&
-            wait->before_takeoff_ms==200 && !wait->during_hold && wait->keep_balance,"waiting presses keep their exact bounds");
+            wait->before_takeoff_ms==200 && !wait->during_hold && wait->keep_balance && wait->launch_ms==650,"waiting presses keep their exact bounds");
         check(balance && balance->flight_ms==60000 && balance->level_ms==400,"a balance request keeps its flight and level bounds");
         wait_host.apply({script("no_wait",definition+R"(
             assert(reskate.input.program(definition()))
@@ -12726,6 +12795,7 @@ int main() {
         run(packaged_controls_use_declared_observation_permissions);
         run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
+        run(plugins_hold_steering);
         run(plugins_renew_owned_native_holds);
         run(plugins_lease_supported_input_reservations);
         run(plugins_lease_supported_resistance);

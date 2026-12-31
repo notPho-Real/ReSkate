@@ -2,7 +2,9 @@
 // The game's own moves that a caller may ask for by name. Each row says which
 // controls make the game do it, and what shows that it did. Nothing here
 // writes a state, an animation or a launch: the game still decides.
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -90,6 +92,8 @@ public:
     static constexpr std::uint64_t wait_ms = 400, longest_wait_ms = 2000;
     // An ordinary push that has begun is finished before the feet change: 1.43 s measured.
     static constexpr std::uint64_t push_ms = 1300;
+    // The end of a push that is worth waiting for, and what the feet take after it.
+    static constexpr std::uint64_t push_tail_ms = 500, feet_ms = 250;
     bool start(const Move& move, std::uint64_t now, const PlantObservation& seen, std::uint64_t wait = wait_ms) noexcept {
         if (active() || move.kind != Kind::plant || !seen.fresh(now) || seen.state != riding_state || seen.no_comply || seen.boneless)
             return false;
@@ -188,6 +192,8 @@ struct BodyObservation {
     bool valid{}, asked{}, hands{}, turning{};
     std::optional<float> up;    // The board's own up axis: 1 upright, -1 upside down.
     std::optional<float> climb; // Vertical speed, m/s.
+    std::optional<std::array<float, 6>> axes{}; // The board's up and ahead axes.
+    bool assist{}; // The game is ending the flip level with the landing it expects.
 };
 
 // The whole skater turns over: in this game that is a held grab with the left
@@ -200,7 +206,14 @@ public:
     // ask: for one place of the stick. air: from there to the start of the flip.
     // settle: a flip can still start just after the stick has been let go.
     static constexpr std::uint64_t ask_ms = 150, air_ms = 250, limit_ms = 900, settle_ms = 120, unread_ms = 150;
-    static constexpr float over = -.5f, upright = .25f;
+    static constexpr float over = -.5f, upright = .25f, steep = -.1f;
+    // The game turns faster while the stick is held the way of the flip, slower with
+    // it held back, and keeps that speed after. Near the ground it ends the flip by
+    // itself, but only with less than half a turn to go: AC325 fell four times of four
+    // with the stick let go at the start, half way round at the landing.
+    // So it is hurried round, and waits short of upright for the game to finish it.
+    static constexpr float half_deg = 180, wait_deg = 310, round_deg = 285, easing = 400, slack = 30;
+    static constexpr std::uint64_t rate_ms = 50;
     bool start(const Move& move, bool mirror, std::uint64_t now, const BodyObservation& seen) noexcept {
         if (active_ || move.kind != Kind::body_flip || !seen.valid || seen.turning) return false;
         *this = {};
@@ -221,9 +234,19 @@ public:
         if (entered || (seen.valid && seen.turning)) {
             phase_ = Phase::entered;
             if (seen.up && *seen.up <= over) over_ = true;
-            // Unread, or never seen over: the hands stay on until the landing.
-            if (over_ && seen.up && *seen.up >= upright && seen.climb && *seen.climb < 0) return end(Phase::ended);
-            return {true, true};
+            follow(now, seen);
+            // Unread, or never seen over: the hands stay on until the landing. A
+            // steep landing never has the board upright, so there the turn decides.
+            const bool round = tracked_ ? turned_ >= round_deg && seen.up && *seen.up >= steep :
+                over_ && seen.up && *seen.up >= upright;
+            if (round && seen.climb && *seen.climb < 0) {
+                if (!tracked_) return end(Phase::ended);
+                let_go_ = true;
+            }
+            // The speed is still ours after the hands are off, up to the landing.
+            Output out{true, !let_go_};
+            if (tracked_) out.left_y = static_cast<std::int16_t>(turn_ * hurry(seen.assist));
+            return out;
         }
         if (now - read_ > unread_ms) return end(Phase::refused);
         if (quit_) return now - quit_ > settle_ms ? end(Phase::refused) : Output{true, true};
@@ -248,8 +271,38 @@ private:
     // 45, 30 and 22 degrees off straight. Each is more to the side than it needs.
     static constexpr std::array<std::array<int, 2>, 3> places{{{23170, 23170}, {16384, 28377}, {12540, 30273}}};
     Output end(Phase phase) noexcept { *this = {}; phase_ = phase; return {}; }
-    bool active_{}, over_{};
+    // Adds up how far the board has turned, from one read of its axes to the next.
+    void follow(std::uint64_t now, const BodyObservation& seen) noexcept {
+        if (!seen.axes) return;
+        const auto& b = *seen.axes;
+        if (tracked_) {
+            const auto& a = axes_;
+            const auto side = [](const std::array<float, 6>& m) {
+                return std::array<float, 3>{m[1] * m[5] - m[2] * m[4], m[2] * m[3] - m[0] * m[5], m[0] * m[4] - m[1] * m[3]};
+            };
+            const auto c = side(a), d = side(b);
+            float trace = 0;
+            for (std::size_t i = 0; i < 6; ++i) trace += a[i] * b[i];
+            for (std::size_t i = 0; i < 3; ++i) trace += c[i] * d[i];
+            const float cosine = std::clamp((trace - 1) / 2, -1.f, 1.f);
+            if (cosine < .99995f) { turned_ += std::acos(cosine) * 57.29578f; axes_ = b; }
+        } else { axes_ = b; rate_at_ = now; }
+        tracked_ = true;
+        if (now - rate_at_ >= rate_ms) {
+            rate_ = (turned_ - rate_from_) * 1000 / static_cast<float>(now - rate_at_);
+            rate_from_ = turned_; rate_at_ = now;
+        }
+    }
+    int hurry(bool assist) const noexcept {
+        if (assist) return turned_ < half_deg ? 32767 : 0;
+        const float wanted = turned_ < wait_deg ? std::sqrt(2 * easing * (wait_deg - turned_)) : 0;
+        return rate_ > wanted + slack ? -32767 : rate_ + slack < wanted ? 32767 : 0;
+    }
+    bool active_{}, over_{}, tracked_{}, let_go_{};
     int side_{}, turn_{};
+    float turned_{}, rate_{}, rate_from_{};
+    std::array<float, 6> axes_{};
+    std::uint64_t rate_at_{};
     std::size_t place_{};
     std::uint64_t started_{}, last_{}, read_{}, stick_at_{}, asked_{}, quit_{};
     Phase phase_{};

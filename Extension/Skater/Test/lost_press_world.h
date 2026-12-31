@@ -31,7 +31,7 @@ inline cp::Definition arcade() {
     d.axis_projection=input::AxisProjection{12800,13057,3,2,false};
     d.balance=skater_control::BalancePolicy{1500,1500,500,0xf030,0x9030,3,0};
     d.rail_entry=cp::RailEntryPolicy{15,0x37030,true};
-    d.press_wait=cp::PressWaitPolicy{250,300,250,false,true};
+    d.press_wait=cp::PressWaitPolicy{250,300,250,false,true,650};
     d.balance->flight_ms=60000;
     d.balance->level_ms=400;
     const auto rule=[&](cp::Action a,unsigned tags,unsigned pri,unsigned ms,unsigned code) {
@@ -112,6 +112,11 @@ struct World {
     std::map<unsigned,std::vector<Seen>> journal; // Every original press afterwards.
     unsigned steps_done=0;
     bool deaf=false; // The jump's launch accepts a flip and ends without taking it.
+    bool heard=false; // The game writes that flip down first. AC325 lost two Kickflips that way.
+    // Steps from the takeoff to the end of the launch, 0 for a launch without one.
+    // On the Deck it ends about 110 ms after the takeoff, unless it is retained.
+    unsigned launch_steps=0;
+    unsigned took_off=0; // When the first jump left the ground.
     // Steps published after the packet before them was read and before it was
     // delivered. Those two take separate locks, so a step can fall between.
     std::set<unsigned> between;
@@ -138,6 +143,7 @@ struct World {
         g::ready=true;
         g::holding=g::withdrawing=false;
         fixture::diagnostic_active=true;
+        fixture::launch_until=0;
         fixture::actor_trick.reset();
         const auto requests0=fixture::requests,grabs0=g::requests;
         unsigned seen_flips=requests0,seen_grabs=grabs0;
@@ -146,7 +152,7 @@ struct World {
         unsigned lean=0;
         bool leaned=false;
         unsigned flip_at=0;
-        bool flip_live=false,flick=false;
+        bool flip_live=false,flick=false,launch_over=false;
         std::uint64_t flicked=0;
         unsigned leave=0;
         const auto sample=[&](const Phase& p) {
@@ -182,10 +188,18 @@ struct World {
             }
             const auto before=fixture::observed;
             fixture::observed=native.observe(now,{1,2,3,4,5},sample(p),{true,p.flip,6},false,.033f);
-            if(p.state==200 || (p.state==201 && !air(before.state)))leave=k;
+            if(p.state==200 || (p.state==201 && !air(before.state))) {
+                if(!air(before.state))launch_over=false;
+                leave=k;
+            }
             fixture::actor_trick=air(p.state)?std::optional<int>(p.flip==-1?1:p.flip):std::nullopt;
-            fixture::request_allowed=air(p.state) && k<leave+flight/2; // The board must still be rising.
+            if(air(p.state) && !took_off)took_off=now-1000;
+            // The board must still be rising, or its launch be held a little past the top.
+            const bool held=now<fixture::launch_until && fixture::launch_slowest<0;
+            fixture::request_allowed=air(p.state) && k<leave+flight/2+(held?2u:0u);
             if(!first)fixture::listener({fixture::rider,{},{},fixture::observed,now,.033f,false});
+            // A launch that has ended never opens again in the same jump.
+            if(launch_steps && air(p.state) && k>=leave+launch_steps && (now>=fixture::launch_until || !fixture::request_allowed))launch_over=true;
         };
         publish(0,true);
         fixture::diagnostic_clock=1000;
@@ -309,7 +323,10 @@ struct World {
                     }
                 }
             }
-            if(fixture::requests!=seen_flips && deaf)seen_flips=fixture::requests;
+            if(fixture::requests!=seen_flips && (deaf || launch_over)) {
+                seen_flips=fixture::requests;
+                if(heard || launch_over)(void)fixture::delivery.intent(fixture::next_ticket,101);
+            }
             if(fixture::requests!=seen_flips) {
                 seen_flips=fixture::requests;
                 flips.push_back(now-1000);

@@ -559,23 +559,26 @@ void release_options() noexcept {
     }
 }
 namespace {
-// The board's root body: the second row of its matrix is its up axis.
-std::optional<float> board_up(const NoBailSkater& owner) noexcept {
+// The board's root body: the second row of its matrix is its up axis, the third
+// points ahead.
+std::optional<std::array<float, 6>> board_axes(const NoBailSkater& owner) noexcept {
     namespace layout = addr::skater_state;
     NoBailSkater current{};
     std::uint32_t count{};
-    std::array<float, 3> up{};
+    std::array<float, 7> rows{};
     if (!no_bail_skater(current) || current != owner) return std::nullopt;
     const auto physics = pointer(pointer(owner.core + layout::board_holder_offset) + layout::board_physics_offset);
     if (!physics || pointer(physics) != owner.base + layout::board_physics_vtable) return std::nullopt;
     const auto bodies = pointer(physics + layout::physics_bodies_offset);
     const auto body = bodies + layout::board_root_body * layout::physics_body_size;
     if (!bodies || !memory::peek(bodies, count) || count != layout::board_body_count || pointer(body + layout::body_owner_offset) != physics ||
-        !memory::peek(body + addr::skater_body::body_transform_offset + 16, up))
+        !memory::peek(body + addr::skater_body::body_transform_offset + 16, rows))
         return std::nullopt;
-    const float length = up[0] * up[0] + up[1] * up[1] + up[2] * up[2];
-    if (!(length > .9f && length < 1.1f)) return std::nullopt;
-    return up[1];
+    for (const std::size_t row : {std::size_t{0}, std::size_t{4}}) {
+        const float length = rows[row] * rows[row] + rows[row + 1] * rows[row + 1] + rows[row + 2] * rows[row + 2];
+        if (!(length > .9f && length < 1.1f)) return std::nullopt;
+    }
+    return std::array<float, 6>{rows[0], rows[1], rows[2], rows[4], rows[5], rows[6]};
 }
 }
 moves::BodyObservation body(const NoBailSkater& owner) noexcept {
@@ -584,7 +587,8 @@ moves::BodyObservation body(const NoBailSkater& owner) noexcept {
     if (!no_bail_skater(current) || current != owner ||
         !memory::peek(owner.context + game::build::v20260929::control_observation::request_words, words)) return {};
     auto seen = moves::read_body(words);
-    seen.up = board_up(owner);
+    seen.axes = board_axes(owner);
+    if (seen.axes) seen.up = (*seen.axes)[1];
     std::array<float, 3> velocity{};
     if (memory::peek(owner.context + game::build::v20260929::skater_movement::context_velocity, velocity) && std::isfinite(velocity[1]))
         seen.climb = velocity[1];

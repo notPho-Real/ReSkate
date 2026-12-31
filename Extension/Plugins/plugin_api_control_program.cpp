@@ -223,7 +223,8 @@ int configure(lua_State* L) {
         const control_program::PressWaitPolicy policy{
             number_field(L,row,"jump_ms",longest),number_field(L,row,"air_ms",longest),
             number_field(L,row,"before_takeoff_ms",longest),
-            boolean_field(L,row,"during_hold"),boolean_field(L,row,"keep_balance")};
+            boolean_field(L,row,"during_hold"),boolean_field(L,row,"keep_balance"),
+            number_field(L,row,"launch_ms",longest)};
         if(!policy.valid())luaL_error(L,"a waiting press needs a time for jumps or for tricks in the air");
         definition.press_wait=policy;
     }
@@ -970,6 +971,41 @@ int ground_motion(lua_State* L) {
     native_frame(L,receipt->frame);lua_setfield(L,-2,"frame");
     return 1;
 }
+// program_brace{session, epoch, control, valid_until, point={x,y,z}, out={x,0,z}}: names a measured
+// wall for up to half a second. While `control` is down there in a jump, touching it is no wipeout.
+int brace(lua_State* L) {
+    constexpr auto api="reskate.input.program_brace";
+    auto& plugin=permitted(L,"input.write",api);
+    for(const auto permission:{"skater.control","input","skater.read"})need(L,plugin,permission,api);
+    luaL_checktype(L,1,LUA_TTABLE);
+    control_program::WallBrace request;
+    request.binding.session=exact_field(L,1,"session",true);
+    request.binding.epoch=exact_field(L,1,"epoch",true);
+    request.control=number_field(L,1,"control",15,0,true);
+    lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
+    const auto until=lua_tonumber(L,-1);lua_pop(L,1);
+    if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+        luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+    request.valid_until=static_cast<std::uint64_t>(until);
+    const auto place=[&](const char* name,std::array<float,3>& target,double most) {
+        lua_getfield(L,1,name);
+        array_size(L,-1,3,3,name);
+        for(int axis=0;axis<3;++axis) {
+            lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+            const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+            if(!std::isfinite(value) || std::abs(value)>most)luaL_error(L,"%s is out of range",name);
+            target[static_cast<unsigned>(axis)]=static_cast<float>(value);
+        }
+        lua_pop(L,1);
+    };
+    place("point",request.point,100000);
+    place("out",request.out,1);
+    if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
+    const auto why=game_of(plugin).input_wall_brace(plugin.id(),request);
+    if(!why.empty())return failed(L,why);
+    lua_pushboolean(L,1);
+    return 1;
+}
 int contact_motion(lua_State* L) {
     constexpr auto api="reskate.input.program_contact_motion";
     auto& plugin=permitted(L,"input.write",api);
@@ -1190,13 +1226,16 @@ int hold(lua_State* L) {
     luaL_checktype(L,1,LUA_TSTRING);std::size_t size{};
     const auto* name=lua_tolstring(L,1,&size);
     const auto action=std::string_view(name,size);
-    if(action!="push" && action!="balance" && action!="balance_input")luaL_argerror(L,1,"the supported native hold is push, balance or balance_input");
+    if(action!="push" && action!="balance" && action!="balance_input" && action!="steer")
+        luaL_argerror(L,1,"the supported native hold is push, balance, balance_input or steer");
     luaL_checktype(L,2,LUA_TBOOLEAN);
     std::uint64_t sequence{};
-    if(action!="push") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
+    if(action!="push" && action!="steer") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
     // Like input.write, renewal is a bounded O(1) lease operation. The native
     // service expires it after 100ms and rechecks each original controller poll.
-    return result(L,game_of(plugin).hold_input_program(plugin.id(),(action=="push"?control_program::Hold::push:action=="balance"?control_program::Hold::balance:control_program::Hold::balance_input),lua_toboolean(L,2)!=0,sequence));
+    using control_program::Hold;
+    const auto kind=action=="push"?Hold::push:(action=="balance"?Hold::balance:(action=="steer"?Hold::steer:Hold::balance_input));
+    return result(L,game_of(plugin).hold_input_program(plugin.id(),kind,lua_toboolean(L,2)!=0,sequence));
 }
 int status(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_status");
@@ -1248,7 +1287,7 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_move",request_move},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_ground_motion",ground_motion},{"program_contact_motion",contact_motion},{"program_steps",steps}});
+    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_move",request_move},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_ground_motion",ground_motion},{"program_contact_motion",contact_motion},{"program_brace",brace},{"program_steps",steps}});
     // Lets a plugin tell this host's guided transfers from an older one's.
     lua_getfield(L,-1,"input");
     lua_setreadonly(L,-1,false);
@@ -1257,6 +1296,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"waiting_presses");
     // This host can tell the second of two quick presses: double_press_ms, and a rule's pressed_again.
     lua_pushboolean(L,1);lua_setfield(L,-2,"double_presses");
+    // This host can keep the stick from steering for a moment: program_hold("steer").
+    lua_pushboolean(L,1);lua_setfield(L,-2,"steer_holds");
     // The game's own moves a rule or program_move may name, and where each starts.
     lua_createtable(L,0,static_cast<int>(moves::catalog.size()));
     for(const auto& move:moves::catalog) {

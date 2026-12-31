@@ -357,6 +357,17 @@ work. Measure native callback cadence and end-to-end latency on the representati
 migrated candidate before owner testing.
 
 
+## Bounded steering hold
+
+program_hold("steer", active) requires input.write, skater.control, input and
+skater.read. While it lasts the game does not see left and right on the left
+stick, so the board rolls on straight and a plugin can give the player's left
+and right another meaning. The plugin still reads the real stick, and up and
+down still reach the game. A renewal lasts at most 100ms. It is accepted only
+while the board rides (state 100, on the ground) and ends by itself when the
+board leaves that state. A false request is idempotent and cannot end another
+plugin's hold. `reskate.input.steer_holds` is true on a host that has it.
+
 ## Bounded native push hold
 
 program_hold("push", active) requires input.write, skater.control, input and
@@ -748,6 +759,13 @@ the whole pad; later presses wait as press_wait allows.
 The service gives controls and three gameplay options (front foot controls and
 No Comply), for as long as the move needs them. It writes no state, animation
 or launch. The player's own settings are never changed.
+
+press_wait.launch_ms (0 to 1000) keeps an Ollie's or Nollie's launch open for a
+flip while the board rises and just past the top, counted from letting the
+jump button go. Without it
+the game closes the launch about 0.11 s after the takeoff, and a flip asked for
+later only comes from the game's slower gesture in the air. Landing, a grab or a
+move that steers the flight ends it early.
 
 ## A second press for another flip
 

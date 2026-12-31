@@ -35,11 +35,14 @@ void cancel(std::uint64_t ticket) noexcept;
 std::uint64_t arm(std::uint64_t session, const NoBailSkater& owner, bool from_rail=false) noexcept;
 // Keep a rising rail launch's native node open until the given time, so a flip
 // pressed within its input window still has a launch to change. This selects
-// nothing, holds no ticket and never blocks another action.
-void retain_launch(std::uint64_t session, const NoBailSkater& owner, std::uint64_t until) noexcept;
+// nothing, holds no ticket and never blocks another action. It ends once the
+// board climbs slower than slowest, in m/s, which may be below zero to go on a
+// little past the top.
+inline constexpr float still_rising=.25f;
+void retain_launch(std::uint64_t session, const NoBailSkater& owner, std::uint64_t until, float slowest=still_rising) noexcept;
 void release_launch(std::uint64_t session) noexcept;
 // Whether the jump's launch could still take a request. It only does while the
-// board rises, and one made later would be refused.
+// board rises or its launch is held, and one made later would be refused.
 bool launching(const NoBailSkater& owner) noexcept;
 bool request(const NoBailSkater& owner, std::uint64_t ticket, std::int32_t selection) noexcept;
 std::optional<int> observed_trick(const NoBailSkater& owner) noexcept;
