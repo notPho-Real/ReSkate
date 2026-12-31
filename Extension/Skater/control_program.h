@@ -67,8 +67,9 @@ struct Rule {
     std::uint64_t repeat_ms{}; // Original extra-press interval; never an actor timeout.
     bool pressed_again{}; // Only for the second press of its button within double_press_ms, in one flight.
     moves::Id move{}; // For Action::move, one of the game's own moves.
-    // A second press of this rule's button within upgrade_ms gives this flip
-    // instead. The first press is kept back for that long, or half if held.
+    std::uint64_t wait_ms{}; // How long a plant may wait for the game before its press is a jump. Zero is the usual time.
+    // A second press of this rule's button within upgrade_ms gives this flip:
+    // instead of the first while the game has not taken it, else behind it.
     std::optional<Action> upgrade;
     std::uint64_t upgrade_ms{};
 };
@@ -489,6 +490,7 @@ struct GroundMotionRequest {
     std::uint64_t sequence{},step{},valid_until{};
     std::array<float,3> velocity{}; // Level, and never faster than the board rolls.
     std::uint32_t cancel_controls{};
+    bool keep_spin{}; // Leave the wheels to the ground instead of turning their spin along.
 };
 std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now);
 struct AirMotionExecution {
@@ -498,6 +500,7 @@ struct AirMotionExecution {
     Rollout rollout{};
     bool redirect{},redirect_brake{};
     bool ground{}; // A level turn of the rolling board.
+    bool keep_spin{};
     bool released_ollie{}; // Set only by the native static-deck launch witness.
     float redirect_spent{};
     // Only the fixed synchronous native writer may set a static refusal.

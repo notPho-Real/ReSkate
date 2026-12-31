@@ -3,6 +3,7 @@
 // stand-in below answers as the game was seen to: a hand or a front foot first,
 // then the plant, and only for the right buttons and options.
 #include "lost_press_world.h"
+#include "Engine/Game/Skater/body_flip_signs.h"
 namespace plant_fixture {
 using namespace dingosdk;
 bool loaded=true,left{},right{},can{},no_comply{},boneless{};
@@ -10,14 +11,22 @@ unsigned foot{},hand{},slide{};
 std::uint16_t last_buttons{};
 std::array<bool,3> options{};
 bool held{};
+// A body flip, as the game's own code starts one: a hand on the board, the
+// stick far enough up or down, and enough air. It starts once a flight and then
+// turns by itself. Hands off before the skater is falling and upright: a fall.
 float turned{};       // How far the skater has turned over, in degrees.
-bool turns_over=true; // Whether this grab does.
-bool board_read=true;
+bool turning{},turned_once{},asked{},fell{};
+bool rolled{};        // The stick was off to a side as it started.
+unsigned hands{};     // Steps with a trigger down.
+unsigned flown{};     // Steps in this flight so far.
+unsigned least_air=24;// The shortest flight it turns over in.
+int far_enough=20000; // How far up or down the stick has to be.
+bool board_read=true,signs_read=true,falling{};
 std::uint64_t option_lag=30;
 unsigned releases{};
 void reset() {
     loaded=true;left=right=can=no_comply=boneless=held=false;foot=hand=slide=0;last_buttons=0;options={};option_lag=30;releases=0;
-    turned=0;turns_over=board_read=true;
+    turned=0;turning=turned_once=asked=fell=rolled=falling=false;hands=flown=0;least_air=24;far_enough=20000;board_read=signs_read=true;
 }
 }
 namespace dingosdk::native_moves {
@@ -35,9 +44,13 @@ bool hold_options(const std::array<bool,3>& values,std::uint64_t since,std::uint
     plant_fixture::options=values;plant_fixture::held=true;
     return now>=since+plant_fixture::option_lag;
 }
-std::optional<float> board_up(const NoBailSkater&) noexcept {
-    if(!plant_fixture::board_read)return std::nullopt;
-    return std::cos(plant_fixture::turned*3.14159265f/180);
+moves::BodyObservation body(const NoBailSkater&) noexcept {
+    using namespace plant_fixture;
+    moves::BodyObservation seen;
+    if(!signs_read)return seen;
+    seen.valid=true;seen.asked=asked;seen.hands=hands>0;seen.turning=turning;seen.climb=falling?-2.f:2.f;
+    if(board_read)seen.up=std::cos(turned*3.14159265f/180);
+    return seen;
 }
 void release_options() noexcept {plant_fixture::held=false;++plant_fixture::releases;}
 }
@@ -159,9 +172,10 @@ inline void plant_refusal_cases() {
             check(r.phases.empty() && r.world.jumps.size()==1,"without the game's state the press is an Ollie");
         }
         {
-            MoveRun r(ti);plant_fixture::option_lag=100000;r.world.pad=pad;r.world.run(120);
+            MoveRun r(ti);plant_fixture::option_lag=100000;r.world.moves=nullptr;r.world.pad=pad;r.world.run(120);
             expect("options never read",r.told(),"no_comply preparing, no_comply refused",tag(ti,0));
             check(plant_fixture::releases && !plant_fixture::held,"a move that never starts gives everything back");
+            check(r.world.jumps.size()==1,"and the press is an Ollie");
             const auto later=std::prev(r.world.sent.end())->second;
             check(later==input::PadOutput{},"and the pad is the player's again");
         }
@@ -169,7 +183,7 @@ inline void plant_refusal_cases() {
             MoveRun r(ti);r.world.moves=nullptr;r.world.pad=[](unsigned n){return pads({{200,250,Up},{300,350,Up},{420,500,A},{2000,2120,A}},n);};
             r.world.run(90);
             expect("a hand that never comes",r.told(),"boneless preparing, boneless refused",tag(ti,0));
-            check(r.world.jumps.size()==1,"the next press jumps again");
+            check(r.world.jumps.size()==2 && r.world.jumps[0]<1200,"the press is an Ollie soon after, and the next one jumps again");
         }
         {
             MoveRun r(ti);r.world.pad=pad; // The ground goes away under it.
@@ -177,6 +191,42 @@ inline void plant_refusal_cases() {
             r.world.moves=nullptr;r.world.run(60);
             check(r.told()=="no_comply preparing, no_comply refused" || r.phases.empty(),"riding off a ledge ends it");
         }
+    }
+}
+// The game may never answer: no hand, no foot, no slide. Nothing may be stuck.
+inline void unanswered_cases() {
+    for(auto ti:timings())for(const unsigned length:{60u,120u,900u}) {
+        const auto run=[&](std::vector<Hold> holds,unsigned steps=90) {
+            MoveRun r(ti);r.world.moves=nullptr;
+            r.world.pad=[holds](unsigned n){return pads(holds,n);};
+            r.world.run(steps);
+            return r;
+        };
+        const auto single=run({{200,260,Up},{320,320+length,A}});
+        expect("a No Comply nobody answers",single.told(),"no_comply preparing, no_comply refused",tag(ti,length));
+        check(single.world.jumps.size()==1 && single.world.jumps[0]<std::max(320+length,720u)+400,"its press is an Ollie, once and soon");
+        const auto twice=run({{200,260,Up},{320,380,A},{500,560,A}});
+        check(twice.world.jumps.size()==1,"a second press meanwhile is the same Ollie");
+        const auto slide=run({{200,250,Down},{300,350,Down},{420,420+length,RB},{600,660,RB}});
+        expect("a powerslide nobody answers",slide.told(),"powerslide_backside preparing, powerslide_backside refused",tag(ti,length));
+        const auto again=run({{200,250,Down},{300,350,Down},{420,480,RB},{1500,1550,Down},{1600,1650,Down},{1720,1780,RB}});
+        check(again.phases.size()==4,"a new try is a new powerslide");
+    }
+}
+// A tapped stick starts an ordinary push, and the front foot is not free for
+// over a second. The press must not wait for it unless the plugin says so.
+inline void pushed_plant_cases() {
+    for(auto ti:timings())for(const std::uint64_t wait:{std::uint64_t{0},std::uint64_t{2000}}) {
+        MoveRun r(ti);
+        r.world.drives=true;
+        r.world.tune=[wait](cp::Definition& d) {
+            plant_rules(d);
+            for(auto& rule:d.rules)if(rule.move==dingosdk::moves::Id::no_comply)rule.wait_ms=wait;
+        };
+        r.world.pad=[](unsigned n){return pads({{200,290,0,32000},{350,430,A}},n);};
+        r.world.run(90);
+        if(wait)expect("a patient No Comply",r.told(),"no_comply preparing, no_comply entered",tag(ti,0));
+        else check(r.phases.empty() && r.world.jumps.size()==1,"Up on the stick, then A, is an Ollie without a wait");
     }
 }
 // A press read in a gap, and one made just before the landing.
@@ -215,28 +265,65 @@ inline void double_tap_rules(cp::Definition& d) {
         rule.upgrade=cp::Action::shove_it_360;rule.upgrade_ms=150;
     }
 }
+inline World tapped(Timing time,std::vector<Hold> taps,bool upgrades=true,unsigned flight=30) {
+    World w;w.time=time;w.flight=flight;
+    w.tune=[upgrades](cp::Definition& d) {
+        double_tap_rules(d);
+        if(!upgrades)for(auto& rule:d.rules) {rule.upgrade.reset();rule.upgrade_ms=0;}
+    };
+    taps.push_back({200,320,A});
+    w.pad=[taps](unsigned n){return pads(taps,n);};
+    w.run(64);
+    return w;
+}
+inline void double_tap_catalog() {
+    for(const int id:{4,10})fixture::catalog->prepared.emplace_back(static_cast<std::uint8_t>(id),false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,0,-32767},{18,0,32767},{21,0,0},{53,0,0}});
+}
+// The jump leaves the ground near 450 to 530 ms.
+inline void single_tap_cases() {
+    for(auto ti:timings())for(unsigned x=330;x<900;x+=19)for(const unsigned length:{20u,50u,100u,200u}) {
+        const std::vector<Hold> tap{{x,x+length,X}};
+        const auto with=tapped(ti,tap),without=tapped(ti,tap,false);
+        check(with.flips==without.flips && with.started==without.started,"a single press flips exactly when it does without a second flip");
+    }
+}
 inline void double_tap_cases() {
-    // The jump leaves the ground near 450 to 530 ms.
-    for(auto ti:timings())for(unsigned at=0;at<220;at+=11) {
-        const auto run=[&](std::vector<Hold> taps) {
-            World w;w.time=ti;w.tune=double_tap_rules;
-            taps.push_back({200,320,A});
-            w.pad=[taps](unsigned n){return pads(taps,n);};
-            w.run(56);return w.ids;
-        };
-        const unsigned x=400+at;
-        check(run({{x,x+50,X},{x+100,x+150,X}})==std::vector<int>{10},"two quick taps give the second flip, once");
-        check(run({{x,x+50,X}})==std::vector<int>{4},"one tap gives the plain flip");
-        check(run({{x,x+200,X}})==std::vector<int>{4},"a held press gives the plain flip");
+    // The game takes a flip within two steps and then plays it for about 460 ms,
+    // longer than a press waits. A second press after that leaves the first alone.
+    unsigned swaps{},early{};
+    for(auto ti:timings())for(unsigned x=330;x<720;x+=19)for(const unsigned gap:{40u,70u,100u,140u}) {
+        const unsigned half=gap/2;
+        if(!polled(ti,x,x+half) || !polled(ti,x+half,x+gap) || !polled(ti,x+gap,x+gap+half))continue;
+        const auto with=tapped(ti,{{x,x+half,X},{x+gap,x+gap+half,X}}),one=tapped(ti,{{x,x+half,X}},false);
+        check(!with.flips.empty() && !one.flips.empty(),"a second press costs no flip");
+        check(with.flips[0]==one.flips[0],"the first flip starts when it would alone");
+        const bool swapped=with.started==std::vector<int>{10};
+        check(swapped || with.started==std::vector<int>{4} || with.started==std::vector<int>{4,10},
+            "a second press gives its flip once or leaves the first alone");
+        if(x+gap+ti.poll<one.flips[0]) {++early;check(swapped,"two presses before the takeoff give the second flip");}
+        swaps+=swapped;
+    }
+    check(early>20 && swaps>early,"a second press also counts while the game has not taken the first");
+}
+// The jump can refuse the second flip. The first one must be left as it is.
+inline void double_tap_late_cases() {
+    for(auto ti:timings())for(const unsigned flight:{6u,8u,10u,14u})for(unsigned x=560;x<700;x+=19) {
+        const auto with=tapped(ti,{{x,x+25,X},{x+70,x+95,X}},true,flight),one=tapped(ti,{{x,x+25,X}},false,flight);
+        check(one.started.empty() || !with.started.empty(),"a second press never costs the first flip");
+        check(with.started.empty() || one.flips.empty() || with.flips[0]==one.flips[0],"a short jump still flips at once");
     }
 }
 inline void double_tap_order_cases() {
-    // A grab right behind the flip must not cost the flip.
     for(auto ti:timings()) {
         World w;w.time=ti;w.tune=double_tap_rules;
         w.pad=[](unsigned n){return pads({{200,320,A},{600,640,X},{680,900,B}},n);};
         w.run(56);
-        check(w.ids==std::vector<int>{4},"another button ends the wait for a second tap");
+        check(w.started==std::vector<int>{4},"a grab right behind the flip does not cost the flip");
+        const auto slow=tapped(ti,{{560,600,X},{560+190,790,X}});
+        check(std::ranges::find(slow.started,10)==slow.started.end(),"a press after the time is a flip of its own");
+        const auto three=tapped(ti,{{560,585,X},{610,635,X},{660,685,X}});
+        check(std::ranges::count(three.started,10)==1,"three quick taps give the second flip once");
     }
 }
 inline void fingerflip_cases() {
@@ -258,14 +345,20 @@ inline void fingerflip_cases() {
     }
     grabs::finger_caught=true;
 }
-// The game turns the skater over while a hand has the board and the stick is up
-// or down. It levels out by itself once the stick is let go near upright.
 inline void game_turns(World& w,unsigned row,const input::PadOutput& out) {
     using namespace plant_fixture;
-    if(w.at(row).state!=201) {turned=0;return;}
-    const bool pushed=(out.left_trigger || out.right_trigger) && std::abs(static_cast<int>(out.left_y))>20000;
-    if(pushed && turns_over)turned+=out.left_y>0?-15.f:15.f;
-    else if(std::abs(turned)>270)turned=0;
+    if(w.at(row).state!=201) {turned=0;turning=turned_once=asked=falling=false;hands=flown=0;return;}
+    ++flown;
+    falling=flown>w.flight/2;
+    hands=out.left_trigger>30 || out.right_trigger>30?hands+1:0;
+    asked=std::abs(static_cast<int>(out.left_y))>=far_enough;
+    if(!turned_once && asked && hands>=2 && w.flight>least_air) {
+        turning=turned_once=true;rolled=std::abs(static_cast<int>(out.left_x))>=8192;
+    }
+    if(!turning)return;
+    if(turned<360)turned+=15;
+    const bool upright=std::cos(turned*3.14159265f/180)>.2f;
+    if(!hands && !(falling && upright))fell=true;
 }
 inline void turn_rules(cp::Definition& d) {
     const auto dir=[](unsigned code,input::ControlEdge edge) {return input::ControlToken{input::ControlSource::direction,static_cast<std::uint8_t>(code),edge};};
@@ -278,15 +371,23 @@ inline void turn_rules(cp::Definition& d) {
 }
 constexpr unsigned Right=0x8;
 struct TurnRun : MoveRun {
-    unsigned pushed{},left_over{};
-    int highest{},lowest{},sideways{};
+    unsigned pushed{},left_over{},least{24};
+    int highest{},lowest{},sideways{},needs{20000};
+    bool board{true},signs{true},turned{},rolled{},grabbing{};
     TurnRun(Timing timing,std::vector<Hold> holds,unsigned flight=80) : MoveRun(timing) {
-        world.flight=flight;world.tune=turn_rules;world.moves=game_turns;
+        world.flight=flight;world.tune=turn_rules;
         holds.push_back({200,320,A});
         world.pad=[holds](unsigned n){return pads(holds,n);};
     }
-    void go() {
-        world.run(100);
+    void go(unsigned steps=100) {
+        plant_fixture::far_enough=needs;plant_fixture::least_air=least;
+        plant_fixture::board_read=board;plant_fixture::signs_read=signs;
+        world.moves=[this](World& w,unsigned row,const input::PadOutput& out) {
+            game_turns(w,row,out);
+            turned=turned || plant_fixture::turning;rolled=rolled || (plant_fixture::turning && plant_fixture::rolled);
+            grabbing=grabbing || plant_fixture::hands>8;
+        };
+        world.run(steps);
         for(const auto& [k,out]:world.sent) {
             if(out.left_y)++pushed;
             highest=std::max(highest,static_cast<int>(out.left_y));lowest=std::min(lowest,static_cast<int>(out.left_y));
@@ -302,18 +403,19 @@ inline void body_flip_cases() {
         };
         {
             TurnRun r(ti,taps(Up,1900));r.go();
-            expect("B held, Up, Up is a front flip",r.told(),"front_flip preparing, front_flip entered",tag(ti,at));
-            check(r.highest==32767 && !r.lowest && !r.sideways && !r.left_over,"the stick goes up only, and comes back");
+            expect("B held, Up, Up is a front flip",r.told(),"front_flip preparing, front_flip entered, front_flip ended",tag(ti,at));
+            check(r.highest==32767 && !r.lowest && !r.sideways && !r.left_over && !plant_fixture::fell,"the stick goes up only, and comes back");
         }
         {
             TurnRun r(ti,taps(Down,1900));r.go();
-            expect("B held, Down, Down is a back flip",r.told(),"back_flip preparing, back_flip entered",tag(ti,at));
-            check(r.lowest==-32767 && !r.highest,"the stick goes down only");
+            expect("B held, Down, Down is a back flip",r.told(),"back_flip preparing, back_flip entered, back_flip ended",tag(ti,at));
+            check(r.lowest==-32767 && !r.highest && !plant_fixture::fell,"the stick goes down only");
         }
-        {
-            TurnRun r(ti,taps(Right,1900));r.go();
-            expect("B held, Right, Right is a roll",r.told(),"frontside_roll preparing, frontside_roll entered",tag(ti,at));
-            check(r.sideways>20000 && r.lowest<-20000,"with the stick off to a side");
+        // However far the game wants the stick, and off to a side as well.
+        for(const int needs:{20000,24000,27000,30000}) {
+            TurnRun r(ti,taps(Right,1900));r.needs=needs;r.go();
+            expect("B held, Right, Right is a roll",r.told(),"frontside_roll preparing, frontside_roll entered, frontside_roll ended",tag(ti,at)+" "+std::to_string(needs));
+            check(r.rolled && !plant_fixture::fell,"with the stick off to a side as it starts");
         }
         {
             TurnRun r(ti,{{620,1900,B},{760+at,820+at,Up}});r.go();
@@ -325,34 +427,84 @@ inline void body_flip_cases() {
         }
     }
 }
+// Steps of one flight recorded on the Deck on 2026-12-17: a stick flicked in the
+// air shows as asked for one step and then not, and without a hand nothing turns.
+inline void body_flip_recorded_cases() {
+    struct Step {std::array<std::uint32_t,3> words;bool asked;};
+    constexpr std::array<Step,8> flight{{
+        {{0x0d006020,0x1c080040,0x24000780},false},{{0x4d006020,0x1c080040,0x24000780},true},
+        {{0x0d006020,0x1c080040,0x24000780},false},{{0x8b004020,0x08000040,0x24000600},true},
+        {{0x8b004020,0x00000040,0x24000600},true},{{0x0b004020,0x00000040,0x24000600},false},
+        {{0x4b004020,0x00000040,0x24000600},true},{{0x0b004020,0x00000044,0x24020600},false}}};
+    dingosdk::moves::BodyFlipInput flip;
+    std::uint64_t now=1000;
+    const auto& move=*dingosdk::moves::find("back_flip");
+    check(flip.start(move,false,now,dingosdk::moves::read_body(flight[0].words)),"a flight without a flip can have one");
+    for(const auto& step:flight) {
+        const auto seen=dingosdk::moves::read_body(step.words);
+        check(seen.valid && seen.asked==step.asked && !seen.hands && !seen.turning,"the recorded words read as what happened");
+        (void)flip.poll(now+=33,true,true,seen);
+        check(flip.phase()==MovePhase::preparing,"a stick the game saw is not yet a flip");
+    }
+}
+// Hands off the board in the middle of a turn is a fall in this game. B can be
+// let go at any moment and the hands stay on until it is safe.
+inline void body_flip_let_go_cases() {
+    for(auto ti:timings())for(unsigned end=900;end<2500;end+=37) {
+        TurnRun r(ti,{{620,end,B},{760,820,Up},{880,940,Up}});r.go();
+        check(!plant_fixture::fell,"letting go of B never drops the skater out of a flip");
+        const auto told=r.told();
+        check(told.empty() || told=="front_flip preparing, front_flip refused" ||
+            told=="front_flip preparing, front_flip entered, front_flip ended","and the answer is what the game did");
+        check((told.find("entered")!=std::string::npos)==r.turned,"a turn that happened is always reported, and no other");
+        check(std::prev(r.world.sent.end())->second==input::PadOutput{},"the pad is the player's again");
+    }
+}
 inline void body_flip_refusal_cases() {
     const std::vector<Hold> taps{{620,1900,B},{760,820,Up},{880,940,Up}};
+    const auto refused=[](TurnRun& r,const char* what,Timing ti,unsigned longest) {
+        expect(what,r.told(),"front_flip preparing, front_flip refused",tag(ti,0));
+        check(!r.left_over && !r.turned && !plant_fixture::fell && r.pushed<=longest,"the stick comes back soon and nothing is claimed");
+        check(r.grabbing,"and the grab is still an ordinary grab");
+    };
     for(auto ti:timings()) {
         {
-            TurnRun r(ti,taps);plant_fixture::turns_over=false;r.go();
-            expect("a grab that does not turn",r.told(),"front_flip preparing, front_flip refused",tag(ti,0));
-            check(!r.left_over,"a flip that never turned is not claimed, and the stick comes back");
+            TurnRun r(ti,taps);r.least=500;r.go();
+            refused(r,"too little air",ti,80);
         }
         {
-            TurnRun r(ti,taps);plant_fixture::board_read=false;r.go();
-            check(r.phases.empty() && !r.pushed,"without the board's angle nothing starts");
+            TurnRun r(ti,taps);r.needs=40000;r.go();
+            refused(r,"a stick the game does not take",ti,80);
         }
         {
-            TurnRun r(ti,taps,24);r.go();
-            expect("the ground came first",r.told(),"front_flip preparing, front_flip refused",tag(ti,0));
-            check(!r.left_over,"a landing ends it");
+            TurnRun r(ti,taps);r.signs=false;r.go();
+            check(r.phases.empty() && !r.pushed && !plant_fixture::fell,"without the game's own signs nothing starts");
         }
         {
-            TurnRun r(ti,{{620,960,B},{760,820,Up},{880,940,Up}});r.go();
-            expect("B let go at once",r.told(),"front_flip preparing, front_flip refused",tag(ti,0));
+            TurnRun r(ti,taps);r.board=false;r.go();
+            expect("an unknown board angle",r.told(),"front_flip preparing, front_flip entered, front_flip ended",tag(ti,0));
+            check(!plant_fixture::fell && !r.left_over,"the hands then stay on until the landing");
         }
-        {
-            TurnRun r(ti,{{620,1480,B},{760,820,Up},{880,940,Up}});r.go();
-            expect("B let go upside down",r.told(),"front_flip preparing, front_flip entered",tag(ti,0));
+        for(unsigned flight=10;flight<40;++flight) { // Landing at every moment of it.
+            TurnRun r(ti,taps,flight);r.least=0;r.go();
+            const auto told=r.told();
+            check(told.empty() || told.ends_with("refused") || told.ends_with("ended"),"a landing ends it");
+            check(!r.left_over && std::prev(r.world.sent.end())->second==input::PadOutput{},"and nothing stays held");
+        }
+        for(unsigned late=0;late<400;late+=33) { // The second tap comes late.
+            TurnRun r(ti,{{620,1900,B},{760,820,Up},{900+late,960+late,Up}});r.go();
+            const auto told=r.told();
+            check(told.empty() || told=="front_flip preparing, front_flip entered, front_flip ended","a late second tap is a flip or nothing");
+            check((told.empty() || r.turned) && !plant_fixture::fell && !r.left_over,"and leaves nothing behind");
         }
         {
             TurnRun r(ti,{{620,3000,B},{760,820,Up},{880,940,Up},{1900,1960,Up},{2020,2080,Up}},130);r.go();
-            expect("two flips in one grab",r.told(),"front_flip preparing, front_flip entered, front_flip preparing, front_flip entered",tag(ti,0));
+            expect("a second flip in one jump",r.told(),"front_flip preparing, front_flip entered, front_flip ended",tag(ti,0));
+            check(!r.left_over,"the game turns over once a flight, so the second is not asked for");
+        }
+        {
+            TurnRun r(ti,{{620,1900,B},{760,820,Up},{880,940,Up},{3700,3820,A}},50);r.world.flight=50;r.go(150);
+            check(r.world.jumps.size()==2,"the next press jumps as always");
         }
     }
 }
@@ -400,12 +552,19 @@ inline void move_cases() {
     move_definition_cases();
     plant_cases();
     plant_refusal_cases();
+    unanswered_cases();
+    pushed_plant_cases();
     late_plant_cases();
     slide_cases();
+    double_tap_catalog();
+    single_tap_cases();
     double_tap_cases();
+    double_tap_late_cases();
     double_tap_order_cases();
     fingerflip_cases();
     body_flip_cases();
+    body_flip_recorded_cases();
+    body_flip_let_go_cases();
     body_flip_refusal_cases();
     move_call_cases();
 }

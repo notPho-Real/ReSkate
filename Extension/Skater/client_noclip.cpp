@@ -3487,6 +3487,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         const bool ride=face.ride.on;
         const bool flipping=(guided || ride) && drive.trace->flip;
         static surface_ride::State ride_state{};
+        static surface_ride::Step ride_step{};
         if(guided && (guided_state.sequence!=input_sequence || guided_state.step>frame.physics_step))
             guided_state={input_sequence};
         const bool continuing=previous.follows(frame,input_sequence,face,retained,physical.actual);
@@ -3631,6 +3632,8 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                     steps?static_cast<unsigned>(steps):1,flipping || drive.trace->grab,flipping,out);
                 if(result==surface_ride::Advance::done) {
                     drive.trace->finished=true;drive.reason="ride_done";ride_state={};
+                    if(surface_ride::braced(true,out,flipping,drive.trace->grab))
+                        transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
                     logging::log(logging::Level::info,logging::Channel::skater,
                         "ARCADE RIDE END sequence={} step={} travelled={} seconds={} across={}",
                         input_sequence,frame.physics_step,out.side,next.elapsed,out.across);
@@ -3649,7 +3652,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 landing_publication=publication;
                 next.step=frame.physics_step;next.owned=false;next.flip=flipping;
                 next.reference=flipping?publication.world:publication.reference;
-                ride_state=next;
+                ride_state=next;ride_step=out;
                 if(next.leaving!=was_leaving || !steps || frame.physics_step%8==0)
                     logging::log(logging::Level::info,logging::Channel::skater,
                         "ARCADE RIDE sequence={} step={} leaving={} landing={} lean={} across={} speed={} lever={} travelled={} native={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} flip={}",
@@ -3691,7 +3694,12 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             guided_landing_rig.store(0,std::memory_order_release);
             return true;
         }
-        if(ride)ride_state.owned=true;
+        if(ride) {
+            ride_state.owned=true;
+            // The same protection a transfer has in its last steps before the ground.
+            if(surface_ride::braced(ride_state.leaving,ride_step,flipping,drive.trace->grab))
+                transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
+        }
         if(guided) {
             guided_state.owned=true;
             guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad,drive.trace->grab};

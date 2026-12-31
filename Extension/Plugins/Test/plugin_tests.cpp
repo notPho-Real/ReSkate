@@ -7923,10 +7923,11 @@ void ground_motion_api(Host& host,TestEnvironment& environment) {
             function(d) d.velocity={-4,.1,1} end,function(d) d.velocity={0/0,0,1} end,function(d) d.velocity={1,0} end,
             function(d) d.control=16 end,function(d) d.sequence="0" end,function(d) d.step=nil end,
             function(d) d.valid_until=1.5 end,function(d) d.operation="cancel" end,
+            function(d) d.keep_spin=1 end,
         } do
             local d=request();change(d);assert(not pcall(reskate.input.program_ground_motion,d))
         end
-        assert(reskate.input.program_ground_motion(request()).status=="pending")
+        local d=request();d.keep_spin=true;assert(reskate.input.program_ground_motion(d).status=="pending")
         assert(reskate.input.program_ground_motion({operation="poll",sequence="9007199254740993"}).status=="submitted")
         local receipt,why=reskate.input.program_ground_motion({operation="poll",sequence="7"})
         assert(not receipt and why=="ground motion requires both trucks down")
@@ -7935,7 +7936,7 @@ void ground_motion_api(Host& host,TestEnvironment& environment) {
     const auto& sent=environment.fake.input_ground_request;
     check(environment.fake.input_ground_calls==3 && sent && sent->sequence==9007199254740993ull && sent->step==42 &&
         sent->binding.session==1 && sent->binding.epoch==2 && sent->control==15 && sent->velocity[0]==-4 && sent->velocity[2]==1.5f &&
-        sent->cancel_controls==0x37030,"a ground turn arrives whole; a bad one never does");
+        sent->cancel_controls==0x37030 && sent->keep_spin,"a ground turn arrives whole; a bad one never does");
     for(const auto missing : {R"("skater.control","input","skater.read")",R"("input.write","input","skater.read")",
             R"("input.write","skater.control","skater.read")",R"("input.write","skater.control","input")"}) {
         host.apply({script("denied_ground",request+R"(
@@ -8027,17 +8028,19 @@ void plugins_request_owned_air_motion() {
                 function(d) d.ride.ms=20 end,
                 function(d) d.ride.ms=3001 end,
                 function(d) d.ride.leave=1 end,
+                function(d) d.ride.free=1 end,
+                function(d) d.ride.lean=.01 end,
                 function(d) d.gravity=0 end,
                 function(d) d.guide={lever=.7,gap=.12,settle=.12,rate=6.5} end,
             } do
                 local d=request();d.ride=ride();change(d);assert(not pcall(reskate.input.program_air_motion,d))
             end
-            local d=request();d.ride=ride();d.ride.leave=true
+            local d=request();d.ride=ride();d.ride.leave=true;d.ride.free=true
             assert(reskate.input.program_air_motion(d).status=="pending")
         )",permissions)});
         running(host,"ride_motion",environment);
         const auto& ride=environment.fake.input_air_request.ride;
-        check(environment.fake.input_air_calls==calls+1 && ride.on && ride.leave && ride.lever==.7f && ride.gap==.16f &&
+        check(environment.fake.input_air_calls==calls+1 && ride.on && ride.leave && ride.free && ride.lever==.7f && ride.gap==.16f &&
             ride.lean==1.4f && ride.rate==6.5f && ride.length==9 && ride.floor==-12.5f && ride.ms==1500 &&
             !environment.fake.input_air_request.guide.on,"a ride carries its bounded tuning; a bad one never reaches the runtime");
         environment.fake.input_air_calls=calls;
@@ -8283,7 +8286,7 @@ void plugins_declare_moves_and_second_presses() {
             press_wait={air_ms=300},
             rules={{action="pop_shove_it",upgrade="shove_it_360",upgrade_ms=150,context="airborne",window_ms=300,priority=1,
                 steps={{source="button",code=14,edge="press"}}},
-            {action="move",move="no_comply",context="grounded",window_ms=300,priority=0,
+            {action="move",move="no_comply",context="grounded",window_ms=300,priority=0,wait_ms=1500,
                 steps={{source="direction",code=8,edge="press"},{source="button",code=12,edge="press"}}},
             {action="move",move="powerslide_frontside",context="grounded",window_ms=300,priority=0,
                 steps={{source="direction",code=2,edge="press"},{source="button",code=9,edge="press"}}},
@@ -8301,16 +8304,19 @@ void plugins_declare_moves_and_second_presses() {
             function() d.rules[1].upgrade="grab" end,
             function() d.rules[1].upgrade_ms=nil end,
             function() d.press_wait=nil end,
+            function() d.rules[3].wait_ms=500 end,
+            function() d.rules[2].wait_ms=2001 end,
         } do
             local slide,move,upgrade,ms,wait=d.rules[3].context,d.rules[2].move,d.rules[1].upgrade,d.rules[1].upgrade_ms,d.press_wait
             change();assert(not pcall(reskate.input.program,d))
             d.rules[3].context,d.rules[2].move,d.rules[1].upgrade,d.rules[1].upgrade_ms,d.press_wait=slide,move,upgrade,ms,wait
+            d.rules[2].wait_ms,d.rules[3].wait_ms=1500,nil
         end
     )",R"("input.write","skater.control","input","skater.read")")});
     running(host,"move_rules",environment);
     const auto& program=environment.fake.input_program;
     check(program && program->rules.size()==4 && program->rules[0].upgrade==dingosdk::control_program::Action::shove_it_360 &&
-        program->rules[0].upgrade_ms==150 && program->rules[1].move==dingosdk::moves::Id::no_comply &&
+        program->rules[0].upgrade_ms==150 && program->rules[1].move==dingosdk::moves::Id::no_comply && program->rules[1].wait_ms==1500 &&
         program->rules[2].move==dingosdk::moves::Id::powerslide_frontside && program->air_sticks.size()==1 &&
         program->rules[3].move==dingosdk::moves::Id::front_flip && program->rules[3].modifier==14u,
         "a second press and a move keep their typed meaning");

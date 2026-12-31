@@ -3,6 +3,7 @@
 // controls make the game do it, and what shows that it did. Nothing here
 // writes a state, an animation or a launch: the game still decides.
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -12,7 +13,7 @@ enum class Kind : std::uint8_t { plant, slide, fingerflip, body_flip };
 enum class Id : std::uint8_t {
     none, no_comply, boneless, beanplant, fastplant_left, fastplant_right,
     powerslide_frontside, powerslide_backside, kick_fingerflip, heel_fingerflip, bs_fingerflip, fs_fingerflip,
-    front_flip, back_flip, frontside_roll, backside_roll
+    front_flip, back_flip, frontside_roll, backside_roll, frontside_roll_forward, backside_roll_forward
 };
 struct Move {
     Id id{};
@@ -24,7 +25,7 @@ struct Move {
     // Fingerflips: the flip whose stick movement asks for it, from a held grab.
     std::uint8_t flip{};
 };
-inline constexpr std::array<Move, 15> catalog{{
+inline constexpr std::array<Move, 17> catalog{{
     {Id::no_comply, "no_comply", Kind::plant, 0, 0x1000, 0},
     {Id::boneless, "boneless", Kind::plant, 1, 0x1000, 0},
     {Id::beanplant, "beanplant", Kind::plant, 2, 0x1000, 0},
@@ -40,6 +41,8 @@ inline constexpr std::array<Move, 15> catalog{{
     {Id::back_flip, "back_flip", Kind::body_flip, 0, 0, 0},
     {Id::frontside_roll, "frontside_roll", Kind::body_flip, 0, 0, 0},
     {Id::backside_roll, "backside_roll", Kind::body_flip, 0, 0, 0},
+    {Id::frontside_roll_forward, "frontside_roll_forward", Kind::body_flip, 0, 0, 0},
+    {Id::backside_roll_forward, "backside_roll_forward", Kind::body_flip, 0, 0, 0},
 }};
 constexpr const Move* find(std::string_view name) noexcept {
     for (const auto& move : catalog) if (move.name == name) return &move;
@@ -68,8 +71,9 @@ struct PlantObservation {
     bool fresh(std::uint64_t now) const noexcept { return valid && step && now >= at && now - at <= 150; }
 };
 // owned: these are the pad's buttons, triggers and right stick for this read.
+// hands: the hands stay on the board, whatever the player's button says.
 struct Output {
-    bool owned{};
+    bool owned{}, hands{};
     std::uint16_t buttons{};
     std::uint8_t left_trigger{}, right_trigger{};
     std::int16_t left_x{}, left_y{}, right_y{};
@@ -80,21 +84,23 @@ inline constexpr unsigned riding_state = 100, sliding_state = 101, push_state = 
 // the button or flick that makes the plant. The game owns the rest.
 class PlantInput {
 public:
-    static constexpr std::uint64_t grab_limit_ms = 1000, entry_limit_ms = 300;
-    // A push that has just begun is finished before the feet change: 1.43 s measured.
-    static constexpr std::uint64_t push_limit_ms = 2000;
-    bool start(const Move& move, std::uint64_t now, const PlantObservation& seen) noexcept {
+    static constexpr std::uint64_t entry_limit_ms = 300;
+    // How long the hand or foot may take. From standing feet the game shows it
+    // within a few steps. The press is a jump after that, so this is kept short.
+    static constexpr std::uint64_t wait_ms = 400, longest_wait_ms = 2000;
+    // An ordinary push that has begun is finished before the feet change: 1.43 s measured.
+    static constexpr std::uint64_t push_ms = 1300;
+    bool start(const Move& move, std::uint64_t now, const PlantObservation& seen, std::uint64_t wait = wait_ms) noexcept {
         if (active() || move.kind != Kind::plant || !seen.fresh(now) || seen.state != riding_state || seen.no_comply || seen.boneless)
             return false;
         *this = {};
-        move_ = &move; started_ = now; last_step_ = seen.step; phase_ = Phase::preparing;
+        move_ = &move; started_ = now; last_step_ = seen.step; phase_ = Phase::preparing; wait_ = wait;
         return true;
     }
     Output poll(std::uint64_t now, const PlantObservation& seen, bool options_read) noexcept {
         if (!active()) return {};
         const auto id = move_->id;
-        const auto limit = id == Id::no_comply ? push_limit_ms : grab_limit_ms;
-        if (!seen.fresh(now) || seen.step < last_step_ || now < started_ || now - started_ > limit ||
+        if (!seen.fresh(now) || seen.step < last_step_ || now < started_ || (!issued_ && now - started_ > wait_) ||
             (seen.state != riding_state && seen.state != push_state && seen.state != plant_state)) return end(Phase::refused);
         last_step_ = seen.step;
         const bool planted = id == Id::no_comply ? seen.no_comply :
@@ -133,7 +139,7 @@ private:
     Output end(Phase phase) noexcept { *this = {}; phase_ = phase; return {}; }
     const Move* move_{};
     Phase phase_{};
-    std::uint64_t started_{}, prepared_at_{}, issued_at_{}, prepared_step_{}, last_step_{};
+    std::uint64_t started_{}, wait_{}, prepared_at_{}, issued_at_{}, prepared_step_{}, last_step_{};
     bool prepared_{}, issued_{};
 };
 
@@ -176,49 +182,76 @@ private:
     Phase phase_{};
 };
 
+// What the game says about a body flip. Read, never written.
+struct BodyObservation {
+    // asked: the stick is where a flip needs it. turning: one has started in this flight.
+    bool valid{}, asked{}, hands{}, turning{};
+    std::optional<float> up;    // The board's own up axis: 1 upright, -1 upside down.
+    std::optional<float> climb; // Vertical speed, m/s.
+};
+
 // The whole skater turns over: in this game that is a held grab with the left
-// stick up or down, and off to a side for a roll. The stick stays there until
-// the board has been upside down and is coming up again, so one request is one
-// turn. The board's own up axis decides, never a time or an animation.
+// stick up or down, and off to a side for a roll. The game says when it takes
+// the stick and when the flip starts, once a flight and only with air enough.
+// From then on it turns by itself, and hands off the board is a fall until the
+// skater is upright and on the way down. So the hands stay on that long.
 class BodyFlipInput {
 public:
-    static constexpr std::uint64_t turn_limit_ms = 900, limit_ms = 2500, unread_ms = 150;
-    static constexpr float over = -.5f, upright = .25f, start_least = -.3f;
-    bool start(const Move& move, bool mirror, std::uint64_t now, std::optional<float> up) noexcept {
-        if (active_ || move.kind != Kind::body_flip || !up || *up < start_least) return false;
+    // ask: for one place of the stick. air: from there to the start of the flip.
+    // settle: a flip can still start just after the stick has been let go.
+    static constexpr std::uint64_t ask_ms = 150, air_ms = 250, limit_ms = 900, settle_ms = 120, unread_ms = 150;
+    static constexpr float over = -.5f, upright = .25f;
+    bool start(const Move& move, bool mirror, std::uint64_t now, const BodyObservation& seen) noexcept {
+        if (active_ || move.kind != Kind::body_flip || !seen.valid || seen.turning) return false;
         *this = {};
-        const bool roll = move.id == Id::frontside_roll || move.id == Id::backside_roll;
-        const bool right = (move.id == Id::frontside_roll) != mirror;
-        if (roll) {
-            x_ = right ? SlideInput::diagonal : static_cast<std::int16_t>(-SlideInput::diagonal);
-            y_ = static_cast<std::int16_t>(-SlideInput::diagonal);
-        } else y_ = move.id == Id::front_flip ? std::int16_t{32767} : std::int16_t{-32767};
-        active_ = true; started_ = last_ = read_ = now; phase_ = Phase::preparing;
+        const bool frontside = move.id == Id::frontside_roll || move.id == Id::frontside_roll_forward;
+        const bool forward = move.id == Id::front_flip || move.id == Id::frontside_roll_forward || move.id == Id::backside_roll_forward;
+        if (move.id != Id::front_flip && move.id != Id::back_flip) side_ = frontside != mirror ? 1 : -1;
+        turn_ = forward ? 1 : -1;
+        active_ = true; started_ = last_ = read_ = stick_at_ = now; phase_ = Phase::preparing;
         return true;
     }
-    // held: the grab's button is down. Let go before the board is over, the
-    // turn is given up. After that it is finished, or the skater lands on their head.
-    Output poll(std::uint64_t now, bool airborne, bool held, std::optional<float> up) noexcept {
+    // held: the grab's button is down.
+    Output poll(std::uint64_t now, bool airborne, bool held, const BodyObservation& seen) noexcept {
         if (!active_) return {};
-        if (!airborne || now < last_ || now - last_ > unread_ms || now - started_ > limit_ms) return end(Phase::refused);
+        const bool entered = phase_ == Phase::entered;
+        if (!airborne || now < last_ || now - last_ > unread_ms) return end(entered ? Phase::ended : Phase::refused);
         last_ = now;
-        if (up) {
-            read_ = now;
-            if (*up <= over) over_ = true;
-            else if (over_ && *up >= upright) return end(Phase::entered);
-        } else if (now - read_ > unread_ms) return end(Phase::refused);
-        if (!over_ && (!held || now - started_ > turn_limit_ms)) return end(Phase::refused);
-        Output out{true};
-        out.left_x = x_; out.left_y = y_;
+        if (seen.valid) read_ = now;
+        if (entered || (seen.valid && seen.turning)) {
+            phase_ = Phase::entered;
+            if (seen.up && *seen.up <= over) over_ = true;
+            // Unread, or never seen over: the hands stay on until the landing.
+            if (over_ && seen.up && *seen.up >= upright && seen.climb && *seen.climb < 0) return end(Phase::ended);
+            return {true, true};
+        }
+        if (now - read_ > unread_ms) return end(Phase::refused);
+        if (quit_) return now - quit_ > settle_ms ? end(Phase::refused) : Output{true, true};
+        if (!seen.hands) stick_at_ = now;
+        else if (seen.asked) { if (!asked_) asked_ = now; }
+        else if (!asked_ && now - stick_at_ > ask_ms) {
+            if (side_ && place_ + 1u < places.size()) { ++place_; stick_at_ = now; }
+            else quit_ = now;
+        }
+        if (!held || now - started_ > limit_ms || (asked_ && now - asked_ > air_ms)) quit_ = now;
+        if (quit_) return {true, true};
+        Output out{true, true};
+        const auto& place = places[place_];
+        out.left_x = static_cast<std::int16_t>(side_ * place[0]);
+        out.left_y = static_cast<std::int16_t>(turn_ * (side_ ? place[1] : 32767));
         return out;
     }
     bool active() const noexcept { return active_; }
     Phase phase() const noexcept { return phase_; }
 private:
+    // Where a roll puts the stick, one after the other until the game takes it:
+    // 45, 30 and 22 degrees off straight. Each is more to the side than it needs.
+    static constexpr std::array<std::array<int, 2>, 3> places{{{23170, 23170}, {16384, 28377}, {12540, 30273}}};
     Output end(Phase phase) noexcept { *this = {}; phase_ = phase; return {}; }
     bool active_{}, over_{};
-    std::int16_t x_{}, y_{};
-    std::uint64_t started_{}, last_{}, read_{};
+    int side_{}, turn_{};
+    std::size_t place_{};
+    std::uint64_t started_{}, last_{}, read_{}, stick_at_{}, asked_{}, quit_{};
     Phase phase_{};
 };
 }

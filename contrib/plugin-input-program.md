@@ -715,6 +715,12 @@ When the move cannot start, the press goes to the held jump rule of that
 button, so a jump is never lost to it. A move on the ground may share its button
 with a held stick, which only turns a flight.
 
+A plant that starts can still wait for the game. If the hand or foot has not come
+after 400 ms, the press becomes the jump. A rule may set wait_ms, up to 2000. input.program_move_wait says that the
+host knows it. An ordinary push keeps the feet for about 1.3 s, so with a shorter
+wait a No Comply during a push is the jump at once. After a refusal, the presses
+made before it do not ask for the same move again.
+
 program_move({move="boneless",control=8,sequence=press.sequence,
 valid_until=deadline}) starts one from a press the plugin judged itself. The
 press must be the latest of its button and unused, or already claimed by the
@@ -722,17 +728,21 @@ same plugin. A body flip may name the press that holds its grab, however old.
 It returns nil and a reason when refused, and leaves the press.
 
 program_status().move holds name, phase, sequence and at. preparing: the
-controls are being given. entered: the game shows the move. ended: a slide that
-was entered is over. refused: the game did not do it, and the pad is given back.
+controls are being given. entered: the game shows the move. ended: a slide or
+body flip that was entered is over. refused: the game did not do it, and the pad is given back.
 Only entered, or ended, proves the move.
 
-front_flip, back_flip, frontside_roll and backside_roll keep the grab and hold
-the left stick up, down, or down and to a side. The stick goes back to the
-player once the board has been upside down and is upright again, which is when
-the phase becomes entered: one request is one turn. If the board has not gone
-over within 900 ms, the grab is let go before that, or the flight ends, it is
-refused. No spin or pose is written.
- While a plant or slide starts it has
+front_flip and back_flip keep the grab and hold the left stick up or down.
+frontside_roll and backside_roll hold it down and to a side, and the same names
+with _forward up and to a side; if the game does not take the first place of
+the stick, two more are tried. The phase is entered when the game itself says
+that the flip has started, and the stick then goes back. The game gives one a
+flight, and only with air enough. It turns by itself from there, and records a
+wipeout if the hands let go before the skater is upright and falling. So when
+the player lets go early, the hands stay on until then, or until the landing.
+ended: the turn is over. refused: it never started, and the grab goes on as an
+ordinary grab. No spin or pose is written.
+While a plant or slide starts it has
 the whole pad; later presses wait as press_wait allows.
 
 The service gives controls and three gameplay options (front foot controls and
@@ -743,9 +753,9 @@ or launch. The player's own settings are never changed.
 
 A flip rule may add upgrade="shove_it_360" and upgrade_ms, at most 500. A second
 press of the same button within that time gives the second flip. The first press
-is kept back until then, or for half that time while it stays down, and any
-other button press ends the wait at once. It needs press_wait.air_ms of at least
-upgrade_ms.
+is never kept back. While the game has not taken the first flip the second takes
+its place; after that it waits its turn and follows. It needs press_wait.air_ms
+of at least upgrade_ms.
 
 ## Original-input supported turns
 

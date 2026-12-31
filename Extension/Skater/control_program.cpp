@@ -2342,8 +2342,17 @@ struct MoveInput {
     std::uint64_t turn_flight{};
     std::uint8_t left_trigger{},right_trigger{}; // The hands that hold the board through a body flip.
     std::uint64_t finger_flight{}; // A fingerflip is the grab service's to finish.
+    Event press{}; // The press of a plant, which is a jump if the game does not answer.
     bool active() const noexcept {return plant.active() || slide.active() || turn.active();}
 } move_input;
+// A move the game did not do. Presses made until then do not ask for it again,
+// and the one that asked for a plant is still a jump.
+struct RefusedMove {
+    static constexpr std::uint64_t jump_ms=150; // To find the skater readable again.
+    moves::Id move{};
+    std::uint64_t at{};
+    Event press{};
+} refused_move;
 void note_move(moves::Phase phase,std::uint64_t now) noexcept {
     if(progress.move.phase==phase)return;
     progress.move.phase=phase;progress.move.at=now;
@@ -2360,7 +2369,7 @@ const skater_actions::PreparedNativeGesture* fingerflip_gesture(int flip) noexce
     return nullptr;
 }
 const char* start_move(const moves::Move& move,input::ControlToken control,std::uint64_t sequence,
-        const skater_control::Frame& current,std::uint64_t now) noexcept {
+        const skater_control::Frame& current,std::uint64_t now,std::uint64_t wait=0) noexcept {
     if(!current.valid)return "native action publication pending";
     if(move_input.active() || move_input.finger_flight)return "another move is under way";
     if(gesture_playback.busy() || pending_decision.active || repeat_input.live || rail.active() ||
@@ -2378,7 +2387,7 @@ const char* start_move(const moves::Move& move,input::ControlToken control,std::
     } else if(move.kind==moves::Kind::body_flip) {
         if(!grab_input.active || grab_input.released || !same_grab_flight(grab_input.origin,current))
             return "a body flip starts from a held grab";
-        if(!next.turn.start(move,mirror,now,native_moves::board_up(rider)))return "the board's angle is unknown or already over";
+        if(!next.turn.start(move,mirror,now,native_moves::body(rider)))return "this flight cannot give a body flip, or already gave one";
         next.turn_flight=grab_input.origin.airborne_episode;
     } else {
         if(current.airborne || current.rail_family || current.state!=moves::riding_state || current.mode!=1 || !current.contacts ||
@@ -2387,13 +2396,16 @@ const char* start_move(const moves::Move& move,input::ControlToken control,std::
             if(!next.slide.start(move,mirror,now))return "unsupported move";
         } else {
             if(!native_moves::available())return "the game's state for this move is not loaded";
-            if(!next.plant.start(move,now,native_moves::observe(rider,now,gesture_step)))return "the game is not ready for this move";
+            if(!wait)wait=moves::PlantInput::wait_ms;
+            if(move.id==moves::Id::no_comply && wait<moves::PlantInput::push_ms && push_delivered_at &&
+               now-std::min(now,push_delivered_at)<moves::PlantInput::push_ms)return "a push has the feet";
+            if(!next.plant.start(move,now,native_moves::observe(rider,now,gesture_step),wait))return "the game is not ready for this move";
             next.options_since=now+1;
             (void)native_moves::hold_options(next.plant.options(),next.options_since,now);
         }
         push_until=0;push_delivered=false;push_transition={};
     }
-    move_input=next;accepted_press=sequence;++progress.requests;
+    move_input=next;refused_move={};accepted_press=sequence;++progress.requests;
     progress.move={move.id,moves::Phase::preparing,sequence,now};
     return nullptr;
 }
@@ -2415,13 +2427,13 @@ void deliver_move(input::PadOutput& output) noexcept {
         if(held && (output.left_trigger || output.right_trigger)) {
             move_input.left_trigger=output.left_trigger;move_input.right_trigger=output.right_trigger;
         }
-        out=move_input.turn.poll(now,same,held,native_moves::board_up(rider));
+        out=move_input.turn.poll(now,same,held,native_moves::body(rider));
         note_move(move_input.turn.phase(),now);
         if(!out.owned) {move_input={};return;}
         // The grab goes on as it was. A shoulder can still turn a straight flip.
         if(out.left_x)output.left_x=out.left_x;
         output.left_y=out.left_y;
-        if(!held) {output.left_trigger=move_input.left_trigger;output.right_trigger=move_input.right_trigger;}
+        if(!held && out.hands) {output.left_trigger=move_input.left_trigger;output.right_trigger=move_input.right_trigger;}
         return;
     } else {
         const auto code=move_input.control.code;
@@ -2431,7 +2443,10 @@ void deliver_move(input::PadOutput& output) noexcept {
         phase=move_input.slide.phase();
     }
     note_move(phase,now);
-    if(!out.owned) {move_input={};return;}
+    if(!out.owned) {
+        if(phase==moves::Phase::refused)refused_move={progress.move.move,now,move_input.press};
+        move_input={};return;
+    }
     output.buttons=static_cast<std::uint16_t>((output.buttons&0x0030u)|out.buttons);
     output.left_trigger=out.left_trigger;output.right_trigger=out.right_trigger;
     output.left_x=out.left_x;output.left_y=out.left_y;
@@ -2443,15 +2458,15 @@ void follow_fingerflip(const grabs::Control& native) noexcept {
     move_input={};
     note_move(native.hands?moves::Phase::entered:moves::Phase::refused,physical_at);
 }
-// Two presses of one button for one flip. The first is kept back until a second
-// could not come any more, so the board never starts the wrong trick.
+// Two presses of one button. The first flips at once. The second gives its own
+// flip instead while the game has not taken the first, and behind it after that.
 struct DoubleTap {
-    std::uint64_t sequence{},at{};
+    std::uint64_t sequence{},at{},second{};
     input::ControlToken control{};
     Action action{};
 } double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
-    cancel_move(physical_at);native_moves::tick(0,false);double_tap={};
+    cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
     waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
@@ -2990,6 +3005,8 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             if(air)needs_grab=true;
             if(finger)needs_gestures=true;
         } else if(rule.move!=moves::Id::none)return "only a move rule names a move";
+        if(rule.wait_ms && (rule.wait_ms>moves::PlantInput::longest_wait_ms || rule.action!=Action::move ||
+           moves::find(rule.move)->kind!=moves::Kind::plant))return "only a plant waits for the game, and two seconds at most";
         if(rule.upgrade) {
             if(!flip_identity(rule.action) || !flip_identity(*rule.upgrade) || rule.repeat_limit!=1 || rule.pattern.count!=1 ||
                rule.pattern.steps[0].source!=input::ControlSource::buttons || rule.pattern.steps[0].edge!=input::ControlEdge::press ||
@@ -3822,7 +3839,7 @@ std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest
            [](std::span<const std::uint64_t>) noexcept {return true;}))return "original motion input claim changed";
     pitch_rig.store(0,std::memory_order_release);
     rollout_available=false;motion_boundary=MotionBoundary::ground;
-    air_motion={};air_motion.frame=source->frame;air_motion.ground=true;
+    air_motion={};air_motion.frame=source->frame;air_motion.ground=true;air_motion.keep_spin=request.keep_spin;
     air_motion.request.binding=request.binding;air_motion.request.control=request.control;
     air_motion.request.sequence=request.sequence;air_motion.request.step=request.step;
     air_motion.request.valid_until=request.valid_until;air_motion.request.velocity=request.velocity;
@@ -4152,8 +4169,10 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         pitch_request.face.gravity=pending.request.gravity;
         pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
         ride_start=air_receipt;spin_used=false;spin_side=0;
-        pitch_guided.store(true,std::memory_order_release);
-        pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
+        // A free ride ends any ride before it and leaves the board to the game.
+        const bool steer=!pending.request.face.ride.free;
+        pitch_guided.store(steer,std::memory_order_release);
+        pitch_rig.store(steer?observed.action.owner.rig:0,std::memory_order_release);
         return;
     }
     if(pending.request.control==17 &&
@@ -5756,14 +5775,10 @@ void jump_instead(const Poll& poll,const Event& press,bool waiting) noexcept {
     if(match && held_action(program->definition.rules[match.rule].action))
         act(poll,{match,false,false,false,false,waiting?&press:nullptr});
 }
-// Held down for half the time it is one press. Let go sooner, another may follow.
-bool second_press_may_come(const Event& first,std::uint64_t window,std::uint64_t now) noexcept {
-    const auto& record=presses.get(channel(first.token));
-    if(record.press.sequence!=first.sequence)return false;
-    for(const auto& event:journal.events())
-        if(event.sequence>first.sequence && event.token.edge==input::ControlEdge::press &&
-           event.token.source!=input::ControlSource::direction)return false;
-    return now>=first.at && now-first.at<(record.released?window:window/2);
+// The jump has the first flip but the game has not started on it, and could still take another.
+bool flip_replaceable(const Event& press) noexcept {
+    return double_tap.second==press.sequence && double_tap.sequence==accepted_press && ticket &&
+        actor::delivery(rider,ticket).phase==skater_control::ActionDelivery::Phase::requested && actor::launching(rider);
 }
 // A jump button pressed in a gap can still be the end of a move.
 input::SequenceProgram::Match<100> waiting_move(const Event& press,const skater_control::Frame& current) noexcept {
@@ -5791,10 +5806,15 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
     if(move_input.active())return;
     if(action==Action::move) {
         const auto* move=moves::find(rule.move);
-        if(!move || start_move(*move,original->token,terminal,current,now)) {
+        if(move && refused_move.move==move->id && original->at<=refused_move.at) {
+            (void)journal.consume(std::span(match.footprint.events).first(match.footprint.count),2);
+            return;
+        }
+        if(!move || start_move(*move,original->token,terminal,current,now,rule.wait_ms)) {
             if(match.footprint.count>1)jump_instead(poll,*original,waiting!=nullptr);
             return;
         }
+        if(move_input.plant.active())move_input.press=*original;
         (void)journal.consume(std::span(match.footprint.events).first(match.footprint.count),2);
         return;
     }
@@ -5803,16 +5823,11 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
         return;
     }
     bool doubled{};
-    if(rule.upgrade) {
-        doubled=double_tap.sequence && double_tap.sequence<terminal && double_tap.sequence!=accepted_press &&
-            double_tap.control==original->token && double_tap.action==action && original->at-double_tap.at<=rule.upgrade_ms;
-        if(doubled) {
-            const std::array first{double_tap.sequence};
-            (void)journal.consume(first,2);
-        } else {
-            if(double_tap.sequence!=terminal)double_tap={terminal,original->at,original->token,action};
-            if(second_press_may_come(*original,rule.upgrade_ms,now))return;
-        }
+    if(rule.upgrade && double_tap.second==terminal && double_tap.action==action) {
+        doubled=true;
+        // A first press that is still waiting for the jump gives way.
+        const std::array first{double_tap.sequence};
+        if(double_tap.sequence!=accepted_press)(void)journal.consume(first,2);
     }
     // A direction begun on a live truck belongs to that episode. It must
     // not be recycled as standalone entry or deferred behind another turn.
@@ -6262,7 +6277,10 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
         const auto state=actor::delivery(rider,ticket);
         using Phase=skater_control::ActionDelivery::Phase;
         if(state.phase!=Phase::unavailable && state.phase!=Phase::initialized &&
-           state.phase!=Phase::cancelled && state.phase!=Phase::expired)return;
+           state.phase!=Phase::cancelled && state.phase!=Phase::expired) {
+            if(!doubled || !flip_replaceable(*original))return;
+            actor::cancel(ticket);ticket=0;launch_flip={};
+        }
     }
     const bool rail_followup=gesture_origin.rail_family && launch_live && launch_release_sent && launch_jump_observed &&
         current.physics_step==launch_frame.physics_step && current.owner==gesture_origin.owner &&
@@ -6341,6 +6359,19 @@ void remember_manual(const Event& event,const skater_control::Frame& f) noexcept
         return;
     }
 }
+// Pairs two presses as they come in. Either can still be waiting for the jump then.
+void remember_double_tap(const Event& event) noexcept {
+    const std::array one{event};
+    const auto match=program->rules.recognize(one,event.at,[&](std::uint64_t)->std::optional<std::uint32_t> {
+        return 1u | (1u<<(8+event.direction)) | ((static_cast<std::uint32_t>(event.buttons)>>4)<<18);
+    });
+    const auto* rule=match?&program->definition.rules[match.rule]:nullptr;
+    if(!rule || !rule->upgrade) {double_tap={};return;}
+    const bool pair=double_tap.sequence && double_tap.control==event.token && double_tap.action==rule->action &&
+        event.at-double_tap.at<=rule->upgrade_ms && (!double_tap.second || double_tap.second!=accepted_press);
+    if(pair)double_tap.second=event.sequence;
+    else double_tap={event.sequence,event.at,0,event.token,rule->action};
+}
 void remember_presses(const Poll& poll) noexcept {
     if(!program->definition.press_wait)return;
     const auto& policy=*program->definition.press_wait;
@@ -6374,6 +6405,7 @@ void remember_presses(const Poll& poll) noexcept {
            !policy.air_ms || (early && !policy.before_takeoff_ms))) {waiting_presses[kind]={};continue;}
         auto& slot=waiting_presses[kind];
         slot={event,{},f.airborne_episode+(f.airborne?0u:1u),f.owner_generation,early?policy.before_takeoff_ms:policy.air_ms};
+        if(kind==WaitingPress::flip)remember_double_tap(event);
     }
 }
 void complete_origins(const skater_control::Frame& current,std::uint64_t now) noexcept {
@@ -6434,6 +6466,20 @@ void remember_pushed_jump(const Event& press) noexcept {
     if(!jumps_wait())return;
     if(pushed_jump.press.sequence!=press.sequence)pushed_jump={press};
 }
+void jump_again(const Poll& poll,Event press,std::uint64_t release,std::uint64_t released_at) noexcept;
+// A plant the game never took: its press jumps, as it would have at once.
+void answer_refused_plant(const Poll& poll) noexcept {
+    auto& press=refused_move.press;
+    if(!press.sequence || move_input.active())return;
+    const auto& current=poll.observed.action;
+    const auto& record=presses.get(channel(press.token));
+    if(poll.now-refused_move.at>RefusedMove::jump_ms || record.press.sequence<press.sequence ||
+       (current.valid && !ground_setup(current))) {press={};return;}
+    if(!current.valid)return;
+    // One pressed again meanwhile is the same jump, asked for later.
+    press={};
+    jump_again(poll,record.press,record.released?record.release.sequence:0,record.release.at);
+}
 void answer_pushed_jump(const Poll& poll) noexcept {
     const auto& current=poll.observed.action;
     const auto now=poll.now;
@@ -6454,14 +6500,17 @@ void answer_pushed_jump(const Poll& poll) noexcept {
     jump.again=true;
     const auto release=g.release_sequence,released_at=g.released_at;
     cancel_gesture();
-    auto press=jump.press;
+    jump_again(poll,jump.press,release,released_at);
+}
+void jump_again(const Poll& poll,Event press,std::uint64_t release,std::uint64_t released_at) noexcept {
+    const auto& current=poll.observed.action;
     press.origin=current;press.owners=0;press.balance_episode=0;press.retired_pop=-1;
     const std::array one{press};
     const auto match=program->rules.recognize(one,press.at,
         [&](std::uint64_t)->std::optional<std::uint32_t>{return press_tags(press,current);});
     if(!match || !held_action(program->definition.rules[match.rule].action))return;
     act(poll,{match,false,false,false,false,&press});
-    if(progress.gesture.press_sequence!=press.sequence || (progress.gesture.phase!=GestureDelivery::Phase::awaiting &&
+    if(!release || progress.gesture.press_sequence!=press.sequence || (progress.gesture.phase!=GestureDelivery::Phase::awaiting &&
        progress.gesture.phase!=GestureDelivery::Phase::holding))return;
     progress.gesture.release_sequence=release;progress.gesture.released_at=released_at;
     progress.gesture.phase=GestureDelivery::Phase::releasing;
@@ -6483,6 +6532,7 @@ void retry_presses(const Poll& poll) noexcept {
     if(balance && balance_handoff && launch_jump_observed && current.valid && current.airborne)balance->depart();
     complete_origins(current,poll.now);
     answer_pushed_jump(poll);
+    answer_refused_plant(poll);
     // One trick per read. What was accepted settles the older presses it replaces.
     const auto settle=[&]() noexcept {
         for(unsigned kind=0;kind<WaitingPress::kinds;++kind) {

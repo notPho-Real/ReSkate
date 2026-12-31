@@ -11,9 +11,12 @@
 #include "Engine/Game/Skater/native_assets.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
+#include "Engine/Game/Build/20260929/control_observation.h"
 #include "Engine/Game/Build/20260929/launches.h"
 #include "Engine/Game/Build/20260929/skater_body.h"
+#include "Engine/Game/Build/20260929/skater_movement.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
+#include "Engine/Game/Skater/body_flip_signs.h"
 #include "Engine/Game/Skater/push_grace.h"
 #include "Extension/Trainer/trainer_jump.h"
 #include "Extension/UI/Overlay/overlay.h"
@@ -555,6 +558,7 @@ void release_options() noexcept {
     } catch (...) {
     }
 }
+namespace {
 // The board's root body: the second row of its matrix is its up axis.
 std::optional<float> board_up(const NoBailSkater& owner) noexcept {
     namespace layout = addr::skater_state;
@@ -572,5 +576,18 @@ std::optional<float> board_up(const NoBailSkater& owner) noexcept {
     const float length = up[0] * up[0] + up[1] * up[1] + up[2] * up[2];
     if (!(length > .9f && length < 1.1f)) return std::nullopt;
     return up[1];
+}
+}
+moves::BodyObservation body(const NoBailSkater& owner) noexcept {
+    NoBailSkater current{};
+    std::array<std::uint32_t, 3> words{};
+    if (!no_bail_skater(current) || current != owner ||
+        !memory::peek(owner.context + game::build::v20260929::control_observation::request_words, words)) return {};
+    auto seen = moves::read_body(words);
+    seen.up = board_up(owner);
+    std::array<float, 3> velocity{};
+    if (memory::peek(owner.context + game::build::v20260929::skater_movement::context_velocity, velocity) && std::isfinite(velocity[1]))
+        seen.climb = velocity[1];
+    return seen;
 }
 }

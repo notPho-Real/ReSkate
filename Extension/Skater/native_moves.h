@@ -12,6 +12,6 @@ moves::PlantObservation observe(const NoBailSkater& owner, std::uint64_t now, st
 // Keeps the options for this read. True once the game itself has read all three.
 bool hold_options(const std::array<bool, 3>& values, std::uint64_t since, std::uint64_t now) noexcept;
 void release_options() noexcept;
-// How far up the board's own up axis points: 1 upright, -1 upside down.
-std::optional<float> board_up(const NoBailSkater& owner) noexcept;
+// What the game says about a body flip in this flight.
+moves::BodyObservation body(const NoBailSkater& owner) noexcept;
 }

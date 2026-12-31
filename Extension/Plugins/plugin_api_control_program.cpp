@@ -339,6 +339,9 @@ int configure(lua_State* L) {
                 luaL_error(L,"a second press needs two flips, a short time and waiting presses");
         }
         lua_pop(L,1);
+        rule.wait_ms=number_field(L,row,"wait_ms",moves::PlantInput::longest_wait_ms);
+        if(rule.wait_ms && (rule.action!=control_program::Action::move || moves::find(rule.move)->kind!=moves::Kind::plant))
+            luaL_error(L,"only a plant waits for the game");
         rule.after_release=boolean_field(L,row,"after_release");
         rule.pressed_again=boolean_field(L,row,"pressed_again");
         if(rule.pressed_again && (!definition.double_press_ms || context!="airborne"))
@@ -866,7 +869,7 @@ int air_motion(lua_State* L) {
                     request.ride={true,bounded_number(L,ride,"lever",1.2f),bounded_number(L,ride,"gap",.5f),
                         bounded_number(L,ride,"lean",1.5708f),bounded_number(L,ride,"rate",9),
                         bounded_number(L,ride,"length",40),static_cast<float>(floor),
-                        number_field(L,ride,"ms",3000,0,true),boolean_field(L,ride,"leave")};
+                        number_field(L,ride,"ms",3000,0,true),boolean_field(L,ride,"leave"),boolean_field(L,ride,"free")};
                     if(!request.ride.valid() || request.gravity<3)luaL_error(L,"surface ride is outside its native range");
                 }
                 lua_pop(L,1);
@@ -935,6 +938,7 @@ int ground_motion(lua_State* L) {
         r.step=exact_field(L,1,"step",true);
         r.control=number_field(L,1,"control",15,0,true);
         r.cancel_controls=number_field(L,1,"cancel_controls",0x3ffff,0,true);
+        r.keep_spin=boolean_field(L,1,"keep_spin");
         lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
         const auto until=lua_tonumber(L,-1);lua_pop(L,1);
         if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
@@ -1260,6 +1264,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
         lua_pushstring(L,moves::context(move.kind));lua_rawset(L,-3);
     }
     lua_setreadonly(L,-1,true);lua_setfield(L,-2,"program_moves");
+    // A plant's rule may say how long it waits for the game: wait_ms.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"program_move_wait");
     // The flips a rule may name, as its action or as the upgrade of a second press.
     namespace flips=skater_actions::flips;
     lua_createtable(L,0,static_cast<int>(flips::catalog.size()+flips::more.size()));

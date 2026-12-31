@@ -38,28 +38,34 @@ struct State {
     std::uint64_t sequence{},step{};
     Vec native{},target{},start{};
     float native_across{},across{},speed{},lever{},elapsed{},left{};
+    float pace{},slow{1}; // Speed along the wall at the start; steps that one target has lasted lately.
     bool leaving{},flip{};
     Matrix reference{};
     bool owned{}; // The last step's reference was published and consumed.
     // A second motion on the same wall takes over from the pose of the first.
     void begin(std::uint64_t pressed,const Ride& ride) noexcept {
-        sequence=pressed;elapsed=left=0;leaving=ride.leave;start={};owned=false;
+        sequence=pressed;elapsed=left=pace=0;slow=1;leaving=ride.leave;start={};owned=false;
     }
     void lose() noexcept {
-        const auto pressed=sequence;const auto from=start;const float spent=elapsed,gone=left;const bool ends=leaving;
-        *this={};sequence=pressed;start=from;elapsed=spent;left=gone;leaving=ends;
+        const auto pressed=sequence;const auto from=start;const float spent=elapsed,gone=left,began=pace,late=slow;const bool ends=leaving;
+        *this={};sequence=pressed;start=from;elapsed=spent;left=gone;pace=began;slow=late;leaving=ends;
     }
 };
 // A start may be asked for from the side only: near the wall, on its open side.
+// `p` is the measured root, a wheel. In a lean it is .13 from the wall.
 inline bool startable(const Face& face,const Vec& p) noexcept {
     Wall now{};
-    return wall(face,p,now) && now.across>.15f && now.across<greatest_start;
+    return wall(face,p,now) && now.across>.05f && now.across<greatest_start;
 }
 // How far out the rider's centre must be for every wheel to clear the wall at
 // this lean. `nose` is the reach of a board that is not yet parallel to it.
 inline constexpr float deep=.09f,half_width=.11f,half_length=.40f,spare=.05f;
+// The board does not hang straight under the point we steer: in 31 recorded
+// drops its centre sat .11 to .13 to one side and .10 to .12 along it. The side
+// follows the stance, so allow for either.
+inline constexpr float aside=.13f,fore=.12f;
 inline float needed(float lean,float lever,float nose,float slope) noexcept {
-    return (lever+deep)*std::sin(lean)+half_width*std::abs(std::cos(lean))+nose+(lever+deep)*std::cos(lean)*std::max(slope,0.f)+spare;
+    return (lever+deep)*std::sin(lean)+(half_width+aside)*std::abs(std::cos(lean))+nose+(lever+deep)*std::cos(lean)*std::max(slope,0.f)+spare;
 }
 inline float falling(float height,float rise,float gravity) noexcept {
     return height>0?(rise+std::sqrt(rise*rise+2*gravity*height))/gravity:0.f;
@@ -71,6 +77,13 @@ inline float measured(const Face& face,const State& state,const Matrix& actual) 
     for(unsigned k=0;k<3;++k)seen+=(state.target[k]-actual[12+k])*actual[4+k];
     if(!landing_pitch::known(state.target) || !std::isfinite(seen) || std::abs(seen-face.ride.lever)>.45f)return held;
     return held+.5f*(std::clamp(seen,face.ride.lever-.15f,face.ride.lever+.30f)-held);
+}
+// The last steps before the ground, upright on the way out of a ride. The game's
+// animation may ask for a wipeout by itself there (transfer_guide.h).
+// A ride lets go up to this long before the ground, and the shield outlives it by .3 s.
+inline constexpr float level=.35f,soon=.25f;
+inline bool braced(bool leaving,const Step& step,bool flipping,bool grabbing) noexcept {
+    return leaving && std::abs(step.angle)<level && step.time<=soon && !flipping && !grabbing;
 }
 enum class Advance {refused,rides,done};
 // One physics step. `stock` is the game's own reference for this step. Nothing
@@ -94,10 +107,14 @@ inline Advance advance(const Face& face,State& state,const Vec& native,const Vec
     const float pace=std::abs(landing_pitch::along(velocity,now.along));
     const Vec gone{native[0]-state.start[0],0,native[2]-state.start[2]};
     const float travelled=std::abs(landing_pitch::along(gone,now.along));
-    const float upright=std::max(angle,0.f)/face.ride.rate+ready;
+    // A target that is published every other step turns the board half as fast.
+    const float slow=std::max(static_cast<float>(steps),state.slow+.2f*(static_cast<float>(steps)-state.slow));
+    const float upright=(std::max(angle,0.f)/face.ride.rate+ready)*slow;
+    const float began=state.pace>0?state.pace:pace;
+    const bool stopped=pace<.4f*began; // Something the rays did not see.
     const float landing=falling(native[1]-face.ride.floor-lever-stands,rise,face.gravity);
     const float elapsed=state.elapsed+span;
-    const bool leaving=state.leaving || trick || landing<=upright || elapsed*1000>=static_cast<float>(face.ride.ms) ||
+    const bool leaving=state.leaving || trick || stopped || landing<=upright || elapsed*1000>=static_cast<float>(face.ride.ms) ||
         travelled+pace*upright>=face.ride.length;
     const float left=leaving?state.left+span:0;
     // Whichever end of the board leads keeps leading.
@@ -105,7 +122,7 @@ inline Advance advance(const Face& face,State& state,const Vec& native,const Vec
     const auto flat=transfer_guide::pose_spun(now.out,0,side*quarter);
     auto wanted=flat;
     const float slope=face.normal[1]/landing_pitch::horizontal(face.normal);
-    const float nose=half_length*std::abs(from[8]*now.out[0]+from[10]*now.out[2]);
+    const float nose=(half_length+fore)*std::abs(from[8]*now.out[0]+from[10]*now.out[2]);
     float across=now.across,speed=std::clamp(landing_pitch::along(velocity,now.out),-closing,closing);
     if(!first){across=state.across;speed=state.speed;}
     else {
@@ -149,7 +166,7 @@ inline Advance advance(const Face& face,State& state,const Vec& native,const Vec
     out.side=travelled;out.heading=side*quarter;
     if(leaving && ((from[5]>.97f && gap<.12 && std::abs(goal-across)<.04f) || left>longest_leave))return Advance::done;
     state.native=native;state.target=out.target;state.native_across=now.across;state.across=across;state.speed=speed;
-    state.lever=lever;state.elapsed=elapsed;state.left=left;state.leaving=leaving;
+    state.lever=lever;state.elapsed=elapsed;state.left=left;state.leaving=leaving;state.pace=began;state.slow=slow;
     return Advance::rides;
 }
 }

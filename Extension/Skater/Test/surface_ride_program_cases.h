@@ -92,6 +92,17 @@ inline void starts() {
         check(program::rail_entry(fixture::rider,126).decision==program::RailEntryDecision::allow,"Y held on through a ride still takes a rail it comes to");
     }
 }
+// The caller may want the start alone, and leave the board to the game.
+inline void free_start() {
+    auto s=prepare();if(!s.ready)return;
+    s.request.face.ride.free=true;
+    check(program::queue_air_motion("ride",s.request,121).empty(),"a free ride queues");
+    program::execute_air_motion(3,125,ride_writer);
+    check(submitted(s.request.sequence) && air_writer_calls==1,"its start is written");
+    check(!program::landing_pitch_armed(5),"and nothing steers the board afterwards");
+    Writer seen{};fixture::step(142);pad(button_y,142);
+    check(!drive(143,seen) && !seen.calls,"not on any later step");
+}
 // A short tap ends the rail search before the caller has measured its wall.
 inline void tapped_start() {
     auto s=prepare();if(!s.ready)return;
@@ -156,5 +167,5 @@ inline void jumps() {
 }
 inline void restore() {grind_target::test_target.reset();program::cancel_all();
     fixture::motion_position={11,22,33};fixture::motion_velocity={4,5,6};fixture::reset_frame();}
-inline void run() {starts();tapped_start();refused_start_keeps_rail();rides();jumps();restore();}
+inline void run() {starts();tapped_start();free_start();refused_start_keeps_rail();rides();jumps();restore();}
 }

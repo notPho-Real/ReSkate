@@ -19,7 +19,8 @@ inline bool allowed(const Vector& wanted,const Vector& now) noexcept {
         speed(now)>=slowest && speed(wanted)<=speed(now)+.05f;
 }
 // Every body moves by the same change. The wheels also have to turn the other
-// way round, or they would brake the board they stand under.
+// way round, or they would brake the board they stand under. `keep_spin` leaves
+// that to the ground, should the game mind it.
 template<std::size_t N>
 bool stage(const control_program::AirMotionExecution& e,const Vector& position,std::array<Vector,N>& velocities,
         std::array<Vector,N>& spins,std::size_t count,std::size_t wheels) noexcept {
@@ -39,7 +40,7 @@ bool stage(const control_program::AirMotionExecution& e,const Vector& position,s
     auto next=velocities;auto turning=spins;
     for(std::size_t i=0;i<count;++i) {
         next[i][0]+=dx;next[i][2]+=dz;
-        if(i<wheels)for(float& s:turning[i])s*=turned;
+        if(i<wheels && !e.keep_spin)for(float& s:turning[i])s*=turned;
         if(!landing_pitch::known(next[i]) || !landing_pitch::known(turning[i]))return false;
     }
     velocities=next;spins=turning;

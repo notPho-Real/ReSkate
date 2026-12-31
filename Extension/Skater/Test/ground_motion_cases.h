@@ -34,6 +34,16 @@ inline void bodies() {
         check(std::abs(w[0][2]-150)<.01f && std::abs(w[3][2]-157.5f)<.01f && w[4]==turning[4],"the wheels roll the other way");
     }
 }
+// The caller may leave the wheels' spin to the ground.
+inline void rolling_wheels() {
+    program::AirMotionExecution e{};e.frame=rolling();e.source={{1,2,3},{6,0,0},1.f/60,9};
+    e.request.velocity={-3,0,0};e.keep_spin=true;
+    std::array<Vector,5> v{},w{};
+    for(auto& one:v)one={6,0,0};
+    w[0]={0,0,-200};
+    const auto turning=w;
+    check(ground_motion::stage(e,{1,2,3},v,w,5,4) && v[0][0]==-3 && w==turning,"the bodies turn, the wheels keep their spin");
+}
 inline program::AirMotionExecution written{};
 inline bool writer(const program::AirMotionExecution& e,std::array<float,3>& applied) noexcept {
     ++air_writer_calls;written=e;
@@ -43,7 +53,7 @@ inline bool writer(const program::AirMotionExecution& e,std::array<float,3>& app
 inline void requests() {
     for(unsigned fault=0;fault<15;++fault) {
         auto s=surface_ride_program_cases::prepare_with(15,true);if(!s.ready)return;
-        program::GroundMotionRequest r{s.request.binding,15,s.request.sequence,s.request.step,240,{-5,0,1},0x37030};
+        program::GroundMotionRequest r{s.request.binding,15,s.request.sequence,s.request.step,240,{-5,0,1},0x37030,true};
         if(fault==1)r.velocity={-9,0,0};     // Faster than it rolls.
         if(fault==2)++r.sequence;
         if(fault==3)r.step=1;
@@ -74,10 +84,10 @@ inline void requests() {
         const bool ok=fault==0;
         check(surface_ride_program_cases::submitted(r.sequence)==ok,"written on the ground only");
         check(air_writer_calls==(fault==14?0u:1u),"one attempt");
-        if(ok)check(written.ground && written.source.step==fixture::observed.physics_step && written.request.velocity[0]==-5,"with the newest step");
+        if(ok)check(written.ground && written.keep_spin && written.source.step==fixture::observed.physics_step && written.request.velocity[0]==-5,"with the newest step");
         program::execute_air_motion(3,132,writer);
         check(air_writer_calls==(fault==14?0u:1u),"and never again");
     }
 }
-inline void run() {bodies();requests();surface_ride_program_cases::restore();}
+inline void run() {bodies();rolling_wheels();requests();surface_ride_program_cases::restore();}
 }

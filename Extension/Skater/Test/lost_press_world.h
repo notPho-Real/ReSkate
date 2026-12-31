@@ -97,6 +97,7 @@ struct World {
     std::function<void(World&,unsigned,const input::PadOutput&)> moves; // What else the game does with a step's pad.
     std::function<void(unsigned)> polled; // After each read, for what a plugin would ask then.
     std::vector<int> ids; // The flips asked for.
+    std::vector<int> started; // The flips the board did.
     // Results
     std::vector<unsigned> jumps,flips,catches;
     std::vector<std::string> grabbed; // The grab asked for at each catch.
@@ -168,6 +169,7 @@ struct World {
                 if(!flick && k==flip_at+1) {
                     (void)fixture::delivery.intent(fixture::next_ticket,now);
                     (void)fixture::delivery.commit(fixture::next_ticket,now);
+                    started.push_back(fixture::selection);
                 }
                 if(!flick && k==flip_at+2) {
                     (void)fixture::delivery.initialize(fixture::next_ticket,now);
@@ -317,11 +319,12 @@ struct World {
                 fixture::gesture_permitted=false;
             }
             // The game's own flick in the air. It holds no actor, and turns the board two steps later.
-            if(const auto f=cp::status("survey");f && f->gesture.native_id==2 && f->gesture.press_sequence!=flicked) {
+            if(const auto f=cp::status("survey");f && (f->gesture.native_id==2 || f->gesture.native_id==4 || f->gesture.native_id==10) && f->gesture.press_sequence!=flicked) {
                 flicked=f->gesture.press_sequence;
                 flips.push_back(now-1000);
                 flip_at=row+1;
                 flip_live=flick=true;
+                started.push_back(static_cast<int>(f->gesture.native_id));
             }
             if(g::requests!=seen_grabs) {
                 seen_grabs=g::requests;

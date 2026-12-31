@@ -35,8 +35,9 @@ struct Ride {
     float floor{};      // Height of the ground below the ride.
     unsigned ms{};      // Longest ride.
     bool leave{};       // Go straight back to the game's own pose: a jump off the wall.
+    bool free{};        // Only the start is ours; the game steers the board itself.
     bool valid() const noexcept {
-        return lever>=.3f && lever<=1.2f && gap>=.08f && gap<=.5f && lean>=.3f && lean<=1.5708f && rate>=2 && rate<=9 &&
+        return lever>=.3f && lever<=1.2f && gap>=.08f && gap<=.5f && lean>=.05f && lean<=1.5708f && rate>=2 && rate<=9 &&
             length>=0 && length<=40 && std::isfinite(floor) && std::abs(floor)<=100000 && ms>=50 && ms<=3000;
     }
     bool operator==(const Ride&) const = default;
