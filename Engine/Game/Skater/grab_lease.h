@@ -45,6 +45,18 @@ struct RetargetObservation {
         return valid && grabbing && can_grab && left==((hands&1u)!=0) &&
             right==((hands&2u)!=0) && family==(selected?selected->family:2);
     }
+    // The game holds the board in another grab than the one asked for. A grab
+    // let go less than a step before the landing keeps its family on the
+    // ground. The next one then ignores the selector and comes out as a plain
+    // Indy or BS (AC342: every wrong grab in 33 followed such a landing).
+    bool mistaken(const Profile& asked) const noexcept {
+        return valid && grabbing && family!=0 && family!=asked.family;
+    }
+    // What a leftover family turns a grab with a selector into: a plain one
+    // for the same hands. Grabs without a selector cannot go wrong this way.
+    bool fell_back(const Profile& asked) const noexcept {
+        return mistaken(asked) && asked.control().selector() && (family==1 || family==2 || family==9);
+    }
 };
 
 // The gamepad producer applies two user preferences to X/A. A foot lease
@@ -60,25 +72,24 @@ constexpr std::uint16_t foot_button(unsigned foot) noexcept {
 // is a failure bound, never a required input pulse or animation setup duration.
 class Lease {
 public:
-    static constexpr std::uint64_t initialization_limit_ms=1500, heartbeat_ms=150;
+    static constexpr std::uint64_t initialization_limit_ms=1500, heartbeat_ms=150,
+        wrong_hand_ms=50, wrong_pair_ms=200, wrong_end_ms=500, leftover_ms=150;
     bool request(const Profile* p,std::uint64_t now,bool held) noexcept {
         if (!p) return false;
         // A new family cannot reuse an entry chooser already owned by the
         // previous family. Withdraw its foot, allow its native catch, then
         // release its hand and wait for the original grab state to clear.
         // Same-family tweaks keep their existing immediate retargeting.
-        // Nose -> Rocket already has a verified native double-hand entry.
-        // Preserve that transition rather than inserting an unrelated exit.
-        const bool nose_to_rocket=selected_ && !selected_->one_footer &&
-            selected_->family==6 && p->enters_from_nose;
+        // Rocket too: a second hand added to a Nosegrab stayed a Nosegrab in
+        // each of eight Deck tries. Both hands have to arrive together.
         // Verified fingerflip returns have already established their native
         // destination; they must not exit it again as if this were a B request.
-        if (!retiring_ && selected_ && !transition_ && selected_->family!=p->family && !nose_to_rocket) {
+        if (!retiring_ && selected_ && !transition_ && selected_->family!=p->family) {
             retiring_=selected_;
             retiring_footer_active_=footer_retained_;
         }
         selected_=p; requested_=refreshed_=now; released_=!held; acknowledged_=false; feet_started_=false; transition_=false;
-        footer_retained_=false;footer_observed_at_=0;
+        footer_retained_=false;footer_observed_at_=0;corrected_=false;wrong_since_=leftover_since_=0;
         return true;
     }
     void refresh(std::uint64_t now,bool held,bool same_air_owner) noexcept {
@@ -94,7 +105,7 @@ public:
         if (!selected_ || retiring_ || (selected_->one_footer ? !feet_started_ || one_footer!=selected_->one_footer : detail!=selected_->detail) ||
             !initialized || !exact_actor || !native_grabbing ||
             !std::isfinite(delta) || delta<=0 || !std::isfinite(before) || !std::isfinite(after) || after<=before) return false;
-        acknowledged_=true;return true;
+        acknowledged_=true;correcting_=false;return true;
     }
     bool intent(std::uint64_t now) const noexcept {
         return selected_ && now>=refreshed_ && now-refreshed_<=heartbeat_ms &&
@@ -118,6 +129,18 @@ public:
     bool observes_footer() const noexcept {
         return (selected_ && selected_->one_footer) || (retiring_ && retiring_->one_footer);
     }
+    // A new press while the game holds the wrong grab, or while that one is
+    // on its way out. Let go of it first, as when changing to another family.
+    bool corrects(const RetargetObservation& native,std::uint64_t now) const noexcept {
+        return selected_ && !acknowledged_ && !transition_ && intent(now) &&
+            (correcting_ || (!retiring_ && native.mistaken(*selected_)));
+    }
+    void correct(const RetargetObservation& native) noexcept {
+        // The new press may ask for the very grab the game holds.
+        if(native.eligible(selected_))retiring_=nullptr;
+        else if(!retiring_ && native.grabbing)retiring_=selected_;
+        retiring_footer_active_=false;correcting_=retiring_!=nullptr;
+    }
     bool physical_hold(std::uint64_t now) const noexcept {return !released_ && intent(now);}
     // A separately verified native transition has its own admission deadline.
     // Keep only its physical hold, without falsely acknowledging the old pose.
@@ -135,14 +158,36 @@ public:
             // Family alone may linger after landing or during an exit blend.
             // Require the native owner and eligibility to clear as well; no
             // elapsed pulse, enum reset or forced animation admits this change.
-            if (native.grabbing || native.can_grab || native.family!=0) return {};
-            retiring_=nullptr;
+            if (native.grabbing || native.can_grab) {leftover_since_=0;return {};}
+            // Only a grab can clear a family left over from the last landing.
+            // With no hand on the board and none to come, take it as it is:
+            // the wrong grab that follows is let go below.
+            if (native.family!=0) {
+                if(!leftover_since_)leftover_since_=refreshed_;
+                if(refreshed_-leftover_since_<leftover_ms)return {};
+            }
+            retiring_=nullptr;leftover_since_=0;
             // This is the new native admission, after the old owner's exit.
             // The physical event's original timestamp remains in the request.
             requested_=refreshed_;
         }
         auto out=selected_->control();
         if(releasing_footer())return out;
+        // Letting go in the air is what clears a leftover family. Do it once
+        // and ask again. A grab that stays wrong opens the hand once the
+        // button is up, so this flight leaves nothing for the next.
+        if(acknowledged_ || transition_ || !native.mistaken(*selected_))wrong_since_=0;
+        else {
+            if(!wrong_since_)wrong_since_=refreshed_;
+            const auto wrong=refreshed_-wrong_since_;
+            // The family can trail the hand by a step. Two hands may take longer.
+            if(!corrected_ && native.fell_back(*selected_) &&
+               wrong>=(selected_->hands==3u?wrong_pair_ms:wrong_hand_ms)) {
+                corrected_=correcting_=true;retiring_=selected_;retiring_footer_active_=false;
+                wrong_since_=0;return {};
+            }
+            if(released_ && wrong>=wrong_end_ms) {cancel();return {};}
+        }
         // The native hand producer can run before its RS selector producer.
         // Wait for the actual selector, not an elapsed controller-frame delay.
         // An established matching family already proves selection.
@@ -163,7 +208,8 @@ public:
 private:
     const Profile* selected_{};
     const Profile* retiring_{};
-    std::uint64_t requested_{},refreshed_{},footer_observed_at_{};
+    std::uint64_t requested_{},refreshed_{},footer_observed_at_{},wrong_since_{},leftover_since_{};
     bool released_{},acknowledged_{},feet_started_{},transition_{},footer_retained_{},retiring_footer_active_{};
+    bool corrected_{},correcting_{};
 };
 }

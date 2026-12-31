@@ -104,12 +104,12 @@ inline program::PreparedMotionResult approach_writer(const program::PreparedMoti
     return program::PreparedMotionResult::waiting;
 }
 // The wall takes the speed in one step. The approach before it stays known for
-// 100 ms, from this flight's own records only.
+// 200 ms, from this flight's own records only.
 inline void remembers() {
     for(const unsigned hz:{30u,60u,120u})for(unsigned fault=0;fault<2;++fault) {
         if(!ask(570))continue;
         Approach out;unsigned known=0;
-        for(std::uint64_t at=130;at<420;at+=1000/hz) {
+        for(std::uint64_t at=130;at<520;at+=1000/hz) {
             const bool touched=at>=200;
             fixture::motion_velocity=touched?std::array<float,3>{.2f,1,-1}:std::array<float,3>{6,2,-1};
             if(fault==1 && touched)fixture::observed.airborne_episode=9;
@@ -118,11 +118,36 @@ inline void remembers() {
             if(fault==1 && touched){check(!out.at,"another flight ends the wait");continue;}
             check(out.at==at,"the wait goes on");
             if(!touched)check(out.seen.velocity[0]==6,"the approach is the current motion");
-            else if(at<=290){check(out.seen.step && out.seen.velocity[0]==6,"a touch keeps the approach before it");++known;}
-            else if(at>310)check(out.seen.velocity[0]!=6,"an old approach is forgotten");
+            else if(at<=390){check(out.seen.step && out.seen.velocity[0]==6,"a touch keeps the approach before it");++known;}
+            else if(at>410)check(out.seen.velocity[0]!=6,"an old approach is forgotten");
         }
         check((known>1)==(fault==0),"the approach outlives the touch");
     }
 }
-inline void run() {arrives();flickers();yields();remembers();}
+// AC334 pack4: the board met the wall, A came 80 ms later, and the first step that could
+// plant was 132 ms after the last one still moving at the wall. Its approach was forgotten
+// by then, and the rider fell. Times as recorded, from the last moving step at 1000.
+inline void late_press() {
+    if(!ask(570))return;
+    program::cancel_all();fixture::reset_frame();fixture::observed.flip_id=-1;
+    auto def=definition();def.control_order={12,13,14,15,8,16,6,9,17,7};
+    def.capture_buttons=0xf38f;def.capture_triggers=3;def.observe_motion=true;
+    check(program::configure("wall",def,900).empty(),"late press fixture configures");
+    const auto step=[](std::uint64_t at,std::uint16_t buttons,const std::array<float,3>& v) {
+        fixture::motion_velocity=v;fixture::step(at);program::observe(0,input::PadOutput{buttons},at,true);
+    };
+    step(964,0,{.3f,1.4f,4});step(1000,0,{.2f,0,3.8f});
+    step(1029,0,{.2f,-.4f,.1f});step(1063,0,{.1f,-1.2f,.1f});
+    program::observe(0,input::PadOutput{button_a},1094,true);
+    const auto seen=program::press("wall",12,0,false,1094);const auto owner=program::binding("wall",1094);
+    if(!seen || !owner){check(false,"late press is seen");return;}
+    check(program::press("wall",12,seen->sequence,true,1094).has_value(),"late press is claimed");
+    step(1098,button_a,{-2.9f,-1.5f,.3f});
+    const program::PreparedMotionRequest request{*owner,12,seen->sequence,fixture::observed.physics_step,1500,0x3e330};
+    check(program::queue_prepared_motion("wall",request,prepared_parameters(),1100).empty(),"late press waits for its wall");
+    step(1132,button_a,{-1.8f,1.7f,.7f});Approach out;
+    program::execute_prepared_motion(3,5,77,1132,approach_writer,&out);
+    check(out.at==1132 && out.seen.velocity[2]>=3.8f,"the approach is still known when a late press gets its step");
+}
+inline void run() {arrives();flickers();yields();remembers();late_press();}
 }

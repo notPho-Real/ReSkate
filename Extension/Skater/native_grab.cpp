@@ -94,6 +94,8 @@ struct OwnershipObservation {
     bool state_rechecked{},recheck_owner_verified{};
 };
 struct Session {
+    unsigned logged_grab{};
+    std::uint64_t refused_press{};
     Lease lease{};GrabReentry reentry{};NoBailSkater owner{};std::uintptr_t block{};
     std::uint64_t episode{},serial{},input_sequence{};
     unsigned caller_identity{};
@@ -782,6 +784,20 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
     }
     session.lease.refresh(now,held,current);
     observe_footer_release(GetTickCount64());
+    if(session.lease.selected()) {
+        // What the game calls the grab, each time that changes. The asked
+        // one and the one it took were only known from the loop until now.
+        const auto n=retarget_observation();
+        const unsigned state=n.valid?1u|(n.grabbing?2u:0u)|(n.can_grab?4u:0u)|(n.left?8u:0u)|(n.right?16u:0u)|
+            (n.selector_ready?32u:0u)|((static_cast<unsigned>(n.family)&0xffu)<<8u):64u;
+        if(state!=session.logged_grab) {
+            session.logged_grab=state;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE NATIVE GRAB STATE: ms={} serial={} asked={} asked_family={} valid={} family={} grabbing={} can_grab={} left={} right={} selector={} held={} acknowledged={}.",
+                now,session.serial,session.lease.selected()->name,session.lease.selected()->family,n.valid,n.family,
+                n.grabbing,n.can_grab,n.left,n.right,n.selector_ready,held,session.lease.acknowledged());
+        }
+    }
     if (!session.lease.selected()) retire("refresh");
     else {refresh_foot_settings(GetTickCount64());refresh_finger_settings(GetTickCount64());}
 }
@@ -829,8 +845,26 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
            session.lease.intent(now) || !valid())return false;
         retire("repeat_release");
     }
-    if(session.serial && physical.generations!=session.lineage &&
-       (!valid() || !session.lease.intent(now) || !retarget_observation().eligible(session.lease.selected())))return false;
+    // Taking the board starts a new native action. A second press may follow it
+    // when that grab is the one asked for, or replace it when it is not.
+    bool wrong_grab{};
+    RetargetObservation held_grab{};
+    if(session.serial && physical.generations!=session.lineage) {
+        if(!valid() || !session.lease.intent(now))return false;
+        held_grab=retarget_observation();
+        wrong_grab=session.lease.corrects(held_grab,now) && physical.air_episode==session.air &&
+            physical.generations.owner==session.lineage.owner && physical.generations.contact==session.lineage.contact;
+        if(!wrong_grab && !held_grab.eligible(session.lease.selected())) {
+            if(session.refused_press!=physical.input_sequence) {
+                session.refused_press=physical.input_sequence;
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE NATIVE GRAB WAITS: ms={} serial={} press={} asked={} family={} grabbing={} can_grab={} left={} right={}.",
+                    now,session.serial,physical.input_sequence,profile->name,held_grab.family,held_grab.grabbing,
+                    held_grab.can_grab,held_grab.left,held_grab.right);
+            }
+            return false;
+        }
+    }
     if (!session.serial) {session.owner=owner;session.block=block;session.episode=episode;}
     session.reentry={repeat,false};
     // An ordinary press meets the same transient zero as a repeat. A Deck
@@ -844,6 +878,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     // A previous requested pose cannot lend its Into receipt to this request.
     for(std::size_t i=pose_actor_end;i<grab_actor_count;++i)session.actors[i]={};
     if (!valid() || !session.lease.request(profile,repeat?physical.physical_pressed_at:now,held)) {retire("request");return false;}
+    if(wrong_grab)session.lease.correct(held_grab);
     exit_observation={};observing_exit.store(false);
     if(const auto* selected=session.lease.selected();selected && selected->one_footer) {
         exit_observation.owner=owner;exit_observation.block=block;

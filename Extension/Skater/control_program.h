@@ -597,8 +597,9 @@ struct PreparedMotionExecution {
     Capture input{};
     PreparedMotionParameters parameters{};
     // This flight's own recorded motion before it lost speed, no older than
-    // approach_ms. A touched wall takes the speed that led to it.
-    static constexpr std::uint64_t approach_ms=100;
+    // approach_ms. A touched wall takes the speed that led to it. A press just after the
+    // touch waits up to three late steps for its turn (AC334 pack4: 132 ms after the touch).
+    static constexpr std::uint64_t approach_ms=200;
     body_motion::Sample approach{};
 };
 // The existing preparation hook supplies rig and its authenticated return

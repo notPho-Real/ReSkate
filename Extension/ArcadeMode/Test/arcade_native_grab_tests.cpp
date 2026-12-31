@@ -14,6 +14,8 @@ using namespace dingosdk::arcade_mode;
 namespace {
 unsigned checks{};
 void check(bool value,const char* why){++checks;if(!value){std::cerr<<"FAIL: "<<why<<'\n';std::exit(1);}}
+#include "native_grab_wrong_cases.h"
+#include "native_grab_stale_cases.h"
 void native_family_change_waits_for_exit() {
     const native_grab::RetargetObservation nose{true,true,true,false,true,6,true};
     const native_grab::RetargetObservation bs{true,true,true,false,true,2,true};
@@ -545,7 +547,8 @@ void selected_native_families() {
             "original Up+B and Down+B now reach genuine Nose and Tail profiles");
     }
     auto rocket=std::make_unique<Route>();rocket->poll(1000);rocket->poll(1017,0x2001);
-    rocket->grab_observation.selector_ready=true;
+    // The hand has not reached the board yet, so there is no Nosegrab to let go of first.
+    rocket->grab_observation={true,false,false,false,false,0,true};
     rocket->poll(1034,0x0001);out=rocket->poll(1051,0x2001);
     check(rocket->tricks.size()==2 && rocket->tricks.back()==ArcadeTrick::rocket_air &&
         out.action.pad.left_trigger==255 && out.action.pad.right_trigger==255 && out.action.pad.right_y==-28000,
@@ -1141,4 +1144,4 @@ void repeated_grab_after_clock_reset() {
           "reset prefix timestamp cannot suppress a new queued repeat after clock rollback");
 }
 
-int main(){extended_grab_modifier_ownership();queued_grab_released_pop_retirement();repeated_grab_after_clock_reset();queued_grab_retirement_requires_native_owner();native_family_change_waits_for_exit();native_footer_exit_contract();current_air_read_preserves_only_verified_hold();requests();complete_direct_families();selected_native_families();native_grab_after_stance_change();foot_setting_admission();delayed_tap_and_controls();repeated_grab_after_unsupported_first_binding();repeated_grab_uses_physical_interval();repeated_grab_before_native_admission();input_order_and_launch();native_air_before_client_readiness();repeated_grab_before_client_readiness();repeated_grab_wait_deadlines();repeated_grab_after_native_jump_retirement();repeated_grab_without_flip_selection();independent_native_identity_fields();grab_and_native_shoulders();std::cout<<checks<<" native grab source/contract checks passed (gameplay unverified)\n";}
+int main(){wrong_grab_cases::run();stale_grab_cases::run<dingosdk::skater_actions::grabs::Lease>();extended_grab_modifier_ownership();queued_grab_released_pop_retirement();repeated_grab_after_clock_reset();queued_grab_retirement_requires_native_owner();native_family_change_waits_for_exit();native_footer_exit_contract();current_air_read_preserves_only_verified_hold();requests();complete_direct_families();selected_native_families();native_grab_after_stance_change();foot_setting_admission();delayed_tap_and_controls();repeated_grab_after_unsupported_first_binding();repeated_grab_uses_physical_interval();repeated_grab_before_native_admission();input_order_and_launch();native_air_before_client_readiness();repeated_grab_before_client_readiness();repeated_grab_wait_deadlines();repeated_grab_after_native_jump_retirement();repeated_grab_without_flip_selection();independent_native_identity_fields();grab_and_native_shoulders();std::cout<<checks<<" native grab source/contract checks passed (gameplay unverified)\n";}
