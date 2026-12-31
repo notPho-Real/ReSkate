@@ -824,6 +824,30 @@ void touched_wall_checks() {
     }
     prepared_scope_velocity={0,0,-10};
 }
+// Out of a ramp the skater rises and falls faster than they near the wall behind it.
+// Looking along the whole velocity then ends short of the wall except at the very top.
+void level_probe_checks() {
+    using namespace dingosdk;
+    using Result=prepared_contact_motion::Result;
+    struct Case {surface_probe::Vec velocity;bool plain,level;};
+    const std::array<Case,6> cases{{
+        {{.05f,0,-.3f},true,true},{{.05f,1.5f,-.6f},false,true},{{.05f,-.9f,-.3f},false,true},
+        {{.05f,-2.5f,-.3f},false,true},{{.05f,1.5f,.6f},false,false},{{0,-2,0},false,false}}};
+    for(const auto& c:cases)for(bool level:{false,true}) {
+        Fixture fixture;fixture.contact_scene=true;fixture.allow_world_owner=true;fixture.unknown=true;
+        fixture.live.phase=surface_probe::Phase::motion_admission;fixture.live.native.airborne=true;
+        control_program::PreparedMotionExecution execution;auto request=plant_request(execution);
+        request.geometry.motion.extension=.75f;
+        request.response.minimum_incidence=.05f;request.level_probe=level;
+        prepared_scope_away=.68f;prepared_scope_velocity=c.velocity;
+        prepared_contact_motion::Prepared output;
+        const auto result=prepared_contact_motion::prepare(execution,request,5,77,output);
+        check(result==((level?c.level:c.plain)?Result::ready:Result::waiting),"a level look finds the wall ahead at any rise or fall, and only when asked");
+        if(result==Result::ready)check(output.approach==c.velocity && output.measured.velocity==c.velocity,"the response keeps the measured approach");
+        check(fixture.calls==fixture.pops && fixture.calls==fixture.frees,"a level look releases every native result");
+    }
+    prepared_scope_away=.4f;prepared_scope_velocity={0,0,-10};
+}
 void clearance_batch_checks() {
     using Batch=surface_probe::ClearanceBatch<SurfaceGeometryContext>;
     using State=Batch::State;
@@ -936,6 +960,7 @@ int main() {
     prepared_motion_bridge_checks();
     near_wall_checks();
     touched_wall_checks();
+    level_probe_checks();
     clearance_batch_checks();
     vert_runtime_scene_checks();
     { Fixture f;f.allow_world_owner=f.unknown=f.self=f.native_self=true;f.contact_ready=false;

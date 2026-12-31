@@ -1546,14 +1546,20 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
     return (held_buttons&buttons) || (held_triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
-// A plugin's hold on steering, and whether the board still rides for it.
-std::uint64_t steer_until{};
+// A plugin's hold on steering, one on the stick's down, and whether the board
+// still rides for them.
+std::uint64_t steer_until{},pull_until{};
 AirTurn air_turn{};
 int air_turn_side{};
 std::array<int,2> air_turn_sent{};
 std::uint64_t air_turn_step{};
 bool steer_support(const skater_control::Frame& f) noexcept {
     return f.valid && !f.airborne && !f.rail_family && f.state==100;
+}
+// The game brakes a fast board at the lip (603) before it stalls there, and
+// a pull that only arrives then would still be a new one.
+bool pull_support(const skater_control::Frame& f) noexcept {
+    return steer_support(f) || (f.valid && !f.airborne && !f.rail_family && f.state==603);
 }
 std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{};
 // Which push has the feet: when its X was first delivered, and when the game began it.
@@ -2617,7 +2623,7 @@ struct DoubleTap {
 } double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
-    steer_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
+    steer_until=pull_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -4932,15 +4938,17 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
             return "balanced input support is unavailable";
         balance_input.until=now+input::PadOutputs::lifetime_ms;return {};
     }
-    if(action==Hold::steer) {
+    if(action==Hold::steer || action==Hold::pull) {
+        auto& until=action==Hold::steer?steer_until:pull_until;
         if(!program || plugin!=owner)return active?"no owned input program":"";
-        if(!active) {steer_until=0;return {};}
+        if(!active) {until=0;return {};}
         if(!current_locked())return "no owned input program";
         NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
         if(!same_rider(observed.binding,current_owner) || !captured.known || now<captured.at ||
-           now-captured.at>=input::PadOutputs::lifetime_ms || !steer_support(observed.binding))
-            return "steering is not available";
-        steer_until=now+input::PadOutputs::lifetime_ms;return {};
+           now-captured.at>=input::PadOutputs::lifetime_ms ||
+           !(action==Hold::steer?steer_support(observed.binding):pull_support(observed.binding)))
+            return action==Hold::steer?"steering is not available":"the board is not riding";
+        until=now+input::PadOutputs::lifetime_ms;return {};
     }
     if(action!=Hold::push && action!=Hold::balance)return "unsupported native hold";
     if(action==Hold::balance) {
@@ -6984,8 +6992,9 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_triggers&2u)output.right_trigger=0;
     // The board left the ground, or the plugin stopped asking: the stick steers again.
     if(steer_until && (physical_at>=steer_until || !steer_support(captured_binding)))steer_until=0;
+    if(pull_until && (physical_at>=pull_until || !pull_support(captured_binding)))pull_until=0;
     if((program->definition.capture_axes&1u) || steer_until)output.left_x=0;
-    if(program->definition.capture_axes&2u)output.left_y=0;
+    if((program->definition.capture_axes&2u) || (pull_until && output.left_y<0))output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
     if(program->definition.walk_controls && (captured_binding.state==offboard || walk.dismounting() || walk.output())) {

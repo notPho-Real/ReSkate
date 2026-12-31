@@ -72,9 +72,12 @@ inline Result prepare(const control_program::PreparedMotionExecution& execution,
         body_motion::PlaneResponse response{};
         const auto look=[&](const std::array<float,3>& approach,bool touched) {
             const char* phase="";
+            // Only the look for the wall is levelled. The response keeps the whole approach.
+            auto way=approach;
+            if(q.request.level_probe)way[1]=0;
             const auto measure=[&](const surface_patch::ContactRequest& wanted) {
                 geometry=surface_patch::query_contact(api,context,measured.root,measured.board_offset,
-                    measured.up,approach,q.execution.frame.physics_seconds,supports,wanted,{},nullptr,&phase);
+                    measured.up,way,q.execution.frame.physics_seconds,supports,wanted,{},nullptr,&phase);
             };
             measure(q.request.geometry);
             if(!geometry.valid && std::string_view(phase)=="anchor") {
@@ -82,7 +85,7 @@ inline Result prepare(const control_program::PreparedMotionExecution& execution,
                 // board is already at is free, or half as far out if it is beyond.
                 auto nearer=q.request.geometry;auto board=measured.root;
                 for(unsigned i=0;i<3;++i)board[i]+=measured.board_offset[i];
-                const auto wall=surface_patch::query_motion(api,context,board,measured.up,approach,
+                const auto wall=surface_patch::query_motion(api,context,board,measured.up,way,
                     q.execution.frame.physics_seconds,nearer.motion);
                 float away{};
                 for(unsigned i=0;i<3;++i)away+=(board[i]-wall.point[i])*wall.query_normal[i];

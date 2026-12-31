@@ -337,7 +337,9 @@ struct MoveRequest {
 std::string request_move(std::string_view owner,MoveRequest request,std::uint64_t now);
 // steer keeps left and right on the left stick from the game while the board
 // rides, for a move in which the player's left and right mean something else.
-enum class Hold : std::uint8_t { push, balance, balance_input, steer };
+// pull keeps down on the left stick from it in the same way. The game answers
+// that with a turn of its own, which leaves the board sideways on a steep face.
+enum class Hold : std::uint8_t { push, balance, balance_input, steer, pull };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);
@@ -477,6 +479,9 @@ struct PreparedMotionParameters {
     surface_patch::ContactRequest geometry{};
     body_motion::HorizontalResponse response{};
     std::uint64_t hold_ms{};
+    // The wall is looked for along the way over the ground, however fast the
+    // skater rises or falls, instead of along the whole velocity.
+    bool level_probe{};
     bool valid() const noexcept {
         return geometry.valid() && response.valid() && hold_ms>0 && hold_ms<=1000;
     }

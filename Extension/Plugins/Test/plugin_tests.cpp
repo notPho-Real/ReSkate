@@ -7623,6 +7623,34 @@ void plugins_read_original_program_intervals() {
     running(host,"missing_steps",environment);
     check(!environment.fake.input_step_cursor,"missing cursor means an explicit new subscription");
 }
+void plugins_hold_the_pull() {
+    const auto owned=std::make_unique<TestEnvironment>();
+    auto& environment=*owned;
+    const auto running_host=std::make_unique<Host>(environment,Side::client);
+    auto& host=*running_host;
+    host.apply({script("pull_owner",R"(
+        assert(reskate.input.pull_holds==true)
+        assert(reskate.input.program_hold("pull",true))
+        assert(reskate.input.program_hold("pull",false))
+        for _,args in {{"pull",1},{"pull"},{"pull\0",true},{"pulling",true}} do
+            assert(not pcall(reskate.input.program_hold,unpack(args)))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"pull_owner",environment);
+    check(environment.fake.input_hold_calls==2 && !environment.fake.input_hold_active &&
+        environment.fake.input_hold_action==dingosdk::control_program::Hold::pull &&
+        environment.fake.input_hold_owner=="pull_owner","a plugin holds down back and gives it up under its own name");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_pull",R"(
+            assert(not pcall(reskate.input.program_hold,"pull",true))
+            assert(not pcall(reskate.input.program_hold,"pull",false))
+        )",permissions)});
+        running(host,"denied_pull",environment);
+    }
+    check(environment.fake.input_hold_calls==2,"a plugin without every permission cannot hold down back");
+}
 void plugins_hold_steering() {
     const auto owned=std::make_unique<TestEnvironment>();
     auto& environment=*owned;
@@ -8266,7 +8294,7 @@ void plugins_request_owned_contact_motion() {
     host.apply({script("contact_owner",request+R"(
         local r=reskate.input.program_contact_motion(request())
         assert(r.status=="pending" and r.phase=="none" and r.sequence=="18446744073709551615")
-        assert(r.accepted==nil and r.banked==nil)
+        assert(r.accepted==nil and r.banked==nil and r.level_probe==true)
         assert(reskate.input.program_contact_motion({operation="poll",sequence=r.sequence}).status=="pending")
         assert(reskate.input.program_contact_motion(nil).status=="pending")
         for _,change in {
@@ -8277,7 +8305,7 @@ void plugins_request_owned_contact_motion() {
             function(d) d.hold_ms=1001 end, function(d) d.cancel_controls=262144 end,
             function(d) d.patch.half_width=0 end, function(d) d.patch.half_height=2.1 end,
             function(d) d.patch.maximum_normal_y=1 end, function(d) d.probe.extension=0 end,
-            function(d) d.probe.minimum_up_y=-1.1 end, function(d) d.anchor.distance=.005 end,
+            function(d) d.probe.minimum_up_y=-1.1 end, function(d) d.probe.level=1 end, function(d) d.anchor.distance=.005 end,
             function(d) d.floor[5]=nil end, function(d) d.floor[1].to[2]=1 end,
             function(d) d.floor[1].to[1]=.1 end, function(d) d.floor[1].from[3]=math.huge end,
             function(d) d.minimum_clearance=-1 end, function(d) d.response.minimum_speed=0 end,
@@ -8288,7 +8316,7 @@ void plugins_request_owned_contact_motion() {
     const auto& received=environment.fake.input_contact_request;
     check(environment.fake.input_contact_calls==3 && environment.fake.input_contact_owner=="contact_owner" &&
         received.session==9007199254740993ULL && received.sequence==UINT64_MAX && received.step==15 &&
-        received.parameters.valid() && received.parameters.hold_ms==160 &&
+        received.parameters.valid() && received.parameters.hold_ms==160 && !received.parameters.level_probe &&
         received.parameters.geometry.floor[4].end==std::array<float,3>{0,-5,.25f},
         "contact API preserves exact input and geometry; malformed requests never reach runtime");
     for(const auto missing : {R"("skater.control","input","skater.read","world.raycast","world.physics.observe")",
@@ -8310,11 +8338,13 @@ void plugins_request_owned_contact_motion() {
     receipt.physical.point={1,2,3};receipt.physical.normal={1,0,0};receipt.physical.anchor={1.7f,2,3};
     environment.fake.input_contact_result=receipt;
     host.apply({script("held_contact",request+R"(
-        local r=reskate.input.program_contact_motion(request())
+        local d=request();d.probe.level=true
+        local r=reskate.input.program_contact_motion(d)
         assert(r.status=="submitted" and r.phase=="holding" and r.contact=="99")
         assert(r.started_at==1010 and r.finished_at==0 and r.frame.step=="16")
         assert(r.point[3]==3 and r.normal[1]==1 and r.accepted==nil and r.banked==nil)
     )",permissions)});running(host,"held_contact",environment);
+    check(received.parameters.level_probe,"a level look for the wall reaches the runtime only when asked for");
     receipt.physical.state=Phase::released;receipt.physical.finished_at=1170;
     environment.fake.input_contact_result=receipt;
     host.apply({script("released_contact",request+R"(
@@ -12844,6 +12874,7 @@ int main() {
         run(packaged_controls_use_declared_observation_permissions);
         run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
+        run(plugins_hold_the_pull);
         run(plugins_hold_steering);
         run(plugins_renew_owned_native_holds);
         run(plugins_lease_supported_input_reservations);

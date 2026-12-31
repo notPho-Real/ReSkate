@@ -1098,7 +1098,8 @@ int contact_motion(lua_State* L) {
                 lua_getfield(L,probe,"minimum_up_y");luaL_checktype(L,-1,LUA_TNUMBER);
                 const auto up=lua_tonumber(L,-1);lua_pop(L,1);
                 if(!std::isfinite(up) || up< -1 || up>1)luaL_error(L,"minimum_up_y must be between -1 and 1");
-                parameters.geometry.motion.minimum_up_y=static_cast<float>(up);lua_pop(L,1);
+                parameters.geometry.motion.minimum_up_y=static_cast<float>(up);
+                parameters.level_probe=boolean_field(L,probe,"level");lua_pop(L,1);
                 lua_getfield(L,1,"anchor");luaL_checktype(L,-1,LUA_TTABLE);const auto anchor=lua_gettop(L);
                 parameters.geometry.anchor={bounded_number(L,anchor,"distance",2),
                     bounded_number(L,anchor,"maximum_displacement",2),bounded_number(L,anchor,"maximum_normal_y",1)};
@@ -1149,7 +1150,7 @@ int contact_motion(lua_State* L) {
     for(const auto& value:{physical.point,physical.normal,physical.anchor})
         for(float component:value)if(!std::isfinite(component) || std::abs(component)>100000)
             return failed(L,"invalid native contact geometry receipt");
-    lua_createtable(L,0,12);
+    lua_createtable(L,0,13);
     lua_pushstring(L,states[state]);lua_setfield(L,-2,"status");
     lua_pushstring(L,phases[phase]);lua_setfield(L,-2,"phase");
     lua_pushstring(L,receipt->input.reason);lua_setfield(L,-2,"reason");
@@ -1166,6 +1167,8 @@ int contact_motion(lua_State* L) {
         lua_setfield(L,-2,name);
     };
     vector("point",physical.point);vector("normal",physical.normal);vector("anchor",physical.anchor);
+    // Tells a plugin that probe.level is known here; older builds ignore it.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"level_probe");
     return 1;
 }
 int support_turn(lua_State* L) {
@@ -1282,15 +1285,15 @@ int hold(lua_State* L) {
     luaL_checktype(L,1,LUA_TSTRING);std::size_t size{};
     const auto* name=lua_tolstring(L,1,&size);
     const auto action=std::string_view(name,size);
-    if(action!="push" && action!="balance" && action!="balance_input" && action!="steer")
+    if(action!="push" && action!="balance" && action!="balance_input" && action!="steer" && action!="pull")
         luaL_argerror(L,1,"the supported native hold is push, balance, balance_input or steer");
     luaL_checktype(L,2,LUA_TBOOLEAN);
     std::uint64_t sequence{};
-    if(action!="push" && action!="steer") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
+    if(action!="push" && action!="steer" && action!="pull") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
     // Like input.write, renewal is a bounded O(1) lease operation. The native
     // service expires it after 100ms and rechecks each original controller poll.
     using control_program::Hold;
-    const auto kind=action=="push"?Hold::push:(action=="balance"?Hold::balance:(action=="steer"?Hold::steer:Hold::balance_input));
+    const auto kind=action=="push"?Hold::push:(action=="balance"?Hold::balance:(action=="steer"?Hold::steer:(action=="pull"?Hold::pull:Hold::balance_input)));
     return result(L,game_of(plugin).hold_input_program(plugin.id(),kind,lua_toboolean(L,2)!=0,sequence));
 }
 int status(lua_State* L) {
@@ -1354,6 +1357,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"double_presses");
     // This host can keep the stick from steering for a moment: program_hold("steer").
     lua_pushboolean(L,1);lua_setfield(L,-2,"steer_holds");
+    // And from pulling back: program_hold("pull").
+    lua_pushboolean(L,1);lua_setfield(L,-2,"pull_holds");
     // The game's own moves a rule or program_move may name, and where each starts.
     lua_createtable(L,0,static_cast<int>(moves::catalog.size()));
     for(const auto& move:moves::catalog) {
