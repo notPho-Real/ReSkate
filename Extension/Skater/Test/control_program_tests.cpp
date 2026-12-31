@@ -5030,6 +5030,31 @@ void truck_switch_cases() {
         check(active.switch_after_pivot(f,-side,at-1,at,at),"post-Pivot opposite pair");
         const auto neutral=active.output(f,at,true,false,false);
         check(neutral.owns_stick && !neutral.y && !active.supported(at),"switch suspends integration");
+        // A step can be published between reading a packet and delivering it.
+        // The packet is then one step behind, at any one step or at all of
+        // them. The wheels still follow the stick, never the other way round.
+        for(int late=-1;late<=9;++late)for(unsigned behind_by:{1u,2u}) {
+            if(late<0 && behind_by==2)continue;
+            auto run=active;auto wheel_state=native;auto wheel_sample=sample;auto wheel_step=step;
+            auto packet=f,older=f;
+            for(int i=0;i<8;++i) {
+                wheel_sample.words[1]=i<2?old:i<5?both:target;
+                const auto coming=wheel_state.observe(1000+(wheel_step++)*1000/hz,owner,wheel_sample,{true,-1,6},false,1.f/hz,{true,true});
+                const bool behind=late==i || late==9;
+                if(behind)run.observe(coming);
+                const auto now=behind?coming.sampled_at:packet.sampled_at;
+                const auto& carried=behind && behind_by==2?older:packet;
+                const auto out=run.output(carried,now,true,false,false);
+                run.delivered(carried,now,out,0,out.y);
+                run.read_switch(packet,run.receipt(now));run.renew_switch();
+                if(!behind)run.observe(coming);
+                older=packet;packet=coming;
+            }
+            const auto done=run.receipt(packet.sampled_at);
+            const bool swapped=done.supported && done.direction==-side;
+            if(behind_by==1)check(swapped,"a packet one step behind does not end a change of trucks");
+            else if(late>0 && late<5)check(!swapped,"a packet two steps behind still ends it");
+        }
         const auto bridge=next(both,true);
         const auto front=next(target,true);
         for(unsigned fault=0;fault<=13;++fault) {
@@ -8703,7 +8728,9 @@ void retired_rail_exit_cases() {
 }
 // Included here, since it stands in for the game through this file's fixture.
 #include "lost_press_cases.h"
+#include "push_grace_cases.h"
 int main(){
+    push_grace_cases::run([](bool ok,const char* what){check(ok,what);});
     overtaken_turn_cases();
     interrupted_landing_cases();
     turn_throw_cases();

@@ -35,6 +35,7 @@ public:
         // Once acquired, physical contact owns continuation and terminal display.
         // Withdrawing the pad at a hop/endpoint must not invent physical exit.
         if (confirmed_) return;
+        if (behind_flight(now,frame,command,eligible)) { delivered_at_ = now; return; }
         if (frame.airborne) {
             observe_air(now,frame,command,eligible);
             return;
@@ -276,6 +277,23 @@ private:
             frame.mode_generation>=air_frame_.mode_generation &&
             frame.mode_generation-air_frame_.mode_generation==(air_frame_.mode==1?0u:1u) &&
             frame.physics_step>air_frame_.physics_step;
+    }
+    // Reading a controller packet and delivering it take separate locks. A step
+    // published in between leaves the packet one step behind, in the same
+    // flight or on its landing. That step was judged when it was published, so
+    // the packet proves the delivery and nothing about the board.
+    bool behind_flight(std::uint64_t now, const Frame& frame, const Delivery& command, bool eligible) const noexcept {
+        const auto& last = uneven_.valid ? uneven_ : air_frame_;
+        return pending_ && air_origin_ && eligible && fresh(now,frame) && same_owner(frame) &&
+            command.owns && command.safe && command.from_air && command.recognized_at == began_ &&
+            command.request == direction_ && now >= delivered_at_ && now-delivered_at_ <= 150 &&
+            frame.airborne_episode == last.airborne_episode && (frame.airborne || !last.airborne) &&
+            frame.air_departure+(frame.airborne && !last.airborne) == last.air_departure && same_selection_object(frame) &&
+            frame.physics_step+1 == last.physics_step && frame.sampled_at <= last.sampled_at;
+    }
+    bool same_selection_object(const Frame& frame) const noexcept {
+        return frame.flip_known && frame.selection_object == air_frame_.selection_object &&
+            frame.stance_and_push == air_frame_.stance_and_push;
     }
     void retire_air() noexcept {
         if (!pending_ || !air_origin_) return;

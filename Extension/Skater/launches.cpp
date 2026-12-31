@@ -1,11 +1,13 @@
 #include "launches.h"
 #include "client_source_spawn_internal.h"
 #include "no_bail.h"
+#include "push_grace.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/launches.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
+#include "Engine/Game/Skater/push_grace.h"
 #include "Extension/Trainer/trainer_jump.h"
 #include "Extension/UI/Overlay/overlay.h"
 #include "Engine/Core/Platform/performance_counter.h"
@@ -279,5 +281,125 @@ void tick(std::uintptr_t client) noexcept {
     } catch (...) {
         c.next_axes_try = now + 250; // no skater: menus, loading, a respawn
     }
+}
+}
+
+// The grace after a push (push_grace.h). It is in this file, which has the other step listener for
+// plugins, because a new source file makes the build check every file again.
+namespace dingosdk::push_grace {
+namespace {
+constexpr ULONGLONG ask_ms = 300, look_again_ms = 2000;
+
+struct Control {
+    std::atomic<bool> started{}, listening{};
+    std::array<std::atomic<ULONGLONG>, 2> until{}; // by kind
+    std::atomic<bool> looked{}, found{};
+    std::atomic<std::uint32_t> push_count{}, hold_count{};
+    std::mutex mutex;
+    std::array<std::string, 2> owners; // by kind, under mutex
+    // Physics thread only.
+    NoBailSkater skater{};
+    Found at{};
+    ULONGLONG next_look{};
+    Grace grace;
+};
+Control& control() {
+    static auto* value = new Control; // process lifetime: the step listener may call in until exit
+    return *value;
+}
+constexpr auto read_game = [](std::uintptr_t address, auto& value) noexcept { return memory::peek(address, value); };
+bool put(std::uintptr_t address, float value) noexcept {
+    __try {
+        *reinterpret_cast<volatile float*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Physics thread. The values are looked up once for each skater and map; a level or a respawn that
+// makes new ones is seen by the map's address and the two nodes.
+bool ready(Control& c, const NoBailSkater& skater, ULONGLONG now) noexcept {
+    const auto map = map_of(read_game, skater.entity);
+    if (skater == c.skater && c.at && map == c.at.map && still(read_game, skater.base, c.at)) return true;
+    if (!(skater == c.skater) || map != c.at.map) {
+        c.grace.reset();
+        if (c.at) c.next_look = 0;
+    }
+    c.at = {};
+    c.skater = skater;
+    if (now < c.next_look) return false;
+    c.next_look = now + look_again_ms;
+    c.at = find(read_game, skater.base, map);
+    const bool found = static_cast<bool>(c.at);
+    if (!c.looked.exchange(true) || c.found.load(std::memory_order_relaxed) != found)
+        try {
+            logging::write(found ? logging::Level::info : logging::Level::warning, logging::Channel::skater,
+                           found ? "The grace after a push was found: plugins can use it."
+                                 : "The grace after a push was not found in the game: plugins' use of it does nothing.");
+        } catch (...) {}
+    c.found.store(found, std::memory_order_release);
+    return found;
+}
+void on_step(const NoBailSkater& skater, float, bool wipeout) noexcept {
+    auto& c = control();
+    const auto now = GetTickCount64();
+    const Wanted wanted{now < c.until[0].load(std::memory_order_acquire), now < c.until[1].load(std::memory_order_acquire)};
+    if ((!wanted.pushes && !wanted.hold) || wipeout) {
+        c.grace.reset();
+        return;
+    }
+    if (!ready(c, skater, now)) return;
+    Sample sample;
+    std::uint32_t requests{};
+    float amount{};
+    if (!memory::peek(skater.context + addr::skater_state::physics_state_offset, sample.state) ||
+        !memory::peek(skater.context + layout::request_flags, requests) ||
+        !memory::peek(skater.context + layout::brake_amount, amount) || !memory::peek(c.at.timer, sample.timer) ||
+        !memory::peek(c.at.limit, sample.limit))
+        return;
+    sample.pushing = (requests & layout::pushing) != 0;
+    sample.braking = (requests & layout::brake_held) != 0 || ((requests & layout::brake_squeezed) != 0 && std::abs(amount) > 0.05f);
+    const auto change = c.grace.step(wanted, sample);
+    if (change.limit) put(c.at.limit, *change.limit);
+    if (change.timer && put(c.at.timer, *change.timer)) {
+        // A push puts it back for as long as it is flagged. Count its start.
+        if (!sample.pushing) c.hold_count.fetch_add(1, std::memory_order_relaxed);
+        else if (sample.timer > Grace::renew_at) c.push_count.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+// The step listener, from the first use on.
+std::string listen(Control& c) {
+    if (!c.started.load(std::memory_order_acquire)) return "the grace after a push is unavailable for this game build";
+    if (!c.listening.load(std::memory_order_acquire)) {
+        if (!add_no_bail_step_listener(&on_step)) return "the grace after a push is unavailable";
+        c.listening.store(true, std::memory_order_release);
+    }
+    if (c.looked.load(std::memory_order_acquire) && !c.found.load(std::memory_order_acquire)) return "the grace after a push was not found in the game";
+    return {};
+}
+} // namespace
+
+bool start() noexcept {
+    const bool available = no_bail_available();
+    control().started.store(available, std::memory_order_release);
+    return available;
+}
+std::string ask(std::string_view owner, Kind kind, bool on) {
+    auto& c = control();
+    std::lock_guard lock(c.mutex);
+    const auto i = static_cast<std::size_t>(kind);
+    const auto now = GetTickCount64();
+    if (now >= c.until[i].load(std::memory_order_acquire)) c.owners[i].clear();
+    if (!c.owners[i].empty() && c.owners[i] != owner) return on ? c.owners[i] + " has the grace after a push" : std::string{};
+    c.owners[i] = on ? std::string(owner) : std::string{};
+    c.until[i].store(on ? now + ask_ms : 0, std::memory_order_release);
+    return on ? listen(c) : std::string{};
+}
+Status status() noexcept {
+    auto& c = control();
+    return {c.looked.load(std::memory_order_acquire), c.found.load(std::memory_order_acquire), c.push_count.load(std::memory_order_relaxed),
+            c.hold_count.load(std::memory_order_relaxed)};
+}
+void release(std::string_view owner) {
+    (void)ask(owner, Kind::pushes, false);
+    (void)ask(owner, Kind::hold, false);
 }
 }

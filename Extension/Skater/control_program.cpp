@@ -611,6 +611,35 @@ void report_rejected_edge(unsigned control,std::uint64_t sequence,std::uint64_t 
         control_observer::report_shoulder_edge({message,static_cast<std::size_t>(length)});
 }
 #endif
+#if defined(DINGOSDK_DEV_TOOLS)
+// Whether a packet really is delivered after a newer physics step than the one
+// it was read with. Every such packet that carries a Manual is written down, up
+// to a limit, with the number of packets that were level in between.
+struct PacketOrder {
+    unsigned level{},behind{};
+} packet_order;
+void report_late_packet(const skater_control::Frame& carried,std::uint64_t read_at) noexcept {
+    const auto rows=physics_history.events();
+    if(rows.empty() || !carried.valid)return;
+    const auto& last=rows.back().frame;
+    if(last.owner_generation!=carried.owner_generation || last.physics_step<=carried.physics_step) {
+        ++packet_order.level;
+        return;
+    }
+    if(++packet_order.behind>200)return;
+    char message[320]{};
+    const auto length=std::snprintf(message,sizeof(message),
+        "ARCADE LATE PACKET: count=%u level_before=%u steps=%llu read_at=%llu carried_at=%llu published_at=%llu "
+        "state=%u to %u contacts=%u to %u airborne=%u to %u.",packet_order.behind,packet_order.level,
+        static_cast<unsigned long long>(last.physics_step-carried.physics_step),static_cast<unsigned long long>(read_at),
+        static_cast<unsigned long long>(carried.sampled_at),static_cast<unsigned long long>(last.sampled_at),
+        unsigned(carried.state),unsigned(last.state),unsigned(carried.contacts),unsigned(last.contacts),
+        unsigned(carried.airborne),unsigned(last.airborne));
+    packet_order.level=0;
+    if(length>0 && static_cast<std::size_t>(length)<sizeof(message))
+        control_observer::report_shoulder_edge({message,static_cast<std::size_t>(length)});
+}
+#endif
 std::optional<skater_control::BalanceExecution> balance;
 std::uint64_t balance_until{},balance_bail_serial{},support_turn_until{},support_turn_sequence{};
 unsigned support_turn_control{18};
@@ -2294,6 +2323,9 @@ void clear_locked(const char* why="native input was released") noexcept {
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+#if defined(DINGOSDK_DEV_TOOLS)
+    packet_order={};
+#endif
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_step=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -2976,6 +3008,9 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
     journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+#if defined(DINGOSDK_DEV_TOOLS)
+    packet_order={};
+#endif
     gesture_playback.cancel();gesture_clock={};gesture_tick=0;gesture_step=observed.binding.physics_step;
     gesture_setup_delivered=gesture_observation_current=false;gesture_origin={};physical_at=now;pending_decision={};control_versions={};
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
@@ -6300,6 +6335,9 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         if(captured.origin.valid && value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
         if(!rail.active())cancel_rail();
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    if(balance && balance_delivery.owns_stick)report_late_packet(captured.origin,physical_at);
+#endif
     if(balance && balance_delivery.owns_stick)
         balance->delivered(captured.origin,physical_at,balance_delivery,output.right_x,output.right_y);
     neutral_delivery.observe(physical_at,gesture_tick,captured.known && captured.origin.valid,

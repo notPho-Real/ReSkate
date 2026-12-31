@@ -106,6 +106,12 @@ struct World {
     std::map<unsigned,std::vector<Seen>> journal; // Every original press afterwards.
     unsigned steps_done=0;
     bool deaf=false; // The jump's launch accepts a flip and ends without taking it.
+    // Steps published after the packet before them was read and before it was
+    // delivered. Those two take separate locks, so a step can fall between.
+    std::set<unsigned> between;
+    bool every_between=false;
+    unsigned fell_between=0;
+    std::map<unsigned,input::PadOutput> sent; // What each poll gave the game.
     bool drives=false;
     unsigned push_lag=0,pushed_at=0; // Stick pushes, and how long the game takes to start one.
     std::map<unsigned,bool> balanced; // A Manual held by the board at each step.
@@ -270,8 +276,19 @@ struct World {
             cp::observe(0,p,now,true);
             // The plugin asks for a push while the stick is up on the ground.
             if(p.left_y>=13000 && drives)(void)cp::hold("survey",cp::Hold::push,true,now);
+            if((every_between || between.contains(row+1)) && due-now<=time.poll && !freezes.contains(row+1) && !stalls.contains(row+1)) {
+                ++row;
+                ++fell_between;
+                when=now;
+                publish(row,false);
+                due+=period;
+                steps_done=row;
+                taken=now+1+time.take;
+                if(const auto s=cp::rail_entry(fixture::rider,now);true)intent.push_back(static_cast<int>(s.decision));
+            }
             out=p;
             cp::mask(0,out);
+            sent[now-1000]=out;
             if(drives && (out.buttons&0x4000u) && !(p.buttons&0x4000u) && !pushed_at) {
                 pushed_at=row+1+push_lag/period;
                 for(unsigned k=pushed_at;k<pushed_at+(push_lag>100?9:5);++k) {

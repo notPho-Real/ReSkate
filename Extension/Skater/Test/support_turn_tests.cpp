@@ -94,6 +94,40 @@ int main() {
         }
     }
 
+    // The same gap can open while a Manual asked for in the air waits for its
+    // landing (Deck AC290): the packet carries the step before the last one
+    // published. The game held the Manual, but it was never credited and was
+    // let go when the acquisition time ran out. One step behind is not a break
+    // in the flight. An older step, another flight or another press still is.
+    enum Behind {level_packet,one_step,every_step,two_steps,other_flight,other_press};
+    for(unsigned hz:{30u,60u,120u})for(int direction:{-1,1})for(unsigned at_step=2;at_step<=13;++at_step)
+        for(unsigned landing:{0u,1u,2u,3u})for(auto behind:{level_packet,one_step,every_step,two_steps,other_flight,other_press}) {
+        Native native;native.hz=hz;BalanceAdmission admission(1500,700,400);
+        const auto wanted=direction<0?0x4000u:0x8000u;
+        const auto ms=1000u/hz;std::uint64_t now=1000;
+        BalanceAdmission::Delivery packet{true,true,true,false,true,direction,now,now,{}};
+        Frame before{},last{};bool credited=false;
+        for(unsigned i=0;i<18;++i,now+=ms) {
+            // Straight onto the truck, onto both, through 101, or uneven first.
+            const bool settling=i>=10 && i<12 && landing;
+            const auto frame=i<10?native.step(now,201,0,0,2):
+                native.step(now,settling && landing==2?101:100,settling?(landing==3?wanted^0xc000u:0xc000u):wanted);
+            credited|=admission.sample(now,frame,true,true).admitted;
+            auto carried=frame;auto command=packet;
+            if(i && (behind==every_step || (behind!=level_packet && i==at_step))) {
+                carried=behind==two_steps?before:last;
+                if(behind==other_flight)++carried.airborne_episode;
+                if(behind==other_press)++command.recognized_at;
+            }
+            admission.observe(now,carried,command,true);
+            before=last;last=frame;
+        }
+        // Once the board is down the ground rules judge an odd packet.
+        if(behind>every_step && at_step>=10)continue;
+        check(credited==(behind==level_packet || behind==one_step || behind==every_step),
+            "a packet one step behind its flight keeps the Manual it carries");
+    }
+
     // Reading a controller packet and delivering it take separate locks, so
     // one physics step can fall between them (Deck AC231). The packet then
     // carries the step before the last one published, or the publication is

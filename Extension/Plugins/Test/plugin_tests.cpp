@@ -686,6 +686,11 @@ struct FakeGame final : Game {
         calls.push_back(std::format("cruise {} {:.1f} {}", plugin, speed, may_slow));
         return {};
     }
+    std::string push_grace_refusal;
+    std::string push_grace(std::string_view plugin, bool hold, bool on) override {
+        calls.push_back(std::format("grace {} {} {}", plugin, hold ? "hold" : "pushes", on));
+        return on ? push_grace_refusal : std::string{};
+    }
     // (The 1 key, 0x31, is the one held: a string "1" must ask for it, and the number 1 for the left mouse button.)
     bool key_down(int key) override { return key == 0x31; }
     bool mouse_held{};
@@ -9133,6 +9138,8 @@ void plugins_reach_cruise_and_read_the_mouse() {
         assert(h and h.position.x == 1 and h.position.z == 3 and h.rotation[4] == 1, "the right hand")
         assert(reskate.skater.hand("left") == nil and not pcall(reskate.skater.hand, "foot"))
         assert(reskate.skater.cruise(8, true) and reskate.skater.cruise(0))
+        assert(reskate.skater.push_grace("pushes", true) and reskate.skater.push_grace("hold", true) and reskate.skater.push_grace("hold", false))
+        assert(not pcall(reskate.skater.push_grace, "always", true) and not pcall(reskate.skater.push_grace, "hold"), "pushes or hold, on or off")
         assert(reskate.skater.set_velocity(vector.create(1, 5, -2)) and reskate.skater.set_velocity(vector.create(0, 3, 0), true))
         assert(not pcall(reskate.skater.set_velocity, vector.create(0, 101, 0)), "100 m/s an axis")
         assert(not pcall(reskate.skater.cruise, 0.5) and not pcall(reskate.skater.cruise, 31), "1 to 30 m/s")
@@ -9182,6 +9189,8 @@ void plugins_reach_cruise_and_read_the_mouse() {
               game.called("reach filmer none"),
           "The arm reaches, either hand, and lets go\n" + environment.all());
     check(game.called("cruise filmer 8.0 true") && game.called("cruise filmer 0.0 false"), "Cruise control on and off");
+    check(game.called("grace filmer pushes true") && game.called("grace filmer hold true") && game.called("grace filmer hold false"),
+          "The grace after a push: every push, held and let go");
     check(game.called("velocity filmer 1.0 5.0 -2.0") && game.called("velocity filmer 0.0 3.0 0.0 add"), "A velocity set, and one added");
     check(game.called("hide filmer false false false stick true false true"), "The right stick and its click kept from the game");
     check(game.called("hide filmer false false false buttons a000"), "Y and B kept from the game");
@@ -9192,13 +9201,22 @@ void plugins_reach_cruise_and_read_the_mouse() {
           "A look soft towards its edges reaches the game, from 0.45 of the way out when not said" + std::string(1, 10) + environment.all());
     check(game.called("look strengths filmer 1.00 1.00 0.60 1.00 1.00 0.25 1.00 1.00 0.00"),
           "A look's effects at part strength reach the game, 1 for those not given\n" + environment.all());
+    // The reason comes back when the grace cannot be had.
+    game.push_grace_refusal = "the host has turned boosts off";
+    host.apply({package("refused", {{manifest_file, manifest(R"("skater.control")")}, {"plugin/main.lua", R"(
+        local done, why = reskate.skater.push_grace("hold", true)
+        reskate.log(tostring(done) .. " " .. tostring(why))
+    )"}})});
+    ticks(host, environment, 1);
+    check(environment.logged("[refused] nil the host has turned boosts off") || environment.logged("[refused] false the host has turned boosts off"),
+          "A refused grace says why\n" + environment.all());
     // Each needs its permission.
     host.apply({package("sneaky", {{manifest_file, manifest()}, {"plugin/main.lua", R"(
         reskate.log(tostring(pcall(reskate.skater.reach, {at = vector.create(0, 0, 0)})) .. " " .. tostring(pcall(reskate.skater.hand)) .. " " ..
-            tostring(pcall(reskate.skater.cruise, 5)) .. " " .. tostring(pcall(reskate.input.mouse)) .. " " .. tostring(pcall(reskate.screen.look, {})))
+            tostring(pcall(reskate.skater.cruise, 5)) .. " " .. tostring(pcall(reskate.input.mouse)) .. " " .. tostring(pcall(reskate.screen.look, {})) .. " " .. tostring(pcall(reskate.skater.push_grace, "pushes", true)))
     )"}})});
     ticks(host, environment, 1);
-    check(environment.logged("[sneaky] false false false false false"),
+    check(environment.logged("[sneaky] false false false false false false") && !game.called("grace sneaky pushes true"),
           "skater.animation, skater.read, skater.control, input and overlay are needed\n" + environment.all());
 }
 

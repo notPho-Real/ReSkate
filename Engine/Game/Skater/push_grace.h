@@ -1,0 +1,135 @@
+#pragma once
+#include "Engine/Game/Build/20260929/push_grace.h"
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// The game's grace after a push, found and kept (what the values mean: the build header). Nothing
+// here touches the game by itself: `Read` reads memory, and the caller writes what step() asks for.
+namespace dingosdk::push_grace {
+namespace layout = game::build::v20260929::push_grace;
+
+struct Found {
+    std::uintptr_t map{}, timer{}, limit{};         // the map, and where the two values are
+    std::uintptr_t timer_node{}, limit_node{};      // their nodes, to tell that they still are
+    explicit operator bool() const noexcept { return timer && limit; }
+    bool operator==(const Found&) const = default;
+};
+// The variables' map of an entity, 0 without one.
+template<class Read> std::uintptr_t map_of(Read&& read, std::uintptr_t entity) noexcept {
+    std::uintptr_t holder{};
+    std::array<std::uintptr_t, 2> maps{};
+    if (!entity || !read(entity + layout::variables, holder) || !holder) return 0;
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        std::uintptr_t part{};
+        if (!read(holder + layout::ways[i][0], part) || !part || !read(part + layout::ways[i][1], maps[i])) return 0;
+    }
+    return maps[0] && maps[0] == maps[1] ? maps[0] : 0;
+}
+template<class Read> bool named(Read&& read, std::uintptr_t key, std::string_view name) noexcept {
+    std::uintptr_t text{};
+    if (!key || !read(key + layout::key_name, text) || !text) return false;
+    for (std::size_t i = 0; i <= name.size(); ++i) {
+        char letter{};
+        if (!read(text + i, letter) || letter != (i < name.size() ? name[i] : '\0')) return false;
+    }
+    return true;
+}
+template<class Read> std::uintptr_t value_of(Read&& read, std::uintptr_t base, std::uintptr_t node) noexcept {
+    std::uintptr_t type{}, value{};
+    if (!read(node + layout::node_type, type) || type != base + layout::value_type || !read(node + layout::node_value, value) || (value & 3)) return 0;
+    return value;
+}
+// Both values by name. Nothing when either is missing, named twice or not a number.
+template<class Read> Found find(Read&& read, std::uintptr_t base, std::uintptr_t map) noexcept {
+    constexpr std::size_t most_nodes = 1024, most_waiting = 64;
+    Found out{map};
+    std::array<std::uintptr_t, most_waiting> waiting{};
+    std::size_t count{}, seen{};
+    if (!map || !read(map + layout::map_root, waiting[0]) || !waiting[0]) return {};
+    count = 1;
+    while (count) {
+        const auto node = waiting[--count];
+        if (++seen > most_nodes) return {};
+        std::uintptr_t left{}, right{}, key{};
+        if (!read(node + layout::node_left, left) || !read(node + layout::node_right, right) || !read(node + layout::node_key, key)) return {};
+        const bool timer = named(read, key, layout::timer), limit = !timer && named(read, key, layout::limit);
+        if (timer || limit) {
+            auto& at = timer ? out.timer : out.limit;
+            const auto value = value_of(read, base, node);
+            if (at || !value) return {};
+            at = value;
+            (timer ? out.timer_node : out.limit_node) = node;
+        }
+        for (const auto next : {left, right})
+            if (next) {
+                if (count == waiting.size()) return {};
+                waiting[count++] = next;
+            }
+    }
+    return out ? out : Found{};
+}
+// The same two nodes still hold the same two values.
+template<class Read> bool still(Read&& read, std::uintptr_t base, const Found& found) noexcept {
+    std::uintptr_t key{};
+    return found && read(found.timer_node + layout::node_key, key) && named(read, key, layout::timer) &&
+           value_of(read, base, found.timer_node) == found.timer && read(found.limit_node + layout::node_key, key) &&
+           named(read, key, layout::limit) && value_of(read, base, found.limit_node) == found.limit;
+}
+
+struct Wanted {
+    bool pushes{}; // every push counts
+    bool hold{};   // the grace does not end
+};
+struct Sample {
+    std::uint32_t state{}; // the physics state
+    bool pushing{}, braking{};
+    float timer{}, limit{};
+};
+struct Change {
+    std::optional<float> timer, limit;
+    bool operator==(const Change&) const = default;
+};
+// On the board, on the ground or in the air, or on a rail: not a fall, walking or being placed.
+constexpr bool rolls(std::uint32_t state) noexcept {
+    return (state >= 100 && state <= 103) || state == 200 || state == 201 || (state >= 400 && state <= 406);
+}
+class Grace {
+public:
+    static constexpr float kept_limit = 10.0f; // what the scripts leave there after a run of pushes and a rail
+    static constexpr float renew_at = -2.5f;   // a second after a push: one write a second while held
+    // Once each physics step. It only ever puts back what a push that counts puts there, so the
+    // board keeps its speed and never gains any. When nothing is asked the values are left where
+    // they are: the grace then ends by itself, 5 to 8.5 s later.
+    Change step(const Wanted& wanted, const Sample& sample) noexcept {
+        Change out;
+        const bool readable = std::isfinite(sample.timer) && std::isfinite(sample.limit) && sample.timer >= -20 && sample.limit >= 0 && sample.limit <= 100;
+        if (!readable || !rolls(sample.state)) {
+            pushed_ = false;
+            return out;
+        }
+        const bool riding = sample.state == 100 || sample.state == 101;
+        if (wanted.pushes && riding && sample.pushing) {
+            if (sample.timer > layout::pushed) out.timer = layout::pushed;
+            pushed_ = true;
+        } else if (pushed_) {
+            // The scripts set the limit from the push once the timer runs. A push they did not
+            // count can leave none.
+            pushed_ = false;
+            if (sample.timer < layout::ended && sample.limit <= 0) out.limit = kept_limit;
+        }
+        if (wanted.hold && !sample.braking) {
+            if (!out.timer && sample.timer > renew_at) out.timer = layout::pushed;
+            if (sample.limit < kept_limit) out.limit = kept_limit;
+        }
+        return out;
+    }
+    void reset() noexcept { pushed_ = false; }
+
+private:
+    bool pushed_{};
+};
+}
