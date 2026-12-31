@@ -1298,12 +1298,13 @@ inline void rail_end_cases() {
         }
     }
     // The launch takes the request, then ends without the flip.
-    for(unsigned hold:{40u,160u}) {
-        Tally t{"flip its launch accepts and never takes, held "+std::to_string(hold)};
+    for(bool heard:{false,true})for(unsigned hold:{40u,160u}) {
+        Tally t{std::string("flip its launch ")+(heard?"writes down":"accepts")+" and never takes, held "+std::to_string(hold)};
         for(auto ti:timings())for(unsigned at=0;at<330;at+=11) {
             World w;
             w.time=ti;
             w.deaf=true;
+            w.heard=heard;
             w.pad=[&](unsigned n) {
                 return pads({{200,320,A},{520+at,520+at+hold,X}},n);
             };
@@ -1311,6 +1312,62 @@ inline void rail_end_cases() {
             if(w.jumps.size()!=1)continue;
             t.add(at/33*33,w.flips.size(),tag(ti,at));
         }
+    }
+}
+// A flip in an ordinary Ollie has about 0.3 s to turn once the launch takes it.
+// The game's own gesture in the air needs 0.55 s, more than is left by then, so
+// the launch itself has to take every flip pressed while the board still rises.
+inline void launch_cases() {
+    for(unsigned hold:{40u,84u}) {
+        Tally t{"flip the launch itself takes, Ollie still rising, held "+std::to_string(hold)};
+        for(auto ti:timings())for(unsigned at=0;at<250;at+=11) {
+            World w;
+            w.time=ti;
+            w.launch_steps=4;
+            w.pad=[&](unsigned n) {
+                return pads({{200,320,A},{520+at,520+at+hold,X}},n);
+            };
+            w.run(56);
+            if(w.jumps.size()!=1)continue;
+            t.add(at/33*33,w.ids.size()==1 && w.flips.size()==1 && w.flips[0]<=520+at+66,tag(ti,at));
+        }
+    }
+}
+// AC325 and AC326: eleven Kickflips in flat Ollies, by milliseconds from the
+// takeoff to X. The first three came out, the next six never did, and the last
+// two came from the slower gesture in the air and were still turning at the
+// landing, 445 and 462 ms after the press.
+inline void deck_kickflip_cases() {
+    Tally t{"Kickflips of AC325 and AC326 their own launch takes"};
+    for(auto ti:timings())for(unsigned at:{59u,162u,165u,114u,155u,170u,209u,235u,262u,330u,349u}) {
+        World w;
+        w.time=ti;
+        w.launch_steps=4;
+        w.flight=20;
+        unsigned x=~0u/2;
+        w.pad=[&](unsigned n) {
+            if(w.took_off && x==~0u/2)x=w.took_off+at;
+            return pads({{200,400,A},{x,x+80,X}},n);
+        };
+        w.run(60);
+        t.add(at,w.jumps.size()==1 && w.ids.size()==1 && w.flips.size()==1 && w.flips[0]<=x+66,tag(ti,at));
+    }
+}
+// High over a ramp the launch is long over while the board still rises, so the
+// gesture in the air has to come at once. It has the time to turn there.
+inline void high_flip_cases() {
+    Tally t{"flip in a high jump, after its launch, comes at once"};
+    for(auto ti:timings())for(unsigned at=0;at<250;at+=11) {
+        World w;
+        w.time=ti;
+        w.launch_steps=4;
+        w.flight=50;
+        w.pad=[&](unsigned n) {
+            return pads({{200,320,A},{1000+at,1080+at,X}},n);
+        };
+        w.run(80);
+        if(w.jumps.size()!=1)continue;
+        t.add(at/33*33,w.flips.size()==1 && w.flips[0]<=1000+at+66,tag(ti,at));
     }
 }
 inline void cases() {
@@ -1324,5 +1381,8 @@ inline void cases() {
     answered_cases();
     manual_jump_cases();
     rail_end_cases();
+    launch_cases();
+    deck_kickflip_cases();
+    high_flip_cases();
 }
 }

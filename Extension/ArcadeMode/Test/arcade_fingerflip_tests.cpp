@@ -197,6 +197,41 @@ void transitions() {
         check(!input.active(),"stale polls or missing native owner withdraw all transition output");
     }
 }
+// Deck, AC325: a flat Ollie with B 0.1 s and X 0.3 s after takeoff. The game wants
+// 0.25 s of air when the flick arrives, and 13 to 60 ms went on asking for an option
+// that was already on, then two ticks on a neutral stick that was already neutral.
+void deck_late_fingerflip() {
+    check(native_grab::finger_setting_ready(true,{}) && native_grab::finger_setting_ready(false,true) &&
+        native_grab::finger_setting_ready({},true) && !native_grab::finger_setting_ready({},{}) &&
+        !native_grab::finger_setting_ready(false,{}) && !native_grab::finger_setting_ready(false,false),
+        "a player's own option that is on needs no wait, and one that is off waits for the game to read the hold");
+    const auto* p=native_grab::pilot(ArcadeTrick::basic_bs_grab);
+    const std::array<AuthoredStickStep,4> ready{{{0,0,-28000},{2,28000,28000},{5,0,0},{7,0,0}}};
+    native_grab::FingerflipInput input;
+    check(input.start(*p,true,parent(*p),2,ready,1000,60,false),"a flick without its neutral lead starts a fingerflip");
+    const native_grab::FingerflipObservation observed{true,false,true,true,0,2,true,true};
+    const auto first=input.poll(1008,60,native_grab::finger_setting_ready(true,{}),observed);
+    check(first.y!=0 && first.hands==p->hands,"the flick is on the first controller read after X");
+}
+// The grab was in the hand and scored nothing, because the refused fingerflip had taken its place.
+void refused_fingerflip_keeps_the_grab() {
+    const auto* p=native_grab::pilot(ArcadeTrick::basic_bs_grab);
+    for(const bool taken:{false,true}) {
+        native_grab::Lease pose;native_grab::FingerflipInput input;
+        check(pose.request(p->trick,1000,true) && input.start(*p,true,parent(*p),2,steps,1100,60,false),"X under a grab still coming in");
+        pose.begin_transition();
+        check(input.keeps_parent(),"until the game starts the fingerflip the grab is still the trick");
+        native_grab::FingerflipObservation observed{true,taken,true,true,taken?11:0,2,true,true};
+        input.poll(1117,61,true,observed);
+        check(input.keeps_parent()==!taken,"a started fingerflip takes the grab's place, and a refused one does not");
+        if(taken)continue;
+        pose.refresh(1150,true,true);
+        check(pose.acknowledge(p->detail,2,0,2,true,true,true) && pose.acknowledged() && pose.physical_hold(1150),
+            "the grab's own pose still counts while the fingerflip waits");
+        pose.refresh(1200,false,true);
+        check(!pose.intent(1200),"letting go still ends both");
+    }
+}
 struct Route {
     InputSession session;NativeInputState producer;InputAdmission env{};bool active{},accept{true};
     unsigned requests{},ordinary{};std::uint8_t selected{};
@@ -310,4 +345,4 @@ void routing() {
     {Route r;r.poll(1000,0,100);r.poll(1017,0x6000,100);check(!r.requests,"ground B plus X cannot borrow airborne admission");}
 }
 }
-int main(){vert_trigger_fingerflip();setting_scope();boxed_setting_handoff();family_entry();transitions();first_use();routing();std::cout<<"Native fingerflip routing and lifecycle tests passed\n";}
+int main(){deck_late_fingerflip();refused_fingerflip_keeps_the_grab();vert_trigger_fingerflip();setting_scope();boxed_setting_handoff();family_entry();transitions();first_use();routing();std::cout<<"Native fingerflip routing and lifecycle tests passed\n";}

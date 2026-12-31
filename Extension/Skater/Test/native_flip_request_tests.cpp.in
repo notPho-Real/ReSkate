@@ -14,12 +14,14 @@ struct Lease {
     std::uint64_t serial{}, expires{};
     std::int32_t requested{};
     bool from_rail{};
+    float slowest{still_rising};
 };
 Lease lease;
 struct LaunchHold {
     NoBailSkater owner{};
     std::uintptr_t block{};
     std::uint64_t until{};
+    float slowest{still_rising};
 };
 LaunchHold launch_hold;
 std::mutex mutex, session_mutex;
@@ -44,7 +46,8 @@ bool state(const Lease&,unsigned index,bool& value) noexcept {
     value=stock_grabbing;return grabbing_known && index==4;
 }
 bool in_air(const Lease&) noexcept{return airborne;}
-bool rising(const Lease&) noexcept{return ascending;}
+float climb=1;
+bool rising(const Lease& l) noexcept{return ascending && climb>l.slowest;}
 std::uint64_t GetTickCount64() noexcept{return fixture_clock;}
 void retire_locked() noexcept{++retired;lease={};}
 void maintain(bool permitted) noexcept{
@@ -192,6 +195,19 @@ int main(){
     retain_launch(holder,rider,500);
     check(launch_hold.owner==rider && launch_hold.block==5 && launch_hold.until==500 && !lease.serial,
         "the current session holds a launch without arming an actor");
+    // AC326 pressed X just past the top of an Ollie, where only a held launch still takes it.
+    climb=-1;
+    check(!launching(rider),"a launch held only while rising is over at the top");
+    retain_launch(holder,rider,500,-1.5f);
+    check(launching(rider),"a launch held past the top still takes a flip");
+    const auto late=arm(holder,rider);
+    check(late && request(rider,late,2),"and it takes the request");
+    cancel(late);
+    climb=-2;
+    check(!launching(rider),"it ends as the board falls faster");
+    climb=-1;fixture_clock=501;
+    check(!launching(rider),"or when its time is over");
+    fixture_clock=100;climb=1;
     release_launch(0);release_launch(holder+1);
     check(launch_hold.until==500,"a foreign release cannot end the current hold");
     release_launch(holder);

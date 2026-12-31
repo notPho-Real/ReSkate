@@ -1758,6 +1758,16 @@ public:
         if(!receipt || receipt->sequence!=sequence){why="ground motion receipt is gone";return std::nullopt;}
         return receipt;
     }
+    std::string input_wall_brace(std::string_view plugin,control_program::WallBrace request) override {
+        const auto now=GetTickCount64();
+        if(!input_allowed())return "gameplay input is unavailable";
+        if(auto why=boost_refusal();!why.empty())return why;
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding || request.binding.session!=binding->session || request.binding.epoch!=binding->epoch)
+            return "the wall belongs to another program";
+        request.binding=*binding;
+        return control_program::brace_wall(plugin,request,now);
+    }
     void cancel_contact_motion(std::string_view plugin) noexcept {
         if(contact_clip_ && contact_clip_->plugin==plugin)
             end_contact_clip(plugin,contact_clip_->ticket);

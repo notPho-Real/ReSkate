@@ -1,6 +1,7 @@
 #pragma once
 #include "native_gesture_playback.h"
 #include "Engine/Game/Skater/grab_lease.h"
+#include <optional>
 
 namespace dingosdk::skater_actions::grabs {
 constexpr unsigned finger_gesture(int native_flip) noexcept {
@@ -39,6 +40,11 @@ FingerflipObservation sample_fingerflip_state(Read&& read) noexcept {
     out.state_known=read(9,out.in_fingerflip);
     out.identity_known=read(10,out.identity);
     return out;
+}
+// The option was already on in every recording. Waiting for the game to read our
+// hold of it as well cost 13 to 60 ms of a flight with little to spare.
+constexpr bool finger_setting_ready(std::optional<bool> original,std::optional<bool> sampled) noexcept {
+    return original.value_or(false) || sampled.value_or(false);
 }
 // Own only the original gesture and hand inputs. EAT owns its late-flip
 // buffer, the CDB owns the identity/destination, and StateFlow owns the actor.
@@ -88,6 +94,9 @@ public:
     bool active()const noexcept{return row_!=nullptr;}
     bool acknowledged()const noexcept{return acknowledged_;}
     bool completed()const noexcept{return completed_;}
+    // The game refuses a late fingerflip without a word. Until it starts one, the
+    // grab it was asked from is still what the hand is doing, and still counts.
+    bool keeps_parent()const noexcept{return row_ && !entered_;}
     const FingerflipRow* row()const noexcept{return row_;}
     Control control()const noexcept{return control_;}
     void cancel()noexcept{*this={};}

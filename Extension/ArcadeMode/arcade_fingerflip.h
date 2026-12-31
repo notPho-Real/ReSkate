@@ -4,6 +4,7 @@
 #include "Extension/Skater/native_fingerflip.h"
 
 namespace dingosdk::arcade_mode::native_grab {
+using skater_actions::grabs::finger_setting_ready;
 using skater_actions::grabs::FingerflipRow;
 using skater_actions::grabs::fingerflips;
 using skater_actions::grabs::finger_gesture;

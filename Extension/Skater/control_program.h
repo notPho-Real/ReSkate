@@ -127,8 +127,11 @@ struct PressWaitPolicy {
     // A jump button held in a Manual sets nothing up until it is let go, so the
     // Manual goes on. A crouch there drags the tail and stops the board.
     bool keep_balance{};
+    // How long after its button is let go a jump off the ground keeps its launch
+    // open for a flip while the board rises. 0 leaves the launch to the game.
+    unsigned launch_ms{};
     bool valid() const noexcept {
-        return jump_ms<=maximum_ms && air_ms<=maximum_ms && before_takeoff_ms<=maximum_ms &&
+        return jump_ms<=maximum_ms && air_ms<=maximum_ms && before_takeoff_ms<=maximum_ms && launch_ms<=maximum_ms &&
             (jump_ms || air_ms) && (air_ms || !before_takeoff_ms);
     }
 };
@@ -328,7 +331,9 @@ struct MoveRequest {
     std::uint64_t sequence{},valid_until{};
 };
 std::string request_move(std::string_view owner,MoveRequest request,std::uint64_t now);
-enum class Hold : std::uint8_t { push, balance, balance_input };
+// steer keeps left and right on the left stick from the game while the board
+// rides, for a move in which the player's left and right mean something else.
+enum class Hold : std::uint8_t { push, balance, balance_input, steer };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);
@@ -497,6 +502,15 @@ struct GroundMotionRequest {
     bool keep_spin{}; // Leave the wheels to the ground instead of turning their spin along.
 };
 std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now);
+// A wall the caller has measured beside the rider. Pressing its button there, in the
+// jump or just before, is meant for the wall: touching it is no fall (wall_brace.h).
+struct WallBrace {
+    Binding binding{};
+    unsigned control{};
+    std::uint64_t valid_until{};
+    std::array<float,3> point{},out{}; // On the wall, and level away from it.
+};
+std::string brace_wall(std::string_view owner,const WallBrace& request,std::uint64_t now);
 struct AirMotionExecution {
     skater_control::Frame frame{};
     body_motion::Sample source{};

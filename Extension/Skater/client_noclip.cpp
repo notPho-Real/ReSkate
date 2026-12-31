@@ -36,6 +36,7 @@
 #include "Extension/ArcadeMode/arcade_wallplant_hold.h"
 #include "Extension/ArcadeMode/arcade_ground_rotation.h"
 #include "free_flight.h"
+#include "held_flight.h"
 #include "Extension/Trainer/trainer_jump.h"
 #include "native_trajectory.h"
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -168,6 +169,26 @@ NoclipBodies debug_noclip_bodies(std::uintptr_t base, std::uintptr_t client, std
 }
 namespace {
 std::array<float, 3> flown_velocity(const std::array<float, 3>& keys) noexcept;
+// A rider a plugin holds in the air: keep the game's own flight plan from running
+// out, and its animation from stepping off the board (held_flight.h). A plan that
+// is not the known object of this rider's flight is left alone; the hold goes on.
+void keep_held_flight(std::uintptr_t base,const NoclipBodies& bodies) noexcept {
+    if(bodies.offboard || !noclip_held())return;
+    held_flight::step_off().hold(bodies.core,GetTickCount64());
+    try {
+        SourceReader reader;
+        if(reader.value<std::uint32_t>(bodies.context,addr::skater_state::physics_state_offset)!=201)return;
+        const auto air=reader.pointer(bodies.core,spawn::core_air_plan);
+        if(!air || reader.pointer(air)!=base+spawn::air_plan_vtable ||
+           reader.pointer(air,spawn::air_plan_context)!=bodies.context)return;
+        float duration{};
+        if(!held_flight::keep_open(reader.value<float>(air,spawn::air_plan_elapsed),
+               reader.value<float>(air,spawn::air_plan_duration),duration) ||
+           !source_writable(air+spawn::air_plan_duration,sizeof duration))return;
+        reader.verify();
+        (void)copy_to(air+spawn::air_plan_duration,&duration,sizeof duration);
+    } catch(...) {}
+}
 void noclip_apply_velocity(std::uintptr_t core) noexcept {
     SourceLastError error;
     auto& state = source_state();
@@ -290,6 +311,7 @@ void noclip_apply_velocity(std::uintptr_t core) noexcept {
             body_write(body + 0x60, flags | 8u);
         }
         ++debug.noclip_velocity_updates;
+        keep_held_flight(state.trial.base,bodies);
     } catch (const SourceGuard& issue) { debug_stop_noclip(debug); debug.status = issue.message; }
       catch (...) { debug_stop_noclip(debug); debug.status = "Flight stopped after a physics error."; }
 }

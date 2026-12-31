@@ -43,6 +43,7 @@ struct Lease {
     std::uint64_t serial{}, expires{};
     std::int32_t requested{};
     bool airborne{}, delivered{}, from_rail{};
+    float slowest{still_rising};
     std::uintptr_t initialized_ptm{};
 #if defined(DINGOSDK_DEV_TOOLS)
     std::uint64_t advancing_evaluations{};
@@ -54,6 +55,7 @@ struct LaunchHold {
     NoBailSkater owner{};
     std::uintptr_t block{};
     std::uint64_t until{};
+    float slowest{still_rising};
 };
 LaunchHold launch_hold;
 skater_control::ActionDelivery delivery_state;
@@ -137,7 +139,7 @@ bool rising(const Lease& l) noexcept {
     const auto board=pointer(pointer(l.owner.core+contract::core_board_holder)+contract::board_holder_physics);
     const auto bodies=pointer(board+contract::board_bodies); std::uint32_t count{};float vy{};
     return pointer(board)==image+contract::board_physics_vtable && pointer(bodies+contract::body_owner)==board && read(bodies,count) && count==contract::board_body_count &&
-        read(bodies+contract::body_velocity_y,vy) && std::isfinite(vy) && vy>0.25f;
+        read(bodies+contract::body_velocity_y,vy) && std::isfinite(vy) && vy>l.slowest;
 }
 Lease snapshot() noexcept { std::lock_guard lock(mutex);return lease; }
 // Called under mutex, never across a native callback. As in retire_locked,
@@ -166,7 +168,8 @@ bool holds_launch(std::uintptr_t context,std::uint32_t index,std::uintptr_t view
         !gameplay_allowed.load() || !assets_ready.load() || !launch_exit(context,index)) return false;
     NoBailSkater owner{};
     if (!no_bail_skater(owner) || owner!=hold.owner || state_block(owner)!=hold.block) return false;
-    const Lease seen{hold.owner,hold.block};
+    Lease seen{hold.owner,hold.block};
+    seen.slowest=hold.slowest;
     std::int32_t current{};bool grabbing{};
     return in_air(seen) && rising(seen) && state(seen,0,current) &&
         (current==1 || current==16 || current==31) && state(seen,4,grabbing) && !grabbing &&
@@ -474,6 +477,11 @@ bool permits_air_steering(std::uint64_t session,const NoBailSkater& owner,
         no_bail_skater(after) && after==owner && available(session) &&
         snapshot().serial==pending.serial;
 }
+// How slowly the board may climb while a flip still starts, held launch or not.
+static float held_slowest_locked(const NoBailSkater& owner,std::uintptr_t block,std::uint64_t now) noexcept {
+    const bool held=launch_hold.until && owner==launch_hold.owner && block==launch_hold.block && now<=launch_hold.until;
+    return held?launch_hold.slowest:still_rising;
+}
 std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail) noexcept {
     if (!available(session)) return 0;
     const auto block=state_block(owner);
@@ -483,15 +491,16 @@ std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail
     const auto now=GetTickCount64();
     lease={owner,block,++next_serial,now+2500};
     lease.from_rail=from_rail;
+    lease.slowest=held_slowest_locked(owner,block,now);
     delivery_owner=owner;
     delivery_state.begin(lease.serial,now);
     return lease.serial;
 }
-void retain_launch(std::uint64_t session,const NoBailSkater& owner,std::uint64_t until) noexcept {
+void retain_launch(std::uint64_t session,const NoBailSkater& owner,std::uint64_t until,float slowest) noexcept {
     if (!available(session)) return;
     const auto block=state_block(owner);
     std::lock_guard lock(mutex);
-    if (available(session) && block) launch_hold={owner,block,until};
+    if (available(session) && block) launch_hold={owner,block,until,slowest};
 }
 void release_launch(std::uint64_t session) noexcept {
     std::lock_guard lock(mutex);
@@ -499,7 +508,11 @@ void release_launch(std::uint64_t session) noexcept {
 }
 bool launching(const NoBailSkater& owner) noexcept {
     if (!available()) return false;
-    const Lease seen{owner,state_block(owner)};
+    Lease seen{owner,state_block(owner)};
+    {
+        std::lock_guard lock(mutex);
+        seen.slowest=held_slowest_locked(owner,seen.block,GetTickCount64());
+    }
     return seen.block && in_air(seen) && rising(seen);
 }
 bool request(const NoBailSkater& owner,std::uint64_t ticket,std::int32_t id) noexcept {

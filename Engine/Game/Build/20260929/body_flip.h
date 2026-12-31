@@ -11,6 +11,10 @@ inline constexpr std::uint32_t front_asked = 0x40000000, back_asked = 0x80000000
 // Word 1: a hand wants the board, or has it. A flip starts only with one.
 inline constexpr std::size_t hands_word = 1;
 inline constexpr std::uint32_t hands = 0x18;
+// Word 1 too: the flip's own speed, integrated at 4756bb0. The stick held the
+// way of the flip raises it, held back lowers it, and let go keeps it. Under the
+// third the game picks the speed that ends the flip level with the landing.
+inline constexpr std::uint32_t faster = 0x1, slower = 0x2, landing_assist = 0x4;
 // Word 2: a flip has started. 47d8f28 copies it from the flight on every step.
 // It stays until the flight ends, so a flight has one flip.
 inline constexpr std::size_t turning_word = 2;

@@ -4,6 +4,7 @@
 // then the plant, and only for the right buttons and options.
 #include "lost_press_world.h"
 #include "Engine/Game/Skater/body_flip_signs.h"
+#include "body_flip_turn_cases.h"
 namespace plant_fixture {
 using namespace dingosdk;
 bool loaded=true,left{},right{},can{},no_comply{},boneless{};
@@ -14,7 +15,10 @@ bool held{};
 // A body flip, as the game's own code starts one: a hand on the board, the
 // stick far enough up or down, and enough air. It starts once a flight and then
 // turns by itself. Hands off before the skater is falling and upright: a fall.
-float turned{};       // How far the skater has turned over, in degrees.
+float turned{},speed{};// How far the skater has turned over, in degrees, and how fast.
+float facing{};       // The board at the takeoff: 0 is level, -90 up a wall.
+bool back{},assist{},hands_off{};
+float landed_at{};
 bool turning{},turned_once{},asked{},fell{};
 bool rolled{};        // The stick was off to a side as it started.
 unsigned hands{};     // Steps with a trigger down.
@@ -26,7 +30,7 @@ std::uint64_t option_lag=30;
 unsigned releases{};
 void reset() {
     loaded=true;left=right=can=no_comply=boneless=held=false;foot=hand=slide=0;last_buttons=0;options={};option_lag=30;releases=0;
-    turned=0;turning=turned_once=asked=fell=rolled=falling=false;hands=flown=0;least_air=24;far_enough=20000;board_read=signs_read=true;
+    turned=speed=facing=0;back=assist=hands_off=false;turning=turned_once=asked=fell=rolled=falling=false;hands=flown=0;least_air=24;far_enough=20000;board_read=signs_read=true;
 }
 }
 namespace dingosdk::native_moves {
@@ -49,7 +53,12 @@ moves::BodyObservation body(const NoBailSkater&) noexcept {
     moves::BodyObservation seen;
     if(!signs_read)return seen;
     seen.valid=true;seen.asked=asked;seen.hands=hands>0;seen.turning=turning;seen.climb=falling?-2.f:2.f;
-    if(board_read)seen.up=std::cos(turned*3.14159265f/180);
+    seen.assist=assist;
+    if(board_read) {
+        const float a=(facing+(back?-turned:turned))*3.14159265f/180;
+        seen.up=std::cos(a);
+        seen.axes=std::array<float,6>{0,std::cos(a),std::sin(a),0,-std::sin(a),std::cos(a)};
+    }
     return seen;
 }
 void release_options() noexcept {plant_fixture::held=false;++plant_fixture::releases;}
@@ -94,7 +103,8 @@ inline void game_moves(World& w,unsigned row,const input::PadOutput& out) {
     };
     if(now.state==100) {
         const bool swapped=held && options[0] && options[1] && options[2];
-        foot=swapped && (out.buttons&0x1000u)?foot+1:0;
+        const bool feet=!w.pushed_at || row>=w.pushed_at+43; // A push keeps them 1.43 s.
+        foot=feet && swapped && (out.buttons&0x1000u)?foot+1:0;
         can=foot>=2 && foot<20;
         if(can && out.right_y<=-20000 && !no_comply) {no_comply=true;leave(3);}
         const bool trigger=(out.left_trigger>30)!=(out.right_trigger>30);
@@ -230,6 +240,21 @@ inline void pushed_plant_cases() {
     }
 }
 // A press read in a gap, and one made just before the landing.
+// AC325 pack 2: a push, then Up and A about 1.05 s after it, was an Ollie. The
+// feet are free by 1.45 s, so a No Comply asked for near the end waits it out.
+inline void push_then_plant_cases() {
+    for(auto ti:timings())for(unsigned after=600;after<1900;after+=50) {
+        MoveRun r(ti);
+        r.world.drives=true;r.world.tune=plant_rules;
+        r.world.pad=[after](unsigned n){return pads({{200,290,0,32000},{200+after-100,240+after-100,Up},{200+after,320+after,A}},n);};
+        r.world.run(140);
+        const auto told=r.told();
+        const auto why="a push, then Up, A "+std::to_string(after)+" ms after it";
+        if(after>=1050)expect(why.c_str(),told,"no_comply preparing, no_comply entered",tag(ti,0));
+        if(after<=700)check(told.empty() && r.world.jumps.size()==1,"early in a push it is an Ollie at once");
+        check(told.empty()?r.world.jumps.size()==1:told=="no_comply preparing, no_comply entered",("and never nothing at all: "+why+" "+told+" jumps "+std::to_string(r.world.jumps.size())).c_str());
+    }
+}
 inline void late_plant_cases() {
     for(auto ti:timings())for(unsigned at=0;at<66;at+=11) {
         MoveRun r(ti);
@@ -341,24 +366,33 @@ inline void fingerflip_cases() {
         r.world.pad=[](unsigned n){return pads({{200,320,A},{620,1500,B},{900,980,X}},n);};
         r.world.run(60);
         check(grabs::finger_requests==1 && grabs::finger_flip==4 && r.world.flips.empty(),"X under a held grab asks for one fingerflip and no flip");
+        check(!grabs::finger_waits,"with the stick already at rest it starts at once: the game takes none under 0.25 s from the landing");
         expect("fingerflip",r.told(),caught?"bs_fingerflip preparing, bs_fingerflip entered":"bs_fingerflip preparing, bs_fingerflip refused",tag(ti,0));
     }
     grabs::finger_caught=true;
 }
 inline void game_turns(World& w,unsigned row,const input::PadOutput& out) {
     using namespace plant_fixture;
-    if(w.at(row).state!=201) {turned=0;turning=turned_once=asked=falling=false;hands=flown=0;return;}
+    if(w.at(row).state!=201) {turned=speed=0;assist=false;turning=turned_once=asked=falling=false;hands=flown=0;return;}
     ++flown;
     falling=flown>w.flight/2;
     hands=out.left_trigger>30 || out.right_trigger>30?hands+1:0;
     asked=std::abs(static_cast<int>(out.left_y))>=far_enough;
     if(!turned_once && asked && hands>=2 && w.flight>least_air) {
-        turning=turned_once=true;rolled=std::abs(static_cast<int>(out.left_x))>=8192;
+        turning=turned_once=true;speed=250;back=out.left_y<0;rolled=std::abs(static_cast<int>(out.left_x))>=8192;
     }
     if(!turning)return;
-    if(turned<360)turned+=15;
-    const bool upright=std::cos(turned*3.14159265f/180)>.2f;
-    if(!hands && !(falling && upright))fell=true;
+    // As the Deck recorded it: the stick held is faster, let go it stays as it is,
+    // and near the landing the game ends it level if less than half a turn is left.
+    const float steps_left=static_cast<float>(w.flight-std::min(flown,w.flight))+1;
+    assist=steps_left<12; // Steps are 33 ms.
+    speed=std::clamp(speed+static_cast<float>(back?-out.left_y:out.left_y)*30/32767,0.f,720.f);
+    const float remaining=360-turned;
+    if(assist && remaining>0 && remaining<180)speed=std::min(720.f,remaining/(steps_left*.0333f));
+    turned+=speed*.0333f;
+    landed_at=turned;
+    if(!hands)hands_off=true;
+    if(!hands && !(falling && std::cos((facing+(back?-turned:turned))*3.14159265f/180)>-.25f))fell=true;
 }
 inline void turn_rules(cp::Definition& d) {
     const auto dir=[](unsigned code,input::ControlEdge edge) {return input::ControlToken{input::ControlSource::direction,static_cast<std::uint8_t>(code),edge};};
@@ -404,12 +438,14 @@ inline void body_flip_cases() {
         {
             TurnRun r(ti,taps(Up,1900));r.go();
             expect("B held, Up, Up is a front flip",r.told(),"front_flip preparing, front_flip entered, front_flip ended",tag(ti,at));
-            check(r.highest==32767 && !r.lowest && !r.sideways && !r.left_over && !plant_fixture::fell,"the stick goes up only, and comes back");
+            check(r.highest==32767 && !r.sideways && !r.left_over && !plant_fixture::fell,"the stick goes up, and comes back");
+            check(std::abs(plant_fixture::landed_at-360)<35,"and the flip is once round at the landing");
         }
         {
             TurnRun r(ti,taps(Down,1900));r.go();
             expect("B held, Down, Down is a back flip",r.told(),"back_flip preparing, back_flip entered, back_flip ended",tag(ti,at));
-            check(r.lowest==-32767 && !r.highest && !plant_fixture::fell,"the stick goes down only");
+            check(r.lowest==-32767 && !plant_fixture::fell,"the stick goes down");
+            check(std::abs(plant_fixture::landed_at-360)<35,"and the back flip is once round as well");
         }
         // However far the game wants the stick, and off to a side as well.
         for(const int needs:{20000,24000,27000,30000}) {
@@ -436,6 +472,9 @@ inline void body_flip_recorded_cases() {
         {{0x0d006020,0x1c080040,0x24000780},false},{{0x8b004020,0x08000040,0x24000600},true},
         {{0x8b004020,0x00000040,0x24000600},true},{{0x0b004020,0x00000040,0x24000600},false},
         {{0x4b004020,0x00000040,0x24000600},true},{{0x0b004020,0x00000044,0x24020600},false}}};
+    // AC325: the first is with the stick held, the second as the game lines up the landing.
+    check(!dingosdk::moves::read_body(std::array<std::uint32_t,3>{0,0x19,0x100000}).assist &&
+        dingosdk::moves::read_body(std::array<std::uint32_t,3>{0,0x1c,0x100000}).assist,"the game lining up the landing is read");
     dingosdk::moves::BodyFlipInput flip;
     std::uint64_t now=1000;
     const auto& move=*dingosdk::moves::find("back_flip");
@@ -458,6 +497,19 @@ inline void body_flip_let_go_cases() {
             told=="front_flip preparing, front_flip entered, front_flip ended","and the answer is what the game did");
         check((told.find("entered")!=std::string::npos)==r.turned,"a turn that happened is always reported, and no other");
         check(std::prev(r.world.sent.end())->second==input::PadOutput{},"the pad is the player's again");
+    }
+}
+// The Deck script held B until just before the landing, and the grab stayed on
+// with it. Round and falling, the hands come off for the landing by themselves.
+inline void body_flip_landing_cases() {
+    for(auto ti:timings())for(const unsigned key:{Up,Down})for(unsigned flight=60;flight<90;flight+=7) {
+        TurnRun r(ti,{{620,6000,B},{760,820,key},{880,940,key}},flight);
+        unsigned touching{};
+        const auto watch=[&] {if(plant_fixture::flown+1>=flight && plant_fixture::flown<=flight)touching=std::max(touching,plant_fixture::hands);};
+        r.world.polled=[&](unsigned) {watch();};
+        r.go(130);
+        check(r.turned && !plant_fixture::fell && plant_fixture::hands_off && !touching,"B still held: the hands are off the board before it lands");
+        check(std::abs(plant_fixture::landed_at-360)<35,"once round at the landing, for any height of jump");
     }
 }
 inline void body_flip_refusal_cases() {
@@ -498,7 +550,7 @@ inline void body_flip_refusal_cases() {
             check((told.empty() || r.turned) && !plant_fixture::fell && !r.left_over,"and leaves nothing behind");
         }
         {
-            TurnRun r(ti,{{620,3000,B},{760,820,Up},{880,940,Up},{1900,1960,Up},{2020,2080,Up}},130);r.go();
+            TurnRun r(ti,{{620,3000,B},{760,820,Up},{880,940,Up},{1900,1960,Up},{2020,2080,Up}},130);r.go(150);
             expect("a second flip in one jump",r.told(),"front_flip preparing, front_flip entered, front_flip ended",tag(ti,0));
             check(!r.left_over,"the game turns over once a flight, so the second is not asked for");
         }
@@ -554,6 +606,7 @@ inline void move_cases() {
     plant_refusal_cases();
     unanswered_cases();
     pushed_plant_cases();
+    push_then_plant_cases();
     late_plant_cases();
     slide_cases();
     double_tap_catalog();
@@ -565,6 +618,8 @@ inline void move_cases() {
     body_flip_cases();
     body_flip_recorded_cases();
     body_flip_let_go_cases();
+    body_flip_landing_cases();
+    flip_turns::cases();
     body_flip_refusal_cases();
     move_call_cases();
 }

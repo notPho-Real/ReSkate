@@ -14,10 +14,20 @@ struct AirProposal {
         if(value==200 || value==201)return 200;
         return 0;
     }
+    // The board has bumped into something it was riding at, such as a kerb.
+    // The game can choose a grind from here as well (AC325).
+    static constexpr unsigned bump=605;
+    bool bumped() const noexcept {
+        return state==bump && (family==100 || family==bump/100*100) &&
+            (intent.state==bump || approach(intent.state)==100);
+    }
+    bool approaching() const noexcept {
+        return family && approach(state)==family && approach(intent.state) &&
+            (approach(intent.state)==family || family==200);
+    }
     bool matches_owner() const noexcept {
         return actor && owner.base && owner.entity && owner.core && owner.rig && owner.context &&
-            family && approach(state)==family && !output && approach(intent.state) &&
-            (approach(intent.state)==family || family==200) &&
+            !output && (approaching() || bumped()) &&
             intent.session && intent.owner_generation && intent.controller<4 && intent.step &&
             intent.decision!=control_program::RailEntryDecision::stock;
     }
@@ -29,6 +39,9 @@ inline bool deny_new_air_proposal(const AirProposal& before,const AirProposal& a
     const auto& live=after.intent;
     if(first.controller!=live.controller || first.session!=live.session ||
        first.owner_generation!=live.owner_generation || first.step!=live.step || first.state!=live.state)return false;
+    // Permission is not renewed during a bump, so a button that is still down
+    // counts by itself there. The sequence is zero once it is up.
+    if(after.bumped() && live.sequence)return false;
     // A press arriving during the selector still applies. No cached press
     // overrides a newer release or a stale poll for this same bound player.
     return live.decision!=control_program::RailEntryDecision::allow || !live.sequence || !live.at;

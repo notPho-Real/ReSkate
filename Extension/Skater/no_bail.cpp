@@ -9,6 +9,7 @@
 #include "Extension/ArcadeMode/arcade_native_wall_contact.h"
 #include "client_source_spawn.h"
 #include "transfer_guide.h"
+#include "held_flight.h"
 #include "Extension/Skater/skater_events.h"
 #include "Engine/Game/Input/controller_bindings.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -336,6 +337,11 @@ void cancel_landing_dismount(const Owner& owner) noexcept {
     if (shield.refuses_dismount(landing, wipeout, (animation & static_cast<std::uint32_t>(animation_dismount_mask)) != 0))
         (void)cancel_request(owner.context, animation_request_offset, animation_dismount_mask);
 }
+// Nor does a rider a plugin holds in the air step off the board (held_flight.h).
+void cancel_held_step_off(const Owner& owner) noexcept {
+    if (held_flight::step_off().refuses(owner.core, GetTickCount64()))
+        (void)cancel_request(owner.context, animation_request_offset, animation_dismount_mask);
+}
 // A wipeout asked for during a guided landing, before the filters below cancel it.
 void log_landing_request(const Owner& owner, const char* stage) noexcept {
     const auto landing = transfer_guide::landing_shield().covers(owner.core, GetTickCount64());
@@ -381,6 +387,7 @@ bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noex
     if (!protected_owner(object, member, &owner)) return forgive_limb_brush(object, member);
     log_landing_request(owner, member == &Owner::selector ? "choose" : member == &Owner::rig ? "skeleton" : "publish");
     cancel_landing_dismount(owner);
+    cancel_held_step_off(owner);
     return cancel_wipeout_requests(owner.context) && reset_pending_causes(owner.causes);
 }
 bool suppress_cause(std::uintptr_t causes, std::int32_t reason, std::uintptr_t caller) noexcept {

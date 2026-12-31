@@ -4,6 +4,7 @@
 #include "grind_target.h"
 #include "landing_rollout.h"
 #include "ground_motion.h"
+#include "wall_brace.h"
 #include "landing_redirect.h"
 #include "landing_lane.h"
 #include "control_observer.h"
@@ -1144,6 +1145,7 @@ bool lip_lt_matches(std::uint64_t sequence,std::uint64_t at,const skater_control
         proof.frame.mode_generation==current.mode_generation;
 }
 bool guided_flight(const skater_control::Frame& current) noexcept;
+bool same_transfer(const skater_control::Frame& before,const skater_control::Frame& after) noexcept;
 bool flight_button_conflict(std::uint32_t mask,input::ControlToken token,
         std::uint64_t sequence,std::uint64_t at,const skater_control::Frame& current) noexcept {
     // Only the original trigger which submitted this flight's velocity
@@ -1543,6 +1545,11 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
     return (held_buttons&buttons) || (held_triggers&triggers);
 }
 skater_control::NativePushContact push_contact;
+// A plugin's hold on steering, and whether the board still rides for it.
+std::uint64_t steer_until{};
+bool steer_support(const skater_control::Frame& f) noexcept {
+    return f.valid && !f.airborne && !f.rail_family && f.state==100;
+}
 std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{};
 bool push_delivered{},push_handoff{},push_started{},push_cleared{};
 // From a standstill the game starts the push 400 to 550 ms after its X (AC279,
@@ -1813,6 +1820,7 @@ struct LaunchFlip {
     bool nollie{};
     std::uint32_t conflicts{};
     std::uint64_t asked_at{};
+    bool written{};
 } launch_flip;
 bool selected_launch(Action action) noexcept {return action==Action::select_held;}
 bool held_action(Action action) noexcept {return selected_launch(action) || action==Action::ollie || action==Action::nollie;}
@@ -1883,6 +1891,37 @@ bool held_truck(const skater_control::Frame& value) noexcept {
         (value.state==100 || value.state==101 || value.state==103) && value.mode<=1 && !(value.stance_and_push&0x40u) &&
         (value.contacts==0x4000u || value.contacts==0x8000u) && value.airborne_episode==gesture_origin.airborne_episode;
 }
+// The game can turn the stance bit round while it takes the crouch, for one after
+// a landing out of a turn. AC326 did 28 to 61 ms after two presses: letting go of
+// the stick there left a small hop with the button still down. The crouch is the
+// same one, so the held gesture goes on, mirrored for the other stance. In four
+// older recordings the turn came 26 to 166 ms after the button was let go. Each of
+// those flicks was lost and the board just rolled on, so the setup and the flick
+// are then given once more for the new stance.
+void follow_stance(const skater_control::Frame& value) noexcept {
+    constexpr std::uint32_t turned=game::build::v20260929::launches::stance_switch_mask;
+    if(!((value.stance_and_push^gesture_origin.stance_and_push)&turned) || !jumps_wait() || !program->gestures ||
+       !launch_live || air_gesture || gesture_origin.rail_family || gesture_origin.airborne ||
+       value.owner!=gesture_origin.owner || value.owner_generation!=gesture_origin.owner_generation ||
+       value.airborne_episode!=gesture_origin.airborne_episode || (!held_ground(value) && !held_truck(value)))return;
+    const bool again=launch_release_sent;
+    if(again?launch_jump_observed || !value.flip_known || value.flip_id!=-1 || value.state!=100 ||
+             value.sampled_at<progress.gesture.released_at || value.sampled_at-progress.gesture.released_at>250 :
+             !gesture_playback.busy())return;
+    for(const auto& recipe:program->gestures->prepared) {
+        if(recipe.native_id!=progress.gesture.native_id || recipe.nollie!=(recipe.native_id==16) ||
+           recipe.context!=skater_actions::NativeGestureContext::ground)continue;
+        skater_actions::StickPlayback replacement;
+        if(!replacement.start(recipe.steps,gesture_tick,true,!(value.stance_and_push&turned)))continue;
+        gesture_playback=replacement;gesture_origin.stance_and_push^=turned;
+        if(again) {
+            launch_frame=value;launch_release_sent=gesture_setup_delivered=false;crouch_taken={};
+            if(pending_decision.active)pending_decision.release_delivered=false;
+            progress.gesture.phase=GestureDelivery::Phase::releasing;
+        }
+        return;
+    }
+}
 // A jump out of a Manual or off a rail never shows the sign, and what a Nollie
 // shows is not known. Those keep the counted steps.
 bool crouch_awaited(bool pushing) noexcept {
@@ -1919,6 +1958,24 @@ std::uint64_t rail_launch_until() noexcept {
     for(const auto& rule:program->definition.rules)
         if(!rule.after_release && flip_identity(rule.action))window=std::max<std::uint64_t>(window,rule.pattern.window_ms);
     return window?progress.gesture.released_at+std::min<std::uint64_t>(window,500)+50:0;
+}
+// The game ends an Ollie's launch about 0.11 s after the takeoff, long before
+// the board stops rising. A flip pressed in between was asked for and never came
+// (AC325, 2 of 5 Kickflips). The game's gesture in the air is no way out there:
+// it needs 0.55 s, and an Ollie has less left. A flip of the launch turns in
+// 0.3 s, so the hold goes on past the top until about that long before a flat
+// landing. AC326 pressed X at the top, got the gesture and fell on the landing.
+// A move that steers this flight starts where the launch has ended, so it ends
+// the hold.
+constexpr float launch_slowest=-1.5f;
+std::uint64_t ground_launch_until(const skater_control::Frame& current) noexcept {
+    const auto& wait=program->definition.press_wait;
+    const auto id=progress.gesture.native_id;
+    if(!wait || !wait->launch_ms || (id!=1 && id!=16) ||
+       (air_receipt.state==AirMotionReceipt::State::submitted && same_transfer(air_receipt.frame,current)))return 0;
+    const auto& rules=program->definition.rules;
+    return std::any_of(rules.begin(),rules.end(),[](const Rule& rule){return !rule.after_release && flip_identity(rule.action);})?
+        progress.gesture.released_at+wait->launch_ms:0;
 }
 // The ground or rail went away under a held jump button before it was let go.
 // The skater stays ready, so the same press sets up again on the next ground.
@@ -2381,7 +2438,8 @@ const char* start_move(const moves::Move& move,input::ControlToken control,std::
         const auto* gesture=fingerflip_gesture(move.flip);
         if(!gesture || !grab_input.active || grab_input.released || !same_grab_flight(grab_input.origin,current))
             return "a fingerflip starts from a held grab";
-        if(!grabs::fingerflip(grab_service,rider,grab_input.origin.airborne_episode,move.flip,gesture->air_steps,gesture_tick,mirror))
+        if(!grabs::fingerflip(grab_service,rider,grab_input.origin.airborne_episode,move.flip,
+                neutral_delivery.ready(physical_at)?gesture->ready_air_steps:gesture->air_steps,gesture_tick,mirror))
             return "this grab cannot give a fingerflip now";
         next.finger_flight=grab_input.origin.airborne_episode;
     } else if(move.kind==moves::Kind::body_flip) {
@@ -2397,8 +2455,14 @@ const char* start_move(const moves::Move& move,input::ControlToken control,std::
         } else {
             if(!native_moves::available())return "the game's state for this move is not loaded";
             if(!wait)wait=moves::PlantInput::wait_ms;
-            if(move.id==moves::Id::no_comply && wait<moves::PlantInput::push_ms && push_delivered_at &&
-               now-std::min(now,push_delivered_at)<moves::PlantInput::push_ms)return "a push has the feet";
+            if(move.id==moves::Id::no_comply && push_delivered_at) {
+                // Early in a push the press is a jump at once. Near its end the
+                // feet are free soon enough to wait for: AC325 lost one there.
+                const auto since=now-std::min(now,push_delivered_at);
+                const auto left=moves::PlantInput::push_ms-std::min(since,moves::PlantInput::push_ms);
+                if(left>std::max(wait,moves::PlantInput::push_tail_ms))return "a push has the feet";
+                if(left)wait=std::max(wait,left+moves::PlantInput::feet_ms);
+            }
             if(!next.plant.start(move,now,native_moves::observe(rider,now,gesture_step),wait))return "the game is not ready for this move";
             next.options_since=now+1;
             (void)native_moves::hold_options(next.plant.options(),next.options_since,now);
@@ -2433,7 +2497,9 @@ void deliver_move(input::PadOutput& output) noexcept {
         // The grab goes on as it was. A shoulder can still turn a straight flip.
         if(out.left_x)output.left_x=out.left_x;
         output.left_y=out.left_y;
-        if(!held && out.hands) {output.left_trigger=move_input.left_trigger;output.right_trigger=move_input.right_trigger;}
+        // Round and falling: the hands come off for the landing, B held or not.
+        if(!out.hands)output.left_trigger=output.right_trigger=0;
+        else if(!held) {output.left_trigger=move_input.left_trigger;output.right_trigger=move_input.right_trigger;}
         return;
     } else {
         const auto code=move_input.control.code;
@@ -2467,7 +2533,7 @@ struct DoubleTap {
 } double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
-    waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};late_origins={};pushed_jump={};
+    steer_until=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -2889,6 +2955,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         if(!rail_release.pressed_at)cancel_gesture();
         return;
     }
+    follow_stance(current);
     if(launch_live) {
         if(launch_release_sent && (!launch_frame.valid || current.sampled_at<launch_frame.sampled_at ||
            current.sampled_at-launch_frame.sampled_at>150 ||
@@ -2911,10 +2978,11 @@ void physics_step(const control_observer::Observation& observation) noexcept {
             (current.state==100 || current.state==103));
     if(!held_stance(current) ||
        (!held_ground(current) && !held_truck(current) && !ended_rail(current) && !own_air && !own_ground_pop)) {carry_jump(current);cancel_gesture();return;}
-    if(own_air && launch_live && launch_jump_observed && gesture_origin.rail_family &&
-       skater_control::rail_pop_jump(progress.gesture.native_id)) {
-        const auto until=rail_launch_until();
-        if(current.sampled_at<until)actor::retain_launch(session,rider,until);
+    if(own_air && launch_live && launch_jump_observed) {
+        const auto until=!gesture_origin.rail_family?ground_launch_until(current):
+            skater_control::rail_pop_jump(progress.gesture.native_id)?rail_launch_until():0;
+        if(current.sampled_at<until)actor::retain_launch(session,rider,until,gesture_origin.rail_family?actor::still_rising:launch_slowest);
+        else if(!gesture_origin.rail_family)actor::release_launch(session);
     }
 }
 }
@@ -3410,6 +3478,7 @@ std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     if(same_rider(observed.binding,current_owner) && !observed.action.valid && actor::permits_gesture(session,rider))
         return "native action publication pending";
+    if(same_rider(observed.binding,current_owner) && observed.action.valid)follow_stance(observed.action);
     if(!same_rider(observed.binding,current_owner) || (!held_ground(observed.action) && !held_truck(observed.action)) ||
        !held_stance(observed.action) ||
        !actor::permits_gesture(session,rider)){cancel_gesture();return "native held action ownership changed";}
@@ -3807,6 +3876,45 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
     air_receipt={AirMotionReceipt::State::pending,sequence,now,observed.action,{}};
     air_motion_pending.store(true,std::memory_order_release);
     return {};
+}
+namespace {wall_brace::State wall_touch{};}
+std::string brace_wall(std::string_view owner,const WallBrace& request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || request.control>=16)return "no available owned motion request";
+    if(!(program->definition.capture_buttons&(1u<<request.control)))return "motion input is not captured";
+    if(request.binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
+        program->definition.controller,key(rider)})return "the wall belongs to another program";
+    if(now>=request.valid_until || request.valid_until-now>wall_brace::longest_arm_ms)return "the measured wall expired";
+    if(!wall_brace::valid(request.point,request.out))return "a level direction away from the wall is needed";
+    if(wall_touch.request.binding.session!=session || wall_touch.request.control!=request.control)wall_touch={};
+    wall_touch.request=request;
+    return {};
+}
+namespace {
+// On every controller read, so that a press is answered before the next physics step.
+void hold_wall_touch(const control_observer::ControlFrames& observed,std::uint16_t buttons,std::uint16_t before,
+        std::uint64_t now) noexcept {
+    auto& touch=wall_touch;
+    if(!touch.request.valid_until || touch.request.binding.session!=session)return;
+    const auto bit=static_cast<std::uint16_t>(1u<<touch.request.control);
+    if(buttons&~before&bit)touch.pressed_at=now;
+    const auto& current=observed.action.valid?observed.action:observed.binding;
+    if(current.valid && !current.airborne && current.state!=103) {
+        // How the landing goes is the game's business again.
+        if(touch.raised && transfer_guide::landing_shield().covers(rider.core,now)==touch.raised)
+            transfer_guide::landing_shield().drop();
+        touch.raised=0;
+        return;
+    }
+    // Once the ride has the board it looks after itself.
+    if(pitch_rig.load(std::memory_order_relaxed) || !same_rider(current,rider))return;
+    const auto rows=physics_history.events();
+    if(rows.empty() || !rows.back().motion.known || !rows.back().motion.root_known)return;
+    const auto sequence=touch.covers(current,rows.back().motion.root_position,(buttons&bit)!=0,now);
+    if(!sequence)return;
+    touch.raised=sequence;
+    transfer_guide::landing_shield().raise(rider.core,sequence,now);
+}
 }
 std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now) {
     std::lock_guard lock(mutex);
@@ -4699,6 +4807,16 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
             return "balanced input support is unavailable";
         balance_input.until=now+input::PadOutputs::lifetime_ms;return {};
     }
+    if(action==Hold::steer) {
+        if(!program || plugin!=owner)return active?"no owned input program":"";
+        if(!active) {steer_until=0;return {};}
+        if(!current_locked())return "no owned input program";
+        NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+        if(!same_rider(observed.binding,current_owner) || !captured.known || now<captured.at ||
+           now-captured.at>=input::PadOutputs::lifetime_ms || !steer_support(observed.binding))
+            return "steering is not available";
+        steer_until=now+input::PadOutputs::lifetime_ms;return {};
+    }
     if(action!=Hold::push && action!=Hold::balance)return "unsupported native hold";
     if(action==Hold::balance) {
         if(program && plugin==owner && balance &&
@@ -5519,6 +5637,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         previous=raw;direction=digital.direction;baselined=true;
         entry_intent.capture(observed,now,false,true);return;
     }
+    hold_wall_touch(observed,raw.buttons,previous.buttons,now);
     const auto& entry=program->definition.rail_entry;
     const bool entry_press=entry && (raw.buttons&~previous.buttons&(1u<<entry->control));
     const bool walking=walk.dismounting() || walk.output();
@@ -5668,6 +5787,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         // A valid transport owner may outlive a phase-publication gap. Keep
         // its already admitted hold, but neither select nor release a new
         // native action until correlation returns. Physics can still revoke it.
+        if(observed.action.valid)follow_stance(observed.action);
         if(!actor::permits_gesture(session,rider) ||
            (observed.action.valid && (!held_stance(observed.action) ||
                (air_gesture && !same_grab_flight(gesture_origin,observed.action)))) ||
@@ -6287,7 +6407,11 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
     // By the time a guided flight starts the jump has left its launch, where an
     // actor request would wait unanswered until touchdown (AC202 acidcombo1 and
     // 2). The game's own airborne gesture still flips the board there.
-    const bool launch_over=free_air && (!retired_air || !actor::launching(rider));
+    // After its hold a launch is over for certain, also while a high jump still rises.
+    const bool hold_over=launch_live && !gesture_origin.rail_family && same_transfer(launch_frame,current) &&
+        program->definition.press_wait && program->definition.press_wait->launch_ms &&
+        now>=progress.gesture.released_at+program->definition.press_wait->launch_ms;
+    const bool launch_over=free_air && (!retired_air || hold_over || !actor::launching(rider));
     if((guided_air || launch_over) && !rail_tail) {
         (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         return;
@@ -6556,8 +6680,13 @@ void jump_again(const Poll& poll,Event press,std::uint64_t release,std::uint64_t
 void answer_launch_flip(const skater_control::Frame& current,std::uint64_t now) noexcept {
     if(!launch_flip.asked_at)return;
     const auto receipt=actor::delivery(rider,ticket);
-    if(!ticket || receipt.ticket!=ticket || receipt.phase!=skater_control::ActionDelivery::Phase::requested ||
+    using Phase=skater_control::ActionDelivery::Phase;
+    // The intent is written after the launch too, where nothing reads it. Only a
+    // commit shows that the launch took the flip. In 87 Deck flips it came within
+    // 64 ms of the intent, so the wait starts again there.
+    if(!ticket || receipt.ticket!=ticket || (receipt.phase!=Phase::requested && receipt.phase!=Phase::intent) ||
        (current.valid && !current.airborne)) {launch_flip={};return;}
+    if(receipt.phase==Phase::intent && !std::exchange(launch_flip.written,true))launch_flip.asked_at=now;
     if(!current.valid || now-launch_flip.asked_at<LaunchFlip::answer_ms)return;
     const auto flip=std::exchange(launch_flip,{});
     actor::cancel(ticket);ticket=0;air_flip=rail_exit={};cancel_repeat();
@@ -6661,7 +6790,9 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     output.buttons=static_cast<std::uint16_t>(output.buttons&~program->definition.capture_buttons);
     if(program->definition.capture_triggers&1u)output.left_trigger=0;
     if(program->definition.capture_triggers&2u)output.right_trigger=0;
-    if(program->definition.capture_axes&1u)output.left_x=0;
+    // The board left the ground, or the plugin stopped asking: the stick steers again.
+    if(steer_until && (physical_at>=steer_until || !steer_support(captured_binding)))steer_until=0;
+    if((program->definition.capture_axes&1u) || steer_until)output.left_x=0;
     if(program->definition.capture_axes&2u)output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
