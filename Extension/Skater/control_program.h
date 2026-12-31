@@ -50,6 +50,7 @@ struct Rule {
     std::optional<unsigned> modifier; // Required button on the original terminal sample.
     unsigned repeat_limit{1}; // Caller-declared native rotation target, at most three.
     std::uint64_t repeat_ms{}; // Original extra-press interval; never an actor timeout.
+    bool pressed_again{}; // Only for the second press of its button within double_press_ms, in one flight.
 };
 // Bounded held native left-stick output. The caller chooses the physical
 // channel, values and preparation policy; native owner/flight admission stays
@@ -129,6 +130,10 @@ struct Definition {
     bool walk_controls{}; // Captured A -> native jump, Y -> mount on foot, LB+RB -> dismount.
     std::optional<RailEntryPolicy> rail_entry;
     std::optional<PressWaitPolicy> press_wait;
+    // How soon the same button counts as pressed again, whichever rule took the
+    // first press. Zero when no rule asks for it.
+    static constexpr unsigned longest_double_press_ms=1000;
+    unsigned double_press_ms{};
     bool stick_push{}; // Require original forward or steering intent for a push lease.
 };
 struct GestureDelivery {

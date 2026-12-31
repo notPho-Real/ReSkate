@@ -8754,6 +8754,7 @@ void retired_rail_exit_cases() {
 // Included here, since it stands in for the game through this file's fixture.
 #include "lost_press_cases.h"
 #include "push_grace_cases.h"
+#include "second_press_cases.h"
 int main(){
     push_grace_cases::run([](bool ok,const char* what){check(ok,what);});
     overtaken_turn_cases();
@@ -12846,5 +12847,6 @@ int main(){
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
     survey::cases();
+    second_press_cases::run([](bool ok,const char* what){check(ok,what);});
     std::cout<<checks<<" production control program checks passed\n";
 }

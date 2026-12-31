@@ -8248,6 +8248,45 @@ void plugins_select_owned_held_actions() {
     check(environment.fake.input_decision_calls==22,"held decisions are budgeted before schema traversal");
 }
 
+void double_press_cases(const std::string& definition) {
+    const auto owned=std::make_unique<TestEnvironment>(); // Too large for the stack.
+    auto& environment=*owned;
+    Host host(environment,Side::client);
+    const auto request=definition+R"(
+        local function doubled()
+            local d=definition()
+            d.double_press_ms=300
+            table.insert(d.rules,{action="grab",grab="airwalk",context="airborne",direction=0,pressed_again=true,
+                window_ms=300,priority=0,steps={{source="button",code=13,edge="press"}}})
+            return d
+        end
+    )";
+    host.apply({script("double_press",request+R"(
+        assert(reskate.input.double_presses==true)
+        assert(reskate.input.program(doubled()))
+        for _,mutate in {
+            function(d) d.double_press_ms=nil end,
+            function(d) d.double_press_ms=1001 end,
+            function(d) d.double_press_ms="soon" end,
+            function(d) d.rules[#d.rules].pressed_again=1 end,
+            function(d) d.rules[#d.rules].context="grounded" end,
+        } do
+            local d=doubled();mutate(d);assert(not pcall(reskate.input.program,d))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"double_press",environment);
+    const auto& program=environment.fake.input_program;
+    check(environment.fake.input_program_writes==1 && program && program->double_press_ms==300 &&
+        program->rules.back().pressed_again && !program->rules.front().pressed_again,"a second press keeps its time and its rule");
+    for(const auto permissions:{R"("skater.control","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_double",request+R"(
+            assert(not pcall(reskate.input.program,doubled()))
+        )",permissions)});
+        running(host,"denied_double",environment);
+    }
+    check(environment.fake.input_program_writes==1,"no second press without input and observation permissions");
+}
 void plugins_compile_bounded_input_programs() {
     using Preparation=Game::InputProgramPreparation;
     for(const auto& [state,name]:std::array{
@@ -8647,6 +8686,7 @@ void plugins_compile_bounded_input_programs() {
         }
         check(wait_environment.fake.input_program_writes==2,"no waiting press without input and observation permissions");
     }
+    double_press_cases(definition);
 
     {
     TestEnvironment balance_environment;

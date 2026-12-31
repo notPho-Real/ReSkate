@@ -228,6 +228,11 @@ int configure(lua_State* L) {
         definition.press_wait=policy;
     }
     lua_pop(L,1);
+    definition.double_press_ms=number_field(L,1,"double_press_ms",control_program::Definition::longest_double_press_ms);
+    if(definition.double_press_ms) {
+        need(L,plugin,"input","reskate.input.program");
+        need(L,plugin,"skater.read","reskate.input.program");
+    }
     lua_getfield(L,1,"air_sticks");
     if(!lua_isnil(L,-1)) {
         need(L,plugin,"input","reskate.input.program");
@@ -327,6 +332,9 @@ int configure(lua_State* L) {
         }
         lua_pop(L,1);
         rule.after_release=boolean_field(L,row,"after_release");
+        rule.pressed_again=boolean_field(L,row,"pressed_again");
+        if(rule.pressed_again && (!definition.double_press_ms || context!="airborne"))
+            luaL_error(L,"pressed_again needs double_press_ms and an airborne rule");
         rule.cancel_controls=number_field(L,row,"cancel_controls",0x3ffffu);
         rule.repeat_limit=number_field(L,row,"repeat_limit",3,1);
         rule.repeat_ms=number_field(L,row,"repeat_ms",input::SequenceProgram::maximum_window_ms);
@@ -1122,6 +1130,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_transfers");
     // This host can keep a refused press waiting: press_wait, and a balance's flight_ms and level_ms.
     lua_pushboolean(L,1);lua_setfield(L,-2,"waiting_presses");
+    // This host can tell the second of two quick presses: double_press_ms, and a rule's pressed_again.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"double_presses");
     // How long after its press a refused guided start may be tried again.
     lua_pushnumber(L,static_cast<double>(transfer_guide::press_window_ms));lua_setfield(L,-2,"guided_window_ms");
     // How long such a press may wait while something blocks the way down.

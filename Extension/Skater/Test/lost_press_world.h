@@ -93,8 +93,10 @@ struct World {
     unsigned freeze_ms=0; // The whole game stops after these steps.
     std::set<unsigned> breaks; // A grab the script releases by step, for G4.
     std::function<input::PadOutput(unsigned)> pad;
+    std::function<void(cp::Definition&)> adjust; // Changes to the ordinary controls.
     // Results
     std::vector<unsigned> jumps,flips,catches;
+    std::vector<std::string> grabbed; // The grab asked for at each catch.
     unsigned drags=0,manuals=0,sessions=1;
     std::string stopped;
     unsigned runout=3; // Steps after a rail in which the game still pops.
@@ -183,7 +185,8 @@ struct World {
         publish(0,true);
         fixture::diagnostic_clock=1000;
         fixture::diagnostic_sample=sample(at(0));
-        const auto def=arcade();
+        auto def=arcade();
+        if(adjust)adjust(def);
         const auto why=cp::configure("survey",def,1000);
         if(!why.empty()) {
             std::cerr<<why<<'\n';
@@ -317,6 +320,7 @@ struct World {
             if(g::requests!=seen_grabs) {
                 seen_grabs=g::requests;
                 catches.push_back(now-1000);
+                grabbed.emplace_back(g::selected?g::selected->name:"");
             }
             const auto s1=cp::status("survey");
             if(s1 && s1->balance.input_sequence && s1->balance.input_sequence!=m0)++manuals;

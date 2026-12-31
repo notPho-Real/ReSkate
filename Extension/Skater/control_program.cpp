@@ -70,6 +70,8 @@ struct Event {
     TurnThrow turn_throw{};
     unsigned landing_contacts{}; // Live truck mask at the contact-only RT edge.
 };
+// Bits 0 to 3 are the phase, 8 to 17 the direction and 18 to 29 the held buttons.
+constexpr std::uint32_t pressed_again_tag=1u<<4;
 struct PressRecord {
     Event press{},release{};
     std::uint32_t owner{};
@@ -1039,6 +1041,20 @@ bool same_grab_flight(const skater_control::Frame& a,const skater_control::Frame
         a.owner==b.owner && a.owner_generation==b.owner_generation && a.airborne_episode &&
         a.airborne_episode==b.airborne_episode && a.air_departure==b.air_departure &&
         a.stance_and_push==b.stance_and_push;
+}
+// The first press usually belongs to another rule by now, so a two-step pattern
+// cannot see it. This looks at the original presses and takes nothing from them.
+std::uint32_t second_press_tag(const Event& press,const skater_control::Frame& flight) noexcept {
+    const std::uint64_t limit=program->definition.double_press_ms;
+    if(!limit || !flight.airborne || press.token.source!=input::ControlSource::buttons ||
+       press.token.edge!=input::ControlEdge::press)return 0;
+    const Event* first{};
+    for(const auto& event:journal.events())
+        if(event.sequence<press.sequence && event.token==press.token)first=&event;
+    if(!first || press.at<first->at || press.at-first->at>limit)return 0;
+    // A press the game had no answer for yet still counts by its time alone.
+    return !first->origin.valid || (first->origin.airborne && first->origin.owner_generation==flight.owner_generation &&
+        first->origin.airborne_episode==flight.airborne_episode) ? pressed_again_tag : 0;
 }
 bool same_grab_contact(const skater_control::Frame& a,const skater_control::Frame& b) noexcept {
     return same_grab_flight(a,b) && a.state==201 && b.state==201 && !a.contacts && !b.contacts &&
@@ -2776,6 +2792,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     }
     if(definition.balance && !definition.balance->valid())return "invalid balance execution policy";
     if(definition.press_wait && !definition.press_wait->valid())return "invalid press wait policy";
+    if(definition.double_press_ms>Definition::longest_double_press_ms)return "invalid time between two presses";
     if(definition.support_turn && (!definition.balance || !definition.support_turn->valid()))
         return "supported turns require bounded turn and balance policies";
     if(definition.rail_entry) {
@@ -2886,6 +2903,13 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             needs_gestures=true;
         }
         rules[index]=rule.pattern;rules[index].command=static_cast<std::uint32_t>(index+1);
+        if(rule.pressed_again) {
+            if(!definition.double_press_ms || rule.pattern.count!=1 || rule.pattern.required_tags!=1 ||
+               rule.pattern.steps[0].source!=input::ControlSource::buttons ||
+               rule.pattern.steps[0].edge!=input::ControlEdge::press)
+                return "a second press needs one airborne button press and a time between the two";
+            rules[index].required_tags|=pressed_again_tag;
+        }
         if(rule.modifier) {
             const auto code=*rule.modifier;
             if(!flip_identity(rule.action) || code<4 || code>15 || !(definition.capture_buttons&(1u<<code)) ||
@@ -5364,7 +5388,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
             // Original phase/direction tags only. Neither is named-trick or physical
             // balance/landing acceptance; action admission below is independent.
             return (event.origin.rail_family?4u:event.origin.airborne?1u:2u) |
-                (event.balance_episode?8u:0u) | (1u<<(8+event.direction)) |
+                (event.balance_episode?8u:0u) | second_press_tag(event,event.origin) | (1u<<(8+event.direction)) |
                 ((static_cast<std::uint32_t>(event.buttons)>>4)<<18);
         }
         return std::nullopt;
@@ -6159,7 +6183,7 @@ void retry_presses(const Poll& poll) noexcept {
         const std::array both{first,press};
         // Its age is judged above. The rule's own window is for the first look.
         const auto match=program->rules.recognize(std::span(both).subspan(first.sequence?0:1),press.at,
-            [&](std::uint64_t)->std::optional<std::uint32_t>{return press_tags(press,current);},
+            [&](std::uint64_t)->std::optional<std::uint32_t>{return press_tags(press,current) | second_press_tag(press,current);},
             [](const Event& edge){return edge.projection;});
         if(!match || program->definition.rules[match.rule].after_release)continue;
         act(poll,{match,false,false,false,false,&press});
