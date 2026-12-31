@@ -353,6 +353,7 @@ private:
         std::uint64_t started{},delivered_at{};
         std::uint64_t begin_step{};
         bool neutral{},both{},read{},renewed{};
+        Frame previous{}; // The step before the last one, once there is one.
     } change_;
     static bool switch_ground(const Frame& f) noexcept {
         return f.state==100 && f.mode==1 && !f.airborne && !f.rail_family &&
@@ -363,7 +364,12 @@ private:
         return now>=last && now-last<=150 && now-change_.started<policy_.acquisition_ms;
     }
     bool current_switch(const Frame& f,std::uint64_t now) const noexcept {
-        return fresh(f,now) && f==change_.last && within_switch(now);
+        // Reading a controller packet and delivering it take separate locks. A
+        // step published in between leaves the packet one step behind. The
+        // change has already followed that step, so the packet stays current.
+        const bool behind=change_.previous.valid && f==change_.previous &&
+            f.physics_step+1==change_.last.physics_step;
+        return fresh(f,now) && (f==change_.last || behind) && within_switch(now);
     }
     std::int16_t switch_pressure() const noexcept {
         return static_cast<std::int16_t>(change_.both && change_.renewed?-direction_*20000:0);
@@ -389,6 +395,7 @@ private:
             change_={};
             return true;
         }
+        change_.previous=last;
         change_.last=f;
         return true;
     }

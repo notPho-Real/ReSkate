@@ -1287,6 +1287,9 @@ public:
     virtual std::vector<LaunchNews> take_launches() { return {}; }
     // The skater carried up to a speed (m/s, 0 off) for the next 300 ms, eased down to it with may_slow.
     virtual std::string cruise(std::string_view /*plugin*/, float /*speed*/, bool /*may_slow*/) { return unavailable; }
+    // The game's grace after a push (Extension/Skater/push_grace.h): every push starts it, or it
+    // is held, either for the next 300 ms. One plugin each at a time.
+    virtual std::string push_grace(std::string_view /*plugin*/, bool /*hold*/, bool /*on*/) { return unavailable; }
     // The board's velocity set (or `add`ed to) by the next physics step with the skater on its board,
     // within 500 ms.
     virtual std::string set_velocity(std::string_view /*plugin*/, const Vec3& /*velocity*/, bool /*add*/) { return unavailable; }

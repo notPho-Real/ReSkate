@@ -218,7 +218,8 @@ struct DarkPopLast {
 DarkPopLast dark_pop_last() noexcept;
 // Listeners on those steps (skater_events.h, launches.h), a slot each so none displaces another.
 // Adding one already there does nothing; false when all slots are taken.
-inline constexpr std::size_t no_bail_step_listener_slots = 4;
+// (Five use one: the skater's events, its launches, the controls, owned bodies and the push grace.)
+inline constexpr std::size_t no_bail_step_listener_slots = 8;
 bool add_no_bail_step_listener(NoBailStepObserver listener) noexcept;
 // Any thread: the watched local skater bails at its next physics step, as from a slam of
 // `magnitude` (Board Break: a board that snaps on a rail throws the rider). The cause goes in just

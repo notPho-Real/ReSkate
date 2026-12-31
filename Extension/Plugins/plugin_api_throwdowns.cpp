@@ -288,6 +288,18 @@ struct KitApi {
         if (!(speed == 0 || (speed >= 1 && speed <= 30))) luaL_argerror(L, 1, "a cruise speed is 1 to 30 m/s, or 0 for none");
         return result(L, game_of(plugin).cruise(plugin.id(), static_cast<float>(speed), lua_toboolean(L, 2) != 0));
     }
+    // push_grace(what, on): the few seconds after a push in which the game lets the board keep its
+    // speed, for the next 300 ms (call it every tick). "pushes": every push starts them, also after
+    // touching a ramp, where the game's own do not until the board has left the ground. "hold": they
+    // do not end, except while braking. Neither makes the board faster.
+    static int push_grace(lua_State* L) {
+        auto& plugin = plugin_of(L);
+        need(L, plugin, "skater.control", "reskate.skater.push_grace");
+        const std::string_view what = luaL_checkstring(L, 1);
+        if (what != "pushes" && what != "hold") luaL_argerror(L, 1, "the grace after a push takes \"pushes\" or \"hold\"");
+        luaL_checktype(L, 2, LUA_TBOOLEAN);
+        return result(L, game_of(plugin).push_grace(plugin.id(), what == "hold", lua_toboolean(L, 2) != 0));
+    }
     // set_velocity(velocity, add): the board's velocity (m/s, in the world) set, or added to, by the
     // next physics step with the skater on its board, on the ground or in the air.
     static int set_velocity(lua_State* L) {
@@ -350,6 +362,6 @@ void KitApi::install(Plugin&, lua_State* L) {
     lua_pop(L, 1);
     add_functions(L, "files", {{"list", files_list}, {"read", files_read}, {"write", files_write}, {"remove", files_remove}});
     add_functions(L, "ui", {{"dialog", dialog}, {"close_dialog", close_dialog}});
-    add_functions(L, "skater", {{"push", push}, {"push_wait", push_wait}, {"push_reset", push_reset}, {"hold", hold}, {"cruise", cruise}, {"set_velocity", set_velocity}, {"fly", fly}, {"held", held}, {"flip_speed", flip_speed}});
+    add_functions(L, "skater", {{"push", push}, {"push_wait", push_wait}, {"push_reset", push_reset}, {"hold", hold}, {"cruise", cruise}, {"push_grace", push_grace}, {"set_velocity", set_velocity}, {"fly", fly}, {"held", held}, {"flip_speed", flip_speed}});
 }
 }

@@ -38,6 +38,7 @@
 #include "Extension/Assets/live_mods.h"
 #include "Extension/Skater/game_speed.h"
 #include "Extension/Skater/launches.h"
+#include "Extension/Skater/push_grace.h"
 #include "Extension/Skater/pad_hide.h"
 #include "Engine/Game/Skater/first_person_cycle.h"
 #include "Extension/Multiplayer/Hud/custom_nametags.h"
@@ -1267,6 +1268,12 @@ public:
         if (speed > 0 && multiplayer::local_throwdown_active()) return "not while a throwdown runs";
         set_plugin_cruise(speed, may_slow);
         return {};
+    }
+    // The same limits: both keep speed the game would have taken.
+    std::string push_grace(std::string_view plugin, bool hold, bool on) override {
+        if (on && multiplayer_session_active() && !session_boosts_allowed()) return "the host has turned boosts off";
+        if (on && multiplayer::local_throwdown_active()) return "not while a throwdown runs";
+        return dingosdk::push_grace::ask(plugin, hold ? dingosdk::push_grace::Kind::hold : dingosdk::push_grace::Kind::pushes, on);
     }
     bool skater_held(std::string_view plugin) override { return freezers_.contains(std::string(plugin)) && noclip_active(); }
     std::string fly(std::string_view plugin, std::optional<Vec3> velocity) override {
@@ -3069,6 +3076,7 @@ public:
         game_speed::ask(plugin, 1.0f);
         held_settings::release(plugin);
         launches::release(plugin);
+        dingosdk::push_grace::release(plugin);
         pad_hide::release(plugin);
         trick_rewrite::release(plugin);
         trainer::release_plugin_tunes(plugin);

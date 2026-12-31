@@ -492,6 +492,118 @@ inline void early_cases() {
         }
     }
 }
+// One physics step published between reading a packet and delivering it, at
+// every step of each action in turn and then at all of them. Nothing changes.
+inline void between_cases() {
+    struct Act {
+        const char* name;
+        std::vector<Hold> held;
+        unsigned steps;
+        bool rail;
+        std::array<unsigned,4> want; // jumps, flips, grabs, Manuals held
+    };
+    const std::vector<Act> acts{
+        {"jump",{{200,320,A}},34,false,{1,0,0,0}},
+        {"flip",{{200,320,A},{640,700,X}},40,false,{1,1,0,0}},
+        {"early flip",{{200,320,A},{340,400,X}},40,false,{1,1,0,0}},
+        {"grab",{{200,320,A},{640,900,B}},40,false,{1,0,1,0}},
+        {"Manual",{{264,324,0,29200},{324,404,0,-29200}},40,false,{0,0,0,1}},
+        {"Manual from the air",{{200,320,A},{700,760,0,29200},{760,840,0,-29200}},60,false,{1,0,0,1}},
+        {"rail jump",{{560,640,A}},50,true,{1,0,0,0}},
+        {"rail jump and Manual",{{560,640,A},{900,960,0,29200},{960,1040,0,-29200}},70,true,{1,0,0,1}},
+    };
+    for(const auto& act:acts)for(unsigned poll:{8u,16u,30u})for(unsigned offset:{0u,poll/2})for(unsigned step=1;step<=act.steps;++step) {
+        World w;
+        w.time.poll=poll;
+        w.time.offset=offset;
+        if(act.rail) {
+            w.script.resize(80);
+            for(unsigned k=2;k<12;++k)w.script[k]={201,2,0};
+            for(unsigned k=12;k<50;++k)w.script[k]={401,1,0};
+        }
+        w.pad=[&](unsigned n) {
+            return pads(act.held,n);
+        };
+#if defined(DINGOSDK_DEV_TOOLS)
+        fixture::shoulder_diagnostics.clear();
+#endif
+        w.every_between=step==act.steps;
+        w.between={step};
+        w.run(act.steps);
+        const std::array<unsigned,4> got{static_cast<unsigned>(w.jumps.size()),static_cast<unsigned>(w.flips.size()),
+            static_cast<unsigned>(w.catches.size()),w.held_manual()?1u:0u};
+        if(got!=act.want)std::cerr<<act.name<<" poll "<<poll<<" step "<<step<<": "<<got[0]<<got[1]<<got[2]<<got[3]<<'\n';
+        check(got==act.want,"a step between reading and delivering a packet changes nothing");
+#if defined(DINGOSDK_DEV_TOOLS)
+        // The log names a late packet only when a Manual was being delivered.
+        const auto late=std::ranges::count_if(fixture::shoulder_diagnostics,[](const auto& line) {
+            return line.starts_with("ARCADE LATE PACKET:");
+        });
+        check(act.want[3]?!w.every_between || late>0:late==0,"a late Manual packet is written down");
+#endif
+    }
+}
+// The same for what the plugin reads afterwards: RT and Y presses with their
+// origins, the rail answer for a held Y, and a turn passed on to the game.
+inline void between_read_cases() {
+    struct Act {
+        const char* name;
+        std::vector<Hold> held;
+        std::array<unsigned,2> trigger,turn;
+        unsigned steps,ground; // 0 flat, 1 off a ledge onto a rail, 2 off a ledge
+    };
+    const std::vector<Act> acts{
+        {"RT in a jump",{{200,320,A}},{700,840},{},46,0},
+        {"RT off a ledge",{},{300,440},{},46,2},
+        {"RT at takeoff",{{200,320,A}},{330,470},{},46,0},
+        {"RT at the landing",{{200,320,A}},{1080,1220},{},60,0},
+        {"RT with a grab held",{{200,320,A},{560,1000,B}},{700,840},{},50,0},
+        {"grab through the landing",{{200,320,A},{640,1700,B}},{},{},64,0},
+        {"spin and flip",{{200,320,A},{560,620,X}},{},{420,1050},60,0},
+        {"spin and grab",{{200,320,A},{560,900,B}},{},{420,1050},60,0},
+        {"Y onto a rail",{{300,900,Y}},{},{},50,1},
+        {"Y held past a rail",{{300,1700,Y}},{},{},60,1},
+        {"Y on a drop",{{420,1300,Y}},{},{},50,2},
+    };
+    for(const auto& act:acts)for(unsigned poll:{8u,30u}) {
+        const auto read=[&](unsigned step) {
+            World w;
+            w.time.poll=poll;
+            if(act.ground) {
+                w.script.resize(90);
+                w.script[5]={103,1,0x4000};
+                for(unsigned k=6;k<40;++k)w.script[k]={act.ground==1 && k>=20?401u:201u,k<19 || (act.ground==2 && k<39)?2u:1u,0};
+                w.script[6]={200,1,0,1};
+            }
+            w.pad=[&](unsigned n) {
+                auto p=pads(act.held,n);
+                if(n>=act.trigger[0] && n<act.trigger[1])p.right_trigger=255;
+                if(n>=act.turn[0] && n<act.turn[1])p.left_x=32000;
+                return p;
+            };
+            w.every_between=step==act.steps;
+            w.between={step};
+            w.run(act.steps);
+            std::string seen=std::to_string(w.jumps.size())+std::to_string(w.flips.size())+std::to_string(w.catches.size());
+            unsigned pressed=0,turned=0;
+            for(const auto& [control,rows]:w.journal)for(const auto& row:rows) {
+                seen+=" c"+std::to_string(control)+(row.stamped?"+":"-");
+                ++pressed;
+            }
+            for(const auto& [at,p]:w.sent)turned+=p.left_x!=0;
+            seen+=" turned "+std::to_string(turned);
+            check(pressed==act.held.size()+(act.trigger[1]?1:0) && (turned!=0)==(act.turn[1]!=0),"the press is there to be compared");
+            return std::pair{seen,std::ranges::count(w.intent,static_cast<int>(cp::RailEntryDecision::allow))};
+        };
+        const auto level=read(0);
+        for(unsigned step=1;step<=act.steps;++step) {
+            const auto late=read(step);
+            if(late.first!=level.first)std::cerr<<act.name<<" step "<<step<<": "<<level.first<<" to "<<late.first<<'\n';
+            // The answer may start or end a step earlier or later.
+            check(late.first==level.first && std::abs(late.second-level.second)<=2,"a step in between leaves what the plugin reads alone");
+        }
+    }
+}
 inline void push_cases() {
     for(unsigned hold:{20u,40u,60u,120u}) {
         Tally t{"jump tapped on the flat, held "+std::to_string(hold)};
@@ -1206,6 +1318,8 @@ inline void cases() {
     air_cases();
     early_cases();
     push_cases();
+    between_cases();
+    between_read_cases();
     refused_cases();
     answered_cases();
     manual_jump_cases();
