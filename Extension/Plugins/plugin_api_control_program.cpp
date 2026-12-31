@@ -277,15 +277,14 @@ int configure(lua_State* L) {
         lua_rawgeti(L,-1,static_cast<int>(index+1));luaL_checktype(L,-1,LUA_TTABLE);
         const int row=lua_gettop(L);control_program::Rule rule;
         const auto action=text_field(L,row,"action"),context=text_field(L,row,"context");
-        if(action=="kickflip")rule.action=control_program::Action::kickflip;
-        else if(action=="heelflip")rule.action=control_program::Action::heelflip;
-        else if(action=="impossible")rule.action=control_program::Action::impossible;
-        else if(action=="pop_shove_it")rule.action=control_program::Action::pop_shove_it;
-        else if(action=="hardflip")rule.action=control_program::Action::hardflip;
-        else if(action=="inward_heelflip")rule.action=control_program::Action::inward_heelflip;
-        else if(action=="flip_360")rule.action=control_program::Action::flip_360;
-        else if(action=="varial_kickflip")rule.action=control_program::Action::varial_kickflip;
-        else if(action=="varial_heelflip")rule.action=control_program::Action::varial_heelflip;
+        if(const auto flip=control_program::flip_action(action))rule.action=*flip;
+        else if(action=="move") {
+            need(L,plugin,"input","reskate.input.program");
+            need(L,plugin,"skater.read","reskate.input.program");
+            const auto* move=moves::find(text_field(L,row,"move"));
+            if(!move)luaL_error(L,"unsupported move");
+            rule.action=control_program::Action::move;rule.move=move->id;
+        }
         else if(action=="rail_align")rule.action=control_program::Action::rail_align;
         else if(action=="rail_nose")rule.action=control_program::Action::rail_nose;
         else if(action=="rail_tail")rule.action=control_program::Action::rail_tail;
@@ -326,9 +325,18 @@ int configure(lua_State* L) {
         lua_getfield(L,row,"modifier");
         if(!lua_isnil(L,-1)) {
             const auto button=integer(L,-1,15,"modifier button");
-            if(button<4 || !(definition.capture_buttons&(1u<<button)) || !control_program::flip_identity(rule.action))
+            if(button<4 || !(definition.capture_buttons&(1u<<button)) ||
+               (!control_program::flip_identity(rule.action) && rule.action!=control_program::Action::move))
                 luaL_error(L,"a flip modifier requires a captured button");
             rule.modifier=static_cast<unsigned>(button);
+        }
+        lua_pop(L,1);
+        lua_getfield(L,row,"upgrade");
+        if(!lua_isnil(L,-1)) {
+            rule.upgrade=control_program::flip_action(text_field(L,row,"upgrade"));
+            rule.upgrade_ms=number_field(L,row,"upgrade_ms",500,0,true);
+            if(!rule.upgrade || !rule.upgrade_ms || !definition.press_wait || !control_program::flip_identity(rule.action))
+                luaL_error(L,"a second press needs two flips, a short time and waiting presses");
         }
         lua_pop(L,1);
         rule.after_release=boolean_field(L,row,"after_release");
@@ -364,7 +372,8 @@ int configure(lua_State* L) {
     if(!input::SequenceProgram::make(std::span(patterns).first(rules)))luaL_error(L,"invalid physical input sequence");
     for(const auto& binding:definition.air_sticks)
         for(const auto& rule:definition.rules)
-            for(std::size_t i=0;i<rule.pattern.count;++i)
+            // A held stick turns a flight, so a move on the ground can share its button.
+            for(std::size_t i=0;i<rule.pattern.count && !(rule.action==control_program::Action::move && rule.pattern.required_tags==2);++i)
                 if(rule.pattern.steps[i].source==input::ControlSource::buttons &&
                    rule.pattern.steps[i].code==static_cast<std::int16_t>(binding.control))
                     luaL_error(L,"a held stick source cannot also select another action");
@@ -709,21 +718,42 @@ int clearance(lua_State* L) {
             request.rays.resize(count);
             const auto metres=ControlProgramApi::ray_metres(plugin);
             if(!std::isfinite(metres) || metres<=0)luaL_error(L,"ray distance is unavailable");
+            const auto coordinates=[&](std::array<float,3>& out,const char* what) {
+                for(int axis=0;axis<3;++axis) {
+                    lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+                    const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+                    if(!std::isfinite(value) || std::abs(value)>100000)luaL_error(L,"%s is out of range",what);
+                    out[static_cast<unsigned>(axis)]=static_cast<float>(value);
+                }
+            };
             lua_getfield(L,1,"landing");
             if(!lua_isnil(L,-1)) {
                 if(request.control!=17 || metres<.41f || array_size(L,-1,3,3,"landing")!=3)
                     luaL_error(L,"landing requires RT and a three-coordinate probe location");
-                auto& landing=request.landing.emplace();
-                for(int axis=0;axis<3;++axis) {
-                    lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
-                    const auto value=lua_tonumber(L,-1);lua_pop(L,1);
-                    if(!std::isfinite(value) || std::abs(value)>100000)luaL_error(L,"landing is out of range");
-                    landing[static_cast<unsigned>(axis)]=static_cast<float>(value);
-                }
+                coordinates(request.landing.emplace(),"landing");
+            }
+            lua_pop(L,1);
+            // A wall beside the rider, for a surface ride: a point on it and the level
+            // way out. The host measures the wall there itself.
+            lua_getfield(L,1,"wall");
+            if(!lua_isnil(L,-1)) {
+                luaL_checktype(L,-1,LUA_TTABLE);
+                if(request.landing || request.control>=16 || metres<.25f)luaL_error(L,"wall requires a button and no landing");
+                lua_getfield(L,-1,"point");
+                array_size(L,-1,3,3,"wall point");
+                coordinates(request.landing.emplace(),"wall point");
+                lua_pop(L,1);
+                lua_getfield(L,-1,"out");
+                array_size(L,-1,3,3,"wall direction");
+                auto& out=request.wall.emplace();
+                coordinates(out,"wall direction");
+                lua_pop(L,1);
+                if(std::abs(out[1])>.0005f || std::abs(std::hypot(out[0],out[2])-1)>.005f)
+                    luaL_error(L,"wall direction must be level and one metre long");
             }
             lua_pop(L,1);
             request.require_lip=boolean_field(L,1,"require_lip");
-            if(request.require_lip && !request.landing)
+            if(request.require_lip && (!request.landing || request.wall))
                 luaL_error(L,"require_lip needs a landing probe");
             for(std::size_t i=0;i<count;++i) {
                 lua_rawgeti(L,-1,static_cast<int>(i+1));luaL_checktype(L,-1,LUA_TTABLE);
@@ -825,6 +855,21 @@ int air_motion(lua_State* L) {
                     if(!request.guide.valid())luaL_error(L,"guided transfer is outside its native range");
                 }
                 lua_pop(L,1);
+                lua_getfield(L,1,"ride");
+                if(!lua_isnil(L,-1)) {
+                    luaL_checktype(L,-1,LUA_TTABLE);
+                    const int ride=lua_gettop(L);
+                    if(request.guide.on)luaL_error(L,"a motion is either a guided transfer or a ride");
+                    lua_getfield(L,ride,"floor");luaL_checktype(L,-1,LUA_TNUMBER);
+                    const auto floor=lua_tonumber(L,-1);lua_pop(L,1);
+                    if(!std::isfinite(floor) || std::abs(floor)>100000)luaL_error(L,"ride floor is out of range");
+                    request.ride={true,bounded_number(L,ride,"lever",1.2f),bounded_number(L,ride,"gap",.5f),
+                        bounded_number(L,ride,"lean",1.5708f),bounded_number(L,ride,"rate",9),
+                        bounded_number(L,ride,"length",40),static_cast<float>(floor),
+                        number_field(L,ride,"ms",3000,0,true),boolean_field(L,ride,"leave")};
+                    if(!request.ride.valid() || request.gravity<3)luaL_error(L,"surface ride is outside its native range");
+                }
+                lua_pop(L,1);
                 if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
             }
         } else if(operation=="rollout") {
@@ -870,6 +915,55 @@ int air_motion(lua_State* L) {
         lua_pushnumber(L,receipt->velocity[axis]);lua_rawseti(L,-2,static_cast<int>(axis+1));
     }
     lua_setfield(L,-2,trajectory_only?"trajectory_velocity":"velocity");
+    return 1;
+}
+// program_ground_motion{operation="submit", ..., velocity={x,0,z}}: turns the rolling board's
+// velocity once, never faster than it rolls. {operation="poll", sequence=...} tells what came of it.
+int ground_motion(lua_State* L) {
+    constexpr auto api="reskate.input.program_ground_motion";
+    auto& plugin=permitted(L,"input.write",api);
+    for(const auto permission:{"skater.control","input","skater.read"})need(L,plugin,permission,api);
+    luaL_checktype(L,1,LUA_TTABLE);
+    const auto operation=text_field(L,1,"operation");
+    const auto sequence=exact_field(L,1,"sequence",true);
+    std::optional<control_program::GroundMotionRequest> request;
+    if(operation=="submit") {
+        auto& r=request.emplace();
+        r.sequence=sequence;
+        r.binding.session=exact_field(L,1,"session",true);
+        r.binding.epoch=exact_field(L,1,"epoch",true);
+        r.step=exact_field(L,1,"step",true);
+        r.control=number_field(L,1,"control",15,0,true);
+        r.cancel_controls=number_field(L,1,"cancel_controls",0x3ffff,0,true);
+        lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
+        const auto until=lua_tonumber(L,-1);lua_pop(L,1);
+        if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+            luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+        r.valid_until=static_cast<std::uint64_t>(until);
+        lua_getfield(L,1,"velocity");
+        array_size(L,-1,3,3,"ground velocity");
+        for(int axis=0;axis<3;++axis) {
+            lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+            const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+            if(!std::isfinite(value) || std::abs(value)>=100 || (axis==1 && value!=0))luaL_error(L,"ground velocity must be level and in range");
+            r.velocity[static_cast<unsigned>(axis)]=static_cast<float>(value);
+        }
+        lua_pop(L,1);
+        if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
+    } else if(operation!="poll")luaL_error(L,"ground motion operation is submit or poll");
+    std::string why;
+    const auto receipt=game_of(plugin).input_ground_motion(plugin.id(),sequence,request,why);
+    if(!receipt)return failed(L,why.empty()?"ground motion is unavailable":why);
+    using State=control_program::AirMotionReceipt::State;
+    if(receipt->sequence!=sequence || (receipt->state!=State::pending && receipt->state!=State::submitted && receipt->state!=State::refused))
+        return failed(L,"invalid ground motion receipt");
+    lua_createtable(L,0,5);
+    lua_pushstring(L,receipt->state==State::pending?"pending":receipt->state==State::submitted?"submitted":"refused");
+    lua_setfield(L,-2,"status");
+    if(receipt->state==State::refused && receipt->reason){lua_pushstring(L,receipt->reason);lua_setfield(L,-2,"reason");}
+    identity(L,"sequence",receipt->sequence);
+    field_number(L,"at",static_cast<double>(receipt->at));
+    native_frame(L,receipt->frame);lua_setfield(L,-2,"frame");
     return 1;
 }
 int contact_motion(lua_State* L) {
@@ -1010,6 +1104,25 @@ int support_turn(lua_State* L) {
     if(request.control<4)luaL_argerror(L,1,"turn input must be an original button or trigger");
     return result(L,game_of(plugin).support_input_turn(plugin.id(),request));
 }
+// One of the game's own moves, from a press the plugin judged itself.
+int request_move(lua_State* L) {
+    auto& plugin=permitted(L,"input.write","reskate.input.program_move");
+    need(L,plugin,"skater.control","reskate.input.program_move");
+    need(L,plugin,"input","reskate.input.program_move");
+    need(L,plugin,"skater.read","reskate.input.program_move");
+    luaL_checktype(L,1,LUA_TTABLE);
+    const auto* move=moves::find(text_field(L,1,"move"));
+    if(!move)luaL_argerror(L,1,"unsupported move");
+    if(!ControlProgramApi::configure_allowed(plugin))return result(L,"asked more than 20 times in a second");
+    lua_getfield(L,1,"valid_until");luaL_checktype(L,-1,LUA_TNUMBER);
+    const auto until=lua_tonumber(L,-1);lua_pop(L,1);
+    if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+        luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+    const control_program::MoveRequest request{move->id,number_field(L,1,"control",15,0,true),
+        exact_field(L,1,"sequence",true),static_cast<std::uint64_t>(until)};
+    if(request.control<4)luaL_argerror(L,1,"a move starts from an original button");
+    return result(L,game_of(plugin).move_input_program(plugin.id(),request));
+}
 int end_balance(lua_State* L) {
     auto& plugin=permitted(L,"input.write","reskate.input.program_end_balance");
     need(L,plugin,"skater.control","reskate.input.program_end_balance");
@@ -1119,11 +1232,19 @@ int status(lua_State* L) {
     field_number(L,"gesture_pressed_at",static_cast<double>(value->gesture.pressed_at));
     field_number(L,"gesture_released_at",static_cast<double>(value->gesture.released_at));
     field_number(L,"gesture_id",value->gesture.native_id);
+    if(const auto* move=moves::find(value->move.move)) {
+        lua_createtable(L,0,4);
+        lua_pushlstring(L,move->name.data(),move->name.size());lua_setfield(L,-2,"name");
+        lua_pushstring(L,moves::phase_name(value->move.phase));lua_setfield(L,-2,"phase");
+        identity(L,"sequence",value->move.sequence);
+        field_number(L,"at",static_cast<double>(value->move.at));
+        lua_setfield(L,-2,"move");
+    }
     return 1;
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_contact_motion",contact_motion},{"program_steps",steps}});
+    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_move",request_move},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_ground_motion",ground_motion},{"program_contact_motion",contact_motion},{"program_steps",steps}});
     // Lets a plugin tell this host's guided transfers from an older one's.
     lua_getfield(L,-1,"input");
     lua_setreadonly(L,-1,false);
@@ -1132,6 +1253,23 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"waiting_presses");
     // This host can tell the second of two quick presses: double_press_ms, and a rule's pressed_again.
     lua_pushboolean(L,1);lua_setfield(L,-2,"double_presses");
+    // The game's own moves a rule or program_move may name, and where each starts.
+    lua_createtable(L,0,static_cast<int>(moves::catalog.size()));
+    for(const auto& move:moves::catalog) {
+        lua_pushlstring(L,move.name.data(),move.name.size());
+        lua_pushstring(L,moves::context(move.kind));lua_rawset(L,-3);
+    }
+    lua_setreadonly(L,-1,true);lua_setfield(L,-2,"program_moves");
+    // The flips a rule may name, as its action or as the upgrade of a second press.
+    namespace flips=skater_actions::flips;
+    lua_createtable(L,0,static_cast<int>(flips::catalog.size()+flips::more.size()));
+    const auto list=[L](const flips::Identity& flip) {
+        lua_pushlstring(L,flip.name.data(),flip.name.size());
+        lua_pushboolean(L,1);lua_rawset(L,-3);
+    };
+    for(const auto& flip:flips::catalog)list(flip);
+    for(const auto& flip:flips::more)list(flip);
+    lua_setreadonly(L,-1,true);lua_setfield(L,-2,"program_flips");
     // How long after its press a refused guided start may be tried again.
     lua_pushnumber(L,static_cast<double>(transfer_guide::press_window_ms));lua_setfield(L,-2,"guided_window_ms");
     // How long such a press may wait while something blocks the way down.
@@ -1142,6 +1280,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_under_flip");
     // How far along the wall from its aim a guided flight may start, in metres.
     lua_pushnumber(L,static_cast<double>(landing_pitch::greatest_shift));lua_setfield(L,-2,"guided_shift");
+    // This host can ride along a wall: program_clearance's wall, program_air_motion's ride.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"surface_rides");
     lua_setreadonly(L,-1,true);
     lua_pop(L,1);
 }

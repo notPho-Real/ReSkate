@@ -45,6 +45,7 @@
 #include "native_body_motion.h"
 #include "control_program.h"
 #include "landing_rollout.h"
+#include "ground_motion.h"
 #include "landing_redirect.h"
 #include "landing_axle.h"
 #include "landing_lane.h"
@@ -2446,7 +2447,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         const auto position=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
             addr::skater_body::body_transform_offset+12*sizeof(float));
         const auto prior_velocity=velocities[0];
-        if(execution.rollout.target>0 || execution.redirect) {
+        if(execution.rollout.target>0 || execution.redirect || execution.ground) {
             source_require(session_boosts_allowed() && !competition_stock_physics() &&
                 !arcade_mode::enabled() && !state.trial.debug.forward_velocity.valid &&
                 !state.trial.debug.revert_boost && !rollout_conflict(now) &&
@@ -2478,6 +2479,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                     source_require(control_program::landing_axle::stage(execution,position,up,sample,velocities,bodies.parts.size(),index),
                         "Steep approach changed.");
                 }
+            } else if(execution.ground) {
+                source_require(ground_motion::stage(execution,position,velocities,spins,bodies.parts.size(),4),
+                    "Rolling velocity changed.");
             } else {
                 source_require(control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
                     "Landing velocity changed.");
@@ -2490,9 +2494,15 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 session_boosts_allowed() && !competition_stock_physics() && !rollout_conflict(GetTickCount64()),
                 "Landing contact changed before publication.");
             reader.verify();
-            native_body_motion::publish(bodies.parts,velocities,spins,flags,true,false,
+            native_body_motion::publish(bodies.parts,velocities,spins,flags,true,execution.ground,
                 [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
             applied=velocities[0];
+            if(execution.ground) {
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE GROUND TURN sequence={} step={} prior={}/{}/{} applied={}/{}/{}",
+                    execution.request.sequence,execution.frame.physics_step,
+                    prior_velocity[0],prior_velocity[1],prior_velocity[2],applied[0],applied[1],applied[2]);
+            }
             if(execution.redirect) {
                 logging::log(logging::Level::info,logging::Channel::skater,
                     "ARCADE RT AIR201 sequence={} brake={} height={} velocity={},{},{} step={} prior={}/{}/{} lane={}",
@@ -2561,7 +2571,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 :control_program::landing_axle::released(execution,position,velocities[0],rebased.velocity);
             source_require(matched,"Ollie handoff left the checked sweep.");
         }
-        const bool guided=execution.request.face.guide.on;
+        const bool guided=execution.request.face.steered();
         // The swept path was planned from the published step. On a short hop the
         // trucks swing 1.5 to 1.9 m/s between two steps as the board turns
         // (AC201); launch on the swept path and carry none of that.
@@ -2623,6 +2633,13 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         curve_observation.published=true;
 #endif
         applied=rebased.velocity;
+        if(execution.request.face.ride.on) {
+            const auto& ride=execution.request.face.ride;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE RIDE START sequence={} step={} jump={} length={} floor={} prior={}/{}/{} applied={}/{}/{}",
+                execution.request.sequence,execution.frame.physics_step,ride.leave,ride.length,ride.floor,
+                prior_velocity[0],prior_velocity[1],prior_velocity[2],applied[0],applied[1],applied[2]);
+        }
         if(execution.request.control==17) {
             const auto& face=execution.request.face;
             logging::log(logging::Level::info,logging::Channel::skater,
@@ -3340,7 +3357,7 @@ void trainer_transition(std::uintptr_t core) noexcept {
 struct LandingDrive {
     std::uintptr_t caller{};
     bool preparing{};
-    const control_program::PitchTrace* trace{};
+    control_program::PitchTrace* trace{};
     bool held_basis{},wheel_swing{},swept{};
     landing_pitch::Vec wheel_velocity{};
     const char* reason{};
@@ -3414,7 +3431,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
            !state.air_position_original.load(std::memory_order_acquire) ||
            !state.rig_drive_original.load(std::memory_order_acquire))return false;
         const auto take=[&]{return !state.busy.test_and_set(std::memory_order_acquire);};
-        if(!(face.guide.on?transfer_guide::take_turn(take):take()))return false;
+        if(!(face.steered()?transfer_guide::take_turn(take):take()))return false;
         SourceBusyScope scope{state.busy};
         const auto& identity=push_speed();
         const auto now=GetTickCount64();
@@ -3450,7 +3467,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         const auto physical=wallplant_orientation_snapshot({key.base,key.entity,key.core,key.context,key.rig},reader);
         float travel{};
         drive.actual=physical.actual[9];
-        if(physical.root_body!=root || (!face.guide.on &&
+        if(physical.root_body!=root || (!face.steered() &&
            !game::orientation_target::motion_budget(physical.limit,bodies.seconds,physical.root_spin,
                 physical.reference_spin,drive.budget,travel)))return false;
         const auto matrix=[&](std::uintptr_t base,std::uintptr_t offset) {
@@ -3467,7 +3484,9 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         static transfer_guide::Step guided_step{};
         static float guided_budget{};
         const bool guided=face.guide.on;
-        const bool flipping=guided && drive.trace->flip;
+        const bool ride=face.ride.on;
+        const bool flipping=(guided || ride) && drive.trace->flip;
+        static surface_ride::State ride_state{};
         if(guided && (guided_state.sequence!=input_sequence || guided_state.step>frame.physics_step))
             guided_state={input_sequence};
         const bool continuing=previous.follows(frame,input_sequence,face,retained,physical.actual);
@@ -3475,10 +3494,10 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         // A loaded board callback is paired by execute_landing_pitch, then
         // board() verifies its published reference again before writing.
         auto carrier_velocity=velocity;
-        const bool pitch_sweep=!guided && drive.preparing?
+        const bool pitch_sweep=ride?false:!guided && drive.preparing?
             (continuing && driven_sweep.next(face,position,velocity,physical.actual,bodies.seconds,carrier_velocity)):
             !guided && preparing_sweep.paired(face,position,velocity,physical.actual,bodies.seconds);
-        const bool direct=guided || landing_pitch::approaching(face,position,velocity,false);
+        const bool direct=guided || ride || landing_pitch::approaching(face,position,velocity,false);
         if(!direct && pitch_sweep) {
             if(drive.preparing)approach_velocity=carrier_velocity;
             drive.swept=true;
@@ -3584,6 +3603,61 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                     plan.status,plan.elapsed,plan.duration,plan.prior_duration,plan.prior_up);
                 return true;
             }
+            if(ride) {
+                drive.reason="ride";
+                const landing_pitch::Vec native{before[28],before[29],before[30]};
+                auto next=ride_state;
+                if(next.sequence!=input_sequence)next.begin(input_sequence,face.ride);
+                const auto steps=next.step && frame.physics_step>next.step?frame.physics_step-next.step:std::uint64_t{0};
+                if(!steps || steps>transfer_guide::longest_gap)next.lose();
+                landing_pitch::Matrix under{};
+                std::copy_n(before.begin()+16,16,under.begin());
+                // As under a guided flight: a flip plays on top of the last target.
+                if(next.flip || (flipping && next.owned))under=next.reference;
+                const bool after_flip=next.flip && !flipping && continuing;
+                next.owned=next.owned && !next.flip && continuing;
+                if(flipping){next.reference=under;next.owned=true;}
+                auto spin=physical.root_spin;
+                if(next.owned)spin={};
+                if(flipping)drive.budget=.98f*physical.limit;
+                else if(!game::orientation_target::motion_budget(physical.limit,bodies.seconds,spin,
+                       physical.reference_spin,drive.budget,travel))return false;
+                landing_pitch::Matrix world{};
+                std::copy_n(before.begin()+16,16,world.begin());
+                surface_ride::Step out{};
+                const bool was_leaving=next.leaving;
+                const auto result=surface_ride::advance(face,next,native,velocity,flipping?under:physical.actual,
+                    game::orientation_target::compose_basis(physical.local_root,world),bodies.seconds,
+                    steps?static_cast<unsigned>(steps):1,flipping || drive.trace->grab,flipping,out);
+                if(result==surface_ride::Advance::done) {
+                    drive.trace->finished=true;drive.reason="ride_done";ride_state={};
+                    logging::log(logging::Level::info,logging::Channel::skater,
+                        "ARCADE RIDE END sequence={} step={} travelled={} seconds={} across={}",
+                        input_sequence,frame.physics_step,out.side,next.elapsed,out.across);
+                    return false;
+                }
+                if(result!=surface_ride::Advance::rides)return false;
+                guided_budget=drive.budget;
+                drive.reason="ride_reference";
+                if(flipping?!transfer_guide::prepare_flip(out,under,physical.local_root,physical.actual,
+                        before,drive.budget,valid_flight_transform,after,publication):
+                    !transfer_guide::prepare(out,physical.local_root,physical.actual,before,
+                        physical.limit,drive.budget,next.owned || after_flip?&previous.reference:nullptr,
+                        valid_flight_transform,after,publication))return false;
+                drive.requested=publication.reference[9];
+                if(!publish(address,before,after))return false;
+                landing_publication=publication;
+                next.step=frame.physics_step;next.owned=false;next.flip=flipping;
+                next.reference=flipping?publication.world:publication.reference;
+                ride_state=next;
+                if(next.leaving!=was_leaving || !steps || frame.physics_step%8==0)
+                    logging::log(logging::Level::info,logging::Channel::skater,
+                        "ARCADE RIDE sequence={} step={} leaving={} landing={} lean={} across={} speed={} lever={} travelled={} native={}/{}/{} board={}/{}/{} up={}/{}/{} budget={} flip={}",
+                        input_sequence,frame.physics_step,next.leaving,out.time,out.angle,out.across,out.speed,out.lever,out.side,
+                        native[0],native[1],native[2],physical.actual[12],physical.actual[13],physical.actual[14],
+                        physical.actual[4],physical.actual[5],physical.actual[6],drive.budget,flipping);
+                return true;
+            }
             if(!landing_pitch::prepare(face,position,approach_velocity,physical.local_root,physical.actual,before,
                     bodies.seconds,physical.limit,drive.budget,valid_flight_transform,after,publication,
                     continuing?&previous.reference:nullptr,&drive.pitch_check))return false;
@@ -3595,7 +3669,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             return true;
         }
         // The driver consumes the publication prepared on this same frame.
-        if(guided)drive.budget=guided_budget;
+        if(guided || ride)drive.budget=guided_budget;
         drive.reason="board_publication";
         const auto before=matrix(key.rig,spawn::rig_board_drive_target);
         landing_pitch::Matrix after{};
@@ -3617,6 +3691,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             guided_landing_rig.store(0,std::memory_order_release);
             return true;
         }
+        if(ride)ride_state.owned=true;
         if(guided) {
             guided_state.owned=true;
             guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad,drive.trace->grab};

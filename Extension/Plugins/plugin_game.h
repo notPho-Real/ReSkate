@@ -1425,11 +1425,16 @@ public:
         std::uint64_t landing{};
         std::array<float,3> normal{};
         landing_pitch::Guide guide{};
+        landing_pitch::Ride ride{};
     };
     // The ticket names a completed query owned by this same input session.
     // A submitted receipt confirms native publication, not physical adoption.
     virtual std::optional<control_program::AirMotionReceipt> input_air_motion(
         std::string_view,const InputAirMotion&) { return std::nullopt; }
+    // One level turn of the rolling board's velocity, for a press of this program.
+    // Without a request: the state of the turn with that sequence.
+    virtual std::optional<control_program::AirMotionReceipt> input_ground_motion(std::string_view,
+        std::uint64_t /*sequence*/,std::optional<control_program::GroundMotionRequest>,std::string&) { return std::nullopt; }
     struct InputContactMotion {
         enum class Operation {submit,poll,cancel};
         Operation operation{Operation::cancel};
@@ -1445,6 +1450,7 @@ public:
     virtual std::optional<InputContactReceipt> input_contact_motion(
         std::string_view,const InputContactMotion&,std::string& why) { why=unavailable;return std::nullopt; }
     virtual std::string support_input_turn(std::string_view,control_program::SupportTurnRequest) { return unavailable; }
+    virtual std::string move_input_program(std::string_view,control_program::MoveRequest) { return unavailable; }
     virtual std::string end_input_balance(std::string_view,std::uint64_t,bool) { return "native balance is unavailable"; }
     virtual std::string decide_input_program(std::string_view,control_program::Decision) { return unavailable; }
     virtual std::string write_pad(std::string_view /*plugin*/, unsigned /*controller*/, std::optional<PadInput>) { return unavailable; }

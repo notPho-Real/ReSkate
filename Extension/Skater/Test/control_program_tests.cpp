@@ -16,6 +16,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
 #include "transfer_guide_cases.h"
+#include "surface_ride_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "Engine/Game/Skater/grab_lease.h"
 #include "Engine/Game/Skater/revert_input.h"
@@ -316,8 +317,23 @@ bool continues(std::uint64_t value,const NoBailSkater& owner,std::uint64_t episo
         episode==last_request.air_episode.number && air==last_request.air_episode &&
         lineage==last_request.generations;
 }
+unsigned finger_requests{},finger_reads{};
+int finger_flip{};
+bool finger_ready=true,finger_caught=true;
+// The game turns the board for some reads, then the hand has it again or not.
+bool fingerflip(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint8_t flip,
+        std::span<const StickStep> steps,std::uint64_t,bool) noexcept {
+    if(!available(value) || !holding || !selected || !finger_ready || steps.empty())return false;
+    ++finger_requests;finger_flip=flip;finger_reads=12;return true;
+}
 Control controls(std::uint64_t value,const NoBailSkater&,std::uint64_t,std::uint64_t) noexcept {
-    return available(value) && holding && selected?selected->control():Control{};
+    if(!available(value) || !holding || !selected)return {};
+    auto result=selected->control();
+    if(finger_reads) {
+        result.transition=true;
+        if(!--finger_reads && !finger_caught)holding=false;
+    }
+    return result;
 }
 }
 namespace {
@@ -8755,7 +8771,13 @@ void retired_rail_exit_cases() {
 #include "lost_press_cases.h"
 #include "push_grace_cases.h"
 #include "second_press_cases.h"
+#include "surface_ride_program_cases.h"
+#include "ground_motion_cases.h"
+#include "move_request_cases.h"
 int main(){
+    surface_ride_program_cases::run();
+    ground_motion_cases::run();
+    check(surface_ride_cases::run()==0,"a ride keeps every wheel off its wall and stands up before the ground");
     push_grace_cases::run([](bool ok,const char* what){check(ok,what);});
     overtaken_turn_cases();
     interrupted_landing_cases();
@@ -12848,5 +12870,6 @@ int main(){
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
     survey::cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
+    survey::move_cases();
     std::cout<<checks<<" production control program checks passed\n";
 }

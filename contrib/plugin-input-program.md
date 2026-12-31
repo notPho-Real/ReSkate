@@ -699,6 +699,54 @@ Grab release remains the original B release. Native action request receipts
 still do not prove a physical trick, support, combo continuation or score bank.
 
 
+## The game's own moves by name
+
+input.program_moves lists the moves this build can ask the game for, each with
+the place it starts from: grounded, or grab for a fingerflip or a body flip out of a held grab.
+input.program_flips lists every flip a rule may name. Both are absent on an
+older build. They need no permission to read.
+
+A rule names one with action="move" and move="boneless". It takes the four
+permissions of a claimed press. Plants and slides use context="grounded", a
+fingerflip or body flip context="airborne". The last step is the press of a
+captured button; for a body flip it may also be a direction, with the grab's
+button as modifier.
+When the move cannot start, the press goes to the held jump rule of that
+button, so a jump is never lost to it. A move on the ground may share its button
+with a held stick, which only turns a flight.
+
+program_move({move="boneless",control=8,sequence=press.sequence,
+valid_until=deadline}) starts one from a press the plugin judged itself. The
+press must be the latest of its button and unused, or already claimed by the
+same plugin. A body flip may name the press that holds its grab, however old.
+It returns nil and a reason when refused, and leaves the press.
+
+program_status().move holds name, phase, sequence and at. preparing: the
+controls are being given. entered: the game shows the move. ended: a slide that
+was entered is over. refused: the game did not do it, and the pad is given back.
+Only entered, or ended, proves the move.
+
+front_flip, back_flip, frontside_roll and backside_roll keep the grab and hold
+the left stick up, down, or down and to a side. The stick goes back to the
+player once the board has been upside down and is upright again, which is when
+the phase becomes entered: one request is one turn. If the board has not gone
+over within 900 ms, the grab is let go before that, or the flight ends, it is
+refused. No spin or pose is written.
+ While a plant or slide starts it has
+the whole pad; later presses wait as press_wait allows.
+
+The service gives controls and three gameplay options (front foot controls and
+No Comply), for as long as the move needs them. It writes no state, animation
+or launch. The player's own settings are never changed.
+
+## A second press for another flip
+
+A flip rule may add upgrade="shove_it_360" and upgrade_ms, at most 500. A second
+press of the same button within that time gives the second flip. The first press
+is kept back until then, or for half that time while it stays down, and any
+other button press ends the wait at once. It needs press_wait.air_ms of at least
+upgrade_ms.
+
 ## Original-input supported turns
 
 With input.write, skater.control, input and skater.read, a program may declare

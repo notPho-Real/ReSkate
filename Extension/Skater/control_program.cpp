@@ -3,6 +3,7 @@
 #include "ground_transfer.h"
 #include "grind_target.h"
 #include "landing_rollout.h"
+#include "ground_motion.h"
 #include "landing_redirect.h"
 #include "landing_lane.h"
 #include "control_observer.h"
@@ -10,6 +11,7 @@
 #include "native_flip.h"
 #include "native_grab.h"
 #include "native_held_flip.h"
+#include "native_moves.h"
 #include "trick_gestures.h"
 #include "skater_physics.h"
 #include "native_contacts.h"
@@ -141,7 +143,7 @@ Status progress{};
 std::atomic<bool> air_motion_pending{};
 AirMotionExecution air_motion{};
 PreparedMotionParameters prepared_parameters{};
-enum class MotionBoundary { velocity,preparation,rollout };
+enum class MotionBoundary { velocity,preparation,rollout,ground };
 bool rollout_available{},redirect_armed{},redirect_pitch_ready{};
 const char* redirect_status="inactive";
 landing_redirect::Brake redirect_brake{};
@@ -155,6 +157,7 @@ struct LipLT { AirMotionReceipt submitted{}; std::uint64_t y{}; };
 LipLT lip_lt{};
 std::atomic<std::uintptr_t> pitch_rig{};
 bool spin_used{};int spin_side{};std::uint64_t spin_since{}; // The held left stick of a guided flight.
+AirMotionReceipt ride_start{}; // The submitted ride that still steers, also while its successor is queued.
 std::atomic_bool pitch_guided{}; // Set before pitch_rig, read only beside it.
 AirMotionRequest pitch_request{};
 std::uint64_t pitch_step{};
@@ -2329,7 +2332,126 @@ bool pending_manual_hold(std::uint64_t now) noexcept {
         fresh_authorization(entry_intent.trusted_at,now) && RailEntryIntent::supported_y(captured_binding,now);
 }
 
+// One of the game's own moves, asked for by name: see Engine/Game/Skater/moves.h.
+struct MoveInput {
+    input::ControlToken control{};
+    std::uint64_t options_since{};
+    moves::PlantInput plant;
+    moves::SlideInput slide;
+    moves::BodyFlipInput turn;
+    std::uint64_t turn_flight{};
+    std::uint8_t left_trigger{},right_trigger{}; // The hands that hold the board through a body flip.
+    std::uint64_t finger_flight{}; // A fingerflip is the grab service's to finish.
+    bool active() const noexcept {return plant.active() || slide.active() || turn.active();}
+} move_input;
+void note_move(moves::Phase phase,std::uint64_t now) noexcept {
+    if(progress.move.phase==phase)return;
+    progress.move.phase=phase;progress.move.at=now;
+}
+void cancel_move(std::uint64_t now) noexcept {
+    if(!move_input.active() && !move_input.finger_flight)return;
+    if(move_input.plant.active())native_moves::release_options();
+    const bool sliding=move_input.slide.active() && move_input.slide.phase()==moves::Phase::entered;
+    move_input={};note_move(sliding?moves::Phase::ended:moves::Phase::refused,now);
+}
+const skater_actions::PreparedNativeGesture* fingerflip_gesture(int flip) noexcept {
+    if(program->gestures)for(const auto& recipe:program->gestures->prepared)
+        if(recipe.native_id==flip && !recipe.nollie && recipe.context==skater_actions::NativeGestureContext::ground)return &recipe;
+    return nullptr;
+}
+const char* start_move(const moves::Move& move,input::ControlToken control,std::uint64_t sequence,
+        const skater_control::Frame& current,std::uint64_t now) noexcept {
+    if(!current.valid)return "native action publication pending";
+    if(move_input.active() || move_input.finger_flight)return "another move is under way";
+    if(gesture_playback.busy() || pending_decision.active || repeat_input.live || rail.active() ||
+       pending_rail_launch.match || (balance && (balance->busy() || balance->support_turn_active())))
+        return "another trick has the controls";
+    const bool mirror=!(current.stance_and_push&game::build::v20260929::launches::stance_switch_mask);
+    MoveInput next;next.control=control;
+    if(move.kind==moves::Kind::fingerflip) {
+        const auto* gesture=fingerflip_gesture(move.flip);
+        if(!gesture || !grab_input.active || grab_input.released || !same_grab_flight(grab_input.origin,current))
+            return "a fingerflip starts from a held grab";
+        if(!grabs::fingerflip(grab_service,rider,grab_input.origin.airborne_episode,move.flip,gesture->air_steps,gesture_tick,mirror))
+            return "this grab cannot give a fingerflip now";
+        next.finger_flight=grab_input.origin.airborne_episode;
+    } else if(move.kind==moves::Kind::body_flip) {
+        if(!grab_input.active || grab_input.released || !same_grab_flight(grab_input.origin,current))
+            return "a body flip starts from a held grab";
+        if(!next.turn.start(move,mirror,now,native_moves::board_up(rider)))return "the board's angle is unknown or already over";
+        next.turn_flight=grab_input.origin.airborne_episode;
+    } else {
+        if(current.airborne || current.rail_family || current.state!=moves::riding_state || current.mode!=1 || !current.contacts ||
+           grab_input.active || reserved_turn.sequence || !actor::permits_gesture(session,rider))return "the skater is not riding freely";
+        if(move.kind==moves::Kind::slide) {
+            if(!next.slide.start(move,mirror,now))return "unsupported move";
+        } else {
+            if(!native_moves::available())return "the game's state for this move is not loaded";
+            if(!next.plant.start(move,now,native_moves::observe(rider,now,gesture_step)))return "the game is not ready for this move";
+            next.options_since=now+1;
+            (void)native_moves::hold_options(next.plant.options(),next.options_since,now);
+        }
+        push_until=0;push_delivered=false;push_transition={};
+    }
+    move_input=next;accepted_press=sequence;++progress.requests;
+    progress.move={move.id,moves::Phase::preparing,sequence,now};
+    return nullptr;
+}
+// Once a controller read, last: a move has the whole pad while it starts.
+void deliver_move(input::PadOutput& output) noexcept {
+    if(!move_input.active())return;
+    const auto now=physical_at;
+    if(balance && (balance->busy() || balance->support_turn_active())) {cancel_move(now);return;}
+    moves::Output out;
+    auto phase=moves::Phase::refused;
+    if(move_input.plant.active()) {
+        const bool read=native_moves::hold_options(move_input.plant.options(),move_input.options_since,now);
+        out=move_input.plant.poll(now,native_moves::observe(rider,now,gesture_step),read);
+        phase=move_input.plant.phase();
+        if(!out.owned)native_moves::release_options();
+    } else if(move_input.turn.active()) {
+        const bool same=captured_binding.valid && captured_binding.airborne && captured_binding.airborne_episode==move_input.turn_flight;
+        const bool held=grab_input.active && !grab_input.released;
+        if(held && (output.left_trigger || output.right_trigger)) {
+            move_input.left_trigger=output.left_trigger;move_input.right_trigger=output.right_trigger;
+        }
+        out=move_input.turn.poll(now,same,held,native_moves::board_up(rider));
+        note_move(move_input.turn.phase(),now);
+        if(!out.owned) {move_input={};return;}
+        // The grab goes on as it was. A shoulder can still turn a straight flip.
+        if(out.left_x)output.left_x=out.left_x;
+        output.left_y=out.left_y;
+        if(!held) {output.left_trigger=move_input.left_trigger;output.right_trigger=move_input.right_trigger;}
+        return;
+    } else {
+        const auto code=move_input.control.code;
+        const bool down=move_input.control.source==input::ControlSource::buttons && (captured.pad.buttons&(1u<<code));
+        const auto state=captured_binding.valid?captured_binding.state:moves::riding_state;
+        out=move_input.slide.poll(now,state,down);
+        phase=move_input.slide.phase();
+    }
+    note_move(phase,now);
+    if(!out.owned) {move_input={};return;}
+    output.buttons=static_cast<std::uint16_t>((output.buttons&0x0030u)|out.buttons);
+    output.left_trigger=out.left_trigger;output.right_trigger=out.right_trigger;
+    output.left_x=out.left_x;output.left_y=out.left_y;
+    output.right_x=0;output.right_y=out.right_y;
+}
+// The grab service answers for a fingerflip: it is done once the hand has the board again.
+void follow_fingerflip(const grabs::Control& native) noexcept {
+    if(!move_input.finger_flight || native.transition)return;
+    move_input={};
+    note_move(native.hands?moves::Phase::entered:moves::Phase::refused,physical_at);
+}
+// Two presses of one button for one flip. The first is kept back until a second
+// could not come any more, so the board never starts the wrong trick.
+struct DoubleTap {
+    std::uint64_t sequence{},at{};
+    input::ControlToken control{};
+    Action action{};
+} double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
+    cancel_move(physical_at);native_moves::tick(0,false);double_tap={};
     waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
@@ -2852,6 +2974,28 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
             if(std::find(definition.control_order.begin(),definition.control_order.end(),control)==definition.control_order.end())
                 return "rail input requires an observed original control";
         }
+        if(rule.action==Action::move) {
+            const auto* move=moves::find(rule.move);
+            const bool finger=move && move->kind==moves::Kind::fingerflip,air=move && moves::from_grab(move->kind);
+            const bool turns=move && move->kind==moves::Kind::body_flip;
+            if(!move || !rule.pattern.count || rule.pattern.count>input::SequenceProgram::maximum_steps || rule.after_release ||
+               rule.pattern.opposed_axis || rule.repeat_limit!=1 || rule.pattern.required_tags!=(air?1u:2u))return "invalid move rule";
+            const auto terminal=rule.pattern.steps[rule.pattern.count-1];
+            const bool thrown=turns && terminal.source==input::ControlSource::direction && terminal.edge==input::ControlEdge::press;
+            if(!thrown && (terminal.source!=input::ControlSource::buttons || terminal.edge!=input::ControlEdge::press ||
+               terminal.code<4 || terminal.code>15 || !(definition.capture_buttons&(1u<<terminal.code)) ||
+               std::find(definition.control_order.begin(),definition.control_order.end(),static_cast<unsigned>(terminal.code))==definition.control_order.end()))
+                return "a move requires a captured terminal button press";
+            if(air && definition.capture_triggers!=3)return "a move from a grab requires both native hand channels";
+            if(air)needs_grab=true;
+            if(finger)needs_gestures=true;
+        } else if(rule.move!=moves::Id::none)return "only a move rule names a move";
+        if(rule.upgrade) {
+            if(!flip_identity(rule.action) || !flip_identity(*rule.upgrade) || rule.repeat_limit!=1 || rule.pattern.count!=1 ||
+               rule.pattern.steps[0].source!=input::ControlSource::buttons || rule.pattern.steps[0].edge!=input::ControlEdge::press ||
+               !rule.upgrade_ms || rule.upgrade_ms>500 || !definition.press_wait || definition.press_wait->air_ms<rule.upgrade_ms)
+                return "a second press needs two flips, a short time and waiting presses";
+        } else if(rule.upgrade_ms)return "a second press needs its flip";
         if(!rule.repeat_limit || rule.repeat_limit>3 || rule.cancel_controls&~0x3ffffu ||
            (rule.repeat_limit==1 && rule.repeat_ms))return "invalid native repeat policy";
         if(rule.repeat_limit>1) {
@@ -2879,7 +3023,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         if(balance_action(rule.action) && (!definition.balance || !rule.pattern.opposed_axis ||
            (rule.pattern.required_tags!=1 && rule.pattern.required_tags!=2)))
             return "balance requires a declared policy and original opposing throws";
-        if(rule.action!=Action::grab && !rail_action(rule.action) && !flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
+        if(rule.action!=Action::grab && rule.action!=Action::move && !rail_action(rule.action) && !flip_identity(rule.action) && !held_action(rule.action) && !balance_action(rule.action) && !balance_turn(rule.action))
             return "unsupported native action";
         if(rule.after_release && (held_action(rule.action) || balance_action(rule.action) || balance_turn(rule.action) || (rule.pattern.required_tags!=2 && rule.pattern.required_tags!=4)))
             return "a released-pop follow-up requires an original ground or rail action";
@@ -2912,10 +3056,12 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         }
         if(rule.modifier) {
             const auto code=*rule.modifier;
-            if(!flip_identity(rule.action) || code<4 || code>15 || !(definition.capture_buttons&(1u<<code)) ||
-               rule.pattern.count!=1 || rule.pattern.steps[0].source!=input::ControlSource::buttons ||
+            const auto* turn=rule.action==Action::move?moves::find(rule.move):nullptr;
+            const bool thrown=turn && turn->kind==moves::Kind::body_flip && rule.pattern.count;
+            if((!flip_identity(rule.action) && rule.action!=Action::move) || code<4 || code>15 || !(definition.capture_buttons&(1u<<code)) ||
+               (!thrown && (rule.pattern.count!=1 || rule.pattern.steps[0].source!=input::ControlSource::buttons ||
                rule.pattern.steps[0].code==static_cast<std::int16_t>(code) ||
-               rule.pattern.steps[0].edge!=input::ControlEdge::press)
+               rule.pattern.steps[0].edge!=input::ControlEdge::press)))
                 return "a flip modifier requires a distinct captured button";
             rules[index].required_tags|=1u<<(18+code-4);
         }
@@ -2932,9 +3078,10 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
         if(stick.prepare_control && (!(definition.capture_buttons&(1u<<*stick.prepare_control)) ||
            std::find(definition.control_order.begin(),definition.control_order.end(),*stick.prepare_control)==definition.control_order.end()))
             return "held stick preparation requires a captured original button";
+        // A held stick turns a flight, so a move on the ground can share its button.
         for(const auto& rule:definition.rules)
             for(std::size_t i=0;i<rule.pattern.count;++i)
-                if(channel(rule.pattern.steps[i])==stick.control)
+                if(!(rule.action==Action::move && rule.pattern.required_tags==2) && channel(rule.pattern.steps[i])==stick.control)
                     return "a held stick source cannot also select another action";
     }
     const auto compiled=input::SequenceProgram::make(std::span(rules).first(definition.rules.size()));
@@ -3046,6 +3193,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     air_motion={};air_receipt={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
+    cancel_move(now);double_tap={};
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
@@ -3099,6 +3247,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     actor::tick(session,true); // Asset discovery stays on the client thread.
     if(grab_service)grabs::tick(grab_service,true);
     if(held_service)held::tick(held_service,rider.base,true);
+    native_moves::tick(rider.base,true);
     if(!actor::available(session))clear_locked("native action service became unavailable");
     else if(grab_service && !grabs::available(grab_service))clear_locked("native grab service became unavailable");
 }
@@ -3347,7 +3496,7 @@ bool handoff_pop(const AirMotionRequest& request,const skater_control::Frame& cu
     pending_decision={};
     return true;
 }
-enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach,guided_transfer };
+enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach,guided_transfer,rail_ride };
 // A rail rule already consumed this exact press. Only that same held
 // method may use a cleared horizontal approach, never an unrelated
 // motion or a second input claim. Repeat at the native writer.
@@ -3379,6 +3528,9 @@ bool owns_rail_approach(const AirMotionRequest& request,const skater_control::Fr
 const char* motion_authority_refusal(const Binding& expected,std::uint32_t cancel_controls,
         const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now,MotionCheck check,
         std::uint64_t landing_reservation=0) noexcept {
+    // As guided_transfer, by the very press with which the rail rule is still searching.
+    const bool own_rail=check==MotionCheck::rail_ride;
+    if(own_rail)check=MotionCheck::guided_transfer;
     if(!program || !program->definition.observe_motion || !current_locked())
         return "motion program ownership is unavailable";
     if(cancel_controls>0x3ffffu || !same_rider(transport,owner) ||
@@ -3394,7 +3546,7 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
        (check!=MotionCheck::pop_submission && gesture_owns_motion())))
         return "native gesture still owns motion";
     const bool carried=check==MotionCheck::guided_transfer && guided_grab(transport);
-    if((rail_input.active && check!=MotionCheck::rail_approach) ||
+    if((rail_input.active && check!=MotionCheck::rail_approach && !own_rail) ||
        (grab_input.active && check!=MotionCheck::post_grab_pitch && !carried))
         return "native grab or rail still owns motion";
     // A Manual thrown in a guided flight waits for the ground. Ending the
@@ -3421,19 +3573,26 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
         const NoBailSkater& owner,std::uint64_t now,MotionCheck check=MotionCheck::exclusive) noexcept {
     if(request.control>=18)return "invalid original motion control";
     if(now>=request.valid_until)return "original motion input expired";
-    const bool guided=request.control==17 && request.face.guide.on;
+    const bool ride=request.face.ride.on;
+    const bool guided=(request.control==17 && request.face.guide.on) || ride;
     if(!(guided && check==MotionCheck::guided_transfer?guided_air(current):
          velocity_air(current,request.control==17 && check==MotionCheck::exclusive)))return "native motion requires unselected flight";
-    const bool approach=program && program->definition.rail_entry &&
+    const bool approach=!ride && program && program->definition.rail_entry &&
         request.control==program->definition.rail_entry->control;
     if(approach && (check!=MotionCheck::exclusive || !owns_rail_approach(request,current,owner,now)))
         return "no held rail approach for this flight";
     auto conflicts=request.cancel_controls&~(1u<<request.control);
     if(approach && captured.controls.triggers==1)conflicts&=~(1u<<16);
     if(const auto why=motion_authority_refusal(request.binding,conflicts,
-            current,owner,now,approach?MotionCheck::rail_approach:check))return why;
+            current,owner,now,approach?MotionCheck::rail_approach:
+            ride && check==MotionCheck::guided_transfer && rail_input.active && rail_input.sequence==request.sequence?
+            MotionCheck::rail_ride:check))return why;
     const auto& original=presses.get(request.control);
-    if((!approach && original.owner!=1) || original.press.sequence!=request.sequence)
+    // The rail rule consumes its button's press before any wall is known. A ride may
+    // still use that one press, while nobody has claimed it. Queueing claims it.
+    const bool rail_press=ride && program && program->definition.rail_entry &&
+        request.control==program->definition.rail_entry->control && !original.owner;
+    if((!approach && !rail_press && original.owner!=1) || original.press.sequence!=request.sequence)
         return "original motion input claim changed";
     if(original.press.balance_episode || !original.press.origin.valid ||
        original.press.origin.rail_family ||
@@ -3448,14 +3607,14 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
        original.press.at-original.press.origin.sampled_at>150 ||
        now<original.press.at || request.valid_until<original.press.at ||
        request.valid_until-original.press.at>
-           (request.face.guide.on?transfer_guide::blocked_press_ms:std::uint64_t{150}))
+           (request.face.steered()?transfer_guide::blocked_press_ms:std::uint64_t{150}))
         return "original motion input has invalid observation timing";
     return nullptr;
 }
 bool air_motion_owner(const AirMotionRequest& request,const skater_control::Frame& current,
         const NoBailSkater& owner,std::uint64_t now) noexcept {
     return !air_motion_refusal(request,current,owner,now,
-        request.face.guide.on?MotionCheck::guided_transfer:MotionCheck::exclusive);
+        request.face.steered()?MotionCheck::guided_transfer:MotionCheck::exclusive);
 }
 }
 std::optional<MotionAuthority> motion_authority(const Binding& expected,
@@ -3503,7 +3662,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
         MotionBoundary boundary,std::uint64_t now) {
     // A guided start refused before any write may try a later step. Anything
     // else still spends its press on the first attempt.
-    const bool again=request.face.guide.on && request.sequence==last_air_motion_sequence &&
+    const bool again=request.face.steered() && request.sequence==last_air_motion_sequence &&
         air_receipt.sequence==request.sequence && air_receipt.state==AirMotionReceipt::State::refused &&
         transfer_guide::retryable(air_receipt.reason) && guided_tries<transfer_guide::longest_tries;
     if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
@@ -3517,11 +3676,12 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     // A guide steers from the live pose, under a flip or while the launch's own
     // pop still plays. It needs this flight and a checked wall, no launch profile.
-    const bool guided=request.face.guide.on && guided_air(observed.action);
+    const bool guided=request.face.steered() && guided_air(observed.action);
     const bool drop=boundary==MotionBoundary::velocity && gesture_owns_motion() && !guided &&
         request.control==17 && request.face.lip && request.redirect_clear;
     const auto check=(boundary==MotionBoundary::preparation || drop)?MotionCheck::pop_submission:
-        request.face.guide.on?MotionCheck::guided_transfer:MotionCheck::exclusive;
+        request.face.steered()?MotionCheck::guided_transfer:MotionCheck::exclusive;
+    const auto& ride=request.face.ride;
     if(const auto why=air_motion_refusal(request,observed.action,current_owner,now,check))return why;
     const PhysicsStep* source{};
     for(const auto& candidate:physics_history.events())
@@ -3533,7 +3693,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
         return "original motion observation is unavailable";
     const body_motion::Sample copied{source->motion.root_position,source->motion.velocity,
         source->seconds,source->frame.physics_step};
-    const bool rail_correction=definition.rail_entry && request.control==definition.rail_entry->control;
+    const bool rail_correction=!ride.on && definition.rail_entry && request.control==definition.rail_entry->control;
     if(rail_correction) {
         if(!source->frame.airborne_episode || source->frame.airborne_episode==rail_motion_episode)
             return "rail approach already used for this flight";
@@ -3553,6 +3713,9 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     const auto& guide=request.face.guide;
     if(guide.on && !(guide.valid() && boundary==MotionBoundary::velocity && request.control==17 &&
         request.face.lip && request.redirect_clear))return "guided transfer needs a verified lip";
+    if(ride.on && !(ride.valid() && !guide.on && boundary==MotionBoundary::velocity && request.control<16 &&
+        !request.face.lip && request.face.owner.value && request.face.shape.world &&
+        surface_ride::startable(request.face,copied.position)))return "a surface ride needs a verified wall beside the rider";
     // A zero-interval plan is tied to the exact pose that was swept.
     // Reject expiry before retiring a gesture. The writer checks again.
     if(boundary==MotionBoundary::velocity && request.limits.elapsed==0 &&
@@ -3566,7 +3729,15 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
             handoff_pop(request,observed.action,now,guided || drop);
         if(!retired && !guided)return "native gesture still owns motion";
     }
-    pitch_rig.store(0,std::memory_order_release);
+    // The caller picked the wall, so this press no longer searches for a rail.
+    if(ride.on) {
+        if(rail_input.active)cancel_rail();
+        const auto& press=presses.get(request.control);
+        if(!press.owner && !presses.claim(request.control,1,press.press.at,now,
+               [](std::span<const std::uint64_t>) noexcept {return true;}))return "original motion input claim changed";
+    }
+    // A jump off the wall takes over from the ride. Until its write the ride goes on.
+    if(!(ride.on && pitch_request.face.ride.on))pitch_rig.store(0,std::memory_order_release);
     air_motion={source->frame,copied,request};motion_boundary=boundary;rollout_available=false;
 #if defined(DINGOSDK_DEV_TOOLS)
     air_motion.source_rates=source->rates;
@@ -3613,6 +3784,51 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
     air_motion.request={binding,17,sequence,landing,now+landing_rollout::duration(normal),{},0,{},conflicts};
     air_motion.rollout.axis=normal;
     air_receipt={AirMotionReceipt::State::pending,sequence,now,observed.action,{}};
+    air_motion_pending.store(true,std::memory_order_release);
+    return {};
+}
+std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || request.control>=16 || !request.sequence || !request.step ||
+       request.sequence<=last_air_motion_sequence || air_motion_pending.load(std::memory_order_relaxed) ||
+       request.cancel_controls>0x3ffffu)return "no available owned motion request";
+    const auto& definition=program->definition;
+    if(std::find(definition.control_order.begin(),definition.control_order.end(),request.control)==definition.control_order.end() ||
+       !(definition.capture_buttons&(1u<<request.control)))return "motion input is not captured";
+    NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    const auto& current=observed.action;
+    if(!ground_motion::rolling(current))return "ground motion requires both trucks down";
+    if(now>=request.valid_until || request.valid_until-now>ground_motion::longest_wait)return "original motion input expired";
+    const auto& original=presses.get(request.control);
+    // As for a ride: the rail rule consumed this press, but nobody has used it.
+    const bool rail_press=definition.rail_entry && request.control==definition.rail_entry->control && !original.owner;
+    if((!rail_press && original.owner!=1) || original.press.sequence!=request.sequence || original.released)
+        return "original motion input claim changed";
+    if(original.press.balance_episode || !original.press.origin.valid || original.press.origin.owner!=current.owner ||
+       original.press.origin.owner_generation!=current.owner_generation || now<original.press.at ||
+       now-original.press.at>ground_motion::longest_press)return "original motion input has invalid observation timing";
+    if(const auto why=motion_authority_refusal(request.binding,request.cancel_controls&~(1u<<request.control),current,
+            current_owner,now,rail_input.active && rail_input.sequence==request.sequence?MotionCheck::rail_ride:
+            MotionCheck::exclusive))return why;
+    const PhysicsStep* source{};
+    for(const auto& candidate:physics_history.events())
+        if(candidate.frame.physics_step==request.step) {source=&candidate;break;}
+    if(!source || !source->motion.known || !source->motion.root_known || !ground_motion::rolling(source->frame) ||
+       !landing_rollout::same(source->frame,current) || now<source->at || now-source->at>ground_motion::longest_wait)
+        return "original motion observation is unavailable";
+    if(!ground_motion::allowed(request.velocity,source->motion.velocity))return "ground motion never adds speed";
+    if(rail_input.active)cancel_rail();
+    if(!original.owner && !presses.claim(request.control,1,original.press.at,now,
+           [](std::span<const std::uint64_t>) noexcept {return true;}))return "original motion input claim changed";
+    pitch_rig.store(0,std::memory_order_release);
+    rollout_available=false;motion_boundary=MotionBoundary::ground;
+    air_motion={};air_motion.frame=source->frame;air_motion.ground=true;
+    air_motion.request.binding=request.binding;air_motion.request.control=request.control;
+    air_motion.request.sequence=request.sequence;air_motion.request.step=request.step;
+    air_motion.request.valid_until=request.valid_until;air_motion.request.velocity=request.velocity;
+    air_motion.request.cancel_controls=request.cancel_controls&~(1u<<request.control);
+    last_air_motion_sequence=request.sequence;
+    air_receipt={AirMotionReceipt::State::pending,request.sequence,now,source->frame,{}};
     air_motion_pending.store(true,std::memory_order_release);
     return {};
 }
@@ -3807,6 +4023,28 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     std::lock_guard lock(mutex);
     if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core ||
        motion_boundary==MotionBoundary::preparation)return;
+    if(motion_boundary==MotionBoundary::ground) {
+        NoBailSkater observed_owner{};
+        const auto current=frame(now,observed_owner).action;
+        const auto rows=physics_history.events();
+        auto execution=air_motion;
+        air_motion_pending.store(false,std::memory_order_release);air_motion={};
+        air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;air_receipt.reason="ground changed";
+        const auto& request=execution.request;
+        if(!writer || now>=request.valid_until || rows.empty() || rows.back().frame!=current ||
+           !ground_motion::rolling(current) || !landing_rollout::same(execution.frame,current))return;
+        if(const auto why=motion_authority_refusal(request.binding,request.cancel_controls,current,observed_owner,now,
+                MotionCheck::exclusive)) {air_receipt.reason=why;return;}
+        const auto& latest=rows.back();
+        if(!latest.motion.known || !latest.motion.root_known || !ground_motion::allowed(request.velocity,latest.motion.velocity))return;
+        execution.frame=current;
+        execution.source={latest.motion.root_position,latest.motion.velocity,latest.seconds,current.physics_step};
+        std::array<float,3> result{};
+        air_receipt.reason=execution.refusal;
+        if(!writer(execution,result) || !landing_pitch::known(result))return;
+        air_receipt={AirMotionReceipt::State::submitted,request.sequence,now,current,result};
+        return;
+    }
     if(motion_boundary==MotionBoundary::rollout) {
         const auto& request=air_motion.request;
         NoBailSkater observed_owner{};
@@ -3852,7 +4090,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     else if(now>=pending.request.valid_until)rejected="deadline";
     else if(!air_motion_owner(pending.request,observed.action,owner,now))rejected="ownership";
     // A flip pressed with RT, or one that ends here, is no other flight.
-    else if(!(pending.request.face.guide.on?guided_air(observed.action) && same_transfer(pending.frame,observed.action):
+    else if(!(pending.request.face.steered()?guided_air(observed.action) && same_transfer(pending.frame,observed.action):
               same_air_motion(pending.frame,observed.action,pending.request.control==17)))rejected="flight_changed";
     // The first swept leg of a released deck Ollie is at incoming
     // velocity. The source-step callback precedes that leg, even when
@@ -3861,7 +4099,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     // At that callback require the original owner and all launch evidence
     // again. A missing interval, cancellation or expiry still fails closed.
     const auto& request=pending.request;
-    if(!rejected && !request.face.guide.on && request.control==17 && request.redirect_clear && request.face.lip &&
+    if(!rejected && !request.face.steered() && request.control==17 && request.redirect_clear && request.face.lip &&
        request.limits.velocity>.30f && request.limits.position<=.05f &&
        request.limits.elapsed>0 && pending.source.step==observed.action.physics_step)return;
     // One attempt only. Failure and partial native publication never rearm the
@@ -3908,6 +4146,16 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         AirMotionReceipt::State::submitted;
     air_receipt={delivery,pending.request.sequence,now,observed.action,applied};
     rollout_available=pending.request.control==17;
+    if(pending.request.face.ride.on) {
+        redirect_armed=lane_armed=false;redirect_status="ride";
+        pitch_prepared={};pitch_pending=false;pitch_request=pending.request;
+        pitch_request.face.gravity=pending.request.gravity;
+        pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
+        ride_start=air_receipt;spin_used=false;spin_side=0;
+        pitch_guided.store(true,std::memory_order_release);
+        pitch_rig.store(observed.action.owner.rig,std::memory_order_release);
+        return;
+    }
     if(pending.request.control==17 &&
        landing_pitch::approaching(pending.request.face,pending.source.position,applied,true)) {
         redirect_armed=authorized && !guided;
@@ -3970,9 +4218,12 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
        pitch_request.binding.owner.context!=context)return false;
     if(trace){trace->sequence=pitch_request.sequence;trace->redirect=redirect_status;}
     const auto retire=[] {pitch_rig.store(0,std::memory_order_release);return false;};
-    const bool guided=pitch_request.face.guide.on;
-    if(air_receipt.state!=AirMotionReceipt::State::submitted || air_receipt.sequence!=pitch_request.sequence ||
-       now<air_receipt.at || now-air_receipt.at>(guided?transfer_guide::longest_flight_ms:std::uint64_t{1500}) || air_motion_pending.load(std::memory_order_relaxed))
+    const bool ride=pitch_request.face.ride.on;
+    const bool guided=pitch_request.face.guide.on || ride;
+    const auto& submitted=ride?ride_start:air_receipt;
+    if(submitted.state!=AirMotionReceipt::State::submitted || submitted.sequence!=pitch_request.sequence ||
+       now<submitted.at || now-submitted.at>(guided?transfer_guide::longest_flight_ms:std::uint64_t{1500}) ||
+       (air_motion_pending.load(std::memory_order_relaxed) && !(ride && air_motion.request.face.ride.on)))
         return retire();
     NoBailSkater owner{};
     const auto observation=frame(now,owner);
@@ -3998,7 +4249,7 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
         // A flip turns the board under the rider and a grab holds it: under both
         // the rider still has to cross the lip and turn for the landing. Only
         // the launch's own pop is left to finish by itself.
-        if(!same_transfer(air_receipt.frame,current))return retire();
+        if(!same_transfer(submitted.frame,current))return retire();
         if(trace)trace->reason="trick";
         const float spin=guided_spin(now);
         if(spin!=0)spin_used=true;
@@ -4014,8 +4265,8 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
         if(current.physics_step<=pitch_step)return false;
         if(trace)trace->reason="publication_order";
         if(pass==PitchPass::prepare) {
-            if(current.physics_step<=pitch_prepared.physics_step ||
-               !writer(current,pitch_request.face,user))return false;
+            if(current.physics_step<=pitch_prepared.physics_step)return false;
+            if(!writer(current,pitch_request.face,user))return ride && trace && trace->finished?retire():false;
             pitch_prepared=current;pitch_pending=true;
             return true;
         }
@@ -4365,6 +4616,35 @@ std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,
     if(bail)balance->stop();else balance->putdown(observed.action,now);
     return {};
 }
+std::string request_move(std::string_view owner,MoveRequest request,std::uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(!program || plugin!=owner || !current_locked())return "no owned input program";
+    const auto* move=moves::find(request.move);
+    if(!move)return "unsupported move";
+    const auto refused=[&](const char* why) {
+        // One already under way keeps its own receipt.
+        if(!move_input.active() && !move_input.finger_flight)progress.move={move->id,moves::Phase::refused,request.sequence,now};
+        return std::string(why);
+    };
+    if(request.control<4 || request.control>15 || !request.sequence)return refused("a move needs an original button press");
+    const auto& press=presses.get(request.control);
+    if(press.press.sequence!=request.sequence)return refused("this is not the latest press of that button");
+    // A body flip can name the press that holds its grab, however old.
+    const bool holding=move->kind==moves::Kind::body_flip && grab_input.active && grab_input.sequence==request.sequence;
+    if(!holding && press.owner && press.owner!=1)return refused("this press is already used");
+    if(request.valid_until<=now || request.valid_until-now>input::SequenceProgram::maximum_window_ms || now<press.press.at ||
+       (!holding && now-press.press.at>input::SequenceProgram::maximum_window_ms))return refused("the press is too old");
+    NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
+    if(!same_rider(observed.binding,current_owner))return refused("native owner observation is unavailable");
+    if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms)return refused("the controller has not been read");
+    // The press is taken only for a move that can start, and given to nobody else.
+    if(const auto* why=start_move(*move,press.press.token,request.sequence,observed.action,now))return refused(why);
+    if(!holding && !press.owner && !presses.claim(request.control,1,press.press.at,now,
+        [&](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);})) {
+        cancel_move(now);return refused("this press is already used");
+    }
+    return {};
+}
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence) {
     std::lock_guard lock(mutex);
     if(action==Hold::balance_input) {
@@ -4398,7 +4678,7 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
        now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms ||
        (reserved_turn.sequence && now<reserved_turn.valid_until) ||
        push_conflict(captured.pad) || push_stick_released(captured.pad) ||
-       gesture_playback.busy() || pending_decision.active || !actor::permits_gesture(session,rider)) {
+       gesture_playback.busy() || pending_decision.active || move_input.active() || !actor::permits_gesture(session,rider)) {
         push_until=0;push_transition={};return "native push is not available";
     }
     // A previously correlated read can race a transition before the script
@@ -5083,6 +5363,7 @@ struct Attempt {
 };
 void act(const Poll& poll,const Attempt& attempt) noexcept;
 void remember_presses(const Poll& poll) noexcept;
+std::uint32_t press_tags(const Event& press,const skater_control::Frame& current) noexcept;
 bool pressed_under_jump(const Event& event) noexcept;
 void remember_pushed_jump(const Event& press) noexcept;
 void retry_presses(const Poll& poll) noexcept;
@@ -5464,6 +5745,35 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     retry_presses(poll);
 }
 namespace {
+// A move that could not start leaves its press to the jump on that button.
+void jump_instead(const Poll& poll,const Event& press,bool waiting) noexcept {
+    auto one=press;one.owners=0;
+    const std::array events{one};
+    const auto& current=poll.observed.action;
+    const auto match=program->rules.recognize(events,press.at,[&](std::uint64_t)->std::optional<std::uint32_t> {
+        return press_tags(press,current) | (press.balance_episode?8u:0u);
+    });
+    if(match && held_action(program->definition.rules[match.rule].action))
+        act(poll,{match,false,false,false,false,waiting?&press:nullptr});
+}
+// Held down for half the time it is one press. Let go sooner, another may follow.
+bool second_press_may_come(const Event& first,std::uint64_t window,std::uint64_t now) noexcept {
+    const auto& record=presses.get(channel(first.token));
+    if(record.press.sequence!=first.sequence)return false;
+    for(const auto& event:journal.events())
+        if(event.sequence>first.sequence && event.token.edge==input::ControlEdge::press &&
+           event.token.source!=input::ControlSource::direction)return false;
+    return now>=first.at && now-first.at<(record.released?window:window/2);
+}
+// A jump button pressed in a gap can still be the end of a move.
+input::SequenceProgram::Match<100> waiting_move(const Event& press,const skater_control::Frame& current) noexcept {
+    const auto match=program->rules.recognize(journal.events(),press.at,[&](std::uint64_t sequence)->std::optional<std::uint32_t> {
+        if(sequence!=press.sequence)return std::nullopt;
+        return press_tags(press,current);
+    },[](const Event& edge){return edge.projection;});
+    return match && program->definition.rules[match.rule].action==Action::move && match.footprint.count>1?match:
+        input::SequenceProgram::Match<100>{};
+}
 void act(const Poll& poll,const Attempt& attempt) noexcept {
     const auto& [observed,owner_now,raw,digital,now,supported,preceding_rail_input,preceding_rail_active]=poll;
     const auto& [match,rail_retry,balance_retry,grab_retry,mode_grab,waiting]=attempt;
@@ -5477,9 +5787,32 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
     const auto& current=observed.action;
     const auto& rule=program->definition.rules[match.rule];
     const auto action=rule.action;
+    // A move that is starting has the pad. Later presses keep their own time.
+    if(move_input.active())return;
+    if(action==Action::move) {
+        const auto* move=moves::find(rule.move);
+        if(!move || start_move(*move,original->token,terminal,current,now)) {
+            if(match.footprint.count>1)jump_instead(poll,*original,waiting!=nullptr);
+            return;
+        }
+        (void)journal.consume(std::span(match.footprint.events).first(match.footprint.count),2);
+        return;
+    }
     if((action==Action::grab || flip_identity(action)) && pressed_under_jump(*original)) {
         (void)journal.consume(std::span(match.footprint.events).first(match.footprint.count),2);
         return;
+    }
+    bool doubled{};
+    if(rule.upgrade) {
+        doubled=double_tap.sequence && double_tap.sequence<terminal && double_tap.sequence!=accepted_press &&
+            double_tap.control==original->token && double_tap.action==action && original->at-double_tap.at<=rule.upgrade_ms;
+        if(doubled) {
+            const std::array first{double_tap.sequence};
+            (void)journal.consume(first,2);
+        } else {
+            if(double_tap.sequence!=terminal)double_tap={terminal,original->at,original->token,action};
+            if(second_press_may_come(*original,rule.upgrade_ms,now))return;
+        }
     }
     // A direction begun on a live truck belongs to that episode. It must
     // not be recycled as standalone entry or deferred behind another turn.
@@ -5895,7 +6228,7 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
     // A ground-origin command retains its own pop identity after native
     // selection retirement. It never borrows a later flight or stance.
     const auto pop_id=release_air?progress.gesture.native_id:retired_air?retired_pop:current.flip_id;
-    const auto* identity=flip_identity(action);
+    const auto* identity=flip_identity(doubled?*rule.upgrade:action);
     if(!identity)return;
     const auto id=pop_id==16?identity->nollie:identity->ordinary;
     // By the time a guided flight starts the jump has left its launch, where an
@@ -6180,6 +6513,11 @@ void retry_presses(const Poll& poll) noexcept {
         if(!is_jump)press.retired_pop=retired_native_pop(current,poll.owner,poll.now);
         auto first=next->first;
         first.owners=0;
+        if(is_jump)if(const auto named=waiting_move(press,current)) {
+            act(poll,{named,false,false,false,false,&press});
+            if(accepted_press==press.sequence){settle();return;}
+            continue;
+        }
         const std::array both{first,press};
         // Its age is judged above. The rule's own window is for the first look.
         const auto match=program->rules.recognize(std::span(both).subspan(first.sequence?0:1),press.at,
@@ -6359,6 +6697,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
        (!grab_input.reentry || same_grab_contact(grab_input.origin,captured.origin)) &&
        !flight_button_conflict(grab_input.cancel_controls,grab_input.control,grab_input.sequence,grab_input.pressed_at,captured.origin)) {
         const auto native=grabs::controls(grab_service,rider,grab_input.origin.airborne_episode,gesture_tick);
+        follow_fingerflip(native);
         const auto controls=grabs::physical_control(native,
             !(captured.origin.stance_and_push&game::build::v20260929::launches::stance_switch_mask));
         if(controls.hands<=3 && (controls.hands || controls.selector())) {
@@ -6385,6 +6724,8 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
 #endif
     if(balance && balance_delivery.owns_stick)
         balance->delivered(captured.origin,physical_at,balance_delivery,output.right_x,output.right_y);
+    if(move_input.finger_flight && !grab_input.active)cancel_move(physical_at);
+    deliver_move(output);
     neutral_delivery.observe(physical_at,gesture_tick,captured.known && captured.origin.valid,
         output.right_x,output.right_y);
     return true;

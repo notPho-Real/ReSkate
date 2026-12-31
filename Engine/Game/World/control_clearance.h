@@ -16,6 +16,7 @@ struct Request {
     unsigned control{};
     std::vector<Ray> rays;
     std::optional<std::array<float,3>> landing{}; // Optional probe location only, never a supplied normal.
+    std::optional<std::array<float,3>> wall{}; // Horizontal way out of the wall at `landing`. Measured there, never trusted.
     bool require_lip{}; // No alternate trajectory when the terminal strips or measured face fail.
 };
 enum class State {unavailable,pending,clear,cancelled};

@@ -93,7 +93,10 @@ struct World {
     unsigned freeze_ms=0; // The whole game stops after these steps.
     std::set<unsigned> breaks; // A grab the script releases by step, for G4.
     std::function<input::PadOutput(unsigned)> pad;
-    std::function<void(cp::Definition&)> adjust; // Changes to the ordinary controls.
+    std::function<void(cp::Definition&)> tune; // More rules than arcade() has.
+    std::function<void(World&,unsigned,const input::PadOutput&)> moves; // What else the game does with a step's pad.
+    std::function<void(unsigned)> polled; // After each read, for what a plugin would ask then.
+    std::vector<int> ids; // The flips asked for.
     // Results
     std::vector<unsigned> jumps,flips,catches;
     std::vector<std::string> grabbed; // The grab asked for at each catch.
@@ -186,7 +189,7 @@ struct World {
         fixture::diagnostic_clock=1000;
         fixture::diagnostic_sample=sample(at(0));
         auto def=arcade();
-        if(adjust)adjust(def);
+        if(tune)tune(def);
         const auto why=cp::configure("survey",def,1000);
         if(!why.empty()) {
             std::cerr<<why<<'\n';
@@ -213,6 +216,7 @@ struct World {
             if(now==taken) {
                 // The game takes its stick once a step.
                 const auto p=at(row);
+                if(moves)moves(*this,row,out);
                 unsigned out_for=0;
                 while(at(row-out_for).state==701 && out_for<row)++out_for;
                 const bool rail=(p.state>=400 && p.state<500) || (p.state==701 && p.mode==1 && out_for<=runout),lifted=p.state==100 && !p.push && (p.trucks==0x4000 || p.trucks==0x8000) && leaned,ground=(p.state==100 && p.trucks==0xc000 && !p.push) || (lifted && crouch) || (lifted && out.right_y<=-30000);
@@ -292,6 +296,7 @@ struct World {
             out=p;
             cp::mask(0,out);
             sent[now-1000]=out;
+            if(polled)polled(now);
             if(drives && (out.buttons&0x4000u) && !(p.buttons&0x4000u) && !pushed_at) {
                 pushed_at=row+1+push_lag/period;
                 for(unsigned k=pushed_at;k<pushed_at+(push_lag>100?9:5);++k) {
@@ -306,6 +311,7 @@ struct World {
             if(fixture::requests!=seen_flips) {
                 seen_flips=fixture::requests;
                 flips.push_back(now-1000);
+                ids.push_back(fixture::selection);
                 flip_at=row;
                 flip_live=true;
                 fixture::gesture_permitted=false;

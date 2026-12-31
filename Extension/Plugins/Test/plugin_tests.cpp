@@ -1333,6 +1333,19 @@ struct FakeGame final : Game {
         if(request.operation==InputAirMotion::Operation::submit || request.operation==InputAirMotion::Operation::rollout)input_air_request=request;
         return input_air_result;
     }
+    unsigned input_ground_calls{};
+    std::optional<dingosdk::control_program::GroundMotionRequest> input_ground_request;
+    std::optional<dingosdk::control_program::AirMotionReceipt> input_ground_motion(std::string_view,std::uint64_t sequence,
+            std::optional<dingosdk::control_program::GroundMotionRequest> request,std::string& why) override {
+        ++input_ground_calls;
+        if(request)input_ground_request=request;
+        if(sequence==7){why="ground motion requires both trucks down";return std::nullopt;}
+        dingosdk::control_program::AirMotionReceipt receipt;
+        receipt.state=request?dingosdk::control_program::AirMotionReceipt::State::pending:
+            dingosdk::control_program::AirMotionReceipt::State::submitted;
+        receipt.sequence=sequence;receipt.at=50;
+        return receipt;
+    }
     unsigned input_contact_calls{};
     std::string input_contact_owner,input_contact_refusal;
     InputContactMotion input_contact_request{};
@@ -1349,6 +1362,12 @@ struct FakeGame final : Game {
     dingosdk::control_program::SupportTurnRequest input_turn_request{};
     std::string support_input_turn(std::string_view owner,dingosdk::control_program::SupportTurnRequest request) override {
         ++input_turn_calls;input_turn_owner=owner;input_turn_request=request;return {};
+    }
+    unsigned input_move_calls{};
+    std::string input_move_owner;
+    dingosdk::control_program::MoveRequest input_move_request{};
+    std::string move_input_program(std::string_view owner,dingosdk::control_program::MoveRequest request) override {
+        ++input_move_calls;input_move_owner=owner;input_move_request=request;return {};
     }
     unsigned input_endpoint_calls{};
     std::string input_endpoint_owner;
@@ -7818,6 +7837,35 @@ void plugins_query_owned_clearance() {
         environment.fake.input_clearance_request.landing==std::array<float,3>{1,2,3} &&
         environment.fake.input_clearance_request.rays.size()==72,
         "clearance keeps exact session/input identities and the whole footprint behind the sandbox");
+    {
+        // Beside a wall: a point and the level way out, instead of a landing.
+        const auto calls=environment.fake.input_clearance_calls;
+        const auto counted=environment.fake.input_clearance_budgets;
+        host.apply({script("wall_query",request+R"(
+            local function wall() local d=request();d.control=15;d.landing=nil;d.require_lip=nil;d.wall={point={1,2,3},out={.6,0,-.8}};return d end
+            for _,change in {
+                function(d) d.control=17 end,
+                function(d) d.landing={1,2,3} end,
+                function(d) d.require_lip=true end,
+                function(d) d.wall=true end,
+                function(d) d.wall.point=nil end,
+                function(d) d.wall.point={1,2} end,
+                function(d) d.wall.point[2]=0/0 end,
+                function(d) d.wall.out=nil end,
+                function(d) d.wall.out={.6,.1,-.8} end,
+                function(d) d.wall.out={.6,0,-.7} end,
+            } do
+                local d=wall();change(d);assert(not pcall(reskate.input.program_clearance,d))
+            end
+            assert(reskate.input.program_clearance(wall()).status=="pending")
+        )",permissions)});
+        running(host,"wall_query",environment);
+        const auto& asked=environment.fake.input_clearance_request;
+        check(environment.fake.input_clearance_calls==calls+1 && asked.control==15 && !asked.require_lip &&
+            asked.landing==std::array<float,3>{1,2,3} && asked.wall==std::array<float,3>{.6f,0,-.8f},
+            "a wall beside the rider keeps its point and its way out");
+        environment.fake.input_clearance_calls=calls;environment.fake.input_clearance_budgets=counted;
+    }
     const auto& budgets=environment.fake.input_clearance_budgets;
     check(budgets.size()==6 && budgets[0]==std::array<unsigned,2>{64,64} &&
         budgets[3]==std::array<unsigned,2>{16,16} && budgets[4]==std::array<unsigned,2>{0,0},
@@ -7862,6 +7910,41 @@ void plugins_query_owned_clearance() {
         )",permissions)});
         running(host,"bad_query",environment);
     }
+}
+void ground_motion_api(Host& host,TestEnvironment& environment) {
+    const std::string request=R"(
+        local function request()
+            return {operation="submit",session="1",epoch="2",control=15,sequence="9007199254740993",step="42",
+                valid_until=9007199254740991,velocity={-4,0,1.5},cancel_controls=0x37030}
+        end
+    )";
+    host.apply({script("ground_motion",request+R"(
+        for _,change in {
+            function(d) d.velocity={-4,.1,1} end,function(d) d.velocity={0/0,0,1} end,function(d) d.velocity={1,0} end,
+            function(d) d.control=16 end,function(d) d.sequence="0" end,function(d) d.step=nil end,
+            function(d) d.valid_until=1.5 end,function(d) d.operation="cancel" end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_ground_motion,d))
+        end
+        assert(reskate.input.program_ground_motion(request()).status=="pending")
+        assert(reskate.input.program_ground_motion({operation="poll",sequence="9007199254740993"}).status=="submitted")
+        local receipt,why=reskate.input.program_ground_motion({operation="poll",sequence="7"})
+        assert(not receipt and why=="ground motion requires both trucks down")
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"ground_motion",environment);
+    const auto& sent=environment.fake.input_ground_request;
+    check(environment.fake.input_ground_calls==3 && sent && sent->sequence==9007199254740993ull && sent->step==42 &&
+        sent->binding.session==1 && sent->binding.epoch==2 && sent->control==15 && sent->velocity[0]==-4 && sent->velocity[2]==1.5f &&
+        sent->cancel_controls==0x37030,"a ground turn arrives whole; a bad one never does");
+    for(const auto missing : {R"("skater.control","input","skater.read")",R"("input.write","input","skater.read")",
+            R"("input.write","skater.control","skater.read")",R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_ground",request+R"(
+            assert(not pcall(reskate.input.program_ground_motion,request()))
+            assert(not pcall(reskate.input.program_ground_motion,{operation="poll",sequence="1"}))
+        )",missing)});
+        running(host,"denied_ground",environment);
+    }
+    check(environment.fake.input_ground_calls==3,"no ground turn without its permissions");
 }
 void plugins_request_owned_air_motion() {
     TestEnvironment environment;
@@ -7928,6 +8011,37 @@ void plugins_request_owned_air_motion() {
             "guided flight carries its bounded tuning");
         environment.fake.input_air_calls=calls;
     }
+    {
+        // A ride along a wall: its own tuning, never beside a guided transfer.
+        const auto calls=environment.fake.input_air_calls;
+        host.apply({script("ride_motion",request+R"(
+            assert(reskate.input.surface_rides==true)
+            local function ride() return {lever=.7,gap=.16,lean=1.4,rate=6.5,length=9,floor=-12.5,ms=1500} end
+            for _,change in {
+                function(d) d.ride=true end,
+                function(d) d.ride.gap=.05 end,
+                function(d) d.ride.lean=2 end,
+                function(d) d.ride.length=41 end,
+                function(d) d.ride.floor=0/0 end,
+                function(d) d.ride.floor=nil end,
+                function(d) d.ride.ms=20 end,
+                function(d) d.ride.ms=3001 end,
+                function(d) d.ride.leave=1 end,
+                function(d) d.gravity=0 end,
+                function(d) d.guide={lever=.7,gap=.12,settle=.12,rate=6.5} end,
+            } do
+                local d=request();d.ride=ride();change(d);assert(not pcall(reskate.input.program_air_motion,d))
+            end
+            local d=request();d.ride=ride();d.ride.leave=true
+            assert(reskate.input.program_air_motion(d).status=="pending")
+        )",permissions)});
+        running(host,"ride_motion",environment);
+        const auto& ride=environment.fake.input_air_request.ride;
+        check(environment.fake.input_air_calls==calls+1 && ride.on && ride.leave && ride.lever==.7f && ride.gap==.16f &&
+            ride.lean==1.4f && ride.rate==6.5f && ride.length==9 && ride.floor==-12.5f && ride.ms==1500 &&
+            !environment.fake.input_air_request.guide.on,"a ride carries its bounded tuning; a bad one never reaches the runtime");
+        environment.fake.input_air_calls=calls;
+    }
     for(const auto missing : {R"("skater.control","input","skater.read","world.raycast","world.physics.observe")",
             R"("input.write","input","skater.read","world.raycast","world.physics.observe")",
             R"("input.write","skater.control","skater.read","world.raycast","world.physics.observe")",
@@ -7943,6 +8057,7 @@ void plugins_request_owned_air_motion() {
         running(host,"denied_motion",environment);
     }
     check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
+    ground_motion_api(host,environment);
     host.apply({script("landing_motion",R"(
         local function rollout()
             return {operation="rollout",ticket="9007199254740993",step="9007199254740995",normal={0,.8,-.6}}
@@ -8113,6 +8228,97 @@ void plugins_request_owned_contact_motion() {
         assert(value==nil and why=="native gesture still owns motion")
     )",permissions)});running(host,"contact_refusal",environment);
 
+}
+// On the heap: a host with its game is too large for a stack frame.
+struct MoveWorld {
+    TestEnvironment environment;
+    Host host{environment,Side::client};
+};
+void plugins_name_the_games_own_moves() {
+    const auto world=std::make_unique<MoveWorld>();
+    auto& [environment,host]=*world;
+    const std::string request=R"(
+        local function request()
+            return {move="boneless",control=8,sequence="9007199254740993",valid_until=1234}
+        end
+    )";
+    host.apply({script("move_owner",request+R"(
+        local input=reskate.input
+        assert(input.program_moves.boneless=="grounded" and input.program_moves.bs_fingerflip=="grab" and not input.program_moves.wallride)
+        assert(input.program_flips.heelflip_360 and input.program_flips.kickflip and not input.program_flips.darkslide)
+        assert(not pcall(function() input.program_moves.wallride="grounded" end))
+        assert(input.program_move(request()))
+        for _,change in {
+            function(d) d.move="wallride" end,
+            function(d) d.move=nil end,
+            function(d) d.control=3 end,
+            function(d) d.control=16 end,
+            function(d) d.sequence=1 end,
+            function(d) d.sequence="0" end,
+            function(d) d.valid_until=0 end,
+            function(d) d.valid_until=0/0 end,
+            function(d) d.valid_until="1234" end,
+        } do
+            local d=request();change(d);assert(not pcall(input.program_move,d))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"move_owner",environment);
+    const auto& asked=environment.fake.input_move_request;
+    check(environment.fake.input_move_calls==1 && environment.fake.input_move_owner=="move_owner" && asked.control==8 &&
+        asked.move==dingosdk::moves::Id::boneless && asked.sequence==9007199254740993ULL && asked.valid_until==1234,
+        "a named move reaches the game with its exact press");
+    for(const auto permissions:{R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_move",request+"assert(not pcall(reskate.input.program_move,request()))",permissions)});
+        running(host,"denied_move",environment);
+    }
+    check(environment.fake.input_move_calls==1,"a plugin without all four permissions cannot start a move");
+}
+void plugins_declare_moves_and_second_presses() {
+    const std::string definition=R"(
+        local d={controller=0,gates={positive_x=13057,negative_x=12800,positive_y=12800,negative_y=13057,trigger=31},
+            capture_buttons=0x5200,capture_axes=0,control_order={12,14,9},direction_order={8,2,4,6,7,9,1,3},
+            air_sticks={{control=9,x=31783,y=0}},
+            press_wait={air_ms=300},
+            rules={{action="pop_shove_it",upgrade="shove_it_360",upgrade_ms=150,context="airborne",window_ms=300,priority=1,
+                steps={{source="button",code=14,edge="press"}}},
+            {action="move",move="no_comply",context="grounded",window_ms=300,priority=0,
+                steps={{source="direction",code=8,edge="press"},{source="button",code=12,edge="press"}}},
+            {action="move",move="powerslide_frontside",context="grounded",window_ms=300,priority=0,
+                steps={{source="direction",code=2,edge="press"},{source="button",code=9,edge="press"}}},
+            {action="move",move="front_flip",context="airborne",modifier=14,window_ms=300,priority=0,
+                steps={{source="direction",code=8,edge="press"}}}}}
+    )";
+    const auto world=std::make_unique<MoveWorld>();
+    auto& [environment,host]=*world;
+    host.apply({script("move_rules",definition+R"(
+        assert(reskate.input.program(d))
+        for _,change in {
+            function() d.rules[2].move="wallride" end,
+            function() d.rules[2].move=nil end,
+            function() d.rules[3].context="airborne" end,
+            function() d.rules[1].upgrade="grab" end,
+            function() d.rules[1].upgrade_ms=nil end,
+            function() d.press_wait=nil end,
+        } do
+            local slide,move,upgrade,ms,wait=d.rules[3].context,d.rules[2].move,d.rules[1].upgrade,d.rules[1].upgrade_ms,d.press_wait
+            change();assert(not pcall(reskate.input.program,d))
+            d.rules[3].context,d.rules[2].move,d.rules[1].upgrade,d.rules[1].upgrade_ms,d.press_wait=slide,move,upgrade,ms,wait
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"move_rules",environment);
+    const auto& program=environment.fake.input_program;
+    check(program && program->rules.size()==4 && program->rules[0].upgrade==dingosdk::control_program::Action::shove_it_360 &&
+        program->rules[0].upgrade_ms==150 && program->rules[1].move==dingosdk::moves::Id::no_comply &&
+        program->rules[2].move==dingosdk::moves::Id::powerslide_frontside && program->air_sticks.size()==1 &&
+        program->rules[3].move==dingosdk::moves::Id::front_flip && program->rules[3].modifier==14u,
+        "a second press and a move keep their typed meaning");
+    const auto refused=std::make_unique<MoveWorld>();
+    auto& [denied,other]=*refused;
+    other.apply({script("denied_rules",definition+"assert(not pcall(reskate.input.program,d))",R"("input.write","skater.control")")});
+    running(other,"denied_rules",denied);
+    check(!denied.fake.input_program,"a move rule needs input and skater.read as well");
 }
 void plugins_request_owned_support_turns() {
     TestEnvironment environment;
@@ -8380,7 +8586,8 @@ void plugins_compile_bounded_input_programs() {
             dingosdk::control_program::Action::impossible,dingosdk::control_program::Action::pop_shove_it,
             dingosdk::control_program::Action::hardflip,dingosdk::control_program::Action::inward_heelflip,
             dingosdk::control_program::Action::varial_kickflip,dingosdk::control_program::Action::varial_heelflip,
-            dingosdk::control_program::Action::flip_360}) {
+            dingosdk::control_program::Action::flip_360,dingosdk::control_program::Action::heelflip_360,
+            dingosdk::control_program::Action::fs_shove_it,dingosdk::control_program::Action::front_foot_impossible}) {
         // Each generated package has the helper's same fingerprint. A fresh
         // host exercises each script instead of correctly retaining the first.
         TestEnvironment flip_environment;
@@ -12516,6 +12723,8 @@ int main() {
         run(plugins_renew_owned_native_holds);
         run(plugins_lease_supported_input_reservations);
         run(plugins_lease_supported_resistance);
+        run(plugins_name_the_games_own_moves);
+        run(plugins_declare_moves_and_second_presses);
         run(plugins_request_owned_support_turns);
         run(plugins_query_owned_clearance);
         run(plugins_request_owned_air_motion);

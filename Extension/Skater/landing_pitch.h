@@ -23,6 +23,24 @@ struct Guide {
     }
     bool operator==(const Guide&) const = default;
 };
+// A ride along a wall while airborne: how the rider hangs beside it, and the
+// limits at which the game gets the rider back. It grants no geometry either.
+struct Ride {
+    bool on{};
+    float lever{.70f};  // As in Guide.
+    float gap{.16f};    // Board centre to the wall while riding.
+    float lean{1.40f};  // Radians from upright.
+    float rate{6.5f};   // Radians per second.
+    float length{};     // Metres of measured wall ahead of the start.
+    float floor{};      // Height of the ground below the ride.
+    unsigned ms{};      // Longest ride.
+    bool leave{};       // Go straight back to the game's own pose: a jump off the wall.
+    bool valid() const noexcept {
+        return lever>=.3f && lever<=1.2f && gap>=.08f && gap<=.5f && lean>=.3f && lean<=1.5708f && rate>=2 && rate<=9 &&
+            length>=0 && length<=40 && std::isfinite(floor) && std::abs(floor)<=100000 && ms>=50 && ms<=3000;
+    }
+    bool operator==(const Ride&) const = default;
+};
 struct Face {
     Vec point{},normal{};
     surface_probe::Shape shape{};
@@ -31,6 +49,8 @@ struct Face {
     bool stall{}; // Derived from the native rail flip and its release history.
     float gravity{9.81f}; // Bound once from the submitted arc on the native side.
     Guide guide{};
+    Ride ride{};
+    bool steered() const noexcept {return guide.on || ride.on;}
     bool operator==(const Face&) const = default;
 };
 inline float horizontal(const Vec& v) noexcept {return std::hypot(v[0],v[2]);}
@@ -127,7 +147,7 @@ struct PreviousDrive {
     bool follows(const skater_control::Frame& current,std::uint64_t input,
             const Face& destination,const Matrix& published,const Matrix& measured) const noexcept {
         using namespace game::orientation_target;
-        return input && sequence==input && face.lip && destination==face &&
+        return input && sequence==input && (face.lip || face.ride.on) && destination==face &&
             frame.valid && frame.owner.valid() && current.valid && current.owner==frame.owner &&
             frame.owner_generation && current.owner_generation==frame.owner_generation &&
             frame.state==201 && current.state==201 && frame.airborne && current.airborne &&

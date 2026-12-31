@@ -1,11 +1,18 @@
 #include "launches.h"
+#include "native_moves.h"
 #include "client_source_spawn_internal.h"
 #include "no_bail.h"
 #include "push_grace.h"
 #include "Engine/Core/Log/logging.h"
+#include "Engine/Game/Abi/native_data.h"
+#include "Engine/Game/Build/20260929/arcade_footplant.h"
+#include "Engine/Game/Build/20260929/flip_transition.h"
+#include "Engine/Game/Input/gameplay_options.h"
+#include "Engine/Game/Skater/native_assets.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/launches.h"
+#include "Engine/Game/Build/20260929/skater_body.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Engine/Game/Skater/push_grace.h"
 #include "Extension/Trainer/trainer_jump.h"
@@ -404,5 +411,166 @@ Status status() noexcept {
 void release(std::string_view owner) {
     (void)ask(owner, Kind::pushes, false);
     (void)ask(owner, Kind::hold, false);
+}
+}
+
+// What the skater's hands and feet are doing, for the moves asked for by name.
+namespace dingosdk::native_moves {
+namespace {
+namespace contract = game::build::v20260929::arcade_footplant;
+struct Asset {
+    const char* name;
+    contract::Guid guid;
+    std::uintptr_t object{};
+};
+constexpr const char* option_owner = "native-moves";
+constexpr std::array<const char*, 3> option_names{"egf_invertxaonboard", "egf_frontbackfoot", "nocomply"};
+struct Control {
+    std::atomic<bool> permitted{}, ready{};
+    std::atomic<std::uintptr_t> image{};
+    std::uint64_t retry_at{}; // client thread
+    std::mutex mutex;         // the assets
+    std::array<Asset, 6> assets{{{"Animation/Dingo/Bool.GP.CanNoComply", contract::can_no_comply},
+                                 {"Animation/Dingo/Bool.Anim.Is.NoComply", contract::no_comply},
+                                 {"Animation/Dingo/Bool.Intent.Boneless", contract::boneless},
+                                 {"Animation/Dingo/Bool.Intent.LeftHandGrab", contract::left},
+                                 {"Animation/Dingo/Bool.Intent.RightHandGrab", contract::right},
+                                 {"Animation/Dingo/EnumGS.GrabType", contract::family}}};
+};
+Control& control() {
+    static auto* value = new Control; // process lifetime, as above
+    return *value;
+}
+std::uintptr_t pointer(std::uintptr_t at) noexcept {
+    std::uintptr_t value{};
+    return memory::peek(at, value) ? value : 0;
+}
+bool guid_is(std::uintptr_t object, const contract::Guid& expected) noexcept {
+    contract::Guid actual{};
+    return object >= 0x10000 + contract::asset_guid_prefix && memory::peek(object - contract::asset_guid_prefix, actual) && actual == expected;
+}
+std::uintptr_t block_for(const NoBailSkater& skater, std::uintptr_t image) noexcept {
+    const auto collection = pointer(skater.entity + contract::collection);
+    std::uint8_t count{};
+    if (!collection || pointer(collection + contract::collection_owner) != skater.entity ||
+        !memory::peek(collection + contract::collection_count, count) || count > 128)
+        return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto component = pointer(collection + contract::components + i * contract::component_stride);
+        if (!component || pointer(component) != image + contract::component_type) continue;
+        const auto block = pointer(pointer(pointer(component + contract::animatable) + contract::holder) + contract::state_block);
+        return pointer(block) == image + contract::block_type ? block : 0;
+    }
+    return 0;
+}
+template<class T>
+bool state(std::uintptr_t block, const Asset& asset, T& value) noexcept {
+    std::uint32_t handle{}, valid{};
+    if (!guid_is(asset.object, asset.guid) || !memory::peek(asset.object + contract::handle, handle) || !(handle >> 24) || (handle & 4095) >= 16)
+        return false;
+    const auto page = pointer(block + contract::pages + 8 * static_cast<std::uintptr_t>(handle & 4095));
+    const auto offset = (handle >> 12) & 2047;
+    return page && memory::peek(page + contract::valid_words + 4 * static_cast<std::uintptr_t>(offset >> 5), valid) && (valid & (1u << (offset & 31))) &&
+           memory::peek(page + offset, value);
+}
+bool flag(std::uintptr_t block, const Asset& asset) noexcept {
+    std::uint8_t value{};
+    return state(block, asset, value) && value == 1;
+}
+} // namespace
+
+void tick(std::uintptr_t image, bool permitted) noexcept {
+    auto& c = control();
+    c.permitted.store(permitted, std::memory_order_release);
+    if (!permitted || !image) return;
+    c.image.store(image, std::memory_order_release);
+    std::lock_guard lock(c.mutex);
+    // A new map can put another asset at the same address.
+    if (c.ready.load(std::memory_order_acquire)) {
+        if (skater_control::native_assets_current(std::span{c.assets}, guid_is)) return;
+        c.ready.store(false, std::memory_order_release);
+    }
+    const auto now = GetTickCount64();
+    const auto find = game::native_data().find_asset;
+    if (now < c.retry_at || !find) return;
+    c.retry_at = now + 1000;
+    bool complete = true;
+    for (auto& asset : c.assets) {
+        if (guid_is(asset.object, asset.guid)) continue;
+        asset.object = 0;
+        for (std::uint16_t domain = 0; domain < 0xbbf && !asset.object; ++domain) {
+            if (!pointer(image + game::build::v20260929::flip_transition::domain_owners + 8 * static_cast<std::uintptr_t>(domain))) continue;
+            const auto object = find(domain, asset.name);
+            if (guid_is(object, asset.guid)) asset.object = object;
+        }
+        complete = complete && asset.object;
+    }
+    c.ready.store(complete, std::memory_order_release);
+}
+bool available() noexcept {
+    auto& c = control();
+    return c.permitted.load(std::memory_order_acquire) && c.ready.load(std::memory_order_acquire);
+}
+moves::PlantObservation observe(const NoBailSkater& owner, std::uint64_t now, std::uint64_t step) noexcept {
+    moves::PlantObservation seen;
+    NoBailSkater current{};
+    if (!available() || !no_bail_skater(current) || current != owner) return seen;
+    auto& c = control();
+    std::lock_guard lock(c.mutex);
+    const auto block = block_for(owner, c.image.load(std::memory_order_acquire));
+    std::uint32_t physics{};
+    if (!block || !memory::peek(owner.context + contract::physics_state, physics)) return seen;
+    seen.can_no_comply = flag(block, c.assets[0]);
+    seen.no_comply = flag(block, c.assets[1]);
+    seen.boneless = flag(block, c.assets[2]);
+    seen.left_hand = flag(block, c.assets[3]);
+    seen.right_hand = flag(block, c.assets[4]);
+    if (!state(block, c.assets[5], seen.grab)) seen.grab = 0;
+    // The same skater and state as before the reads, or they may be of two moments.
+    std::uint32_t after{};
+    if (!no_bail_skater(current) || current != owner || !memory::peek(owner.context + contract::physics_state, after) || after != physics) return {};
+    seen.state = physics;
+    seen.at = now;
+    seen.step = step;
+    seen.valid = true;
+    return seen;
+}
+bool hold_options(const std::array<bool, 3>& values, std::uint64_t since, std::uint64_t now) noexcept {
+    try {
+        auto& options = input::gameplay_options();
+        bool read = true;
+        for (std::size_t i = 0; i < option_names.size(); ++i) {
+            if (!options.hold(option_owner, option_names[i], values[i], now).empty()) return false;
+            const auto sample = options.sampled(option_names[i], since, now);
+            read = read && sample && *sample == values[i];
+        }
+        return read;
+    } catch (...) {
+        return false;
+    }
+}
+void release_options() noexcept {
+    try {
+        input::gameplay_options().release(option_owner);
+    } catch (...) {
+    }
+}
+// The board's root body: the second row of its matrix is its up axis.
+std::optional<float> board_up(const NoBailSkater& owner) noexcept {
+    namespace layout = addr::skater_state;
+    NoBailSkater current{};
+    std::uint32_t count{};
+    std::array<float, 3> up{};
+    if (!no_bail_skater(current) || current != owner) return std::nullopt;
+    const auto physics = pointer(pointer(owner.core + layout::board_holder_offset) + layout::board_physics_offset);
+    if (!physics || pointer(physics) != owner.base + layout::board_physics_vtable) return std::nullopt;
+    const auto bodies = pointer(physics + layout::physics_bodies_offset);
+    const auto body = bodies + layout::board_root_body * layout::physics_body_size;
+    if (!bodies || !memory::peek(bodies, count) || count != layout::board_body_count || pointer(body + layout::body_owner_offset) != physics ||
+        !memory::peek(body + addr::skater_body::body_transform_offset + 16, up))
+        return std::nullopt;
+    const float length = up[0] * up[0] + up[1] * up[1] + up[2] * up[2];
+    if (!(length > .9f && length < 1.1f)) return std::nullopt;
+    return up[1];
 }
 }

@@ -11,7 +11,7 @@ struct Result {
 inline Result play(const std::vector<Hold>& held,const Timing& time,unsigned limit,bool with_rule=true) {
     World w;
     w.time=time;
-    w.adjust=[&](cp::Definition& d) {
+    w.tune=[&](cp::Definition& d) {
         d.double_press_ms=limit;
         if(!with_rule)return;
         auto again=*std::find_if(d.rules.begin(),d.rules.end(),[](const cp::Rule& r) {

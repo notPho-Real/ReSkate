@@ -578,6 +578,17 @@ void generic_patch_checks() {
         if(fault==12)probe.deadline=f.time;
         check(!probe.prepare(true,44,tail),"a truncated lip sweep cannot become ordinary flight");
         check(probe.prepare(false,30,tail) && !probe.outward,"ordinary landing still accepts a short sweep");
+        if(fault<3) {
+            // A caller beside the wall names the way out. The measurement is the same.
+            auto beside=probe;
+            check(!beside.beside({x,.1f,z}) && !beside.beside({.5f*x,0,.5f*z}) && !beside.outward,"a wall needs a level unit direction");
+            check(beside.beside({x,0,z}) && beside.waiting(),"a named wall waits for its measurement");
+            body_query::Budget casts{63u};
+            unsigned one=1;
+            beside.sample(api,c,casts,one);
+            check(beside.lip()==(fault<2) && !one,"a named wall is measured, never trusted");
+            f.calls=f.pops=f.frees=0;
+        }
         const bool prepared=probe.prepare(true,45,tail);
         check(prepared==(fault<3 || fault>6),"requested lip requires all three ordered terminal strips");
         if(fault>=3 && fault<=6) {

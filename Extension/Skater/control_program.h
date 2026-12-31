@@ -1,6 +1,7 @@
 #pragma once
 #include "landing_pitch.h"
 #include "transfer_guide.h"
+#include "surface_ride.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "skater_physics.h"
 #endif
@@ -9,7 +10,8 @@
 #include "Engine/Game/Input/event_journal.h"
 #include "Engine/Game/Input/sequence_program.h"
 #include "Engine/Game/Skater/action_delivery.h"
-#include "Engine/Game/Skater/flip_catalog.h"
+#include "Engine/Game/Skater/more_flips.h"
+#include "Engine/Game/Skater/moves.h"
 #include "Engine/Game/Skater/balance_execution.h"
 #include "Engine/Game/Skater/native_control_state.h"
 #include "Engine/Game/Skater/contact_sample.h"
@@ -24,20 +26,33 @@
 #include <vector>
 
 namespace dingosdk::control_program {
-enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail, flip_360 };
+enum class Action : std::uint8_t { kickflip, heelflip, ollie, nollie, select_held, balance_rear, balance_front, balance_turn_frontside, balance_turn_backside, impossible, pop_shove_it, hardflip, inward_heelflip, varial_kickflip, varial_heelflip, grab, rail_align, rail_nose, rail_tail, flip_360,
+    fs_shove_it, shove_it_360, fs_shove_it_360, heelflip_360, hardflip_360, inward_heelflip_360, front_foot_impossible, move };
 constexpr const skater_actions::flips::Identity* flip_identity(Action action) noexcept {
     switch(action) {
-    case Action::kickflip:return skater_actions::flips::find("kickflip");
-    case Action::heelflip:return skater_actions::flips::find("heelflip");
-    case Action::impossible:return skater_actions::flips::find("impossible");
-    case Action::pop_shove_it:return skater_actions::flips::find("pop_shove_it");
-    case Action::hardflip:return skater_actions::flips::find("hardflip");
-    case Action::inward_heelflip:return skater_actions::flips::find("inward_heelflip");
-    case Action::flip_360:return skater_actions::flips::find("flip_360");
-    case Action::varial_kickflip:return skater_actions::flips::find("varial_kickflip");
-    case Action::varial_heelflip:return skater_actions::flips::find("varial_heelflip");
+    case Action::kickflip:return skater_actions::flips::find_any("kickflip");
+    case Action::heelflip:return skater_actions::flips::find_any("heelflip");
+    case Action::impossible:return skater_actions::flips::find_any("impossible");
+    case Action::pop_shove_it:return skater_actions::flips::find_any("pop_shove_it");
+    case Action::hardflip:return skater_actions::flips::find_any("hardflip");
+    case Action::inward_heelflip:return skater_actions::flips::find_any("inward_heelflip");
+    case Action::flip_360:return skater_actions::flips::find_any("flip_360");
+    case Action::fs_shove_it:return skater_actions::flips::find_any("fs_shove_it");
+    case Action::shove_it_360:return skater_actions::flips::find_any("shove_it_360");
+    case Action::fs_shove_it_360:return skater_actions::flips::find_any("fs_shove_it_360");
+    case Action::heelflip_360:return skater_actions::flips::find_any("heelflip_360");
+    case Action::hardflip_360:return skater_actions::flips::find_any("hardflip_360");
+    case Action::inward_heelflip_360:return skater_actions::flips::find_any("inward_heelflip_360");
+    case Action::front_foot_impossible:return skater_actions::flips::find_any("front_foot_impossible");
+    case Action::varial_kickflip:return skater_actions::flips::find_any("varial_kickflip");
+    case Action::varial_heelflip:return skater_actions::flips::find_any("varial_heelflip");
     default:return nullptr;
     }
+}
+constexpr std::optional<Action> flip_action(std::string_view name) noexcept {
+    for(unsigned i=0;i<=static_cast<unsigned>(Action::move);++i)
+        if(const auto* identity=flip_identity(static_cast<Action>(i));identity && identity->name==name)return static_cast<Action>(i);
+    return std::nullopt;
 }
 struct Rule {
     input::SequenceProgram::Rule pattern{};
@@ -51,6 +66,11 @@ struct Rule {
     unsigned repeat_limit{1}; // Caller-declared native rotation target, at most three.
     std::uint64_t repeat_ms{}; // Original extra-press interval; never an actor timeout.
     bool pressed_again{}; // Only for the second press of its button within double_press_ms, in one flight.
+    moves::Id move{}; // For Action::move, one of the game's own moves.
+    // A second press of this rule's button within upgrade_ms gives this flip
+    // instead. The first press is kept back for that long, or half if held.
+    std::optional<Action> upgrade;
+    std::uint64_t upgrade_ms{};
 };
 // Bounded held native left-stick output. The caller chooses the physical
 // channel, values and preparation policy; native owner/flight admission stays
@@ -160,6 +180,12 @@ struct TurnJournal {
 };
 // Drain only on the client side. A teardown record owns no input state.
 TurnJournal drain_turn_journal() noexcept;
+// The last move asked for by name. Entered means that the game shows it.
+struct MoveReceipt {
+    moves::Id move{};
+    moves::Phase phase{};
+    std::uint64_t sequence{},at{};
+};
 struct Status {
     bool enabled{};
     std::uint64_t session{}, samples{}, matches{}, requests{}, last_sequence{}, last_input_at{};
@@ -170,6 +196,7 @@ struct Status {
     GestureDelivery gesture{}; // Input delivery only, never native trick completion.
     bool walk_controls{};
     TurnSuccessor successor{};
+    MoveReceipt move{};
 };
 struct Capture {
     bool known{};
@@ -292,6 +319,14 @@ struct SupportTurnRequest {
 // The plugin supplies contextual eligibility and its deadline;
 // this service independently checks support, native ownership and conflicts.
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now);
+// Starts one of the game's own moves from an original press that nothing has
+// claimed. A refusal leaves the press as it was.
+struct MoveRequest {
+    moves::Id move{};
+    unsigned control{};
+    std::uint64_t sequence{},valid_until{};
+};
+std::string request_move(std::string_view owner,MoveRequest request,std::uint64_t now);
 enum class Hold : std::uint8_t { push, balance, balance_input };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
@@ -397,6 +432,7 @@ struct PitchTrace {
     bool spun{};  // It turned at some point of this flight, a flip included.
     bool flip{};  // A flip is playing: it turns the board on top of the guide.
     bool grab{};  // The grab button is down and the hand is on the board.
+    bool finished{}; // The writer has given the flight back to the game.
 };
 bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
@@ -446,12 +482,22 @@ struct Rollout {
 };
 std::string queue_rollout(std::string_view owner,const Binding& binding,std::uint64_t sequence,
     std::uint64_t landing,const std::array<float,3>& normal,std::uint64_t now);
+// A turn of the horizontal velocity with both trucks down (ground_motion.h).
+struct GroundMotionRequest {
+    Binding binding{};
+    unsigned control{};
+    std::uint64_t sequence{},step{},valid_until{};
+    std::array<float,3> velocity{}; // Level, and never faster than the board rolls.
+    std::uint32_t cancel_controls{};
+};
+std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now);
 struct AirMotionExecution {
     skater_control::Frame frame{};
     body_motion::Sample source{};
     AirMotionRequest request{};
     Rollout rollout{};
     bool redirect{},redirect_brake{};
+    bool ground{}; // A level turn of the rolling board.
     bool released_ollie{}; // Set only by the native static-deck launch witness.
     float redirect_spent{};
     // Only the fixed synchronous native writer may set a static refusal.

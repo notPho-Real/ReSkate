@@ -65,6 +65,16 @@ struct LandingProbe {
         if(count>=45)corridor(tail);
         return !require_lip || outward.has_value();
     }
+    // A caller beside a wall names the way out of it instead of terminal strips.
+    // It selects the one measurement's direction only, as they do.
+    bool beside(const surface_probe::Vec& way) noexcept {
+        outward.reset();
+        const float length=std::hypot(way[0],way[2]);
+        if(!hint || !surface_probe::finite(*hint) || !surface_probe::finite(way) || !(std::abs(way[1])<.001f) ||
+           !(std::abs(length-1)<.01f))return false;
+        outward=surface_probe::Vec{way[0]/length,0,way[2]/length};
+        return true;
+    }
     // The motion's own checks still hold an unguided move to a steeper wall.
     bool lip() const noexcept {return outward && face.world_owner.value && face.normal[1]<landing_pitch::greatest_lean;}
     void sample(const Api& api,const Context& context,body_query::Budget& budget,unsigned& rays) noexcept {

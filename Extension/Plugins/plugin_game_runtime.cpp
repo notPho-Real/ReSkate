@@ -1593,18 +1593,20 @@ public:
                press->sequence!=request.sequence || press->current.physics_step!=request.step ||
                press->current.owner!=binding->owner || press->current.owner_generation!=binding->owner_generation ||
                request.valid_until<press->at || request.valid_until-press->at>
-                   // Geometry grants no motion. Only a guided start may use the longer window.
-                   (request.control==17?transfer_guide::blocked_press_ms:std::uint64_t{150}))return result;
+                   // Geometry grants no motion. Only a guided start or a ride may use the longer window.
+                   (request.control==17 || request.wall?transfer_guide::blocked_press_ms:std::uint64_t{150}))return result;
             ClearanceState next;
             next.plugin=plugin;next.binding=*binding;next.frame=press->current;
             next.control=request.control;next.sequence=request.sequence;next.deadline=request.valid_until;
             next.count=static_cast<unsigned>(request.rays.size());
-            if(request.control==17)next.landing={request.landing,request.valid_until};
+            if(request.control==17 || request.wall)next.landing={request.landing,request.valid_until};
             std::array<surface_probe::Segment,control_clearance::maximum_rays> rays{};
             for(unsigned i=0;i<next.count;++i)rays[i]={request.rays[i].from,request.rays[i].to};
             if(next.count>=45)
                 for(unsigned i=0;i<3;++i)next.tail[i]=rays[next.count-3+i];
-            if(!next.landing.prepare(request.require_lip,next.count,next.tail))return result;
+            if(!(request.wall?next.landing.beside(*request.wall):
+                 next.landing.prepare(request.require_lip,next.count,next.tail)))return result;
+            next.wall=request.wall.has_value();
             if(!local_surface_scope::begin_clearance(next.frame,next.batch,
                     std::span<const surface_probe::Segment>{rays.data(),next.count},next.deadline))return result;
             next.ticket=++next_clearance_;
@@ -1626,7 +1628,7 @@ public:
         // Once for each press: name what refused a guided path. The plugin's own
         // rays skip categories that this sweep counts, so it cannot tell.
         const auto explain=[&](const char* stage,const char* reason,const surface_probe::Vec& at,const surface_probe::Vec& normal) noexcept {
-            if(query.control!=17 || explained_clearance_==query.sequence)return;
+            if((query.control!=17 && !query.wall) || explained_clearance_==query.sequence)return;
             explained_clearance_=query.sequence;
             try {
                 logging::log(logging::Level::info,logging::Channel::skater,
@@ -1708,12 +1710,18 @@ public:
             query.frame.physics_step,query.deadline,request.velocity,request.gravity,
             request.limits,request.cancel_controls};
         const auto& face=query.landing.face;
-        control_program::landing_redirect::receive(native,
+        if(request.ride.on!=query.wall)return std::nullopt;
+        if(request.ride.on) {
+            // The game's own measured wall, never the caller's.
+            if(!query.landing.lip())return std::nullopt;
+            native.face={face.point,face.normal,face.body,face.world_owner};
+            native.face.gravity=request.gravity;native.face.ride=request.ride;
+        } else control_program::landing_redirect::receive(native,
             {face.point,face.normal,face.body,face.world_owner,query.landing.lip()},request.guide,query.tail);
         // The terminal strips are an explicit request for a checked lip.
         // A spent ray budget or missing/changed wall must not silently
         // downgrade this motion to a free outward launch.
-        if(query.landing.outward && !(native.face.lip && native.redirect_clear)) {
+        if(!request.ride.on && query.landing.outward && !(native.face.lip && native.redirect_clear)) {
             if(request.guide.on)
                 logging::log(logging::Level::info,logging::Channel::skater,
                     "ARCADE TRANSFER REFUSED: sequence={} step={} reason=wall lip={} corridor={} lean={}.",
@@ -1721,13 +1729,34 @@ public:
             return std::nullopt;
         }
         if(const auto why=control_program::queue_air_motion(plugin,native,GetTickCount64());!why.empty()) {
-            if(request.guide.on)
+            if(request.guide.on || request.ride.on)
                 logging::log(logging::Level::info,logging::Channel::skater,
                     "ARCADE TRANSFER REFUSED: sequence={} step={} reason={}.",query.sequence,query.frame.physics_step,why);
             return std::nullopt;
         }
         motion_receipt_=MotionReceipt{std::string(plugin),query.binding,query.ticket,query.sequence};
         return control_program::air_motion_receipt(plugin);
+    }
+    std::optional<control_program::AirMotionReceipt> input_ground_motion(std::string_view plugin,std::uint64_t sequence,
+            std::optional<control_program::GroundMotionRequest> request,std::string& why) override {
+        why.clear();
+        const auto now=GetTickCount64();
+        if(!input_allowed())why="gameplay input is unavailable";
+        else why=boost_refusal();
+        if(!why.empty()){control_program::cancel_air_motion(plugin,now,sequence);return std::nullopt;}
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding){why="ground motion program binding is unavailable";return std::nullopt;}
+        if(request) {
+            if(request->binding.session!=binding->session || request->binding.epoch!=binding->epoch) {
+                why="ground motion belongs to another program";return std::nullopt;
+            }
+            request->binding=*binding;
+            why=control_program::queue_ground_motion(plugin,*request,now);
+            if(!why.empty())return std::nullopt;
+        }
+        const auto receipt=control_program::air_motion_receipt(plugin);
+        if(!receipt || receipt->sequence!=sequence){why="ground motion receipt is gone";return std::nullopt;}
+        return receipt;
     }
     void cancel_contact_motion(std::string_view plugin) noexcept {
         if(contact_clip_ && contact_clip_->plugin==plugin)
@@ -1787,6 +1816,11 @@ public:
         if(!input_allowed())return "the game does not have gameplay input";
         if(auto why=boost_refusal();!why.empty())return why;
         return control_program::support_turn(owner,request,GetTickCount64());
+    }
+    std::string move_input_program(std::string_view owner,control_program::MoveRequest request) override {
+        if(!input_allowed())return "the game does not have gameplay input";
+        if(auto why=boost_refusal();!why.empty())return why;
+        return control_program::request_move(owner,request,GetTickCount64());
     }
     std::string end_input_balance(std::string_view owner,std::uint64_t sequence,bool bail) override {
         if(!input_allowed())return "the game does not have gameplay input";
@@ -3357,6 +3391,7 @@ private:
         std::array<surface_probe::Segment,3> tail{};
         std::uint64_t ticket{},sequence{},deadline{};
         unsigned control{},count{};
+        bool wall{}; // Beside a wall the caller named, for a surface ride.
     };
     struct MotionReceipt {
         std::string plugin;
