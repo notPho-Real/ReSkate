@@ -53,5 +53,37 @@ inline void hand_leaves_in_time() {
             check(!Lease::lands_soon(odd),"no landing is known from this");
     }
 }
-inline void run() {hand_leaves_in_time();}
+// The hand alone was not enough (AC411, twelve more drops, DLL 940). In each of
+// them the game still had the foot off the board in the last step before the
+// landing, and six fell. None of the seventeen drops of both runs with the foot
+// back did. The way back starts about 80 ms after B and takes 27 ticks of its
+// clip, so he has to be quicker when the landing is near.
+struct Late {float lands_in;bool fell;};
+inline constexpr Late lates[]{
+    {.506f,false},{.506f,false},{.482f,false},{.490f,true},{.495f,true},{.495f,true},
+    {.397f,false},{.411f,false},{.410f,false},{.427f,true},{.427f,true},{.441f,true}};
+// Seconds from the release until the foot is back, stepped as the game steps the clip.
+inline float foot_back(float rate,float frame) {
+    float at=.08f,tick=0;
+    while(tick<27) {tick+=Lease::foot_ticks(tick,frame*60,rate);at+=frame;}
+    return at;
+}
+inline void foot_returns_in_time() {
+    for(const float frame:{1/60.f,1/30.f}) {
+        for(const auto& late:lates) {
+            check(foot_back(1,frame)>late.lands_in-.05f,"at its own speed the foot is still out");
+            const float rate=Lease::foot_rate(late.lands_in);
+            check(late.lands_in-foot_back(rate,frame)>=.15f,"let go in time: the foot is back before he lands");
+            check(rate>1 && rate<=Lease::fastest_foot,"quicker, within the limit");
+        }
+    }
+    check(Lease::foot_rate(.89f)==1,"with time left it keeps the game's speed");
+    check(Lease::foot_rate(1.5f)==1,"far from the ground: as before");
+    for(const float odd:{0.f,-1.f,std::numeric_limits<float>::quiet_NaN()})
+        check(Lease::foot_rate(odd)==1,"no landing known: as before");
+    check(Lease::foot_rate({})==1,"no landing read: as before");
+    check(Lease::foot_rate(.05f)==Lease::fastest_foot,"never faster than the limit");
+    check(Lease::foot_ticks(31,2,4)==2,"once the foot is back the clip has its own speed again");
+}
+inline void run() {hand_leaves_in_time();foot_returns_in_time();}
 }

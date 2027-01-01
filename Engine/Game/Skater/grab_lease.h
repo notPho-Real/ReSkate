@@ -81,6 +81,21 @@ public:
     static bool lands_soon(std::optional<float> seconds) noexcept {
         return seconds && std::isfinite(*seconds) && *seconds>0 && *seconds<catch_seconds;
     }
+    // The hand going does not end the grab: the game first plays the foot's way
+    // back, and lands him with one foot if that is still on. It starts about
+    // 80 ms after the release and has the foot back at tick 27, 0.45 s. Near a
+    // landing that part of the clip runs faster, to leave him 0.2 s with both
+    // feet down.
+    static constexpr float fastest_foot=4,foot_back_tick=28;
+    static float foot_rate(std::optional<float> seconds) noexcept {
+        if(!lands_soon(seconds))return 1;
+        const float time=*seconds-.08f-.2f;
+        if(time*fastest_foot<=.45f)return fastest_foot;
+        return (time>=.45f)?1.f:.45f/time;
+    }
+    static float foot_ticks(float at,float ticks,float rate) noexcept {
+        return rate>1 && at<foot_back_tick?ticks*rate:ticks;
+    }
     bool request(const Profile* p,std::uint64_t now,bool held,bool full_exit=false) noexcept {
         if (!p) return false;
         // A new family cannot reuse an entry chooser already owned by the

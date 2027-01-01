@@ -132,6 +132,9 @@ struct ExitObservation {
     std::int32_t footer{};
     unsigned reports{};
     bool entered{},initialized{};
+    // Above 1 when he let go near a landing: how much faster the foot comes back.
+    float rate{1};
+    bool foot_back{},grab_over{};
 } exit_observation;
 std::atomic<bool> observing_exit{};
 std::uint64_t serial{},retry_at{};
@@ -515,10 +518,35 @@ void observe_footer_release(std::uint64_t now) noexcept {
     const auto landing=session.lease.awaits_footer()?seconds_to_land():std::nullopt;
     session.lease.observe_footer(now,observed.known(),
         observed.air_known && observed.air,observed.exit_known && observed.exit,landing);
-    if(landing && Lease::lands_soon(landing) && !session.lease.selected())
+    if(landing && Lease::lands_soon(landing) && !session.lease.selected()) {
+        if(exit_observation.serial==session.serial)exit_observation.rate=Lease::foot_rate(landing);
         logging::log(logging::Level::info,logging::Channel::skater,
-            "ARCADE NATIVE GRAB LET GO EARLY: ms={} serial={} footer={} lands_in={:.3f} foot_still_out={}.",
-            now,session.serial,selected->one_footer,*landing,observed.active());
+            "ARCADE NATIVE GRAB LET GO EARLY: ms={} serial={} footer={} lands_in={:.3f} foot_still_out={} foot_rate={:.2f}.",
+            now,session.serial,selected->one_footer,*landing,observed.active(),exit_observation.rate);
+    }
+}
+// After an early release nothing else reads the grab any more. Two lines say
+// when the foot is back and when the game's grab is over, to hold against the landing.
+void observe_foot_return() noexcept {
+    auto& e=exit_observation;
+    if(e.rate<=1 || !e.initialized || e.grab_over)return;
+    const auto flag=[&](unsigned index,bool& value) {
+        const auto at=address_at(e.block,index);
+        return at && read(at,value);
+    };
+    bool air{},grabbing{};
+    if(!e.foot_back && flag(15u,air) && !air) {
+        e.foot_back=true;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE NATIVE GRAB FOOT BACK: ms={} serial={} footer={} foot_rate={:.2f}.",
+            GetTickCount64(),e.serial,e.footer,e.rate);
+    }
+    if(flag(4u,grabbing) && !grabbing) {
+        e.grab_over=true;
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE NATIVE GRAB OVER: ms={} serial={} footer={} foot_back={}.",
+            GetTickCount64(),e.serial,e.footer,e.foot_back);
+    }
 }
 int actor_index(std::uintptr_t actor) noexcept {
     const auto asset=pointer(actor+contract::actor_asset);
@@ -664,17 +692,19 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
 }
 static_assert(std::is_same_v<decltype(&initialize),contract::Initialize>);
 std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,std::uintptr_t context) {
-    std::array<Evaluation,3> observed{};
-    for(std::size_t i=0;i<observers.size();++i)observed[i]=observers[i].before(actor,context,delta);
     std::uint64_t exit_serial{};float exit_before{};
     if(observing_exit.load() && std::isfinite(delta) && delta>0) {
         std::lock_guard lock(mutex);
         if(exit_observation.entered && exit_observation.initialized &&
             exit_observation.actor==actor && exit_actor_is(actor) && exit_current() &&
             pointer(context+actor_contract::evaluation_view)==exit_observation.block+actor_contract::state_view &&
-            read(actor+actor_contract::actor_time,exit_before) && std::isfinite(exit_before))
+            read(actor+actor_contract::actor_time,exit_before) && std::isfinite(exit_before)) {
             exit_serial=exit_observation.serial;
+            delta=Lease::foot_ticks(exit_before,delta,exit_observation.rate);
+        }
     }
+    std::array<Evaluation,3> observed{};
+    for(std::size_t i=0;i<observers.size();++i)observed[i]=observers[i].before(actor,context,delta);
     std::uint64_t occurrence{};int index=-1;float before{};
     if (active.load() && std::isfinite(delta) && delta>0) {
         std::lock_guard lock(mutex);
@@ -785,6 +815,7 @@ static void maintain(bool gameplay) noexcept {
     if(observing_exit.load()) {
         std::lock_guard lock(mutex);
         if(!exit_current()) {exit_observation={};observing_exit.store(false);}
+        else observe_foot_return();
     }
 }
 static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool held,bool permitted,
