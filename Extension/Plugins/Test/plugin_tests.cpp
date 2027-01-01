@@ -7,6 +7,7 @@
 #include "Extension/Plugins/plugin_listing.h"
 #include "Extension/Objects/placement_geometry.h"
 #include "Extension/Plugins/plugin_manifest.h"
+#include "Extension/Plugins/plugin_offline_tuning.h"
 #include "Extension/Plugins/plugin_server_scope.h"
 #include "Extension/Plugins/plugin_session_feed.h"
 #include "Extension/Plugins/plugin_wire.h"
@@ -9808,6 +9809,95 @@ void plugins_carry_and_take_a_step_in_the_camera_cycle() {
 }
 
 // Reading a skater's joints, and the physics tuning read and set.
+// The trainer's side of a plugin's values, as far as holding and letting go goes.
+struct HeldValues {
+    std::map<std::string, std::string, std::less<>> tuned;
+    std::string preset_of;
+    bool ready = true;
+    std::string tune(std::string_view plugin, std::string_view id, std::optional<double> value) {
+        if (!ready) return "not read yet";
+        if (value) tuned.insert_or_assign(std::string(id), std::string(plugin));
+        else if (const auto held = tuned.find(id); held != tuned.end() && held->second == plugin) tuned.erase(held);
+        return {};
+    }
+    std::string preset(std::string_view plugin, std::string_view, OfflineTuning::Values values) {
+        if (!preset_of.empty() && preset_of != plugin) return "held by another";
+        preset_of = values ? std::string(plugin) : std::string{};
+        return {};
+    }
+};
+std::string ascii_lower_of(std::string text) {
+    for (auto& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text;
+}
+void the_landing_limit_is_changed_only_offline() {
+    const std::string limit = "physicswipeout.maxspeedlandingonboard", other = "physicsmode.jumpmaxheight";
+    check(tuned_only_offline("PhysicsWipeout.MaxSpeedLandingOnBoard") && !tuned_only_offline(limit + "x") &&
+          !tuned_only_offline(other) && !tuned_only_offline(""), "only the limits, in any case");
+    OfflineTuning offline;
+    HeldValues trainer;
+    // On their own: as ever.
+    check(offline.tune(trainer, false, "drops", limit, 1000).empty() && trainer.tuned.contains(limit), "offline it is set");
+    offline.tick(trainer, false);
+    check(trainer.tuned.contains(limit), "offline it stays");
+    // A session begins with it held: let go at once, and again if that failed.
+    check(offline.tune(trainer, false, "jumps", other, 2).empty(), "another value");
+    trainer.ready = false;
+    offline.tick(trainer, true);
+    check(trainer.tuned.contains(limit), "the trainer was not ready");
+    trainer.ready = true;
+    offline.tick(trainer, true);
+    check(!trainer.tuned.contains(limit) && trainer.tuned.contains(other), "a session lets go of the limit alone");
+    // Asked during one.
+    check(offline.tune(trainer, true, "drops", limit, 1000) == offline_tuning_reason && !trainer.tuned.contains(limit), "refused in a session");
+    check(offline.tune(trainer, true, "drops", "PhysicsWipeout.MaxSpeedLandingOnBoard", 1000) == offline_tuning_reason, "however it is spelled");
+    check(offline.tune(trainer, true, "drops", limit, std::nullopt).empty(), "letting go is always allowed");
+    check(offline.tune(trainer, true, "jumps", other, 3).empty(), "other values as before");
+    // The three fall speeds are kept out the same way, each by itself, whoever holds it.
+    const std::array<std::string, 3> falls{"wipeoutfallspeed.lowmaxspeed_ground", "wipeoutfallspeed.normalmaxspeed_ground",
+                                           "WipeoutFallSpeed.HighMaxSpeed_Ground"};
+    for (const auto& fall : falls) {
+        check(offline.tune(trainer, true, "drops", fall, 1000) == offline_tuning_reason, "a fall speed is refused in a session");
+        check(offline.tune(trainer, false, fall == falls[1] ? "jumps" : "drops", ascii_lower_of(fall), 1000).empty(), "and set offline");
+    }
+    check(trainer.tuned.size() == 4, "all three beside the other value");
+    offline.tick(trainer, true);
+    check(trainer.tuned.size() == 1 && trainer.tuned.contains(other), "a session lets go of all three");
+    // The check for bad landings: off is refused and let go of, on is not.
+    const std::string landing = "physicsmode.wipeoutcheckforbadlanding";
+    check(offline.tune(trainer, true, "drops", "PhysicsMode.WipeoutCheckForBadLanding", 0) == offline_tuning_reason, "not switched off in a session");
+    check(offline.tune(trainer, true, "drops", landing, 1).empty() && trainer.tuned.contains(landing), "switched on it may be");
+    offline.tick(trainer, true);
+    check(trainer.tuned.contains(landing), "and stays on");
+    check(offline.tune(trainer, false, "drops", landing, 0).empty(), "offline it is switched off");
+    offline.tick(trainer, false);
+    check(trainer.tuned.contains(landing), "and stays off");
+    offline.tick(trainer, true);
+    check(!trainer.tuned.contains(landing) && trainer.tuned.contains(other), "a session puts the player's own back");
+    const OfflineTuning::Values forgiving{{{landing, 0.0}, {other, 2.0}}}, strict{{{landing, 1.0}, {other, 2.0}}};
+    check(!offline.preset(trainer, true, "drops", "Hard To Bail", forgiving).empty() && trainer.preset_of.empty(), "nor by a preset");
+    check(offline.preset(trainer, false, "drops", "Hard To Bail", forgiving).empty(), "offline the preset holds");
+    offline.tick(trainer, true);
+    check(trainer.preset_of.empty(), "a session lets go of that preset");
+    check(offline.preset(trainer, true, "drops", "Strict", strict).empty() && trainer.preset_of == "drops", "a preset that keeps it on is no help");
+    check(offline.preset(trainer, true, "drops", {}, std::nullopt).empty() && trainer.preset_of.empty(), "let go of by hand");
+    // The same by a preset.
+    const OfflineTuning::Values soft{{{limit, 20.0}, {other, 2.0}}}, high{{{other, 2.0}}};
+    check(!offline.preset(trainer, true, "drops", "Soft", soft).empty() && trainer.preset_of.empty(), "a preset with it is refused in a session");
+    check(offline.preset(trainer, true, "drops", "High", high).empty() && trainer.preset_of == "drops", "one without it is not");
+    offline.tick(trainer, true);
+    check(trainer.preset_of == "drops", "and stays");
+    check(offline.preset(trainer, false, "drops", "Soft", soft).empty(), "offline it holds");
+    check(!offline.preset(trainer, false, "jumps", "High", high).empty(), "another plugin's is refused and changes nothing");
+    offline.tick(trainer, true);
+    check(trainer.preset_of.empty(), "a session lets go of it");
+    // A plugin that stopped is not let go of for a second time.
+    check(offline.tune(trainer, false, "drops", limit, 1000).empty(), "held again");
+    offline.release("drops");
+    offline.tick(trainer, true);
+    check(trainer.tuned.contains(limit), "nothing is left to let go of");
+}
 void plugins_read_joints_and_tune_physics() {
     TestEnvironment environment;
     auto& game = environment.fake;
@@ -12962,6 +13052,7 @@ int main() {
         run(plugins_run_a_screen_shader);
         run(plugins_run_a_world_shader);
         run(plugins_read_joints_and_tune_physics);
+        run(the_landing_limit_is_changed_only_offline);
         run(plugins_type_and_use_the_room);
         run(plugins_read_menu_pose);
         run(plugins_use_background_capture);

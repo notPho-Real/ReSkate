@@ -52,6 +52,28 @@ inline std::vector<Read> reads(const Press& press,int phase,int late) {
     }
     return all;
 }
+// X 1 to 6 ms before a step, with steps of about 40 ms: lost in all three logged (AC365, AC375, AC401), while
+// every press a little earlier or later came out. That step counted as the one which had read the setup, but
+// it can come too soon after the start for that. The setup then ran out by its 35 ms, before the next step.
+// So with the first read a little early and the next ones a little late, one still has to find the setup.
+inline int just_before_a_step() {
+    int failed=0;
+    const std::vector<Press> close{
+        {"AC401 X775",false,4,{6,43,84,126,166}},{"AC365 X818",false,4,{4,49,90,130,170}},
+        {"AC375 X168",false,0,{1,42,78,114,150}}};
+    for(const auto& press:close)for(int early:{-4,-3,-2,-1,0})for(int late:{0,2,4}) {
+        const auto first_reads=reads(press,0,early),later_reads=reads(press,0,late);
+        auto all=later_reads;all.front()=first_reads.front();
+        std::size_t first=0;while(first<all.size() && all[first]==Read::none)++first;
+        std::size_t flick=first;while(flick<all.size() && all[flick]!=Read::flick)++flick;
+        const bool seen=first<all.size() && all[first]==Read::setup;
+        if(!seen || flick>first+2 || flick>=all.size()) {
+            ++failed;
+            std::cerr<<"FAILED air flick "<<press.log<<" just before a step: reads "<<early<<" then "<<late<<" ms after it, setup read "<<seen<<'\n';
+        }
+    }
+    return failed;
+}
 inline void run() {
     int failed=0;
     for(const auto& press:presses())for(int phase:{0,2})for(int late:{-1,4,10}) {
@@ -74,6 +96,7 @@ inline void run() {
                 <<" phase="<<phase<<" read "<<late<<" ms after the step: setup read "<<seen<<", flick read "<<took<<" ms after the start, for "<<held<<" steps\n";
         }
     }
+    failed+=just_before_a_step();
     if(failed)throw std::runtime_error("an air flip's flick reaches the game a step late");
 }
 }

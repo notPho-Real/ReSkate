@@ -140,7 +140,11 @@ public:
             // steps of 40 ms the 35 above ran out at that very step: the setup was
             // gone before the game drew it, and the flip never started (AC375).
             // So the setup also outlasts the first step it meets.
+            // A step right after the start can have read the stick just before the
+            // setup was there. Counted, it left the setup to end with the 35 above,
+            // right before the next step read it (AC365, AC375, AC401).
             const bool setup = airborne_ && index_ == first_non_neutral_;
+            if (setup && tick != step_at_ && !met_step_ && now - step_at_ms_ < read_ms) step_at_ = tick;
             if (setup && !met_step_ && tick != step_at_) { met_step_ = true; met_at_ = tick; met_at_ms_ = now; }
             const bool drawn = !setup || (met_step_ && (tick != met_at_ || now - met_at_ms_ >= drawn_ms));
             if (since_step >= due && now - step_at_ms_ >= minimum_ms && drawn && (!passing || now > step_at_ms_)) {
@@ -185,6 +189,8 @@ private:
     // Long enough for a read just after the step, and short enough that the flick is
     // out before the next one: the shortest steps the Deck logged are about 25 ms.
     static constexpr std::uint64_t drawn_ms = 14;
+    // How far from a step seen here the game can have read the stick.
+    static constexpr std::uint64_t read_ms = 8;
     std::array<StickStep, 128> steps_{};
     std::size_t size_{}, index_{}, first_non_neutral_{}, last_non_neutral_{};
     std::uint64_t began_{}, last_{}, step_at_{}, step_at_ms_{}, last_ms_{}, met_at_{}, met_at_ms_{};

@@ -85,10 +85,12 @@ public:
     // back, and lands him with one foot if that is still on. It starts about
     // 80 ms after the release and has the foot back at tick 27, 0.45 s. Near a
     // landing that part of the clip runs faster, to leave him 0.2 s with both
-    // feet down.
+    // feet down. Only the Nose Judo does: eight of nine rode away with it, and
+    // nine of nine Benihanas fell (AC417). The others were never tried.
     static constexpr float fastest_foot=4,foot_back_tick=28;
-    static float foot_rate(std::optional<float> seconds) noexcept {
-        if(!lands_soon(seconds))return 1;
+    static constexpr std::int32_t nose_judo_footer=11;
+    static float foot_rate(std::optional<float> seconds,std::int32_t footer) noexcept {
+        if(footer!=nose_judo_footer || !lands_soon(seconds))return 1;
         const float time=*seconds-.08f-.2f;
         if(time*fastest_foot<=.45f)return fastest_foot;
         return (time>=.45f)?1.f:.45f/time;

@@ -519,7 +519,7 @@ void observe_footer_release(std::uint64_t now) noexcept {
     session.lease.observe_footer(now,observed.known(),
         observed.air_known && observed.air,observed.exit_known && observed.exit,landing);
     if(landing && Lease::lands_soon(landing) && !session.lease.selected()) {
-        if(exit_observation.serial==session.serial)exit_observation.rate=Lease::foot_rate(landing);
+        if(exit_observation.serial==session.serial)exit_observation.rate=Lease::foot_rate(landing,selected->one_footer);
         logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB LET GO EARLY: ms={} serial={} footer={} lands_in={:.3f} foot_still_out={} foot_rate={:.2f}.",
             now,session.serial,selected->one_footer,*landing,observed.active(),exit_observation.rate);

@@ -7,6 +7,7 @@
 #include "Extension/Objects/placement_physics.h"
 #include "Extension/Skater/skater_movement.h"
 #include "plugin_session_feed.h"
+#include "plugin_offline_tuning.h"
 #include "plugin_content.h"
 #include "plugin_font.h"
 #include "Runtime/runtime_internal.h"
@@ -173,8 +174,24 @@ void release(std::string_view plugin) {
     }
 }
 }
+namespace {
+// Game thread, as the trainer's own values are.
+struct TrainerValues {
+    std::string tune(std::string_view plugin, std::string_view id, std::optional<double> value) const {
+        return trainer::plugin_tune(plugin, id, value);
+    }
+    std::string preset(std::string_view plugin, std::string_view name, OfflineTuning::Values values) const {
+        return trainer::plugin_preset(plugin, name, std::move(values));
+    }
+};
+OfflineTuning& offline_tuning() {
+    static auto* value = new OfflineTuning; // as held settings: may still be in use at exit
+    return *value;
+}
+}
 void tick_plugin_settings() noexcept {
     try {
+        offline_tuning().tick(TrainerValues{}, multiplayer_session_active());
         if (!multiplayer_settings_locked()) return;
         auto& held = held_settings::list();
         for (auto it = held.begin(); it != held.end();) {
@@ -2430,11 +2447,11 @@ public:
         return out;
     }
     std::string tune(std::string_view plugin, std::string_view id, std::optional<double> value) override {
-        return trainer::plugin_tune(plugin, id, value);
+        return offline_tuning().tune(TrainerValues{}, multiplayer_session_active(), plugin, id, value);
     }
     std::string trainer_preset(std::string_view plugin, std::string_view name,
                                std::optional<std::map<std::string, double, std::less<>>> values) override {
-        return trainer::plugin_preset(plugin, name, std::move(values));
+        return offline_tuning().preset(TrainerValues{}, multiplayer_session_active(), plugin, name, std::move(values));
     }
     static std::vector<float> pose_floats(const std::vector<anim_studio::Joint>& pose) {
         std::vector<float> out;
@@ -3141,6 +3158,7 @@ public:
         pad_hide::release(plugin);
         trick_rewrite::release(plugin);
         trainer::release_plugin_tunes(plugin);
+        offline_tuning().release(plugin);
         if (reacher_ == plugin) {
             skater_animation::reach(std::nullopt);
             reacher_.clear();

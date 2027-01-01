@@ -72,17 +72,19 @@ inline void foot_returns_in_time() {
     for(const float frame:{1/60.f,1/30.f}) {
         for(const auto& late:lates) {
             check(foot_back(1,frame)>late.lands_in-.05f,"at its own speed the foot is still out");
-            const float rate=Lease::foot_rate(late.lands_in);
+            const float rate=Lease::foot_rate(late.lands_in,Lease::nose_judo_footer);
             check(late.lands_in-foot_back(rate,frame)>=.15f,"let go in time: the foot is back before he lands");
             check(rate>1 && rate<=Lease::fastest_foot,"quicker, within the limit");
         }
     }
-    check(Lease::foot_rate(.89f)==1,"with time left it keeps the game's speed");
-    check(Lease::foot_rate(1.5f)==1,"far from the ground: as before");
+    check(Lease::foot_rate(.89f,Lease::nose_judo_footer)==1,"with time left it keeps the game's speed");
+    check(Lease::foot_rate(1.5f,Lease::nose_judo_footer)==1,"far from the ground: as before");
     for(const float odd:{0.f,-1.f,std::numeric_limits<float>::quiet_NaN()})
-        check(Lease::foot_rate(odd)==1,"no landing known: as before");
-    check(Lease::foot_rate({})==1,"no landing read: as before");
-    check(Lease::foot_rate(.05f)==Lease::fastest_foot,"never faster than the limit");
+        check(Lease::foot_rate(odd,Lease::nose_judo_footer)==1,"no landing known: as before");
+    check(Lease::foot_rate({},Lease::nose_judo_footer)==1,"no landing read: as before");
+    check(Lease::foot_rate(.05f,Lease::nose_judo_footer)==Lease::fastest_foot,"never faster than the limit");
+    for(const auto& profile:catalog::profiles)
+        check((Lease::foot_rate(.45f,profile.one_footer)>1)==(profile.name=="nose_judo"),"every other grab keeps the game's speed");
     check(Lease::foot_ticks(31,2,4)==2,"once the foot is back the clip has its own speed again");
 }
 inline void run() {hand_leaves_in_time();foot_returns_in_time();}
