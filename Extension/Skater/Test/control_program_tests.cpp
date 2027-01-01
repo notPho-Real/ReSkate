@@ -16,6 +16,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
 #include "transfer_guide_cases.h"
+#include "fast_drop_cases.h"
 #include "surface_ride_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "Engine/Game/Skater/grab_lease.h"
@@ -12903,6 +12904,7 @@ int main(){
     }
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
+    check(fast_drop_cases::run()==0,"a fast drop touches the ramp near its lip, whatever step it ends on");
     survey::cases();
     survey::bounced_landing_cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});

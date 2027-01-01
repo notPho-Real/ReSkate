@@ -10,8 +10,9 @@
 // Spine Transfer and Acid Drop. AIR201 flies the rider's centre along its own
 // arc and hangs the board one lever below it, along the board's up axis. To
 // ride down a wall that centre must finish a lever outside the wall with the
-// board turned to face it. Keep the native height. Own the travel across the
-// lip and the pitch about it, one step at a time, until a wheel touches.
+// board turned to face it. Keep the native height, but for a small shift at the
+// end of a fast drop. Own the travel across the lip and the pitch about it, one
+// step at a time, until a wheel touches.
 namespace dingosdk::transfer_guide {
 using landing_pitch::Face;
 using landing_pitch::Guide;
@@ -159,6 +160,38 @@ inline float measured(const Face& face,const State& state,const Matrix& actual) 
     if(!landing_pitch::known(state.target) || !std::isfinite(seen) || std::abs(seen-face.guide.lever)>.45f)return held;
     return held+.5f*(std::clamp(seen,face.guide.lever-.15f,face.guide.lever+.30f)-held);
 }
+// A drop from a roof falls .8 in one step. On a low ramp, 2.1 tall, the wheels meet
+// the slope about .4 to .55 under the lip (these heights are the native target's). A
+// step that ends just short of that ends the next one 1.1 to 1.4 under, too little
+// ramp is left to turn the fall, and the board loses half its speed on the flat. Five
+// of 28 logged drops did (AC324, AC342, AC350) and at least four fell. The others
+// touched .43 to .98 under and kept their speed. Which one it is depends only on when
+// the steps fall, so shift the height a little over the last half second, until a step
+// ends in that band. The 3 m ramp has room: 19 of 19 rode away from down to 1.77.
+// A low ramp is an arc cut short of upright, so its lip already leans: .147 there and
+// .13 on the medium one, against .035.
+inline constexpr float low_ramp=.09f;
+inline constexpr float touch_high=.56f,touch_low=.99f;
+inline constexpr float touch_near=.66f,touch_far=.90f; // Where a shifted step ends.
+inline constexpr float long_step=.50f;                 // Shorter steps cannot miss the band by much.
+inline constexpr unsigned shift_steps=15;
+inline constexpr float most_shift=.05f;                // In one step.
+inline float step_shift(const Face& face,float height,float rise,float dt,float shift) noexcept {
+    if(!(face.normal[1]>low_ramp))return shift;
+    float end=height,fall=-rise*dt;
+    unsigned left=0;
+    while(end>-touch_high && left<=shift_steps) {fall+=face.gravity*dt*dt;end-=fall;++left;}
+    if(!left || left>shift_steps || !(fall>long_step))return shift;
+    float goal=0;
+    if(end<-touch_low) {
+        // Higher on that step, or low enough on the one before it, which may be this one.
+        goal=-touch_far-end;
+        const float sooner=-touch_near-(end+fall);
+        const bool reached=shift-sooner<=most_shift*static_cast<float>(left)+.001f;
+        if(reached && (shift<0 || (!(shift>0) && -sooner<goal)))goal=sooner;
+    }
+    return shift+std::clamp((goal-shift)/static_cast<float>(left),-most_shift,most_shift);
+}
 // Advance one physics step. `launch` is only used before two native targets
 // have been seen. Nothing here writes memory or decides whether it may be used.
 inline bool advance(const Face& face,const State& state,const Vec& native,const Vec& launch,
@@ -181,9 +214,12 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     // Sideways speed from an angled launch would carry on to the ramp's end.
     // Only the verified point is known to have a wall below it.
     float across=now.across,speed=along,side=now.side,slide=launch[2]*n[0]-launch[0]*n[2];
+    float shift=0;
     if(!first) {
+        // The last target still carries the shift, so nothing else has to keep it.
+        shift=step_shift(face,now.height,rise,dt,state.target[1]-state.native[1]);
         const float span=dt*static_cast<float>(steps);
-        const bool landing=time<=0 && angle>end-.136f && now.height-lever*std::cos(angle)<-below;
+        const bool landing=time<=0 && angle>end-.136f && now.height+shift-lever*std::cos(angle)<-below;
         const float wanted=landing?std::clamp((lever-state.across)/.10f,-press,0.f):
             std::clamp(ease*(face.guide.gap+lever-state.across)/std::max(time-early,2*dt),-.5f,landing_pitch::greatest_speed);
         speed=state.speed+std::clamp(wanted-state.speed,-40*dt,25*dt);
@@ -194,6 +230,7 @@ inline bool advance(const Face& face,const State& state,const Vec& native,const 
     }
     out.target=native;
     out.target[0]+=(across-now.across)*n[0]-(side-now.side)*n[2];
+    out.target[1]+=shift;
     out.target[2]+=(across-now.across)*n[2]+(side-now.side)*n[0];
     // A board that has rolled past the launch wall has no safe way round.
     if(!(angle>-2.36f && angle<2.36f))return false;
