@@ -1,4 +1,5 @@
 #include "control_program.h"
+#include "later_log.h"
 #include "rail_entry.h"
 #include "ground_transfer.h"
 #include "grind_target.h"
@@ -7,6 +8,7 @@
 #include "wall_brace.h"
 #include "landing_redirect.h"
 #include "landing_lane.h"
+#include "missed_step.h"
 #include "control_observer.h"
 #include "contact_motion_receipt.h"
 #include "native_fingerflip.h"
@@ -165,6 +167,19 @@ AirMotionRequest pitch_request{};
 std::uint64_t pitch_step{};
 skater_control::Frame pitch_prepared{};
 bool pitch_pending{};
+// What the next step of a guided flight needs when another writer owns the
+// program. Lock order: the program first, then this. Only the physics callback
+// takes it while it writes, so it is never waited for.
+struct PitchCarry {
+    std::mutex mutex;
+    std::uintptr_t rig{},context{};
+    std::uint64_t sequence{},since{},step{},checked{},coasted{};
+    landing_pitch::Face face{};
+    skater_control::Frame start{},prepared{};
+    bool pending{},used{},spun{},grab{};
+    float spin{};
+} pitch_carry;
+void drop_pitch_carry() noexcept {std::lock_guard lock(pitch_carry.mutex);pitch_carry.sequence=0;pitch_carry.used=false;}
 std::uint64_t last_air_motion_sequence{};
 unsigned guided_tries{}; // Starts queued from the last sequence.
 // The session is revoked on owner changes. A later press on the same
@@ -2973,7 +2988,7 @@ void physics_step(const control_observer::Observation& observation) noexcept {
     const auto& current=observation.frame;
     const auto counts=current.valid && current.state==offboard && !observation.wipeout
         ? watched_walk_counts(observation.owner) : WalkCounts{};
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program)return;
     if(observation.wipeout){clear_locked("native physics reported a wipeout");return;}
     if(const auto why=rider_refusal(current,observation.owner)){clear_locked(why);return;}
@@ -3394,7 +3409,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     NoBailSkater owner_now{};
     const auto observed=frame(now,owner_now);
     if(!observed.binding.valid || !observed.binding.owner_generation)return "original native control observation unavailable";
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(program && plugin!=owner)return "another plugin owns native input";
     // Retire invalid ownership, but preserve a working program if the requested
     // destination is occupied. Reserve that output before cancelling its actor.
@@ -3488,17 +3503,17 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     return {};
 }
 TurnJournal drain_turn_journal() noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     auto rows=turn_journal;turn_journal={};return rows;
 }
 void release(std::string_view owner) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(program && plugin==owner)clear_locked();
 }
-void cancel_all() noexcept {std::lock_guard lock(mutex);clear_locked("native input lifecycle ended");}
+void cancel_all() noexcept {logging::Locked lock(mutex);clear_locked("native input lifecycle ended");}
 void tick(std::uint64_t now,bool permitted) noexcept {
     if(selected.load()==no_controller)return;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program)return;
     if(!permitted){clear_locked("native gameplay input is no longer permitted");return;}
     if(!current_locked()){clear_locked(reservation_loss_locked());return;}
@@ -3523,7 +3538,7 @@ void tick(std::uint64_t now,bool permitted) noexcept {
     else if(grab_service && !grabs::available(grab_service))clear_locked("native grab service became unavailable");
 }
 std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked() || !captured.known ||
        now<captured.at || now-captured.at>150)return std::nullopt;
     NoBailSkater current_owner{};
@@ -3533,7 +3548,7 @@ std::optional<Binding> binding(std::string_view owner,std::uint64_t now) noexcep
         program->definition.controller,key(rider)};
 }
 std::optional<Status> status(std::string_view owner,std::string* why) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(why)why->clear();
     if(!program || plugin!=owner) {
         if(why && !program && revoked_plugin==owner && revocation)*why=revocation;
@@ -3550,7 +3565,7 @@ std::optional<Status> status(std::string_view owner,std::string* why) noexcept {
     return result;
 }
 std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> cursor,std::uint64_t now) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked())return std::nullopt;
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
     if(!same_rider(observed.binding,current_owner))return std::nullopt;
@@ -3571,7 +3586,7 @@ std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> c
 }
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
         bool claim,std::uint64_t now,bool next) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || control>=18 || !current_locked() || (next && claim))return std::nullopt;
     NoBailSkater owner_now{};const auto observed=frame(now,owner_now);
     if(!same_rider(observed.binding,owner_now))return std::nullopt;
@@ -3648,7 +3663,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     result.released=retained.released;result.claimed=retained.owner==1;return result;
 }
 std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked() || !pending_decision.active)
         return "no owned held command awaits selection";
     auto& pending=pending_decision;
@@ -3903,7 +3918,7 @@ bool air_motion_owner(const AirMotionRequest& request,const skater_control::Fram
 std::optional<MotionAuthority> motion_authority(const Binding& expected,
         std::uint32_t cancel_controls,std::uint64_t now) noexcept {
     if(selected.load(std::memory_order_acquire)==no_controller)return std::nullopt;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || expected!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
         program->definition.controller,key(rider)})return std::nullopt;
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
@@ -4049,12 +4064,12 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
 }
 }
 std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     return queue_motion_locked(owner,request,MotionBoundary::velocity,now);
 }
 std::string queue_rollout(std::string_view owner,const Binding& binding,std::uint64_t sequence,
         std::uint64_t landing,const std::array<float,3>& normal,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !contact_subscription || !rollout_available ||
        air_motion_pending.load(std::memory_order_relaxed) || !sequence || air_receipt.sequence!=sequence ||
        air_receipt.state!=AirMotionReceipt::State::submitted || now<air_receipt.at ||
@@ -4081,7 +4096,7 @@ std::string queue_rollout(std::string_view owner,const Binding& binding,std::uin
 }
 namespace {wall_brace::State wall_touch{};}
 std::string brace_wall(std::string_view owner,const WallBrace& request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !request.controls || request.controls>0xffffu)return "no available owned motion request";
     if(request.controls&~static_cast<std::uint32_t>(program->definition.capture_buttons))return "motion input is not captured";
     if(request.binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
@@ -4121,7 +4136,7 @@ void hold_wall_touch(const control_observer::ControlFrames& observed,std::uint16
 }
 }
 std::string turn_in_air(std::string_view owner,std::optional<AirTurn> request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner)return "no owned program";
     if(!request) {air_turn={};air_turn_side=0;return {};}
     if(request->binding!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
@@ -4137,7 +4152,7 @@ std::string turn_in_air(std::string_view owner,std::optional<AirTurn> request,st
     return {};
 }
 std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest& request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || request.control>=16 || !request.sequence || !request.step ||
        request.sequence<=last_air_motion_sequence || air_motion_pending.load(std::memory_order_relaxed) ||
        request.cancel_controls>0x3ffffu)return "no available owned motion request";
@@ -4183,7 +4198,7 @@ std::string queue_ground_motion(std::string_view owner,const GroundMotionRequest
 }
 std::string queue_prepared_motion(std::string_view owner,const PreparedMotionRequest& request,
         const PreparedMotionParameters& parameters,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     AirMotionRequest input{};
     input.binding=request.binding;input.control=request.control;input.sequence=request.sequence;
     input.step=request.step;input.valid_until=request.valid_until;input.cancel_controls=request.cancel_controls;
@@ -4194,12 +4209,12 @@ std::string queue_prepared_motion(std::string_view owner,const PreparedMotionReq
     return error;
 }
 std::optional<AirMotionReceipt> air_motion_receipt(std::string_view owner) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked())return std::nullopt;
     return air_receipt;
 }
 void cancel_air_motion(std::string_view owner,std::uint64_t now,std::uint64_t expected_sequence) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(expected_sequence && air_receipt.sequence!=expected_sequence)return;
     if(!program || plugin!=owner || !air_motion_pending.load(std::memory_order_relaxed))return;
     air_motion_pending.store(false,std::memory_order_release);air_motion={};
@@ -4258,7 +4273,7 @@ PitchEdge pitch_edge(const skater_control::Frame& current,std::uint64_t now) noe
 }
 void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept {
     if(!writer || !pitch_rig.load(std::memory_order_acquire))return;
-    std::unique_lock lock(mutex,std::try_to_lock);
+    logging::Later later;std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock.owns_lock() || !redirect_armed || core!=rider.core ||
        !pitch_rig.load(std::memory_order_relaxed))return;
     const auto stop=[] {redirect_armed=false;redirect_status="expired";};
@@ -4370,7 +4385,7 @@ void try_redirect(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) 
 }
 void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept {
     if(!air_motion_pending.load(std::memory_order_acquire))return try_redirect(core,now,writer);
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core ||
        motion_boundary==MotionBoundary::preparation)return;
     if(motion_boundary==MotionBoundary::ground) {
@@ -4508,6 +4523,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     rollout_available=pending.request.control==17;
     if(pending.request.face.ride.on) {
         redirect_armed=lane_armed=false;redirect_status="ride";
+        drop_pitch_carry();
         pitch_prepared={};pitch_pending=false;pitch_request=pending.request;
         pitch_request.face.gravity=pending.request.gravity;
         pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
@@ -4525,6 +4541,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
             landing_lane::neutral(captured,now);
         redirect_status=guided?"guided":!authorized?"no_launch":drop==landing_redirect::Drop::static_deck?"deck":
             drop==landing_redirect::Drop::stationary?"rail":"rising";
+        drop_pitch_carry();
         pitch_prepared={};pitch_pending=false;
         pitch_request=pending.request;pitch_step=0;redirect_pitch_ready=false;redirect_brake={};
         if(pitch_request.face.lip && pending.request.gravity>=3 && pending.request.gravity<=60)
@@ -4563,12 +4580,47 @@ float guided_spin(std::uint64_t now) noexcept {
 bool landing_pitch_armed(std::uintptr_t rig) noexcept {
     return rig && pitch_rig.load(std::memory_order_acquire)==rig;
 }
+namespace {
+// One step of a guided flight without the program: its path, its press and its
+// rider are those of the step before. Whoever owns the program may be ending the
+// flight, so this lasts a few steps at most, and the writer checks the world again.
+bool carry_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
+        PitchPass pass,PitchWriter writer,void* user,PitchTrace& trace) noexcept {
+    std::lock_guard lock(pitch_carry.mutex);
+    auto& carry=pitch_carry;
+    trace.busy=true;
+    if(!writer || !carry.sequence || carry.rig!=rig || carry.context!=context ||
+       pitch_rig.load(std::memory_order_acquire)!=rig || now<carry.since ||
+       now-carry.since>transfer_guide::longest_flight_ms)return false;
+    trace.sequence=carry.sequence;trace.reason="program_busy";
+    NoBailSkater owner{};
+    const auto current=frame(now,owner).action;
+    if(!current.valid || !same_transfer(carry.start,current) || launch_pop(current.flip_id) ||
+       current.physics_step<=carry.step || current.physics_step<carry.checked ||
+       current.physics_step-carry.checked>missed_step::longest)return false;
+    trace.step=trace.observed_step=current.physics_step;
+    trace.observed_owner=current.owner_generation;
+    trace.spin=carry.spin;trace.spun=carry.spun;trace.grab=carry.grab;
+    trace.flip=current.flip_id!=-1;
+    if(pass==PitchPass::prepare) {
+        if(current.physics_step<=carry.prepared.physics_step || !writer(current,carry.face,user))return false;
+        carry.prepared=current;carry.pending=true;
+    } else {
+        if(!carry.pending || current!=carry.prepared)return false;
+        carry.pending=false;
+        if(!writer(current,carry.face,user))return false;
+        carry.step=current.physics_step;
+    }
+    carry.used=trace.carried=true;trace.busy=false;
+    return true;
+}
+}
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,
         PitchPass pass,PitchWriter writer,void* user,PitchTrace* trace) noexcept {
     if(!rig || pitch_rig.load(std::memory_order_acquire)!=rig)return false;
     // Native motion can be called while another writer owns the program.
     // Never wait on that writer from a physics callback.
-    std::unique_lock lock(mutex,std::try_to_lock);
+    logging::Later later;std::unique_lock lock(mutex,std::try_to_lock);
     // One skipped step lets AIR201 snap a transferring board level. The other
     // holders only copy state, so give them a moment, never an open wait.
     if(!lock.owns_lock() && pitch_guided.load(std::memory_order_acquire)) {
@@ -4576,6 +4628,10 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
         do std::this_thread::yield();
         while(!lock.try_lock() && std::chrono::steady_clock::now()<until);
     }
+    // It is still busy. A skipped reference sends the board to the game's own
+    // path, into the rider (AC431, AC433, AC439).
+    if(!lock.owns_lock() && trace && pitch_guided.load(std::memory_order_acquire))
+        return carry_landing_pitch(rig,context,now,pass,writer,user,*trace);
     if(!lock.owns_lock() || pitch_rig.load(std::memory_order_relaxed)!=rig || !writer ||
        pitch_request.binding.owner.context!=context)return false;
     if(trace){trace->sequence=pitch_request.sequence;trace->redirect=redirect_status;}
@@ -4624,19 +4680,50 @@ bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64
             if(trace)trace->reason=reason;
             return false;
         }
+        std::lock_guard carry_lock(pitch_carry.mutex);
+        auto& carry=pitch_carry;
+        if(carry.used && carry.sequence==pitch_request.sequence) {
+            pitch_step=std::max(pitch_step,carry.step);
+            if(carry.prepared.physics_step>pitch_prepared.physics_step) {
+                pitch_prepared=carry.prepared;pitch_pending=carry.pending;
+            } else if(!carry.pending && carry.prepared==pitch_prepared)pitch_pending=false;
+        }
+        carry.used=false;
+        const auto keep=[&] {
+            carry.rig=rig;carry.context=context;carry.sequence=pitch_request.sequence;carry.since=submitted.at;
+            carry.step=pitch_step;carry.checked=current.physics_step;carry.face=pitch_request.face;
+            carry.start=submitted.frame;carry.prepared=pitch_prepared;carry.pending=pitch_pending;
+            carry.spin=spin;carry.spun=spin_used;carry.grab=guided_grab(now);
+        };
         if(current.physics_step<=pitch_step)return false;
         if(trace)trace->reason="publication_order";
         if(pass==PitchPass::prepare) {
             if(current.physics_step<=pitch_prepared.physics_step)return false;
-            if(!writer(current,pitch_request.face,user))return ride && trace && trace->finished?retire():false;
-            pitch_prepared=current;pitch_pending=true;
+            if(!writer(current,pitch_request.face,user)) {
+                if(ride && trace && trace->finished){carry.sequence=0;return retire();}
+                keep();
+                return false;
+            }
+            pitch_prepared=current;pitch_pending=true;keep();
             return true;
         }
-        if(pass!=PitchPass::drive || !pitch_pending || current!=pitch_prepared)return false;
+        if(pass!=PitchPass::drive)return false;
+        if(current!=pitch_prepared) {
+            // Whatever the reason, this step has no reference of ours. The board
+            // still must not go to the game's own path for it.
+            keep();
+            if(!trace || current.physics_step<pitch_prepared.physics_step || !pitch_prepared.physics_step ||
+               current.physics_step-pitch_prepared.physics_step>missed_step::longest ||
+               carry.coasted==current.physics_step)return false;
+            carry.coasted=current.physics_step;trace->coast=true;trace->reason="not_prepared";
+            return writer(current,pitch_request.face,user);
+        }
+        if(!pitch_pending)return false;
         pitch_pending=false;
-        if(!writer(current,pitch_request.face,user))return false;
-        pitch_step=current.physics_step;
-        return true;
+        const bool written=writer(current,pitch_request.face,user);
+        if(written)pitch_step=current.physics_step;
+        keep();
+        return written;
     }
     if(!same_air_motion(air_receipt.frame,current,true))return retire();
     const auto input_edge=pitch_edge(current,now);
@@ -4700,7 +4787,7 @@ body_motion::Sample recorded_approach(const skater_control::Frame& current,std::
 void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr_t caller,
         std::uint64_t now,PreparedMotionWriter writer,void* user) noexcept {
     if(!air_motion_pending.load(std::memory_order_acquire))return;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!air_motion_pending.load(std::memory_order_relaxed) || core!=rider.core ||
        rig!=rider.rig || !caller || motion_boundary!=MotionBoundary::preparation)return;
     const auto pending=air_motion;
@@ -4768,7 +4855,7 @@ bool same_resistance_support(const skater_control::Frame& a,const skater_control
 }
 }
 std::string resistance(std::string_view owner,std::optional<ResistanceRequest> request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner)return "no owned resistance program";
     if(!request) {reset_resistance();return {};}
     if(!request->valid() || (request->material_count && (!program->definition.observe_contacts || !contact_subscription)))
@@ -4791,7 +4878,7 @@ std::string resistance(std::string_view owner,std::optional<ResistanceRequest> r
 }
 void execute_resistance(std::uintptr_t core,std::uint64_t now,ResistanceWriter writer) noexcept {
     if(!resistance_active.load(std::memory_order_acquire))return;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!resistance_active.load(std::memory_order_relaxed) || core!=rider.core)return;
     NoBailSkater native{};const auto observed=frame(now,native);
     const auto current=observed.action;
@@ -4843,7 +4930,7 @@ bool released_grab_settling(const SupportTurnRequest& request,const skater_contr
     return false;
 }
 std::string support_turn(std::string_view owner,SupportTurnRequest request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked() || !balance || !program->definition.support_turn ||
        request.control<4 || request.control>=18 || !request.sequence ||
        (request.side!=skater_control::RevertSide::frontside && request.side!=skater_control::RevertSide::backside))
@@ -4977,7 +5064,7 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
     return {};
 }
 std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked() || !balance || !sequence ||
        balance->receipt(now).input_sequence!=sequence || !balance->busy())
         return "no matching supported balance input";
@@ -5005,7 +5092,7 @@ std::string end_balance(std::string_view owner,std::uint64_t sequence,bool bail,
     return {};
 }
 std::string request_move(std::string_view owner,MoveRequest request,std::uint64_t now) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || plugin!=owner || !current_locked())return "no owned input program";
     const auto* move=moves::find(request.move);
     if(!move)return "unsupported move";
@@ -5034,7 +5121,7 @@ std::string request_move(std::string_view owner,MoveRequest request,std::uint64_
     return {};
 }
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence) {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(action==Hold::balance_input) {
         if(!program || plugin!=owner || !current_locked() || !balance || !program->definition.balance_input ||
            !sequence || balance->receipt(now).input_sequence!=sequence)return "no matching balanced input reservation";
@@ -5775,7 +5862,7 @@ skater_control::Frame touchdown_origin(const control_observer::ControlFrames& se
 }
 void note_ground_edge(const NoBailSkater& owner,const RailEntrySnapshot& offer,std::uint64_t now,
                       std::array<float,3> a,std::array<float,3> b) noexcept {
-    std::unique_lock lock(mutex,std::try_to_lock);
+    logging::Later later;std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock || !program || !balance || rider!=owner || session!=offer.session ||
        rider_generation!=offer.owner_generation || offer.controller!=program->definition.controller ||
        !GroundTransfer::allowed(offer) || !supported_approach(now) ||
@@ -5835,7 +5922,7 @@ void yield_contact_motion(const skater_control::Frame& current,std::uint64_t now
 void observe(unsigned controller,const std::optional<input::PadOutput>& physical,
              std::uint64_t now,bool permitted) noexcept {
     if(controller!=selected.load())return;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || controller!=program->definition.controller)return;
     pending_landing={};
     if(!permitted){clear_locked("original controller input is no longer permitted");return;}
@@ -7114,7 +7201,7 @@ bool keep_push() noexcept {
 }
 bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(controller!=selected.load())return false;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!program || controller!=program->definition.controller || !current_locked())return false;
     if(push_conflict(output) || push_stick_released(output))kept_push={};
     if(push_until && program->definition.stick_push &&

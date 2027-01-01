@@ -455,6 +455,9 @@ struct PitchTrace {
     bool flip{};  // A flip is playing: it turns the board on top of the guide.
     bool grab{};  // The grab button is down and the hand is on the board.
     bool finished{}; // The writer has given the flight back to the game.
+    bool carried{}; // The program was busy: this step goes on from the one before.
+    bool coast{};   // This step has no reference of ours: keep the board on its way.
+    bool busy{};    // The program was busy, and there was no step to go on from.
 };
 bool landing_pitch_armed(std::uintptr_t rig) noexcept;
 bool execute_landing_pitch(std::uintptr_t rig,std::uintptr_t context,std::uint64_t now,

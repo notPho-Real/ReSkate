@@ -45,3 +45,46 @@ template<class Check> void landing_hits_cases(Check check) {
     line=watch.step(17,s,20000);
     check(has(line,"board=unknown>unknown pelvis=unknown solid=unknown parts=unknown"),"what could not be read is unknown, not nothing");
 }
+template<class Check> void air_fall_cases(Check check) {
+    namespace h=dingosdk::landing_hits;
+    namespace b=dingosdk::skater_body;
+    const auto has=[](const std::string& line,const char* part){return line.find(part)!=std::string::npos;};
+    // AC433, 11:15:41: a roof drop, a Madonna just begun, wiped out 16 m above the ramp.
+    h::AirFall air;
+    h::Step fly;fly.seconds=1.f/30;fly.state=201;fly.contacts_known=fly.board_known=fly.pelvis_known=fly.solid_known=true;
+    unsigned quiet=0;
+    for(int i=0;i<60;++i){fly.board={.6f,-.27f*static_cast<float>(i),0};air.asked(344,0x0d004000,0x400,0);quiet+=static_cast<unsigned>(air.step(344,fly,1000+33*i).size());}
+    check(quiet==0,"a flight that stays up writes nothing");
+    auto& knee=fly.body.bodies[b::index(b::Bone::right_leg)];
+    knee.touching=true;knee.impact=6.5f;knee.hit.board=true;
+    fly.board={.6f,-11.5f,0};
+    air.reason(344,13,6.5f);
+    air.asked(344,0x0b608000,0x500,0x2000);
+    auto told=air.step(344,fly,3000);
+    check(told.size()==h::AirFall::steps_before+1,"the fall brings the steps before it and its own");
+    check(has(told.front(),"sequence=344 t=-119 ") && has(told.front(),"parts=none") && has(told.front(),"asked=0/0"),"oldest first, timed from the fall");
+    check(has(told.back(),"t=+0 ") && has(told.back(),"state=201") && has(told.back(),"board=0.60/-15.93/0.00>0.60/-11.50/0.00"),"the speed shows the knock");
+    check(has(told.back(),"Right shin>board:6.50") && has(told.back(),"asked=8000/100 reasons=13:6.50 causes=2000"),"what hit what, and the game's reason");
+    fly.state=504;
+    unsigned after=0;
+    for(int i=1;i<20;++i)after+=static_cast<unsigned>(air.step(344,fly,3000+33*i).size());
+    check(after==h::AirFall::steps_after,"a few steps after it, once");
+    // AC431: the fall can come as the state alone.
+    fly.state=201;(void)air.step(52,fly,9000);
+    fly.state=300;
+    told=air.step(52,fly,9033);
+    check(told.size()==2 && has(told[0],"sequence=52 t=-33 ") && has(told[1],"state=300"),"a wipeout without a request is told too, and only from its own flight");
+    // A landing is the other log's.
+    fly.state=201;(void)air.step(53,fly,9100);
+    fly.state=100;air.asked(53,0x8000,0x100,0);
+    check(air.step(53,fly,9133).empty(),"a fall asked for on the ground is not a fall in the air");
+    fly.state=504;
+    check(air.step(53,fly,9166).empty(),"nor is the wipeout that follows it");
+    h::Flight flight;
+    check(!flight.open(1) && !flight.covers(7,1),"no flight at first");
+    flight.steered(7,344,1000);
+    check(flight.open(1001) && flight.covers(7,1000+h::Flight::gap_ms-1)==344,"a steered flight counts a little longer");
+    check(!flight.covers(7,1000+h::Flight::gap_ms) && !flight.covers(8,1001) && !flight.covers(0,1001),"then ends, and is one skater's");
+    flight.steered(0,345,1100);flight.steered(7,0,1100);
+    check(flight.covers(7,1101)==344,"without a skater or a number nothing changes");
+}

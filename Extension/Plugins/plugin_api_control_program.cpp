@@ -863,6 +863,9 @@ int air_motion(lua_State* L) {
                     lua_getfield(L,guide,"path");
                     const bool path=!lua_isnil(L,-1);lua_pop(L,1);
                     if(path)request.guide.path=bounded_number(L,guide,"path",1);
+                    lua_getfield(L,guide,"brushes");
+                    if(!lua_isnil(L,-1)){luaL_checktype(L,-1,LUA_TBOOLEAN);request.guide.brushes=lua_toboolean(L,-1)!=0;}
+                    lua_pop(L,1);
                     if(!request.guide.valid())luaL_error(L,"guided transfer is outside its native range");
                 }
                 lua_pop(L,1);
@@ -1400,6 +1403,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushnumber(L,static_cast<double>(landing_pitch::greatest_shift));lua_setfield(L,-2,"guided_shift");
     // This host can choose where the game's own path crosses the lip: a guide's path.
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_path");
+    // A clean guided landing survives a touch of his body on the ground, unless a guide says brushes=false.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"guided_brushes");
     // This host can ride along a wall: program_clearance's wall, program_air_motion's ride.
     lua_pushboolean(L,1);lua_setfield(L,-2,"surface_rides");
     lua_setreadonly(L,-1,true);

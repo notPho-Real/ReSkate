@@ -7,6 +7,7 @@
 #include "Engine/Game/Skater/animation_values.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
+#include "later_logging.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Game/Abi/native_data.h"
 #include "Engine/Game/Input/gameplay_options.h"
@@ -157,7 +158,7 @@ void refresh_finger_settings(std::uint64_t now) noexcept {
             (original.value_or(false)?8u:0u) | (applied?16u:0u) | (applied.value_or(false)?32u:0u);
         if(evidence!=session.finger_settings_evidence && session.finger_settings_reports<8) {
             session.finger_settings_evidence=evidence;++session.finger_settings_reports;
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE FINGERFLIP SETTING: serial={} ms={} since={} original_known={} original={} hold_acquired={} sampled={} effective={} failure={} animation_acknowledged=false.",
                 session.serial,now,session.finger_settings_since,original.has_value(),original.value_or(false),
                 failure.empty(),applied.has_value(),applied.value_or(false),failure);
@@ -262,47 +263,47 @@ void flush_repeats() noexcept {
     std::array<RepeatRow,32> pending{};
     unsigned count{},lost{};
     {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         pending=repeat_rows;count=repeat_count;lost=repeat_lost;repeat_count=repeat_lost=0;
     }
     constexpr std::array names{"authorize","neutral","hand","init","advance","eval","withdrawn"};
     for(unsigned i=0;i<count;++i) {
         const auto& row=pending[i];
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB REPEAT: stage={} n={} ms={} serial={} owner={} episode={} departure={} seq={} prior={} pressed_at={} neutral_at={} native_hands={} actor={} advanced_at={} held_transition_unknown={} held_transition_occupied={} held_transition_neutral={} held_producer_unknown={} held_producer_occupied={} held_producer_neutral={}",
             names[static_cast<unsigned>(row.stage)],row.ordinal,row.ms,row.serial_id,row.owner_generation,row.episode,row.departure,
             row.sequence,row.prior,row.pressed_at,row.neutral_at,row.hands,row.actor,row.advanced_at,
             row.transition.unknown,row.transition.occupied,row.transition.neutral,
             row.producer.unknown,row.producer.occupied,row.producer.neutral);
     }
-    if(lost)logging::log(logging::Level::warning,logging::Channel::skater,"ARCADE NATIVE GRAB EVIDENCE LOST: count={} trace=repeat.",lost);
+    if(lost)logging::later(logging::Level::warning,logging::Channel::skater,"ARCADE NATIVE GRAB EVIDENCE LOST: count={} trace=repeat.",lost);
 }
 #endif
 void flush_events() noexcept {
     std::array<Event,32> pending{};unsigned count{},lost{};
-    {std::lock_guard lock(mutex);pending=events;count=event_count;lost=lost_events;event_count=lost_events=0;}
+    {logging::Locked lock(mutex);pending=events;count=event_count;lost=lost_events;event_count=lost_events=0;}
     for (unsigned i=0;i<count;++i) {
         const auto& e=pending[i];
-        if (e.state_recheck) logging::log(logging::Level::info,logging::Channel::skater,
+        if (e.state_recheck) logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB STATE RECHECK: serial={} episode={} first=0 readable={} state={} owner_verified={} cached_state_used=false acceptance=false.",
             e.serial,e.episode,e.state_recheck_readable,e.state_recheck_value,e.state_recheck_owner);
-        else if (e.input_trace) logging::log(logging::Level::info,logging::Channel::skater,
+        else if (e.input_trace) logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE GRAB INPUT: ms={} recognized_at={} pressed_at={} direction={} presses={} form={} semantic={} request_action={} origin_action={} current_action={} extra={} native_adapter={} retired={} failed_proofs={} native_owner={} gate={} disposition={} result={} animation_acknowledged=false.",
             e.ms,e.physical.recognized_at,e.physical.physical_pressed_at,e.physical.direction,e.physical.presses,
             static_cast<unsigned>(e.physical.form),static_cast<unsigned>(e.physical.semantic),e.physical.generations.action,
             e.origin_action,e.current_action,e.extra,e.native_adapter,e.retired,e.failed_proofs,e.native_owner,e.gate,e.disposition,e.result);
-        else if (e.ending) logging::log(logging::Level::info,logging::Channel::skater,
+        else if (e.ending) logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB END: serial={} episode={} acknowledged={} airborne={} intent_withdrawn=true landing_scoring_acceptance=unverified reason={} observed_at={} owner_verified={} owner_failure={} state_read={} state={} last_invalid_at={} validity_failure={} invalid_owner_failure={} invalid_state_read={} invalid_state={} invalid_state_rechecked={} invalid_recheck_owner_verified={}.",
             e.serial,e.episode,e.acknowledged,e.airborne,e.ending_reason,e.ending_owner.ms,
             e.ending_owner.owner_verified,e.ending_owner.owner_failure,e.ending_owner.state_read,e.ending_owner.state,
             e.last_invalid.ms,e.last_invalid.validity_failure,e.last_invalid.owner_failure,
             e.last_invalid.state_read,e.last_invalid.state,e.last_invalid.state_rechecked,e.last_invalid.recheck_owner_verified);
-        else logging::log(logging::Level::info,logging::Channel::skater,
+        else logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB REQUEST: serial={} episode={} semantic={} expected_detail={} held={} pressed_at={} released_at={} recognized_at={} direction={} presses={} acknowledged=false.",
             e.serial,e.episode,static_cast<unsigned>(e.trick),e.detail,e.held,e.physical.physical_pressed_at,
             e.physical.physical_released_at,e.physical.recognized_at,e.physical.direction,e.physical.presses);
     }
-    if (lost) logging::log(logging::Level::warning,logging::Channel::skater,"ARCADE NATIVE GRAB EVIDENCE LOST: count={}.",lost);
+    if (lost) logging::later(logging::Level::warning,logging::Channel::skater,"ARCADE NATIVE GRAB EVIDENCE LOST: count={}.",lost);
 }
 template<class T> bool read(std::uintptr_t at,T& value) noexcept {return memory::peek(at,value);}
 std::uintptr_t pointer(std::uintptr_t at) noexcept {std::uintptr_t p{};return read(at,p)?p:0;}
@@ -381,7 +382,7 @@ std::optional<bool> finger_setting_read(unsigned location,std::string_view name,
     if(location!=2 || name!=finger_setting || !active.load() || !gameplay_allowed.load())return {};
     // The settings reader also serves menus and other skaters. Only the two
     // original EAT conditions belonging to this airborne owner may see a hold.
-    std::unique_lock lock(mutex,std::try_to_lock);
+    logging::Later later;std::unique_lock lock(mutex,std::try_to_lock);
     // A held grab reads it too, so that the first fingerflip already knows it.
     const auto* grab=lock.owns_lock()?session.lease.selected():nullptr;
     if(!grab || (!session.finger.active() && grab->one_footer) || !same_owner() || !airborne())return {};
@@ -390,7 +391,7 @@ std::optional<bool> finger_setting_read(unsigned location,std::string_view name,
     const unsigned evidence=1u | (scoped?2u:0u) | (original?4u:0u);
     if(session.finger.active() && evidence!=session.finger_native_setting_evidence && session.finger_native_setting_reports<4) {
         session.finger_native_setting_evidence=evidence;++session.finger_native_setting_reports;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE FINGERFLIP PROFILE READ: serial={} scoped={} original={} animation_acknowledged=false.",
             session.serial,scoped,original);
     }
@@ -510,7 +511,7 @@ void observe_footer_release(std::uint64_t now) noexcept {
         (observed.exit_known?4u:0u)|(observed.exit?8u:0u);
     if(session.lease.acknowledged() && bits!=session.footer_observation) {
         session.footer_observation=bits;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE FOOTER STATE: ms={} serial={} footer={} air_known={} air={} exit_known={} exit={} active={}.",
             now,session.serial,selected->one_footer,observed.air_known,observed.air,
             observed.exit_known,observed.exit,observed.active());
@@ -520,7 +521,7 @@ void observe_footer_release(std::uint64_t now) noexcept {
         observed.air_known && observed.air,observed.exit_known && observed.exit,landing);
     if(landing && Lease::lands_soon(landing) && !session.lease.selected()) {
         if(exit_observation.serial==session.serial)exit_observation.rate=Lease::foot_rate(landing,selected->one_footer);
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB LET GO EARLY: ms={} serial={} footer={} lands_in={:.3f} foot_still_out={} foot_rate={:.2f}.",
             now,session.serial,selected->one_footer,*landing,observed.active(),exit_observation.rate);
     }
@@ -537,13 +538,13 @@ void observe_foot_return() noexcept {
     bool air{},grabbing{};
     if(!e.foot_back && flag(15u,air) && !air) {
         e.foot_back=true;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB FOOT BACK: ms={} serial={} footer={} foot_rate={:.2f}.",
             GetTickCount64(),e.serial,e.footer,e.rate);
     }
     if(flag(4u,grabbing) && !grabbing) {
         e.grab_over=true;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB OVER: ms={} serial={} footer={} foot_back={}.",
             GetTickCount64(),e.serial,e.footer,e.foot_back);
     }
@@ -577,7 +578,7 @@ void acknowledge(std::uint64_t now) noexcept {
             const auto index=grab_actor_count+i;const auto& a=session.actors[index];
             if(&fingerflips[i]!=session.finger.row() || now<a.advanced_at || now-a.advanced_at>Lease::heartbeat_ms)continue;
             if(session.finger.acknowledge(native,a.initialized,a.object && actor_index(a.object)==static_cast<int>(index),a.delta,a.before,a.after))
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE FINGERFLIP: serial={} episode={} identity={} actor={} before={} after={} delta={} initialized=true destination={} scoring_acceptance=unverified.",
                     session.serial,session.episode,native.identity,a.object,a.before,a.after,a.delta,session.finger.row()->destination);
         }
@@ -621,7 +622,7 @@ void acknowledge(std::uint64_t now) noexcept {
             const auto bodies=pointer(board+contract::board_bodies);std::uint32_t count{};float vy{};
             const bool velocity_known=pointer(board)==image+contract::board_physics_vtable && pointer(bodies+contract::body_owner)==board &&
                 read(bodies,count) && count==contract::board_body_count && read(bodies+contract::body_velocity_y,vy) && std::isfinite(vy);
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB: serial={} episode={} detail={} one_footer={} actor={} actor_asset={} before={} after={} delta={} initialized=true native_evaluation=true velocity_known={} vertical_velocity={} phase={}.",
                 session.serial,session.episode,detail,one_footer,a.object,grab_actor_asset(i).name,a.before,a.after,a.delta,velocity_known,vy,
                 i<contract::actor_assets.size()?"loop":"into");
@@ -631,13 +632,13 @@ void acknowledge(std::uint64_t now) noexcept {
 void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std::uintptr_t parameters) {
     std::uint64_t occurrence{};int index=-1;
     if (active.load()) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if (!session.reentry.waiting && valid() && context==session.block+contract::block_view) {occurrence=session.serial;index=actor_index(actor);}
     }
     original_initialize(actor,start_tick,context,parameters);
     for(const auto& observer:observers)observer.initialized(actor,context);
     if(observing_exit.load()) {
-        std::lock_guard lock(mutex);float duration{};
+        logging::Locked lock(mutex);float duration{};
         if(exit_observation.entered && exit_actor_is(actor) && exit_current() &&
             context==exit_observation.block+actor_contract::state_view &&
             read(actor+actor_contract::actor_duration,duration) &&
@@ -645,7 +646,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
             exit_observation.actor=actor;exit_observation.initialized=true;
             if(exit_observation.reports<16) {
                 ++exit_observation.reports;
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE GRAB EXIT INIT: serial={} episode={} one_footer={} actor={} actor_asset={} duration={} input_ownership=false landing_scoring_acceptance=unverified.",
                     exit_observation.serial,exit_observation.episode,exit_observation.footer,actor,
                     contract::footer_exit_actors[static_cast<std::size_t>(exit_observation.footer-1)].actor.name,duration);
@@ -653,7 +654,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
         }
     }
     if (occurrence && index<0) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         const auto* selected=session.lease.selected();
         // Rocket can reach its native identity through Into reselection while
         // neither expected actor is observed. Record the selected original
@@ -667,7 +668,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
             if(asset>=contract::minimum_asset &&
                 pointer(asset)==image+actor_contract::actor_type && read(asset-actor_contract::asset_guid_prefix,words)) {
                 ++session.other_actor_reports;++other_actor_reports;
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE GRAB OTHER ACTOR: serial={} semantic={} expected_detail={} expected_footer={} guid_words_le={:08x},{:08x},{:08x},{:08x} acceptance=false.",
                     occurrence,session.caller_identity,selected->detail,
                     selected->one_footer,words[0],words[1],words[2],words[3]);
@@ -675,7 +676,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
         }
     }
     if (index>=0) {
-        std::lock_guard lock(mutex);float duration{};
+        logging::Locked lock(mutex);float duration{};
         if (session.serial==occurrence && valid() && actor_index(actor)==index &&
             read(actor+contract::actor_duration,duration) && std::isfinite(duration) && duration>0 && duration<10000) {
             const bool reported=session.actors[index].reported;
@@ -684,7 +685,7 @@ void initialize(std::uintptr_t actor,float start_tick,std::uintptr_t context,std
             if(occurrence==repeat_watch.serial_id && actor_profile(static_cast<unsigned>(index))==find("basic_bs_grab"))
                 trace_repeat(RepeatStage::init,GetTickCount64(),0,actor);
 #endif
-            if(const auto* profile=actor_profile(static_cast<unsigned>(index)))logging::log(logging::Level::info,logging::Channel::skater,
+            if(const auto* profile=actor_profile(static_cast<unsigned>(index)))logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB INIT: serial={} episode={} detail={} actor={} actor_asset={} duration={}.",
                 occurrence,session.episode,profile->detail,actor,grab_actor_asset(static_cast<unsigned>(index)).name,duration);
         }
@@ -694,7 +695,7 @@ static_assert(std::is_same_v<decltype(&initialize),contract::Initialize>);
 std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,std::uintptr_t context) {
     std::uint64_t exit_serial{};float exit_before{};
     if(observing_exit.load() && std::isfinite(delta) && delta>0) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if(exit_observation.entered && exit_observation.initialized &&
             exit_observation.actor==actor && exit_actor_is(actor) && exit_current() &&
             pointer(context+actor_contract::evaluation_view)==exit_observation.block+actor_contract::state_view &&
@@ -707,7 +708,7 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
     for(std::size_t i=0;i<observers.size();++i)observed[i]=observers[i].before(actor,context,delta);
     std::uint64_t occurrence{};int index=-1;float before{};
     if (active.load() && std::isfinite(delta) && delta>0) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if (!session.reentry.waiting && valid() && pointer(context+contract::evaluation_view)==session.block+contract::block_view && read(actor+contract::actor_time,before)) {
             occurrence=session.serial;index=actor_index(actor);
         }
@@ -715,7 +716,7 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
     const auto result=original_evaluate(actor,output,delta,context);
     for(std::size_t i=0;i<observers.size();++i)observers[i].after(observed[i],context,delta);
     if(exit_serial) {
-        std::lock_guard lock(mutex);float after{};
+        logging::Locked lock(mutex);float after{};
         const auto now=GetTickCount64();
         if(exit_current() && exit_observation.serial==exit_serial &&
             exit_observation.actor==actor && exit_actor_is(actor) &&
@@ -724,14 +725,14 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
             exit_observation.reports<16 && (!exit_observation.reported_at ||
                 (now>=exit_observation.reported_at && now-exit_observation.reported_at>=200))) {
             exit_observation.reported_at=now;++exit_observation.reports;
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB EXIT: ms={} serial={} episode={} one_footer={} actor_asset={} before={} after={} delta={} initialized=true native_evaluation=true input_ownership=false landing_scoring_acceptance=unverified.",
                 now,exit_serial,exit_observation.episode,exit_observation.footer,
                 contract::footer_exit_actors[static_cast<std::size_t>(exit_observation.footer-1)].actor.name,exit_before,after,delta);
         }
     }
     if (index>=0) {
-        std::lock_guard lock(mutex);float after{};
+        logging::Locked lock(mutex);float after{};
         if (session.serial==occurrence && valid() && read(actor+contract::actor_time,after)) {
             auto& a=session.actors[index];
             if (a.initialized && a.object==actor) {
@@ -747,7 +748,7 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
                 // A reused native actor may advance without an initialization
                 // observed in this lease. Record that gap, never acknowledge it.
                 a.missing_initialization_reported=true;
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE GRAB UNTRACKED ADVANCE: serial={} actor_index={} before={} after={} delta={} initialized={} same_actor={} acceptance=false.",
                     occurrence,index,before,after,delta,a.initialized,a.object==actor);
             }
@@ -757,13 +758,13 @@ std::uintptr_t evaluate(std::uintptr_t actor,std::uintptr_t output,float delta,s
 }
 }
 static void cancel_impl() noexcept {
-    std::lock_guard lock(mutex);retire("cancel");
+    logging::Locked lock(mutex);retire("cancel");
     exit_observation={};observing_exit.store(false);
 }
 static bool available_impl() noexcept {return hooks_ready.load() && assets_ready.load() && gameplay_allowed.load();}
 bool blocks_flip(const NoBailSkater& owner) noexcept {
     if (!available_impl()) return false;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (session.serial && session.owner==owner) return true;
     const auto block=state_block(owner);if (!block) return false;
     const auto at=address_at(block,4);bool grabbing{};
@@ -780,7 +781,7 @@ static void maintain(bool gameplay) noexcept {
     if (assets_ready.load() && !native_assets_current(std::span{assets}.first<8>(),guid_is)) {
         assets_ready.store(false);
         cancel_impl();
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE ASSET CACHE: family=grab invalidated=true.");
     }
     const bool missing_assets=!assets_ready.load() ||
@@ -803,7 +804,7 @@ static void maintain(bool gameplay) noexcept {
         }
     }
     if (active.load()) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if (!observe_paused_repeat()) {
             const bool current=valid();
             if(current)observe_footer_release(GetTickCount64());
@@ -813,7 +814,7 @@ static void maintain(bool gameplay) noexcept {
         }
     }
     if(observing_exit.load()) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if(!exit_current()) {exit_observation={};observing_exit.store(false);}
         else observe_foot_return();
     }
@@ -821,7 +822,7 @@ static void maintain(bool gameplay) noexcept {
 static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool held,bool permitted,
                          const RefreshStep& proof={}) noexcept {
     if (!active.load()) return;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     const auto paused=session.paused_step;
     session.paused_step=0;
     session.live_zero=session.live_201=false;
@@ -851,7 +852,7 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
         const auto n=retarget_observation();
         if(session.cleared_steps!=session.logged_steps && session.logged_steps<4) {
             session.logged_steps=session.cleared_steps;
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB LEFTOVER: ms={} serial={} asked={} cleared_family={} steps={} family={}.",
                 now,session.serial,session.lease.selected()->name,session.cleared_family,session.cleared_steps,n.family);
         }
@@ -859,7 +860,7 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
             (n.selector_ready?32u:0u)|((static_cast<unsigned>(n.family)&0xffu)<<8u):64u;
         if(state!=session.logged_grab) {
             session.logged_grab=state;
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE GRAB STATE: ms={} serial={} asked={} asked_family={} valid={} family={} grabbing={} can_grab={} left={} right={} selector={} held={} acknowledged={}.",
                 now,session.serial,session.lease.selected()->name,session.lease.selected()->family,n.valid,n.family,
                 n.grabbing,n.can_grab,n.left,n.right,n.selector_ready,held,session.lease.acknowledged());
@@ -876,7 +877,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     // the hand/foot input that would create it. Require the original asset,
     // then let acknowledge() demand its actual value and advancing actor.
     if (profile->one_footer && !guid_is(assets[8].object,assets[8].guid)) return false;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(session.finger.active())return false;
     if (session.serial && (owner!=session.owner || episode!=session.episode)) retire("request_owner_episode");
     // Until the hand producer confirms neutral, the previous animation
@@ -924,7 +925,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
         if(!wrong_grab && !held_grab.eligible(session.lease.selected())) {
             if(session.refused_press!=physical.input_sequence) {
                 session.refused_press=physical.input_sequence;
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE GRAB WAITS: ms={} serial={} press={} asked={} family={} grabbing={} can_grab={} left={} right={}.",
                     now,session.serial,physical.input_sequence,profile->name,held_grab.family,held_grab.grabbing,
                     held_grab.can_grab,held_grab.left,held_grab.right);
@@ -970,7 +971,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
 }
 static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std::uint64_t tick) noexcept {
     if (!active.load()) return {};
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     auto now=GetTickCount64();
     if (owner!=session.owner || episode!=session.episode) return {};
     if (!valid()) {
@@ -987,7 +988,7 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
         if(!session.finger.active()) {retire("fingerflip_timeout_or_owner");return {};}
         if(session.finger.completed()) {
             const auto destination=session.finger.row()->destination;
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE FINGERFLIP RETURN: serial={} identity={} destination={} native_grabbing=true scoring_acceptance=unverified.",
                 session.serial,session.finger.row()->identity,destination);
             session.lease.request(family_profile(destination),now,true);session.reported=false;session.input_sequence=0;
@@ -1029,7 +1030,7 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
     if(result.hands)trace_repeat(RepeatStage::hand,now,result.hands);
 #endif
     if(changing && !session.lease.changing_family())
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB FAMILY CLEAR: serial={} episode={} family={} grabbing={} can_grab={} valid={} native_actor_acceptance=false.",
             session.serial,session.episode,observed.family,observed.grabbing,observed.can_grab,observed.valid);
     return result;
@@ -1037,7 +1038,7 @@ static Control controls_impl(const NoBailSkater& owner,std::uint64_t episode,std
 static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std::uint8_t id,
                std::span<const StickStep> steps,std::uint64_t tick,bool mirror) noexcept {
     if(!active.load())return false;
-    std::lock_guard lock(mutex);const auto now=GetTickCount64();
+    logging::Locked lock(mutex);const auto now=GetTickCount64();
     if(!valid() || owner!=session.owner || episode!=session.episode || !session.lease.physical_hold(now) ||
         !session.lease.selected() || !guid_is(assets[9].object,assets[9].guid) ||
         !guid_is(assets[10].object,assets[10].guid))return false;
@@ -1054,18 +1055,18 @@ static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std:
     restore();refresh_finger_settings(now);
     if(source_into>=0) {
         const auto index=static_cast<unsigned>(source_into);const auto& a=session.actors[index];
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE GRAB FAMILY ENTRY: serial={} family={} actor={} actor_asset={} before={} after={} delta={} initialized=true detailed_pose_acceptance=false.",
             session.serial,source.family,a.object,grab_actor_asset(index).name,a.before,a.after,a.delta);
     }
-    logging::log(logging::Level::info,logging::Channel::skater,
+    logging::later(logging::Level::info,logging::Channel::skater,
         "ARCADE NATIVE FINGERFLIP REQUEST: serial={} episode={} gesture={} expected_identity={} source_family={} destination={} source_into_verified={} animation_acknowledged=false.",
         session.serial,episode,id,session.finger.row()->identity,session.finger.row()->family,session.finger.row()->destination,source_into>=0);
     return true;
 }
 static bool continues_impl(const NoBailSkater& owner,std::uint64_t episode,Lineage origin,Flight air) noexcept {
     if (!active.load()) return false;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     return !session.reentry.waiting && valid() && owner==session.owner && episode && episode==session.episode &&
         air.number==episode && air==session.air && origin==session.lineage &&
         session.lease.intent(GetTickCount64()) && retarget_observation().eligible(session.lease.selected()) && valid();
@@ -1075,11 +1076,11 @@ void trace_input(const InputTrace& trace) noexcept {
     e.extra=trace.extra;e.native_adapter=trace.native_adapter;e.retired=trace.retired;e.native_owner=trace.native_owner;
     e.origin_action=trace.origin_action;e.current_action=trace.current_action;e.failed_proofs=trace.failed_proofs;
     e.gate=trace.gate;e.disposition=trace.disposition;e.result=trace.result;
-    std::lock_guard lock(mutex);enqueue(e);
+    logging::Locked lock(mutex);enqueue(e);
 }
 void before_transition(std::uintptr_t view,float delta) noexcept {
     if (!active.load() || !std::isfinite(delta) || delta<=0) return;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (observe_paused_repeat()) return;
     if (!valid()) {retire("transition_owner");return;}
     if (view!=session.block+contract::block_view) return;
@@ -1156,7 +1157,7 @@ bool start(std::uintptr_t base,Observers required) noexcept {
     hooks_ready.store(true);return true;
 }
 static bool initializing_impl(std::uint64_t sequence) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if(!active.load() || !session.serial || !sequence || session.input_sequence!=sequence ||
        session.reentry.waiting || session.finger.active() || session.reported || session.lease.acknowledged() ||
        session.lease.selected()!=find("basic_bs_grab") || !session.episode || session.air.number!=session.episode ||
@@ -1169,11 +1170,11 @@ static bool initializing_impl(std::uint64_t sequence) noexcept {
     return false;
 }
 bool fingerflip_started() noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     return session.finger.active() && session.finger.acknowledged();
 }
 static Delivery delivery_impl(std::uint64_t service) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     return evaluated_service==service && gameplay_allowed.load() && assets_ready.load()?evaluated_grab:Delivery{};
 }
 std::uint64_t acquire_session() noexcept {

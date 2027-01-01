@@ -2,6 +2,7 @@
 #include "skater_push.h"
 #include "client_source_spawn_internal.h"
 #include "no_bail.h"
+#include "landing_brush.h"
 #include "Engine/Game/Multiplayer/session_tools.h"
 #include "offboard_flight.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -46,6 +47,7 @@
 #include "native_body_motion.h"
 #include "control_program.h"
 #include "landing_rollout.h"
+#include "landing_hits.h"
 #include "ground_motion.h"
 #include "landing_redirect.h"
 #include "landing_axle.h"
@@ -53,6 +55,7 @@
 #include "prepared_contact_motion.h"
 #include "Engine/Game/Settings/simulation_time.h"
 #include "control_observer.h"
+#include "missed_step.h"
 #include "native_contacts.h"
 #include "skater_animation.h"
 #include "Engine/Game/Multiplayer/session_competition.h"
@@ -3552,6 +3555,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
     static landing_pitch::Publication landing_publication{};
     static landing_pitch::PreviousDrive previous{};
     static landing_pitch::PitchSweep preparing_sweep{},driven_sweep{};
+    static missed_step::Driven driven_board{}; // The last board target of a guided flight.
     try {
         const auto& key=frame.owner;
         drive.reason="callback";
@@ -3720,6 +3724,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 drive.requested=publication.reference[9];
                 if(!publish(address,before,after))return false;
                 landing_publication=publication;
+                landing_hits::flight().steered(owner.core,input_sequence,now);
                 const auto plan=guided_landing_plan(key,face,native,
                     guided_state.step?(native[1]-guided_state.native[1])/(bodies.seconds*static_cast<float>(steps)):velocity[1]);
                 guided_state={input_sequence,frame.physics_step,native,guided_step.target,
@@ -3765,6 +3770,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                     steps?static_cast<unsigned>(steps):1,flipping || drive.trace->grab,flipping,out);
                 if(result==surface_ride::Advance::done) {
                     drive.trace->finished=true;drive.reason="ride_done";ride_state={};
+                    landing_brush::wanted().store(false,std::memory_order_release);
                     if(surface_ride::braced(true,out,flipping,drive.trace->grab))
                         transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
                     logging::log(logging::Level::info,logging::Channel::skater,
@@ -3783,6 +3789,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 drive.requested=publication.reference[9];
                 if(!publish(address,before,after))return false;
                 landing_publication=publication;
+                landing_hits::flight().steered(owner.core,input_sequence,now);
                 next.step=frame.physics_step;next.owned=false;next.flip=flipping;
                 next.reference=flipping?publication.world:publication.reference;
                 ride_state=next;ride_step=out;
@@ -3804,6 +3811,14 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
                 physical.actual,publication.reference};
             return true;
         }
+        if(drive.trace->coast) {
+            drive.reason="coast";
+            const auto before=matrix(key.rig,spawn::rig_board_drive_target);
+            landing_pitch::Matrix after{};
+            if(!missed_step::coast(driven_board,input_sequence,frame.physics_step,physical.actual,velocity,
+                   bodies.seconds,before,flipping,valid_flight_transform,after))return false;
+            return publish(key.rig+spawn::rig_board_drive_target,before,after);
+        }
         // The driver consumes the publication prepared on this same frame.
         if(guided || ride)drive.budget=guided_budget;
         drive.reason="board_publication";
@@ -3816,6 +3831,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
             // The game drives a flipping board by itself. The next step still
             // starts from our target, and a landing in the flip is not held.
             if(!flipping)return false;
+            driven_board={input_sequence,frame.physics_step,before,physical.actual,velocity};
             drive.reason="flip_native";
             guided_landing_rig.store(0,std::memory_order_release);
             return false;
@@ -3823,6 +3839,7 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         drive.requested=after[9];
         if(!publish(key.rig+spawn::rig_board_drive_target,before,after))return false;
         previous={frame,input_sequence,face,retained};
+        if(guided || ride)driven_board={input_sequence,frame.physics_step,after,physical.actual,velocity};
         if(flipping) {
             guided_landing_rig.store(0,std::memory_order_release);
             return true;
@@ -3830,12 +3847,14 @@ bool landing_drive(const skater_control::Frame& frame,const landing_pitch::Face&
         if(ride) {
             ride_state.owned=true;
             // The same protection a transfer has in its last steps before the ground.
+            landing_brush::wanted().store(false,std::memory_order_release);
             if(surface_ride::braced(ride_state.leaving,ride_step,flipping,drive.trace->grab))
                 transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
         }
         if(guided) {
             guided_state.owned=true;
             guided_landing()={owner,client,entity,input_sequence,now,0,retained,0,guided_step.bad,drive.trace->grab};
+            landing_brush::wanted().store(face.guide.brushes,std::memory_order_release);
             if(transfer_guide::braced(guided_step,flipping,drive.trace->grab))transfer_guide::landing_shield().raise(owner.core,input_sequence,now);
             guided_landing_rig.store(key.rig,std::memory_order_release);
         }
@@ -3855,6 +3874,15 @@ void landing_air_target(std::uintptr_t rig,std::uintptr_t caller,bool preparing)
     const auto pass=preparing?control_program::PitchPass::prepare:control_program::PitchPass::drive;
     const bool accepted=control_program::execute_landing_pitch(rig,context,GetTickCount64(),
         pass,landing_drive,&drive,&trace);
+    // Name every guided step that went without the program or without a
+    // reference, and what kept it from one. There are only a few in a session.
+    static thread_local const char* unprepared{"never_asked"};
+    if(preparing)unprepared=accepted?"accepted":trace.busy?"program_busy":drive.reason?drive.reason:trace.reason;
+    if(trace.busy || trace.carried || trace.coast)
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE STEP MISSED sequence={} step={} phase={} went_on={} why={} prepare={} native={}",
+            trace.sequence,trace.step,preparing?"prepare":"drive",accepted,
+            trace.busy || trace.carried?"program_busy":"not_prepared",unprepared,drive.reason?drive.reason:"none");
     if(!trace.sequence)return;
     // At most one message per outcome and stage on this physics thread.
     static thread_local std::uint64_t last_sequence{};

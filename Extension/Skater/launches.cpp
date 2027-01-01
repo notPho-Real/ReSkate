@@ -315,6 +315,7 @@ struct Control {
 #if defined(DINGOSDK_DEV_TOOLS)
     bool was_pushing{}, was_ours{};
     ULONGLONG follow{};
+    std::map<std::string, std::string> remembered; // at the start of the push
 #endif
 };
 Control& control() {
@@ -356,20 +357,35 @@ bool ready(Control& c, const NoBailSkater& skater, ULONGLONG now) noexcept {
     return found;
 }
 #if defined(DINGOSDK_DEV_TOOLS)
-// What a push left in the two values, at its end and 0.6 s later, to compare one the game counted
-// with one it did not.
-void note(Control& c, const Sample& seen, const Change& change, ULONGLONG now) noexcept {
-    const bool ended = c.was_pushing && !seen.pushing, later = !seen.pushing && c.follow && now >= c.follow;
-    if (seen.pushing) c.was_ours = c.was_pushing ? c.was_ours || change.timer.has_value() : change.timer.has_value();
+// What the scripts remember as a push starts, and what has changed at its end and 0.6 s later. The
+// two values alone are alike in a push that ends at 5.0 m/s and one that goes on to 5.6 (AC437).
+void note(Control& c, const Sample& seen, float speed, const Change& change, ULONGLONG now) noexcept {
+    const bool begins = !c.was_pushing && seen.pushing, ended = c.was_pushing && !seen.pushing, later = !seen.pushing && c.follow && now >= c.follow;
+    if (seen.pushing) c.was_ours = (c.was_pushing && c.was_ours) || change.timer.has_value();
     c.was_pushing = seen.pushing;
     if (seen.pushing || later) c.follow = 0;
     if (ended) c.follow = now + 600;
-    if (!ended && !later) return;
+    if (!begins && !ended && !later) return;
     try {
-        logging::write(logging::Level::info, logging::Channel::skater,
-                       std::string("PUSH GRACE ") + (ended ? "END" : "LATER") + ": ms=" + std::to_string(now) + " state=" + std::to_string(seen.state) +
-                           " written=" + (c.was_ours ? "true" : "false") + " speed=" + std::to_string(seen.speed) + " timer=" + std::to_string(seen.timer) +
-                           " limit=" + std::to_string(seen.limit) + " set=" + (change.limit ? std::to_string(*change.limit) : std::string("no")));
+        const std::string head = std::string("PUSH GRACE ") + (begins ? "START" : ended ? "END" : "LATER") + ": ms=" + std::to_string(now);
+        const auto write = [](const std::string& line) { logging::write(logging::Level::info, logging::Channel::skater, line); };
+        write(head + " state=" + std::to_string(seen.state) + " written=" + (c.was_ours ? "true" : "false") + " speed=" + std::to_string(speed) +
+              " timer=" + std::to_string(seen.timer) + " limit=" + std::to_string(seen.limit) + " set=" + (change.limit ? std::to_string(*change.limit) : std::string("no")));
+        auto all = remembered(read_game, c.skater.base, c.at.map);
+        std::string part;
+        int parts{};
+        const auto send = [&] {
+            if (!part.empty()) write(head + " values " + std::to_string(++parts) + part);
+            part.clear();
+        };
+        for (const auto& [name, value] : all) {
+            const auto before = c.remembered.find(name);
+            if (!begins && before != c.remembered.end() && before->second == value) continue;
+            part += " " + name + "=" + value;
+            if (part.size() > 1200) send();
+        }
+        send();
+        if (begins) c.remembered = std::move(all);
     } catch (...) {}
 }
 #endif
@@ -377,27 +393,29 @@ void on_step(const NoBailSkater& skater, float, bool wipeout) noexcept {
     auto& c = control();
     const auto now = GetTickCount64();
     const Wanted wanted{now < c.until[0].load(std::memory_order_acquire), now < c.until[1].load(std::memory_order_acquire)};
-    if ((!wanted.pushes && !wanted.hold) || wipeout) {
+    const bool idle = (!wanted.pushes && !wanted.hold) || wipeout;
+    if (idle) {
         c.grace.reset();
+#if !defined(DINGOSDK_DEV_TOOLS)
         return;
+#endif
     }
     if (!ready(c, skater, now)) return;
     Sample sample;
     std::uint32_t requests{};
     float amount{};
-    std::array<float, 3> velocity{};
     if (!memory::peek(skater.context + addr::skater_state::physics_state_offset, sample.state) ||
         !memory::peek(skater.context + layout::request_flags, requests) ||
         !memory::peek(skater.context + layout::brake_amount, amount) || !memory::peek(c.at.timer, sample.timer) ||
-        !memory::peek(c.at.limit, sample.limit) ||
-        !memory::peek(skater.context + game::build::v20260929::skater_movement::context_velocity, velocity))
+        !memory::peek(c.at.limit, sample.limit))
         return;
-    sample.speed = std::hypot(velocity[0], velocity[1], velocity[2]);
     sample.pushing = (requests & layout::pushing) != 0;
     sample.braking = (requests & layout::brake_held) != 0 || ((requests & layout::brake_squeezed) != 0 && std::abs(amount) > 0.05f);
-    const auto change = c.grace.step(wanted, sample);
+    const auto change = idle ? Change{} : c.grace.step(wanted, sample);
 #if defined(DINGOSDK_DEV_TOOLS)
-    note(c, sample, change, now);
+    std::array<float, 3> velocity{};
+    if (memory::peek(skater.context + game::build::v20260929::skater_movement::context_velocity, velocity))
+        note(c, sample, std::hypot(velocity[0], velocity[1], velocity[2]), change, now);
 #endif
     if (change.limit) put(c.at.limit, *change.limit);
     if (change.timer && put(c.at.timer, *change.timer)) {

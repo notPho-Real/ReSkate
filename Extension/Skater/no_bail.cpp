@@ -11,6 +11,7 @@
 #include "transfer_guide.h"
 #include "held_flight.h"
 #include "landing_watch.h"
+#include "landing_brush.h"
 #include "landing_hits.h"
 #include "Extension/Skater/skater_events.h"
 #include "Engine/Game/Input/controller_bindings.h"
@@ -18,12 +19,14 @@
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/supported_build.h"
+#include "Engine/Game/Multiplayer/session_tools.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
 #include "Engine/Game/Build/20260929/arcade_wall_contact.h"
 #include "Engine/Game/Build/20260929/offboard_flight.h"
 #include "Engine/Game/Build/20260929/skater_body.h"
+#include "Engine/Game/Build/20260929/body_told.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include <array>
 #include <algorithm>
@@ -80,6 +83,7 @@ struct BoardLock {
 struct Protection {
     std::uintptr_t base{};
     bool body_impacts{}; // the contact processor's group impacts are the known ones
+    bool brushes{};      // and what it hands to the animation is known too (landing_brush.h)
     bool mount_test{}; // the selector's mount request test is the known one
     BoardLock board;
     NativeBailRequest<Owner> balance_bail;
@@ -363,6 +367,7 @@ void log_landing_request(const Owner& owner, const char* stage) noexcept {
 // reads. One writer at a time: a look that meets another is left out rather than waited for.
 struct LandingHits {
     landing_hits::Watch watch;
+    landing_hits::AirFall air; // The same for a fall while one of our flights still steers.
     std::atomic_flag busy;
 };
 LandingHits& landing_hits_log() noexcept { static LandingHits value; return value; }
@@ -374,13 +379,23 @@ std::uint64_t landing_to_watch(std::uintptr_t object, std::uintptr_t Owner::* me
     const auto landing = shield.covers_limbs(owner.core, now);
     return landing_watch::landing(landing) ? landing : 0;
 }
+// The flight of ours this object's skater is in, or zero.
+std::uint64_t flight_to_watch(std::uintptr_t object, std::uintptr_t Owner::* member, Owner& owner) noexcept {
+    const auto now = GetTickCount64();
+    if (!landing_hits::flight().open(now) || !local_owner(object, member, &owner)) return 0;
+    return landing_hits::flight().covers(owner.core, now);
+}
 void note_landing_reason(std::uintptr_t causes, std::int32_t reason, float magnitude) noexcept {
     LastError error;
     Owner owner;
     const auto landing = landing_to_watch(causes, &Owner::causes, owner);
+    const auto flight = landing ? 0 : flight_to_watch(causes, &Owner::causes, owner);
     auto& log = landing_hits_log();
-    if (!landing || log.busy.test_and_set(std::memory_order_acquire)) return;
-    try { log.watch.reason(landing, reason, magnitude); } catch (...) {}
+    if (!(landing || flight) || log.busy.test_and_set(std::memory_order_acquire)) return;
+    try {
+        if (landing) log.watch.reason(landing, reason, magnitude);
+        else log.air.reason(flight, reason, magnitude);
+    } catch (...) {}
     log.busy.clear(std::memory_order_release);
 }
 // First in filter_requests, which clears what this reads. It runs at the chooser, the skeleton and
@@ -389,8 +404,9 @@ void note_landing_requests(std::uintptr_t object, std::uintptr_t Owner::* member
     LastError error;
     Owner owner;
     const auto landing = landing_to_watch(object, member, owner);
+    const auto flight = landing ? 0 : flight_to_watch(object, member, owner);
     auto& log = landing_hits_log();
-    if (!landing || log.busy.test_and_set(std::memory_order_acquire)) return;
+    if (!(landing || flight) || log.busy.test_and_set(std::memory_order_acquire)) return;
     std::uint32_t request{}, animation{};
     std::array<std::uint8_t, cause_count> causes{};
     std::uint64_t set{};
@@ -398,7 +414,10 @@ void note_landing_requests(std::uintptr_t object, std::uintptr_t Owner::* member
     (void)read(owner.context + animation_request_offset, animation);
     if (read(owner.causes + cause_flags_offset, causes))
         for (std::size_t i = 0; i < causes.size(); ++i) if (causes[i]) set |= std::uint64_t{1} << i;
-    try { log.watch.asked(landing, request, animation, set); } catch (...) {}
+    try {
+        if (landing) log.watch.asked(landing, request, animation, set);
+        else log.air.asked(flight, request, animation, set);
+    } catch (...) {}
     log.busy.clear(std::memory_order_release);
 }
 // At the skeleton response: the step's contacts are complete (skater_body.h).
@@ -406,11 +425,12 @@ void log_landing_step(std::uintptr_t rig, float seconds) noexcept {
     LastError error;
     Owner owner;
     const auto landing = landing_to_watch(rig, &Owner::rig, owner);
+    const auto flight = landing ? 0 : flight_to_watch(rig, &Owner::rig, owner);
     auto& log = landing_hits_log();
-    if (!landing || log.busy.test_and_set(std::memory_order_acquire)) return;
+    if (!(landing || flight) || log.busy.test_and_set(std::memory_order_acquire)) return;
     try {
         const auto now = GetTickCount64();
-        if (log.watch.wants(landing, now)) {
+        if (flight || log.watch.wants(landing, now)) {
             const auto step = skater_physics::read_step({protection().base, owner.entity, owner.core, owner.context, owner.rig}, seconds, false);
             landing_hits::Step look;
             look.seconds = seconds;
@@ -426,7 +446,10 @@ void log_landing_step(std::uintptr_t rig, float seconds) noexcept {
             look.contacts_known = protection().body_impacts && contacts && read(contacts + body_group_impacts_offset, look.groups);
             look.solid_known = look.contacts_known && read(contacts + addr::arcade_wall_contact::summary_body_contact, solid) && solid <= 1;
             look.solid = solid != 0;
-            if (const auto line = log.watch.step(landing, look, now); !line.empty())
+            if (flight) {
+                for (const auto& line : log.air.step(flight, look, now))
+                    logging::log(logging::Level::info, logging::Channel::skater, "ARCADE AIR FALL: {}.", line);
+            } else if (const auto line = log.watch.step(landing, look, now); !line.empty())
                 logging::log(logging::Level::info, logging::Channel::skater, "ARCADE LANDING HIT: {}.", line);
         }
     } catch (...) {}
@@ -2931,6 +2954,56 @@ struct WantedSkydive {
     std::atomic<std::uint64_t> said{};
 };
 WantedSkydive& wanted_skydive() { static WantedSkydive value; return value; }
+// Takes what an arm or the head brushed out of this step's contacts, before the game tells its
+// animation (landing_brush.h). Only while the landing shield holds.
+bool put_back(std::uintptr_t at, std::size_t size, std::uint8_t value) noexcept {
+    if (at < 0x10000 || at > highest - size) return false;
+    __try {
+        for (std::size_t i = 0; i < size; ++i) reinterpret_cast<volatile std::uint8_t*>(at)[i] = value;
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return false; }
+}
+void leave_out_brushes(std::uintptr_t core) noexcept {
+    namespace body = addr::skater_body;
+    namespace told = addr::body_told;
+    LastError error;
+    const auto landing = transfer_guide::landing_shield().covers(core, GetTickCount64());
+    Owner owner;
+    std::uint32_t state{};
+    static std::atomic<bool> failed{}; // a write the game's memory did not take: never again in this run
+    if (!protection().brushes || !landing_brush::wanted().load(std::memory_order_acquire) || failed.load(std::memory_order_relaxed) || multiplayer_session_active() || !landing_watch::landing(landing) || !local_owner(core, &Owner::core, &owner) ||
+        !read(owner.context + 0x1414, state) || !landing_brush::riding(state)) return;
+    const auto contacts = pointer(pointer(owner.rig, body::contact_holder_offset), body::contact_struct_offset);
+    if (!contacts) return;
+    landing_brush::Touches touches{};
+    for (std::size_t i = 1; i < touches.size(); ++i) {
+        const auto record = contacts + body::bone_records_offset + i * body::bone_record_size;
+        std::array<float, 2> peaks{};
+        std::array<std::uint8_t, 5> kinds{};
+        if (!read(record + body::bone_peak_offset, peaks) || !read(record + body::bone_hit_vehicle_offset, kinds) ||
+            !landing_brush::plausible(peaks, kinds)) return;
+        touches[i] = {peaks[0], peaks[1], kinds[3] != 0, kinds[4] != 0, kinds[0] != 0};
+    }
+    std::array<std::int32_t, landing_brush::group_count> hardest{};
+    const auto bones = landing_brush::brushed(touches);
+    if (!bones || !read(contacts + told::group_bone_offset, hardest) || !landing_brush::plausible(hardest)) return;
+    const auto groups = landing_brush::groups(hardest, bones);
+    bool written = true;
+    for (std::size_t i = 1; i < touches.size(); ++i)
+        if (bones >> i & 1)
+            written = put_back(contacts + body::bone_records_offset + i * body::bone_record_size, told::bone_record_used, 0) && written;
+    for (std::size_t i = 0; i < hardest.size(); ++i) {
+        if (!(groups >> i & 1)) continue;
+        for (const auto field : {told::group_impact_offset, told::group_ratio_offset, told::group_slide_offset})
+            written = put_back(contacts + field + i * 4, 4, 0) && written;
+        written = put_back(contacts + told::group_bone_offset + i * 4, 4, 0xff) && written;
+    }
+    if (!written) failed.store(true, std::memory_order_relaxed);
+    try {
+        logging::log(logging::Level::info, logging::Channel::skater, "ARCADE LANDING BRUSH: {}{}.", written ? "" : "failed, off from now on: ",
+            landing_brush::tell(landing, state, touches, bones));
+    } catch (...) {}
+}
 void raise_skydive(std::uintptr_t core) {
     namespace flight = addr::offboard_flight;
     auto& wanted = wanted_skydive();
@@ -2965,6 +3038,7 @@ void publish_animation(std::uintptr_t core) {
             (void)raise_request(context, addr::offboard_flight::manual_bail_offset, addr::offboard_flight::manual_bail_mask);
         }
     raise_skydive(core);
+    leave_out_brushes(core);
 #if defined(DINGOSDK_DEV_TOOLS)
     fall_watch_step(core, false);
 #endif
@@ -3052,6 +3126,11 @@ bool start_no_bail(std::uintptr_t base) noexcept {
         for (const auto& contract : {addr::skater_body::contact_holder_contract, addr::skater_body::contact_struct_contract}) {
             std::array<unsigned char, 32> actual{};
             p.body_impacts = p.body_impacts && read(base + contract.rva, actual) && actual == contract.bytes;
+        }
+        p.brushes = p.body_impacts;
+        for (const auto& contract : addr::body_told::told_contracts) {
+            std::array<unsigned char, 32> actual{};
+            p.brushes = p.brushes && read(base + contract.rva, actual) && actual == contract.bytes;
         }
         std::array<unsigned char, 32> mount_test{};
         p.mount_test = read(base + mount_request_test_contract.rva, mount_test) &&

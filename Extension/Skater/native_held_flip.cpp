@@ -1,6 +1,7 @@
 #include "native_held_flip.h"
 #include "Engine/Game/Skater/native_assets.h"
 #include "Engine/Core/Platform/memory.h"
+#include "later_logging.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Game/Abi/native_data.h"
 #include "Engine/Game/Build/20260929/held_flip.h"
@@ -99,13 +100,13 @@ bool exact_actor(std::uintptr_t actor) noexcept {
 }
 void maintain(std::uintptr_t base,bool gameplay) noexcept {
     permitted.store(gameplay);
-    if (!gameplay) {tracking.store(false);std::lock_guard lock(mutex);observation={};return;}
+    if (!gameplay) {tracking.store(false);logging::Locked lock(mutex);observation={};return;}
     if (!base || (image && image!=base)) return;
     if (!image) image=base;
     if (ready.load() && !native_assets_current(std::span{assets},guid_is)) {
         ready.store(false);tracking.store(false);
-        std::lock_guard lock(mutex);observation={};
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::Locked lock(mutex);observation={};
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE ASSET CACHE: family=held_flip invalidated=true.");
     }
     if (!ready.load() && GetTickCount64()>=retry_at) {
@@ -128,7 +129,7 @@ void maintain(std::uintptr_t base,bool gameplay) noexcept {
 HeldFlipObservation observe_impl(const NoBailSkater& owner,std::uint64_t now) noexcept {
     HeldFlipObservation out{};
     if (!permitted.load() || !ready.load()) return out;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     out.available=true;out.sampled_at=now;
     const auto block=block_for(owner);
     game::skater::PhysicsStateRead phase{};
@@ -137,7 +138,7 @@ HeldFlipObservation observe_impl(const NoBailSkater& owner,std::uint64_t now) no
     },[&]() noexcept {return owner_matches(owner,block);},&phase);
     if(phase.rechecked && observation.serial && state_recheck_reports<8) {
         ++state_recheck_reports;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE HELD STATE RECHECK: ms={} serial={} readable={} state={} owner_verified={} airborne={} acceptance=false.",
             now,observation.serial,phase.readable,phase.state,phase.owner_verified,airborne);
     }
@@ -148,7 +149,7 @@ HeldFlipObservation observe_impl(const NoBailSkater& owner,std::uint64_t now) no
         })) {
         if(observation.serial && observation_failure_reports<32) {
             ++observation_failure_reports;
-            logging::log(logging::Level::info,logging::Channel::skater,
+            logging::later(logging::Level::info,logging::Channel::skater,
                 "ARCADE NATIVE HELD OBSERVATION LOST: ms={} serial={} reason={} phase_readable={} phase_first={} phase={} phase_rechecked={} phase_recheck_owner_verified={} selected_id={} acceptance=false.",
                 now,observation.serial,!block?"block":!airborne?"phase":"flip_fields",
                 phase.readable,phase.first,phase.state,phase.rechecked,phase.owner_verified,out.id);
@@ -168,7 +169,7 @@ HeldFlipObservation observe_impl(const NoBailSkater& owner,std::uint64_t now) no
 }
 void initialized(std::uintptr_t actor,std::uintptr_t view) noexcept {
     if (!permitted.load()) return;
-    std::lock_guard lock(mutex);float duration{};
+    logging::Locked lock(mutex);float duration{};
     const auto id=actor_identity(actor);
     if(!id) {
         // Native board-axis captures prove the extra rotation, but neither
@@ -182,7 +183,7 @@ void initialized(std::uintptr_t actor,std::uintptr_t view) noexcept {
             if(asset>=0x10000+contract::asset_guid_prefix && pointer(asset)==image+contract::actor_type &&
                 read(asset-contract::asset_guid_prefix,guid_words)) {
                 ++other_actor_reports;
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE HELD OTHER ACTOR: serial={} native_id={} guid_words_le={:08x},{:08x},{:08x},{:08x} known_loop=false acceptance=false.",
                     observation.serial,observation.id,guid_words[0],guid_words[1],guid_words[2],guid_words[3]);
             }
@@ -198,7 +199,7 @@ void initialized(std::uintptr_t actor,std::uintptr_t view) noexcept {
     // can be distinguished from a different native animation selection.
     if(initialization_reports<32) {
         ++initialization_reports;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE HELD INIT: native_id={} sampled_id={} tracking={} owner_current={} view_matches={} duration_valid={} admitted={}.",
             id,observation.id,tracking.load(),owner_current,view_matches,duration_valid,admitted);
     }
@@ -207,7 +208,7 @@ void initialized(std::uintptr_t actor,std::uintptr_t view) noexcept {
 }
 Evaluation before_evaluate(std::uintptr_t actor,std::uintptr_t context,float delta) noexcept {
     if (!tracking.load() || !std::isfinite(delta) || delta<=0) return {};
-    std::lock_guard lock(mutex);float before{};
+    logging::Locked lock(mutex);float before{};
     if (!current() || !observation.initialized || actor!=observation.actor || !exact_actor(actor) ||
         pointer(context+contract::evaluation_view)!=observation.block+contract::state_view ||
         !read(actor+contract::actor_time,before) || !std::isfinite(before)) return {};
@@ -215,7 +216,7 @@ Evaluation before_evaluate(std::uintptr_t actor,std::uintptr_t context,float del
 }
 void after_evaluate(Evaluation token,std::uintptr_t context,float delta) noexcept {
     if (!token.actor) return;
-    std::lock_guard lock(mutex);float after{},count{};
+    logging::Locked lock(mutex);float after{},count{};
     if (!current() || token.serial!=observation.serial || token.actor!=observation.actor ||
         pointer(context+contract::evaluation_view)!=observation.block+contract::state_view ||
         !exact_actor(token.actor) || !read(token.actor+contract::actor_time,after) ||
@@ -223,7 +224,7 @@ void after_evaluate(Evaluation token,std::uintptr_t context,float delta) noexcep
     observation.advanced=true;observation.advanced_at=GetTickCount64();
     if (!observation.reported && state(observation.block,4,count)) {
         observation.reported=true;
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE HELD FLIP: serial={} native_id={} loop_initialized=true before={} after={} delta={} extra_rotations={} scoring_acceptance=unverified.",
             observation.serial,observation.id,token.before,after,delta,count);
     }

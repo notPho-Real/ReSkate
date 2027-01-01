@@ -18,6 +18,8 @@
 #include "transfer_guide_cases.h"
 #include "landing_watch_cases.h"
 #include "landing_hits_cases.h"
+#include "later_log_cases.h"
+#include "landing_brush_cases.h"
 #include "fast_drop_cases.h"
 #include "surface_ride_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
@@ -39,6 +41,7 @@ static std::optional<Target> test_target;
 std::optional<Target> read() { return test_target; }
 }
 namespace fixture {
+std::function<void()> while_sampling; // Runs inside a live read of the game.
 bool diagnostic_active{};
 std::optional<dingosdk::skater_control::Frame> rt_publication;
 dingosdk::skater_control::Sample diagnostic_sample{};
@@ -174,7 +177,10 @@ std::shared_ptr<const skater_actions::NativeGestureCatalog> native_gesture_catal
 }
 namespace dingosdk::control_observer {
 bool add_listener(Listener listener) noexcept {fixture::listener=listener;return true;}
-skater_control::Sample sample(NoBailSkater& owner,const char** refusal) noexcept {if(refusal)*refusal=nullptr;owner=fixture::rider;return {};}
+skater_control::Sample sample(NoBailSkater& owner,const char** refusal) noexcept {
+    if(fixture::while_sampling)fixture::while_sampling();
+    if(refusal)*refusal=nullptr;owner=fixture::rider;return {};
+}
 Current current() noexcept {
     ++fixture::publication_reads;
     if(!fixture::publication_available)return {};
@@ -8796,6 +8802,7 @@ void retired_rail_exit_cases() {
 #include "weak_pop_cases.h"
 #include "move_request_cases.h"
 #include "launch_hold_cases.h"
+#include "missed_step_cases.h"
 #include "push_keep_cases.h"
 #include "steer_hold_cases.h"
 #include "pull_hold_cases.h"
@@ -12916,6 +12923,9 @@ int main(){
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
     landing_watch_cases([](bool ok,const char* what){check(ok,what);});
     landing_hits_cases([](bool ok,const char* what){check(ok,what);});
+    air_fall_cases([](bool ok,const char* what){check(ok,what);});
+    later_log_cases([](bool ok,const char* what){check(ok,what);});
+    landing_brush_cases([](bool ok,const char* what){check(ok,what);});
     check(fast_drop_cases::run()==0,"a fast drop touches the ramp near its lip, whatever step it ends on");
     survey::cases();
     survey::bounced_landing_cases();
@@ -12925,6 +12935,7 @@ int main(){
     survey::game_freeze_cases();
     survey::launch_ways_cases();
     launch_hold_cases::run();
+    missed_step_cases::run();
     push_keep_cases::run();
     std::cout<<checks<<" production control program checks passed\n";
 }

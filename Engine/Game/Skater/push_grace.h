@@ -1,6 +1,13 @@
 #pragma once
 #include "Engine/Game/Build/20260929/push_grace.h"
 #include <array>
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Engine/Game/Build/20260929/engine.h"
+#include <bit>
+#include <cstdio>
+#include <map>
+#include <string>
+#endif
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -57,35 +64,78 @@ template<class Read> std::uintptr_t value_of(Read&& read, std::uintptr_t base, s
     if (!read(node + layout::node_type, type) || type != base + layout::value_type || !read(node + layout::node_value, value) || (value & 3)) return 0;
     return value;
 }
-// Both values by name. Nothing when either is missing, named twice or not a number.
-template<class Read> Found find(Read&& read, std::uintptr_t base, std::uintptr_t map) noexcept {
+// Every variable's node and key, in no order, until `visit` returns false. False when the tree is
+// not one: unreadable, or without an end.
+template<class Read, class Visit> bool walk(Read&& read, std::uintptr_t map, Visit&& visit) noexcept(noexcept(visit(map, map))) {
     constexpr std::size_t most_nodes = 1024, most_waiting = 64;
-    Found out{map};
     std::array<std::uintptr_t, most_waiting> waiting{};
     std::size_t count{}, seen{};
-    if (!map || !read(map + layout::map_root, waiting[0]) || !waiting[0]) return {};
+    if (!map || !read(map + layout::map_root, waiting[0]) || !waiting[0]) return false;
     count = 1;
     while (count) {
         const auto node = waiting[--count];
-        if (++seen > most_nodes) return {};
+        if (++seen > most_nodes) return false;
         std::uintptr_t left{}, right{}, key{};
-        if (!read(node + layout::node_left, left) || !read(node + layout::node_right, right) || !read(node + layout::node_key, key)) return {};
-        const bool timer = named(read, key, layout::timer), limit = !timer && named(read, key, layout::limit);
-        if (timer || limit) {
-            auto& at = timer ? out.timer : out.limit;
-            const auto value = value_of(read, base, node);
-            if (at || !value) return {};
-            at = value;
-            (timer ? out.timer_node : out.limit_node) = node;
-        }
+        if (!read(node + layout::node_left, left) || !read(node + layout::node_right, right) || !read(node + layout::node_key, key)) return false;
+        if (!visit(node, key)) return false;
         for (const auto next : {left, right})
             if (next) {
-                if (count == waiting.size()) return {};
+                if (count == waiting.size()) return false;
                 waiting[count++] = next;
             }
     }
+    return true;
+}
+// Both values by name. Nothing when either is missing, named twice or not a number.
+template<class Read> Found find(Read&& read, std::uintptr_t base, std::uintptr_t map) noexcept {
+    Found out{map};
+    const bool whole = walk(read, map, [&](std::uintptr_t node, std::uintptr_t key) noexcept {
+        const bool timer = named(read, key, layout::timer), limit = !timer && named(read, key, layout::limit);
+        if (!timer && !limit) return true;
+        auto& at = timer ? out.timer : out.limit;
+        const auto value = value_of(read, base, node);
+        if (at || !value) return false;
+        at = value;
+        (timer ? out.timer_node : out.limit_node) = node;
+        return true;
+    });
+    if (!whole) return {};
     return out ? out : Found{};
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+// Everything the scripts remember, as text by short name, to see what differs between two pushes
+// that look alike. Numbers and flags as they are, any other type as its type and its first words.
+template<class Read> std::map<std::string, std::string> remembered(Read&& read, std::uintptr_t base, std::uintptr_t map) {
+    std::map<std::string, std::string> out;
+    const bool whole = walk(read, map, [&](std::uintptr_t node, std::uintptr_t key) {
+        std::uintptr_t text{}, type{}, at{};
+        std::string name;
+        if (!key || !read(key + layout::key_name, text) || !text) return true;
+        for (char letter{}; name.size() < 160 && read(text + name.size(), letter) && letter >= ' ' && letter <= '~';) name += letter;
+        for (const std::string_view cut : {std::string_view("/"), std::string_view("EATVariable_")})
+            if (const auto found = name.rfind(cut); found != name.npos) name.erase(0, found + cut.size());
+        if (name.empty() || !read(node + layout::node_type, type) || !read(node + layout::node_value, at) || !at) return true;
+        std::array<std::uint32_t, 4> words{};
+        unsigned char flag{};
+        const auto number = [](std::uint32_t word) { char buffer[24]; std::snprintf(buffer, sizeof(buffer), "%.5g", static_cast<double>(std::bit_cast<float>(word))); return std::string(buffer); };
+        std::string value;
+        if (type == base + game::build::v20260929::engine::bool_type) value = read(at, flag) ? (flag ? "true" : "false") : "unread";
+        else if (type == base + layout::value_type) value = read(at, words[0]) ? number(words[0]) : "unread";
+        else if (type == base + game::build::v20260929::engine::int32_type || type == base + game::build::v20260929::engine::uint32_type)
+            value = read(at, words[0]) ? std::to_string(static_cast<std::int32_t>(words[0])) : "unread";
+        else {
+            char buffer[24];
+            std::snprintf(buffer, sizeof(buffer), "%llx", static_cast<unsigned long long>(type - base));
+            value = std::string("type ") + buffer;
+            for (std::size_t i = 0; i < words.size() && read(at + i * 4, words[i]); ++i) value += (i ? "/" : " ") + number(words[i]);
+        }
+        out.insert_or_assign(std::move(name), std::move(value));
+        return true;
+    });
+    if (!whole) out.clear();
+    return out;
+}
+#endif
 // The same two nodes still hold the same two values.
 template<class Read> bool still(Read&& read, std::uintptr_t base, const Found& found) noexcept {
     std::uintptr_t key{};
@@ -101,7 +151,7 @@ struct Wanted {
 struct Sample {
     std::uint32_t state{}; // the physics state
     bool pushing{}, braking{};
-    float timer{}, limit{}, speed{}; // the board's speed, m/s
+    float timer{}, limit{};
 };
 struct Change {
     std::optional<float> timer, limit;
@@ -113,35 +163,27 @@ constexpr bool rolls(std::uint32_t state) noexcept {
 }
 class Grace {
 public:
-    static constexpr float kept_limit = 10.0f; // for a held line: what the scripts leave there after a run of pushes and a rail
+    static constexpr float kept_limit = 10.0f; // what the scripts leave there after a run of pushes and a rail
     static constexpr float renew_at = -2.5f;   // a second after a push: one write a second while held
     // Once each physics step. It only ever puts back what a push that counts puts there, so the
     // board keeps its speed and never gains any. When nothing is asked the values are left where
     // they are: the grace then ends by itself, 5 to 8.5 s later.
     Change step(const Wanted& wanted, const Sample& sample) noexcept {
         Change out;
-        const bool readable = std::isfinite(sample.speed) && std::isfinite(sample.timer) && std::isfinite(sample.limit) &&
-                              sample.timer >= -20 && sample.limit >= 0 && sample.limit <= 100;
+        const bool readable = std::isfinite(sample.timer) && std::isfinite(sample.limit) && sample.timer >= -20 && sample.limit >= 0 && sample.limit <= 100;
         if (!readable || !rolls(sample.state)) {
-            reset();
+            pushed_ = false;
             return out;
         }
         const bool riding = sample.state == 100 || sample.state == 101;
         if (wanted.pushes && riding && sample.pushing) {
-            // The game keeps the timer there itself while a push that counts is flagged.
-            ours_ = sample.timer > layout::pushed;
-            if (ours_) out.timer = layout::pushed;
-            top_ = pushed_ ? std::fmax(top_, sample.speed) : sample.speed;
+            if (sample.timer > layout::pushed) out.timer = layout::pushed;
             pushed_ = true;
         } else if (pushed_) {
             // The scripts set the limit from the push once the timer runs. A push they did not
-            // count leaves none, or the one from before, such as a held line's. It gets the speed
-            // it reached, as one that counts does. The 10 written here at first let the board gain
-            // another 12 percent: 5.6 m/s instead of 5.0 after a ride up a ramp (AC423, AC425).
-            // Under a higher limit the gain has already begun on this step, so it is not the push's.
-            const float earned = std::fmin(sample.limit > top_ ? top_ : std::fmax(top_, sample.speed), kept_limit);
-            if (sample.timer < layout::ended && (ours_ ? sample.limit != earned && !wanted.hold : sample.limit <= 0)) out.limit = earned;
-            reset();
+            // count can leave none.
+            pushed_ = false;
+            if (sample.timer < layout::ended && sample.limit <= 0) out.limit = kept_limit;
         }
         if (wanted.hold && !sample.braking) {
             if (!out.timer && sample.timer > renew_at) out.timer = layout::pushed;
@@ -149,10 +191,9 @@ public:
         }
         return out;
     }
-    void reset() noexcept { pushed_ = ours_ = false; }
+    void reset() noexcept { pushed_ = false; }
 
 private:
-    bool pushed_{}, ours_{}; // ours: the game did not count this push
-    float top_{};            // the fastest since it began
+    bool pushed_{};
 };
 }

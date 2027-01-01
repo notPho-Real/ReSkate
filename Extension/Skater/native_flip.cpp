@@ -6,6 +6,7 @@
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Game/Build/addresses.h"
+#include "later_logging.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Game/Abi/native_data.h"
 #include "Engine/Game/Build/image_identity.h"
@@ -146,7 +147,7 @@ bool rising(const Lease& l) noexcept {
     return pointer(board)==image+contract::board_physics_vtable && pointer(bodies+contract::body_owner)==board && read(bodies,count) && count==contract::board_body_count &&
         read(bodies+contract::body_velocity_y,vy) && std::isfinite(vy) && vy>l.slowest;
 }
-Lease snapshot() noexcept { std::lock_guard lock(mutex);return lease; }
+Lease snapshot() noexcept { logging::Locked lock(mutex);return lease; }
 // Called under mutex, never across a native callback. As in retire_locked,
 // read the published skater without taking the session or grab locks.
 bool current_air_locked(const Lease& seen) noexcept {
@@ -166,7 +167,7 @@ bool launch_exit(std::uintptr_t context,std::uint32_t index,launch_ways::Wait wa
 // can no longer start a clip. Hold only a plain jump's exits, only while rising.
 bool holds_launch(std::uintptr_t context,std::uint32_t index,std::uintptr_t view) noexcept {
     LaunchHold hold;
-    { std::lock_guard lock(mutex);if (lease.serial) return false;hold=launch_hold; }
+    { logging::Locked lock(mutex);if (lease.serial) return false;hold=launch_hold; }
     if (!hold.until || view!=hold.block+contract::block_view || GetTickCount64()>hold.until ||
         !gameplay_allowed.load() || !assets_ready.load() || !launch_exit(context,index,launch_ways::Wait::may_come)) return false;
     NoBailSkater owner{};
@@ -201,7 +202,7 @@ std::string transition_name(std::uintptr_t entries,std::uint32_t index) {
 }
 void note_launch_exit(const Lease& l,std::uintptr_t context,std::uint32_t index,std::uintptr_t view,float delta,std::uint32_t result) {
     LaunchHold hold;
-    { std::lock_guard lock(mutex);hold=launch_hold; }
+    { logging::Locked lock(mutex);hold=launch_hold; }
     const bool leased=l.serial && view==l.block+contract::block_view && valid(l);
     const bool held=hold.until && view==hold.block+contract::block_view && GetTickCount64()<=hold.until;
     if (!leased && !held) return;
@@ -219,7 +220,7 @@ void note_launch_exit(const Lease& l,std::uintptr_t context,std::uint32_t index,
         seen_nodes[launch_exits.known++]=entries;
         std::string list;
         for (std::uint32_t i=0;i<count;++i) list+=std::format(" {}:{}",i,transition_name(entries,i));
-        logging::log(logging::Level::info,logging::Channel::skater,"NATIVE LAUNCH NODE: node={:x} ways={}{}.",entries&0xffffffu,count,list);
+        logging::later(logging::Level::info,logging::Channel::skater,"NATIVE LAUNCH NODE: node={:x} ways={}{}.",entries&0xffffffu,count,list);
     }
     if (result==contract::invalid_candidate || index>=count) return;
     const auto jump=hold.until?hold.until:l.expires;
@@ -234,7 +235,7 @@ void note_launch_exit(const Lease& l,std::uintptr_t context,std::uint32_t index,
     std::int32_t current{},intent{};
     bool changed{},allowed{};
     const bool known=state(seen,0,current) && state(seen,1,intent) && state(seen,2,changed) && state(seen,3,allowed);
-    logging::log(logging::Level::info,logging::Channel::skater,
+    logging::later(logging::Level::info,logging::Channel::skater,
         "NATIVE LAUNCH WAY OUT: node={:x} way={}:{} result={} held={} serial={} known={} current={} intent={} changed={} allowed={} rising={} delta={}.",
         entries&0xffffffu,index,transition_name(entries,index),result,held,l.serial,known,current,intent,changed,allowed,rising(seen),delta);
 }
@@ -247,7 +248,7 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
         if (state(l,0,current) && state(l,1,intent) && state(l,2,changed) && state(l,3,allowed)) {
             const bool ollie=current==1 || current==16 || (l.from_rail && current==31);
             if (ollie && l.requested && !l.delivered && allowed && rising(l) && (intent==0 || intent==current)) {
-                std::lock_guard lock(mutex);
+                logging::Locked lock(mutex);
                 std::int32_t actor_now{},intent_now{};
                 bool allowed_now{};
                 if (current_air_locked(l) && state(l,0,actor_now) && actor_now==current &&
@@ -256,7 +257,7 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
                     lease.delivered=l.delivered=true;
                     (void)delivery_state.intent(l.serial,GetTickCount64());
 #if defined(DINGOSDK_DEV_TOOLS)
-                    logging::log(logging::Level::info,logging::Channel::skater,
+                    logging::later(logging::Level::info,logging::Channel::skater,
                         "NATIVE FLIP INTENT: serial={} current={} previous_intent={} requested={} changed={} allowed={}.",
                         l.serial,current,intent,l.requested,changed,allowed);
 #endif
@@ -267,7 +268,7 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
             // ID changes alone are not animation acknowledgments.
             if ((ollie && rising(l)) || (l.delivered && current==l.requested && changed)) {
                 if (launch_exit(context,index,l.requested?launch_ways::Wait::asked:launch_ways::Wait::may_come)) {
-                    std::lock_guard lock(mutex);
+                    logging::Locked lock(mutex);
                     std::int32_t actor_now{};
                     bool changed_now{};
                     if (current_air_locked(l) && state(l,0,actor_now) && actor_now==current &&
@@ -328,7 +329,7 @@ bool commit(std::uintptr_t path,std::uintptr_t result,std::uintptr_t parameters,
         const auto entry=post_pop_entry([](auto at,auto& out){return read(at,out);},image,result);
         if (!entry) return false;
         // Metadata lookup may overlap cancellation or a replacement ticket.
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if (!current_air_locked(e->lease) ||
             !read(e->ptm+contract::ptm_duration,duration) || !(duration>1e30f) ||
             !state(e->lease,0,selected) || selected!=e->lease.requested ||
@@ -342,7 +343,7 @@ bool commit(std::uintptr_t path,std::uintptr_t result,std::uintptr_t parameters,
     const bool committed=original_commit(path,result,parameters,update);
     if (committed && selected_entry && e) {
         e->record(Evaluation::native_success);
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         std::int32_t selected{};
         if (current_air_locked(e->lease) && state(e->lease,0,selected) && selected==e->lease.requested) {
             const auto now=GetTickCount64();
@@ -366,14 +367,14 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
     // advancing evaluation can complete delivery; do not retire on prediction.
 #if defined(DINGOSDK_DEV_TOOLS)
     if (eligible && delta==0 && e.commit_steps) {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         if(lease.serial==l.serial)lease.prediction_commit_steps|=e.commit_steps;
     }
 #endif
     if (eligible && delta>0 && valid(l)) {
 #if defined(DINGOSDK_DEV_TOOLS)
         {
-            std::lock_guard lock(mutex);
+            logging::Locked lock(mutex);
             if(lease.serial==l.serial) {
                 ++lease.advancing_evaluations;
                 lease.advancing_commit_steps|=e.commit_steps;
@@ -383,7 +384,7 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
         float duration{},ticks{};std::int32_t selected{};
         if (state(l,0,selected) && selected==l.requested && read(ptm+contract::ptm_duration,duration) &&
             duration>0 && duration<10000 && read(ptm+contract::ptm_ticks,ticks) && ticks>0 && pointer(ptm+contract::ptm_controller)) {
-            std::lock_guard lock(mutex);
+            logging::Locked lock(mutex);
             // Only this advancing evaluation confirms the selected actor.
             if (lease.initialized_ptm!=ptm || !current_air_locked(l) ||
                 !state(l,0,selected) || selected!=l.requested ||
@@ -398,7 +399,7 @@ std::uintptr_t evaluate(std::uintptr_t ptm,std::uintptr_t output,float delta,std
                 delivery_state.initialize(l.serial,now)) {
                 std::int32_t intent{};
                 if (state(l,1,intent) && intent==l.requested && current_air_locked(l)) write_intent(l,0);
-                logging::log(logging::Level::info,logging::Channel::skater,
+                logging::later(logging::Level::info,logging::Channel::skater,
                     "ARCADE NATIVE FLIP: serial={} selected={} ticks={} duration={} native_evaluation=true.",l.serial,selected,ticks,duration);
                 lease={};
             }
@@ -413,12 +414,12 @@ void retire_locked() noexcept {
     (void)delivery_state.cancel(lease.serial,now,lease.serial && now>lease.expires);
 #if defined(DINGOSDK_DEV_TOOLS)
     if(lease.serial && lease.requested)
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "NATIVE FLIP RETIRED: serial={} requested={} delivered={} advancing_evaluations={} committed={} expired={}.",
             lease.serial,lease.requested,lease.delivered,lease.advancing_evaluations,
             lease.initialized_ptm!=0,now>lease.expires);
     if(lease.serial && lease.delivered && !lease.initialized_ptm)
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "NATIVE FLIP COMMIT CHECK: serial={} advancing_steps={} prediction_steps={}.",
             lease.serial,lease.advancing_commit_steps,lease.prediction_commit_steps);
 #endif
@@ -429,11 +430,11 @@ void retire_locked() noexcept {
 }
 }
 static void cancel() noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     retire_locked();
 }
 void cancel(std::uint64_t ticket) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (ticket && ticket==lease.serial) retire_locked();
 }
 std::optional<int> observed_trick(const NoBailSkater& expected) noexcept {
@@ -451,7 +452,7 @@ std::optional<int> observed_trick(const NoBailSkater& expected) noexcept {
 static bool available() noexcept;
 skater_control::ActionDelivery::Snapshot delivery(const NoBailSkater& expected,std::uint64_t ticket) noexcept {
     if (!available()) return {};
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     NoBailSkater current{};
     if (!no_bail_skater(current) || current!=expected || current!=delivery_owner) return {};
     return delivery_state.snapshot(ticket);
@@ -460,14 +461,14 @@ static bool available() noexcept { return hooks_ready.load() && assets_ready.loa
 static void maintain(bool gameplay) noexcept {
     gameplay_allowed.store(gameplay);
     if (!gameplay) {
-        { std::lock_guard lock(mutex);launch_hold={}; }
+        { logging::Locked lock(mutex);launch_hold={}; }
         cancel();return;
     }
     if (!hooks_ready.load()) return;
     if (assets_ready.load() && !native_assets_current(std::span{assets},guid_is)) {
         assets_ready.store(false);
         cancel();
-        logging::log(logging::Level::info,logging::Channel::skater,
+        logging::later(logging::Level::info,logging::Channel::skater,
             "ARCADE NATIVE ASSET CACHE: family=flip invalidated=true.");
     }
     if (!assets_ready.load() && GetTickCount64()>=retry_at) {
@@ -492,7 +493,7 @@ static void maintain(bool gameplay) noexcept {
     if (!l.serial) return;
     const bool air=in_air(l);
     if (!valid(l) || (l.airborne && !air)) { cancel(l.serial);return; }
-    if (air) { std::lock_guard lock(mutex);if (lease.serial==l.serial) lease.airborne=true; }
+    if (air) { logging::Locked lock(mutex);if (lease.serial==l.serial) lease.airborne=true; }
 }
 std::uint64_t acquire_session() noexcept {
     std::lock_guard lock(session_mutex);
@@ -554,7 +555,7 @@ std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail
     if (!available(session)) return 0;
     const auto block=state_block(owner);
     if (!block) return 0;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (!available(session)) return 0;
     const auto now=GetTickCount64();
     lease={owner,block,++next_serial,now+2500};
@@ -567,18 +568,18 @@ std::uint64_t arm(std::uint64_t session,const NoBailSkater& owner,bool from_rail
 void retain_launch(std::uint64_t session,const NoBailSkater& owner,std::uint64_t until,float slowest) noexcept {
     if (!available(session)) return;
     const auto block=state_block(owner);
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (available(session) && block) launch_hold={owner,block,until,slowest};
 }
 void release_launch(std::uint64_t session) noexcept {
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (session && session==active_session.load()) launch_hold={};
 }
 bool launching(const NoBailSkater& owner) noexcept {
     if (!available()) return false;
     Lease seen{owner,state_block(owner)};
     {
-        std::lock_guard lock(mutex);
+        logging::Locked lock(mutex);
         seen.slowest=held_slowest_locked(owner,seen.block,GetTickCount64());
     }
     return seen.block && in_air(seen) && rising(seen);
@@ -588,7 +589,7 @@ bool request(const NoBailSkater& owner,std::uint64_t ticket,std::int32_t id) noe
     if (interlock.blocks_flip(owner)) return false;
     auto l=snapshot();
     if (ticket!=l.serial || !valid(l) || owner!=l.owner || !in_air(l) || !rising(l)) return false;
-    std::lock_guard lock(mutex);
+    logging::Locked lock(mutex);
     if (lease.serial!=l.serial || lease.requested) return false;
     lease.requested=id;
     (void)delivery_state.request(lease.serial,id,GetTickCount64());

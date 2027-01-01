@@ -1,5 +1,6 @@
 // Exercise the production property reader, including the unbound AC08 shape.
 // All addresses and contents below are constructed; no game data is embedded.
+#include "Extension/Skater/later_log.h"
 #include "Engine/Game/Build/20260929/flip_transition.h"
 #include "Engine/Game/Skater/native_bool_default.h"
 #include <cstring>

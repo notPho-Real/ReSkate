@@ -19,6 +19,7 @@ struct Guide {
     float settle{.12f}; // Seconds the finished pose is held before arrival.
     float rate{6.5f};   // Radians per second.
     float path{};       // Furthest the game's own flight path may cross past the lip, in metres. 0: as requested.
+    bool brushes{true}; // A clean landing leaves out the ground's touch on his body (landing_brush.h).
     bool valid() const noexcept {
         return lever>=.3f && lever<=1.2f && gap>=.04f && gap<=.5f && settle>=0 && settle<=.4f && rate>=2 && rate<=7 &&
             (path==0 || (path>=.1f && path<=1.f));

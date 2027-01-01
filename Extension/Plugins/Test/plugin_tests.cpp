@@ -8213,6 +8213,15 @@ void plugins_request_owned_air_motion() {
         )",permissions)});
         running(host,"guided_path",environment);
         check(environment.fake.input_air_request.guide.path==.27f,"a guide can choose where the game's path crosses the lip");
+        check(environment.fake.input_air_request.guide.brushes,"and a clean landing survives a brush unless it says otherwise");
+        host.apply({script("guided_brushes",request+R"(
+            assert(reskate.input.guided_brushes==true)
+            local function with(brushes) local d=request();d.guide={lever=.7,gap=.3,settle=.12,rate=6.5,brushes=brushes};return d end
+            for _,brushes in {0,"false"} do assert(not pcall(reskate.input.program_air_motion,with(brushes))) end
+            assert(reskate.input.program_air_motion(with(false)).status=="pending")
+        )",permissions)});
+        running(host,"guided_brushes",environment);
+        check(!environment.fake.input_air_request.guide.brushes,"a guide can turn that off");
         environment.fake.input_air_calls=calls;
     }
     {

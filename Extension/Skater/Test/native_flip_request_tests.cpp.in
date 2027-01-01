@@ -1,4 +1,5 @@
 // Production request/cleanup admission, with native predicates controlled.
+#include "Extension/Skater/later_log.h"
 #include "Extension/Skater/native_flip.h"
 #include "Engine/Game/Skater/flip_motion_entry.h"
 #include <atomic>
