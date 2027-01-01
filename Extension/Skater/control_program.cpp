@@ -2640,6 +2640,7 @@ struct DoubleTap {
     input::ControlToken control{};
     Action action{};
 } double_tap;
+bool pressed_for_jump(const Event& event) noexcept;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
     steer_until=pull_until=rest_until=lip_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
@@ -3550,6 +3551,9 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
         return baseline(); // Current observation, never a startup-held edge.
     }
     if((claim && (!sequence || !retained.press.origin.valid)) || now<retained.press.at)return std::nullopt;
+    // Nor is one made for a jump out of a Manual a move of that Manual.
+    if(claim && retained.owner!=1 && program->definition.press_wait && retained.press.balance_episode &&
+       (control==13 || control==14) && pressed_for_jump(retained.press))return std::nullopt;
     if(retained.press.origin.valid && (retained.press.origin.owner!=observed.binding.owner ||
        retained.press.origin.owner_generation!=observed.binding.owner_generation))return std::nullopt;
     // An uncorrelated edge remains readable so ordered consumers can advance.
@@ -6687,6 +6691,21 @@ WaitingPress::Kind waiting_kind(Action action) noexcept {
 bool jump_under_way() noexcept {
     return !air_gesture && (pending_decision.active || gesture_playback.busy() || launch_live || rail_release.pressed_at);
 }
+// In a Manual a flip or grab button is for the board on the ground, until the
+// jump button goes up. From then on it is for the jump. AC352: the board left the
+// ground 240 ms after that, and each of 15 double taps made before then was lost.
+bool pressed_for_jump(const Event& event) noexcept {
+    const auto& gesture=progress.gesture;
+    const bool under_way=jump_under_way();
+    const auto jump=under_way?gesture.press_sequence:waiting_presses[WaitingPress::jump].press.sequence;
+    if(!jump || event.sequence<=jump)return false;
+    if(under_way && gesture.release_sequence)return event.at>=gesture.released_at;
+    // One slow read can bring both, before the jump itself has heard of the release.
+    for(unsigned control=0;control<late_origins.size();++control)
+        if(const auto& record=presses.get(control);record.press.sequence==jump)
+            return record.released && event.at>=record.release.at;
+    return false;
+}
 // Whether the player held the jump button as they pressed this flip or grab.
 // Holding it sets up a jump, so by default the press is not a trick at all.
 bool pressed_under_jump(const Event& event) noexcept {
@@ -6738,7 +6757,8 @@ void remember_double_tap(const Event& event) noexcept {
     if(!rule || !rule->upgrade) {double_tap={};return;}
     const bool pair=double_tap.sequence && double_tap.control==event.token && double_tap.action==rule->action &&
         event.at-double_tap.at<=rule->upgrade_ms && (!double_tap.second || double_tap.second!=accepted_press);
-    if(pair)double_tap.second=event.sequence;
+    // A third press counts from the second, or it would undo the pair.
+    if(pair) {double_tap.second=event.sequence;double_tap.at=event.at;}
     else double_tap={event.sequence,event.at,0,event.token,rule->action};
 }
 void remember_presses(const Poll& poll) noexcept {
@@ -6769,9 +6789,10 @@ void remember_presses(const Poll& poll) noexcept {
         const bool leaving=!f.airborne && (jump_under_way() ||
             (live.valid && !event.origin.valid && (live.state==200 || live.state==201)));
         const bool early=leaving && jump_under_way() && !progress.gesture.release_sequence;
+        const bool out_of_manual=event.balance_episode && !f.airborne && pressed_for_jump(event);
         // A flip or grab needs a flight. On the ground those buttons mean something else.
-        if(kind!=WaitingPress::jump && ((!f.airborne && !leaving) || event.balance_episode ||
-           !policy.air_ms || (early && !policy.before_takeoff_ms))) {waiting_presses[kind]={};continue;}
+        if(kind!=WaitingPress::jump && !out_of_manual && ((!f.airborne && !leaving) || event.balance_episode)) {waiting_presses[kind]={};continue;}
+        if(kind!=WaitingPress::jump && (!policy.air_ms || (early && !policy.before_takeoff_ms))) {waiting_presses[kind]={};continue;}
         auto& slot=waiting_presses[kind];
         slot={event,{},f.airborne_episode+(f.airborne?0u:1u),f.owner_generation,early?policy.before_takeoff_ms:policy.air_ms};
         if(kind==WaitingPress::flip)remember_double_tap(event);
