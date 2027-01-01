@@ -13,6 +13,10 @@ struct Limit {
 };
 // Every other row allows none.
 constexpr Limit limits[]{
+    // The wheels change on five steps running, and a slow pad read at just the
+    // wrong moment reaches the game on none of them. Not seen on the Deck.
+    {"second Manual after landing level, nothing, level, nothing",40,false},
+    {"A in the second Manual after landing level, nothing, level, nothing",40,false},
     // A held button owns the input, so these are refused on purpose.
     {"flip pressed while A is still down",950,true},
     {"grab pressed while A is still down",950,true},

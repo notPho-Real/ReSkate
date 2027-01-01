@@ -26,9 +26,9 @@ public:
     // The board is down from this request's flight but not level yet: on the
     // other truck, or still crouched. It can also touch down level and rock
     // onto the other truck, even after it had touched the wanted one first. It
-    // has no support to judge until it settles.
+    // has no support to judge until it settles. Nor while it springs off again.
     bool levelling(const Frame& frame) const noexcept {
-        return level_ms_ && (pending_ || confirmed_) && air_origin_ && flight_owned_ && same_owner(frame) && (landed_?rocking(frame):uneven(frame));
+        return level_ms_ && (pending_ || confirmed_) && air_origin_ && flight_owned_ && same_owner(frame) && ((landed_?rocking(frame):uneven(frame)) || bounced(frame));
     }
     void observe(std::uint64_t now, const Frame& frame,
                  const Delivery& command, bool eligible) noexcept {
@@ -36,7 +36,7 @@ public:
         // Withdrawing the pad at a hop/endpoint must not invent physical exit.
         if (confirmed_) return;
         if (behind_flight(now,frame,command,eligible)) { delivered_at_ = now; return; }
-        if (frame.airborne) {
+        if (frame.airborne && !levelling(frame)) {
             observe_air(now,frame,command,eligible);
             return;
         }
@@ -108,8 +108,13 @@ public:
                 now >= began_ && (landed_ || now-began_ <= air_request_ms_ || held_air_ || flight_owned_) &&
                 now >= delivered_at_ && now-delivered_at_ <= 150;
             if (live && may_begin && levelling(frame)) {
+                // A step that was seen leaves no hole in the observations.
+                if (clocked_) { last_at_ = now; last_step_ = frame.physics_step; }
                 if (landed_) air_frame_=frame;
-                else {
+                else if (bounced(frame)) {
+                    // It was down. What follows is judged as after any landing.
+                    acquisition_at_=uneven_at_; landed_=true; air_frame_=frame; uneven_={};
+                } else {
                     if (!uneven_.valid) uneven_at_=frame.sampled_at;
                     uneven_=frame;
                 }
@@ -194,6 +199,27 @@ private:
             frame.air_departure==air_frame_.air_departure && frame.mode_generation==air_frame_.mode_generation &&
             same_selection(frame) && frame.physics_step==air_frame_.physics_step+1 &&
             frame.sampled_at>=air_frame_.sampled_at && frame.sampled_at-air_frame_.sampled_at<=150);
+    }
+    // Right after touchdown the board can touch nothing for a step, or hop for a
+    // few, while the game goes on into the Manual. AC347 on a Steam Deck: 33 ms
+    // without contact in four landings, a hop of 100 ms in a fifth. Follow it step
+    // by step until it stands again, no longer than it may take to level out.
+    static constexpr std::uint64_t bounce_ms=200;
+    static bool loose(const Frame& frame) noexcept {
+        return frame.airborne || !frame.contacts || frame.state!=100 || frame.mode!=1;
+    }
+    bool bounced(const Frame& frame) const noexcept {
+        const auto& prior=landed_?air_frame_:uneven_;
+        if (!pending_ || !prior.valid || frame.rail_family || (frame.stance_and_push & 0x40u) || !same_selection(frame) ||
+            (frame.state!=100 && frame.state!=101 && !frame.airborne) || (frame.mode!=1 && frame.mode!=2) ||
+            frame.sampled_at<uneven_at_ || frame.sampled_at-uneven_at_>level_ms_)return false;
+        if (frame==prior)return loose(frame);
+        const bool leaves=frame.airborne && !prior.airborne;
+        if (!(loose(prior) || leaves || !frame.contacts) || frame.physics_step!=prior.physics_step+1 ||
+            frame.sampled_at<prior.sampled_at || frame.sampled_at-prior.sampled_at>150 ||
+            frame.airborne_episode!=prior.airborne_episode+(leaves?1u:0u) ||
+            frame.air_departure!=prior.air_departure+(prior.airborne && !frame.airborne?1u:0u))return false;
+        return !frame.airborne || (frame.sampled_at>=frame.airborne_started_at && frame.sampled_at-frame.airborne_started_at<=bounce_ms);
     }
     bool same_air(const Frame& frame) const noexcept {
         // After a flip retires, the same airborne skater can return from

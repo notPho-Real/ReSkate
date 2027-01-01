@@ -8795,6 +8795,7 @@ void retired_rail_exit_cases() {
 #include "lip_hold_cases.h"
 #include "held_flight_cases.h"
 #include "rail_bump_cases.h"
+#include "bounced_landing_cases.h"
 int main(){
     surface_ride_program_cases::run();
     contact_press_cases::run();
@@ -12900,6 +12901,7 @@ int main(){
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
     survey::cases();
+    survey::bounced_landing_cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
     survey::move_cases();
     launch_hold_cases::run();
