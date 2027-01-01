@@ -312,6 +312,10 @@ struct Control {
     Found at{};
     ULONGLONG next_look{};
     Grace grace;
+#if defined(DINGOSDK_DEV_TOOLS)
+    bool was_pushing{}, was_ours{};
+    ULONGLONG follow{};
+#endif
 };
 Control& control() {
     static auto* value = new Control; // process lifetime: the step listener may call in until exit
@@ -351,6 +355,24 @@ bool ready(Control& c, const NoBailSkater& skater, ULONGLONG now) noexcept {
     c.found.store(found, std::memory_order_release);
     return found;
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+// What a push left in the two values, at its end and 0.6 s later, to compare one the game counted
+// with one it did not.
+void note(Control& c, const Sample& seen, const Change& change, ULONGLONG now) noexcept {
+    const bool ended = c.was_pushing && !seen.pushing, later = !seen.pushing && c.follow && now >= c.follow;
+    if (seen.pushing) c.was_ours = c.was_pushing ? c.was_ours || change.timer.has_value() : change.timer.has_value();
+    c.was_pushing = seen.pushing;
+    if (seen.pushing || later) c.follow = 0;
+    if (ended) c.follow = now + 600;
+    if (!ended && !later) return;
+    try {
+        logging::write(logging::Level::info, logging::Channel::skater,
+                       std::string("PUSH GRACE ") + (ended ? "END" : "LATER") + ": ms=" + std::to_string(now) + " state=" + std::to_string(seen.state) +
+                           " written=" + (c.was_ours ? "true" : "false") + " speed=" + std::to_string(seen.speed) + " timer=" + std::to_string(seen.timer) +
+                           " limit=" + std::to_string(seen.limit) + " set=" + (change.limit ? std::to_string(*change.limit) : std::string("no")));
+    } catch (...) {}
+}
+#endif
 void on_step(const NoBailSkater& skater, float, bool wipeout) noexcept {
     auto& c = control();
     const auto now = GetTickCount64();
@@ -363,14 +385,20 @@ void on_step(const NoBailSkater& skater, float, bool wipeout) noexcept {
     Sample sample;
     std::uint32_t requests{};
     float amount{};
+    std::array<float, 3> velocity{};
     if (!memory::peek(skater.context + addr::skater_state::physics_state_offset, sample.state) ||
         !memory::peek(skater.context + layout::request_flags, requests) ||
         !memory::peek(skater.context + layout::brake_amount, amount) || !memory::peek(c.at.timer, sample.timer) ||
-        !memory::peek(c.at.limit, sample.limit))
+        !memory::peek(c.at.limit, sample.limit) ||
+        !memory::peek(skater.context + game::build::v20260929::skater_movement::context_velocity, velocity))
         return;
+    sample.speed = std::hypot(velocity[0], velocity[1], velocity[2]);
     sample.pushing = (requests & layout::pushing) != 0;
     sample.braking = (requests & layout::brake_held) != 0 || ((requests & layout::brake_squeezed) != 0 && std::abs(amount) > 0.05f);
     const auto change = c.grace.step(wanted, sample);
+#if defined(DINGOSDK_DEV_TOOLS)
+    note(c, sample, change, now);
+#endif
     if (change.limit) put(c.at.limit, *change.limit);
     if (change.timer && put(c.at.timer, *change.timer)) {
         // A push puts it back for as long as it is flagged. Count its start.

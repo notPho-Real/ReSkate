@@ -2720,7 +2720,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         source_require(body_motion::stage(change,velocities,spins,bodies.up),
             "Native flight body staging failed.");
         execution.refusal="trajectory_setup";
-        auto trajectory=native_trajectory::prepare(owner.base,owner,rebased.velocity,reader,0,true,
+        // A guide may ask for its own crossing of the lip on the game's path only.
+        const auto path=transfer_guide::game_path(execution.request.face,position,rebased.velocity);
+        auto trajectory=native_trajectory::prepare(owner.base,owner,path,reader,0,true,
             source_object,source_require,trainer::consume_ready_native_trajectory,trainer::prepare_native_trajectory);
         NoBailSkater observed_owner{};
         const auto sample=control_observer::sample(observed_owner);
@@ -2777,6 +2779,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 execution.frame.physics_step,execution.source.step,prior_velocity[0],prior_velocity[1],prior_velocity[2],
                 execution.request.velocity[0],execution.request.velocity[1],execution.request.velocity[2],
                 applied[0],applied[1],applied[2]);
+            if(face.guide.path!=0)logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE TRANSFER PATH sequence={} past={} from={}/{}/{} game={}/{}/{}",execution.request.sequence,face.guide.path,
+                position[0],position[1],position[2],path[0],path[1],path[2]);
         }
         return true;
     } catch(...) {return refused();}

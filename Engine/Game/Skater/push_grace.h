@@ -101,7 +101,7 @@ struct Wanted {
 struct Sample {
     std::uint32_t state{}; // the physics state
     bool pushing{}, braking{};
-    float timer{}, limit{};
+    float timer{}, limit{}, speed{}; // the board's speed, m/s
 };
 struct Change {
     std::optional<float> timer, limit;
@@ -113,27 +113,35 @@ constexpr bool rolls(std::uint32_t state) noexcept {
 }
 class Grace {
 public:
-    static constexpr float kept_limit = 10.0f; // what the scripts leave there after a run of pushes and a rail
+    static constexpr float kept_limit = 10.0f; // for a held line: what the scripts leave there after a run of pushes and a rail
     static constexpr float renew_at = -2.5f;   // a second after a push: one write a second while held
     // Once each physics step. It only ever puts back what a push that counts puts there, so the
     // board keeps its speed and never gains any. When nothing is asked the values are left where
     // they are: the grace then ends by itself, 5 to 8.5 s later.
     Change step(const Wanted& wanted, const Sample& sample) noexcept {
         Change out;
-        const bool readable = std::isfinite(sample.timer) && std::isfinite(sample.limit) && sample.timer >= -20 && sample.limit >= 0 && sample.limit <= 100;
+        const bool readable = std::isfinite(sample.speed) && std::isfinite(sample.timer) && std::isfinite(sample.limit) &&
+                              sample.timer >= -20 && sample.limit >= 0 && sample.limit <= 100;
         if (!readable || !rolls(sample.state)) {
-            pushed_ = false;
+            reset();
             return out;
         }
         const bool riding = sample.state == 100 || sample.state == 101;
         if (wanted.pushes && riding && sample.pushing) {
-            if (sample.timer > layout::pushed) out.timer = layout::pushed;
+            // The game keeps the timer there itself while a push that counts is flagged.
+            ours_ = sample.timer > layout::pushed;
+            if (ours_) out.timer = layout::pushed;
+            top_ = pushed_ ? std::fmax(top_, sample.speed) : sample.speed;
             pushed_ = true;
         } else if (pushed_) {
             // The scripts set the limit from the push once the timer runs. A push they did not
-            // count can leave none.
-            pushed_ = false;
-            if (sample.timer < layout::ended && sample.limit <= 0) out.limit = kept_limit;
+            // count leaves none, or the one from before, such as a held line's. It gets the speed
+            // it reached, as one that counts does. The 10 written here at first let the board gain
+            // another 12 percent: 5.6 m/s instead of 5.0 after a ride up a ramp (AC423, AC425).
+            // Under a higher limit the gain has already begun on this step, so it is not the push's.
+            const float earned = std::fmin(sample.limit > top_ ? top_ : std::fmax(top_, sample.speed), kept_limit);
+            if (sample.timer < layout::ended && (ours_ ? sample.limit != earned && !wanted.hold : sample.limit <= 0)) out.limit = earned;
+            reset();
         }
         if (wanted.hold && !sample.braking) {
             if (!out.timer && sample.timer > renew_at) out.timer = layout::pushed;
@@ -141,9 +149,10 @@ public:
         }
         return out;
     }
-    void reset() noexcept { pushed_ = false; }
+    void reset() noexcept { pushed_ = ours_ = false; }
 
 private:
-    bool pushed_{};
+    bool pushed_{}, ours_{}; // ours: the game did not count this push
+    float top_{};            // the fastest since it began
 };
 }

@@ -122,6 +122,28 @@ inline bool landing(const Face& face,float height,float rise,float elapsed,Landi
     out={{lean_out*face.normal[0]/h,lean_up,lean_out*face.normal[2]/h},elapsed+left+spare};
     return true;
 }
+// The game follows its own flight path under the guide, and judges the landing by it.
+// In 101 recorded roof drops its "trajectory targets vert" was false for every path
+// that crossed the lip .24 to .29 m past it, true for .76 to .84, and false again for
+// 1.3. The requested speed has a floor, so a start close to a high ramp overshoots.
+// A guide can ask for its path to cross no further out than that (Guide::path).
+// Only the path's speed out from the wall changes. The guide still owns the travel.
+inline constexpr float path_gravity=9.8f; // The game's own, whatever the start measured.
+inline Vec game_path(const Face& face,const Vec& p,const Vec& v) noexcept {
+    const float h=landing_pitch::horizontal(face.normal);
+    if(!face.guide.on || face.guide.path==0 || !face.lip || !(h>.5f && h<1.01f) ||
+       !landing_pitch::known(face.point) || !landing_pitch::known(p) || !landing_pitch::known(v))return v;
+    const float drop=p[1]-face.point[1]-rim;
+    if(!(drop>0))return v;
+    const float x=face.normal[0]/h,z=face.normal[2]/h;
+    const float seconds=(v[1]+std::sqrt(v[1]*v[1]+2*path_gravity*drop))/path_gravity;
+    const float left=(face.point[0]-p[0])*x+(face.point[2]-p[2])*z+face.guide.path;
+    if(!(seconds>.05f))return v;
+    // Never back towards the launch: a start already further out falls straight down.
+    // Nor further out than requested: most low ramps are met before this already.
+    const float change=std::min(std::max(left/seconds,0.f)-(v[0]*x+v[2]*z),0.f);
+    return {v[0]+change*x,v[1],v[2]+change*z};
+}
 struct State {
     std::uint64_t sequence{},step{};
     Vec native{};      // Last untouched native target.

@@ -8204,6 +8204,15 @@ void plugins_request_owned_air_motion() {
         const auto& guide=environment.fake.input_air_request.guide;
         check(guide.on && guide.lever==.7f && guide.gap==.12f && guide.settle==.12f && guide.rate==6.5f,
             "guided flight carries its bounded tuning");
+        check(guide.path==0,"and leaves the game's path alone unless asked");
+        host.apply({script("guided_path",request+R"(
+            assert(reskate.input.guided_path==true)
+            local function with(path) local d=request();d.guide={lever=.7,gap=.3,settle=.12,rate=6.5,path=path};return d end
+            for _,path in {.05,1.1,-.2,0/0,"far"} do assert(not pcall(reskate.input.program_air_motion,with(path))) end
+            assert(reskate.input.program_air_motion(with(.27)).status=="pending")
+        )",permissions)});
+        running(host,"guided_path",environment);
+        check(environment.fake.input_air_request.guide.path==.27f,"a guide can choose where the game's path crosses the lip");
         environment.fake.input_air_calls=calls;
     }
     {

@@ -18,8 +18,10 @@ struct Guide {
     float gap{.12f};    // Board centre to the receiving wall at arrival.
     float settle{.12f}; // Seconds the finished pose is held before arrival.
     float rate{6.5f};   // Radians per second.
+    float path{};       // Furthest the game's own flight path may cross past the lip, in metres. 0: as requested.
     bool valid() const noexcept {
-        return lever>=.3f && lever<=1.2f && gap>=.04f && gap<=.5f && settle>=0 && settle<=.4f && rate>=2 && rate<=7;
+        return lever>=.3f && lever<=1.2f && gap>=.04f && gap<=.5f && settle>=0 && settle<=.4f && rate>=2 && rate<=7 &&
+            (path==0 || (path>=.1f && path<=1.f));
     }
     bool operator==(const Guide&) const = default;
 };

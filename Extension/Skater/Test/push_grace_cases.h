@@ -131,20 +131,26 @@ template<class Check> void lookup(Check&& confirm) {
 }
 
 // The game's side, a step at a time (AC304 to AC315).
+// The gain: a push from standing ends at 4.99 m/s, and with a limit far above that the board went
+// on to 5.59, a factor of 1.12, along a curve of about 9 a second (AC423, AC425, AC429). That the
+// limit is what stops it otherwise is inferred: both values were never logged beside the speed.
 struct Board {
-    float timer = 9, limit{}, speed{};
+    float timer = 9, limit{}, speed{}, gain_to{};
     bool ramp{}, manual{};
     float dt = 1.0f / 30;
     void step(std::uint32_t state, bool pushing, bool braking) {
         if (state == 201) ramp = false;
         timer += dt;
         if (pushing) speed = std::min(9.4f, speed + 8 * dt);
+        if (pushing) gain_to = speed * 1.12f;
         if (pushing && !ramp) {
             timer = layout::pushed;
-            limit = 9.4f;
+            limit = speed; // a counted push earns its own speed
         }
-        if (timer >= layout::ended) limit = 0;
+        if (timer >= layout::ended) limit = gain_to = 0;
         if (state != 100) return;
+        if (!pushing && !braking && speed < std::min(gain_to, limit))
+            speed = std::min(limit, speed + (gain_to - speed) * (1 - std::exp(-9 * dt)));
         if (braking) speed = std::max(0.0f, speed - 3 * dt);
         else if (!pushing && (timer >= layout::ended || speed > limit + 0.05f)) speed = std::max(0.0f, speed - (manual ? 0.85f : 0.35f) * dt);
     }
@@ -158,7 +164,7 @@ template<class Check> void rides(Check&& confirm) {
             void step(grace::Wanted wanted, std::uint32_t state, bool pushing = false, bool braking = false) {
                 board.step(state, pushing, braking);
                 const auto before = board.speed;
-                const auto change = grace.step(wanted, {state, pushing, braking, board.timer, board.limit});
+                const auto change = grace.step(wanted, {state, pushing, braking, board.timer, board.limit, board.speed});
                 if (change.timer) board.timer = *change.timer, ++writes;
                 if (change.limit) board.limit = *change.limit;
                 board.speed = before;
@@ -182,6 +188,45 @@ template<class Check> void rides(Check&& confirm) {
             r.run(12, hz, wanted, 100);
             say(r.board.speed < top - 2, "with no push the board still slows down");
         }
+        // A push gives the game's own speed, whether the game or we make it count (AC423: 5.0 after a
+        // fall, 5.6 after a ride up a ramp).
+        for (const double seconds : {0.2, 0.6, 1.0})
+            for (const bool ramp : {false, true})
+                for (const float left : {0.0f, 2.0f, 10.0f}) { // the limit before: none, a slower push's, a held line's
+                    auto r = fresh();
+                    if (left > 0) r.board.timer = 0, r.board.limit = left;
+                    if (left == 10.0f) r.run(0.2, hz, hold, 100);
+                    r.board.ramp = ramp;
+                    r.run(seconds, hz, pushes, 100, true);
+                    const auto top = r.board.speed;
+                    auto fastest = top;
+                    for (int i = 0; i < 4 * hz; ++i) r.step(pushes, 100), fastest = std::max(fastest, r.board.speed);
+                    // A held line's limit is only taken back a step after the push.
+                    say(fastest < top + (ramp && left == 10.0f ? 0.3f : 0.06f), "a push gives no more than the game's own speed");
+                    say(r.board.speed > top - 0.06f, "and keeps it");
+                }
+        { // three pushes in a row after a ramp: each adds its speed, and the last one's is kept
+            auto r = fresh();
+            r.board.ramp = true;
+            float top{};
+            for (int i = 0; i < 3; ++i) {
+                const auto before = r.board.speed;
+                r.run(0.3, hz, pushes, 100, true);
+                top = r.board.speed;
+                say(top > before + 2, "each push adds its speed");
+                r.run(0.6, hz, pushes, 100);
+                say(r.board.speed > top - 0.06f && r.board.speed < top + 0.06f, "and the board rolls on at it");
+            }
+            r.run(4, hz, pushes, 100);
+            say(r.board.speed > top - 0.06f, "the last push's speed is kept");
+        }
+        { // a push at a speed from a big ramp: the limit never goes above what it was before
+            grace::Grace g;
+            (void)g.step(pushes, {100, true, false, 9, 0, 15});
+            say(g.step(pushes, {100, false, false, -3.4f, 0, 15}).limit == grace::Grace::kept_limit, "a fast push gets no more than the old limit");
+            (void)g.step(pushes, {100, true, false, 9, 0, 5});
+            say(g.step(pushes, {100, false, false, -3.4f, 0, std::nanf("")}) == grace::Change{}, "a speed that makes no sense changes nothing");
+        }
         { // a push the game counts is left as it is
             auto r = fresh();
             r.run(1, hz, pushes, 100, true);
@@ -193,7 +238,7 @@ template<class Check> void rides(Check&& confirm) {
         }
         for (const float started : {-3.0f, 0.0f, 4.9f, 9.0f, 300.0f}) { // a combo, also one begun after the grace ended
             auto r = fresh();
-            r.board = {started, started < 5 ? 9.4f : 0, 9.2f, true, true, 1.0f / static_cast<float>(hz)};
+            r.board = {started, started < 5 ? 9.4f : 0, 9.2f, 0, true, true, 1.0f / static_cast<float>(hz)};
             r.run(0.5, hz, hold, 401);
             r.run(0.7, hz, hold, 201);
             r.board.ramp = true;
@@ -216,9 +261,9 @@ template<class Check> void rides(Check&& confirm) {
         }
         { // braking through a push after a ramp, and nonsense in the values
             grace::Grace g;
-            say(g.step(both, {100, false, true, 9, 0}) == grace::Change{}, "no hold while braking");
-            say(g.step(both, {100, true, false, std::nanf(""), 0}) == grace::Change{} && g.step(both, {100, true, false, 1, -4}) == grace::Change{} &&
-                    g.step(both, {100, true, false, -900, 5}) == grace::Change{},
+            say(g.step(both, {100, false, true, 9, 0, 5}) == grace::Change{}, "no hold while braking");
+            say(g.step(both, {100, true, false, std::nanf(""), 0, 5}) == grace::Change{} && g.step(both, {100, true, false, 1, -4, 5}) == grace::Change{} &&
+                    g.step(both, {100, true, false, -900, 5, 5}) == grace::Change{},
                 "values that make no sense are left alone");
         }
     }

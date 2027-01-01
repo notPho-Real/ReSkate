@@ -11,6 +11,7 @@
 #include "transfer_guide.h"
 #include "held_flight.h"
 #include "landing_watch.h"
+#include "landing_hits.h"
 #include "Extension/Skater/skater_events.h"
 #include "Engine/Game/Input/controller_bindings.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -20,6 +21,7 @@
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
+#include "Engine/Game/Build/20260929/arcade_wall_contact.h"
 #include "Engine/Game/Build/20260929/offboard_flight.h"
 #include "Engine/Game/Build/20260929/skater_body.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
@@ -357,6 +359,79 @@ void log_landing_request(const Owner& owner, const char* stage) noexcept {
             "ARCADE TRANSFER GUARD: sequence={} stage={} state={} requests={:08x}/{:08x}.", landing, stage, state, impact, animation);
     } catch (...) {}
 }
+// What the body and the board hit in each step around a guided landing (landing_hits.h). Only
+// reads. One writer at a time: a look that meets another is left out rather than waited for.
+struct LandingHits {
+    landing_hits::Watch watch;
+    std::atomic_flag busy;
+};
+LandingHits& landing_hits_log() noexcept { static LandingHits value; return value; }
+// The landing this object's skater is in, or zero. Cheap while there is none.
+std::uint64_t landing_to_watch(std::uintptr_t object, std::uintptr_t Owner::* member, Owner& owner) noexcept {
+    auto& shield = transfer_guide::landing_shield();
+    const auto now = GetTickCount64();
+    if (!shield.limbs_open(now) || !local_owner(object, member, &owner)) return 0;
+    const auto landing = shield.covers_limbs(owner.core, now);
+    return landing_watch::landing(landing) ? landing : 0;
+}
+void note_landing_reason(std::uintptr_t causes, std::int32_t reason, float magnitude) noexcept {
+    LastError error;
+    Owner owner;
+    const auto landing = landing_to_watch(causes, &Owner::causes, owner);
+    auto& log = landing_hits_log();
+    if (!landing || log.busy.test_and_set(std::memory_order_acquire)) return;
+    try { log.watch.reason(landing, reason, magnitude); } catch (...) {}
+    log.busy.clear(std::memory_order_release);
+}
+// First in filter_requests, which clears what this reads. It runs at the chooser, the skeleton and
+// the publisher; what is asked for after a step's line counts for the next one.
+void note_landing_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noexcept {
+    LastError error;
+    Owner owner;
+    const auto landing = landing_to_watch(object, member, owner);
+    auto& log = landing_hits_log();
+    if (!landing || log.busy.test_and_set(std::memory_order_acquire)) return;
+    std::uint32_t request{}, animation{};
+    std::array<std::uint8_t, cause_count> causes{};
+    std::uint64_t set{};
+    (void)read(owner.context + impact_request_offset, request);
+    (void)read(owner.context + animation_request_offset, animation);
+    if (read(owner.causes + cause_flags_offset, causes))
+        for (std::size_t i = 0; i < causes.size(); ++i) if (causes[i]) set |= std::uint64_t{1} << i;
+    try { log.watch.asked(landing, request, animation, set); } catch (...) {}
+    log.busy.clear(std::memory_order_release);
+}
+// At the skeleton response: the step's contacts are complete (skater_body.h).
+void log_landing_step(std::uintptr_t rig, float seconds) noexcept {
+    LastError error;
+    Owner owner;
+    const auto landing = landing_to_watch(rig, &Owner::rig, owner);
+    auto& log = landing_hits_log();
+    if (!landing || log.busy.test_and_set(std::memory_order_acquire)) return;
+    try {
+        const auto now = GetTickCount64();
+        if (log.watch.wants(landing, now)) {
+            const auto step = skater_physics::read_step({protection().base, owner.entity, owner.core, owner.context, owner.rig}, seconds, false);
+            landing_hits::Step look;
+            look.seconds = seconds;
+            look.state = step.state.value_or(0);
+            look.body = step.body;
+            if (step.board_root) { look.board_known = true; look.board = step.board_root->velocity; }
+            if (const auto& hips = step.poses[skater_body::index(skater_body::Bone::hips)]) {
+                look.pelvis_known = true;
+                look.pelvis = hips->velocity;
+            }
+            const auto contacts = pointer(pointer(owner.rig, addr::skater_body::contact_holder_offset), addr::skater_body::contact_struct_offset);
+            std::uint8_t solid{};
+            look.contacts_known = protection().body_impacts && contacts && read(contacts + body_group_impacts_offset, look.groups);
+            look.solid_known = look.contacts_known && read(contacts + addr::arcade_wall_contact::summary_body_contact, solid) && solid <= 1;
+            look.solid = solid != 0;
+            if (const auto line = log.watch.step(landing, look, now); !line.empty())
+                logging::log(logging::Level::info, logging::Channel::skater, "ARCADE LANDING HIT: {}.", line);
+        }
+    } catch (...) {}
+    log.busy.clear(std::memory_order_release);
+}
 // What changed in the game's requests around a guided landing, and where in the step
 // (landing_watch.h). Called before the filters, and after the game's own functions. Only reads.
 void watch_landing(std::uintptr_t object, std::uintptr_t Owner::* member, const char* point) noexcept {
@@ -404,6 +479,7 @@ bool forgive_limb_brush(std::uintptr_t object, std::uintptr_t Owner::* member) n
     return true;
 }
 bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noexcept {
+    note_landing_requests(object, member);
     LastError error;
     Owner owner;
     // Native collision/landing checks also write the collector inline. Reset
@@ -430,6 +506,7 @@ void record_cause(std::uintptr_t causes, std::int32_t reason, float magnitude) {
     if (causes == state_watch().causes.load(std::memory_order_acquire)) {
         skater_events::note_cause(reason, magnitude);
     }
+    note_landing_reason(causes, reason, magnitude);
     const bool protect = suppress_cause(causes, reason, caller);
     // Do not force the native recovery/stumble predicate (recovery_predicate). Its
     // result is also exported to animation at +0x9e, even without a collision.
@@ -2694,6 +2771,7 @@ void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
         NoBailSkater skater;
         if (published_skater(rig, skater)) wipeout = true;
     }
+    log_landing_step(rig, seconds);
     std::array<NoBailStepObserver, no_bail_step_listener_slots> listeners{};
     bool any = false;
     for (std::size_t i = 0; i < listeners.size(); ++i) {

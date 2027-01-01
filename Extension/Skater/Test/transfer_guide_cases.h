@@ -49,7 +49,133 @@ static Flight fly(landing_pitch::Face face,g::Vec p,g::Vec v,float angle,float s
     }
     r.ok=false;return r;
 }
+// Where a path crosses the lip's height, in metres past the lip.
+static float crossing(const landing_pitch::Face& face,const g::Vec& p,const g::Vec& v){
+    const float drop=p[1]-face.point[1]-g::rim,h=landing_pitch::horizontal(face.normal);
+    const float t=(v[1]+std::sqrt(v[1]*v[1]+2*9.8f*drop))/9.8f;
+    return ((p[0]-face.point[0])*face.normal[0]+(p[2]-face.point[2])*face.normal[2]+landing_pitch::along(v,face.normal)*t)/h;
+}
+// Recorded starts of roof drops, all onto one lip (AC395 to AC423).
+static void paths(){
+    landing_pitch::Face face;
+    face.point={-81.7335f,7.8248f,-2.2f};face.normal={.9891f,.1470f,0};face.lip=true;face.guide.on=true;
+    struct Start {float x,y,out,rise,past;};
+    for(const auto& s:{Start{-82.90f,37.34f,.60f,-.71f,.26f},Start{-83.08f,37.34f,.66f,-.38f,.27f},
+            Start{-82.37f,37.34f,.60f,-.709f,.79f},Start{-82.39f,37.50f,.60f,-.38f,.84f},Start{-81.83f,37.50f,.60f,-.70f,1.31f}}) {
+        const g::Vec p{s.x,s.y,-2.18f},v{s.out,s.rise,.2f};
+        check(std::abs(crossing(face,p,v)-s.past)<.06f,"the recorded start crosses where it was worked out");
+        face.guide.path=0;check(g::game_path(face,p,v)==v,"without the option the path stays as requested");
+        face.guide.path=.27f;
+        for(const float measured:{9.3f,9.81f,12.f,12.9f}) {
+            face.gravity=measured;
+            const auto path=g::game_path(face,p,v);
+            check(std::abs(crossing(face,p,path)-std::min(.27f,crossing(face,p,v)))<.005f,"no start crosses further past the lip than asked");
+            check(path[1]==v[1] && path[2]==v[2],"the height and the sideways travel stay");
+        }
+    }
+    for(const float turned:{.4f,1.9f,-2.6f}) {
+        const float h=.9891f;
+        face.normal={h*std::sin(turned),.1470f,h*std::cos(turned)};
+        const g::Vec out{std::sin(turned),0,std::cos(turned)};
+        const g::Vec p{face.point[0]-4*out[0],20,face.point[2]-4*out[2]},v{6*out[0]+.5f*out[2],1,6*out[2]-.5f*out[0]};
+        const auto path=g::game_path(face,p,v);
+        check(std::abs(crossing(face,p,path)-.27f)<.005f,"any heading, and a fast start too");
+        check(std::abs((path[0]*out[2]-path[2]*out[0])-.5f)<.001f,"the travel along the wall stays");
+    }
+    face.normal={.9891f,.1470f,0};
+    // A low ramp met closer to its lip keeps its path.
+    const g::Vec low{-82.7f,9.1f,-2.2f},slow{1.2f,-.7f,0};
+    check(crossing(face,low,slow)<.2f && g::game_path(face,low,slow)==slow,"a path that crosses nearer stays as it was");
+    // Already further out than asked: straight down, never back towards the launch.
+    const g::Vec late{-81.3f,37,-2.2f},v{.6f,-.7f,0};
+    const auto down=g::game_path(face,late,v);
+    check(std::abs(down[0])<.0001f && down[1]==v[1] && down[2]==0,"a start past the crossing falls straight down");
+    check(g::game_path(face,{-82,7.9f,0},v)==v && g::game_path(face,{NAN,30,0},v)==v,"below the lip or unreadable, nothing changes");
+    face.guide.on=false;check(g::game_path(face,{-82.37f,37.34f,-2.2f},v)==v,"no guide, no change");
+    face.guide={true,.7f,.3f,.12f,6.5f,.27f};check(face.guide.valid(),"the option is in range");
+    for(const float bad:{-.1f,.05f,1.1f,NAN}){face.guide.path=bad;check(!face.guide.valid(),"and nothing outside it is");}
+}
+static void drops(){
+    // Arcade drops: off a building onto a ramp down the street, both stances.
+    for(float stance:{1.f,-1.f})for(float high:{5.f,10.f,20.f,30.f,45.f})for(float travel:{1.f,4.f,10.f,20.f})for(float late:{0.f,.5f})for(float dt:{1.f/30,1.f/60}){
+        auto face=wall(3.15f);face.guide.gap=.30f;
+        const float rise=2.2f-9.81f*late,start=high-(late>0?.12f:0.f);
+        const float seconds=(rise+std::sqrt(rise*rise+2*9.81f*start))/9.81f;
+        if((travel+.7f)/seconds>12)continue;
+        const g::Vec wheel{145.8f,3.05f+start,face.point[2]+travel},moving{0,rise,-(travel+.7f)/seconds};
+        auto known=face;known.owner.value=5;known.shape.world=1;known.shape.index=1;
+        check(landing_pitch::approaching(known,wheel,moving,true)==(moving[2]<-.5f),"a huge drop may start");
+        auto flown=fly(face,{wheel[0],wheel[1]+.7f,wheel[2]},moving,0,stance,.70f,1,dt,.2f,-2.5f);
+        if(stance>0 && late==0 && dt>.02f)std::printf("huge drop %.0f down %.0f out: clear %.2f, across %.2f, contact %.2f below lip, angle %.1f, tail %.2f, t %.2f\n",
+            high,travel,flown.clearance,flown.across,-flown.height,flown.angle*57.3f,flown.tail,flown.seconds);
+        check(flown.ok && flown.clearance>.03f,"a huge drop clears the lip");
+        check(std::abs(flown.angle-1.5359f)<.06f && flown.across<.75f,"a huge drop rides down the wall");
+    }
+    // The game's medium quarterpipe leans back .1305 at the lip. So do maps' own.
+    for(const float lean:{.1305f,.19f,.25f,.34f,.42f})for(float stance:{1.f,-1.f})for(const float high:{.9f,1.6f,3.f,9.f}) {
+        auto face=wall(2.25f);face.normal={0,lean,-std::sqrt(1-lean*lean)};face.guide.gap=.30f;
+        const float travel=.8f+.25f*high,seconds=std::sqrt(2*high/9.81f)+.2f,end=std::acos(lean);
+        leaned=lean;
+        const auto a=fly(face,{145.8f,2.25f+high+.7f,-102.28f+travel},{0,1.5f,-(travel+.7f)/seconds},0,stance,.70f,1,1.f/30,.2f,-2.5f);
+        leaned=0;
+        check(a.ok && a.clearance>.03f,"a leaning wall is cleared at the lip");
+        check(std::abs(a.angle-end)<.06f && a.across<1.1f,"a leaning wall is ridden at its own slope");
+        if(stance>0)std::printf("lean %.2f high %.1f: clear %.2f across %.2f contact %.2f below, angle %.1f\n",lean,high,a.clearance,a.across,-a.height,a.angle*57.3f);
+        auto known=face;known.owner.value=5;known.shape.world=1;known.shape.index=1;
+        const g::Vec wheel{145.8f,3.45f,-101.28f},moving{0,1,-2};
+        check(landing_pitch::approaching(known,wheel,moving,true),"a guided lip may lean");
+        known.guide.on=false;check(!landing_pitch::approaching(known,wheel,moving,true),"an unguided one may not");
+        known.guide.on=true;known.normal={0,.45f,-std::sqrt(1-.2025f)};
+        check(!landing_pitch::approaching(known,wheel,moving,true),"a bank is no lip");
+    }
+    {
+        g::Step last{};last.time=.05f;
+        check(g::braced(last,false),"a straight board is covered just before it lands");
+        check(!g::braced(last,true),"an unfinished flip is not");
+        check(!g::braced(last,false,true),"a held grab is not");
+        last.bad=true;check(!g::braced(last,false),"a crooked board is not");
+        last.bad=false;last.verdict=-1;check(!g::braced(last,false),"a board judged crooked is not");
+        last.verdict=0;last.time=.5f;check(!g::braced(last,false),"nor is the middle of a flight");
+    }
+    {
+        // The wipeout's own step off is refused with it, on that landing only.
+        g::LandingShield shield;
+        check(!shield.refuses_dismount(0,true,true),"no landing, no refusal");
+        check(!shield.refuses_dismount(5,false,true),"stepping off by choice stays");
+        check(!shield.refuses_dismount(5,true,false) && !shield.refuses_dismount(5,false,true),"a wipeout alone arms nothing");
+        check(shield.refuses_dismount(5,true,true) && shield.refuses_dismount(5,false,true),"both together are refused, and so is the step off left behind");
+        check(!shield.refuses_dismount(6,false,true),"the next landing starts clean");
+    }
+    {
+        // The planned touchdown leans to the ramp, whatever the height, the climb
+        // and the step it is asked on. AC217 landed with the time .10 early to .15 late.
+        auto face=landing_pitch::Face{{146.2f,3.15f,-100},{0,.035f,.99939f}};
+        face.lip=true;face.gravity=9.81f;
+        for(const float turned:{0.f,.7f,2.1f,-1.4f}) {
+            face.normal={std::sin(turned)*.99939f,.035f,std::cos(turned)*.99939f};
+            for(const float high:{.4f,1.f,2.f,4.f,8.f})for(const float climb:{-3.f,0.f,2.f,6.f}) {
+                float h=high,v=climb,clock=.1f;g::Landing plan{};
+                const float dt=1/30.f;bool sane=true;
+                while(h>-g::touch) {
+                    sane=sane && g::landing(face,h,v,clock,plan) && plan.duration>clock+.02f;
+                    h+=v*dt-.5f*face.gravity*dt*dt;v-=face.gravity*dt;clock+=dt;
+                }
+                check(sane && std::abs(plan.duration-clock)<.07f,"the planned time ends with the flight");
+                check(std::abs(landing_pitch::along(plan.normal,plan.normal)+plan.normal[1]*plan.normal[1]-1)<.001f &&
+                    landing_pitch::along(plan.normal,face.normal)>.67f,"the planned ground leans out of the wall");
+            }
+        }
+        g::Landing plan{};
+        check(!g::landing(face,NAN,0,.1f,plan) && !g::landing(face,1,50,.1f,plan) && !g::landing(face,1,0,-1,plan) &&
+            !g::landing(face,1,0,NAN,plan),"unreadable numbers plan nothing");
+        face.normal={0,1,0};check(!g::landing(face,1,0,.1f,plan),"flat ground plans nothing");
+    }
+    check(g::retryable("deadline") && g::retryable("velocity_changed") && !g::retryable("ownership") &&
+        !g::retryable("flight_changed") && !g::retryable("invalid_output") && !g::retryable("cancelled") && !g::retryable("none"),
+        "only a refusal from before the write is tried again");
+}
 static int run(){
+    paths();
     for(float stance:{1.f,-1.f})for(float bend:{.8f,1.f,1.2f})for(float lever:{.58f,.62f,.70f,.80f,.86f}){
         // AC129 rise: centre at -98.98, two metres over the lip.
         auto f=fly(wall(3.25f),{145.8f,5.02f,-98.95f},{0,4.2f,-4.2f},-1.57f,stance,lever,bend);
@@ -374,83 +500,7 @@ static int run(){
         causes[0]=0;check(!brush(),"no cause, nothing to forgive");causes[0]=1;
         hits={};check(!brush(),"a cause without a limb's hit is not ours");
     }
-    // Arcade drops: off a building onto a ramp down the street, both stances.
-    for(float stance:{1.f,-1.f})for(float high:{5.f,10.f,20.f,30.f,45.f})for(float travel:{1.f,4.f,10.f,20.f})for(float late:{0.f,.5f})for(float dt:{1.f/30,1.f/60}){
-        auto face=wall(3.15f);face.guide.gap=.30f;
-        const float rise=2.2f-9.81f*late,start=high-(late>0?.12f:0.f);
-        const float seconds=(rise+std::sqrt(rise*rise+2*9.81f*start))/9.81f;
-        if((travel+.7f)/seconds>12)continue;
-        const g::Vec wheel{145.8f,3.05f+start,face.point[2]+travel},moving{0,rise,-(travel+.7f)/seconds};
-        auto known=face;known.owner.value=5;known.shape.world=1;known.shape.index=1;
-        check(landing_pitch::approaching(known,wheel,moving,true)==(moving[2]<-.5f),"a huge drop may start");
-        auto flown=fly(face,{wheel[0],wheel[1]+.7f,wheel[2]},moving,0,stance,.70f,1,dt,.2f,-2.5f);
-        if(stance>0 && late==0 && dt>.02f)std::printf("huge drop %.0f down %.0f out: clear %.2f, across %.2f, contact %.2f below lip, angle %.1f, tail %.2f, t %.2f\n",
-            high,travel,flown.clearance,flown.across,-flown.height,flown.angle*57.3f,flown.tail,flown.seconds);
-        check(flown.ok && flown.clearance>.03f,"a huge drop clears the lip");
-        check(std::abs(flown.angle-1.5359f)<.06f && flown.across<.75f,"a huge drop rides down the wall");
-    }
-    // The game's medium quarterpipe leans back .1305 at the lip. So do maps' own.
-    for(const float lean:{.1305f,.19f,.25f,.34f,.42f})for(float stance:{1.f,-1.f})for(const float high:{.9f,1.6f,3.f,9.f}) {
-        auto face=wall(2.25f);face.normal={0,lean,-std::sqrt(1-lean*lean)};face.guide.gap=.30f;
-        const float travel=.8f+.25f*high,seconds=std::sqrt(2*high/9.81f)+.2f,end=std::acos(lean);
-        leaned=lean;
-        const auto a=fly(face,{145.8f,2.25f+high+.7f,-102.28f+travel},{0,1.5f,-(travel+.7f)/seconds},0,stance,.70f,1,1.f/30,.2f,-2.5f);
-        leaned=0;
-        check(a.ok && a.clearance>.03f,"a leaning wall is cleared at the lip");
-        check(std::abs(a.angle-end)<.06f && a.across<1.1f,"a leaning wall is ridden at its own slope");
-        if(stance>0)std::printf("lean %.2f high %.1f: clear %.2f across %.2f contact %.2f below, angle %.1f\n",lean,high,a.clearance,a.across,-a.height,a.angle*57.3f);
-        auto known=face;known.owner.value=5;known.shape.world=1;known.shape.index=1;
-        const g::Vec wheel{145.8f,3.45f,-101.28f},moving{0,1,-2};
-        check(landing_pitch::approaching(known,wheel,moving,true),"a guided lip may lean");
-        known.guide.on=false;check(!landing_pitch::approaching(known,wheel,moving,true),"an unguided one may not");
-        known.guide.on=true;known.normal={0,.45f,-std::sqrt(1-.2025f)};
-        check(!landing_pitch::approaching(known,wheel,moving,true),"a bank is no lip");
-    }
-    {
-        g::Step last{};last.time=.05f;
-        check(g::braced(last,false),"a straight board is covered just before it lands");
-        check(!g::braced(last,true),"an unfinished flip is not");
-        check(!g::braced(last,false,true),"a held grab is not");
-        last.bad=true;check(!g::braced(last,false),"a crooked board is not");
-        last.bad=false;last.verdict=-1;check(!g::braced(last,false),"a board judged crooked is not");
-        last.verdict=0;last.time=.5f;check(!g::braced(last,false),"nor is the middle of a flight");
-    }
-    {
-        // The wipeout's own step off is refused with it, on that landing only.
-        g::LandingShield shield;
-        check(!shield.refuses_dismount(0,true,true),"no landing, no refusal");
-        check(!shield.refuses_dismount(5,false,true),"stepping off by choice stays");
-        check(!shield.refuses_dismount(5,true,false) && !shield.refuses_dismount(5,false,true),"a wipeout alone arms nothing");
-        check(shield.refuses_dismount(5,true,true) && shield.refuses_dismount(5,false,true),"both together are refused, and so is the step off left behind");
-        check(!shield.refuses_dismount(6,false,true),"the next landing starts clean");
-    }
-    {
-        // The planned touchdown leans to the ramp, whatever the height, the climb
-        // and the step it is asked on. AC217 landed with the time .10 early to .15 late.
-        auto face=landing_pitch::Face{{146.2f,3.15f,-100},{0,.035f,.99939f}};
-        face.lip=true;face.gravity=9.81f;
-        for(const float turned:{0.f,.7f,2.1f,-1.4f}) {
-            face.normal={std::sin(turned)*.99939f,.035f,std::cos(turned)*.99939f};
-            for(const float high:{.4f,1.f,2.f,4.f,8.f})for(const float climb:{-3.f,0.f,2.f,6.f}) {
-                float h=high,v=climb,clock=.1f;g::Landing plan{};
-                const float dt=1/30.f;bool sane=true;
-                while(h>-g::touch) {
-                    sane=sane && g::landing(face,h,v,clock,plan) && plan.duration>clock+.02f;
-                    h+=v*dt-.5f*face.gravity*dt*dt;v-=face.gravity*dt;clock+=dt;
-                }
-                check(sane && std::abs(plan.duration-clock)<.07f,"the planned time ends with the flight");
-                check(std::abs(landing_pitch::along(plan.normal,plan.normal)+plan.normal[1]*plan.normal[1]-1)<.001f &&
-                    landing_pitch::along(plan.normal,face.normal)>.67f,"the planned ground leans out of the wall");
-            }
-        }
-        g::Landing plan{};
-        check(!g::landing(face,NAN,0,.1f,plan) && !g::landing(face,1,50,.1f,plan) && !g::landing(face,1,0,-1,plan) &&
-            !g::landing(face,1,0,NAN,plan),"unreadable numbers plan nothing");
-        face.normal={0,1,0};check(!g::landing(face,1,0,.1f,plan),"flat ground plans nothing");
-    }
-    check(g::retryable("deadline") && g::retryable("velocity_changed") && !g::retryable("ownership") &&
-        !g::retryable("flight_changed") && !g::retryable("invalid_output") && !g::retryable("cancelled") && !g::retryable("none"),
-        "only a refusal from before the write is tried again");
+    drops();
     std::printf("%d checks, %d failed\n",checks,failed);return failed;
 }
 }
