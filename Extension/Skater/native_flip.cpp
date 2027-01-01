@@ -224,7 +224,10 @@ void note_launch_exit(const Lease& l,std::uintptr_t context,std::uint32_t index,
     if (result==contract::invalid_candidate || index>=count) return;
     const auto jump=hold.until?hold.until:l.expires;
     if (launch_exits.jump!=jump) { launch_exits.jump=jump;launch_exits.lines=0; }
-    const auto key=(static_cast<std::uint64_t>(entries)<<8)|index;
+    // The air trick exit answers two ticks after the takeoff already, without ending the
+    // launch. Seen again in the window where it does, it is worth a second line.
+    constexpr float window_ticks=20;
+    const auto key=(static_cast<std::uint64_t>(entries)<<9)|(static_cast<std::uint64_t>(delta>=window_ticks)<<8)|index;
     const auto end=launch_exits.said.begin()+static_cast<std::ptrdiff_t>(launch_exits.lines);
     if (launch_exits.lines==launch_exits.said.size() || std::find(launch_exits.said.begin(),end,key)!=end) return;
     launch_exits.said[launch_exits.lines++]=key;

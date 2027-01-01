@@ -94,19 +94,26 @@ public:
     static constexpr std::uint64_t push_ms = 1300, push_run_ms = 1450;
     // The end of a push that is worth waiting for, and what the feet take after it.
     static constexpr std::uint64_t push_tail_ms = 500, feet_ms = 250;
+    // A read that falls into the very moment the game changes state gives nothing. The
+    // plant is such a change: in AC409 one Boneless was done and never heard of.
+    static constexpr std::uint64_t unread_ms = 100;
     bool start(const Move& move, std::uint64_t now, const PlantObservation& seen, std::uint64_t wait = wait_ms) noexcept {
         if (active() || move.kind != Kind::plant || !seen.fresh(now) || seen.state != riding_state || seen.no_comply || seen.boneless)
             return false;
         *this = {};
         move_ = &move; started_ = now; last_step_ = seen.step; phase_ = Phase::preparing; wait_ = wait;
+        read_at_ = now;
         return true;
     }
     Output poll(std::uint64_t now, const PlantObservation& seen, bool options_read) noexcept {
         if (!active()) return {};
         const auto id = move_->id;
+        if (!seen.valid && now >= read_at_ && now - read_at_ <= unread_ms) return last_;
         if (!seen.fresh(now) || seen.step < last_step_ || now < started_ || (!issued_ && now - started_ > wait_) ||
             (seen.state != riding_state && seen.state != push_state && seen.state != plant_state)) return end(Phase::refused);
         last_step_ = seen.step;
+        read_at_ = now;
+        last_ = Output{true};
         const bool planted = id == Id::no_comply ? seen.no_comply :
             seen.state == plant_state && (id != Id::boneless || seen.boneless);
         if (planted) return end(issued_ ? Phase::entered : Phase::refused);
@@ -128,6 +135,7 @@ public:
             (left ? out.left_trigger : out.right_trigger) = 255;
             if (issued_) out.buttons = move_->button;
         }
+        last_ = out;
         return out;
     }
     // Swapped A and X, separate feet and No Comply: with these A pushes with the
@@ -143,8 +151,9 @@ private:
     Output end(Phase phase) noexcept { *this = {}; phase_ = phase; return {}; }
     const Move* move_{};
     Phase phase_{};
-    std::uint64_t started_{}, wait_{}, prepared_at_{}, issued_at_{}, prepared_step_{}, last_step_{};
+    std::uint64_t started_{}, wait_{}, prepared_at_{}, issued_at_{}, prepared_step_{}, last_step_{}, read_at_{};
     bool prepared_{}, issued_{};
+    Output last_{};
 };
 
 // The left stick held down and to a side, for as long as the button is down.

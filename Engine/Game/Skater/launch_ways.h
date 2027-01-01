@@ -9,12 +9,16 @@ namespace layout=game::build::v20260929::flip_transition;
 // it, a flip's ID is noted but no clip begins, and asking again changes nothing.
 enum class Wait {
     may_come, // Nothing is pressed yet: only the exits of a plain jump, which the top of the jump frees again.
-    asked     // A flip has been asked for and starts within about 40 ms: every exit that would end the launch first.
+    asked     // A flip has been asked for and starts within about 40 ms: the exit for late ticks waits as well.
 };
 // Held flips and underflips keep their own exits: those moves need them.
 inline bool held(const exits::Guid& way,Wait wait) noexcept {
     if (way==exits::ground || way==exits::ground_other || way==exits::manual || way==exits::done) return true;
-    return wait==Wait::asked && (way==exits::done_late || way==exits::trick || way==exits::trick_other);
+    // With no landing expected the game leaves for its air trick state instead. That is
+    // every jump of a short crouch: in AC409 its launch ended within 0.2 s of the takeoff
+    // 13 of 13 times, by none of the exits above, and 8 of 8 late flips were lost.
+    if (way==exits::trick || way==exits::trick_other) return true;
+    return wait==Wait::asked && way==exits::done_late;
 }
 // The transition at this place in the node the game is asking about.
 template<class Read>

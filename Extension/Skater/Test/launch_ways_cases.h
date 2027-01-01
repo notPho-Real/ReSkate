@@ -116,12 +116,21 @@ inline void launch_ways_cases() {
         else if(flipped && !flipped_before)++lost_before;
     }
     check(lost_before>=3*15,"held the old way, late flips out of a Manual are lost as on the Deck");
-    // No landing expected: a plain jump goes on as the game wants, a flip asked for before that still starts.
+    // No landing expected, as in every jump from a short crouch. That launch ended early
+    // whatever was pressed after it, 8 of 8 in AC409. Now it stays open like the others.
     for(const bool special:{false,true}) {
         LaunchState drop;drop.landing=false;drop.special=special;drop.doing_trick=true;
+        unsigned lost=0;
+        for(int pressed=14;pressed+2<=top;++pressed) {
+            bool flipped{};
+            (void)launch_ends(memory,drop,pressed,top,held_before,flipped);
+            lost+=flipped?0u:1u;
+            (void)launch_ends(memory,drop,pressed,top,ways::held,flipped);
+            check(flipped,"a flip comes as late in a low jump as in a full one");
+        }
+        check(lost>=15,"held the old way, late flips of a short crouch are lost as on the Deck");
         bool flipped{};
-        check(launch_ends(memory,drop,99,top,ways::held,flipped)==early_tick && !flipped,"a plain jump to something else than a landing isn't kept back");
-        check(launch_ends(memory,drop,early_tick-1,top,ways::held,flipped)==early_tick+1 && flipped,"a flip asked for just before that exit still starts");
+        check(launch_ends(memory,drop,99,top,ways::held,flipped)==top && !flipped,"without a flip that launch ends at the top, like any other");
     }
     // Held flips and underflips leave as they always did.
     for(const bool under:{false,true}) {

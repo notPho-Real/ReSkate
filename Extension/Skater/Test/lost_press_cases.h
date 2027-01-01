@@ -1394,6 +1394,64 @@ inline void dropped_launch_cases() {
         t.add(at/33*33,w.flips.size()==1 && w.flips[0]<=x+66,tag(ti,at));
     }
 }
+// AC409 try 38 fell: the jump was not recognised in the one read that judged X, so the
+// slow gesture in the air came while the launch was still open. A step can overtake
+// that read, which leaves it without an answer until the next.
+inline void unrecognised_jump_cases() {
+    Tally t{"flip whose first read can't name the jump still goes to the launch"};
+    for(auto ti:timings())for(unsigned blind:{8u,20u,33u})for(unsigned at=40;at<300;at+=13) {
+        World w;
+        w.time=ti;
+        w.launch_steps=4;
+        w.flight=22;
+        unsigned x=~0u/2;
+        w.pad=[&](unsigned n) {
+            if(w.took_off && x==~0u/2)x=w.took_off+at;
+            if(n>=x && n<x+blind)fixture::actor_trick.reset();
+            return pads({{200,400,A},{x,x+60,X}},n);
+        };
+        w.run(60);
+        t.add(at,w.jumps.size()==1 && w.ids.size()==1 && w.started.size()==1,tag(ti,at));
+    }
+}
+// Jumps from AC409 by their height and speed in the first step off the ground. The
+// launch turns the board within 0.3 s. A short crouch leaves less than that near its
+// top: the press is a plain Ollie there, and a flip everywhere else.
+inline void short_crouch_flip_cases() {
+    const auto position=fixture::redirect_position;
+    const auto velocity=fixture::motion_velocity;
+    const bool redirected=fixture::redirect_pose;
+    fixture::redirect_pose=true;
+    for(const bool low:{true,false}) {
+        Tally early{std::string("flip in the air a jump still has, short crouch ")+(low?"yes":"no")};
+        Tally late{std::string("flip too late for its jump is left out, short crouch ")+(low?"yes":"no")};
+        for(auto ti:timings())for(unsigned at:{60u,150u,200u,240u,365u,385u,400u}) {
+            World w;
+            w.time=ti;
+            w.launch_steps=4;
+            w.flight=low?19:22;
+            w.tune=[](cp::Definition& def) {def.observe_motion=true;};
+            unsigned x=~0u/2;
+            w.pad=[&](unsigned n) {
+                if(w.took_off && x==~0u/2)x=w.took_off+at;
+                const float t=w.took_off && n>=w.took_off?static_cast<float>(n-w.took_off)*.001f:0;
+                const float rise=low?2.53f:3.03f,start=low?.168f:.194f;
+                const bool up=w.took_off && start+rise*t-4.905f*t*t>0;
+                fixture::redirect_position[1]=up?start+rise*t-4.905f*t*t:0;
+                fixture::motion_velocity[1]=up?rise-9.81f*t:0;
+                return pads({{200,low?300u:450u,A},{x,x+60,X}},n);
+            };
+            w.run(60);
+            if(w.jumps.size()!=1)continue;
+            if(at<=240)early.add(at,w.ids.size()==1 && w.started.size()==1,tag(ti,at));
+            else if(low)late.add(at,w.ids.empty() && w.flips.empty(),tag(ti,at));
+            else late.add(at,w.started.size()<=1,tag(ti,at));
+        }
+    }
+    fixture::redirect_position=position;
+    fixture::motion_velocity=velocity;
+    fixture::redirect_pose=redirected;
+}
 inline void cases() {
     catalog();
     air_cases();
@@ -1408,6 +1466,8 @@ inline void cases() {
     launch_cases();
     deck_kickflip_cases();
     dropped_launch_cases();
+    unrecognised_jump_cases();
+    short_crouch_flip_cases();
     high_flip_cases();
 }
 }

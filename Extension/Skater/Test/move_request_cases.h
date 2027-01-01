@@ -28,7 +28,9 @@ int far_enough=20000; // How far up or down the stick has to be.
 bool board_read=true,signs_read=true,falling{};
 std::uint64_t option_lag=30;
 unsigned releases{};
+std::uint64_t unread_from{},unread_to{}; // No read of the game's state succeeds in between.
 void reset() {
+    unread_from=unread_to=0;
     loaded=true;left=right=can=no_comply=boneless=held=false;foot=hand=slide=0;last_buttons=0;options={};option_lag=30;releases=0;
     turned=speed=facing=0;back=assist=hands_off=false;turning=turned_once=asked=fell=rolled=falling=false;hands=flown=0;least_air=24;far_enough=20000;board_read=signs_read=true;
 }
@@ -39,7 +41,7 @@ bool available() noexcept {return plant_fixture::loaded;}
 moves::PlantObservation observe(const NoBailSkater&,std::uint64_t now,std::uint64_t step) noexcept {
     using namespace plant_fixture;
     moves::PlantObservation seen;
-    if(!loaded)return seen;
+    if(!loaded || (now>=unread_from && now<unread_to))return seen;
     seen.valid=true;seen.can_no_comply=can;seen.no_comply=no_comply;seen.boneless=boneless;
     seen.left_hand=left;seen.right_hand=right;seen.grab=left?1:right?2:0;
     seen.state=fixture::diagnostic_sample.state;seen.at=now;seen.step=step;return seen;
@@ -171,6 +173,23 @@ inline void plant_cases() {
             r.world.run(60);
             check(r.world.flips.size()==1,"a flip still works after a plant");
         }
+    }
+}
+// AC409 job 42: the game did the Boneless and the DLL called it refused, so it never
+// scored. A read that meets the game changing state gives nothing, and the plant is such
+// a change. Unread for good, the move still ends. It starts while nothing changes.
+inline void unread_plant_cases() {
+    for(auto ti:timings())for(const bool twice:{true,false})for(unsigned from=470;from<760;from+=7)for(unsigned length:{17u,60u,600u}) {
+        MoveRun r(ti);
+        plant_fixture::unread_from=1000+from;plant_fixture::unread_to=1000+from+length;
+        r.world.pad=[twice](unsigned n) {
+            return twice?pads({{200,250,Up},{300,350,Up},{420,500,A}},n):pads({{300,360,Up},{420,500,A}},n);
+        };
+        r.world.run(60);
+        const std::string name=twice?"boneless":"no_comply";
+        if(length<100)expect("a plant goes on through a read that fails",r.told(),name+" preparing, "+name+" entered",tag(ti,from));
+        else check(r.told()==name+" preparing, "+name+" entered" || r.told()==name+" preparing, "+name+" refused","a plant that can't be read any more ends");
+        check(!plant_fixture::held && std::prev(r.world.sent.end())->second==input::PadOutput{},"and the pad is the player's again");
     }
 }
 // Whatever stops the move, the press is an Ollie or the pad goes back.
@@ -653,6 +672,7 @@ inline void move_cases() {
         std::vector<skater_actions::StickStep>{{0,0,-32767},{18,24000,0},{21,0,0},{53,0,0}});
     move_definition_cases();
     plant_cases();
+    unread_plant_cases();
     plant_refusal_cases();
     unanswered_cases();
     pushed_plant_cases();

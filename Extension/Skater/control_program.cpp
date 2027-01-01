@@ -1880,6 +1880,24 @@ bool air_flick_lands() noexcept {
     if(above<below)return true;
     return air.rise+std::sqrt(std::max(0.f,air.rise*air.rise+2*gravity*above))>=needed*gravity;
 }
+// A short crouch gives 0.5 m and 0.62 s of air. A full Ollie has 0.65 m or more.
+bool low_jump() noexcept {
+    constexpr float highest=.58f,gravity=9.81f,below=-.3f;
+    const auto& air=own_air_height;
+    if(!air.ground_known || !air.known)return false;
+    const float above=air.height-air.ground,risen=std::max(0.f,air.rise);
+    return above>=below && above+risen*risen/(2*gravity)<highest;
+}
+// A flip its launch takes is done about 0.3 s after the press. A full Ollie has that
+// much air for as long as its launch is held. In a low one a press near the top
+// would still be turning at the landing.
+bool launch_flip_lands() noexcept {
+    constexpr float needed=.25f,gravity=9.81f; // The landing comes 0.05 s later than this reckons.
+    if(!low_jump())return true;
+    const auto& air=own_air_height;
+    const float above=air.height-air.ground;
+    return air.rise+std::sqrt(std::max(0.f,air.rise*air.rise+2*gravity*above))>=needed*gravity;
+}
 struct PendingDecision {
     bool active{},acknowledged{},release_delivered{};
     std::uint32_t controls{};
@@ -6690,9 +6708,17 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
     const bool hold_over=launch_live && !gesture_origin.rail_family && same_transfer(launch_frame,current) &&
         program->definition.press_wait && program->definition.press_wait->launch_ms &&
         now>=progress.gesture.released_at+program->definition.press_wait->launch_ms;
+    // The jump can't be recognised in a read that a step overtakes, which says nothing
+    // about its launch. The press waits for the next read: the gesture in the air takes
+    // twice as long, and fell in AC409 with the launch still open.
+    constexpr std::uint64_t recognise_ms=100;
+    const auto actor_now=free_air && !retired_air && !dropped_air && launch_live && !hold_over &&
+        !gesture_origin.rail_family && same_transfer(launch_frame,current) && now-original->at<recognise_ms?
+        actor::observed_trick(owner_now):std::optional<int>{0};
+    if(!actor_now || *actor_now==1 || *actor_now==16)return;
     const bool launch_over=dropped_air || (free_air && (!retired_air || hold_over || !actor::launching(rider)));
     // A flip that would still be turning at the landing is left out: a plain Ollie.
-    if(dropped_air && !guided_air && !air_flick_lands())return;
+    if((dropped_air || (launch_over && !rail_tail && !gesture_origin.rail_family && low_jump())) && !guided_air && !air_flick_lands())return;
     if((guided_air || launch_over) && !rail_tail) {
         (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         return;
@@ -6730,6 +6756,7 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
         current.owner_generation==gesture_origin.owner_generation &&
         current.airborne_episode==gesture_origin.airborne_episode+1 && current.air_departure==gesture_origin.air_departure;
     if(rail_tail && (!rail_followup || !actor::permits_gesture(session,rider)))return;
+    if(!rail_followup && !gesture_origin.rail_family && !guided_flight(current) && !launch_flip_lands())return;
     ticket=actor::arm(session,rider,rail_followup);
     rail_exit={};air_flip={};
     if(ticket && actor::request(rider,ticket,id)) {
