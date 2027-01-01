@@ -1285,15 +1285,17 @@ int hold(lua_State* L) {
     luaL_checktype(L,1,LUA_TSTRING);std::size_t size{};
     const auto* name=lua_tolstring(L,1,&size);
     const auto action=std::string_view(name,size);
-    if(action!="push" && action!="balance" && action!="balance_input" && action!="steer" && action!="pull")
-        luaL_argerror(L,1,"the supported native hold is push, balance, balance_input or steer");
+    const bool stick=action=="steer" || action=="pull" || action=="rest" || action=="lip";
+    if(action!="push" && action!="balance" && action!="balance_input" && !stick)
+        luaL_argerror(L,1,"the supported native hold is push, balance, balance_input, steer, pull, rest or lip");
     luaL_checktype(L,2,LUA_TBOOLEAN);
     std::uint64_t sequence{};
-    if(action!="push" && action!="steer" && action!="pull") {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
+    if(action!="push" && !stick) {luaL_checktype(L,3,LUA_TTABLE);sequence=exact_field(L,3,"input_sequence",true);}
     // Like input.write, renewal is a bounded O(1) lease operation. The native
     // service expires it after 100ms and rechecks each original controller poll.
     using control_program::Hold;
-    const auto kind=action=="push"?Hold::push:(action=="balance"?Hold::balance:(action=="steer"?Hold::steer:(action=="pull"?Hold::pull:Hold::balance_input)));
+    auto kind=action=="push"?Hold::push:(action=="balance"?Hold::balance:Hold::balance_input);
+    if(stick)kind=action=="steer"?Hold::steer:(action=="pull"?Hold::pull:(action=="rest"?Hold::rest:Hold::lip));
     return result(L,game_of(plugin).hold_input_program(plugin.id(),kind,lua_toboolean(L,2)!=0,sequence));
 }
 int status(lua_State* L) {
@@ -1359,6 +1361,9 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushboolean(L,1);lua_setfield(L,-2,"steer_holds");
     // And from pulling back: program_hold("pull").
     lua_pushboolean(L,1);lua_setfield(L,-2,"pull_holds");
+    // And from the whole stick, or to give the game the down it stalls on a lip with:
+    // program_hold("rest") and program_hold("lip").
+    lua_pushboolean(L,1);lua_setfield(L,-2,"lip_holds");
     // The game's own moves a rule or program_move may name, and where each starts.
     lua_createtable(L,0,static_cast<int>(moves::catalog.size()));
     for(const auto& move:moves::catalog) {

@@ -339,7 +339,10 @@ std::string request_move(std::string_view owner,MoveRequest request,std::uint64_
 // rides, for a move in which the player's left and right mean something else.
 // pull keeps down on the left stick from it in the same way. The game answers
 // that with a turn of its own, which leaves the board sideways on a steep face.
-enum class Hold : std::uint8_t { push, balance, balance_input, steer, pull };
+// rest keeps the whole left stick from it, also in a stall on a rail, where down
+// alone makes it drop back in. lip gives it down instead, whatever the player
+// holds: the game stalls a board on a lip only while it has that.
+enum class Hold : std::uint8_t { push, balance, balance_input, steer, pull, rest, lip };
 // Bounded renewal in the existing reserved output stream. Native admission is
 // rechecked on original input/physics observations; Lua supplies policy only.
 std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t now,std::uint64_t sequence=0);

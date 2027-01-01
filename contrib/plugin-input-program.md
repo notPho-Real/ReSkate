@@ -368,6 +368,16 @@ while the board rides (state 100, on the ground) and ends by itself when the
 board leaves that state. A false request is idempotent and cannot end another
 plugin's hold. `reskate.input.steer_holds` is true on a host that has it.
 
+## Stick holds for a lip
+
+program_hold("rest", active) keeps the whole left stick from the game while the
+board rides, turns on a face, brakes at a lip or stalls on one, and holds back
+the nose and tail pressure of a direction pressed there. program_hold("lip",
+active) gives the game straight down instead, which it stalls a board on a lip
+with; it ends when the board is caught or leaves the ground. The script still
+reads the real stick. Both last 100 ms, need the same permissions as "steer",
+and exist when reskate.input.lip_holds is true.
+
 ## Bounded native push hold
 
 program_hold("push", active) requires input.write, skater.control, input and

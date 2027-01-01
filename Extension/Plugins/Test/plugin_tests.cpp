@@ -7623,6 +7623,62 @@ void plugins_read_original_program_intervals() {
     running(host,"missing_steps",environment);
     check(!environment.fake.input_step_cursor,"missing cursor means an explicit new subscription");
 }
+void plugins_rest_the_stick() {
+    const auto owned=std::make_unique<TestEnvironment>();
+    auto& environment=*owned;
+    const auto running_host=std::make_unique<Host>(environment,Side::client);
+    auto& host=*running_host;
+    host.apply({script("rest_owner",R"(
+        assert(reskate.input.lip_holds==true)
+        assert(reskate.input.program_hold("rest",true))
+        assert(reskate.input.program_hold("rest",false))
+        for _,args in {{"rest",1},{"rest"},{"rest\0",true},{"rests",true}} do
+            assert(not pcall(reskate.input.program_hold,unpack(args)))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"rest_owner",environment);
+    check(environment.fake.input_hold_calls==2 && !environment.fake.input_hold_active &&
+        environment.fake.input_hold_action==dingosdk::control_program::Hold::rest &&
+        environment.fake.input_hold_owner=="rest_owner","a plugin asks for rest and gives it up under its own name");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_rest",R"(
+            assert(not pcall(reskate.input.program_hold,"rest",true))
+            assert(not pcall(reskate.input.program_hold,"rest",false))
+        )",permissions)});
+        running(host,"denied_rest",environment);
+    }
+    check(environment.fake.input_hold_calls==2,"a plugin without every permission cannot ask for rest");
+}
+void plugins_ask_for_the_lip() {
+    const auto owned=std::make_unique<TestEnvironment>();
+    auto& environment=*owned;
+    const auto running_host=std::make_unique<Host>(environment,Side::client);
+    auto& host=*running_host;
+    host.apply({script("lip_owner",R"(
+        assert(reskate.input.lip_holds==true)
+        assert(reskate.input.program_hold("lip",true))
+        assert(reskate.input.program_hold("lip",false))
+        for _,args in {{"lip",1},{"lip"},{"lip\0",true},{"lips",true}} do
+            assert(not pcall(reskate.input.program_hold,unpack(args)))
+        end
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"lip_owner",environment);
+    check(environment.fake.input_hold_calls==2 && !environment.fake.input_hold_active &&
+        environment.fake.input_hold_action==dingosdk::control_program::Hold::lip &&
+        environment.fake.input_hold_owner=="lip_owner","a plugin asks for lip and gives it up under its own name");
+    for(const auto permissions : {R"("skater.control","input","skater.read")",
+            R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
+            R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_lip",R"(
+            assert(not pcall(reskate.input.program_hold,"lip",true))
+            assert(not pcall(reskate.input.program_hold,"lip",false))
+        )",permissions)});
+        running(host,"denied_lip",environment);
+    }
+    check(environment.fake.input_hold_calls==2,"a plugin without every permission cannot ask for lip");
+}
 void plugins_hold_the_pull() {
     const auto owned=std::make_unique<TestEnvironment>();
     auto& environment=*owned;
@@ -12874,6 +12930,8 @@ int main() {
         run(packaged_controls_use_declared_observation_permissions);
         run(plugins_read_native_score_sequences);
         run(plugins_read_original_program_intervals);
+        run(plugins_rest_the_stick);
+        run(plugins_ask_for_the_lip);
         run(plugins_hold_the_pull);
         run(plugins_hold_steering);
         run(plugins_renew_owned_native_holds);

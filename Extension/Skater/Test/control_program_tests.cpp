@@ -8792,6 +8792,7 @@ void retired_rail_exit_cases() {
 #include "push_keep_cases.h"
 #include "steer_hold_cases.h"
 #include "pull_hold_cases.h"
+#include "lip_hold_cases.h"
 #include "held_flight_cases.h"
 #include "rail_bump_cases.h"
 int main(){
@@ -8800,6 +8801,7 @@ int main(){
     ground_motion_cases::run();
     steer_hold_cases::run();
     pull_hold_cases::run();
+    lip_hold_cases::run();
     held_flight_cases::run();
     rail_bump_cases::run();
     wall_brace_cases::run();

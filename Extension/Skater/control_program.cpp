@@ -1548,7 +1548,7 @@ bool balance_conflict(std::uint64_t deliver=0) noexcept {
 skater_control::NativePushContact push_contact;
 // A plugin's hold on steering, one on the stick's down, and whether the board
 // still rides for them.
-std::uint64_t steer_until{},pull_until{};
+std::uint64_t steer_until{},pull_until{},rest_until{},lip_until{};
 AirTurn air_turn{};
 int air_turn_side{};
 std::array<int,2> air_turn_sent{};
@@ -1560,6 +1560,25 @@ bool steer_support(const skater_control::Frame& f) noexcept {
 // a pull that only arrives then would still be a new one.
 bool pull_support(const skater_control::Frame& f) noexcept {
     return steer_support(f) || (f.valid && !f.airborne && !f.rail_family && f.state==603);
+}
+// Down starts the turn on a steep face (101), which goes on into the brake at
+// the lip. Past that the board is caught, or it has left.
+bool lip_support(const skater_control::Frame& f) noexcept {
+    return pull_support(f) || (f.valid && !f.airborne && !f.rail_family && f.state==101);
+}
+// A stalled board (400 to 404) drops back in on the stick's down.
+bool rest_support(const skater_control::Frame& f) noexcept {
+    return lip_support(f) || (f.valid && !f.airborne && f.rail_family && f.state>=400 && f.state<=404);
+}
+struct StickHold {std::uint64_t* until;bool (*support)(const skater_control::Frame&) noexcept;const char* refusal;};
+StickHold stick_hold(Hold action) noexcept {
+    switch(action) {
+    case Hold::steer:return {&steer_until,steer_support,"steering is not available"};
+    case Hold::pull:return {&pull_until,pull_support,"the board is not riding"};
+    case Hold::rest:return {&rest_until,rest_support,"the board is not riding or stalled"};
+    case Hold::lip:return {&lip_until,lip_support,"the board is not riding"};
+    default:return {};
+    }
 }
 std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{};
 // Which push has the feet: when its X was first delivered, and when the game began it.
@@ -2623,7 +2642,7 @@ struct DoubleTap {
 } double_tap;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
-    steer_until=pull_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
+    steer_until=pull_until=rest_until=lip_until=0;air_turn={};air_turn_side=0;waiting_presses={};waiting_cursor=accepted_press=0;launch_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -4938,17 +4957,14 @@ std::string hold(std::string_view owner,Hold action,bool active,std::uint64_t no
             return "balanced input support is unavailable";
         balance_input.until=now+input::PadOutputs::lifetime_ms;return {};
     }
-    if(action==Hold::steer || action==Hold::pull) {
-        auto& until=action==Hold::steer?steer_until:pull_until;
+    if(const auto stick=stick_hold(action);stick.until) {
         if(!program || plugin!=owner)return active?"no owned input program":"";
-        if(!active) {until=0;return {};}
+        if(!active) {*stick.until=0;return {};}
         if(!current_locked())return "no owned input program";
         NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
         if(!same_rider(observed.binding,current_owner) || !captured.known || now<captured.at ||
-           now-captured.at>=input::PadOutputs::lifetime_ms ||
-           !(action==Hold::steer?steer_support(observed.binding):pull_support(observed.binding)))
-            return action==Hold::steer?"steering is not available":"the board is not riding";
-        until=now+input::PadOutputs::lifetime_ms;return {};
+           now-captured.at>=input::PadOutputs::lifetime_ms || !stick.support(observed.binding))return stick.refusal;
+        *stick.until=now+input::PadOutputs::lifetime_ms;return {};
     }
     if(action!=Hold::push && action!=Hold::balance)return "unsupported native hold";
     if(action==Hold::balance) {
@@ -6991,10 +7007,12 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(program->definition.capture_triggers&1u)output.left_trigger=0;
     if(program->definition.capture_triggers&2u)output.right_trigger=0;
     // The board left the ground, or the plugin stopped asking: the stick steers again.
-    if(steer_until && (physical_at>=steer_until || !steer_support(captured_binding)))steer_until=0;
-    if(pull_until && (physical_at>=pull_until || !pull_support(captured_binding)))pull_until=0;
-    if((program->definition.capture_axes&1u) || steer_until)output.left_x=0;
-    if((program->definition.capture_axes&2u) || (pull_until && output.left_y<0))output.left_y=0;
+    for(const auto action:{Hold::steer,Hold::pull,Hold::rest,Hold::lip}) {
+        const auto stick=stick_hold(action);
+        if(*stick.until && (physical_at>=*stick.until || !stick.support(captured_binding)))*stick.until=0;
+    }
+    if((program->definition.capture_axes&1u) || steer_until || rest_until)output.left_x=0;
+    if((program->definition.capture_axes&2u) || rest_until || (pull_until && output.left_y<0))output.left_y=0;
     if(program->definition.capture_axes&4u)output.right_x=0;
     if(program->definition.capture_axes&8u)output.right_y=0;
     if(program->definition.walk_controls && (captured_binding.state==offboard || walk.dismounting() || walk.output())) {
@@ -7144,7 +7162,7 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
         const auto value=rail.sample(physical_at,true,true,
             actor::permits_gesture(session,rider),gesture_playback.busy() || pending_decision.active ||
             repeat_input.playback.busy() || (balance && balance->busy()) || rail_conflict());
-        if(captured.origin.valid && value.owns_right_stick) {output.right_x=value.right_x;output.right_y=value.right_y;}
+        if(captured.origin.valid && value.owns_right_stick && !rest_until) {output.right_x=value.right_x;output.right_y=value.right_y;}
         if(!rail.active())cancel_rail();
     }
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -7153,6 +7171,9 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
     if(balance && balance_delivery.owns_stick)
         balance->delivered(captured.origin,physical_at,balance_delivery,output.right_x,output.right_y);
     if(move_input.finger_flight && !grab_input.active)cancel_move(physical_at);
+    // Straight down, whatever the player holds: a sideways part carries the
+    // board along the lip into an ordinary grind (AC343).
+    if(lip_until) {output.left_x=0;output.left_y=-32768;}
     deliver_move(output);
     neutral_delivery.observe(physical_at,gesture_tick,captured.known && captured.origin.valid,
         output.right_x,output.right_y);
