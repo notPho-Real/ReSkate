@@ -4754,10 +4754,12 @@ void prepared_followup_cases() {
         if(admitted)check(status->gesture.native_id==id && status->gesture.pressed_at==140 &&
             status->gesture.press_sequence && !status->gesture.release_sequence,
             "air gesture preserves exact native identity and original press without inventing release");
-        // Refused receipts cannot turn the same held X into a later request.
-        receipt.state=Receipt::State::released;receipt.finished_at=135;
+        // Refused receipts cannot turn the same held X into a later request. Only a
+        // press made while the wall still held the rider waits for the end of that hold.
+        const bool held_press=fault==1;
+        receipt.state=Receipt::State::released;receipt.finished_at=held_press?140:135;
         program::observe(0,pad,141,true);
-        check(program::status("contact-followup")->requests==(admitted?1u:0u),"receipt recovery cannot replay a consumed press");
+        check(program::status("contact-followup")->requests==(admitted || held_press?1u:0u),"receipt recovery cannot replay a consumed press");
         if(fault==13)program::release("contact-followup");
         if(fault==14){fixture::observed.airborne=false;fixture::observed.state=100;fixture::observed.contacts=0xc000;}
         if(fault==15)++fixture::observed.airborne_episode;
@@ -4771,7 +4773,7 @@ void prepared_followup_cases() {
             auto output=pad;program::mask(0,output);
             saw_setup=saw_setup || output.right_y==-24000;
             saw_endpoint=saw_endpoint || output.right_y==24000;
-            if(!admitted || fault>=13)check(!output.right_x && !output.right_y,
+            if((!admitted && !held_press) || fault>=13)check(!output.right_x && !output.right_y,
                 "refused/cancelled AIR gestures do not emit deferred native stick input");
         }
         if(fault==0) {
@@ -8591,6 +8593,7 @@ static void early_throw_cases() {
         cp::release("test");
     }
 }
+#include "late_grab_revert_cases.h"
 // Start and Back are deliberately outside the capture mask. A physically
 // conflicting poll can cancel a reserved RT without leaving a usable edge.
 static void interrupted_landing_cases() {
@@ -8783,6 +8786,7 @@ void retired_rail_exit_cases() {
 #include "second_press_cases.h"
 #include "surface_ride_program_cases.h"
 #include "contact_press_cases.h"
+#include "wall_hold_press_cases.h"
 #include "ground_motion_cases.h"
 #include "wall_brace_cases.h"
 #include "air_turn_cases.h"
@@ -8801,6 +8805,7 @@ void retired_rail_exit_cases() {
 int main(){
     surface_ride_program_cases::run();
     contact_press_cases::run();
+    wall_hold_press_cases::run();
     ground_motion_cases::run();
     steer_hold_cases::run();
     pull_hold_cases::run();
@@ -8819,6 +8824,7 @@ int main(){
     unread_throw_cases();
     slow_revert_manual_cases();
     early_throw_cases();
+    late_grab_revert_cases();
     landing_rt_cases();
     restored_landing_cases();
     settling_edge_cases();

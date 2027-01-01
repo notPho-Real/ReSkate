@@ -5,6 +5,8 @@
 #include "Extension/ArcadeMode/arcade_air_motion.h"
 #include "Engine/Game/Input/gameplay_options.h"
 #include "Engine/Game/Skater/physics_state_read.h"
+#include "Engine/Game/Skater/grab_blank_read.h"
+#include "Extension/Skater/native_fingerflip.h"
 #include "Engine/Game/Build/20260929/arcade_grab_transition.h"
 #include <cstdlib>
 #include <iostream>
@@ -17,6 +19,7 @@ void check(bool value,const char* why){++checks;if(!value){std::cerr<<"FAIL: "<<
 #include "native_grab_wrong_cases.h"
 #include "native_grab_stale_cases.h"
 #include "native_grab_run_cases.h"
+#include "native_grab_blank_cases.h"
 void native_family_change_waits_for_exit() {
     const native_grab::RetargetObservation nose{true,true,true,false,true,6,true};
     const native_grab::RetargetObservation bs{true,true,true,false,true,2,true};
@@ -1145,6 +1148,6 @@ void repeated_grab_after_clock_reset() {
           "reset prefix timestamp cannot suppress a new queued repeat after clock rollback");
 }
 
-int main(){wrong_grab_cases::run();stale_grab_cases::run<dingosdk::skater_actions::grabs::Lease>();
+int main(){blank_read_cases::run();wrong_grab_cases::run();stale_grab_cases::run<dingosdk::skater_actions::grabs::Lease>();
     grab_run_cases::run<dingosdk::skater_actions::grabs::Lease>();grab_run_cases::limits<dingosdk::skater_actions::grabs::Lease>();
     extended_grab_modifier_ownership();queued_grab_released_pop_retirement();repeated_grab_after_clock_reset();queued_grab_retirement_requires_native_owner();native_family_change_waits_for_exit();native_footer_exit_contract();current_air_read_preserves_only_verified_hold();requests();complete_direct_families();selected_native_families();native_grab_after_stance_change();foot_setting_admission();delayed_tap_and_controls();repeated_grab_after_unsupported_first_binding();repeated_grab_uses_physical_interval();repeated_grab_before_native_admission();input_order_and_launch();native_air_before_client_readiness();repeated_grab_before_client_readiness();repeated_grab_wait_deadlines();repeated_grab_after_native_jump_retirement();repeated_grab_without_flip_selection();independent_native_identity_fields();grab_and_native_shoulders();std::cout<<checks<<" native grab source/contract checks passed (gameplay unverified)\n";}

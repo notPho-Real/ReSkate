@@ -3,6 +3,7 @@
 #include "grab_actor.h"
 #include "native_fingerflip.h"
 #include "Engine/Game/Skater/finger_setting_scope.h"
+#include "Engine/Game/Skater/grab_blank_read.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Core/Log/logging.h"
@@ -116,6 +117,7 @@ struct Session {
     unsigned state_recheck_reports{};
     bool can_pause{},live_zero{},live_201{};
     std::uint64_t paused_step{};
+    BlankStateRead blank{};
     unsigned footer_observation{0xffu};
 } session;
 Delivery evaluated_grab{};
@@ -431,12 +433,21 @@ void retire(const char* reason) noexcept {
     input::gameplay_options().release(finger_settings_owner);
     restore();session={};active.store(false);
 }
+// A plain BS Grab that the game has not taken yet has its own rule for this in
+// refresh_impl: it lets go for a step. Any other held grab, and a fingerflip,
+// would be lost by letting go.
+bool forgives_blank_read(std::uint64_t now) noexcept {
+    const bool lets_go=!session.finger.active() && !session.reported && !session.lease.acknowledged() &&
+        session.lease.selected()==find("basic_bs_grab");
+    return !lets_go && session.blank.forgives(now,session.live_zero && session.lease.physical_hold(now));
+}
 bool valid_owner_state() noexcept {
     OwnershipObservation observation{};
     if (!gameplay_allowed.load()) observation.validity_failure=1;
     else if (!assets_ready.load()) observation.validity_failure=2;
     else if (!same_owner(&observation)) observation.validity_failure=3;
-    else if (!airborne(&observation)) observation.validity_failure=4;
+    else if (airborne(&observation)) session.blank.read_again();
+    else if (!forgives_blank_read(GetTickCount64())) observation.validity_failure=4;
     if (!observation.validity_failure) return true;
     observation.ms=GetTickCount64();session.last_invalid=observation;return false;
 }
@@ -879,7 +890,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     // An ordinary press meets the same transient zero as a repeat. A Deck
     // capture had 201 on both neighboring steps and lost its second grab.
     // One pause per request, under the same held-B and adjacent-step proof.
-    session.can_pause=true;
+    session.can_pause=true;session.blank={};
     if(repeat){restore();session.actors={};}
     session.serial=++serial;session.reported=false;session.caller_identity=physical.semantic;
     session.input_sequence=physical.input_sequence;evaluated_grab={};
@@ -989,7 +1000,7 @@ static bool fingerflip_impl(const NoBailSkater& owner,std::uint64_t episode,std:
     const auto source_into=family_entry_index(*session.lease.selected(),source,now);
     if(!observed.valid || (observed.state_known && observed.in_fingerflip) || !session.finger.start(*session.lease.selected(),
         session.lease.acknowledged() || source_into>=0,source,id,steps,now,tick,mirror))return false;
-    session.lease.begin_transition();
+    session.lease.begin_transition();session.blank={};
     // A grab still coming in keeps its press and its serial: see keeps_parent().
     if(session.reported) {session.serial=++serial;session.input_sequence=0;}
     for(std::size_t i=grab_actor_count;i<session.actors.size();++i)session.actors[i]={};

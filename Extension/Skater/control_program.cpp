@@ -998,6 +998,18 @@ bool follows_turn_origin(const skater_control::Frame& from,const skater_control:
         from.selection_generation==to.selection_generation && to.state==100 && to.mode==1;
 }
 
+// A turn belongs to the action its press was made in. Two steps hand over to
+// the next one without a new action: the jump's last (103), and the step that
+// lands while a grab let go of late still hides the game's trick. That step
+// reads the air's mode, and the next one reads no trick at all (AC361).
+bool keeps_turn_action(const skater_control::Frame& origin,const skater_control::Frame& current) noexcept {
+    if(current.action_generation<origin.action_generation)return false;
+    const bool unread=origin.state==100 && origin.mode==2 && !origin.flip_known &&
+        current.state==100 && current.flip_known && current.flip_id==-1 &&
+        current.stance_and_push==origin.stance_and_push;
+    return current.action_generation-origin.action_generation<=(origin.state==103 || unread?1u:0u);
+}
+
 // What a throw behind a reserved turn may see between its press and the turn.
 // The step that lands still reads the air's mode, and the second truck can
 // touch down later than the first. Neither is a new landing or a new action.
@@ -1870,6 +1882,26 @@ struct PendingDecision {
     std::uint64_t asked_at{}; // A press that waited is asked about later than it was made.
 } pending_decision;
 std::array<std::uint64_t,18> control_versions{};
+skater_control::Owner key(const NoBailSkater& value) noexcept;
+// The press that last planted the rider on a wall, and what became of that hold.
+// A trick pressed in those 160 ms is for the flight after them. Before, its button
+// alone ended the hold half way, and the rider fell (AC358 and AC359, 3 of 3).
+struct ContactHold {
+    static constexpr std::uint64_t settle_ms=150; // For the finished plant to be read.
+    std::uint64_t sequence{};
+    prepared_contact_motion::Receipt read() const noexcept {
+        if(!sequence || !program)return {};
+        return prepared_contact_motion::receipt({session,physics_history.tail_cursor().epoch,rider_generation,
+            program->definition.controller,key(rider)},sequence);
+    }
+    bool holding() const noexcept {return read().state==prepared_contact_motion::Receipt::State::holding;}
+    // When the wait of a press made during the hold begins. 0 for any other press.
+    std::uint64_t ended_over(std::uint64_t at) const noexcept {
+        const auto seen=read();
+        return seen.state==prepared_contact_motion::Receipt::State::released && seen.started_at<=at && at<=seen.finished_at?
+            seen.finished_at:0;
+    }
+} contact_hold;
 // A press is one request. The read which first sees it can fall between two
 // published steps, or a moment before the game can take the trick. It used to
 // be judged once, there, and was gone. Keep the newest press of each kind and
@@ -2661,7 +2693,7 @@ void clear_locked(const char* why="native input was released") noexcept {
     declined_turn={};
     air_motion_pending.store(false,std::memory_order_release);
     pitch_rig.store(0,std::memory_order_release);
-    air_motion={};air_receipt={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
+    air_motion={};air_receipt={};contact_hold={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     // Retain the first causal loss for this plugin after releasing all live
     // authority. Repeated cleanup must not overwrite it with a generic release.
     if(program){revoked_plugin=std::move(plugin);revocation=why;}
@@ -2738,8 +2770,7 @@ void refresh_turn_reservation(const control_observer::ControlFrames& seen,std::u
         (origin.airborne?(current.airborne?current.air_departure!=origin.air_departure:
             current.air_departure!=origin.air_departure+1):
             (current.air_departure!=origin.air_departure ||
-             current.action_generation<origin.action_generation ||
-             current.action_generation-origin.action_generation>(origin.state==103?1u:0u))));
+             !keeps_turn_action(origin,current))));
     const auto conflict=held&conflicts&~(1u<<reserved_turn.control);
     if(changed || conflict || !actor::permits_gesture(session,rider) || (balance && balance->busy()) ||
        gesture_playback.busy() || pending_decision.active || repeat_input.live ||
@@ -3400,7 +3431,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     declined_turn={};
     air_motion_pending.store(false,std::memory_order_release);
     pitch_rig.store(0,std::memory_order_release);
-    air_motion={};air_receipt={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
+    air_motion={};air_receipt={};contact_hold={};lip_lt={};rollout_available=false;last_air_motion_sequence=rail_motion_episode=0;air_sticks={};pending_rail_launch={};rail_launch_cursor=0;reset_resistance();
     if(program->definition.balance)balance.emplace(*program->definition.balance,
         program->definition.support_turn.value_or(skater_control::SupportTurnPolicy{}));
     cancel_move(now);double_tap={};
@@ -3710,7 +3741,7 @@ bool handoff_pop(const AirMotionRequest& request,const skater_control::Frame& cu
     pending_decision={};
     return true;
 }
-enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach,guided_transfer,rail_ride };
+enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach,guided_transfer,rail_ride,held_at_wall,left_wall };
 // A rail rule already consumed this exact press. Only that same held
 // method may use a cleared horizontal approach, never an unrelated
 // motion or a second input claim. Repeat at the native writer.
@@ -3753,6 +3784,13 @@ const char* motion_authority_refusal(const Binding& expected,std::uint32_t cance
         return "motion program binding changed";
     if(!captured.known || now<captured.at || now-captured.at>=input::PadOutputs::lifetime_ms)
         return "original motion controller capture expired";
+    // Nothing conflicting was down as the hold began, and what is pressed since waits
+    // for its end. Right after it that trick begins, and the plant is still read once.
+    if(check==MotionCheck::left_wall)return nullptr;
+    if(check==MotionCheck::held_at_wall) {
+        cancel_controls=0;
+        landing_reservation=reserved_turn.sequence; // A turn for the landing takes nothing from the wall.
+    }
     // A guided transfer looks at the selected trick itself. A flip keeps its
     // stick playback and its double tap window long after the board is free, so
     // neither may end the guide (AC202 acidcombo1 and 2) or refuse its start.
@@ -3839,7 +3877,12 @@ std::optional<MotionAuthority> motion_authority(const Binding& expected,
     if(!program || expected!=Binding{session,physics_history.tail_cursor().epoch,rider_generation,
         program->definition.controller,key(rider)})return std::nullopt;
     NoBailSkater current_owner{};const auto observed=frame(now,current_owner);
-    if(!motion_authority_locked(expected,cancel_controls,observed.binding,current_owner,now))
+    using Phase=prepared_contact_motion::Receipt::State;
+    const auto contact=contact_hold.read();
+    const auto check=contact.state==Phase::holding?MotionCheck::held_at_wall:
+        contact.state==Phase::released && now>=contact.finished_at && now-contact.finished_at<=ContactHold::settle_ms?
+        MotionCheck::left_wall:MotionCheck::exclusive;
+    if(motion_authority_refusal(expected,cancel_controls,observed.binding,current_owner,now,check))
         return std::nullopt;
     // Preserve the action observation's validity. A coherent transport owner
     // during native publication gaps is not permission to execute an action.
@@ -3883,6 +3926,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
     if(!program || plugin!=owner || request.control>=18 || !request.sequence || !request.step ||
        (request.sequence<=last_air_motion_sequence && !again) || air_motion_pending.load(std::memory_order_relaxed) ||
        request.cancel_controls>0x3ffffu)return "no available owned motion request";
+    if(contact_hold.holding())return "a wall still holds the rider";
     const auto& definition=program->definition;
     if(std::find(definition.control_order.begin(),definition.control_order.end(),request.control)==definition.control_order.end() ||
        (request.control<16?!(definition.capture_buttons&(1u<<request.control)):
@@ -4656,8 +4700,10 @@ void execute_prepared_motion(std::uintptr_t core,std::uintptr_t rig,std::uintptr
         // No physical operation was attempted. Preserve the original source,
         // input and deadline; a later preparation rechecks every owner again.
         wait("native contact geometry is not ready");
-    } else if(result==PreparedMotionResult::submitted)
+    } else if(result==PreparedMotionResult::submitted) {
         air_receipt={AirMotionReceipt::State::submitted,request.sequence,now,observed.action,{}};
+        contact_hold={request.sequence};
+    }
 }
 namespace {
 bool resistance_owner(const ResistanceRequest& request,const skater_control::Frame& current,
@@ -4820,8 +4866,7 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
        origin.owner!=current.owner || origin.owner_generation!=current.owner_generation ||
        origin.rail_family || origin.sampled_at>original.press.at || original.press.at-origin.sampled_at>150 ||
        (!origin.airborne && ((origin.state!=100 && origin.state!=103) ||
-           current.action_generation<origin.action_generation ||
-           current.action_generation-origin.action_generation>(origin.state==103?1u:0u))) ||
+           !keeps_turn_action(origin,current))) ||
        origin.airborne_episode!=current.airborne_episode ||
        (origin.airborne?(current.airborne?
             (!request.reserve || origin.air_departure!=current.air_departure):
@@ -6124,6 +6169,8 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
         match=held_grab;
         grab_retry=true;
     }
+    // Every press keeps its place until the wall lets go.
+    if(contact_hold.holding())return;
     if(match)act(poll,{match,rail_retry,balance_retry,grab_retry,mode_grab,nullptr});
     retry_presses(poll);
 }
@@ -6639,7 +6686,7 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
         const auto contact=prepared_contact_motion::receipt(bound,air_receipt.sequence);
         if(contact.state==prepared_contact_motion::Receipt::State::released &&
            contact.sequence==air_receipt.sequence && contact.contact && contact.started_at &&
-           contact.finished_at>=contact.started_at && contact.finished_at<=original->at &&
+           contact.finished_at>=contact.started_at && (contact.finished_at<=original->at || (waiting && contact_hold.ended_over(original->at))) &&
            same_grab_flight(contact.frame,origin))
             (void)start_air_recipe(id,pop_id==16,*original,current,rule.cancel_controls);
         // Pending, cancelled or unrelated physical receipts cannot fall back
@@ -6849,7 +6896,8 @@ bool still_waiting(WaitingPress::Kind kind,const WaitingPress& slot,const skater
         const auto since=!follows?press.at:launch_release_sent?std::max(press.at,crouch_taken.flicked_at):now;
         return current.airborne_episode<slot.flight && now-since<=slot.ground_ms;
     }
-    const auto since=current.airborne_started_known?std::max(press.at,current.airborne_started_at):press.at;
+    const auto since=std::max(contact_hold.ended_over(press.at),
+        current.airborne_started_known?std::max(press.at,current.airborne_started_at):press.at);
     return current.airborne_episode==slot.flight && now-std::min(since,now)<=policy.air_ms;
 }
 void remember_pushed_jump(const Event& press) noexcept {
