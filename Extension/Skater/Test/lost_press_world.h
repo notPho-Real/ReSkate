@@ -1,4 +1,6 @@
 #pragma once
+#include "Engine/Core/Platform/play_clock.h"
+#include "Engine/Game/Build/20260929/crouch_observation.h"
 // Closed-loop game stand-in. Phases, contacts, modes and flip ids are the ones
 // recorded from it on a Steam Deck.
 namespace survey {
@@ -8,7 +10,7 @@ namespace g=skater_actions::grabs;
 struct Phase {
     unsigned state=100,mode=1,trucks=0xc000;
     int flip=-1;
-    bool push=false,fakie=false;
+    bool push=false,fakie=false,feet=false;
 };
 inline bool air(unsigned s) {
     return s==200||s==201;
@@ -91,6 +93,12 @@ struct World {
     unsigned stall_ms=0;
     std::set<unsigned> freezes;
     unsigned freeze_ms=0; // The whole game stops after these steps.
+    // What comes first when it goes on: reads of the pad, the next step, or reads
+    // all along, when only physics had stopped.
+    enum class Thaw { reads, step, never_deaf };
+    Thaw thaw=Thaw::reads;
+    bool pad_waits=false; // The player's thumbs stop with the game.
+    bool waits=true; // The DLL's clock waits with the game, as it has since the freeze of AC352.
     std::set<unsigned> breaks; // A grab the script releases by step, for G4.
     std::function<input::PadOutput(unsigned)> pad;
     std::function<void(cp::Definition&)> tune; // More rules than arcade() has.
@@ -127,6 +135,7 @@ struct World {
     unsigned fell_between=0;
     std::map<unsigned,input::PadOutput> sent; // What each poll gave the game.
     bool drives=false;
+    unsigned push_feet=0; // For how many steps the game says that a push has the feet.
     unsigned push_lag=0,pushed_at=0; // Stick pushes, and how long the game takes to start one.
     std::map<unsigned,bool> balanced; // A Manual held by the board at each step.
     bool held_manual() const {
@@ -141,6 +150,11 @@ struct World {
     void run(unsigned total) {
         fixture::reset_frame();
         cp::cancel_all();
+        PlayClock play;
+        const auto clock=[&](unsigned real) {
+            return waits?static_cast<unsigned>(play.at(real)):real;
+        };
+        unsigned frozen=0;
         fixture::rider={1,2,3,4,5};
         fixture::native_ready=fixture::gesture_permitted=fixture::request_allowed=fixture::catalog_ready=true;
         g::ready=true;
@@ -161,19 +175,21 @@ struct World {
         const auto sample=[&](const Phase& p) {
             skater_control::Sample v{true,p.state,p.mode};
             v.words[1]=p.trucks;
-            v.words[0]=(p.push?0x40u:0u)|(p.fakie?0x20u:0u);
+            v.words[0]=(p.push?0x40u:0u)|(p.fakie?0x20u:0u)|(p.feet?0x10u:0u);
             return v;
         };
         const auto shown=[&](unsigned k) {
             auto p=at(k);
             p.fakie=stance_at && k>=stance_at;
+            p.feet=push_feet && pushed_at && k>=pushed_at && k<pushed_at+push_feet;
             if(flip_live && air(p.state) && k>=flip_at+2 && k<flip_at+10)p.flip=2;
             else if(launch_drops && leave && air(p.state) && k>=leave+launch_drops)p.flip=k==leave+launch_drops?0:-1;
             return p;
         };
         unsigned when=1000,due=1000+period;
         const auto publish=[&](unsigned k,bool first) {
-            const auto now=when;
+            play.step(when);
+            const auto now=clock(when);
             const auto p=shown(k);
             if(flip_live) {
                 if(!flick && k==flip_at+1) {
@@ -201,7 +217,15 @@ struct World {
             // The board must still be rising, or its launch be held a little past the top.
             const bool held=now<fixture::launch_until && fixture::launch_slowest<0;
             fixture::request_allowed=air(p.state) && k<leave+flight/2+(held?2u:0u);
-            if(!first)fixture::listener({fixture::rider,{},{},fixture::observed,now,.033f,false});
+            if(!first) {
+                dingosdk::control_observer::Observation step{fixture::rider,{},{},fixture::observed,now,.033f,false};
+                if(push_feet) {
+                    namespace native=dingosdk::game::build::v20260929::control_observation;
+                    step.sample=sample(p);
+                    step.sample.words[native::crouch_taken_word]|=native::crouch_taken; // This skater always crouches when asked.
+                }
+                fixture::listener(step);
+            }
             // A launch that has ended never opens again in the same jump.
             if(launch_steps && air(p.state) && k>=leave+launch_steps && (now>=fixture::launch_until || !fixture::request_allowed))launch_over=true;
             if(launch_drops && air(p.state) && k>=leave+launch_drops)launch_over=true;
@@ -227,12 +251,13 @@ struct World {
                 due=now+period;
                 if(freezes.contains(row)) {
                     due+=freeze_ms;
-                    hold_until=now+freeze_ms;
+                    hold_until=thaw==Thaw::never_deaf?0:thaw==Thaw::step?due:now+freeze_ms;
+                    if(pad_waits)frozen+=freeze_ms;
                 }
                 steps_done=row;
                 taken=now+time.take;
                 if(stalls.contains(row))hold_until=now+stall_ms;
-                if(const auto s=cp::rail_entry(fixture::rider,now);true)intent.push_back(static_cast<int>(s.decision));
+                if(const auto s=cp::rail_entry(fixture::rider,clock(now));true)intent.push_back(static_cast<int>(s.decision));
             }
             if(now==taken) {
                 // The game takes its stick once a step.
@@ -284,26 +309,29 @@ struct World {
             const auto live=[&](unsigned lead) {
                 return shown(now+lead>=due?row+1:row);
             };
-            fixture::diagnostic_clock=now;
-            fixture::diagnostic_sample=sample({live(time.state_lead).state,live(time.mode_lead).mode,live(time.truck_lead).trucks,-1,live(time.state_lead).push,live(time.state_lead).fakie});
+            const auto read_at=clock(now);
+            fixture::diagnostic_clock=read_at;
+            fixture::diagnostic_sample=sample({live(time.state_lead).state,live(time.mode_lead).mode,live(time.truck_lead).trucks,-1,live(time.state_lead).push,live(time.state_lead).fakie,live(time.state_lead).feet});
             if((now+time.offset)%time.tick==0) {
-                cp::tick(now,true);
-                if(const auto b=cp::status("survey");b && b->balance.input_sequence && !b->balance.ended)(void)cp::hold("survey",cp::Hold::balance,true,now,b->balance.input_sequence);
+                cp::tick(read_at,true);
+                if(const auto b=cp::status("survey");b && b->balance.input_sequence && !b->balance.ended)(void)cp::hold("survey",cp::Hold::balance,true,read_at,b->balance.input_sequence);
                 if(const auto s=cp::status("survey");!s) {
                     if(stopped.empty())stopped=std::to_string(now-1000);
-                    (void)cp::configure("survey",def,now);
+                    (void)cp::configure("survey",def,read_at);
                     ++sessions;
                 }
-                else if(s->decision_dependency) (void)cp::decide("survey",{s->gesture.press_sequence,s->gesture.release_sequence,s->decision_dependency,0,cp::Action::ollie},now);
+                else if(s->decision_dependency) (void)cp::decide("survey",{s->gesture.press_sequence,s->gesture.release_sequence,s->decision_dependency,0,cp::Action::ollie},read_at);
             }
             if((now+time.offset)%time.poll)continue;
-            auto p=pad(now-1000);
+            // Thumbs that wait stand still with the game.
+            const unsigned thumbs=(pad_waits && freezes.contains(row)?std::max(now,when+freeze_ms):now)-1000-frozen;
+            auto p=pad(thumbs);
             std::string gone;
             const auto s0=cp::status("survey");
             const auto m0=s0?s0->balance.input_sequence:0;
-            cp::observe(0,p,now,true);
+            cp::observe(0,p,read_at,true);
             // The plugin asks for a push while the stick is up on the ground.
-            if(p.left_y>=13000 && drives)(void)cp::hold("survey",cp::Hold::push,true,now);
+            if(p.left_y>=13000 && drives)(void)cp::hold("survey",cp::Hold::push,true,read_at);
             if((every_between || between.contains(row+1)) && due-now<=time.poll && !freezes.contains(row+1) && !stalls.contains(row+1)) {
                 ++row;
                 ++fell_between;
@@ -312,7 +340,7 @@ struct World {
                 due+=period;
                 steps_done=row;
                 taken=now+1+time.take;
-                if(const auto s=cp::rail_entry(fixture::rider,now);true)intent.push_back(static_cast<int>(s.decision));
+                if(const auto s=cp::rail_entry(fixture::rider,clock(now));true)intent.push_back(static_cast<int>(s.decision));
             }
             out=p;
             cp::mask(0,out);
@@ -357,7 +385,7 @@ struct World {
             if(s1 && s1->balance.input_sequence && s1->balance.input_sequence!=m0)++manuals;
             if(s1 && s1->balance.supported)balanced[row]=true;
         }
-        for(unsigned c:{8u,9u,12u,13u,14u,15u,16u,17u})if(const auto r=cp::press("survey",c,0,false,1000+period*total);r && r->sequence)journal[c].push_back({static_cast<unsigned>(r->at-1000),r->origin.valid,r->claimed});
+        for(unsigned c:{8u,9u,12u,13u,14u,15u,16u,17u})if(const auto r=cp::press("survey",c,0,false,clock(1000+period*total));r && r->sequence)journal[c].push_back({static_cast<unsigned>(r->at-1000),r->origin.valid,r->claimed});
         fixture::diagnostic_active=false;
         fixture::gesture_permitted=fixture::request_allowed=true;
         fixture::actor_trick.reset();

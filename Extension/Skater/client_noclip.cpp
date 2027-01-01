@@ -2520,19 +2520,32 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         std::array<float,3>& applied) noexcept {
     SourceLastError error;
     auto& state=source_state();
+    // A ground turn names the check that refuses it. A flight keeps the names it has below.
+    const auto checking=[&](const char* check) noexcept {if(execution.ground)execution.refusal=check;};
+    const auto refused=[&]() noexcept {
+        if(execution.ground)logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE GROUND TURN sequence={} step={} refused={} second={}",execution.request.sequence,
+            execution.frame.physics_step,execution.refusal,execution.second_step);
+        return false;
+    };
+    checking("writer_missing");
     if(!state.initialized.load(std::memory_order_acquire) ||
        !state.velocity_guard_active.load(std::memory_order_acquire) ||
-       !state.motion_original.load(std::memory_order_acquire) ||
-       state.busy.test_and_set(std::memory_order_acquire))return false;
+       !state.motion_original.load(std::memory_order_acquire))return refused();
+    checking("writer_busy");
+    if(state.busy.test_and_set(std::memory_order_acquire))return refused();
     SourceBusyScope busy{state.busy};
     try {
         const auto now=GetTickCount64();
+        checking("expired_or_other_owner");
         source_require(now<execution.request.valid_until && !multiplayer_session_active() &&
             !state.trial.debug.noclip && !state.trial.debug.park_editor,
             "Native flight yields to expired or conflicting ownership.");
         const auto& identity=push_speed();
+        checking("identity_expired");
         source_require(now<identity.expires.load(std::memory_order_acquire),
             "Native flight client identity expired.");
+        checking("body_owner_changed");
         const auto client=identity.client.load(std::memory_order_relaxed);
         const auto entity=identity.entity.load(std::memory_order_relaxed);
         const auto bodies=debug_noclip_bodies(state.trial.base,client,entity);
@@ -2545,6 +2558,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         SourceReader reader;
         source_require(reader.value<std::uint8_t>(entity,addr::rigid_bodies::entity_teleport)==0,
             "Native flight yields to teleport.");
+        checking("bodies_unreadable");
         source_require(!bodies.parts.empty() && bodies.parts.size()<=32,"Invalid native motion body count.");
         std::array<std::array<float,3>,32> velocities{},spins{};
         std::array<std::uint32_t,32> flags{};
@@ -2557,6 +2571,8 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             addr::skater_body::body_transform_offset+12*sizeof(float));
         const auto prior_velocity=velocities[0];
         if(execution.rollout.target>0 || execution.redirect || execution.ground) {
+            checking(simulation_time::same_step(bodies.seconds,execution.frame.physics_seconds)?
+                "other_writer":"step_time_changed");
             source_require(session_boosts_allowed() && !competition_stock_physics() &&
                 !arcade_mode::enabled() && !state.trial.debug.forward_velocity.valid &&
                 !state.trial.debug.revert_boost && !rollout_conflict(now) &&
@@ -2589,12 +2605,14 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                         "Steep approach changed.");
                 }
             } else if(execution.ground) {
+                checking("rolling_changed");
                 source_require(ground_motion::stage(execution,position,velocities,spins,bodies.parts.size(),4),
                     "Rolling velocity changed.");
             } else {
                 source_require(control_program::landing_rollout::stage(execution,position,velocities,bodies.parts.size()),
                     "Landing velocity changed.");
             }
+            checking("contact_changed");
             NoBailSkater checked{};
             const auto live=control_observer::sample(checked);
             const auto current=control_observer::correlate(GetTickCount64(),checked,live);
@@ -2603,6 +2621,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 session_boosts_allowed() && !competition_stock_physics() && !rollout_conflict(GetTickCount64()),
                 "Landing contact changed before publication.");
             reader.verify();
+            checking("body_publication");
             native_body_motion::publish(bodies.parts,velocities,spins,flags,true,execution.ground,
                 [](std::uintptr_t address,const auto& value){body_write(address,value);},[]{});
             applied=velocities[0];
@@ -2760,7 +2779,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 applied[0],applied[1],applied[2]);
         }
         return true;
-    } catch(...) {return false;}
+    } catch(...) {return refused();}
 }
 // The original post-velocity callback is the sole writer. Client callbacks
 // lease coefficients only; collision loss and each body's current velocity

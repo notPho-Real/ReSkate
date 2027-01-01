@@ -108,7 +108,7 @@ inline void game_moves(World& w,unsigned row,const input::PadOutput& out) {
         can=foot>=2 && foot<20;
         if(can && out.right_y<=-20000 && !no_comply) {no_comply=true;leave(3);}
         const bool trigger=(out.left_trigger>30)!=(out.right_trigger>30);
-        hand=trigger?hand+1:0;
+        hand=trigger && !(w.push_feet && w.pushed_at && row<w.pushed_at+w.push_feet)?hand+1:0;
         left=hand>=2 && out.left_trigger>30;right=hand>=2 && out.right_trigger>30;
         if((left || right) && fresh && !swapped) {boneless=true;leave(3);}
     }
@@ -268,6 +268,25 @@ inline void held_push_then_plant_cases() {
         const auto why="stick up "+std::to_string(up_ms)+" ms, then Up, A at "+std::to_string(after);
         if(after>=1500 && after>=up_ms+200)expect(why.c_str(),told,"no_comply preparing, no_comply entered",tag(ti,0));
         check(told=="no_comply preparing, no_comply entered" || r.world.jumps.size()==1,("a No Comply or an Ollie, never nothing: "+why+" "+told).c_str());
+    }
+}
+// AC375: Up, Up and A came near the end of a push. The feet were free 453 ms after
+// A, and the 400 ms of waiting were over: an Ollie. Its feet were busy for 1.43 s in
+// all, and the end of that is worth waiting for. Early in a push nothing changes,
+// and a push that goes on and on still gives the Ollie in under a second.
+inline void push_then_boneless_cases() {
+    for(auto ti:timings())for(const unsigned steps:{43u,90u})for(unsigned after=600;after<1900;after+=50) {
+        MoveRun r(ti);
+        r.world.drives=true;r.world.push_feet=steps;r.world.tune=plant_rules;
+        r.world.pad=[after](unsigned n){return pads({{200,290,0,32000},{200+after-200,240+after-200,Up},{200+after-100,240+after-100,Up},
+            {200+after,320+after,A}},n);};
+        r.world.run(140);
+        const auto told=r.told();
+        const auto why="a push of "+std::to_string(steps)+" steps, then Up, Up, A "+std::to_string(after)+" ms after it";
+        const bool done=told=="boneless preparing, boneless entered";
+        if(steps==43 && after>=1050)expect(why.c_str(),told,"boneless preparing, boneless entered",tag(ti,0));
+        check(done?r.world.jumps.empty():r.world.jumps.size()==1 && r.world.jumps[0]<200+after+(after<800?700:1100),
+            ("a Boneless or an Ollie, in time: "+why+" "+told+" "+(r.world.jumps.empty()?"none":std::to_string(r.world.jumps[0]))).c_str());
     }
 }
 inline void late_plant_cases() {
@@ -639,6 +658,7 @@ inline void move_cases() {
     pushed_plant_cases();
     push_then_plant_cases();
     held_push_then_plant_cases();
+    push_then_boneless_cases();
     late_plant_cases();
     slide_cases();
     double_tap_catalog();

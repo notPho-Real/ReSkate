@@ -1,3 +1,4 @@
+#include "air_flick_step_cases.h"
 #include "Extension/ArcadeMode/arcade_authored_playback.h"
 #include "Extension/ArcadeMode/arcade_playback_packet.h"
 #include <cstdlib>
@@ -228,6 +229,7 @@ int run_arcade_playback_tests() {
         "cancellation remains visible when the physical counter catches up");
     check(packet.sample(UINT32_MAX, 0, true) == 0 && packet.sample(0, 0, true) == 1,
         "reference packet wrap uses defined unsigned arithmetic");
+    air_flick_step_cases::run();
     std::cout << checks << " authored playback checks passed\n";
     return 0;
 }

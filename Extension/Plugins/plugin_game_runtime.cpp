@@ -34,6 +34,7 @@
 #include "Extension/Localization/text_overrides.h"
 #include "Engine/Vfs/mod_catalog.h"
 #include "Engine/Core/Log/logging.h"
+#include "Engine/Core/Platform/play_clock.h"
 #include <mutex>
 #include "Extension/Assets/live_mods.h"
 #include "Extension/Skater/game_speed.h"
@@ -1869,6 +1870,11 @@ public:
         return control_program::steps(plugin,cursor,GetTickCount64());
     }
     void tick_control_program() {
+        if(const auto freeze=play_clock().last_freeze();freeze.count!=freezes_told_) {
+            freezes_told_=freeze.count;
+            logging::write(logging::Level::info,logging::Channel::runtime,
+                std::format("The game stood still for {} ms. Nothing timed by it ran out.",freeze.ms));
+        }
         control_program::tick(GetTickCount64(),input_allowed() && boost_refusal().empty());
         tick_contact_clip();
     }
@@ -3229,6 +3235,7 @@ private:
         ClipRef clip;
     };
     std::optional<ControlledClip> controlled_clip_;
+    std::uint64_t freezes_told_{};
     std::string player_, recorder_, thrower_, capturer_;
     std::string keys_owner_; // the plugin whose keys the game does not see
     std::string buttons_owner_, free_camera_owner_, pad_flight_owner_, competition_owner_, hold_owner_;

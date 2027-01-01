@@ -387,6 +387,44 @@ int main() {
             contact_pose::Surface{target,normal},&report);
         check(selected.has_value() && report.failure==contact_pose::SelectionFailure::none,
             "Actual surface selection uses the same paired reach as held playback");
+        // Measured in the game on 2027-01-01: the last joints' scale creeps away from even, from
+        // 1.00001 to 1.00003 in two and a half minutes, and never comes back. From then on every
+        // wall pose of that session was refused.
+        for(const float drift:{.00001f,.00002f,.00003f,.0005f,.005f}) {
+            auto crept=before;
+            for(std::size_t j=390;j<crept.size();++j)crept[j].scale={1+drift*1.2f,1,1+drift*1.2f};
+            check(contact_pose::select(held,2,candidates,{0,0,-1},crept,true,
+                contact_pose::Surface{target,normal},&report).has_value() &&
+                report.failure==contact_pose::SelectionFailure::none,
+                "A hair of drift in the live scale keeps the wall pose");
+            check(skater_animation::even_scales(crept) &&
+                skater_animation::blend_held_contact(crept,held,0,foot,target,tip.rotation,1) &&
+                length(sub(world(crept,foot).position,target))<.0002f,
+                "The pose is drawn over a drifted body with its foot on the same point");
+        }
+        // The same drift in the legs and hips, where the reach is solved.
+        for(const auto j:{static_cast<std::size_t>(hips_joint),static_cast<std::size_t>(parent(foot)),
+                static_cast<std::size_t>(foot)}) {
+            auto crept=before;crept[j].scale={1.005f,1,1.005f};
+            check(contact_pose::select(held,2,candidates,{0,0,-1},crept,true,
+                contact_pose::Surface{target,normal}).has_value() &&
+                skater_animation::even_scales(crept) &&
+                skater_animation::blend_held_contact(crept,held,0,foot,target,tip.rotation,1) &&
+                length(sub(world(crept,foot).position,target))<.0002f,
+                "Drift in the leg itself still puts the foot on the wall");
+            for(const Vec3 broken:{Vec3{1.05f,1,1},Vec3{1,1,.95f},Vec3{1,0,1},Vec3{0,0,0},Vec3{-1,-1,-1},Vec3{1,NAN,1}}) {
+                crept=before;crept[j].scale=broken;
+                check(!contact_pose::select(held,2,candidates,{0,0,-1},crept,true,
+                    contact_pose::Surface{target,normal},&report) &&
+                    report.failure==contact_pose::SelectionFailure::native_pose &&
+                    !skater_animation::even_scales(crept) &&
+                    !skater_animation::level_contact_pose(crept,foot),
+                    "A stretched, empty or unreadable scale is still refused");
+            }
+            crept=before;crept[j].rotation={0,0,0,.9f};
+            check(!contact_pose::select(held,2,candidates,{0,0,-1},crept,true,
+                contact_pose::Surface{target,normal}),"A rotation of the wrong length is still refused");
+        }
         auto zero=before;
         check(skater_animation::blend_held_contact(zero,held,0,foot,target,tip.rotation,0),
             "Zero-weight entry accepts the solved contact");

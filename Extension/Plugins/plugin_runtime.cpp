@@ -14,6 +14,7 @@
 #include "Engine/Vfs/thunderstore_package.h"
 #include "Engine/Vfs/initfs.h"
 #include "Engine/Core/Log/logging.h"
+#include "Engine/Core/Platform/play_clock.h"
 #include "Engine/Game/Multiplayer/session_tools.h"
 #include "Extension/Multiplayer/Session/session.h"
 #include "Extension/UI/NativeMenu/ui_sound.h"
@@ -96,7 +97,14 @@ public:
         logging::write(error ? logging::Level::error : logging::Level::info, logging::Channel::command, error ? text.substr(7) : text);
     }
     double now_ms() override {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        // Plugins compare this with what the skater's readings are stamped with, and that
+        // clock waits while the game stands still. The system's ticks are coarse, so hold
+        // on to the latest answer instead of going back a few milliseconds.
+        const double now = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() -
+            play_clock_behind();
+        double last = last_now_.load(std::memory_order_relaxed);
+        while (now > last && !last_now_.compare_exchange_weak(last, now, std::memory_order_relaxed)) {}
+        return std::max(now, last);
     }
     std::filesystem::path storage_root() override { return storage_; }
     // On only for files the discovery thread has hashed again since the answer (verified): its cache goes
@@ -222,6 +230,7 @@ private:
 private:
     Mailbox& mail() { return server_ ? server_mail : client_mail; }
     std::filesystem::path storage_;
+    std::atomic<double> last_now_{};
     bool server_{};
 };
 

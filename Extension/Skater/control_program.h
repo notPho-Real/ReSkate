@@ -546,6 +546,7 @@ struct AirMotionExecution {
     bool redirect{},redirect_brake{};
     bool ground{}; // A level turn of the rolling board.
     bool keep_spin{};
+    bool second_step{}; // The ground turn's first step was refused before any write.
     bool released_ollie{}; // Set only by the native static-deck launch witness.
     float redirect_spent{};
     // Only the fixed synchronous native writer may set a static refusal.

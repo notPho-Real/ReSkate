@@ -221,6 +221,8 @@ void authored_contact_frame_transfers_without_root_motion() {
         auto larger=foot;larger.scale={1.5f,1.5f,1.5f};
         const auto scaled=contact_target(larger,*frame,plane,{0,0,1});
         check(scaled && std::abs(scaled->position[2]-plane[2]-.18f)<1e-5f,"Current native scale applies clearance once");
+        larger.scale={1.50003f,1.5f,1.50003f};
+        check(contact_target(larger,*frame,plane,{0,0,1}).has_value(),"A hair of drift in the scale keeps the contact");
         larger.scale[1]=2;
         check(!contact_target(larger,*frame,plane,{0,0,1}),"Nonuniform scale cannot silently change the contact frame");
         auto invalid=*frame;invalid.clearance=-.01f;

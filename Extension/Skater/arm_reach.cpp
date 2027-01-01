@@ -1,4 +1,5 @@
 #include "arm_reach.h"
+#include "joint_check.h"
 #include "Extension/AnimationStudio/pose_math.h"
 #include <algorithm>
 #include <cmath>
@@ -111,16 +112,9 @@ bool valid_contact_frame(const ContactFrame& frame) noexcept {
     return finite(frame.normal) && std::abs(dot(frame.normal,frame.normal)-1.f)<.001f &&
         std::isfinite(frame.clearance) && frame.clearance>=0;
 }
-namespace {
-bool usable(const Joint& joint) {
-    float square{};
-    for(const auto value:joint.rotation)square+=value*value;
-    return anim_studio::finite(joint) && std::abs(square-1.f)<.001f && joint.scale[0]>1e-6f &&
-        std::abs(joint.scale[0]-joint.scale[1])<1e-5f && std::abs(joint.scale[0]-joint.scale[2])<1e-5f;
-}
-}
+using skater_animation::usable_joint;
 std::optional<ContactFrame> contact_frame(const Joint& endpoint,const Joint& support) noexcept {
-    if(!usable(endpoint) || !usable(support))return {};
+    if(!usable_joint(endpoint) || !usable_joint(support))return {};
     const auto normal=rotate(support.rotation,{0,1,0});
     ContactFrame frame{rotate(conjugate(endpoint.rotation),normal),
         dot(sub(endpoint.position,support.position),normal)/endpoint.scale[0]};
@@ -128,7 +122,7 @@ std::optional<ContactFrame> contact_frame(const Joint& endpoint,const Joint& sup
 }
 std::optional<Placed> contact_target(const Joint& endpoint,const ContactFrame& frame,
         const Vec3& point,const Vec3& normal) noexcept {
-    if(!usable(endpoint) || !valid_contact_frame(frame))return {};
+    if(!usable_joint(endpoint) || !valid_contact_frame(frame))return {};
     const auto projected=plane_point(endpoint.position,point,normal);
     if(!projected)return {};
     const auto outward=unit(normal,{0,1,0});
