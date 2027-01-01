@@ -4,6 +4,7 @@
 #include "skater_physics.h"
 #endif
 #include "Engine/Core/Platform/memory.h"
+#include "Engine/Core/Platform/play_clock.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/control_observation.h"
 #include "Engine/Game/Skater/flip_selection.h"
@@ -34,6 +35,8 @@ bool read_sample(const NoBailSkater& owner, skater_control::Sample& value) noexc
         memory::peek(owner.rig + layout::crouch_mode, value.crouch_mode);
 }
 void on_step(const NoBailSkater& owner, float seconds, bool wipeout) noexcept {
+    // The clock waits with the game, so it is told of the step before it is read.
+    play_clock_step();
     // Keep the native callback's clock, not the later client delivery clock.
     Observation observation{owner, {}, {}, {}, GetTickCount64(), seconds, wipeout};
     std::uint64_t scene{};

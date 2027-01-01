@@ -1,6 +1,7 @@
 #include "skater_events.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/memory.h"
+#include "Engine/Core/Platform/play_clock.h"
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Extension/Skater/skater_physics.h"
@@ -136,7 +137,7 @@ void on_step(const NoBailSkater& skater, float seconds, bool wipeout) noexcept {
         if (skater_physics::available()) {
             const auto step = skater_physics::read_step(skater, seconds, wipeout);
             if (steps_wanted.load(std::memory_order_acquire) && steps_allowed.load(std::memory_order_acquire)) {
-                const double at = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                const double at = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - play_clock_behind();
                 std::lock_guard lock(s.mutex);
                 if (steps_allowed.load(std::memory_order_acquire)) {
                     if (s.steps.size() >= most_steps) s.steps.pop_front();

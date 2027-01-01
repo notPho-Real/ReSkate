@@ -11,8 +11,11 @@
 #include "Engine/Game/Build/20260929/flip_transition.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
 #include "Engine/Game/Build/20260929/action_properties.h"
+#include <algorithm>
 #include <atomic>
+#include <format>
 #include <mutex>
+#include <string>
 #include <type_traits>
 #include <Windows.h>
 
@@ -175,6 +178,64 @@ bool holds_launch(std::uintptr_t context,std::uint32_t index,std::uintptr_t view
         (current==1 || current==16 || current==31) && state(seen,4,grabbing) && !grabbing &&
         !interlock.blocks_flip(hold.owner);
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+// Names the way the game takes out of a launch that is held or has a flip asked
+// of it. Out of a Manual the launch ends 0.2 s after the takeoff, held or not (64
+// of 64 in the Deck logs to AC392, none of 42 from both trucks), so some other
+// transition than the two held here must lead out. It also lists what each such
+// node offers, once. Read only.
+struct LaunchExits {
+    std::mutex guard;
+    std::array<std::uintptr_t,12> nodes{};
+    std::size_t known{};
+    std::uint64_t jump{};
+    std::array<std::uint64_t,10> said{};
+    std::size_t lines{};
+};
+LaunchExits launch_exits;
+std::string transition_name(std::uintptr_t entries,std::uint32_t index) {
+    Guid g{};
+    const auto at=pointer(entries+contract::entry_stride*index+contract::entry_transition)&~contract::transition_tag;
+    if (at<contract::minimum_asset || !read(at-contract::asset_guid_before,g)) return "unread";
+    return std::format("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}",g[3],g[2],g[1],g[0],g[5],g[4],g[7],g[6]);
+}
+void note_launch_exit(const Lease& l,std::uintptr_t context,std::uint32_t index,std::uintptr_t view,float delta,std::uint32_t result) {
+    LaunchHold hold;
+    { std::lock_guard lock(mutex);hold=launch_hold; }
+    const bool leased=l.serial && view==l.block+contract::block_view && valid(l);
+    const bool held=hold.until && view==hold.block+contract::block_view && GetTickCount64()<=hold.until;
+    if (!leased && !held) return;
+    Lease seen{hold.owner,hold.block};
+    if (leased) seen=l;
+    if (!in_air(seen)) return;
+    const auto node=pointer(context+contract::context_node),entries=pointer(node+contract::node_entries);
+    std::uint32_t count{};
+    if (!entries || !read(entries-contract::entries_count_before,count)) return;
+    count=std::min<std::uint32_t>(count&contract::entries_count_mask,32);
+    std::lock_guard lock(launch_exits.guard);
+    auto& seen_nodes=launch_exits.nodes;
+    const auto last=seen_nodes.begin()+static_cast<std::ptrdiff_t>(launch_exits.known);
+    if (launch_exits.known<seen_nodes.size() && std::find(seen_nodes.begin(),last,entries)==last) {
+        seen_nodes[launch_exits.known++]=entries;
+        std::string list;
+        for (std::uint32_t i=0;i<count;++i) list+=std::format(" {}:{}",i,transition_name(entries,i));
+        logging::log(logging::Level::info,logging::Channel::skater,"NATIVE LAUNCH NODE: node={:x} ways={}{}.",entries&0xffffffu,count,list);
+    }
+    if (result==contract::invalid_candidate || index>=count) return;
+    const auto jump=hold.until?hold.until:l.expires;
+    if (launch_exits.jump!=jump) { launch_exits.jump=jump;launch_exits.lines=0; }
+    const auto key=(static_cast<std::uint64_t>(entries)<<8)|index;
+    const auto end=launch_exits.said.begin()+static_cast<std::ptrdiff_t>(launch_exits.lines);
+    if (launch_exits.lines==launch_exits.said.size() || std::find(launch_exits.said.begin(),end,key)!=end) return;
+    launch_exits.said[launch_exits.lines++]=key;
+    std::int32_t current{},intent{};
+    bool changed{},allowed{};
+    const bool known=state(seen,0,current) && state(seen,1,intent) && state(seen,2,changed) && state(seen,3,allowed);
+    logging::log(logging::Level::info,logging::Channel::skater,
+        "NATIVE LAUNCH WAY OUT: node={:x} way={}:{} result={} held={} serial={} known={} current={} intent={} changed={} allowed={} rising={} delta={}.",
+        entries&0xffffffu,index,transition_name(entries,index),result,held,l.serial,known,current,intent,changed,allowed,rising(seen),delta);
+}
+#endif
 std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_t view,float delta,std::uint32_t flags,float limit) {
     interlock.before_transition(view,delta);
     auto l=snapshot();
@@ -217,7 +278,11 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
     if (!l.serial && holds_launch(context,index,view)) return contract::invalid_candidate;
     // Native reads argument five at entry RSP+0x28 and argument six at
     // RSP+0x30. Both are required even when no Arcade lease is active.
-    return original_candidate(context,index,view,delta,flags,limit);
+    const auto result=original_candidate(context,index,view,delta,flags,limit);
+#if defined(DINGOSDK_DEV_TOOLS)
+    note_launch_exit(l,context,index,view,delta,result);
+#endif
+    return result;
 }
 static_assert(std::is_same_v<decltype(&candidate), contract::Candidate>);
 struct Evaluation {

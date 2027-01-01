@@ -1,6 +1,7 @@
 #pragma once
 #include "control_program.h"
 #include "landing_pitch.h"
+#include <string_view>
 
 // One turn of the horizontal velocity while both trucks are down: a push off a
 // wall, a kick turn, a stop. It never adds speed, and the vertical motion stays
@@ -10,6 +11,11 @@ using Vector=std::array<float,3>;
 inline constexpr float drift=.35f;             // The live velocity may differ this much from the read one.
 inline constexpr std::uint64_t longest_press=1500,longest_wait=150;
 inline constexpr float slowest=.5f;
+// The writer's checks that only say that this step was the wrong moment. Nothing
+// was written, so the press may have the next step as well (AC375).
+inline bool passing(std::string_view refusal) noexcept {
+    return refusal=="writer_busy" || refusal=="rolling_changed" || refusal=="contact_changed";
+}
 inline float speed(const Vector& v) noexcept {return std::hypot(v[0],v[2]);}
 inline bool rolling(const skater_control::Frame& frame) noexcept {
     return frame.valid && !frame.airborne && !frame.rail_family && frame.state==100 && frame.mode==1 && frame.contacts==0xc000;

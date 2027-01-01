@@ -1596,6 +1596,11 @@ std::uint64_t push_until{},push_delivered_at{},push_native_at{},push_handoff_at{
 // Which push has the feet: when its X was first delivered, and when the game began it.
 std::uint64_t push_asked_at{},push_began_at{};
 bool push_in_game{};
+// A push keeps the feet long after its own bit has gone, and a second push runs on
+// from the first. This other bit of the same word shows all of it: 1.0 to 1.5 s for
+// one push, and then the feet are free (AC375, 43 of them).
+std::uint64_t push_feet_since{};
+constexpr std::uint32_t push_feet_bit=0x10u;
 bool push_delivered{},push_handoff{},push_started{},push_cleared{};
 // From a standstill the game starts the push 400 to 550 ms after its X (AC279,
 // five of five). Until then the delivered push is still due, once.
@@ -1832,7 +1837,7 @@ struct KeptPush {
 void reset_push() noexcept {
     push_transition={};kept_push={};
     push_contact.reset();push_until=push_delivered_at=push_native_at=push_handoff_at=0;
-    push_asked_at=push_began_at=0;push_in_game=false;
+    push_asked_at=push_began_at=push_feet_since=0;push_in_game=false;
     push_delivered=push_handoff=push_started=push_cleared=false;
 }
 skater_actions::StickTickClock gesture_clock;
@@ -2599,6 +2604,9 @@ const char* start_move(const moves::Move& move,input::ControlToken control,std::
                 const auto left=push_feet_left(now);
                 if(left>std::max(wait,moves::PlantInput::push_tail_ms))return "a push has the feet";
                 if(left)wait=std::max(wait,left+moves::PlantInput::feet_ms);
+            } else if(push_feet_since && now>=push_feet_since+moves::PlantInput::push_run_ms-moves::PlantInput::push_tail_ms) {
+                // The hand waits for the feet too. Near the end of a push that is soon enough (AC375).
+                wait=std::max(wait,moves::PlantInput::push_tail_ms+moves::PlantInput::feet_ms);
             }
             if(!next.plant.start(move,now,native_moves::observe(rider,now,gesture_step),wait))return "the game is not ready for this move";
             next.options_since=now+1;
@@ -3080,6 +3088,10 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         const bool pushing=current.state==moves::riding_state && (current.stance_and_push&0x40u);
         if(pushing && !push_in_game)push_began_at=current.sampled_at;
         push_in_game=pushing;
+        // The frame keeps only the stance and the push itself, so ask the reading.
+        const auto& read=observation.sample;
+        if(current.state!=moves::riding_state || (read.valid && !(read.words[0]&push_feet_bit)))push_feet_since=0;
+        else if(read.valid && !push_feet_since)push_feet_since=current.sampled_at;
     }
     const bool push_starts=push_handoff && !push_started && (current.stance_and_push&0x40u) && held_stance(current);
     // The game runs this push for as long as any other, counted from its start.
@@ -4347,7 +4359,8 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         NoBailSkater observed_owner{};
         const auto current=frame(now,observed_owner).action;
         const auto rows=physics_history.events();
-        auto execution=air_motion;
+        const auto queued=air_motion;
+        auto execution=queued;
         air_motion_pending.store(false,std::memory_order_release);air_motion={};
         air_receipt.state=AirMotionReceipt::State::refused;air_receipt.at=now;air_receipt.reason="ground changed";
         const auto& request=execution.request;
@@ -4360,8 +4373,17 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
         execution.frame=current;
         execution.source={latest.motion.root_position,latest.motion.velocity,latest.seconds,current.physics_step};
         std::array<float,3> result{};
-        air_receipt.reason=execution.refusal;
-        if(!writer(execution,result) || !landing_pitch::known(result))return;
+        if(!writer(execution,result)) {
+            air_receipt.reason=execution.refusal;
+            if(queued.second_step || !ground_motion::passing(execution.refusal))return;
+            // The same request, its deadline and every check above hold for the next step too.
+            air_motion=queued;air_motion.second_step=true;
+            air_receipt.state=AirMotionReceipt::State::pending;
+            air_motion_pending.store(true,std::memory_order_release);
+            return;
+        }
+        air_receipt.reason="unknown_result";
+        if(!landing_pitch::known(result))return;
         air_receipt={AirMotionReceipt::State::submitted,request.sequence,now,current,result};
         return;
     }

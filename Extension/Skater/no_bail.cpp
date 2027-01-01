@@ -10,6 +10,7 @@
 #include "client_source_spawn.h"
 #include "transfer_guide.h"
 #include "held_flight.h"
+#include "landing_watch.h"
 #include "Extension/Skater/skater_events.h"
 #include "Engine/Game/Input/controller_bindings.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -355,6 +356,30 @@ void log_landing_request(const Owner& owner, const char* stage) noexcept {
         logging::log(logging::Level::info, logging::Channel::skater,
             "ARCADE TRANSFER GUARD: sequence={} stage={} state={} requests={:08x}/{:08x}.", landing, stage, state, impact, animation);
     } catch (...) {}
+}
+// What changed in the game's requests around a guided landing, and where in the step
+// (landing_watch.h). Called before the filters, and after the game's own functions. Only reads.
+void watch_landing(std::uintptr_t object, std::uintptr_t Owner::* member, const char* point) noexcept {
+    static landing_watch::Watch watch;
+    static std::atomic_flag busy;
+    const auto now = GetTickCount64();
+    Owner owner;
+    if (!transfer_guide::landing_shield().limbs_open(now) || !local_owner(object, member, &owner)) return;
+    const auto landing = transfer_guide::landing_shield().covers_limbs(owner.core, now);
+    if (!landing_watch::landing(landing) || busy.test_and_set(std::memory_order_acquire)) return;
+    try {
+        landing_watch::Look look;
+        std::array<std::uint8_t, cause_count> causes{};
+        bool known = read(owner.context + impact_request_offset, look.requests) && read(owner.context + 0x1414, look.state) &&
+            read(owner.context + addr::offboard_flight::mode_flags_offset, look.flags) && read(owner.causes + cause_flags_offset, causes);
+        const auto told = pointer(pointer(owner.core, addr::offboard_flight::core_animation_offset), addr::offboard_flight::animation_block_offset);
+        known = known && told && read(told + 0x80, look.told);
+        for (std::size_t i = 0; i < causes.size(); ++i) if (causes[i]) look.causes |= std::uint64_t{1} << i;
+        if (known)
+            if (const auto line = watch.look(landing, point, look, now); !line.empty())
+                logging::log(logging::Level::info, logging::Channel::skater, "ARCADE LANDING WATCH: {}.", line);
+    } catch (...) {}
+    busy.clear(std::memory_order_release);
 }
 // The Revert after a guided landing: an arm or a leg that brushes something is no fall
 // (transfer_guide.h). Only while the wheels carry the rider, and only for that one cause.
@@ -2605,6 +2630,7 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     // Clear shared requests before selection so native ground/air/walking
     // transitions can still run. Some contact tests return Wipeout directly;
     // retain the current state only for that result, never ordinary Offboard.
+    { LastError error; watch_landing(selector, &Owner::selector, "choose"); }
     const bool filtered = filter_requests(selector, &Owner::selector);
     const auto wallplant_ticket=apply_arcade_wallplant_before_selection(selector,current);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -2612,6 +2638,7 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
 #endif
     auto next = protection().choose_original(selector, current);
     LastError error;
+    watch_landing(selector, &Owner::selector, "chosen");
 #if defined(DINGOSDK_DEV_TOOLS)
     rail_choice(selector,"native",current,next,next);
 #endif
@@ -2658,6 +2685,7 @@ void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
     observe_arcade_wallplant_native_response(rig,wipeout,callback,0);
     // The state post-update can raise another request after the selector ran.
     // Filter at this consumer, then let native constraints and recovery run.
+    { LastError error; watch_landing(rig, &Owner::rig, "skeleton"); }
     if (filter_requests(rig, &Owner::rig)) wipeout = false;
     else if (!wipeout && foot_ragdoll_telling()) {
         // (A wipeout asked for on foot: the game works this out from the request the publisher's
@@ -2849,6 +2877,7 @@ void publish_animation(std::uintptr_t core) {
     // Clear flags and pending causes before native publication, including
     // its early recovery query and cause export. Leave the native query result
     // unchanged: forcing it true used to put the skater into a stumbling state.
+    { LastError error; watch_landing(core, &Owner::core, "publish"); }
     (void)filter_requests(core, &Owner::core);
     if (foot_ragdoll_telling())
         if (const auto context = foot_context(core)) {
@@ -2866,6 +2895,7 @@ void publish_animation(std::uintptr_t core) {
 #if defined(DINGOSDK_DEV_TOOLS)
     fall_watch_step(core, true);
 #endif
+    { LastError error; watch_landing(core, &Owner::core, "published"); }
     filter_contact_animation(core);
     // Sample the game's own failed-landing/runout result at its publication
     // boundary. It may be true for only one physics frame, between mode ticks.

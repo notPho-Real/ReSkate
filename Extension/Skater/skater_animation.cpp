@@ -3,6 +3,7 @@
 #include "Extension/AnimationStudio/board_geometry.h"
 #include "body_pose.h"
 #include "body_contact.h"
+#include "joint_check.h"
 #include "owned_playback_hold.h"
 #include "pose_seed_stamp.h"
 #include "board_pose.h"
@@ -1485,6 +1486,8 @@ void on_render(std::uintptr_t animation_interface) noexcept {
                 // native draw pose, not from the earlier animation blend.
                 for(std::size_t i=0;i<current.size();++i)
                     rendered[i+2]=joint_of(play.contact->level_body?p.game[i]:current[i]);
+                // Only for solving: the game's own scales are never written back.
+                if(play.contact->level_body)(void)even_scales(rendered);
                 if(p.contact_ticket!=p.play_ticket) {
                     p.contact_ticket=p.play_ticket;
                     const auto foot=world(rendered,play.contact->joint);
