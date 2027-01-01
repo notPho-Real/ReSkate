@@ -2,6 +2,7 @@
 #include "contact_pose_math.h"
 #include "arm_reach.h"
 #include "body_contact.h"
+#include "joint_check.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,14 +25,7 @@ struct SelectionReport {
     std::uint16_t closest_joint{};
 };
 inline bool valid_pose(std::span<const anim_studio::Joint> pose) noexcept {
-    for(const auto& joint:pose) {
-        if(!anim_studio::finite(joint))return false;
-        float square{};
-        for(const auto value:joint.rotation)square+=value*value;
-        if(std::abs(square-1.f)>.001f || joint.scale[0]<=1e-6f ||
-           std::abs(joint.scale[0]-joint.scale[1])>1e-5f || std::abs(joint.scale[0]-joint.scale[2])>1e-5f)return false;
-    }
-    return true;
+    return std::all_of(pose.begin(),pose.end(),skater_animation::usable_joint);
 }
 // Choose the lowest caller-selected joint in the authored support frame, then
 // maximize its reachable extent toward the observed surface across clip samples.
@@ -70,6 +64,7 @@ inline std::optional<Selection> select(const anim_studio::Clip& clip,std::uint16
         }
         std::copy(native.begin(),native.end(),pose.begin());
         skater_animation::blend_body_pose(pose,authored,clip,1.f);
+        if(level_body)(void)skater_animation::even_scales(pose);
         if(level_body && !skater_animation::level_contact_pose(pose,selected)) {
             ++local.level_refused;local.failure=SelectionFailure::level;continue;
         }

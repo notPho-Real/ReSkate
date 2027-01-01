@@ -35,14 +35,13 @@ constexpr Limit limits[]{
     {"X stamped while getting on (504 to 100)",80,false},
     {"B stamped while getting on (504 to 100)",80,false},
     {"A stamped while getting on (504 to 100)",80,false},
-    // The whole game stops, and what it last published is too old to act on.
+    // Pressed and let go again while the whole game stood still and read nothing.
     {"grab after the game stops for 110",35,false},
-    {"grab after the game stops for 150",460,false},
-    {"grab after the game stops for 200",530,false},
-    {"held Y while the game stops for 150",1000,false},
-    {"held Y while the game stops for 200",1000,false},
-    {"Ollie, the whole game stops for 150",1000,false},
-    {"Ollie, the whole game stops for 200",1000,false},
+    {"grab after the game stops for 150",130,false},
+    {"grab after the game stops for 200",160,false},
+    // The landing step follows a freeze of most of a second, on the slowest pad.
+    {"same moves with a freeze in a Manual and out of it, step first",1,false},
+    {"same moves with a freeze in a landing into a Manual, step first",1,false},
     // Let go at the very end of the time in which the game still jumps.
     {"A down 0 ms into a short rail, let go in the 66 ms after it",40,false},
     {"A down 40 ms into a short rail, let go in the 66 ms after it",40,false},

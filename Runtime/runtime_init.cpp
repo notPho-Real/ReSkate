@@ -7,6 +7,8 @@
 #include "Extension/Rendering/Capture/capture_runtime.h"
 #include "bootstrap.h"
 #include "Engine/Core/Hooks/hooks.h"
+#include "Engine/Core/Hooks/patches.h"
+#include "Engine/Core/Platform/play_clock.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/launcher_support.h"
 #include "Engine/Core/Platform/game_instance.h"
@@ -117,6 +119,41 @@ bool validate_image(std::uintptr_t base) {
     if (!matches(base + rt::client_tick, rt::client_tick_prefix)) return false;
     for (const auto& entry : rt::image_checks) if (!matches(base + entry.rva, entry.bytes)) return false;
     return true;
+}
+ULONGLONG WINAPI play_clock_ticks() { return dingosdk::play_milliseconds(); }
+// This DLL's own import of GetTickCount64, and nobody else's: from here on everything in
+// ReSkate that asks for the time gets the clock that waits while the game stands still
+// (play_clock.h). Done in one place, because readings are compared all over ReSkate.
+bool start_play_clock() noexcept {
+    HMODULE module{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&play_clock_ticks), &module)) return false;
+    const auto base = reinterpret_cast<std::uintptr_t>(module);
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 nt{};
+    if (!read(base, dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || !read(base + dos.e_lfanew, nt) || nt.Signature != IMAGE_NT_SIGNATURE) return false;
+    const auto& table = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!table.VirtualAddress) return false;
+    constexpr char wanted[] = "GetTickCount64";
+    for (std::uintptr_t at = base + table.VirtualAddress;; at += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+        IMAGE_IMPORT_DESCRIPTOR library{};
+        if (!read(at, library) || !library.FirstThunk || !library.OriginalFirstThunk) return false;
+        for (std::uintptr_t n = 0;; n += sizeof(IMAGE_THUNK_DATA64)) {
+            IMAGE_THUNK_DATA64 entry{};
+            if (!read(base + library.OriginalFirstThunk + n, entry) || !entry.u1.AddressOfData) break;
+            char name[sizeof(wanted)]{};
+            if (IMAGE_SNAP_BY_ORDINAL64(entry.u1.Ordinal) ||
+                !read(base + static_cast<std::uintptr_t>(entry.u1.AddressOfData) + offsetof(IMAGE_IMPORT_BY_NAME, Name), name) ||
+                std::memcmp(name, wanted, sizeof(wanted)) != 0) continue;
+            auto* const slot = reinterpret_cast<void**>(base + library.FirstThunk + n);
+            void* const system = *slot;
+            // Kept before the swap: the next reading may come from any thread.
+            dingosdk::system_milliseconds().store(reinterpret_cast<dingosdk::SystemMilliseconds>(system), std::memory_order_release);
+            if (dingosdk::patch_import_slot("play clock", slot, system, reinterpret_cast<void*>(&play_clock_ticks)) == dingosdk::HookOk) return true;
+            dingosdk::system_milliseconds().store(nullptr, std::memory_order_release);
+            return false;
+        }
+    }
 }
 }
 }
@@ -557,6 +594,8 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
         dingosdk::overlay::prepare_game_images();
         record("{\"event\":\"skater_physics_initialized\",\"active\":" + std::string(physics ? "true" : "false") + ",\"xray\":" +
                std::string(xray ? "true" : "false") + "}");
+        const bool play_clock = start_play_clock();
+        record("{\"event\":\"play_clock_initialized\",\"active\":" + std::string(play_clock ? "true" : "false") + "}");
         const bool launch_hooks = dingosdk::launches::start(r.base);
         record("{\"event\":\"launches_initialized\",\"active\":" + std::string(launch_hooks ? "true" : "false") + "}");
         const bool push_grace = dingosdk::push_grace::start();

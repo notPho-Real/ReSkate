@@ -399,6 +399,10 @@ public:
         if(!core || core_.load(std::memory_order_acquire)!=core || now>=limbs_.load(std::memory_order_relaxed))return 0;
         return sequence_.load(std::memory_order_relaxed);
     }
+    // Whether any landing is that recent: a cheap look before the owner is checked.
+    bool limbs_open(std::uint64_t now) const noexcept {
+        return core_.load(std::memory_order_acquire) && now<limbs_.load(std::memory_order_relaxed);
+    }
     // The animation's wipeout comes with a request to step off the board, and the
     // game's state choice reads that one first (AC202 acidlink2: the wipeout was
     // cancelled, the rider left the board all the same). Refuse it as well, from

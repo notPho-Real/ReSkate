@@ -89,5 +89,40 @@ inline void requests() {
         check(air_writer_calls==(fault==14?0u:1u),"and never again");
     }
 }
-inline void run() {bodies();rolling_wheels();requests();surface_ride_program_cases::restore();}
+// AC375: one Wallpush of 14 was refused by the writer's last checks and the press
+// was lost, with the wall still ahead. A check that failed before anything was
+// written gets the next step, once. It always says which one it was.
+inline const char* stumble{};
+inline unsigned stumbles{};
+inline bool stumbling_writer(const program::AirMotionExecution& e,std::array<float,3>& applied) noexcept {
+    ++air_writer_calls;written=e;
+    if(stumbles){--stumbles;e.refusal=stumble;return false;}
+    applied=e.request.velocity;return true;
+}
+inline void second_step() {
+    struct Case {const char* why;unsigned failures,after;bool lands;unsigned calls;};
+    // after: 0 rolls on, 1 takes off, 2 the time is up.
+    for(const auto& one:{Case{"writer_busy",1,0,true,2},Case{"rolling_changed",1,0,true,2},Case{"contact_changed",1,0,true,2},
+            Case{"rolling_changed",2,0,false,2},Case{"contact_changed",1,1,false,1},Case{"contact_changed",1,2,false,1},
+            Case{"body_publication",1,0,false,1},Case{"writer_refused",1,0,false,1},Case{"identity_expired",1,0,false,1}}) {
+        auto s=surface_ride_program_cases::prepare_with(15,true);if(!s.ready)return;
+        program::GroundMotionRequest r{s.request.binding,15,s.request.sequence,s.request.step,240,{-5,0,1},0x37030,true};
+        check(program::queue_ground_motion("ride",r,121).empty(),"the turn is queued");
+        stumble=one.why;stumbles=one.failures;
+        fixture::step(130);surface_ride_program_cases::pad(0x8000,130);
+        program::execute_air_motion(3,131,stumbling_writer);
+        check(air_writer_calls==1,"the first step is tried");
+        const std::uint64_t at=one.after==2?241:150;
+        fixture::step(at);surface_ride_program_cases::pad(0x8000,at);
+        if(one.after==1){fixture::observed.airborne=true;fixture::observed.state=201;fixture::observed.contacts=0;}
+        program::execute_air_motion(3,at+1,stumbling_writer);
+        program::execute_air_motion(3,at+2,stumbling_writer);
+        const bool landed=surface_ride_program_cases::submitted(r.sequence);
+        if(landed!=one.lands || air_writer_calls!=one.calls)
+            std::cerr<<"ground retry "<<one.why<<" failures="<<one.failures<<" after="<<one.after<<": calls="<<air_writer_calls<<" landed="<<landed<<"\n";
+        check(landed==one.lands && air_writer_calls==one.calls,"only an unwritten turn gets the next step, and once");
+        if(landed)check(written.source.step==fixture::observed.physics_step && written.request.velocity[0]==-5,"from that step's reading");
+    }
+}
+inline void run() {bodies();rolling_wheels();requests();second_step();surface_ride_program_cases::restore();}
 }

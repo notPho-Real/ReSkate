@@ -128,10 +128,17 @@ public:
             // including starts between frames. Other authored stages are unchanged.
             const auto minimum_ms = !airborne_ ? 0u : index_ == first_non_neutral_ ? 35u :
                 index_ < first_non_neutral_ ? 30u : 0u;
-            if (since_step >= due && now - step_at_ms_ >= minimum_ms) {
+            // The game draws the stick a little after its step is seen here. With
+            // steps of 40 ms the 35 above ran out at that very step: the setup was
+            // gone before the game drew it, and the flip never started (AC375).
+            // So the setup also outlasts the first step it meets.
+            const bool setup = airborne_ && index_ == first_non_neutral_;
+            if (setup && !met_step_ && tick != step_at_) { met_step_ = true; met_at_ = tick; met_at_ms_ = now; }
+            const bool drawn = !setup || (met_step_ && (tick != met_at_ || now - met_at_ms_ >= drawn_ms));
+            if (since_step >= due && now - step_at_ms_ >= minimum_ms && drawn) {
                 // A late input poll must deliver the next arc, never jump over it.
                 // Schedule later arcs from this delivery; same-tick reads are stable.
-                ++index_; step_at_ = tick; step_at_ms_ = now; released_ = false;
+                ++index_; step_at_ = tick; step_at_ms_ = now; released_ = met_step_ = false;
             }
         }
         if (index_ + 1 == size_) { cancel(); return {}; }
@@ -139,7 +146,7 @@ public:
     }
     void cancel() noexcept {
         size_ = index_ = first_non_neutral_ = last_non_neutral_ = 0;
-        holding_ = released_ = airborne_ = timed_ = endpoint_hold_ = false;
+        holding_ = released_ = airborne_ = timed_ = endpoint_hold_ = met_step_ = false;
     }
     bool busy() const noexcept { return size_ != 0; }
     bool can_handoff_delivered_pop(std::uint64_t tick, std::uint64_t now) const noexcept {
@@ -167,10 +174,13 @@ public:
         return true;
     }
 private:
+    // Kept for 10 ms it was missed as well (AC379). Shorter than any step at 30 a
+    // second, so the flick itself still goes out at the next one.
+    static constexpr std::uint64_t drawn_ms = 20;
     std::array<StickStep, 128> steps_{};
     std::size_t size_{}, index_{}, first_non_neutral_{}, last_non_neutral_{};
-    std::uint64_t began_{}, last_{}, step_at_{}, step_at_ms_{}, last_ms_{};
-    bool holding_{}, released_{}, airborne_{}, timed_{}, endpoint_hold_{};
+    std::uint64_t began_{}, last_{}, step_at_{}, step_at_ms_{}, last_ms_{}, met_at_{}, met_at_ms_{};
+    bool holding_{}, released_{}, airborne_{}, timed_{}, endpoint_hold_{}, met_step_{};
     StickSchedule schedule_{StickSchedule::delivery_relative};
 };
 }

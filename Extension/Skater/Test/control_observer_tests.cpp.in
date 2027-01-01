@@ -1,4 +1,5 @@
 // Compile the complete production observer with only OS/native reads controlled.
+#include "Engine/Core/Platform/play_clock.h"
 #include "Extension/Skater/control_observer.h"
 #include <cstdlib>
 #include <cstring>
@@ -28,7 +29,11 @@ template<class T> bool read(std::uintptr_t address,T& value) noexcept {
 }
 template<class T> bool peek(std::uintptr_t address,T& value) noexcept{return read(address,value);}
 }
-std::uint64_t GetTickCount64() noexcept{return test_io::clock;}
+std::uint64_t system_clock() noexcept{return test_io::clock;}
+// As in the runtime once it has the clock that waits with the game.
+std::uint64_t GetTickCount64() noexcept{
+    return dingosdk::system_milliseconds().load()?dingosdk::play_milliseconds():test_io::clock;
+}
 namespace dingosdk {
 bool no_bail_skater(NoBailSkater& out) noexcept{out=test_io::owner;return test_io::owner_available;}
 bool add_no_bail_step_listener(NoBailStepObserver observer) noexcept{
@@ -215,5 +220,26 @@ int main(){
             result.correlation.observed==published && result.correlation.mismatches==expected,
             "same-lock diagnostic distinguishes forward/reverse/zero/future/combined/invalid reads at each cadence");
     }
+    // AC352: the game stood still for 260 ms with the same skater. On the system's own
+    // clock that ends who he is, on the one that waits it does not, and a skater who
+    // has really been gone for longer is new on both.
+    test_io::put(original_owner.rig+contract::crouch_mode,1u);
+    for(const bool waits:{false,true})for(const unsigned gap:{33u,120u,260u,500u,1200u}) {
+        system_milliseconds().store(waits?&system_clock:nullptr);
+        test_io::clock+=5000;test_io::callback(original_owner,1.f/30,false);
+        const auto before=last.frame;
+        check(before.valid,"a step is published");
+        test_io::clock+=gap;
+        NoBailSkater rider{};
+        const auto live=service::sample(rider);
+        const auto frozen=service::control_frames(GetTickCount64(),rider,live);
+        test_io::callback(original_owner,1.f/30,false);
+        const bool same=waits?gap<=1000:gap<=150;
+        check(frozen.binding.valid==same && frozen.action.valid==same,"the rider keeps the controls through a freeze");
+        check((last.frame.owner_generation==before.owner_generation)==same &&
+            (last.frame.action_generation==before.action_generation)==same &&
+            last.frame.physics_step==before.physics_step+1,"and goes on with what he was doing at the next step");
+    }
+    system_milliseconds().store(nullptr);
     std::cout<<checks<<" production observer checks passed\n";
 }

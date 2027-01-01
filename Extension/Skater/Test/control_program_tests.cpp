@@ -16,6 +16,7 @@
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/native_contacts.h"
 #include "transfer_guide_cases.h"
+#include "landing_watch_cases.h"
 #include "fast_drop_cases.h"
 #include "surface_ride_cases.h"
 #include "Engine/Game/Settings/simulation_time.h"
@@ -8802,6 +8803,7 @@ void retired_rail_exit_cases() {
 #include "rail_bump_cases.h"
 #include "bounced_landing_cases.h"
 #include "manual_exit_cases.h"
+#include "game_freeze_cases.h"
 int main(){
     surface_ride_program_cases::run();
     contact_press_cases::run();
@@ -12910,12 +12912,14 @@ int main(){
     }
     program::cancel_all();fixture::actor_trick.reset();fixture::actor_fault=0;
     check(transfer_guide_cases::run()==0,"guided transfer paths clear both lips and refuse unsafe input");
+    landing_watch_cases([](bool ok,const char* what){check(ok,what);});
     check(fast_drop_cases::run()==0,"a fast drop touches the ramp near its lip, whatever step it ends on");
     survey::cases();
     survey::bounced_landing_cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
     survey::move_cases();
     survey::manual_exit_cases();
+    survey::game_freeze_cases();
     launch_hold_cases::run();
     push_keep_cases::run();
     std::cout<<checks<<" production control program checks passed\n";
