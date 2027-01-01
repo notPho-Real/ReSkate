@@ -142,6 +142,16 @@ public:
         retiring_footer_active_=false;correcting_=retiring_!=nullptr;
     }
     bool physical_hold(std::uint64_t now) const noexcept {return !released_ && intent(now);}
+    // A family with no grab behind it, before the first hand of this press. The
+    // game gives a family up at the end of a grab in the air, and a landing
+    // skips that. A foot needs half a second to come back to the board, so on
+    // a small jump nearly every one-foot grab leaves its family, and the next
+    // grab then comes out as another one.
+    bool left_over(const RetargetObservation& native,bool foot_out) const noexcept {
+        return selected_ && !acknowledged_ && !transition_ && !retiring_ && !foot_out &&
+            native.valid && native.family!=0 && !native.grabbing && !native.can_grab &&
+            !native.left && !native.right;
+    }
     // A separately verified native transition has its own admission deadline.
     // Keep only its physical hold, without falsely acknowledging the old pose.
     void begin_transition() noexcept {transition_=true;footer_retained_=false;}

@@ -784,6 +784,10 @@ own program_hold("push",false), or the board leaving the ground end the push at
 once. With it a script leaves the hold alone when program_press has no valid
 context, and only lets go when it means to.
 
+keep_left_over_grab (true or false, false when left out) turns off the clearing
+of a grab family that a landing left in the game. With it on, a grab straight
+after one that was cut short by the landing can come out as another one.
+
 ## A second press for another flip
 
 A flip rule may add upgrade="shove_it_360" and upgrade_ms, at most 500. A second

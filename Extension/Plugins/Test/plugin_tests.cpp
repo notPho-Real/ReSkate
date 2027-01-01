@@ -8778,6 +8778,7 @@ void plugins_compile_bounded_input_programs() {
             d.stick_push=true
             for _,wrong in {501,-1,true,.5} do d.push_keep_ms=wrong;assert(not pcall(reskate.input.program,d)) end
             d.push_keep_ms=400
+            d.keep_left_over_grab=1;assert(not pcall(reskate.input.program,d));d.keep_left_over_grab=true
             assert(reskate.input.program(d))
             d.observe_contacts="true";assert(not pcall(reskate.input.program,d))
             d.observe_contacts=true;d.observe_motion="true";assert(not pcall(reskate.input.program,d))
@@ -8785,7 +8786,7 @@ void plugins_compile_bounded_input_programs() {
         running(motion_host,"motion_program",motion_environment);
         check(motion_environment.fake.input_program_writes==1 && motion_environment.fake.input_program &&
             motion_environment.fake.input_program->walk_controls && motion_environment.fake.input_program->stick_push &&
-            motion_environment.fake.input_program->push_keep_ms==400 &&
+            motion_environment.fake.input_program->push_keep_ms==400 && motion_environment.fake.input_program->keep_left_over_grab &&
             motion_environment.fake.input_program->observe_motion && motion_environment.fake.input_program->observe_contacts,
             "motion and contact opt-ins reach the typed native definition");
     }

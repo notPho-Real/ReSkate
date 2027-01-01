@@ -163,6 +163,9 @@ struct Definition {
     // has ended. Zero lets go at the first reading that does not match.
     static constexpr unsigned longest_push_keep_ms=500;
     unsigned push_keep_ms{};
+    // A grab that a landing cuts short leaves its family in the game, and the
+    // next one comes out wrong. It is cleared first unless this is set.
+    bool keep_left_over_grab{};
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };

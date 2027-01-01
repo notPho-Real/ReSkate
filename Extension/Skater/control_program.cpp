@@ -6462,6 +6462,7 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
             }
         }
         if(grab_retry && !request.released_sequence)return;
+        request.keep_left_over=program->definition.keep_left_over_grab;
         if(!grabs::request(grab_service,rider,episode,request,profile,!released))return;
         actor::cancel(ticket);ticket=0;cancel_repeat();
         if(balance)balance->stop();

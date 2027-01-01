@@ -27,6 +27,7 @@ struct Request {
     std::uint64_t released_sequence{},released_action{}; // Matching, already evaluated basic B in this flight.
     std::uint64_t released_publication_at{}; // First physics row publishing the predecessor.
     std::uint64_t published_prior_at{}; // Delayed B2 only. Exact evaluated_at already published for B1.
+    bool keep_left_over{}; // Leave the last landing's grab family in place, as before.
 };
 // An evaluated actor can outlive a short button press. Only the matching
 // controller request may consume this fact, never as permission to hold.

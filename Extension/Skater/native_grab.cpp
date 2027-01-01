@@ -95,6 +95,9 @@ struct OwnershipObservation {
 };
 struct Session {
     unsigned logged_grab{};
+    bool keep_left_over{};
+    std::int32_t cleared_family{}; // What the last landing left, once it is gone.
+    unsigned cleared_steps{},logged_steps{};
     std::uint64_t refused_press{};
     Lease lease{};GrabReentry reentry{};NoBailSkater owner{};std::uintptr_t block{};
     std::uint64_t episode{},serial{},input_sequence{};
@@ -788,6 +791,12 @@ static void refresh_impl(const NoBailSkater& owner,std::uint64_t episode,bool he
         // What the game calls the grab, each time that changes. The asked
         // one and the one it took were only known from the loop until now.
         const auto n=retarget_observation();
+        if(session.cleared_steps!=session.logged_steps && session.logged_steps<4) {
+            session.logged_steps=session.cleared_steps;
+            logging::log(logging::Level::info,logging::Channel::skater,
+                "ARCADE NATIVE GRAB LEFTOVER: ms={} serial={} asked={} cleared_family={} steps={} family={}.",
+                now,session.serial,session.lease.selected()->name,session.cleared_family,session.cleared_steps,n.family);
+        }
         const unsigned state=n.valid?1u|(n.grabbing?2u:0u)|(n.can_grab?4u:0u)|(n.left?8u:0u)|(n.right?16u:0u)|
             (n.selector_ready?32u:0u)|((static_cast<unsigned>(n.family)&0xffu)<<8u):64u;
         if(state!=session.logged_grab) {
@@ -874,6 +883,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     if(repeat){restore();session.actors={};}
     session.serial=++serial;session.reported=false;session.caller_identity=physical.semantic;
     session.input_sequence=physical.input_sequence;evaluated_grab={};
+    session.keep_left_over=physical.keep_left_over;
     for (auto& actor:session.actors) actor.reported=false;
     // A previous requested pose cannot lend its Into receipt to this request.
     for(std::size_t i=pose_actor_end;i<grab_actor_count;++i)session.actors[i]={};
@@ -1032,6 +1042,18 @@ void before_transition(std::uintptr_t view,float delta) noexcept {
     // Native fingerflip entry temporarily leaves IsGrabbing. Its actor and
     // destination own this handoff; the old pose must not be reasserted here.
     if(session.finger.active()) {restore();return;}
+    if(!session.keep_left_over) {
+        // Do what the game does when a grab ends in the air, for one that a
+        // landing cut short. Only with no grab, no hand and no foot involved.
+        const auto observed=retarget_observation();
+        const auto feet=sample_footer_state([](unsigned index,bool& value) noexcept {
+            const auto at=address(index);
+            return at && read(at,value);
+        });
+        if(session.lease.left_over(observed,feet.active()) && write(address(6),0,4)) {
+            session.cleared_family=observed.family;++session.cleared_steps;
+        }
+    }
     if(session.lease.changing_family()) {restore();return;}
     if(session.lease.releasing_footer()) {restore();return;}
     if (session.lease.acknowledged()) {
