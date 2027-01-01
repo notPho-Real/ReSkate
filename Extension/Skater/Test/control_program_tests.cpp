@@ -11870,7 +11870,9 @@ int main(){
             }
             if(t==terminal_at && fault!=Tail::held) {
                 terminal_sequence=report->last_sequence;
-                check(report->matches==2 && report->requests==1 && !report->balance.holding &&
+                // A button pressed after the first throw has already parted the pair.
+                const bool parted=fault==Tail::between || fault==Tail::prefix;
+                check(report->matches==(parted?1u:2u) && report->requests==1 && !report->balance.holding &&
                       report->gesture.phase==program::GestureDelivery::Phase::releasing,
                       "the authored rail tail retains stick ownership");
             }

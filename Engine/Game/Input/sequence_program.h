@@ -82,6 +82,7 @@ public:
                 footprint=throws.template match<Capacity>(now,rule.window_ms,rule.inclusive_boundary);
                 const int expected=rule.steps[0].code==(horizontal?6:8)?1:-1;
                 if(throws.prior_sign!=expected)continue;
+                if(footprint && parted(events,footprint.events[0],footprint.events[1]))continue;
             }
             if(!footprint)continue;
             const auto tags=origin_tags(footprint.events[footprint.count-1]);
@@ -92,6 +93,16 @@ public:
     }
     std::size_t size() const noexcept{return size_;}
 private:
+    // A button pressed between two throws belongs with the first of them, so the
+    // second starts anew. The D-pad's own buttons are throws, not presses.
+    template<class Events>
+    static bool parted(const Events& events,std::uint64_t first,std::uint64_t last) noexcept {
+        constexpr std::int16_t dpad_buttons=4;
+        for(const auto& event:events)
+            if(event.sequence>first && event.sequence<last && event.token.source==ControlSource::buttons &&
+               event.token.edge==ControlEdge::press && event.token.code>=dpad_buttons)return true;
+        return false;
+    }
     static bool valid_token(ControlToken token) noexcept {
         if(token.edge!=ControlEdge::press && token.edge!=ControlEdge::release)return false;
         switch(token.source) {

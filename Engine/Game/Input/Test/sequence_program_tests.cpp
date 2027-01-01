@@ -7,6 +7,42 @@ namespace {
 struct Event {ControlToken token{};std::uint64_t at{},sequence{};std::uint32_t owners{},tags{};DirectionQualification projection{};};
 unsigned checks{};
 void check(bool value,const char* why){++checks;if(!value){std::cerr<<why<<'\n';std::exit(1);}}
+// AC352 on a Steam Deck: Down, Right, X on the D-pad and then Up, Down on the
+// stick. The first Down belongs to the X, and made a Nose Manual of the Up.
+void parted_throw_cases() {
+    SequenceProgram::Rule rule;rule.command=1;rule.window_ms=450;rule.count=2;
+    rule.steps[0]={ControlSource::direction,8,ControlEdge::press};rule.steps[1]={ControlSource::direction,2,ControlEdge::press};
+    rule.opposed_axis=rule.inclusive_boundary=true;
+    auto other=rule;other.command=2;std::swap(other.steps[0],other.steps[1]);
+    const std::array rules{rule,other};
+    // Static keeps this function under the stack limit of static analysis.
+    static const auto program=SequenceProgram::make(rules);check(program.has_value(),"both ways round are bounded policies");
+    static EventJournal<Event,32> journal;
+    const auto any=[](std::uint64_t)->std::optional<std::uint32_t>{return 0u;};
+    const auto qualified=[](const Event& event){return event.projection;};
+    const auto button=[&](int code,std::uint64_t at,ControlEdge edge=ControlEdge::press) {
+        journal.record({{ControlSource::buttons,static_cast<std::int16_t>(code),edge},at},at);
+    };
+    const auto flick=[&](int code,std::uint64_t at) {
+        const auto sign=static_cast<std::int16_t>(code==8?1:-1);
+        journal.record({{ControlSource::direction,static_cast<std::int16_t>(code),ControlEdge::press},at,0,0,0,{sign,at}},at);
+        journal.record({{ControlSource::direction,static_cast<std::int16_t>(code),ControlEdge::release},at+15},at+15);
+    };
+    const auto seen=[&](std::uint64_t now){return program->recognize<32>(journal.events(),now,any,qualified);};
+    for(const int first:{2,8})for(const int code:{8,12,13,14,15}) {
+        const int second=10-first;
+        journal.reset();flick(first,100);button(code,140);button(code,200,ControlEdge::release);flick(second,220);
+        check(!seen(220),"a button between two throws parts them");
+        flick(first,260);
+        auto match=seen(260);
+        check(match && match.command==(second==8?1u:2u) && match.footprint.first_at==220,"the throws after that button are a pair of their own");
+        flick(second,300);flick(first,340);match=seen(340);
+        check(match && match.command==(second==8?1u:2u),"throws slammed after it keep their own order");
+    }
+    // The D-pad's own buttons are the throws themselves, and letting a button go is no new press.
+    journal.reset();button(14,90);button(0,100);flick(8,100);button(14,120,ControlEdge::release);button(1,200);flick(2,200);
+    check(bool(seen(200)),"a pair on the D-pad stays a pair");
+}
 }
 int main(){
     using Program=SequenceProgram;
@@ -132,5 +168,6 @@ int main(){
         default:bad.allow_intervening=false;break;}
         check(!Program::make(std::span(&bad,1)),"invalid opposed-axis policies cannot enter execution");
     }
+    parted_throw_cases();
     std::cout<<checks<<" sequence program checks passed\n";
 }
