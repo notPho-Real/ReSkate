@@ -2,6 +2,7 @@
 #include "grab_catalog.h"
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace dingosdk::skater_actions::grabs {
 // These are Enum.DetailedGrabType values emitted by the original loop actors,
@@ -74,7 +75,13 @@ class Lease {
 public:
     static constexpr std::uint64_t initialization_limit_ms=1500, heartbeat_ms=150,
         wrong_hand_ms=50, wrong_pair_ms=200, wrong_end_ms=500, leftover_ms=150;
-    bool request(const Profile* p,std::uint64_t now,bool held) noexcept {
+    // The foot takes 0.46 s to come back and the hand leaves after that. He
+    // needs the rest to stretch his legs again before he lands.
+    static constexpr float catch_seconds=.9f;
+    static bool lands_soon(std::optional<float> seconds) noexcept {
+        return seconds && std::isfinite(*seconds) && *seconds>0 && *seconds<catch_seconds;
+    }
+    bool request(const Profile* p,std::uint64_t now,bool held,bool full_exit=false) noexcept {
         if (!p) return false;
         // A new family cannot reuse an entry chooser already owned by the
         // previous family. Withdraw its foot, allow its native catch, then
@@ -88,7 +95,7 @@ public:
             retiring_=selected_;
             retiring_footer_active_=footer_retained_;
         }
-        selected_=p; requested_=refreshed_=now; released_=!held; acknowledged_=false; feet_started_=false; transition_=false;
+        selected_=p; requested_=refreshed_=now; released_=!held; full_exit_=full_exit;exit_decided_=false; acknowledged_=false; feet_started_=false; transition_=false;
         footer_retained_=false;footer_observed_at_=0;corrected_=false;wrong_since_=leftover_since_=0;
         return true;
     }
@@ -116,13 +123,27 @@ public:
     // The native OneFoot exit branches immediately to Grab.Loop.Exit when
     // CanGrab is lost. Withdraw the foot first and keep the original hand
     // through that native state, rather than truncating its catch animation.
-    void observe_footer(std::uint64_t now,bool valid,bool one_foot_air,bool one_foot_exit) noexcept {
+    // Except when he lands before all of that is over: a hand that stays keeps
+    // him folded onto the board, and he falls 0.35 s after the landing though B
+    // was up in time. Then the hand goes at once and the game takes that branch.
+    void observe_footer(std::uint64_t now,bool valid,bool one_foot_air,bool one_foot_exit,
+                        std::optional<float> seconds_to_land={}) noexcept {
         retiring_footer_active_=retiring_ && retiring_->one_footer && valid && (one_foot_air || one_foot_exit);
         footer_retained_=selected_ && selected_->one_footer && acknowledged_ && !transition_ &&
             valid && (one_foot_air || one_foot_exit);
+        // The first known countdown after the release decides. With time for the
+        // whole way out, that is not cut off later on the same flight.
+        if(awaits_footer() && seconds_to_land && *seconds_to_land>0) {
+            exit_decided_=true;
+            if(lands_soon(seconds_to_land))footer_retained_=false;
+        }
         footer_observed_at_=now;
         if(selected_ && selected_->one_footer && released_ && acknowledged_ && !transition_ && !footer_retained_)
             cancel();
+    }
+    // B is up and the foot is still on its way: the only time the landing matters.
+    bool awaits_footer() const noexcept {
+        return released_ && acknowledged_ && !transition_ && !full_exit_ && !exit_decided_ && selected_ && selected_->one_footer;
     }
     bool releasing_footer() const noexcept {return released_ && acknowledged_ && footer_retained_;}
     bool changing_family() const noexcept {return retiring_!=nullptr;}
@@ -220,6 +241,6 @@ private:
     const Profile* retiring_{};
     std::uint64_t requested_{},refreshed_{},footer_observed_at_{},wrong_since_{},leftover_since_{};
     bool released_{},acknowledged_{},feet_started_{},transition_{},footer_retained_{},retiring_footer_active_{};
-    bool corrected_{},correcting_{};
+    bool corrected_{},correcting_{},full_exit_{},exit_decided_{};
 };
 }

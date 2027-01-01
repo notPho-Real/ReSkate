@@ -1,5 +1,6 @@
 #include "native_flip.h"
 #include "Engine/Game/Skater/flip_motion_entry.h"
+#include "Engine/Game/Skater/launch_ways.h"
 #include "Engine/Game/Skater/native_assets.h"
 #include "Engine/Game/Skater/native_bool_default.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -22,6 +23,7 @@
 namespace dingosdk::skater_actions::flip {
 namespace {
 namespace contract=addr::flip_transition;
+namespace launch_ways=skater_control::launch_ways;
 using skater_control::flip_motion::Guid;
 using skater_control::flip_motion::sample_airborne;
 using skater_control::flip_motion::post_pop_entry;
@@ -153,22 +155,20 @@ bool current_air_locked(const Lease& seen) noexcept {
         lease.owner==seen.owner && lease.block==seen.block && lease.expires==seen.expires &&
         valid(lease) && in_air(lease) && GetTickCount64()<=lease.expires;
 }
-bool launch_exit(std::uintptr_t context,std::uint32_t index) noexcept {
-    const auto node=pointer(context+contract::context_node), entries=pointer(node+contract::node_entries);
-    std::uint32_t count{};
-    if (!entries || !read(entries-contract::entries_count_before,count) || index>=(count&contract::entries_count_mask) ||
-        index>=contract::invalid_candidate) return false;
-    const auto transition=pointer(entries+contract::entry_stride*index+contract::entry_transition)&~contract::transition_tag;
-    return guid_is(transition,contract::exit_early) || guid_is(transition,contract::exit_done);
+// A jump out of a Manual leaves its launch another way than one from the ground, and
+// so may one in fakie. launch_ways.h says which ways are kept shut, and when.
+bool launch_exit(std::uintptr_t context,std::uint32_t index,launch_ways::Wait wait) noexcept {
+    const auto way=launch_ways::way_at([](auto at,auto& out) noexcept { return read(at,out); },context,index);
+    return way && launch_ways::held(*way,wait);
 }
 // A rail pop leaves TrickLaunch through EarlyInAir before the flip window
 // closes. The actor still reports the Ollie after that exit, but a new intent
-// can no longer start a clip. Hold only those two exits, only while rising.
+// can no longer start a clip. Hold only a plain jump's exits, only while rising.
 bool holds_launch(std::uintptr_t context,std::uint32_t index,std::uintptr_t view) noexcept {
     LaunchHold hold;
     { std::lock_guard lock(mutex);if (lease.serial) return false;hold=launch_hold; }
     if (!hold.until || view!=hold.block+contract::block_view || GetTickCount64()>hold.until ||
-        !gameplay_allowed.load() || !assets_ready.load() || !launch_exit(context,index)) return false;
+        !gameplay_allowed.load() || !assets_ready.load() || !launch_exit(context,index,launch_ways::Wait::may_come)) return false;
     NoBailSkater owner{};
     if (!no_bail_skater(owner) || owner!=hold.owner || state_block(owner)!=hold.block) return false;
     Lease seen{hold.owner,hold.block};
@@ -263,7 +263,7 @@ std::uint32_t candidate(std::uintptr_t context,std::uint32_t index,std::uintptr_
             // self-transition. Pending selection must survive its evaluation;
             // ID changes alone are not animation acknowledgments.
             if ((ollie && rising(l)) || (l.delivered && current==l.requested && changed)) {
-                if (launch_exit(context,index)) {
+                if (launch_exit(context,index,l.requested?launch_ways::Wait::asked:launch_ways::Wait::may_come)) {
                     std::lock_guard lock(mutex);
                     std::int32_t actor_now{};
                     bool changed_now{};

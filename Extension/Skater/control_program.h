@@ -166,6 +166,9 @@ struct Definition {
     // A grab that a landing cuts short leaves its family in the game, and the
     // next one comes out wrong. It is cleared first unless this is set.
     bool keep_left_over_grab{};
+    // A one-foot grab let go shortly before a landing opens the hand at once,
+    // so that he lands on his legs. With this it waits for the foot, as before.
+    bool full_grab_exit{};
 };
 struct GestureDelivery {
     enum class Phase : std::uint8_t { unavailable, holding, releasing, delivered, cancelled, awaiting, unsupported };

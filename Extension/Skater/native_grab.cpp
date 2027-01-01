@@ -4,6 +4,7 @@
 #include "native_fingerflip.h"
 #include "Engine/Game/Skater/finger_setting_scope.h"
 #include "Engine/Game/Skater/grab_blank_read.h"
+#include "Engine/Game/Skater/animation_values.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Core/Log/logging.h"
@@ -485,6 +486,16 @@ FingerflipObservation finger_observation() noexcept {
         return at && read(at,value);
     });
 }
+// The game's own countdown to the landing, from the values its animation graph
+// lists. It reads zero when no landing is planned, which is no answer.
+std::optional<float> seconds_to_land() noexcept {
+    try {
+        const auto values=dingosdk::animation_values::read(session.owner.base,session.owner.core);
+        const auto found=values.find(std::string_view{"Animation/Dingo/Float.Physics.TimeToLand"});
+        if(found==values.end())return {};
+        return static_cast<float>(found->second.number);
+    } catch(...) {return {};}
+}
 void observe_footer_release(std::uint64_t now) noexcept {
     const auto* selected=session.lease.selected();
     if(!selected || !session.lease.observes_footer() || session.finger.active())return;
@@ -501,8 +512,13 @@ void observe_footer_release(std::uint64_t now) noexcept {
             now,session.serial,selected->one_footer,observed.air_known,observed.air,
             observed.exit_known,observed.exit,observed.active());
     }
+    const auto landing=session.lease.awaits_footer()?seconds_to_land():std::nullopt;
     session.lease.observe_footer(now,observed.known(),
-        observed.air_known && observed.air,observed.exit_known && observed.exit);
+        observed.air_known && observed.air,observed.exit_known && observed.exit,landing);
+    if(landing && Lease::lands_soon(landing) && !session.lease.selected())
+        logging::log(logging::Level::info,logging::Channel::skater,
+            "ARCADE NATIVE GRAB LET GO EARLY: ms={} serial={} footer={} lands_in={:.3f} foot_still_out={}.",
+            now,session.serial,selected->one_footer,*landing,observed.active());
 }
 int actor_index(std::uintptr_t actor) noexcept {
     const auto asset=pointer(actor+contract::actor_asset);
@@ -898,7 +914,7 @@ static bool request_impl(const NoBailSkater& owner,std::uint64_t episode,const R
     for (auto& actor:session.actors) actor.reported=false;
     // A previous requested pose cannot lend its Into receipt to this request.
     for(std::size_t i=pose_actor_end;i<grab_actor_count;++i)session.actors[i]={};
-    if (!valid() || !session.lease.request(profile,repeat?physical.physical_pressed_at:now,held)) {retire("request");return false;}
+    if (!valid() || !session.lease.request(profile,repeat?physical.physical_pressed_at:now,held,physical.full_exit)) {retire("request");return false;}
     if(wrong_grab)session.lease.correct(held_grab);
     exit_observation={};observing_exit.store(false);
     if(const auto* selected=session.lease.selected();selected && selected->one_footer) {

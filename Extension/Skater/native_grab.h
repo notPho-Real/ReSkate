@@ -28,6 +28,7 @@ struct Request {
     std::uint64_t released_publication_at{}; // First physics row publishing the predecessor.
     std::uint64_t published_prior_at{}; // Delayed B2 only. Exact evaluated_at already published for B1.
     bool keep_left_over{}; // Leave the last landing's grab family in place, as before.
+    bool full_exit{}; // Hold on until the foot is back even when he lands first, as before.
 };
 // An evaluated actor can outlive a short button press. Only the matching
 // controller request may consume this fact, never as permission to hold.

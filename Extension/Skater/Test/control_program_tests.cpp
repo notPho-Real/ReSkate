@@ -8804,6 +8804,7 @@ void retired_rail_exit_cases() {
 #include "bounced_landing_cases.h"
 #include "manual_exit_cases.h"
 #include "game_freeze_cases.h"
+#include "launch_ways_cases.h"
 int main(){
     surface_ride_program_cases::run();
     contact_press_cases::run();
@@ -12920,6 +12921,7 @@ int main(){
     survey::move_cases();
     survey::manual_exit_cases();
     survey::game_freeze_cases();
+    survey::launch_ways_cases();
     launch_hold_cases::run();
     push_keep_cases::run();
     std::cout<<checks<<" production control program checks passed\n";

@@ -15,6 +15,7 @@ namespace air_flick_step_cases {
 struct Press {const char* log;bool flipped;int begun;std::vector<int> steps;};
 inline const std::vector<Press>& presses() {
     static const std::vector<Press> all{
+        {"AC395 X151",false,32,{22,71,110,151,186,214}},
         {"AC392 X833",false,30,{21,70,112,150,185,213}},{"AC365 X464",false,4,{2,46,88,129,161}},
         {"AC375 X227",false,4,{0,40,76,105,136,160}},{"AC375 X251",false,4,{2,40,70,104,136}},
         {"AC379 X243",false,39,{29,76,113,156,189}},

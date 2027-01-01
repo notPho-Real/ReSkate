@@ -155,6 +155,7 @@ int configure(lua_State* L) {
     definition.push_keep_ms=number_field(L,1,"push_keep_ms",control_program::Definition::longest_push_keep_ms);
     if(definition.push_keep_ms && !definition.stick_push)luaL_error(L,"push_keep_ms needs stick_push");
     definition.keep_left_over_grab=boolean_field(L,1,"keep_left_over_grab");
+    definition.full_grab_exit=boolean_field(L,1,"full_grab_exit");
     if(definition.walk_controls) {
         need(L,plugin,"input","reskate.input.program");
         need(L,plugin,"skater.read","reskate.input.program");
