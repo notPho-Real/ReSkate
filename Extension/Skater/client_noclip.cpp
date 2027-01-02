@@ -4003,6 +4003,12 @@ void noclip_physics_update(std::uintptr_t core) {
         // its hold is published below. Do not admit a second flight writer.
         if(!handoff.ticket.selected) {
             control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
+#if defined(DINGOSDK_DEV_TOOLS)
+            if(control_program::LateLaunch row;control_program::take_late_launch(row))
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE LATE RAIL sequence={} step={} reason=\"{}\" shift={}/{} left={} sideways={}/{}",
+                    row.sequence,row.step,row.reason,row.shift[0],row.shift[2],row.left,row.speed[0],row.speed[1]);
+#endif
             control_program::execute_resistance(core,GetTickCount64(),apply_input_resistance);
         }
     }

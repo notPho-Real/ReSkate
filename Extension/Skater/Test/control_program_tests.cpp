@@ -8793,6 +8793,7 @@ void retired_rail_exit_cases() {
 #include "push_grace_cases.h"
 #include "second_press_cases.h"
 #include "late_direction_cases.h"
+#include "revert_hop_cases.h"
 #include "surface_ride_program_cases.h"
 #include "contact_press_cases.h"
 #include "wall_hold_press_cases.h"
@@ -12933,6 +12934,7 @@ int main(){
     survey::cases();
     survey::bounced_landing_cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
+    revert_hop_cases::run();
     late_direction_cases::run([](bool ok,const char* what){check(ok,what);});
     survey::move_cases();
     survey::manual_exit_cases();
@@ -12941,5 +12943,6 @@ int main(){
     launch_hold_cases::run();
     missed_step_cases::run();
     push_keep_cases::run();
+    rail_reach_cases::jumps();
     std::cout<<checks<<" production control program checks passed\n";
 }

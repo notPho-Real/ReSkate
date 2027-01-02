@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <array>
+#include <string>
 
 namespace dingosdk { struct NoBailSkater; }
 namespace dingosdk::control_program {
@@ -24,6 +25,19 @@ void note_ground_edge(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t
 // went unaided. Called from the physics thread and never waits for the program.
 void note_unaided_launch(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t now,
                          std::array<float,3> shift,float seconds) noexcept;
+#if defined(DINGOSDK_DEV_TOOLS)
+// What became of a late Y: why it has not steered him yet, or that it has.
+struct LateLaunch {
+    std::string reason;
+    std::uint64_t sequence{},step{};
+    std::array<float,3> shift{};
+    std::array<float,2> speed{};
+    float left{};
+    bool fresh{};
+};
+// Each change once.
+bool take_late_launch(LateLaunch&) noexcept;
+#endif
 // Current transport clock in milliseconds. Never waits on the input thread.
 RailEntrySnapshot rail_entry(const NoBailSkater& owner,std::uint64_t now) noexcept;
 }
