@@ -491,6 +491,9 @@ void adjust_launch(std::uintptr_t packet, int frames, std::uintptr_t shift, floa
         latest.policy = control_program::rail_entry(current.owner, latest.at);
         unassisted = candidate::unaided_takeoff(prior.sample, latest) && solo_launch();
     }
+    if (unassisted)
+        control_program::note_unaided_launch(current.owner, prior.sample.policy, GetTickCount64(),
+                                             {term.shift[0], term.shift[1], term.shift[2]}, term.seconds());
     SetLastError(saved);
     adjust_original(packet, frames, shift, unassisted ? 0.0f : limit);
 #if defined(DINGOSDK_DEV_TOOLS)

@@ -110,9 +110,16 @@ struct RailEntryPolicy {
     std::uint32_t cancel_controls{};
     // Optional. Retain native targeting but require input for takeoff assistance.
     bool require_launch_input{};
+    // Optional, off at zero. A press let go this long ago still counts in the
+    // flight it was made in, until it has caught a rail or anything else used it.
+    static constexpr unsigned longest_tap_ms=250;
+    unsigned tap_ms{};
+    // Optional. Takeoff assistance that was held back for want of input is made
+    // up for on the way down once the button is held in that same flight.
+    bool late_launch_input{};
     bool valid() const noexcept {
-        return control>=4 && control<16 && cancel_controls<=0x3ffffu &&
-            !(cancel_controls&(1u<<control));
+        return control>=4 && control<16 && cancel_controls<=0x3ffffu && tap_ms<=longest_tap_ms &&
+            (!late_launch_input || require_launch_input) && !(cancel_controls&(1u<<control));
     }
 };
 // How long a press may wait for the game to be able to take it. Without this a
@@ -130,8 +137,12 @@ struct PressWaitPolicy {
     // How long after its button is let go a jump off the ground keeps its launch
     // open for a flip while the board rises. 0 leaves the launch to the game.
     unsigned launch_ms{};
+    // How long a flip or grab pressed with no direction waits for one, so that the
+    // button and the direction may come in either order. 0 takes it as it came.
+    static constexpr unsigned maximum_direction_ms=200;
+    unsigned direction_ms{};
     bool valid() const noexcept {
-        return jump_ms<=maximum_ms && air_ms<=maximum_ms && before_takeoff_ms<=maximum_ms && launch_ms<=maximum_ms &&
+        return direction_ms<=maximum_direction_ms && (air_ms || !direction_ms) && jump_ms<=maximum_ms && air_ms<=maximum_ms && before_takeoff_ms<=maximum_ms && launch_ms<=maximum_ms &&
             (jump_ms || air_ms) && (air_ms || !before_takeoff_ms);
     }
 };
@@ -435,6 +446,7 @@ struct AirMotionRequest {
     landing_pitch::Face face{}; // face.guide carries a guided transfer's bounded tuning.
     bool redirect_clear{}; // Extra terminal segments in the completed clearance batch.
     bool contact{}; // Set for a prepared contact motion only, never from a plugin's request.
+    bool late_launch{}; // The game's own held back takeoff assistance, never from a plugin's request.
 };
 // Only the existing native physical target callback consumes this. No script
 // pose, raw shape or normal crosses the public request/receipt boundary.

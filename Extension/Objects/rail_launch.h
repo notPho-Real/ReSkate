@@ -70,6 +70,7 @@ struct Contribution {
     MotionVector velocity{},shift{};
     int frames{};
     float dt{},limit{};
+    float seconds() const noexcept {return static_cast<float>(frames)*dt;}
     bool valid() const noexcept {
         if (frames<=0 || limit!=999.f || !(dt>=.001f && dt<=.1f)) return false;
         float length_squared{};

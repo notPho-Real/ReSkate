@@ -2754,9 +2754,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             applied=rebased.velocity;
 #if defined(DINGOSDK_DEV_TOOLS)
             logging::log(logging::Level::info,logging::Channel::skater,
-                "ARCADE Y trajectory sequence={} owner={} step={} trajectory_velocity={}/{}/{} body_published=false",
+                "ARCADE Y trajectory sequence={} owner={} step={} trajectory_velocity={}/{}/{} body_published=false late_launch={}",
                 execution.request.sequence,execution.frame.owner_generation,execution.frame.physics_step,
-                applied[0],applied[1],applied[2]);
+                applied[0],applied[1],applied[2],execution.request.late_launch);
 #endif
             return true;
         }

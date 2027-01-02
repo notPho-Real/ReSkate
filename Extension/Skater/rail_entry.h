@@ -20,6 +20,10 @@ struct RailEntrySnapshot {
 };
 void note_ground_edge(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t,
                       std::array<float,3>,std::array<float,3>) noexcept;
+// The sideways way the game wanted to add over its planned flight when the takeoff
+// went unaided. Called from the physics thread and never waits for the program.
+void note_unaided_launch(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t now,
+                         std::array<float,3> shift,float seconds) noexcept;
 // Current transport clock in milliseconds. Never waits on the input thread.
 RailEntrySnapshot rail_entry(const NoBailSkater& owner,std::uint64_t now) noexcept;
 }

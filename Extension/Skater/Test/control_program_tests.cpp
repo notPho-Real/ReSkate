@@ -8792,6 +8792,7 @@ void retired_rail_exit_cases() {
 #include "lost_press_cases.h"
 #include "push_grace_cases.h"
 #include "second_press_cases.h"
+#include "late_direction_cases.h"
 #include "surface_ride_program_cases.h"
 #include "contact_press_cases.h"
 #include "wall_hold_press_cases.h"
@@ -8809,6 +8810,7 @@ void retired_rail_exit_cases() {
 #include "lip_hold_cases.h"
 #include "held_flight_cases.h"
 #include "rail_bump_cases.h"
+#include "rail_reach_cases.h"
 #include "bounced_landing_cases.h"
 #include "manual_exit_cases.h"
 #include "game_freeze_cases.h"
@@ -8823,6 +8825,7 @@ int main(){
     lip_hold_cases::run();
     held_flight_cases::run();
     rail_bump_cases::run();
+    rail_reach_cases::run();
     wall_brace_cases::run();
     air_turn_cases::run();
     stance_turn_cases::run();
@@ -12930,6 +12933,7 @@ int main(){
     survey::cases();
     survey::bounced_landing_cases();
     second_press_cases::run([](bool ok,const char* what){check(ok,what);});
+    late_direction_cases::run([](bool ok,const char* what){check(ok,what);});
     survey::move_cases();
     survey::manual_exit_cases();
     survey::game_freeze_cases();

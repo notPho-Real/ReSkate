@@ -9031,7 +9031,7 @@ void plugins_compile_bounded_input_programs() {
             local function entry()
                 local d=definition()
                 d.control_order={14,15,16,17};d.capture_buttons=0xc000
-                d.rail_entry={control=15,cancel_controls=0x37030,require_launch_input=true}
+                d.rail_entry={control=15,cancel_controls=0x37030,require_launch_input=true,tap_ms=250,late_launch_input=true}
                 return d
             end
         )";
@@ -9041,6 +9041,10 @@ void plugins_compile_bounded_input_programs() {
                 function(d) d.rail_entry=true end,
                 function(d) d.rail_entry.control=nil end,
                 function(d) d.rail_entry.require_launch_input=1 end,
+                function(d) d.rail_entry.require_launch_input=nil end,
+                function(d) d.rail_entry.tap_ms=251 end,
+                function(d) d.rail_entry.tap_ms=-1 end,
+                function(d) d.rail_entry.late_launch_input=1 end,
                 function(d) d.rail_entry.control=3 end,
                 function(d) d.rail_entry.control=16 end,
                 function(d) d.rail_entry.control=15.5 end,
@@ -9056,7 +9060,8 @@ void plugins_compile_bounded_input_programs() {
         running(entry_host,"entry_policy",entry_environment);
         const auto& entry=entry_environment.fake.input_program->rail_entry;
         check(entry_environment.fake.input_program_writes==1 && entry &&
-            entry->control==15 && entry->cancel_controls==0x37030 && entry->require_launch_input,"only a declared original entry control");
+            entry->control==15 && entry->cancel_controls==0x37030 && entry->require_launch_input &&
+            entry->tap_ms==250 && entry->late_launch_input,"only a declared original entry control");
         for(const auto permissions:{R"("skater.control","input","skater.read")",
                 R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
                 R"("input.write","skater.control","input")"}) {
@@ -9073,7 +9078,7 @@ void plugins_compile_bounded_input_programs() {
         const auto request=definition+R"(
             local function waiting()
                 local d=definition()
-                d.press_wait={jump_ms=250,air_ms=300,before_takeoff_ms=200,keep_balance=true,launch_ms=650}
+                d.press_wait={jump_ms=250,air_ms=300,before_takeoff_ms=200,keep_balance=true,launch_ms=650,direction_ms=80}
                 d.balance={acquisition_ms=1200,air_request_ms=700,airborne_retention_ms=500,
                     entry_cancel_buttons=0xf030,cancel_buttons=0x9030,entry_cancel_triggers=3,cancel_triggers=0,
                     flight_ms=60000,level_ms=400}
@@ -9082,6 +9087,7 @@ void plugins_compile_bounded_input_programs() {
         )";
         wait_host.apply({script("wait_policy",request+R"(
             assert(reskate.input.waiting_presses==true)
+            assert(reskate.input.late_directions==true)
             assert(reskate.input.program(waiting()))
             for _,mutate in {
                 function(d) d.press_wait=true end,
@@ -9096,6 +9102,9 @@ void plugins_compile_bounded_input_programs() {
                 function(d) d.press_wait.keep_balance=1 end,
                 function(d) d.press_wait.launch_ms=1001 end,
                 function(d) d.press_wait.launch_ms=true end,
+                function(d) d.press_wait.direction_ms=201 end,
+                function(d) d.press_wait.direction_ms=true end,
+                function(d) d.press_wait={jump_ms=250,direction_ms=80} end,
                 function(d) d.balance.flight_ms=60001 end,
                 function(d) d.balance.flight_ms=699 end,
                 function(d) d.balance.level_ms=1001 end,
@@ -9107,7 +9116,7 @@ void plugins_compile_bounded_input_programs() {
         const auto& wait=wait_environment.fake.input_program->press_wait;
         const auto& balance=wait_environment.fake.input_program->balance;
         check(wait_environment.fake.input_program_writes==1 && wait && wait->jump_ms==250 && wait->air_ms==300 &&
-            wait->before_takeoff_ms==200 && !wait->during_hold && wait->keep_balance && wait->launch_ms==650,"waiting presses keep their exact bounds");
+            wait->before_takeoff_ms==200 && !wait->during_hold && wait->keep_balance && wait->launch_ms==650 && wait->direction_ms==80,"waiting presses keep their exact bounds");
         check(balance && balance->flight_ms==60000 && balance->level_ms==400,"a balance request keeps its flight and level bounds");
         wait_host.apply({script("no_wait",definition+R"(
             assert(reskate.input.program(definition()))

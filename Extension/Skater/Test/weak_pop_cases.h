@@ -151,6 +151,14 @@ inline void run() {
         check(held<180 || !n.weak,"a crouch a step short of a full Ollie gets that step");
         check(held<180 || !n.plain,"and its launch takes the flip");
     }
+    // Waiting for a direction costs no flip: where there is no time for it, X acts at once.
+    for(const unsigned held:{60u,150u,200u,350u})for(unsigned flip=180;flip<=620;flip+=40) {
+        def.press_wait->direction_ms=0;const auto at_once=count(def,held,flip);
+        def.press_wait->direction_ms=80;const auto waits=count(def,held,flip);
+        if(waits.plain>at_once.plain || waits.fell>at_once.fell) {show("at once",held,flip,at_once);show("waits",held,flip,waits);}
+        check(waits.plain<=at_once.plain && waits.fell<=at_once.fell && !waits.lost,"waiting for a direction loses no flip");
+    }
+    def.press_wait->direction_ms=0;
     def.press_wait->launch_ms=0;
     check(count(def,180,180).weak>0,"without the longer launch the jump keeps its own timing");
     cp::cancel_all();fixture::catalog=catalog;fixture::actor_trick.reset();fixture::delivery={};fixture::request_allowed=true;
