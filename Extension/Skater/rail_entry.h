@@ -24,9 +24,9 @@ struct RailEntrySnapshot {
 void note_ground_edge(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t,
                       std::array<float,3>,std::array<float,3>) noexcept;
 // The sideways way the game wanted to add over its planned flight when the takeoff
-// went unaided. Called from the physics thread and never waits for the program.
+// went unaided, and his own velocity there. Called from the physics thread and never waits for the program.
 void note_unaided_launch(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t now,
-                         std::array<float,3> shift,float seconds) noexcept;
+                         std::array<float,3> shift,float seconds,std::array<float,3> velocity={}) noexcept;
 // A held button in the air reaches for a rail the game itself does not aim at. The
 // program names places on his way down, the physics thread asks the game for the edges
 // there, and the client thread looks for a wall in between. Nobody waits for anybody.
@@ -50,7 +50,7 @@ struct LateLaunch {
     std::uint64_t sequence{},step{};
     std::array<float,3> shift{};
     std::array<float,2> speed{};
-    float left{};
+    float left{},kept{}; // Seconds until the rail, and how many of them he was kept up for.
     bool fresh{};
 };
 // Each change once.

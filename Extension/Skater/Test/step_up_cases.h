@@ -17,6 +17,9 @@ struct Ride {
     int refuse{-1};      // The writer refuses this one of its calls.
     int brake{-1};       // The game takes speed in this step.
     int pop{-1};         // He jumps in this step.
+    bool refuse_all{};   // Or all of them.
+    unsigned others{};   // Skaters the game moves with him: 1 before, 2 after, 3 both.
+    unsigned lag{1};     // The game's move comes this long after the step was seen.
 };
 struct Seen {
     bool hit{},crossed{};
@@ -25,9 +28,10 @@ struct Seen {
 };
 inline std::array<float,3> wrote{};
 inline int refuse_at{-1};
+inline bool refuse_each{};
 inline bool writer(const program::AirMotionExecution& e,std::array<float,3>& applied) noexcept {
     const auto call=static_cast<int>(air_writer_calls++);
-    if(!e.lift || call==refuse_at)return false;
+    if(!e.lift || call==refuse_at || refuse_each)return false;
     std::array<Vector,6> bodies{};
     for(auto& b:bodies)b=fixture::motion_velocity;
     if(!step_up::stage(e,fixture::redirect_position,bodies,bodies.size()))return false;
@@ -41,7 +45,7 @@ inline Seen ride(const Ride& r) {
     auto& f=fixture::observed;fixture::redirect_pose=true;fixture::redirect_up={0,1,0};
     const float a=r.angle*3.14159265f/180;
     Vector p{20,3+rest,100-r.away},v{r.speed*std::sin(a),0,r.speed*std::cos(a)};
-    std::uint64_t at=130;refuse_at=r.refuse;bool up_there=false,popped=false;
+    std::uint64_t at=130;refuse_at=r.refuse;refuse_each=r.refuse_all;bool up_there=false,popped=false;
     for(int n=0;n<80 && p[2]<101.2f;++n,at+=33) {
         const float floor=up_there?3+r.rise:3.f;
         const bool down=p[1]<=floor+rest+.0005f;
@@ -59,7 +63,12 @@ inline Seen ride(const Ride& r) {
         air_writer_calls=0;
         static int calls;if(n==0)calls=0;
         refuse_at=r.refuse>=0 && calls==r.refuse?0:-1;
-        program::execute_air_motion(3,at+1,writer);
+        if(r.others&1u)program::execute_air_motion(99,at+r.lag,writer);
+        check(!air_writer_calls,"another skater's move writes nothing of his");
+        program::execute_air_motion(3,at+r.lag,writer);
+        const auto own=air_writer_calls;
+        if(r.others&2u)program::execute_air_motion(99,at+r.lag,writer);
+        check(own==air_writer_calls,"nor after it");
         calls+=static_cast<int>(air_writer_calls);
         if(air_writer_calls && refuse_at<0){v=wrote;++seen.writes;if(p[2]>100+.5f)++seen.after;}
         else if(!down || v[1]>0)v[1]-=9.81f*dt;
@@ -82,7 +91,7 @@ inline Seen ride(const Ride& r) {
         seen.highest=std::max(seen.highest,p[1]-rest-3);
         if(seen.hit)break;
     }
-    seen.crossed=p[2]>=101.2f;seen.end=step_up::level(v);
+    seen.crossed=p[2]>=101.2f;seen.end=step_up::level(v);refuse_each=false;
     return seen;
 }
 inline bool clean(const Ride& r,const Seen& s) noexcept {
@@ -143,6 +152,47 @@ inline void trouble() {
     Ride pop;pop.pop=4;const auto s=ride(pop);
     check(s.highest>.5f,"his own jump on the way stays his");
 }
+// Every skater of the level goes through the same move, and the game makes it up to one step after
+// it was seen. Neither may cost him the lift: on the Deck (AC485, AC487) no named kerb was lifted.
+inline void as_in_the_game() {
+    for(unsigned others=0;others<4;++others)for(const unsigned lag:{1u,16u,32u})for(int i=0;i<8;++i) {
+        Ride r;r.others=others;r.lag=lag;r.rise=.14f;r.away=2.3f+.03f*static_cast<float>(i);
+        const auto s=ride(r);if(!clean(r,s)){tell(r,s);std::cerr<<"others="<<others<<" lag="<<lag<<"\n";}
+        check(clean(r,s),"other skaters and a late move don't cost him the lift");
+    }
+}
+// Each named step is told of once, lifted or not, and says why not.
+inline void told() {
+    const auto after=[](const Ride& r) {
+        program::StepStory old;(void)program::take_step_story(old);
+        (void)ride(r);refuse_each=r.refuse_all;
+        for(unsigned i=0;i<22;++i) { // He stands at the step until its time is over.
+            const auto at=fixture::observed.sampled_at+33;
+            fixture::step(at,30);program::execute_air_motion(3,at+1,writer);
+        }
+        refuse_each=false;
+        std::vector<program::StepStory> all;program::StepStory one;
+        while(program::take_step_story(one))all.push_back(one);
+        return all;
+    };
+    const auto says=[](const std::vector<program::StepStory>& all,const char* why) {
+        return all.size()==1 && step_up::line(all[0]).find(why)!=std::string::npos;
+    };
+    Ride r;auto all=after(r);check(says(all,"back wheels") && all[0].writes>2,"a lift tells its end");
+    r.others=3;all=after(r);check(all.size()==1 && all[0].others>=2*all[0].asked-2 && all[0].writes>2,"and who else came by");
+    check(step_up::line(all[0]).find("ARCADE STEP UP over")==0,"in one line");
+    r={};r.buttons=button_y;all=after(r);check(says(all,"button") && !all[0].writes,"a grind button is named");
+    r={};r.contacts=0;all=after(r);check(says(all,"not rolling"),"and so is a board off the ground");
+    r={};r.refuse_all=true;all=after(r);check(says(all,"writer_refused") && !all[0].writes,"and a write the game's side refused");
+    r={};r.speed=.7f;r.away=.6f;all=after(r);check(says(all,"too slow"),"and a walk's pace");
+    // The game's move never came: the next named step says so.
+    const auto s=surface_ride_program_cases::prepare_with(14,true);if(!s.ready)return;
+    program::StepUp step{s.request.binding,1u<<15,600,{20,3,100},{0,0,-1},.11f};
+    program::StepStory one;while(program::take_step_story(one)){}
+    check(program::step_up("ride",step,121).empty() && !program::take_step_story(one),"nothing yet");
+    check(program::step_up("ride",step,321).empty() && program::take_step_story(one) &&
+        std::string_view(one.why).find("never came")!=std::string_view::npos && one.after==200,"a silent hook is told");
+}
 inline void refused() {
     const auto s=surface_ride_program_cases::prepare_with(14,true);if(!s.ready)return;
     const program::StepUp good{s.request.binding,1u<<15,600,{20,3,100},{0,0,-1},.11f};
@@ -166,7 +216,7 @@ inline void refused() {
     check(!air_writer_calls,"nothing is lifted once the program is gone");
 }
 inline void run() {
-    kerb();speeds_and_heights();riders();trouble();refused();
+    kerb();speeds_and_heights();riders();trouble();as_in_the_game();told();refused();
     fixture::redirect_pose=false;refuse_at=-1;surface_ride_program_cases::restore();
 }
 }

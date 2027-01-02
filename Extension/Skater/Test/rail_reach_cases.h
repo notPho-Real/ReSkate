@@ -74,10 +74,19 @@ inline void tap(unsigned allowance,After after) {
     }
 }
 inline std::array<float,3> submitted{};
-inline unsigned submits=0;
+inline float longer=0;
+inline unsigned submits=0,strangers_moved=0;
 inline bool curve(const cp::AirMotionExecution& e,std::array<float,3>& applied) noexcept {
     if(!e.rail_trajectory || !e.request.late_launch)return false;
-    ++submits;submitted=applied=e.request.velocity;return true;
+    ++submits;submitted=applied=e.request.velocity;longer=e.request.kept;return true;
+}
+// The game runs every skater near him through the same hook, before him and after him.
+// None of them may use up what was asked for him, or be moved by it.
+inline void everyone(std::uint64_t at,cp::AirMotionWriter writer) noexcept {
+    const auto nobody=[](const cp::AirMotionExecution&,std::array<float,3>&) noexcept {++strangers_moved;return false;};
+    for(const std::uintptr_t other:{71u,72u})cp::execute_air_motion(other,at,nobody);
+    cp::execute_air_motion(3,at,writer);
+    cp::execute_air_motion(73,at,nobody);
 }
 struct Late {
     bool asked=true;              // The layout wants it.
@@ -90,20 +99,29 @@ struct Late {
     bool target=true;             // The game goes on aiming at the rail, AC477 ten of ten.
     unsigned step=16;             // The Deck plays at 33.
     std::uint64_t pop=0;          // Until when the jump's own trick shows.
+    unsigned tap=0;               // How long a button let go still counts.
+    bool flip=false;              // The board turns under him: its own speed is not his.
+    std::uint64_t flicked=0;      // When the flip's button went down, for 30 ms.
 };
+// How long he had from the correction on, and the steps of it that the button did not count.
+inline float had=0;
+inline unsigned uncounted=0;
 // What he was given sideways: the sum over the flight that was left.
 inline float gained(const Late& c) {
-    submits=0;submitted={};
-    if(!setup(0,c.asked))return 99;
+    submits=0;submitted={};had=longer=0;uncounted=0;
+    if(!setup(c.tap,c.asked))return 99;
     const auto intent=cp::rail_entry(fixture::rider,112);
     check(intent.unassisted_launch && intent.decision==Decision::deny,"the takeoff is without the button");
     auto owner=fixture::rider;
     if(!c.online_owner)++owner.entity;
-    if(c.noted)cp::note_unaided_launch(owner,intent,112,c.shift,.732f);
+    if(c.noted)cp::note_unaided_launch(owner,intent,112,c.shift,.732f,c.flip?std::array<float,3>{0,3.37f,7}:std::array<float,3>{});
     take_off(127);
     grind_target::test_target->targeting=c.target;
-    float way=0;
-    for(std::uint64_t at=144;at<844;at+=c.step) {
+    // He comes down where the plain jump does, later when he was kept up.
+    constexpr float g=9.8f,level=3.37f*.732f-.5f*g*.732f*.732f;
+    float way=0,height=3.37f*.032f-.5f*g*.032f*.032f,rise=3.37f-g*.032f;
+    bool kept=false;
+    for(std::uint64_t at=144;rise>0 || height>level;at+=c.step) {
         if(c.landing && at>=400 && at<400+c.step) {
             auto& f=fixture::observed;
             f.airborne=false;f.state=100;f.contacts=0xc000;++f.action_generation;++f.contact_generation;
@@ -111,14 +129,60 @@ inline float gained(const Late& c) {
         }
         if(c.pop && at<c.pop && fixture::observed.flip_id==-1){fixture::observed.flip_id=1;++fixture::observed.selection_generation;}
         if(c.pop && at>=c.pop && fixture::observed.flip_id==1){fixture::observed.flip_id=-1;++fixture::observed.selection_generation;}
-        fixture::motion_velocity={submitted[0],3.37f-9.8f*static_cast<float>(at-112)*.001f,7};
+        const float dt=static_cast<float>(c.step)*.001f;
+        fixture::motion_velocity={submitted[0],rise,7};
+        // AC485, step 17118: 0.28 m/s to the side and 0.4 m/s down that are only the board's.
+        if(c.flip && !kept){fixture::motion_velocity[0]+=.278f;fixture::motion_velocity[1]-=.4f;}
         fixture::step(at);
-        cp::execute_air_motion(3,at,curve);
-        pad(at>=c.press && at<c.release?static_cast<std::uint16_t>(y|c.also):std::uint16_t{},at+1);
+        everyone(at,curve);
+        if(submits && !kept){kept=true;rise=submitted[1];}
+        if(kept)had+=dt;
+        height+=rise*dt-.5f*g*dt*dt;rise-=g*dt;
+        std::uint16_t down=at>=c.press && at<c.release?static_cast<std::uint16_t>(y|c.also):std::uint16_t{};
+        if(c.flicked && at>=c.flicked && at<c.flicked+40)down|=0x4000;
+        pad(down,at+1);
         way+=submitted[0]*static_cast<float>(c.step)*.001f;
+        if(kept && at>=c.press && !allowed(at+1))++uncounted;
     }
     check(submits<=1,"one correction in a flight");
     return way;
+}
+// AC485, a Varial Kickflip and then the button, six tries: he was steered to the rail with
+// 0.2 to 0.3 s of the jump left, the board still beside him, and fell beside it.
+inline void after_flip() {
+    for(std::uint64_t press=400;press<700;press+=11)for(const unsigned step:{16u,33u}) {
+        const float way=gained({.press=press,.step=step,.flip=true});
+        const bool early=press<600,good=!early || (submits==1 && std::abs(way+.2746f)<.05f && had>=.32f);
+        if(!good)std::cerr<<"flip then rail, press "<<press<<" step "<<step<<": "<<way<<" in "<<had<<'\n';
+        check(good,"after a flip he gets to the rail with time for the board to be under him");
+        check(had<.55f && longer<.16f,"and is not kept up for longer than that");
+        check(submitted[1]<.41f,"nor lifted: his own path may still rise when the board no longer does");
+    }
+    // The deck's own order: the flip's button, and the rail's 0.35 s later.
+    for(std::uint64_t flick=150;flick<=230;flick+=10)for(const unsigned step:{16u,33u}) {
+        const float way=gained({.press=flick+350,.step=step,.flip=true,.flicked=flick});
+        check(submits==1 && std::abs(way+.2746f)<.05f && had>=.32f && longer>0,"a flip that is done gets its time");
+    }
+    // Flicked so late that the board still turns when he is there: nothing is added to the jump.
+    for(std::uint64_t flick=460;flick<760;flick+=10)for(const unsigned step:{16u,33u}) {
+        gained({.press=flick+40,.step=step,.flip=true,.flicked=flick});
+        check(longer==0,"a flip that cannot be done in time stays a fall");
+    }
+}
+// A tap while the rail is near. At the top of the jump and just before the rail it ran out
+// 0.17 s and one step before he was there (AC485, steps 13394 and 13636): he stood on the rail.
+inline void tapped() {
+    for(std::uint64_t press=330;press<680;press+=10)for(const unsigned length:{20u,50u,80u})for(const unsigned step:{16u,33u}) {
+        if(length<=step)continue; // The controller is read once a step here.
+        const float way=gained({.press=press,.release=press+length,.step=step,.tap=250});
+        const bool good=press>600 || (submits==1 && std::abs(way+.2746f)<.13f && !uncounted);
+        if(!good)std::cerr<<"tap "<<press<<'+'<<length<<" step "<<step<<": "<<way<<" times "<<submits<<" not counted "<<uncounted<<'\n';
+        check(good,"a tap near the rail counts until he is there");
+    }
+    gained({.press=440,.release=500,.also=0x4000,.tap=250});
+    check(!submits,"not with another button");
+    gained({.press=440,.release=500,.noted=false,.tap=250});
+    check(!submits && !allowed(900),"without a rail a tap lasts its own time");
 }
 inline void late() {
     const auto close_to=[](float a,float b){return std::abs(a-b)<.03f;};
@@ -188,7 +252,7 @@ inline Jump jump(unsigned held,unsigned flip,unsigned press,unsigned release,boo
         if(!off || since()>=790)return;
         result.way+=submitted[0]*static_cast<float>(now-before)*.001f;before=now;
         fixture::motion_velocity={submitted[0],3.67f-9.8f*static_cast<float>(since())*.001f,7};
-        cp::execute_air_motion(3,now,curve);
+        everyone(now,curve);
 #if defined(DINGOSDK_DEV_TOOLS)
         if(cp::LateLaunch row;cp::take_late_launch(row))result.why+=std::to_string(since())+' '+row.reason+"; ";
 #endif
@@ -277,7 +341,7 @@ inline Ridden kerb(const Kerb& c) {
             fixture::motion_velocity={(submitted[0]!=0?submitted[0]:vx)+swing,c.rise-g*t,c.speed};
             fixture::step(at,c.step>20?30:60);
             const auto old=submits;
-            cp::execute_air_motion(3,at,curve);
+            everyone(at,curve);
             if(submits!=old)result.at=at-start;
             auto rider=fixture::rider;if(c.other)++rider.entity;
             if(const auto search=cp::rail_search(rider)) {
@@ -352,9 +416,10 @@ inline void run() {
     kerbs();
     for(const unsigned allowance:{0u,120u,250u})tap(allowance,After::nothing);
     for(const auto after:{After::another_button,After::trigger,After::caught,After::landed,After::next_flight})tap(250,after);
-    late();
+    late();after_flip();tapped();
     check(!cp::RailEntryPolicy{15,0x37030,true,251,false}.valid() && !cp::RailEntryPolicy{15,0x37030,false,0,true}.valid(),
         "a tap has a limit and a held back takeoff needs one");
+    check(!strangers_moved,"no other skater is moved by what he asked for");
     cp::cancel_all();fixture::reset_frame();
 }
 }

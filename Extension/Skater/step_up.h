@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <optional>
+#include <string>
 
 // A rolling board and a low step across its way, such as a kerb.
 // The game hops such a step by itself (state 605), but it starts late. Its physics run 30 times a
@@ -25,6 +27,7 @@ inline constexpr float wheels=.24f;                 // And to the front of its f
 inline constexpr float clear=.02f;                  // Above the top while it passes the edge.
 inline constexpr float fastest=4.5f;                // m/s up. A lift that needs more comes too late.
 inline constexpr float popped=1.5f;                 // m/s up beyond ours: somebody jumped.
+inline constexpr const char* too_far="the step is still too far away";
 inline constexpr int soft=3;                        // Steps a lift may take.
 inline float level(const Vector& v) noexcept {return std::hypot(v[0],v[2]);}
 inline bool finite(const Vector& v) noexcept {
@@ -52,7 +55,8 @@ struct State {
     float ground{};    // The height of the board's root before the lift.
     float asked{};     // The upward speed of the last write.
     Vector speed{};    // The level speed it keeps.
-    void drop() noexcept {*this={};}
+    const char* why{"not reached yet"}; // Why the last step asked for got no lift, or what ended it.
+    void drop() noexcept {const auto last=why;*this={};why=last;}
 };
 struct Plan {
     Vector velocity{};
@@ -62,31 +66,40 @@ struct Plan {
 // a grind for one, is down.
 inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row,bool held,std::uint64_t now) noexcept {
     const auto& f=row.frame;const auto& m=row.motion;
-    const auto stop=[&]() noexcept -> std::optional<Plan> {s.drop();return std::nullopt;};
+    const auto stop=[&](const char* why) noexcept -> std::optional<Plan> {s.why=why;s.drop();return std::nullopt;};
+    const auto wait=[&](const char* why) noexcept -> std::optional<Plan> {s.why=why;return std::nullopt;};
     if(!m.known || !m.root_known || !finite(m.velocity) || !finite(m.board_position) || !finite(m.root_position) ||
-       !(row.seconds>=.005f && row.seconds<=.04f))return s.active && now-s.started>longest_lift_ms?stop():std::nullopt;
+       !(row.seconds>=.005f && row.seconds<=.04f))
+        return s.active && now-s.started>longest_lift_ms?stop("the lift took too long"):wait("the board's motion is unread");
     const auto& r=s.request;
     const auto gap=[&](const Vector& p) noexcept {return (p[0]-r.point[0])*r.out[0]+(p[2]-r.point[2])*r.out[2];};
     const auto toward=[&](const Vector& v) noexcept {return -(v[0]*r.out[0]+v[2]*r.out[2]);};
     const float away=gap(m.board_position);
     if(!s.active) {
         if(!r.valid_until)return std::nullopt;
-        if(now>=r.valid_until || away<=0)return stop();
-        if(held || !rolling(f) || m.board_up[1]<.5f || std::abs(m.velocity[1])>1.f)return std::nullopt;
+        if(now>=r.valid_until)return stop("its time is over");
+        if(away<=0)return stop("he is past it");
+        if(held)return wait("a button or another move has the board");
+        if(!rolling(f))return wait("he is not rolling");
+        if(m.board_up[1]<.5f)return wait("the board is not level");
+        if(std::abs(m.velocity[1])>1.f)return wait("the board moves up or down");
         const float pace=toward(m.velocity);
-        if(pace<slowest || pace<shallow*level(m.velocity))return std::nullopt;
+        if(pace<slowest || pace<shallow*level(m.velocity))return wait("too slow or too shallow");
         // Whole steps that end before the nose is there, or at least the wheels.
         int steps=static_cast<int>(std::floor((away-front)/(pace*row.seconds)));
-        if(steps>soft)return std::nullopt;
+        if(steps>soft)return wait(too_far);
         if(steps<1 && away-wheels>=pace*row.seconds)steps=1;
-        if(steps<1)return std::nullopt;
+        if(steps<1)return wait("the step is too close");
         // A high step, or a late start: no more than a hop, should the next write be refused.
-        if((r.rise+clear)/(static_cast<float>(steps)*row.seconds)>fastest)return std::nullopt;
+        if((r.rise+clear)/(static_cast<float>(steps)*row.seconds)>fastest)return wait("too high for the time left");
         s.active=true;s.started=now;s.step=f.physics_step;s.owner_generation=f.owner_generation;
         s.ground=m.root_position[1];s.asked=0;s.speed={m.velocity[0],0,m.velocity[2]};
     } else {
-        if(f.owner_generation!=s.owner_generation || !lifted(f) || now<s.started || now-s.started>longest_lift_ms ||
-           f.physics_step<s.step || f.physics_step-s.step>4 || m.velocity[1]>s.asked+popped)return stop();
+        if(f.owner_generation!=s.owner_generation)return stop("another rider");
+        if(!lifted(f))return stop("the game took the board");
+        if(now<s.started || now-s.started>longest_lift_ms)return stop("the lift took too long");
+        if(f.physics_step<s.step || f.physics_step-s.step>4)return stop("steps were missed");
+        if(m.velocity[1]>s.asked+popped)return stop("he jumped");
         if(f.physics_step==s.step)return std::nullopt;
         // He may steer or push on the way. What the kerb took is given back, and no more.
         const float had=level(s.speed),has=level(m.velocity);
@@ -105,6 +118,12 @@ inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row
     Plan out{{s.speed[0],up,s.speed[2]},past || held || pace<.5f*slowest};
     s.asked=up;
     return out;
+}
+inline std::string line(const control_program::StepStory& s) {
+    auto text=std::format("ARCADE STEP UP {} rise={:.3f} end=\"{}\" writes={} steps={} others={} after={} ms",
+        s.writes?"over":"none",s.rise,s.why,s.writes,s.asked,s.others,s.after);
+    for(std::size_t i=0;i<s.reasons.size() && s.reasons[i];++i)text+=std::format(", {} x{}",s.reasons[i],s.times[i]);
+    return text;
 }
 // Every body moves by the same change, so the board stays level and the rider stays on it.
 template<std::size_t N>

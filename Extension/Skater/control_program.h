@@ -455,6 +455,7 @@ struct AirMotionRequest {
     bool redirect_clear{}; // Extra terminal segments in the completed clearance batch.
     bool contact{}; // Set for a prepared contact motion only, never from a plugin's request.
     bool late_launch{}; // The game's own held back takeoff assistance, never from a plugin's request.
+    float kept{};      // With late_launch: seconds the jump lasts longer for it.
     bool rail_reach{}; // With late_launch: to a rail the game does not aim at. May begin while he rises.
 };
 // Only the existing native physical target callback consumes this. No script
@@ -563,6 +564,25 @@ struct StepUp {
     std::array<float,3> point{},out{}; // On the face, and level away from it.
     float rise{}; // The top over the ground before it, in metres.
 };
+// What became of one named step, for the log. Taken once. A named step that is not lifted
+// would look like one nobody named.
+struct StepStory {
+    bool on{};
+    unsigned asked{},others{},writes{}; // The game's moves for him, for other skaters, and the lifts written.
+    float rise{};
+    std::uint64_t at{},after{};         // When it was named, and how many ms later it was over.
+    const char* why{""};                // What ended it.
+    // Every reason a move for him had for writing nothing, in the order they came.
+    std::array<const char*,6> reasons{};
+    std::array<unsigned,6> times{};
+    void note(const char* reason) noexcept {
+        for(std::size_t i=0;i<reasons.size();++i) {
+            if(!reasons[i])reasons[i]=reason;
+            if(reasons[i]==reason){++times[i];return;}
+        }
+    }
+};
+bool take_step_story(StepStory& story) noexcept;
 std::string step_up(std::string_view owner,const StepUp& request,std::uint64_t now);
 // Turns the board toward a direction in the current flight, with the game's own air
 // steering: the left stick is held until the board will stop there. The player's own

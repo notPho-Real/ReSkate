@@ -2526,7 +2526,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
     SourceLastError error;
     auto& state=source_state();
     // A ground turn names the check that refuses it. A flight keeps the names it has below.
-    const auto checking=[&](const char* check) noexcept {if(execution.ground)execution.refusal=check;};
+    const auto checking=[&](const char* check) noexcept {if(execution.ground || execution.lift)execution.refusal=check;};
     const auto refused=[&]() noexcept {
         if(execution.ground)logging::log(logging::Level::info,logging::Channel::skater,
             "ARCADE GROUND TURN sequence={} step={} refused={} second={}",execution.request.sequence,
@@ -2610,6 +2610,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                         "Steep approach changed.");
                 }
             } else if(execution.lift) {
+                checking("the board left the measured step");
                 source_require(step_up::stage(execution,position,velocities,bodies.parts.size()),
                     "The board left the measured step.");
             } else if(execution.ground) {
@@ -2717,7 +2718,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         // The swept path was planned from the published step. On a short hop the
         // trucks swing 1.5 to 1.9 m/s between two steps as the board turns
         // (AC201); launch on the swept path and carry none of that.
-        if(guided) {
+        // A flip swings the board as well. Asked from its speed, the rest of a jump to a
+        // rail came out 0.8 m/s too low (AC485).
+        if(guided || execution.request.late_launch) {
             rebased.velocity=execution.request.velocity;
             rebased.velocity[1]-=execution.request.gravity*execution.source.seconds*
                 static_cast<float>(execution.frame.physics_step-execution.source.step);
@@ -3955,6 +3958,12 @@ void emit_velocity_phases(const control_program::phase_trace::Result& r) noexcep
     }
 }
 #endif
+void log_step_story() noexcept {
+    control_program::StepStory told;
+    if(!control_program::take_step_story(told))return;
+    SourceLastError error;
+    try {logging::write(logging::Level::info,logging::Channel::skater,step_up::line(told));} catch(...) {}
+}
 void noclip_physics_update(std::uintptr_t core) {
     const auto retained_probe=arcade_mode::wallplant_runtime::retained_writer_probe();
     const auto retained_phase=[&](unsigned stage,const char* reason) {
@@ -4014,11 +4023,12 @@ void noclip_physics_update(std::uintptr_t core) {
         // its hold is published below. Do not admit a second flight writer.
         if(!handoff.ticket.selected) {
             control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
+            log_step_story();
 #if defined(DINGOSDK_DEV_TOOLS)
             if(control_program::LateLaunch row;control_program::take_late_launch(row))
                 logging::log(logging::Level::info,logging::Channel::skater,
-                    "ARCADE LATE RAIL sequence={} step={} reason=\"{}\" shift={}/{} left={} sideways={}/{}",
-                    row.sequence,row.step,row.reason,row.shift[0],row.shift[2],row.left,row.speed[0],row.speed[1]);
+                    "ARCADE LATE RAIL sequence={} step={} reason=\"{}\" shift={}/{} left={} kept={} sideways={}/{}",
+                    row.sequence,row.step,row.reason,row.shift[0],row.shift[2],row.left,row.kept,row.speed[0],row.speed[1]);
 #endif
             control_program::execute_resistance(core,GetTickCount64(),apply_input_resistance);
         }

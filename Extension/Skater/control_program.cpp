@@ -2307,6 +2307,7 @@ struct RailEntryIntent {
     skater_control::Frame pressed{}; // Published step of a press made on an early read.
     std::uint64_t spent{}; // The press that already caught a rail or was used on a Manual.
     bool tapped{}; // The published press is one that was let go a moment ago.
+    std::uint64_t aimed{}; // The press that has him on his way to a rail. Let go, it lasts until he is there.
     static bool riding(unsigned state) noexcept {return state==100 || state==101;}
     // Most takeoffs pass through 200 before 201. Both are off the ground.
     static bool rising(unsigned state) noexcept {return state==200 || state==201;}
@@ -2475,13 +2476,21 @@ struct RailEntryIntent {
              std::uint64_t now) const noexcept {
         const auto& edge=press.press;const auto& from=edge.origin;
         return policy.tap_ms && press.released && edge.sequence && edge.sequence!=spent && !press.owner &&
-            !edge.balance_episode && now>=press.release.at && now-press.release.at<=policy.tap_ms &&
+            !edge.balance_episode && now>=press.release.at &&
+            now-press.release.at<=(aimed==edge.sequence?longest_aim:policy.tap_ms) &&
             f.airborne && !f.contacts && approach(f) && from.valid && !from.rail_family &&
             from.owner==f.owner && from.owner_generation==f.owner_generation &&
             from.air_departure==f.air_departure && from.airborne && from.airborne_episode==f.airborne_episode &&
             !captured.pad.buttons && !captured.controls.triggers && !walk.dismounting() && !walk.output() &&
-            !grab_input.active && latest_press()==edge.sequence && actor::available(session);
+            !grab_input.active && alone_since(policy.control,edge.at) && latest_press()==edge.sequence && actor::available(session);
     }
+    // Two buttons in one read are both the latest.
+    static bool alone_since(unsigned own,std::uint64_t at) noexcept {
+        for(unsigned control=0;control<18;++control)
+            if(control!=own && presses.get(control).press.sequence && presses.get(control).press.at>=at)return false;
+        return true;
+    }
+    static constexpr std::uint64_t longest_aim=1500; // As long as the press itself may steer.
     static std::uint64_t latest_press() noexcept {
         std::uint64_t latest=0;
         for(unsigned control=0;control<18;++control)latest=(std::max)(latest,presses.get(control).press.sequence);
@@ -3887,6 +3896,30 @@ enum class MotionCheck { exclusive,pop_submission,post_grab_pitch,rail_approach,
 // A rail rule already consumed this exact press. Only that same held
 // method may use a cleared horizontal approach, never an unrelated
 // motion or a second input claim. Repeat at the native writer.
+// How the rest of a jump is asked to lead to a rail.
+struct RailSteer {
+    std::array<float,3> velocity{};
+    float seconds{}; // Until he is down at the rail.
+    float kept{};    // How much longer that is than without.
+    // A flip leaves the board up to 0.25 m beside him, and it is back under him about 0.45 s
+    // after the game has the new path. With less of the jump left he came down beside the
+    // rail and fell (AC485, six of six). So he then goes on from about the top of his jump,
+    // as the plain jumps there did, all caught. Only as much as is needed.
+    static constexpr float settles=.45f,lift=1.2f,top=-.13f;
+    // The board's own place and speed say little about his path while it turns.
+    static constexpr float swing=.6f,swing_speed=3.f;
+    static constexpr std::uint64_t turning=300;
+    static constexpr float off_path=1.5f;    // Steered by something else since the takeoff.
+    static constexpr float change=2.5f;      // Most the board's measured speed is off the request.
+    RailSteer(const std::array<float,3>& path,float left) noexcept:velocity(path),seconds(left) {
+        constexpr float g=transfer_guide::path_gravity;
+        if(!(velocity[1]<top) || !(left>0) || left>=settles)return;
+        const float drop=.5f*g*left*left-velocity[1]*left;
+        const float wanted=(std::min)({.5f*g*settles-drop/settles,velocity[1]+lift,top});
+        if(!(wanted>velocity[1]))return;
+        velocity[1]=wanted;seconds=(wanted+std::sqrt(wanted*wanted+2*g*drop))/g;kept=seconds-left;
+    }
+};
 bool owns_rail_approach(const AirMotionRequest& request,const skater_control::Frame& current,
                        const NoBailSkater& owner,std::uint64_t now) noexcept {
     // A held trigger is eligible only if it submitted Level Out before
@@ -3895,19 +3928,22 @@ bool owns_rail_approach(const AirMotionRequest& request,const skater_control::Fr
         if(request.control!=15 || captured.controls.triggers!=1 ||
            !lip_lt_matches(request.sequence,rail_input.pressed_at,current))return false;
     } else if(lip_lt.y && lip_lt.y==request.sequence)return false;
+    // A quick tap steers him as a held button does, as long as it still counts.
+    const bool tapped=request.late_launch && entry_intent.tapped;
     // The rail rule refuses a press under the jump's own stick playback or a flip. The
     // held back drift is the game's own and goes with both, so the press is enough for it.
     if((!request.late_launch && (!rail_input.active || !rail.active() || !rail_input.sequence ||
        rail_input.sequence!=request.sequence || rail_input.control.source!=input::ControlSource::buttons ||
        static_cast<unsigned>(rail_input.control.code)!=request.control)) || !captured.known ||
-       captured.pad.buttons!=(1u<<request.control) || !same_air_motion(captured.origin,current) ||
-       request.face.lip || request.redirect_clear || request.limits.elapsed>.05f ||
-       request.limits.position>.25f || request.limits.cadence>.00001f || request.limits.velocity>.60f)
+       captured.pad.buttons!=(tapped?0u:1u<<request.control) || !same_air_motion(captured.origin,current) ||
+       request.face.lip || request.redirect_clear || request.limits.elapsed>.05f || request.limits.cadence>.00001f ||
+       request.limits.position>(request.late_launch?RailSteer::swing:.25f) ||
+       request.limits.velocity>(request.late_launch?RailSteer::swing_speed:.60f))
         return false;
     const auto& key_press=presses.get(request.control);
     // A press for a held back takeoff can come while the jump's own trick still shows,
     // or in the jump's last steps on the ground.
-    if(key_press.owner || key_press.released || key_press.press.sequence!=request.sequence ||
+    if(key_press.owner || key_press.released!=tapped || key_press.press.sequence!=request.sequence ||
        !(request.late_launch?guided_press(key_press.press,current):
          same_air_motion(key_press.press.origin,current)))return false;
     const auto intent=rail_entry(owner,now);
@@ -3925,6 +3961,7 @@ struct UnaidedLaunch {
     std::uint64_t session{},generation{},at{},episode{},departure{};
     std::array<float,3> shift{};
     float seconds{};
+    std::array<float,3> velocity{}; // His own at the takeoff. Nothing when it is not known.
     static constexpr float fastest=1.70f,shortest=.12f; // Metres a second sideways, seconds left.
     static constexpr float catches=.10f; // So far beside the rail the game still took it in AC455.
     explicit operator bool() const noexcept {return at!=0;}
@@ -3962,14 +3999,14 @@ std::uint64_t reach_ids{}; // Under the program's lock.
 #if defined(DINGOSDK_DEV_TOOLS)
 LateLaunch late_launch_row{}; // Under unaided_mutex. Written out by the physics step, outside every lock.
 void note_late_launch(std::string_view why,std::uint64_t sequence,std::uint64_t step,float left=0,float x=0,float z=0,
-        const std::array<float,3>* way=nullptr) noexcept {
+        const std::array<float,3>* way=nullptr,float kept=0) noexcept {
     std::lock_guard lock(unaided_mutex);
     auto& row=late_launch_row;
     if(row.sequence==sequence && row.reason==why)return;
-    try {row={std::string(why),sequence,step,way?*way:unaided.shift,{x,z},left,true};} catch(...) {}
+    try {row={std::string(why),sequence,step,way?*way:unaided.shift,{x,z},left,kept,true};} catch(...) {}
 }
 #else
-void note_late_launch(std::string_view,std::uint64_t,std::uint64_t,float=0,float=0,float=0,const std::array<float,3>* =nullptr) noexcept {}
+void note_late_launch(std::string_view,std::uint64_t,std::uint64_t,float=0,float=0,float=0,const std::array<float,3>* =nullptr,float=0) noexcept {}
 #endif
 const char* motion_authority_refusal(const Binding& expected,std::uint32_t cancel_controls,
         const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now,MotionCheck check,
@@ -4165,8 +4202,9 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
         if(!source->frame.airborne_episode || source->frame.airborne_episode==rail_motion_episode)
             return "rail approach already used for this flight";
         const auto dx=request.velocity[0]-copied.velocity[0],dz=request.velocity[2]-copied.velocity[2];
-        if(!(copied.velocity[1]<0 || (request.late_launch && request.rail_reach)) || request.velocity[1]!=copied.velocity[1] ||
-           !(dx*dx+dz*dz<=1.70f*1.70f) || !(request.gravity>=3 && request.gravity<=60))
+        const float most=request.late_launch?RailSteer::change:1.70f,dy=request.velocity[1]-copied.velocity[1];
+        if(!(copied.velocity[1]<0 || (request.late_launch && request.rail_reach)) ||
+           (request.late_launch?!(std::abs(dy)<=RailSteer::change):dy!=0) || !(dx*dx+dz*dz<=most*most) || !(request.gravity>=3 && request.gravity<=60))
             return "rail approach requires bounded horizontal motion on descent";
     }
     // Bounds limit the native request format; the plugin selects its tighter
@@ -4225,6 +4263,16 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
 }
 }
 namespace {
+// The board turns for about 0.3 s after a flip's button. Until then nothing may keep him up
+// for it: a flip that is not done when he meets the rail is a fall.
+bool still_turning(const skater_control::Frame& f,unsigned own,std::uint64_t now) noexcept {
+    if(!f.airborne_started_known)return true;
+    for(unsigned control=0;control<18;++control) {
+        const auto& press=presses.get(control).press;
+        if(control!=own && press.sequence && press.at>=f.airborne_started_at && now-press.at<RailSteer::turning)return true;
+    }
+    return false;
+}
 // The game plans at takeoff how far to drift to a rail. Without the button that
 // was held back, so the rider flies past. On the way down, with the button held,
 // what is left of the flight makes up for it. The end is the one the game chose.
@@ -4251,13 +4299,22 @@ void make_up_launch(const control_observer::ControlFrames& seen,std::uint64_t no
     }
     const auto& intent=entry_intent.value;
     const auto rows=physics_history.events();
-    if(intent.decision!=RailEntryDecision::allow || entry_intent.tapped || !intent.sequence || rows.empty())return;
+    if(intent.decision!=RailEntryDecision::allow || !intent.sequence || rows.empty())return;
     const auto& row=rows.back();
     if(!same_transfer(row.frame,f) || f.physics_step-row.frame.physics_step>1 || !row.motion.known || !row.motion.root_known) {
         note_late_launch("no measured step",intent.sequence,f.physics_step);return;
     }
     if(!(row.motion.velocity[1]<0))return;
-    const float left=static_cast<float>(until-now)*.001f;
+    // His path is the one from the takeoff. The board swings beside it, most of all in a flip.
+    auto path=row.motion.velocity;
+    const auto& own=unaided.velocity;
+    if(own[1]>0 && std::hypot(own[0]-path[0],own[2]-path[2])<RailSteer::off_path)
+        path={own[0],own[1]-transfer_guide::path_gravity*static_cast<float>(now-unaided.at)*.001f,own[2]};
+    const RailSteer steer(path,static_cast<float>(until-now)*.001f);
+    if(steer.kept>0 && still_turning(f,policy.control,now)) {
+        note_late_launch("the board still turns",intent.sequence,f.physics_step);return;
+    }
+    const float left=steer.seconds;
     float x=unaided.shift[0]/left,z=unaided.shift[2]/left;
     const float speed=std::sqrt(x*x+z*z);
     // A little short of the rail still reaches it.
@@ -4267,16 +4324,17 @@ void make_up_launch(const control_observer::ControlFrames& seen,std::uint64_t no
     }
     constexpr float most=UnaidedLaunch::fastest-.001f; // The request's own check is exact.
     if(speed>most) {x*=most/speed;z*=most/speed;}
-    auto velocity=row.motion.velocity;
+    auto velocity=steer.velocity;
     velocity[0]+=x;velocity[2]+=z;
     AirMotionRequest request{{session,physics_history.tail_cursor().epoch,rider_generation,
         program->definition.controller,key(rider)},policy.control,intent.sequence,row.frame.physics_step,now+50,
-        velocity,transfer_guide::path_gravity,{.05f,.00001f,.60f,.25f},policy.cancel_controls};
-    request.late_launch=true;
+        velocity,transfer_guide::path_gravity,{.05f,.00001f,RailSteer::swing_speed,RailSteer::swing},policy.cancel_controls};
+    request.late_launch=true;request.kept=steer.kept;
     try {
         const auto why=queue_motion_locked(plugin,request,MotionBoundary::velocity,now);
         note_late_launch(why.empty()?std::string_view{"asked"}:std::string_view{why},intent.sequence,f.physics_step,left,x,z);
         if(!why.empty())return; // Nothing was used. The next read may do.
+        entry_intent.aimed=intent.sequence;
     } catch(...) {}
     unaided={};
 }
@@ -4367,7 +4425,7 @@ void reach_rail(const control_observer::ControlFrames& seen,std::uint64_t now) n
     const auto& intent=entry_intent.value;
     // The game's own held back plan comes first, and there is one correction in a flight.
     if(!f.airborne || f.rail_family || !f.airborne_episode || unaided || rail_motion_episode==f.airborne_episode ||
-       intent.decision!=RailEntryDecision::allow || entry_intent.tapped || !intent.sequence) {
+       intent.decision!=RailEntryDecision::allow || !intent.sequence) {
         if(reach.episode)stop_reach();
         return;
     }
@@ -4417,12 +4475,16 @@ void reach_rail(const control_observer::ControlFrames& seen,std::uint64_t now) n
     const auto way=nearest_rail(*fall,{reach.edges.data(),reach.count},static_cast<float>(policy.reach_cm)*.01f);
     if(!way)return;
     const float beside=std::hypot(way->shift[0],way->shift[2]);
-    if(beside<=RailReach::exact)return; // He comes down on it.
+    if(beside<=RailReach::exact) {entry_intent.aimed=intent.sequence;return;} // He comes down on it.
     const auto reachable=[beside](float left) {
         return left>=UnaidedLaunch::shortest && beside-UnaidedLaunch::fastest*left<=UnaidedLaunch::catches;
     };
-    if(!reachable(way->seconds)) {
-        note_late_launch("reach: too late for the way left",intent.sequence,f.physics_step,way->seconds,0,0,&way->shift);return;
+    const RailSteer steer(fall->velocity,way->seconds);
+    if(steer.kept>0 && still_turning(f,policy.control,now)) {
+        note_late_launch("reach: the board still turns",intent.sequence,f.physics_step,0,0,0,&way->shift);return;
+    }
+    if(!reachable(steer.seconds)) {
+        note_late_launch("reach: too late for the way left",intent.sequence,f.physics_step,steer.seconds,0,0,&way->shift);return;
     }
     // A rail he can still get to on the way down waits for it, as the held back plan does.
     if(fall->velocity[1]>=0 && reachable((way->seconds-fall->velocity[1]/fall->gravity)*.85f))return;
@@ -4444,18 +4506,19 @@ void reach_rail(const control_observer::ControlFrames& seen,std::uint64_t now) n
     if(!reach.clear) {
         note_late_launch("reach: something stands between",intent.sequence,f.physics_step,way->seconds,0,0,&way->shift);return;
     }
-    auto velocity=row.motion.velocity;
-    float x=fall->velocity[0]+way->shift[0]/way->seconds-velocity[0],z=fall->velocity[2]+way->shift[2]/way->seconds-velocity[2];
+    auto velocity=steer.velocity;
+    float x=way->shift[0]/steer.seconds,z=way->shift[2]/steer.seconds;
     constexpr float most=UnaidedLaunch::fastest-.001f;
     if(const float speed=std::hypot(x,z);speed>most){x*=most/speed;z*=most/speed;}
     velocity[0]+=x;velocity[2]+=z;
     AirMotionRequest request{{session,physics_history.tail_cursor().epoch,rider_generation,
         program->definition.controller,key(rider)},policy.control,intent.sequence,row.frame.physics_step,now+50,
-        velocity,transfer_guide::path_gravity,{.05f,.00001f,.60f,.25f},policy.cancel_controls};
-    request.late_launch=request.rail_reach=true;
+        velocity,transfer_guide::path_gravity,{.05f,.00001f,RailSteer::swing_speed,RailSteer::swing},policy.cancel_controls};
+    request.late_launch=request.rail_reach=true;request.kept=steer.kept;
     try {
         const auto why=queue_motion_locked(plugin,request,MotionBoundary::velocity,now);
-        note_late_launch(why.empty()?std::string{"reach: asked"}:"reach: "+why,intent.sequence,f.physics_step,way->seconds,x,z,&way->shift);
+        note_late_launch(why.empty()?std::string{"reach: asked"}:"reach: "+why,intent.sequence,f.physics_step,steer.seconds,x,z,&way->shift);
+        if(why.empty())entry_intent.aimed=intent.sequence;
     } catch(...) {}
 }
 }
@@ -4492,11 +4555,12 @@ bool take_late_launch(LateLaunch& row) noexcept {
 }
 #endif
 void note_unaided_launch(const NoBailSkater& owner,const RailEntrySnapshot& intent,std::uint64_t now,
-                         std::array<float,3> shift,float seconds) noexcept {
+                         std::array<float,3> shift,float seconds,std::array<float,3> velocity) noexcept {
     if(!intent.session || !now || !(seconds>0 && seconds<5) ||
        !std::all_of(shift.begin(),shift.end(),[](float v){return std::isfinite(v) && std::abs(v)<10;}))return;
+    if(!std::all_of(velocity.begin(),velocity.end(),[](float v){return std::isfinite(v) && std::abs(v)<60;}))velocity={};
     std::lock_guard lock(unaided_mutex);
-    unaided_note={owner,intent.session,intent.owner_generation,now,0,0,shift,seconds};
+    unaided_note={owner,intent.session,intent.owner_generation,now,0,0,shift,seconds,velocity};
 }
 std::string queue_air_motion(std::string_view owner,const AirMotionRequest& request,std::uint64_t now) {
     logging::Locked lock(mutex);
@@ -4573,18 +4637,36 @@ void hold_wall_touch(const control_observer::ControlFrames& observed,std::uint16
 namespace {
 step_up::State step_lift{};
 std::atomic<bool> step_lift_armed{};
-// Returns whether this physics step was the lift's.
+// The step being watched, and the last one that is over (StepStory).
+StepStory step_story{},step_told{};
+std::atomic<bool> step_told_ready{};
+void tell_step(const char* why,std::uint64_t now) noexcept {
+    if(step_story.on) {
+        step_told=step_story;step_told.why=why?why:"";
+        step_told.after=now>step_story.at?now-step_story.at:0;
+        step_told_ready.store(true,std::memory_order_release);
+    }
+    step_story={};
+}
 bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer) noexcept {
     if(!step_lift_armed.load(std::memory_order_acquire))return false;
     logging::Locked lock(mutex);
     auto& lift=step_lift;
-    const auto done=[&] {lift.drop();step_lifting=false;step_lift_armed.store(false,std::memory_order_release);return false;};
-    if(!writer || !program || core!=rider.core || !current_locked() || lift.request.binding.session!=session)return done();
-    if(air_motion_pending.load(std::memory_order_relaxed))return false;
+    // The game moves every skater of the level through here. Another one's turn says nothing
+    // about this rider's step: taking it for the end of the program threw the step away.
+    if(program && core!=rider.core){++step_story.others;return false;}
+    ++step_story.asked;
+    const auto done=[&](const char* why) {tell_step(why,now);lift.drop();lift.why="not reached yet";step_lifting=false;step_lift_armed.store(false,std::memory_order_release);return false;};
+    if(!writer || !program || !current_locked() || lift.request.binding.session!=session)return done("the program is gone");
+    const auto wait=[&](const char* why) {
+        if(lift.active?now-lift.started>step_up::longest_lift_ms:now>=lift.request.valid_until)return done(why);
+        lift.why=why;step_story.note(why);return false;
+    };
+    if(air_motion_pending.load(std::memory_order_relaxed))return wait("another motion is pending");
     NoBailSkater current_owner{};const auto current=frame(now,current_owner).action;
     const auto rows=physics_history.events();
-    if(!same_rider(current,current_owner) || rows.empty() || rows.back().frame!=current)
-        return lift.active && now-lift.started>step_up::longest_lift_ms?done():false;
+    if(!same_rider(current,current_owner))return wait("the live state is not the published one");
+    if(rows.empty() || rows.back().frame!=current)return wait("the last step is not the current one");
     const bool known=captured.known && now>=captured.at && now-captured.at<input::PadOutputs::lifetime_ms;
     // A rail rule that is searching, a grab and a flip own the board themselves. So does
     // a jump that was let go. One still held is only a crouch: it goes over like any ride.
@@ -4596,7 +4678,8 @@ bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer
     const auto plan=step_up::plan(lift,rows.back(),held,now);
     if(!plan) {
         if(!lift.active)step_lifting=false;
-        if(!lift.request.valid_until)done();
+        if(!lift.request.valid_until)done(lift.why);
+        else step_story.note(lift.why);
         return false;
     }
     const auto& latest=rows.back();
@@ -4609,12 +4692,20 @@ bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer
     if(!writer(execution,result)) {
         // Nothing was written. A lift that has not begun may begin on the next step.
         if(!before.active)lift=before;
+        lift.why=execution.refusal;step_story.note(lift.why);
         return false;
     }
-    step_over_until=now+step_over_ms;step_lifting=true;
-    if(plan->last)done();
+    step_over_until=now+step_over_ms;step_lifting=true;++step_story.writes;
+    if(plan->last)done("the back wheels are past it");
     return true;
 }
+}
+bool take_step_story(StepStory& story) noexcept {
+    if(!step_told_ready.load(std::memory_order_acquire))return false;
+    std::lock_guard lock(mutex);
+    step_told_ready.store(false,std::memory_order_release);
+    if(!step_told.on)return false;
+    story=step_told;step_told={};return true;
 }
 std::string step_up(std::string_view owner,const StepUp& request,std::uint64_t now) {
     logging::Locked lock(mutex);
@@ -4626,7 +4717,12 @@ std::string step_up(std::string_view owner,const StepUp& request,std::uint64_t n
     if(now>=request.valid_until || request.valid_until-now>step_up::longest_arm_ms)return "the measured step expired";
     if(!step_up::valid(request))return "a low step and a level direction away from it are needed";
     if(step_lift.active)return "a step is being crossed";
-    step_lift.drop();step_lift.request=request;
+    // Measured again on the way: only a step that nothing looked at, or that was refused
+    // for more than its distance, is worth a line.
+    if(step_story.on && (!step_story.asked || step_lift.why!=step_up::too_far))
+        tell_step(step_story.asked?step_lift.why:"the game's move never came",now);
+    step_lift={};step_lift.request=request;
+    step_story={};step_story.on=true;step_story.rise=request.rise;step_story.at=now;
     step_lift_armed.store(true,std::memory_order_release);
     return {};
 }
@@ -5019,7 +5115,7 @@ void execute_air_motion(std::uintptr_t core,std::uint64_t now,AirMotionWriter wr
     std::array<float,3> applied{};
     const bool written=writer(execution,applied);
     if(pending.request.late_launch)
-        note_late_launch(written?"submitted":execution.refusal,pending.request.sequence,observed.action.physics_step,0,applied[0],applied[2]);
+        note_late_launch(written?"submitted":execution.refusal,pending.request.sequence,observed.action.physics_step,0,applied[0],applied[2],nullptr,pending.request.kept);
     if(!written){air_receipt.reason=execution.refusal;return;}
     air_receipt.reason="invalid_output";
     if(!std::all_of(applied.begin(),applied.end(),

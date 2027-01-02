@@ -69,6 +69,7 @@ ORDINARY(noclip_apply_velocity) ORDINARY(trainer_apply_jump_scale)
 ORDINARY(trainer_push_speed) ORDINARY(apply_push_velocity) ORDINARY(apply_plugin_velocity)
 ORDINARY(trainer_pump_power) ORDINARY(trainer_air_gravity) ORDINARY(trainer_revert_boost)
 ORDINARY(trainer_transition) ORDINARY(apply_input_air_motion) ORDINARY(apply_input_resistance)
+void log_step_story() noexcept {}
 #undef ORDINARY
 // This seam tests callback arbitration only. The real queue's ownership,
 // expiry and at-most-once execution are covered by control_program_tests.
@@ -78,7 +79,7 @@ void execute_resistance(std::uintptr_t core,std::uint64_t at,void(*writer)(std::
  writer(core);
 }
 #if defined(DINGOSDK_DEV_TOOLS)
-struct LateLaunch {std::string reason;unsigned sequence{},step{};float shift[3]{},speed[2]{},left{};};
+struct LateLaunch {std::string reason;unsigned sequence{},step{};float shift[3]{},speed[2]{},left{};float kept{};};
 bool take_late_launch(LateLaunch&) {return false;}
 #endif
 void execute_air_motion(std::uintptr_t core,std::uint64_t at,void(*writer)(std::uintptr_t)) {

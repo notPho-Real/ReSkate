@@ -28,6 +28,7 @@
 #include "plugin_sound.h"
 #include "Extension/Skater/skater_events.h"
 #include "Extension/Skater/control_observer.h"
+#include "Extension/Skater/step_up.h"
 #include "Extension/Skater/score_hud.h"
 #include "Extension/Skater/outfit_overlay.h"
 #include "Extension/Skater/board_pose.h"
@@ -1802,7 +1803,11 @@ public:
         if(!binding || request.binding.session!=binding->session || request.binding.epoch!=binding->epoch)
             return "the step belongs to another program";
         request.binding=*binding;
-        return control_program::step_up(plugin,request,now);
+        auto why=control_program::step_up(plugin,request,now);
+        // The game's own move tells this, unless it never came.
+        if(control_program::StepStory told;control_program::take_step_story(told))
+            logging::write(logging::Level::info,logging::Channel::skater,step_up::line(told));
+        return why;
     }
     std::string input_air_turn(std::string_view plugin,std::optional<control_program::AirTurn> request) override {
         const auto now=GetTickCount64();
